@@ -961,6 +961,13 @@
 .md-body.md-chat-soft {
   color: var(--h-muted);
 }
+/* A bot's message in a thread is chat, written line by line: a single newline
+   is a line break there, where markdown would join the lines into one
+   paragraph. */
+.md-body.md-breaks p,
+.md-body.md-breaks li {
+  white-space: pre-line;
+}
 
 /* diff viewer */
 .difflist {

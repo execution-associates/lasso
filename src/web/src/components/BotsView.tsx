@@ -29,7 +29,7 @@ import {
 import { BotSessionsMenu } from "@/components/BotSessionsMenu"
 import { BotSettings } from "@/components/BotSettings"
 import { BotsManage } from "@/components/BotsManage"
-import { BotThreads } from "@/components/BotThreads"
+import { BotThreads, ThreadRail } from "@/components/BotThreads"
 import { ChatView } from "@/components/ChatView"
 import { PeopleView } from "@/components/PeopleView"
 import { Button } from "@/components/ui/button"
@@ -495,20 +495,23 @@ function NotifyBell({ active }: { active: boolean }) {
 // The width below which the list folds away and the chat's title becomes the
 // switcher: the view's OWN width, so a wide sidebar beside it counts too.
 const COMPACT_BELOW = 760
+// The width from which the open bot's threads get their own rail on the
+// right: the bots list (288px), the rail (192px) and a chat of at least
+// 560px. Narrower, the Threads button in the chat's header stands in. The
+// view's own width, so lasso's right sidebar being open counts against it.
+const RAIL_FROM = 1040
 
-function useCompact(ref: React.RefObject<HTMLElement | null>): boolean {
-  const [compact, setCompact] = React.useState(false)
+function useViewWidth(ref: React.RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = React.useState(0)
   React.useLayoutEffect(() => {
     const el = ref.current
     if (!el || typeof ResizeObserver === "undefined") return
-    const ro = new ResizeObserver(() =>
-      setCompact(el.clientWidth < COMPACT_BELOW)
-    )
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth))
     ro.observe(el)
-    setCompact(el.clientWidth < COMPACT_BELOW)
+    setWidth(el.clientWidth)
     return () => ro.disconnect()
   }, [ref])
-  return compact
+  return width
 }
 
 function BackToList({ onClick }: { onClick: () => void }) {
@@ -705,7 +708,12 @@ export function BotsView({
   )
 
   const root = React.useRef<HTMLDivElement>(null)
-  const compact = useCompact(root)
+  const width = useViewWidth(root)
+  const compact = width > 0 && width < COMPACT_BELOW
+  const rail =
+    width >= RAIL_FROM &&
+    !!current &&
+    (route.page === "chat" || route.page === "threads")
   const toList = () => go({ page: "list" })
   // Back to the list exists only where the list is folded away.
   const back = compact ? <BackToList onClick={toList} /> : null
@@ -762,6 +770,7 @@ export function BotsView({
         threadID={route.thread}
         active={active}
         compact={compact}
+        rail={rail}
         lead={back}
         extra={<ViewsButton onOpen={onOpenViews} />}
         onPick={(thread) => go({ page: "threads", name: current.name, thread })}
@@ -816,9 +825,11 @@ export function BotsView({
               <BotHealthMark bot={current} />
               <BotStateMark bot={current} words />
               <BotSessionsMenu bot={current} />
-              <ThreadsButton
-                onClick={() => go({ page: "threads", name: current.name })}
-              />
+              {!rail && (
+                <ThreadsButton
+                  onClick={() => go({ page: "threads", name: current.name })}
+                />
+              )}
               <SettingsButton
                 onClick={() => go({ page: "settings", name: current.name })}
               />
@@ -973,7 +984,24 @@ export function BotsView({
           compact && listScreen && "hidden"
         )}
       >
-        {page}
+        {/* One tree whether or not the rail shows, so crossing RAIL_FROM
+            never remounts the chat. */}
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">{page}</div>
+          {rail && current && (
+            <ThreadRail
+              bot={current}
+              selected={
+                route.page === "threads" ? (route.thread ?? "") : "session"
+              }
+              active={active}
+              onSession={() => go({ page: "chat", name: current.name })}
+              onPick={(thread) =>
+                go({ page: "threads", name: current.name, thread })
+              }
+            />
+          )}
+        </div>
       </div>
     </div>
   )

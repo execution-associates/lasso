@@ -10,6 +10,7 @@ import {
   MessageSquare,
   Paperclip,
   Plus,
+  SquareTerminal,
   X,
 } from "lucide-react"
 import * as React from "react"
@@ -65,7 +66,9 @@ function when(iso: string): string {
 }
 
 function threadTitle(t: BotThread, bot: string): string {
-  if (t.kind === "main") return `${bot} (main)`
+  // The person's first conversation with the bot is just one thread among
+  // the others; the bot's own session is the primary conversation.
+  if (t.kind === "main") return t.title || `General with ${bot}`
   return t.title || "Untitled thread"
 }
 
@@ -159,7 +162,9 @@ function MessageRow({ m }: { m: ThreadMessage }) {
         {mine ? (
           m.text
         ) : m.text ? (
-          <Markdown source={m.text} />
+          <div className="md-body md-chat md-breaks">
+            <Markdown source={m.text} />
+          </div>
         ) : m.done ? null : (
           <Orb state="working" px={14} />
         )}
@@ -316,6 +321,10 @@ function Composer({
   )
 }
 
+// How long after the person sends a message the thread shows the bot as
+// answering before the bot's own state has caught up.
+const freshMs = 60_000
+
 function ThreadPane({
   thread,
   bot,
@@ -366,8 +375,25 @@ function ThreadPane({
   const last = newest[newest.length - 1]
   // The bot's turn is this thread's while the newest word in it is the
   // person's (an unfinished bot message draws its own orb). The same mark the
-  // Bots list shows beside a working bot.
-  const answering = working && last?.role === "user" && last.state !== "failed"
+  // Bots list shows beside a working bot. The bot's state trails a send by a
+  // poll or two (the list polls every 3s, and the bot only turns working once
+  // it takes the message), so a message still queued, or sent within
+  // `freshMs`, shows the mark straight away too.
+  const awaiting =
+    last?.role === "user" &&
+    last.state !== "failed" &&
+    (last.state === "queued" ||
+      Date.now() - Date.parse(last.created_at) < freshMs)
+  // Re-render once the fresh window closes, since nothing else may.
+  const [, setTick] = React.useState(0)
+  React.useEffect(() => {
+    if (!awaiting || last?.state === "queued" || !last) return
+    const left = freshMs - (Date.now() - Date.parse(last.created_at))
+    const t = setTimeout(() => setTick((n) => n + 1), Math.max(0, left) + 50)
+    return () => clearTimeout(t)
+  }, [awaiting, last])
+  const answering =
+    last?.role === "user" && last.state !== "failed" && (working || awaiting)
   const lastKey = last ? `${last.cursor}:${last.text.length}:${answering}` : ""
   // biome-ignore lint/correctness/useExhaustiveDependencies: lastKey is the trigger
   React.useLayoutEffect(() => {
@@ -443,11 +469,196 @@ function ThreadPane({
   )
 }
 
+// The route's thread id for the New thread composer.
+export const NEW_THREAD = "new"
+
+// ThreadRail: the open bot's conversations, in a narrow column beside the
+// session or thread. The session is the top row and always there; picking a
+// thread makes it the conversation in the middle, picking Session goes back.
+export function ThreadRail({
+  bot,
+  selected,
+  active,
+  onSession,
+  onPick,
+}: {
+  bot: BotView
+  // "session", a thread id, or NEW_THREAD.
+  selected: string
+  active: boolean
+  onSession: () => void
+  onPick: (thread: string) => void
+}) {
+  const { data } = useQuery({
+    queryKey: qk.botThreads(bot.name),
+    queryFn: () => api.threads.list(bot.name),
+    refetchInterval: active ? 5_000 : false,
+  })
+  const threads = [...(data?.threads ?? [])].sort((a, b) =>
+    b.last_activity_at.localeCompare(a.last_activity_at)
+  )
+  const live = threads.filter((t) => t.state !== "archived")
+  const archived = threads.filter((t) => t.state === "archived")
+  const [showArchived, setShowArchived] = React.useState(false)
+  const working = bot.state === "working" || bot.state === "starting"
+  const qc = useQueryClient()
+  // Close (archive) or reopen from a row's context menu. Reversible, so no
+  // confirmation here; the thread's own header still asks first.
+  const setState = async (t: BotThread, state: "open" | "archived") => {
+    try {
+      await api.threads.update(t.id, { state })
+      await qc.invalidateQueries({ queryKey: qk.botThreads(bot.name) })
+    } catch (e) {
+      toast.error((e as Error).message)
+    }
+  }
+
+  const item = (
+    key: string,
+    on: boolean,
+    onClick: () => void,
+    body: React.ReactNode,
+    title?: string
+  ) => (
+    <button
+      key={key}
+      type="button"
+      onClick={onClick}
+      title={title}
+      aria-current={on ? "true" : undefined}
+      className={cn(
+        "flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left hover:bg-accent",
+        on && "bg-accent"
+      )}
+    >
+      {body}
+    </button>
+  )
+
+  const threadRow = (t: BotThread) => (
+    <ContextMenu key={t.id}>
+      <ContextMenuTrigger asChild>{threadItem(t)}</ContextMenuTrigger>
+      <ContextMenuContent>
+        {t.state === "archived" ? (
+          <ContextMenuItem onSelect={() => void setState(t, "open")}>
+            <ArchiveRestore />
+            Reopen thread
+          </ContextMenuItem>
+        ) : (
+          <ContextMenuItem
+            disabled={t.kind === "main"}
+            onSelect={() => void setState(t, "archived")}
+          >
+            <Archive />
+            Close thread
+          </ContextMenuItem>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
+  )
+
+  const threadItem = (t: BotThread) => {
+    const others = t.bots.filter((b) => b.name !== bot.name)
+    return item(
+      t.id,
+      selected === t.id,
+      () => onPick(t.id),
+      <>
+        <span className="flex items-center gap-1">
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-[12px]",
+              t.unread > 0
+                ? "font-semibold text-foreground"
+                : "text-foreground/90"
+            )}
+          >
+            {threadTitle(t, bot.name)}
+          </span>
+          {t.unread > 0 && (
+            <span className="size-1.5 flex-none rounded-full bg-primary" />
+          )}
+        </span>
+        <span className="flex items-center gap-1 text-[10.5px] text-muted-foreground">
+          <span className="truncate">{when(t.last_activity_at)}</span>
+          {others.length > 0 && (
+            <span
+              className="truncate"
+              title={others.map((b) => b.name).join(", ")}
+            >
+              · +{others.map((b) => b.name).join(", ")}
+            </span>
+          )}
+        </span>
+      </>,
+      t.last_message
+        ? `${t.last_message.role === "user" ? "You" : (t.last_message.bot ?? bot.name)}: ${t.last_message.preview}`
+        : undefined
+    )
+  }
+
+  return (
+    <nav
+      aria-label={`${bot.name}'s threads`}
+      className="fx-ground flex min-h-0 w-48 flex-none flex-col border-border border-l bg-card"
+    >
+      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1.5 py-1.5">
+        {item(
+          "session",
+          selected === "session",
+          onSession,
+          <span className="flex items-center gap-1.5 text-[12px] text-foreground">
+            <SquareTerminal className="size-3.5 flex-none text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate font-medium">Session</span>
+            {working && <Orb state="working" px={12} />}
+          </span>,
+          `${bot.name}'s own session`
+        )}
+        <div className="mx-2 my-1 border-border/60 border-t" />
+        {live.map(threadRow)}
+        {data && live.length === 0 && (
+          <p className="px-2 py-1.5 text-[11.5px] text-muted-foreground">
+            No threads yet.
+          </p>
+        )}
+        {archived.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowArchived((v) => !v)}
+            className="flex w-full items-center gap-1 px-2 py-1.5 text-left text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            {showArchived ? (
+              <ChevronDown className="size-3" />
+            ) : (
+              <ChevronRight className="size-3" />
+            )}
+            Archived ({archived.length})
+          </button>
+        )}
+        {showArchived && archived.map(threadRow)}
+      </div>
+      <button
+        type="button"
+        onClick={() => onPick(NEW_THREAD)}
+        aria-current={selected === NEW_THREAD ? "true" : undefined}
+        className={cn(
+          "flex flex-none items-center gap-1.5 border-border border-t px-3 py-2 text-left text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground",
+          selected === NEW_THREAD && "bg-accent text-foreground"
+        )}
+      >
+        <Plus className="size-3.5" />
+        New thread
+      </button>
+    </nav>
+  )
+}
+
 export function BotThreads({
   bot,
   threadID,
   active,
   compact,
+  rail,
   lead,
   extra,
   onPick,
@@ -459,6 +670,9 @@ export function BotThreads({
   active: boolean
   // The view is narrow: the list and a thread take turns.
   compact: boolean
+  // The Bots view draws the bot's threads in a rail beside the page (see
+  // ThreadRail), so this page shows only the open thread.
+  rail?: boolean
   lead: React.ReactNode
   extra?: React.ReactNode
   onPick: (thread?: string) => void
@@ -477,7 +691,9 @@ export function BotThreads({
   const live = threads.filter((t) => t.state !== "archived")
   const archived = threads.filter((t) => t.state === "archived")
   const [showArchived, setShowArchived] = React.useState(false)
-  const [composing, setComposing] = React.useState(false)
+  const [composingHere, setComposing] = React.useState(false)
+  // "new" in the URL is the rail's New thread.
+  const composing = composingHere || threadID === NEW_THREAD
   // The thread waiting on "Close it?" (from the header or a row's menu).
   const [closing, setClosing] = React.useState<BotThread | null>(null)
   const main = threads.find((t) => t.kind === "main")
@@ -486,7 +702,7 @@ export function BotThreads({
     ? undefined
     : (threadID ?? (compact ? undefined : main?.id))
   const open = threads.find((t) => t.id === openID)
-  const showList = !compact || (!open && !composing)
+  const showList = !rail && (!compact || (!open && !composing))
 
   // Close (archive) or reopen a thread, from the header or its row's context
   // menu. The main thread cannot be archived (the server refuses it), so it
@@ -519,7 +735,11 @@ export function BotThreads({
         lead
       )}
       <span className="min-w-0 truncate font-medium text-[12.5px] text-foreground">
-        {open ? threadTitle(open, bot.name) : `${bot.name} · Threads`}
+        {open
+          ? threadTitle(open, bot.name)
+          : composing
+            ? `New thread with ${bot.name}`
+            : `${bot.name} · Threads`}
       </span>
       {open?.state === "archived" && (
         <span
@@ -550,15 +770,17 @@ export function BotThreads({
           {open.state === "archived" ? "Reopen" : "Close"}
         </Button>
       )}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-7 px-2 text-[12px] text-muted-foreground"
-        onClick={onChat}
-        title="The bot's own session"
-      >
-        Session
-      </Button>
+      {!rail && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-[12px] text-muted-foreground"
+          onClick={onChat}
+          title="The bot's own session"
+        >
+          Session
+        </Button>
+      )}
       {extra}
     </div>
   )
@@ -635,7 +857,7 @@ export function BotThreads({
         <Orb state="working" px={20} />
       </div>
     )
-  } else if (threads.length === 0) {
+  } else if (threads.length === 0 && !composing) {
     body = (
       <div className="m-auto flex max-w-sm flex-col items-center gap-3 px-4 text-center text-[12.5px] text-muted-foreground">
         <p>
@@ -692,8 +914,8 @@ export function BotThreads({
         {composing ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <p className="m-auto max-w-sm px-4 text-center text-[12.5px] text-muted-foreground">
-              A new thread with {bot.name}, beside your main one. Its first
-              message starts it.
+              A new thread with {bot.name}. Its first message starts it, and the
+              bot names it.
             </p>
             <Composer
               placeholder={`Start a thread with ${bot.name}…`}
