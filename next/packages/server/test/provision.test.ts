@@ -127,7 +127,7 @@ test("only what is configured is connected", async () => {
   const folder = await mkdtemp(join(tmpdir(), "lasso-provision-"))
   const { fetcher } = services()
   const { gate } = settings("/x")
-  expect(await connectBot(bot(folder), { ...(gate ? { gate } : {}) }, fetcher)).toEqual({
+  expect(await connectBot(bot(folder), { gate }, fetcher)).toEqual({
     parley: false,
     gate: true,
     forwards: [8730],
