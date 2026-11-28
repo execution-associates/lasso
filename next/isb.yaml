@@ -1,0 +1,21 @@
+# The dev sandbox for lasso's next implementation. Only this directory is
+# mounted: installs, builds and tests run in here, never on the host.
+name: lasso-next
+
+services:
+  dev:
+    container_name: lasso-next-eagw
+    image: dev-base
+    cpus: 8
+    mem_limit: 8g
+    idmap: auto
+    labels:
+      owner: lasso-next
+    volumes:
+      - ".:/home/dev/next"
+    user: dev
+    working_dir: /home/dev/next
+    exec:
+      env:
+        HOME: /home/dev
+        PATH: /home/dev/.local/share/mise/shims:/home/dev/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
