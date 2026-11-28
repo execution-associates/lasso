@@ -24,12 +24,7 @@ export const shortLabel = (label: string): string => {
   return label.toUpperCase()
 }
 
-const shortNames: Record<string, string> = {
-  "Claude Code": "CLAUDE",
-  Codex: "CODEX",
-  "Kimi Code": "KIMI",
-  "Z.ai": "ZAI",
-}
+const shortNames: Record<string, string> = { "Claude Code": "CLAUDE" }
 
 /** How far through its window a limit is, read against the ticking clock. */
 const elapsedOf = (limit: UsageLimit, now: number): number => {
@@ -143,11 +138,16 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
     .attr("aria-label", "Usage")
     .children(
       h.div.class("usage-metrics").children(
-        // The providers Settings › Usage picks; one picked but not signed in on titan reads as a dash.
-        // Claude Code's quotas only: the one account every agent here spends.
-        model.world.usage
-          .filter((provider) => provider.name === "Claude Code")
-          .map((provider) => Provider(h, provider, model.now)),
+        // Claude Code's quotas only; a server that cannot read them shows a dash.
+        Provider(
+          h,
+          model.world.usage.find((one) => one.name === "Claude Code") ?? {
+            name: "Claude Code",
+            limits: [],
+            err: "not available yet",
+          },
+          model.now,
+        ),
       ),
       h.div
         .class("usage-end")

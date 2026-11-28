@@ -97,31 +97,40 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
         h.span.class("bar-spacer"),
         NewAgentButton(h),
       ),
+    // One row, like every view's header: the sentence and its meta on one baseline, Keys at the right.
+    h.header.class("now-head").children(
+      h.p
+        .class("now-title")
+        .attr("role", "heading")
+        .attr("aria-level", "1")
+        .children(
+          count === 0
+            ? [h.b.children("Nothing"), " needs you."]
+            : [
+                h.b.children(countWord(count)),
+                count === 1 ? " thing needs you." : " things need you.",
+              ],
+        ),
+      h.p
+        .class("now-sub")
+        .children(
+          h.span
+            .class("now-sub-long")
+            .children(
+              `${busy.length} working, ${done.length} done since you looked, ${idle.length} quiet`,
+            ),
+          h.span
+            .class("now-sub-short")
+            .attr("aria-hidden", "true")
+            .children(`${busy.length} working · ${done.length} done · ${idle.length} quiet`),
+        ),
+      h.button
+        .class("link-button now-keys")
+        .attr("type", "button")
+        .on("click", AppMessage.OpenedHelp())
+        .children("Keys ", h.kbd.children("?")),
+    ),
     h.div.class("now").children(
-      h.header.class("now-head").children(
-        h.p
-          .class("now-title")
-          .attr("role", "heading")
-          .attr("aria-level", "2")
-          .children(
-            count === 0
-              ? [h.b.children("Nothing"), " needs you."]
-              : [
-                  h.b.children(countWord(count)),
-                  count === 1 ? " thing needs you." : " things need you.",
-                ],
-          ),
-        h.p
-          .class("now-sub")
-          .children(
-            `${busy.length} working, ${done.length} done since you looked, ${idle.length} quiet`,
-          ),
-        h.button
-          .class("link-button now-keys")
-          .attr("type", "button")
-          .on("click", AppMessage.OpenedHelp())
-          .children("Keys ", h.kbd.children("?")),
-      ),
       count > 0 &&
         h.section
           .class("cards")

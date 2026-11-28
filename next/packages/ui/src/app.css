@@ -29,7 +29,7 @@
   --ansi-magenta: #dd519b;
   --ansi-yellow: #febe75;
   --ansi-blue: #8a8ff0;
-  --display: "Doto", "Space Grotesk", system-ui, sans-serif;
+  --display: "Space Grotesk", system-ui, sans-serif;
   --sans: "Space Grotesk", "Geist", system-ui, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --label: "Space Mono", "JetBrains Mono", ui-monospace, monospace;
@@ -685,10 +685,9 @@ textarea.field {
 
 .wordmark {
   font-family: var(--display);
-  font-stretch: 125%;
-  font-weight: 800;
-  font-size: 18px;
-  letter-spacing: 0.02em;
+  font-weight: 700;
+  font-size: 17px;
+  letter-spacing: 0.08em;
   color: var(--white);
   text-decoration: none;
   text-transform: uppercase;
@@ -1025,6 +1024,7 @@ textarea.field {
 }
 
 .bar {
+  container: bar / inline-size;
   flex: none;
   display: flex;
   align-items: center;
@@ -1992,38 +1992,66 @@ textarea.field {
 }
 
 .now-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  container-type: inline-size;
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 16px;
+  gap: 14px;
+  height: var(--bar);
+  padding: 12px var(--pad) 0;
+  border-bottom: 1px solid var(--rule);
+  background: var(--ink);
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .now-title {
-  font-family: var(--display);
-  font-stretch: 112%;
-  font-weight: 300;
-  font-size: 30px;
-  line-height: 1.15;
+  flex: none;
+  font-family: var(--sans);
+  font-weight: 400;
+  font-size: 22px;
+  line-height: 22px;
   letter-spacing: -0.01em;
   color: var(--white);
-  white-space: nowrap;
 }
 
 .now-title b {
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .now-sub {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
   font-size: 13px;
+  line-height: 22px;
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.now-sub-short {
+  display: none;
+}
+
+/* Under ~1200px the meta takes its short form rather than wrapping. */
+@container (max-width: 860px) {
+  .now-sub-long {
+    display: none;
+  }
+
+  .now-sub-short {
+    display: inline;
+  }
 }
 
 .now-keys {
+  flex: none;
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
+  line-height: 22px;
   text-decoration: none;
 }
 
@@ -3640,11 +3668,6 @@ a.card-who:hover .card-who-name {
     padding-right: max(6px, env(safe-area-inset-right));
   }
 
-  .bar-meta,
-  .seg {
-    display: none;
-  }
-
   .bar-title {
     flex: 1;
   }
@@ -3737,19 +3760,26 @@ a.card-who:hover .card-who-name {
     gap: 18px;
   }
 
-  .now-title {
-    font-size: 26px;
+  /* On a phone the sentence sits over its meta, evenly spaced. */
+  .now-head {
+    position: static;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    height: auto;
+    padding: 12px var(--pad);
     white-space: normal;
+  }
+
+  .now-sub {
+    flex: none;
+    width: 100%;
   }
 
   .now-keys,
   .chip-key,
   .card-who-where {
     display: none;
-  }
-
-  .now-sub {
-    flex-basis: 100%;
   }
 
   /* The launcher rides above the tab bar on a phone. */
@@ -4505,13 +4535,6 @@ a.card-who:hover .card-who-name {
   min-height: 0;
 }
 
-@media (max-width: 859.98px) {
-  /* On a phone Split is in the menu, so the title keeps its room. */
-  .split-toggle {
-    display: none;
-  }
-}
-
 /* ------------------------------------------------------------ expanded split */
 
 .glyph-expand {
@@ -4895,25 +4918,17 @@ a.card-who:hover .card-who-name {
 /* ------------------------------------------------------- texture and backdrop */
 
 /* Grounds carry the grain and the light pools, fixed to the viewport so they
-   read as one field (lasso's fx.css). Plates (the terminal, the chat, cards,
-   dialogs, menus) never do: what is read sits on a clean surface. */
-.app[data-fx]
-  :is(.rail, .rail-strip, .usage, .tabbar, .view-now, .view-page, .view-list, .work-scroll) {
+   read as one field (lasso's fx.css). Text never sits on a ground: every
+   reading surface on one (rail rows, header bands, cards, lists, the chat,
+   the terminal) has a near-flat plate of its own, so the texture shows only
+   in the margins between them and below them. scripts/legibility.ts checks
+   it against the lightest (or, on paper, darkest) pixel under each glyph. */
+.app[data-fx] :is(.rail, .view-now, .view-page, .view-list, .work-scroll) {
   position: relative;
   isolation: isolate;
 }
 
-.app[data-fx]
-  :is(
-    .rail,
-    .rail-strip,
-    .usage,
-    .tabbar,
-    .view-now,
-    .view-page,
-    .view-list,
-    .work-scroll
-  )::before {
+.app[data-fx] :is(.rail, .view-now, .view-page, .view-list, .work-scroll)::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -4928,21 +4943,46 @@ a.card-who:hover .card-who-name {
   image-rendering: pixelated;
 }
 
-.app[data-fx="subtle"]
-  :is(
-    .rail,
-    .rail-strip,
-    .usage,
-    .tabbar,
-    .view-now,
-    .view-page,
-    .view-list,
-    .work-scroll
-  )::before {
-  opacity: 0.8;
+/* The plates: the surface's own colour, near flat over texture and picture alike. */
+.app:is([data-fx], [data-backdrop]) {
+  --plate: color-mix(in srgb, var(--ink) var(--plate-a), transparent);
+  --plate-deep: color-mix(in srgb, var(--ink-deep) var(--plate-a), transparent);
+  --plate-stage: color-mix(in srgb, var(--stage) var(--plate-a), transparent);
 }
 
-/* Plates: a faint wash of the theme's own colours (lasso's palette shading), never grain. */
+.app[data-fx] :is(.rail-top, .jump, .rail-now, .rail-section, .rail-foot) {
+  background-color: var(--plate-deep);
+}
+
+/* Below the last section the rail's plate fades out instead of ending on a line. */
+.app:is([data-fx], [data-backdrop]) .rail-scroll::after {
+  content: "";
+  display: block;
+  height: 56px;
+  background: linear-gradient(var(--plate-deep), transparent);
+}
+
+.app:is([data-fx], [data-backdrop])
+  :is(
+    .bar,
+    .now-head,
+    .list-head,
+    .section-head,
+    .lines,
+    .table-wrap,
+    .plain-list,
+    .env-list,
+    .dl,
+    .profiles,
+    .subnav,
+    .settings-body > *,
+    .work > *,
+    .view-list > *:not(.bar)
+  ) {
+  background-color: var(--plate);
+}
+
+/* Cards and dialogs: a faint wash of the theme's own colours (lasso's palette shading), never grain. */
 .app[data-fx]
   :is(
     .card,
@@ -4959,56 +4999,41 @@ a.card-who:hover .card-who-name {
   background-image:
     radial-gradient(
       90% 70% at 100% 0%,
-      color-mix(in srgb, var(--ansi-yellow) calc(var(--fx-k) * 5%), transparent),
+      color-mix(in srgb, var(--ansi-yellow) calc(var(--fx-k) * 4%), transparent),
       transparent 70%
     ),
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--fg) calc(var(--fx-k) * 3%), transparent),
+      color-mix(in srgb, var(--fg) calc(var(--fx-k) * 2%), transparent),
       transparent 45%
     );
 }
 
-/* A backdrop shows through the grounds, dimmed by the scrim App.ts lays over it;
-   reading surfaces keep a solid-enough plate of their own. */
-.app[data-backdrop] .main-body,
-.app[data-backdrop] .bar,
-.app[data-backdrop] .chat,
-.app[data-backdrop] .changes {
+/* A backdrop shows through the grounds, dimmed by the scrim App.ts lays over
+   it; the bands and the reading surfaces are plates over it. */
+.app[data-backdrop] :is(.main-body, .chat, .changes) {
   background-color: transparent;
 }
 
-.app[data-backdrop] :is(.rail, .rail-strip, .usage, .tabbar) {
-  background-color: color-mix(in srgb, var(--ink-deep) 88%, transparent);
+.app[data-backdrop] .rail {
+  background-color: color-mix(in srgb, var(--ink-deep) 80%, transparent);
+}
+
+.app[data-backdrop]
+  :is(.rail-top, .jump, .rail-now, .rail-section, .rail-foot, .rail-strip, .usage, .tabbar) {
+  background-color: var(--plate-deep);
 }
 
 .app[data-backdrop] .bar {
-  background-color: color-mix(in srgb, var(--ink) 72%, transparent);
   backdrop-filter: blur(10px);
 }
 
 .app[data-backdrop] .term {
-  background-color: color-mix(in srgb, var(--stage) 84%, transparent);
+  background-color: var(--plate-stage);
 }
 
-.app[data-backdrop] .msgs-scroll,
-.app[data-backdrop] .threads {
-  background-color: color-mix(in srgb, var(--ink) 80%, transparent);
-}
-
-.app[data-backdrop]
-  :is(
-    .lines,
-    .table-wrap,
-    .plain-list,
-    .env-list,
-    .dl,
-    .profiles,
-    .now-head,
-    .list-head,
-    .section-head
-  ) {
-  background-color: color-mix(in srgb, var(--ink) 62%, transparent);
+.app[data-backdrop] :is(.msgs-scroll, .threads) {
+  background-color: var(--plate);
 }
 
 /* The terminals draw with the theme's ANSI colours. */
@@ -5031,19 +5056,59 @@ a.card-who:hover .card-who-name {
 
 /* -------------------------------------------------------------- appearance */
 
-.mode-glyph {
-  width: 12px;
-  height: 12px;
-  border: 1.5px solid currentColor;
-  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+.mode-toggle {
+  position: relative;
 }
 
-.mode-toggle[data-mode="light"] .mode-glyph {
-  background: transparent;
+.mode-toggle .tip {
+  left: 0;
+  bottom: calc(100% + 8px);
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
 }
 
-.mode-toggle[data-mode="dark"] .mode-glyph {
-  background: currentColor;
+.mode-toggle:hover .tip,
+.mode-toggle:focus-visible .tip {
+  display: flex;
+}
+
+/* A menu open over the button needs no tooltip on top of it. */
+.mode-toggle[aria-expanded="true"] .tip {
+  display: none;
+}
+
+.glyph {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.menu-item-icon {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.menu-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--peach);
+}
+
+.menu-item-apart {
+  border-top: 1px solid var(--rule);
+  margin-top: 3px;
 }
 
 .rail-foot .mode-toggle {
@@ -5405,7 +5470,7 @@ a.card-who:hover .card-who-name {
 }
 
 .app[data-backdrop] .chat-view {
-  background-color: color-mix(in srgb, var(--stage) 86%, transparent);
+  background-color: var(--plate-stage);
 }
 
 .chat-scroll {
@@ -5769,14 +5834,177 @@ a.card-who:hover .card-who-name {
   }
 }
 
-@media (max-width: 859.98px) {
-  .bar .view-toggle {
-    display: inline-flex;
+/* ---------------------------------------------------- notifications grid */
+
+.notif-grid {
+  width: 100%;
+}
+
+.notif-grid th,
+.notif-grid td {
+  vertical-align: top;
+}
+
+.notif-kind,
+.notif-device {
+  display: table-cell;
+}
+
+.notif-kind > *,
+.notif-device > * {
+  display: block;
+}
+
+.notif-kind {
+  width: 46%;
+  font-weight: 400;
+  text-align: left;
+}
+
+.notif-kind-label,
+.notif-device-name {
+  color: var(--white);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.notif-grid thead th.notif-device {
+  font-family: var(--sans);
+  font-size: 13px;
+  letter-spacing: 0;
+  white-space: normal;
+  text-align: left;
+  font-weight: 400;
+  padding-top: 10px;
+}
+
+.notif-grid thead th.notif-device .muted {
+  font-size: 12px;
+}
+
+.device-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.notif-cell {
+  padding-top: 14px;
+}
+
+.notif-preview {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  max-width: 360px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--faint);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--fg) 7%, var(--ink));
+}
+
+.notif-app {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  background: var(--peach);
+  color: var(--ink);
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.notif-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.notif-title {
+  color: var(--white);
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notif-body {
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.notif-phone {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .notif-grid-wrap {
+    display: none;
+  }
+
+  .notif-phone {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .notif-phone-head {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-bottom: 6px;
+  }
+
+  .notif-phone-kind {
+    display: flex;
+    flex-direction: column;
+    padding: 10px 0;
+    border-top: 1px solid var(--rule);
+  }
+
+  .notif-phone-label {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+  }
+
+  .notif-phone-label .check-box {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+
+  .notif-phone-label > span {
+    grid-column: 1;
   }
 }
 
-@media (max-width: 859.98px) {
-  .bar .changes-toggle {
+/* --------------------------------------------- a header folds by its own width */
+
+/* A header shows its toggles whenever they fit beside the title, whatever the
+   viewport; only a header too narrow for them (a phone, a narrow pane) folds
+   them into its ⋯, which is then the one that carries them. */
+.more-fold {
+  display: none;
+}
+
+@container bar (max-width: 520px) {
+  .bar-meta,
+  .bar-controls .seg:not(.view-toggle),
+  .bar-controls .changes-toggle,
+  .bar-controls .split-toggle,
+  .bar-controls .more-wide {
     display: none;
+  }
+
+  .bar-controls .more-fold {
+    display: inline-flex;
   }
 }

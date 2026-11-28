@@ -1,5 +1,12 @@
 import type { Html } from "@effect/ui/html"
-import { contrast, editableRoles, exportTheme, themeVars, type ThemeDef } from "../domain/themes.ts"
+import {
+  contrast,
+  editableRoles,
+  exportTheme,
+  legibleMuted,
+  themeVars,
+  type ThemeDef,
+} from "../domain/themes.ts"
 import { AppMessage } from "../messages.ts"
 import { activeTheme, allThemes, type AppModel, draftOf, prefsOf, themeById } from "../model.ts"
 
@@ -200,7 +207,7 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
           .class("contrast")
           .children(
             ratio(h, "Text", contrast(card.ui.text, card.ui.panelBg), 4.5),
-            ratio(h, "Muted", contrast(card.ui.subtext0, card.ui.panelBg), 4.5),
+            ratio(h, "Muted", contrast(legibleMuted(card), card.ui.panelBg), 4.5),
             ratio(h, "Accent", contrast(card.ui.accent, card.ui.panelBg), 4.5),
             ratio(h, "Text on rail", contrast(card.ui.text, card.ui.surfaceDim), 4.5),
           ),

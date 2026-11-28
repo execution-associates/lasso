@@ -72,9 +72,14 @@ export const Seg = <M>(
     )
 
 /** The "⋯" button that opens a thing's menu at the button. */
-export const MoreButton = <M>(h: Html.H<M>, label: string, open: (x: number, y: number) => M) =>
+export const MoreButton = <M>(
+  h: Html.H<M>,
+  label: string,
+  open: (x: number, y: number) => M,
+  extra?: string,
+) =>
   h.button
-    .class("icon", "more")
+    .class("icon", "more", extra)
     .attr("type", "button")
     .attr("aria-label", label)
     .attr("aria-haspopup", "menu")

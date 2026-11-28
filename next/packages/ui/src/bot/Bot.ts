@@ -33,7 +33,7 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   FailedConnectBot: { reason: Schema.String },
   ClickedStart: {},
   CompletedStartBot: { reason: Schema.NullOr(Schema.String) },
-  ClickedMore: { x: Schema.Number, y: Schema.Number },
+  ClickedMore: { x: Schema.Number, y: Schema.Number, folded: Schema.Boolean },
   ClickedToggleThreads: {},
   ToggledOwnMcp: { on: Schema.Boolean },
   ToggledAutostart: { on: Schema.Boolean },
@@ -57,7 +57,8 @@ type BotPageMessage = typeof BotPageMessage.Type
 
 export const BotPageEvents = UiSchema.TaggedEnum({
   /** The ⋯ button, at where it was pressed: the shell draws the menu. */
-  OpenedMenu: { x: Schema.Number, y: Schema.Number },
+  /** `folded`: the ⋯ shown when the header is too narrow for its toggle, which then carries Chat, Jobs, Terminal and Setup. */
+  OpenedMenu: { x: Schema.Number, y: Schema.Number, folded: Schema.Boolean },
   /** The Threads toggle, or the drawer's Close or scrim. */
   ToggledThreads: {},
   /** Parley's word on an ask the person acted on here, so Now updates. */
@@ -252,7 +253,7 @@ export const BotPage = Html.component({
             .emit(BotPageEvents.ChangedBot())
             .emit(BotPageEvents.Noticed({ text: `Starting ${$.props.bot.name}.` }))
         : $.evolve({ starting: false, error: reason }),
-    ClickedMore: ($, { x, y }) => $.emit(BotPageEvents.OpenedMenu({ x, y })),
+    ClickedMore: ($, { x, y, folded }) => $.emit(BotPageEvents.OpenedMenu({ x, y, folded })),
     ClickedToggleThreads: ($) => $.emit(BotPageEvents.ToggledThreads()),
     ToggledOwnMcp: ($, { on }) =>
       $.model.saving !== null
@@ -655,7 +656,19 @@ export const BotPage = Html.component({
               .disabled(state === "starting" || model.starting)
               .on("click", BotPageMessage.ClickedStart())
               .children(state === "starting" || model.starting ? "Starting" : "Start"),
-          MoreButton(h, `More for ${name}`, (x, y) => BotPageMessage.ClickedMore({ x, y })),
+          // Two ⋯: the header's own width (a container query) shows the folded one only when the toggle does not fit.
+          MoreButton(
+            h,
+            `More for ${name}`,
+            (x, y) => BotPageMessage.ClickedMore({ x, y, folded: false }),
+            "more-wide",
+          ),
+          MoreButton(
+            h,
+            `More for ${name}, with its views`,
+            (x, y) => BotPageMessage.ClickedMore({ x, y, folded: true }),
+            "more-fold",
+          ),
         ],
       }),
       model.error !== null &&
