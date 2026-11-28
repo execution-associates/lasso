@@ -92,9 +92,9 @@ export const Seg = <M>(
     )
 
 /** The "⋯" button that opens a thing's menu at the button. */
-export const MoreButton = <M>(h: Html.H<M>, label: string, open: (x: number, y: number) => M) =>
+export const MoreButton = <M>(h: Html.H<M>, label: string, open: (x: number, y: number) => M, extra?: string) =>
   h.button
-    .class("icon", "more")
+    .class("icon", "more", extra)
     .attr("type", "button")
     .attr("aria-label", label)
     .attr("aria-haspopup", "menu")
@@ -116,7 +116,7 @@ export const NewAgentButton = (h: Html.H<AppMessage>, extra?: string) =>
     .attr("aria-label", "New agent")
     .attr("aria-keyshortcuts", "Meta+O Control+O")
     .on("click", AppMessage.OpenedCreator({ kind: "last", path: "" }))
-    .children(Plus(h), h.span.class("tip tip-up").attr("aria-hidden", "true").children("New agent ", h.kbd.children("⌘O")))
+    .children(Plus(h), h.span.class("tip tip-up").attr("aria-hidden", "true").children("New agent · ", h.kbd.children("⌘O")))
 
 /** A switch: a checkbox drawn as a track, with its label. */
 export const Switch = <M>(

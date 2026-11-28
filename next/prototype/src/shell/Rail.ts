@@ -1,4 +1,5 @@
 import type { View } from "@effect/ui"
+import { Icon, modeIcon } from "../icons.ts"
 import type { Html } from "@effect/ui/html"
 import type { Bot, Terminal } from "../protocol.ts"
 import {
@@ -335,18 +336,27 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
 
 const modeWords = { system: "System", light: "Light", dark: "Dark" } as const
 
-/** Cycles System, Light, Dark: the quick way to the appearance, ⌘⇧L. */
+/**
+ * The appearance in the rail's foot: an icon of the mode it is in now (a sun,
+ * a moon, a half-filled circle for System). A click opens the three choices
+ * and the way to Settings; ⌘⇧L still steps through them.
+ */
 export const AppearanceToggle = (h: Html.H<AppMessage>, model: AppModel) => {
   const mode = model.appearance.mode
   return h.button
     .class("icon mode-toggle")
     .attr("type", "button")
     .attr("data-mode", mode)
-    .attr("aria-label", `Appearance: ${modeWords[mode]}. Change it`)
+    .attr("aria-label", `Appearance: ${modeWords[mode]} · ⌘⇧L`)
+    .attr("aria-haspopup", "menu")
+    .attr("aria-expanded", model.menu?.target === "appearance" ? "true" : "false")
     .attr("aria-keyshortcuts", "Meta+Shift+L Control+Shift+L")
-    .attr("title", `Appearance: ${modeWords[mode]} (⌘⇧L)`)
-    .on("click", AppMessage.CycledMode())
-    .children(h.span.class("mode-glyph").attr("aria-hidden", "true"))
+    // From the keyboard there is no pointer: the menu rises from the foot's left end.
+    .on("click", ({ x, y }) => AppMessage.OpenedMenu({ target: "appearance", x: x === 0 && y === 0 ? 12 : x, y: x === 0 && y === 0 ? 4000 : y }))
+    .children(
+      Icon(h, modeIcon[mode]),
+      h.span.class("tip tip-up").attr("aria-hidden", "true").children(`Appearance: ${modeWords[mode]} `, h.kbd.children("⌘⇧L")),
+    )
 }
 
 /** The rail folded to a strip: its toggle, Now's count and the jump field. */

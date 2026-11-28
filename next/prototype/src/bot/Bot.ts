@@ -694,7 +694,10 @@ export const BotView = (h: Html.H<AppMessage>, model: AppModel, bot: Bot, tab: B
             .disabled(starting)
             .on("click", AppMessage.ClickedStartBot({ name: bot.name }))
             .children(starting ? "Starting" : "Start"),
-        MoreButton(h, `More for ${bot.name}`, (x, y) => AppMessage.OpenedMenu({ target: `bot:${bot.name}`, x, y })),
+        // Two ⋯: the header's own width (a container query) shows the one that
+        // carries Chat, Jobs, Terminal and Setup only when the toggle does not fit.
+        MoreButton(h, `More for ${bot.name}`, (x, y) => AppMessage.OpenedMenu({ target: `bot:${bot.name}`, x, y }), "more-wide"),
+        MoreButton(h, `More for ${bot.name}`, (x, y) => AppMessage.OpenedMenu({ target: `botf:${bot.name}`, x, y }), "more-fold"),
       ],
     }),
     tab === "threads"

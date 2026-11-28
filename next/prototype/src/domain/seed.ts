@@ -1307,11 +1307,22 @@ export const seed = (now: number): World => {
     push: {
       key: true,
       devices: [
-        { id: "d1", name: "iPhone · Safari", added: now - 21 * 24 * 60 * min },
-        { id: "d2", name: "MacBook Pro · Chrome", added: now - 60 * 24 * 60 * min },
+        {
+          id: "d1",
+          name: "Stephan's iPhone · Safari",
+          added: now - 8 * 24 * 60 * min,
+          here: false,
+          kinds: { question: true, permission: true, botAsk: true, finished: false },
+        },
+        {
+          id: "d2",
+          name: "This browser · Chrome on Mac",
+          added: now - 40 * 24 * 60 * min,
+          here: true,
+          kinds: { question: true, permission: false, botAsk: true, finished: false },
+        },
       ],
     },
-    usageShown: { "Claude Code": true, Codex: true, "Kimi Code": false, "Z.ai": false },
     usage: [
       {
         name: "Claude Code",
@@ -1320,14 +1331,6 @@ export const seed = (now: number): World => {
           limit("5-Hour Block", 42, 5 * 60 * min, (5 * 60 - 112) * min, true),
           limit("Weekly", 61, 7 * 24 * 60 * min, 0.48 * 7 * 24 * 60 * min),
           limit("Opus Weekly", 78, 7 * 24 * 60 * min, 0.48 * 7 * 24 * 60 * min),
-        ],
-      },
-      {
-        name: "Codex",
-        plan: "Pro",
-        limits: [
-          limit("5h Limit", 12, 5 * 60 * min, 0.3 * 5 * 60 * min, true),
-          limit("Weekly Limit", 30, 7 * 24 * 60 * min, 0.48 * 7 * 24 * 60 * min),
         ],
       },
     ],

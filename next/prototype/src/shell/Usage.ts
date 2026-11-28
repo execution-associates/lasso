@@ -24,7 +24,7 @@ export const shortLabel = (label: string): string => {
   return label.toUpperCase()
 }
 
-const shortNames: Record<string, string> = { "Claude Code": "CLAUDE", Codex: "CODEX", "Kimi Code": "KIMI", "Z.ai": "ZAI" }
+const shortNames: Record<string, string> = { "Claude Code": "CLAUDE" }
 
 /** How far through its window a limit is, read against the ticking clock. */
 const elapsedOf = (limit: UsageLimit, now: number): number => {
@@ -111,11 +111,8 @@ const Provider = (h: Html.H<AppMessage>, provider: UsageProvider, now: number) =
 export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
   h.footer.class("usage").attr("aria-label", "Usage").children(
     h.div.class("usage-metrics").children(
-      // The providers Settings › Usage picks; one picked but not signed in on titan reads as a dash.
-      Object.entries(model.world.usageShown)
-        .filter(([, shown]) => shown)
-        .map(([name]) => model.world.usage.find((one) => one.name === name) ?? { name, limits: [], err: "not signed in" })
-        .map((provider) => Provider(h, provider, model.now)),
+      // Claude Code's quotas only; not signed in on titan reads as a dash.
+      Provider(h, model.world.usage.find((one) => one.name === "Claude Code") ?? { name: "Claude Code", limits: [], err: "not signed in" }, model.now),
     ),
     h.div.class("usage-end").children(
       !model.world.connected && h.span.class("usage-down").attr("role", "status").children("herdr-core is not connected"),
