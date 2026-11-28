@@ -4,6 +4,7 @@ import { Effect, Schema, Stream } from "effect"
 import type { Terminal } from "./protocol.ts"
 import { AgentView } from "./agent/Agent.ts"
 import { termInput } from "./agent/Screen.ts"
+import { slashCommands } from "./agent/Chat.ts"
 import { clampSplit, splitBox, splitDefault, splitDefaultBelow } from "./agent/Splits.ts"
 import { BotView } from "./bot/Bot.ts"
 import {
@@ -27,9 +28,9 @@ import {
 } from "./domain/fleet.ts"
 import type { Message } from "./domain/parley.ts"
 import { cannedReply, seed } from "./domain/seed.ts"
-import type { AgentDetail, Line, World } from "./domain/world.ts"
+import type { AgentDetail, ChatEvent, Line, World } from "./domain/world.ts"
 import { AppMessage } from "./messages.ts"
-import { activeTheme, allThemes, AppModel, draftOf, prefsOf, themeById } from "./model.ts"
+import { activeTheme, allThemes, AppModel, draftOf, prefsOf, themeById, viewOf } from "./model.ts"
 import { drawGlow, drawGrain, STRENGTH } from "./domain/character.ts"
 import { builtInThemes, parseTheme, themeVars, type ThemeDef } from "./domain/themes.ts"
 import { cardRefs, currentQuestion } from "./now/Cards.ts"
@@ -186,8 +187,35 @@ const shownDefault = (model: AppModel): number => {
   return beside ? splitDefault : splitDefaultBelow
 }
 
+/**
+ * New lines on a terminal's screen. A session the chat view reads from its
+ * transcript gets the same turn there: the mock's stand-in for the JSONL
+ * growing as the TUI writes it.
+ */
 const withLines = (world: World, address: string, lines: ReadonlyArray<Line>): World =>
-  withDetail(world, address, (detail) => ({ ...detail, screen: [...detail.screen, ...lines] }))
+  withDetail(world, address, (detail) => ({
+    ...detail,
+    screen: [...detail.screen, ...lines],
+    ...(detail.chat ? { chat: [...detail.chat, ...lines.flatMap(chatEventOf)] } : {}),
+  }))
+
+const chatEventOf = (line: Line): Array<ChatEvent> => {
+  switch (line.kind) {
+    case "prompt":
+      return [{ kind: "user", text: line.text }]
+    case "say":
+      return [{ kind: "text", text: line.text }]
+    case "tool": {
+      const match = /^(\w+)\((.*)\)$/.exec(line.text)
+      return [{ kind: "tool", name: match?.[1] ?? "Tool", target: match?.[2] ?? line.text, input: match?.[2] ?? line.text }]
+    }
+    case "ok":
+    case "err":
+      return [{ kind: "note", text: line.text }]
+    default:
+      return []
+  }
+}
 
 const working = (now: number) => (terminal: Terminal): Terminal => ({
   ...terminal,
@@ -300,6 +328,10 @@ const menuItemsOf = (model: AppModel, target: string): { label: string; items: R
       items: [
         ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
         ...(parentOf(terminal) === undefined ? [{ id: "split", label: "Split", danger: false }] : []),
+        // On a phone the header keeps its room for the title: Changes is here.
+        ...(onPage && model.narrow && (model.world.details[terminal.address]?.files.length ?? 0) > 0
+          ? [{ id: "changes", label: here.kind === "agent" && here.tab === "changes" ? "Hide changes" : "Changes", danger: false }]
+          : []),
         ...(parkable(terminal) ? [{ id: "park", label: "Park", danger: false }] : []),
         { id: "close", label: "Close", danger: true },
       ],
@@ -381,6 +413,8 @@ export const App = Html.component({
       editingTheme: null,
       importProblems: [],
       splits: {},
+      agentView: {},
+      chatOpen: {},
       focusedPane: null,
       drag: null,
       atLeast1440: false,
@@ -705,6 +739,10 @@ export const App = Html.component({
               return park([id])
             case "split":
               return split(id)
+            case "changes": {
+              const here = placeOf(model.route)
+              return $.set(closed).run(go(agentRoute(id, here.kind === "agent" && here.tab === "changes" ? "terminal" : "changes")))
+            }
             default:
               return close(id, false)
           }
@@ -728,6 +766,71 @@ export const App = Html.component({
         return close(message.id, true, "keep")
       case "ChangedWide":
         return $.set(message.at === "1440" ? { ...model, atLeast1440: message.on } : { ...model, atLeast1248: message.on })
+      case "ToggledAgentView":
+        return $.set({ ...model, agentView: { ...model.agentView, [message.id]: message.view } })
+      case "PressedAgentView": {
+        const place = placeOf(model.route)
+        const terminal = place.kind === "agent" ? agentById(world, place.id) : undefined
+        if (!terminal || terminal.program !== "claude") return model
+        const id = idOf(terminal)
+        return $.set({ ...model, agentView: { ...model.agentView, [id]: viewOf(model, terminal) === "chat" ? "terminal" : "chat" } })
+      }
+      case "ToggledChatItem":
+        return $.set({ ...model, chatOpen: { ...model.chatOpen, [message.key]: !model.chatOpen[message.key] } })
+      case "AttachedPath": {
+        const path = draftOf(model, `attach:${message.id}`).trim()
+        if (path === "") return model
+        const key = `chat:${message.id}`
+        const draft = draftOf(model, key)
+        // As Orca does: the file goes in as its path, which the agent reads.
+        return $.set({
+          ...model,
+          drafts: { ...model.drafts, [key]: draft === "" ? path : `${draft.trimEnd()} ${path}`, [`attach:${message.id}`]: "" },
+          chatOpen: { ...model.chatOpen, [`${message.id}:attach`]: false },
+        })
+      }
+      case "SentChat": {
+        const terminal = agentById(world, message.id)
+        const key = `chat:${message.id}`
+        const text = draftOf(model, key).trim()
+        if (!terminal || text === "") return model
+        const drafts = { ...model.drafts, [key]: "" }
+        const command = slashCommands.find((one) => text === one.name || text.startsWith(`${one.name} `))
+        if (command) {
+          const said =
+            command.name === "/compact"
+              ? "Compacted the conversation: 41k tokens down to 6k."
+              : command.name === "/clear"
+                ? "Cleared the conversation."
+                : command.name === "/model"
+                  ? `Model: ${world.details[terminal.address]?.model ?? "claude-opus-5-5"}`
+                  : "Reviewing the branch's changes."
+          const next = withDetail(withLines(world, terminal.address, [{ kind: "dim", text }]), terminal.address, (detail) =>
+            detail.chat ? { ...detail, chat: [...detail.chat, { kind: "note" as const, text: said }] } : detail,
+          )
+          return $.set({ ...model, world: next, drafts })
+        }
+        // Typed into the session's terminal: a bracketed paste, then Enter.
+        const next = withLines(withTerminal(world, terminal.address, working(now)), terminal.address, [{ kind: "prompt", text }])
+        return $.set({ ...model, world: next, drafts }).run(finishLater(terminal.address, 10000))
+      }
+      case "InterruptedAgent": {
+        const terminal = agentById(world, message.id)
+        if (!terminal || terminal.status?.state !== "working") return model
+        const next = withDetail(
+          withLines(
+            withTerminal(world, terminal.address, (t) => ({ ...t, status: { state: "idle", kind: null, msg: null }, statusMs: now })),
+            terminal.address,
+            [{ kind: "err", text: "Interrupted by user" }],
+          ),
+          terminal.address,
+          (detail) =>
+            detail.chat
+              ? { ...detail, chat: [...detail.chat.filter((e, i, all) => !(i === all.length - 1 && e.kind === "note")), { kind: "interrupted" as const }] }
+              : detail,
+        )
+        return $.set({ ...model, world: next })
+      }
       case "ClickedSplit":
         return split(message.id)
       case "PressedSplit": {
@@ -1725,6 +1828,8 @@ export const App = Html.component({
       // ⌘I is today's "New terminal…"; ⌘D splits the agent on screen.
       { key: "i", mod: true, whileTyping: true, whileModal: true, message: AppMessage.OpenedCreator({ kind: "terminal", path: "" }) },
       { key: "d", mod: true, whileTyping: true, message: AppMessage.PressedSplit() },
+      { key: "j", mod: true, shift: true, whileTyping: true, message: AppMessage.PressedAgentView() },
+      { key: "J", mod: true, shift: true, whileTyping: true, message: AppMessage.PressedAgentView() },
       { key: "l", mod: true, shift: true, whileTyping: true, message: AppMessage.CycledMode() },
       { key: "L", mod: true, shift: true, whileTyping: true, message: AppMessage.CycledMode() },
       { key: "Enter", mod: true, shift: true, whileTyping: true, message: AppMessage.PressedExpand() },

@@ -143,6 +143,10 @@ export const AppModel = Schema.Struct({
   themeCard: Schema.String,
   editingTheme: Schema.NullOr(Schema.String),
   importProblems: Schema.Array(Schema.String),
+  /** Chat or Terminal, per agent: what its page shows. */
+  agentView: Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
+  /** Open disclosures in a chat (thinking, tool calls, runs, tasks, the todo dock), by `<agent>:<event>`. */
+  chatOpen: Schema.Record(Schema.String, Schema.Boolean),
   /** Counts everything the mock makes, so each gets a fresh id. */
   made: Schema.Number,
 })
@@ -165,3 +169,8 @@ export const activeTheme = (model: AppModel): ThemeDef => {
 /** A theme's texture, backdrop and dim: the person's choice, else the theme's defaults. */
 export const prefsOf = (model: AppModel, theme: ThemeDef) =>
   model.appearance.prefs[theme.id] ?? { texture: theme.texture, backdrop: theme.backdrop, dim: theme.dim }
+
+/** What an agent's page shows: its choice, else Chat for a Claude Code agent and Terminal for anything else. */
+export const viewOf = (model: AppModel, terminal: { readonly name: string | null; readonly address: string; readonly program: string | null; readonly labels: Readonly<Record<string, string>> }): "chat" | "terminal" =>
+  model.agentView[terminal.name ?? terminal.address] ??
+  (terminal.program === "claude" && terminal.labels["lasso.kind"] !== "terminal" ? "chat" : "terminal")

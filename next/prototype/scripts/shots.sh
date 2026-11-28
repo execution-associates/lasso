@@ -33,9 +33,9 @@ done
 for theme in "dark 0" "light 1"; do
   set -- $theme
   scheme=(--blink-settings=preferredColorScheme=$2)
-  for size in "1440 900 1440" "400 860 400"; do
+  for size in "1440 900 1440" "1000 800 1000" "400 860 400"; do
     set -- $1 $size
-    for view in now:/now agent:/agent/lasso-7 bot-chat:/bot/jessica/threads appearance:/settings/appearance; do
+    for view in now:/now agent:/agent/lasso-7 agent-done:/agent/lasso-5 bot-chat:/bot/jessica/threads appearance:/settings/appearance; do
       shot "theme-$1-${view%%:*}-$4" "${view#*:}" "$2" "$3"
     done
     set -- $1

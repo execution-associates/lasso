@@ -3,8 +3,9 @@ import type { Terminal } from "../protocol.ts"
 import { childrenOf, idOf, starterOf, titleOf } from "../domain/fleet.ts"
 import { ago } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
-import type { AppModel } from "../model.ts"
+import { type AppModel, viewOf } from "../model.ts"
 import { Screen } from "./Screen.ts"
+import { ChatView } from "./Chat.ts"
 
 // herdr-core has no layout: a terminal started from inside another is its
 // child. The agent's page draws its children as splits beside it: to the
@@ -105,7 +106,10 @@ export const AgentWork = (h: Html.H<AppMessage>, model: AppModel, terminal: Term
   const horizontal = !(side !== false) && (model.railOpen ? model.atLeast1440 : model.atLeast1248)
   // Below, the agent keeps a little more, so its dialog fits.
   const arrangement = model.splits[id] ?? { size: horizontal ? splitDefault : splitDefaultBelow, tab: 0, pane: 0, expanded: null }
-  const main = Screen(h, model, terminal, model.world.details[terminal.address])
+  const main =
+    viewOf(model, terminal) === "chat"
+      ? ChatView(h, model, terminal)
+      : Screen(h, model, terminal, model.world.details[terminal.address])
   const stacked = side !== false
   if (kids.length === 0) {
     return h.div.class("work", side !== false && "work-split").children(h.div.class("work-main").children(main), side)

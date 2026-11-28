@@ -12,9 +12,10 @@ const topOf = (el) => (el ? Math.round((el.getBoundingClientRect().top / innerHe
 async function run() {
   const out = { width: innerWidth, height: innerHeight }
   await wait(600); location.hash = "#/agent/lasso-7"; await wait(600)
-  const term = document.querySelector(".term")
+  // The agent's own work surface: its chat by default, else its terminal.
+  const term = document.querySelector(".split-main, .work-main") ?? document.querySelector(".term")
   out.agentTerminal = pct(term); out.agentTerminalTop = topOf(term)
-  const dialog = document.querySelector(".td")
+  const dialog = document.querySelector(".chat-card") ?? document.querySelector(".td")
   out.dialogVisible = !!dialog && dialog.getBoundingClientRect().bottom <= innerHeight && dialog.getBoundingClientRect().top >= 0
   location.hash = "#/bot/jessica/threads/j-travel"; await wait(500)
   const msgs = document.querySelector(".msgs-scroll") ?? document.querySelector(".msgs"); out.botMessages = pct(msgs); out.botMessagesTop = topOf(msgs)

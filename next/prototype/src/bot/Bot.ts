@@ -15,7 +15,7 @@ import { JobForm } from "./JobForm.ts"
 const parsed = new Map<string, Markdown.Document>()
 
 /** A bot's reply as light Markdown, parsed once per text. */
-const Rich = (h: Html.H<AppMessage>, text: string) => {
+export const Rich = (h: Html.H<AppMessage>, text: string) => {
   let document = parsed.get(text)
   if (!document) {
     document = MarkdownParser.parseMarkdown(text)

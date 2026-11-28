@@ -10,6 +10,7 @@ const groups: ReadonlyArray<{ readonly title: string; readonly keys: ReadonlyArr
       ["⌘⇧O", "New Scratch agent"],
       ["⌘I", "New terminal"],
       ["⌘D", "Split: a shell beside the agent on screen"],
+      ["⌘⇧J", "An agent: Chat or Terminal"],
       ["⌘⇧Enter", "Expand the focused split over the others, or restore"],
       ["Alt J", "Next thing that needs you"],
       ["⌘B", "Hide or show the sidebar"],
@@ -33,6 +34,8 @@ const groups: ReadonlyArray<{ readonly title: string; readonly keys: ReadonlyArr
     keys: [
       ["⌘ Enter", "Create the agent"],
       ["Enter", "Send"],
+      ["Esc", "In an agent's chat while it works: interrupt"],
+      ["/", "In an agent's chat: Claude Code's commands"],
       ["Shift Enter", "New line in a message"],
     ],
   },

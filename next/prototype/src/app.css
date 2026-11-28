@@ -5340,3 +5340,389 @@ a.card-who:hover .card-who-name {
 .app[data-backdrop] :is(.field, .compose-box, .jump, .composer-box) {
   background-color: color-mix(in srgb, var(--ink) 94%, var(--fg));
 }
+
+/* --------------------------------------------------------------- agent chat */
+
+.chat-view {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--stage);
+}
+
+.app[data-backdrop] .chat-view {
+  background-color: color-mix(in srgb, var(--stage) 86%, transparent);
+}
+
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.chat-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 860px;
+  padding: 16px var(--pad) 12px;
+}
+
+.chat-user {
+  align-self: flex-end;
+  max-width: 80%;
+  margin-top: 10px;
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  border: 1px solid var(--rule);
+  color: var(--white);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-text {
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.6;
+  max-width: 72ch;
+}
+
+.chat-fold {
+  min-width: 0;
+}
+
+.chat-fold-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 4px 2px 0;
+  background: none;
+  border: none;
+  text-align: left;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.chat-fold-head:hover {
+  color: var(--white);
+}
+
+.chat-fold-head .caret {
+  flex: none;
+  width: 5px;
+  height: 5px;
+}
+
+.chat-thought {
+  font-style: italic;
+}
+
+.chat-thinking {
+  margin: 2px 0 6px 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: 13px;
+  font-style: italic;
+  max-width: 72ch;
+}
+
+.chat-tool {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.chat-verb {
+  flex: none;
+  color: var(--white);
+  font-weight: 500;
+}
+
+.chat-target {
+  min-width: 0;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-summary {
+  flex: none;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.chat-counts {
+  display: inline-flex;
+  gap: 6px;
+  flex: none;
+}
+
+.chat-io {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 8px 14px;
+}
+
+.chat-io-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.chat-pre {
+  margin: 2px 0 0;
+  padding: 6px 10px;
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  border: 1px solid var(--rule);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.chat-run {
+  margin: 2px 0 6px 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--rule);
+}
+
+.chat-edit .chat-diff {
+  margin: 2px 0 8px 14px;
+}
+
+.chat-diff {
+  border: 1px solid var(--rule);
+  background: var(--stage);
+  overflow-x: auto;
+  max-height: 240px;
+}
+
+.chat-task {
+  margin: 2px 0 6px 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--rule);
+  display: grid;
+  gap: 4px;
+}
+
+.chat-spawn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  padding: 4px 0;
+}
+
+.chat-spawn .mono {
+  color: var(--white);
+}
+
+.chat-rollup {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: baseline;
+  gap: 10px;
+  margin: 4px 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--faint);
+  font-size: 13px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.chat-rollup:hover {
+  border-color: var(--peach);
+}
+
+.chat-rollup-open {
+  color: var(--peach);
+  font-size: 12px;
+}
+
+.chat-interrupted,
+.chat-note {
+  align-self: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.chat-interrupted {
+  color: var(--coral);
+}
+
+.chat-card {
+  margin-top: 8px;
+  max-width: 720px;
+}
+
+.chat-working {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.chat-working-text {
+  min-width: 0;
+}
+
+.todos-dock {
+  flex: none;
+  margin: 0 var(--pad);
+  max-width: 820px;
+  border-top: 1px solid var(--rule);
+  padding-top: 4px;
+}
+
+.todos-head {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  color: var(--text);
+}
+
+.todos {
+  display: grid;
+  gap: 3px;
+  margin: 2px 0 6px 14px;
+  font-size: 13px;
+}
+
+.todo {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--text);
+}
+
+.todo-box {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--outline);
+  transform: translateY(1px);
+}
+
+.todo-done {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--faint);
+}
+
+.todo-done .todo-box {
+  background: var(--muted);
+  border-color: var(--muted);
+}
+
+.todo-active {
+  color: var(--white);
+  font-weight: 500;
+}
+
+.todo-active .todo-box {
+  border-color: var(--peach);
+  box-shadow: inset 0 0 0 2px var(--stage), inset 0 0 0 5px var(--peach);
+}
+
+.chat-compose {
+  position: relative;
+  max-width: 852px;
+}
+
+.compose-box .attach {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  align-self: flex-end;
+}
+
+.slash-list {
+  position: absolute;
+  bottom: calc(100% - 2px);
+  left: var(--pad);
+  z-index: 6;
+  min-width: 320px;
+  background: var(--ink-deep);
+  border: 1px solid var(--faint);
+  box-shadow: var(--shadow);
+  padding: 4px 0;
+}
+
+.slash-item {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  width: 100%;
+  padding: 6px 12px;
+  background: none;
+  border: none;
+  text-align: left;
+  font-size: 13px;
+  color: var(--white);
+}
+
+.slash-item:hover,
+.slash-item:focus-visible {
+  background: var(--peach-tint);
+  outline: none;
+}
+
+.attach-row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.attach-field {
+  flex: 1;
+}
+
+.view-toggle {
+  flex: none;
+}
+
+@media (max-width: 859.98px) {
+  .chat-user {
+    max-width: 92%;
+  }
+
+  .view-toggle .seg-item {
+    padding: 0 8px;
+  }
+
+  .slash-list {
+    left: 0;
+    right: 0;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 859.98px) {
+  .bar .view-toggle {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 859.98px) {
+  .bar .changes-toggle {
+    display: none;
+  }
+}
