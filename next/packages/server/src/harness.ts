@@ -1,0 +1,160 @@
+// The programs an agent can run: Claude Code, and Oh My Pi (omp), launched as
+// the current lasso launches them (its harness.go, ompmodels.go, ompplan.go).
+// Agents only: bots are Claude Code.
+
+export type HarnessId = "claude" | "omp"
+
+export interface Harness {
+  readonly id: HarnessId
+  readonly label: string
+  /** Its thinking levels, cheapest first; none for a harness lasso does not set one for. */
+  readonly effortLevels: ReadonlyArray<string>
+  /** Models to offer: the host's own where it has them, else these. Any id may be typed. */
+  readonly models: ReadonlyArray<string>
+  /** A role alias (`@slow`) and the model it stands for, for the picker's hint. */
+  readonly aliases: Readonly<Record<string, string>>
+  readonly planMode: boolean
+  readonly advisor: boolean
+}
+
+/**
+ * omp's --thinking ladder: pi-catalog's levels plus "off" (no reasoning) and
+ * "auto" (omp picks per turn), "auto" last so the ladder stays cheapest-first.
+ */
+export const ompEffortLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]
+
+/** For a host where omp has never run: exact provider/id selectors. */
+export const ompFallbackModels = [
+  "openai-codex/gpt-5.6-sol",
+  "openai-codex/gpt-5.6-terra",
+  "anthropic/claude-fable-5",
+  "anthropic/claude-opus-5",
+]
+
+export const claudeHarness: Harness = {
+  id: "claude",
+  label: "Claude Code",
+  effortLevels: [],
+  models: [],
+  aliases: {},
+  planMode: false,
+  advisor: false,
+}
+
+/** The omp harness, its models from the host's omp config when there is one. */
+export const ompHarness = (config: string | undefined): Harness => {
+  const { models, aliases } =
+    config === undefined ? { models: [], aliases: {} } : ompRoleModels(config)
+  return {
+    id: "omp",
+    label: "Oh My Pi",
+    effortLevels: ompEffortLevels,
+    models: models.length > 0 ? models : ompFallbackModels,
+    aliases: models.length > 0 ? aliases : {},
+    planMode: true,
+    advisor: true,
+  }
+}
+
+/** Whether a level is a rung on omp's ladder. */
+export const ompEffortLevel = (level: string): boolean =>
+  ompEffortLevels.includes(level.trim().toLowerCase())
+
+/**
+ * A role assignment as an `omp --model` value: a trailing ":<level>" that is
+ * one of omp's levels is dropped (lasso has its own effort field), and any
+ * other colon is part of the id (openrouter's "…:free").
+ */
+export const ompModelSelector = (raw: string): string => {
+  const selector = raw.trim()
+  const colon = selector.lastIndexOf(":")
+  if (colon <= 0 || !ompEffortLevel(selector.slice(colon + 1))) return selector
+  return selector.slice(0, colon).trim()
+}
+
+type Yaml = Record<string, unknown>
+
+const mapping = (value: unknown): Array<[string, unknown]> =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? Object.entries(value as Yaml)
+    : []
+
+/**
+ * The models a host's omp is configured to use, from its config.yml: each
+ * named role's @alias first, in config order, then the concrete selectors
+ * (roles, per-task-agent overrides, each fallback chain), deduplicated.
+ * A file that does not parse gives nothing, and the fallback list stands in.
+ */
+export const ompRoleModels = (
+  text: string,
+): { models: ReadonlyArray<string>; aliases: Readonly<Record<string, string>> } => {
+  let config: Yaml
+  try {
+    const parsed: unknown = Bun.YAML.parse(text)
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { models: [], aliases: {} }
+    }
+    config = parsed as Yaml
+  } catch {
+    return { models: [], aliases: {} }
+  }
+  const models: Array<string> = []
+  const seen = new Set<string>()
+  const aliases: Record<string, string> = {}
+  const add = (raw: unknown): string => {
+    if (typeof raw !== "string") return ""
+    const selector = ompModelSelector(raw)
+    // A wildcard ("google/*") matches models without naming one: not a selector.
+    if (selector === "" || selector.includes("*")) return ""
+    if (!seen.has(selector)) {
+      seen.add(selector)
+      models.push(selector)
+    }
+    return selector
+  }
+  for (const [role, value] of mapping(config.modelRoles)) {
+    const selector = add(value)
+    if (role.trim() !== "" && selector !== "") aliases[`@${role.trim()}`] = selector
+  }
+  for (const [, value] of mapping((config.task as Yaml | undefined)?.agentModelOverrides))
+    add(value)
+  for (const [, chain] of mapping((config.retry as Yaml | undefined)?.fallbackChains)) {
+    if (Array.isArray(chain)) for (const one of chain) add(one)
+    else add(chain)
+  }
+  return { models: [...Object.keys(aliases), ...models], aliases }
+}
+
+/** The plan-mode overlay: omp has no flag for it, so `--config` merges this over the user's config for one run. */
+export const ompPlanOverlay = `# lasso's omp overlay: start this session in plan mode (enabled gates defaultOnStartup).
+plan:
+  enabled: true
+  defaultOnStartup: true
+`
+
+export interface OmpLaunch {
+  readonly prompt: string
+  readonly model?: string | undefined
+  readonly effort?: string | undefined
+  readonly advisor?: boolean | undefined
+  /** A config overlay to merge for this run (plan mode), as a path on the agent's machine. */
+  readonly overlay?: string | undefined
+}
+
+/**
+ * omp's argv for an agent, as the current lasso builds it: --yolo (omp's
+ * skip-permissions; lasso's worktrees are isolated already), the overlay
+ * first, then the model, thinking and advisor, and the prompt after "--" so
+ * no value-taking flag swallows it.
+ */
+export const ompArgv = (launch: OmpLaunch): ReadonlyArray<string> => {
+  const argv = ["omp", "--yolo"]
+  if (launch.overlay) argv.push("--config", launch.overlay)
+  const model = launch.model?.trim()
+  if (model) argv.push("--model", model)
+  const effort = launch.effort?.trim()
+  if (effort) argv.push("--thinking", effort)
+  if (launch.advisor) argv.push("--advisor")
+  if (launch.prompt !== "") argv.push("--", launch.prompt)
+  return argv
+}

@@ -32,6 +32,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   close_agent: "open",
   list_projects: "open",
   list_branches: "open",
+  list_harnesses: "open",
   // Itself, read only: changing a bot is the admin's.
   get_bot: "self",
   list_bot_env: "self",

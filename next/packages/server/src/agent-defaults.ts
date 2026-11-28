@@ -21,6 +21,11 @@ export interface AgentDefaults {
   /** A machine herdr-core knows; absent: this one. */
   readonly machine?: string
   readonly profile?: string
+  /** What the agent runs: claude (absent) or omp. */
+  readonly harness?: "claude" | "omp"
+  /** omp's model and thinking level picked last (Claude Code takes a profile instead). */
+  readonly ompModel?: string
+  readonly ompEffort?: string
   readonly projects: Readonly<Record<string, ProjectDefaults>>
 }
 
@@ -30,6 +35,9 @@ export interface DefaultsChange {
   readonly project?: string | null
   readonly machine?: string | null
   readonly profile?: string | null
+  readonly harness?: "claude" | "omp" | null
+  readonly ompModel?: string | null
+  readonly ompEffort?: string | null
 }
 
 export interface ProjectChange {
@@ -85,11 +93,15 @@ export class AgentDefaultsStore {
       }
     }
     const kind = text(raw.kind)
+    const harness = text(raw.harness)
     return compact<AgentDefaults>({
       kind: kind !== undefined && kinds.includes(kind) ? (kind as AgentKindDefault) : undefined,
       project: text(raw.project),
       machine: text(raw.machine),
       profile: text(raw.profile),
+      harness: harness === "claude" || harness === "omp" ? harness : undefined,
+      ompModel: text(raw.ompModel),
+      ompEffort: text(raw.ompEffort),
       projects,
     })
   }

@@ -233,6 +233,7 @@ test("a bot's tools are the agent tools, itself, and only its granted browsers",
       "list_bot_skills",
       "list_branches",
       "list_browsers",
+      "list_harnesses",
       "list_projects",
       "read_agent",
       "send_agent",
@@ -336,6 +337,62 @@ test("no /api route is served by hand: each is an action, chat's, or named in no
 })
 
 // ---- the same action, as a route and as a tool --------------------------------
+
+test("an omp agent runs omp as the current lasso does, labelled, with its plan-mode overlay", async () => {
+  const { tool, runs } = world()
+  const home = mkdtempSync(join(tmpdir(), "lasso-omp-home-"))
+  const was = process.env.HOME
+  process.env.HOME = home
+  try {
+    const made = await tool("create_agent", {
+      project: "lasso",
+      prompt: "say hi",
+      checkout: "none",
+      harness: "omp",
+      model: "@slow",
+      effort: "high",
+      planMode: true,
+    })
+    expect(made.error).toBeFalsy()
+    const argv = runs[0]?.argv as Array<string>
+    expect(argv.slice(0, 3)).toEqual(["omp", "--yolo", "--config"])
+    expect(readFileSync(argv[3]!, "utf8")).toContain("defaultOnStartup: true")
+    expect(argv.slice(4)).toEqual(["--model", "@slow", "--thinking", "high", "--", "say hi"])
+    expect(runs[0]).toMatchObject({ labels: { "lasso.harness": "omp" }, stay: true })
+  } finally {
+    process.env.HOME = was
+    rmSync(home, { recursive: true, force: true })
+  }
+  // A profile is Claude Code's; omp's levels are its own; omp's options are not claude's.
+  const profiled = await tool("create_agent", {
+    project: "lasso",
+    prompt: "x",
+    checkout: "none",
+    harness: "omp",
+    profile: "cyber",
+  })
+  expect(profiled.text).toContain("omp uses its own providers")
+  expect(
+    (await tool("create_agent", { project: "lasso", prompt: "x", harness: "omp", effort: "ultra" }))
+      .text,
+  ).toContain("omp's thinking levels")
+  expect(
+    (await tool("create_agent", { project: "lasso", prompt: "x", model: "y" })).text,
+  ).toContain("omp's")
+  // The harnesses, omp's models from this machine's config or the fallback list.
+  const listed = (await tool("list_harnesses")).json() as {
+    harnesses: Array<{ id: string; models: Array<string>; effortLevels: Array<string> }>
+  }
+  expect(listed.harnesses.map((one) => one.id)).toEqual(["claude", "omp"])
+  expect(listed.harnesses[1]?.effortLevels).toContain("auto")
+  expect(listed.harnesses[1]?.models.length).toBeGreaterThan(0)
+  // The dialog remembers the harness and omp's picks.
+  const saved = (
+    await tool("set_agent_defaults", { harness: "omp", ompModel: "@slow", ompEffort: "high" })
+  ).json()
+  expect(saved).toMatchObject({ harness: "omp", ompModel: "@slow", ompEffort: "high" })
+  expect((await tool("set_agent_defaults", { ompEffort: "ultra" })).error).toBe(true)
+})
 
 test("the agent tools keep their arguments and bounds", async () => {
   const { tool, calls, runs } = world()
