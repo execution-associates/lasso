@@ -11,6 +11,10 @@ export const AppRoute = Route.union({
   Terminal: Route.make("/t/*"),
   Bots: Route.make("/bots"),
   Bot: Route.make("/bots/:name", { params: { name: Schema.String } }),
+  BotThread: Route.make("/bots/:name/threads/:thread", {
+    params: { name: Schema.String, thread: Schema.String },
+  }),
+  Access: Route.make("/access"),
   Machines: Route.make("/machines"),
   Models: Route.make("/models"),
   NotFound: Route.make("/*"),
@@ -21,11 +25,16 @@ export const nowRoute = AppRoute.Now()
 export const botsRoute = AppRoute.Bots()
 export const machinesRoute = AppRoute.Machines()
 export const modelsRoute = AppRoute.Models()
+export const accessRoute = AppRoute.Access()
 
 export const terminalRoute = (address: string): AppRoute =>
   AppRoute.Terminal({ params: { "*": address } })
 
 export const botRoute = (name: string): AppRoute => AppRoute.Bot({ params: { name } })
+
+/** One of a bot's threads, open on the bot's page. */
+export const botThreadRoute = (name: string, thread: string): AppRoute =>
+  AppRoute.BotThread({ params: { name, thread } })
 
 /** Where a terminal is shown: a bot's on its own page, any other on the stage. */
 export const routeOf = (terminal: Terminal): AppRoute => {

@@ -1389,6 +1389,73 @@ a.list-open:hover {
   padding: 20px 14px;
 }
 
+/* A bot's ask: why it asks, what a tool call would run, and an answer in the person's own words. */
+.card-why {
+  margin: -6px 0 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.card-pre {
+  max-height: 180px;
+  margin: -4px 0 12px;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  font: 12px/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.card-actions a.action {
+  text-decoration: none;
+}
+
+.ask-other {
+  display: flex;
+  gap: 8px;
+}
+
+.ask-other .field-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A dropped ask: one quiet line while the drop can be taken back. */
+.ask-dropped {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 0 2px;
+  color: var(--muted);
+}
+
+.ask-undo {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.ask-dropped-what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ask-dropped-error {
+  flex: none;
+  color: var(--error);
+}
+
 /* One thumb: full-width cards, 44px targets, a launcher that stacks. */
 @media (max-width: 640px) {
   body {
@@ -1748,5 +1815,27 @@ a.list-open:hover {
 
   .bar > .bar-cwd {
     display: none;
+  }
+
+  .ask-other {
+    flex-wrap: wrap;
+  }
+
+  .ask-other .field-input {
+    flex-basis: 100%;
+  }
+
+  .ask-other .action {
+    flex: 1;
+  }
+
+  .ask-dropped {
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .ask-undo {
+    min-height: 44px;
+    padding: 0 6px;
   }
 }
