@@ -5,7 +5,8 @@
   "scripts": {
     "check": "tsc -p .",
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "test": "vitest run"
   },
   "dependencies": {
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0",
@@ -15,6 +16,9 @@
     "effect": "^4.1.7"
   },
   "devDependencies": {
-    "vite": "latest"
+    "@effect/vitest": "^4.1.7",
+    "happy-dom": "^21.0.4",
+    "vite": "latest",
+    "vitest": "^5.1.2"
   }
 }

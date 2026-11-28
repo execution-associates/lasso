@@ -28,8 +28,9 @@ The work spans three repositories:
 - [x] Terminal over a websocket: output, keys, resize, focus (`main.ts`)
 - [x] Local guard: unknown host 421, cross-site 403, a link from another site still opens the page (`guard.ts`)
 - [x] Effect UI app with a fleet strip and a live xterm.js terminal
-- [x] Watch terminals lasso did not start, scaled to fit, until the person takes one over, so looking never resizes them (not yet seen in a browser)
-- [ ] Reconnect a terminal when its stream drops or the terminal restarts
+- [x] Watch terminals lasso did not start, scaled to fit, until the person takes one over, so looking never resizes them
+- [x] Reconnect a terminal when its stream drops or the terminal restarts, 0.5s to 5s apart; the fleet stream recovers and says when herdr-core is not connected
+- [x] UI split into `App`, `now/Now`, `deck/Deck` and `deck/Strip`, the queue's rules pure in `domain/` (27 UI tests: `bun run test` in `packages/ui`, vitest with happy-dom)
 - [x] Tests for the frame codec, the fleet's event handling and the guard (32 server tests in all)
 - [x] oxlint and oxfmt for lint and format
 - [x] mise tasks: install, check, test, format, build, deploy
@@ -47,18 +48,22 @@ The work spans three repositories:
 - [x] One queue for what needs you: agent questions and finished work, from herdr-core's status
 - [ ] Permission prompts and bot asks in the same queue
 - [x] Answer a question from its card: one button per option, refused when the question is no longer on screen
-- [ ] Keys for the options; multi-question dialogs
+- [x] Keys on Now: `1`-`9` for the first question's options, `Enter` opens the first card, `d` dismisses the first finished one, `/` goes to the prompt
+- [ ] Multi-question dialogs
 - [x] Working and quiet lists
-- [ ] Park and close for idle agents; "seen" kept on the server, not per browser
+- [x] Close on finished cards and quiet rows, only for terminals lasso started
+- [ ] Park for idle agents; "seen" kept on the server, not per browser
 - [x] Start an agent from a folder and a prompt
-- [ ] Pick the project by name; start in a fresh checkout
+- [x] Pick the project by name from a filtered list, or type a path; the last one is remembered per browser
+- [ ] Start in a fresh checkout
 
 ### Deck (terminals)
 
 - [x] Fleet strip grouped by project with status dots
 - [x] One focused terminal, full size
-- [ ] Live peeks of the other terminals that are moving
-- [ ] Jump to the next terminal that needs you
+- [x] Live peeks of the other terminals that need you or are working: up to four, watch only, in a column that collapses
+- [x] Jump to the next terminal that needs you (`Alt+J`), and to Now (`Alt+N`), from inside a terminal too
+- [x] Phone width: thumb-sized cards and targets on Now, a strip that scrolls, no peeks
 - [ ] Changes, Files and Browser faces beside Terminal
 - [ ] Layouts beyond focus and peek (tiles), kept per project
 

@@ -1,0 +1,39 @@
+import type { Terminal } from "./fleet.ts"
+
+/** A live, quiet terminal for tests; pass what the test is about. */
+export const terminal = (address: string, fields: Partial<Terminal> = {}): Terminal => ({
+  address,
+  name: address,
+  title: "",
+  cwd: "/work/app",
+  program: "claude",
+  live: true,
+  status: null,
+  statusMs: null,
+  turn: 0,
+  labels: {},
+  cols: 120,
+  rows: 40,
+  createdMs: 0,
+  ...fields,
+})
+
+export const blocked = (address: string, statusMs: number, msg: string | null = null): Terminal =>
+  terminal(address, {
+    status: { state: "blocked", kind: msg === null ? "permission" : "question", msg },
+    statusMs,
+  })
+
+export const done = (address: string, statusMs: number, fields: Partial<Terminal> = {}): Terminal =>
+  terminal(address, {
+    status: { state: "done", kind: null, msg: "All green." },
+    statusMs,
+    turn: 1,
+    ...fields,
+  })
+
+export const working = (address: string): Terminal =>
+  terminal(address, { status: { state: "working", kind: null, msg: null }, statusMs: 1 })
+
+/** A terminal lasso started. */
+export const lassos = { "lasso.kind": "agent" }
