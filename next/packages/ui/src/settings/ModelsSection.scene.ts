@@ -13,6 +13,7 @@ import {
   ModelsSectionMessage,
   SaveModels,
 } from "./ModelsSection.ts"
+import { NamingPanel, NamingPanelEvents } from "./NamingPanel.ts"
 
 const settings = {
   gateway: { url: "https://gw.example" },
@@ -229,6 +230,15 @@ describe("ModelsSection", () => {
         s.expect(field("Subagent 1 name")).toHaveValue("writer")
         s.resolve(SaveModels, ModelsSectionMessage.FailedSaveModels({ reason: "no" }))
       }),
+  )
+
+  it.effect("the Naming panel sits among the Models panels, and its notices reach the shell", () =>
+    Effect.gen(function* () {
+      const s = yield* section()
+      s.childEmit(NamingPanel, NamingPanelEvents.Noticed({ text: "Saved naming." })).emitted(
+        SettingsSectionEvents.Noticed({ text: "Saved naming." }),
+      )
+    }),
   )
 
   it.effect("settings that cannot be read say why", () =>

@@ -131,6 +131,39 @@ export const removeDevice = (id: string) => ignored("DELETE", `/api/push/devices
 /** OWED: `POST /api/push/devices/:id/test`, no body: a test notification to that device. Answers anything. */
 export const testDevice = (id: string) => ignored("POST", `/api/push/devices/${segment(id)}/test`)
 
+// ------------------------------------------------------------------ naming
+
+/**
+ * What lasso asks for its own small errands: the titles of new agents (from
+ * their prompt) and of terminals (from their command and folder).
+ */
+export const NamingSettings = Schema.Struct({
+  /** The model asked first, as `<provider>/<model>`; empty asks none. */
+  model: Schema.String,
+  /** What serves when the model cannot: `clis` (claude -p, then codex, opencode, omp, pi) or `none`. */
+  fallback: Schema.String,
+  /** Whether new agents are named from their prompt. */
+  agents: Schema.Boolean,
+  /** Whether terminals are named from their command and folder. */
+  terminals: Schema.Boolean,
+})
+export type NamingSettings = typeof NamingSettings.Type
+
+/** A test's answer: the title the errand gave, and how long it took. */
+export const NamingTest = Schema.Struct({ title: Schema.String, ms: Schema.Number })
+export type NamingTest = typeof NamingTest.Type
+
+/** OWED: `GET /api/naming` answers a `NamingSettings`. */
+export const loadNaming = () => send(Schema.decodeUnknownSync(NamingSettings))("GET", "/api/naming")
+
+/** OWED: `PUT /api/naming` with a whole `NamingSettings`; answers the `NamingSettings` it kept. */
+export const saveNaming = (naming: NamingSettings) =>
+  send(Schema.decodeUnknownSync(NamingSettings))("PUT", "/api/naming", naming)
+
+/** OWED: `POST /api/naming/test {prompt}` names that prompt as a new agent would be; answers `{title, ms}`. */
+export const testNaming = (prompt: string) =>
+  send(Schema.decodeUnknownSync(NamingTest))("POST", "/api/naming/test", { prompt })
+
 // ---------------------------------------------------------------- machines
 
 /**

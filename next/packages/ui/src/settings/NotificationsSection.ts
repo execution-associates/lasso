@@ -3,7 +3,9 @@ import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { type KindDef, notifyKinds } from "../domain/notify.ts"
 import { remember, remembered } from "../storage.ts"
-import { Mark } from "../ui.ts"
+import { Button } from "../ui/Button.ts"
+import { Form, FormRow } from "../ui/FormRow.ts"
+import { Intro, Panel, PanelStack } from "../ui/Panel.ts"
 import {
   addDevice,
   loadPush,
@@ -14,6 +16,7 @@ import {
   testDevice,
 } from "./client.ts"
 import { SettingsSectionEvents } from "./events.ts"
+import { Empty, ErrorLine, State } from "./parts.ts"
 
 export const NotificationsSectionMessage = UiSchema.TaggedEnum({
   SucceededLoadPush: { push: PushState, here: Schema.NullOr(Schema.String) },
@@ -179,6 +182,8 @@ const NotificationsSectionModel = Schema.Struct({
 const addedOn = (at: number) =>
   new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" })
 
+const meta = (device: PushDevice) => `added ${addedOn(device.added_at)}`
+
 /**
  * Settings › Notifications: kinds by devices. Each browser registered for Web
  * Push picks which kinds interrupt it; a table at desktop widths (rows are
@@ -267,184 +272,223 @@ export const NotificationsSection = Html.component({
   },
   view: (h, model) => {
     const push = model.push
-    const head = h.div.class("section-head").children(
-      h.h2.class("section-label").children("Notifications"),
-      h.span
-        .class("muted small")
-        .children("What interrupts each device. Now shows everything either way."),
-      h.span.class("bar-spacer"),
-      push !== null &&
-        model.here === null &&
-        h.button
-          .class("button button-small button-primary")
-          .attr("type", "button")
-          .disabled(model.turningOn)
-          .on("click", M.ClickedTurnOn())
-          .children(model.turningOn ? "Turning on…" : "Turn on for this browser"),
-    )
-    const error =
-      model.error !== null &&
-      h.p.class("hint text-error").attr("role", "alert").children(model.error)
+    const panel = {
+      title: "Notifications",
+      description: "What interrupts each device. Now shows everything either way.",
+      actions:
+        push !== null && model.here === null
+          ? [
+              Button(h, {
+                kind: "primary",
+                label: model.turningOn ? "Turning on…" : "Turn on for this browser",
+              })
+                .disabled(model.turningOn)
+                .on("click", M.ClickedTurnOn()),
+            ]
+          : [],
+    }
+    const error = model.error !== null && ErrorLine(h, model.error)
     if (push === null) {
-      return h.div
-        .class("settings-body")
-        .children(
-          h.section
-            .class("setup-section")
-            .children(
-              head,
-              error,
-              model.absent
-                ? h.p
-                    .class("empty")
-                    .attr("role", "status")
-                    .children("Not available yet: this lasso does not send Web Push.")
-                : model.error === null && h.p.class("empty").children("Reading the devices…"),
-            ),
-        )
+      return PanelStack(
+        h,
+        Panel(
+          h,
+          panel,
+          error,
+          model.absent
+            ? Empty(h, "Not available yet: this lasso does not send Web Push.", true)
+            : model.error === null && Empty(h, "Reading the devices…"),
+        ),
+      )
     }
     const devices = push.devices
     const name = (device: PushDevice) =>
       device.id === model.here ? `This browser · ${device.name}` : device.name
+    const muted = (text: string) => h.span.class("text-12 text-muted").children(text)
     const preview = (kind: KindDef) =>
       h.div
-        .class("notif-preview")
+        .class(
+          "notif-preview flex max-w-field items-start gap-2 border border-faint bg-surface-deep px-3 py-2",
+        )
         .attr("aria-label", `Looks like: ${kind.preview.title}. ${kind.preview.body}`)
         .children(
-          h.span.class("notif-app").attr("aria-hidden", "true").children("L"),
           h.span
-            .class("notif-text")
+            .class(
+              "notif-app grid size-6 flex-none place-items-center bg-accent font-display text-12 font-bold text-surface",
+            )
+            .attr("aria-hidden", "true")
+            .children("L"),
+          h.span
+            .class("notif-text flex min-w-0 flex-col")
             .attr("aria-hidden", "true")
             .children(
-              h.span.class("notif-title").children(kind.preview.title),
-              h.span.class("notif-body").children(kind.preview.body),
+              h.span
+                .class("notif-title truncate-1 text-12 font-semibold text-strong")
+                .children(kind.preview.title),
+              h.span.class("notif-body text-12 text-ink").children(kind.preview.body),
             ),
         )
+    const kindText = (kind: KindDef) =>
+      h.span
+        .class("flex min-w-0 flex-col")
+        .children(
+          h.span.class("notif-kind-label text-14 font-medium text-strong").children(kind.label),
+          muted(kind.blurb),
+        )
     const kindSwitch = (device: PushDevice, kind: KindDef) =>
-      h.input
-        .attr("type", "checkbox")
-        .attr("role", "switch")
-        .class("check-box")
-        .attr("aria-label", `${kind.label} on ${name(device)}`)
-        .checked(device.kinds[kind.id] === true)
-        .on("change", M.ToggledKind({ device: device.id, kind: kind.id }))
-    const actions = (device: PushDevice) =>
-      h.span.class("device-actions").children(
-        h.button
-          .class("link-button")
-          .attr("type", "button")
-          .attr("aria-label", `Send a test to ${name(device)}`)
-          .on("click", M.ClickedSendTest({ id: device.id }))
-          .children("Send a test"),
-        h.button
-          .class("link-button")
-          .attr("type", "button")
-          .attr("aria-label", `Remove ${name(device)}`)
-          .on("click", M.ClickedRemoveDevice({ id: device.id }))
-          .children("Remove"),
+      h.label.class("switch switch-bare relative inline-flex flex-none cursor-pointer").children(
+        h.input
+          .attr("type", "checkbox")
+          .attr("role", "switch")
+          .class("check-box switch-input peer absolute size-control opacity-0")
+          .attr("aria-label", `${kind.label} on ${name(device)}`)
+          .checked(device.kinds[kind.id] === true)
+          .on("change", M.ToggledKind({ device: device.id, kind: kind.id })),
+        h.span.class("switch-track").attr("aria-hidden", "true"),
       )
-    return h.div.class("settings-body").children(
-      h.section.class("setup-section").children(
-        head,
+    const actions = (device: PushDevice, center: boolean) =>
+      h.span.class("device-actions flex gap-3", center && "justify-center").children(
+        Button(h, {
+          kind: "link",
+          label: "Send a test",
+          ariaLabel: `Send a test to ${name(device)}`,
+        }).on("click", M.ClickedSendTest({ id: device.id })),
+        Button(h, { kind: "link", label: "Remove", ariaLabel: `Remove ${name(device)}` }).on(
+          "click",
+          M.ClickedRemoveDevice({ id: device.id }),
+        ),
+      )
+    const head = "font-mono text-11 font-normal tracking-label text-muted"
+    return PanelStack(
+      h,
+      Panel(
+        h,
+        panel,
         error,
         devices.length === 0
-          ? h.p
-              .class("empty")
-              .children(
-                "No devices yet. Turn it on here, or open lasso on a phone and allow notifications.",
+          ? Empty(
+              h,
+              "No devices yet. Turn it on here, or open lasso on a phone and allow notifications.",
+            )
+          : h.div
+              .class(
+                "notif-grid-wrap table-wrap max-w-full overflow-x-auto @max-dialog/panel:hidden",
               )
-          : h.div.class("notif-grid-wrap table-wrap").children(
-              h.table.class("table notif-grid").children(
-                h.thead.children(
-                  h.tr.children(
-                    h.th.attr("scope", "col").children("Kind"),
-                    devices.map((device) =>
-                      h.th
-                        .key(device.id)
-                        .attr("scope", "col")
-                        .class("notif-device")
-                        .children(
-                          h.span.class("notif-device-name").children(name(device)),
-                          h.span.class("muted small").children(`added ${addedOn(device.added_at)}`),
-                          actions(device),
+              .children(
+                h.table
+                  .class("table notif-grid w-full table-fixed border-collapse text-13")
+                  .children(
+                    h.thead.children(
+                      h.tr.class("border-b border-line").children(
+                        h.th
+                          .attr("scope", "col")
+                          .class(head, "pb-2 pr-3 text-left align-bottom")
+                          .children("Kind"),
+                        devices.map((device) =>
+                          h.th
+                            .key(device.id)
+                            .attr("scope", "col")
+                            .class(
+                              "notif-device w-device px-3 pb-2 align-bottom font-normal last:pr-0",
+                            )
+                            .attr("title", name(device))
+                            .children(
+                              h.div
+                                .class("flex min-w-0 flex-col items-center gap-1")
+                                .children(
+                                  h.span
+                                    .class(
+                                      "notif-device-name w-full truncate-1 text-13 font-medium text-strong",
+                                    )
+                                    .children(name(device)),
+                                  h.span
+                                    .class("notif-device-meta w-full truncate-1 text-12 text-muted")
+                                    .children(meta(device)),
+                                  actions(device, true),
+                                ),
+                            ),
                         ),
+                      ),
                     ),
-                  ),
-                ),
-                h.tbody.children(
-                  notifyKinds.map((kind) =>
-                    h.tr.key(kind.id).children(
-                      h.th
-                        .attr("scope", "row")
-                        .class("notif-kind")
-                        .children(
-                          h.span.class("notif-kind-label").children(kind.label),
-                          h.span.class("muted small").children(kind.blurb),
-                          preview(kind),
+                    h.tbody.class("divide-y divide-line").children(
+                      notifyKinds.map((kind) =>
+                        h.tr.key(kind.id).children(
+                          h.th
+                            .attr("scope", "row")
+                            .class("notif-kind py-3 pr-3 text-left align-top font-normal")
+                            .children(
+                              h.div
+                                .class("flex flex-col gap-2")
+                                .children(kindText(kind), preview(kind)),
+                            ),
+                          devices.map((device) =>
+                            h.td
+                              .key(device.id)
+                              .class("notif-cell px-3 py-3 text-center align-top last:pr-0")
+                              .children(kindSwitch(device, kind)),
+                          ),
                         ),
-                      devices.map((device) =>
-                        h.td.key(device.id).class("notif-cell").children(kindSwitch(device, kind)),
                       ),
                     ),
                   ),
-                ),
               ),
-            ),
-        // On a phone: a section per device.
-        h.div.class("notif-phone").children(
+        // In a narrow panel: a section per device.
+        h.div.class("notif-phone hidden flex-col gap-6 @max-dialog/panel:flex").children(
           devices.map((device) =>
             h.section
               .key(device.id)
-              .class("notif-phone-device")
+              .class("notif-phone-device flex min-w-0 flex-col gap-2")
               .attr("aria-label", name(device))
               .children(
                 h.div
-                  .class("notif-phone-head")
+                  .class("notif-phone-head flex min-w-0 flex-col gap-1")
                   .children(
-                    h.h3.class("notif-device-name").children(name(device)),
-                    h.span.class("muted small").children(`added ${addedOn(device.added_at)}`),
-                    actions(device),
+                    h.h3
+                      .class("notif-device-name truncate-1 text-14 font-medium text-strong")
+                      .children(name(device)),
+                    h.span
+                      .class("notif-device-meta truncate-1 text-12 text-muted")
+                      .children(meta(device)),
+                    actions(device, false),
                   ),
-                h.ul.class("plain-list").children(
-                  notifyKinds.map((kind) =>
-                    h.li
-                      .key(kind.id)
-                      .class("notif-phone-kind")
-                      .children(
-                        h.label
-                          .class("notif-phone-label")
-                          .children(
-                            h.span.class("notif-kind-label").children(kind.label),
-                            h.span.class("muted small").children(kind.blurb),
-                            kindSwitch(device, kind),
-                          ),
-                        preview(kind),
-                      ),
+                h.ul
+                  .class("plain-list flex flex-col divide-y divide-line border-t border-line")
+                  .children(
+                    notifyKinds.map((kind) =>
+                      h.li
+                        .key(kind.id)
+                        .class("notif-phone-kind flex flex-col gap-2 py-3")
+                        .children(
+                          h.div
+                            .class("notif-phone-label flex items-center gap-3")
+                            .children(
+                              h.span.class("min-w-0 flex-1").children(kindText(kind)),
+                              kindSwitch(device, kind),
+                            ),
+                          preview(kind),
+                        ),
+                    ),
                   ),
-                ),
               ),
           ),
         ),
-        h.dl
-          .class("dl")
+        h.div
+          .class("border-t border-line pt-3")
           .children(
-            h.div
-              .class("dl-row")
-              .children(
-                h.dt.children("Push key"),
-                h.dd.children(
-                  h.span
-                    .class("state")
-                    .children(
-                      Mark(h, push.key ? "running" : "error"),
-                      push.key ? "this lasso's key is set; it never changes" : "missing",
-                    ),
+            Form(
+              h,
+              FormRow(
+                h,
+                { label: "Push key" },
+                State(
+                  h,
+                  push.key ? "running" : "error",
+                  push.key ? "this lasso's key is set; it never changes" : "missing",
                 ),
               ),
+            ),
           ),
-        h.p
-          .class("section-intro")
-          .children("A client's device gets push only for their bot, and is not listed here."),
+        Intro(h, "A client's device gets push only for their bot, and is not listed here."),
       ),
     )
   },

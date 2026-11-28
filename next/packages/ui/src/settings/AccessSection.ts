@@ -2,7 +2,13 @@ import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { botRoute, href } from "../routes.ts"
-import { Mark } from "../ui.ts"
+import { Tag } from "../ui/Badge.ts"
+import { Button } from "../ui/Button.ts"
+import { fieldClass } from "../ui/Field.ts"
+import { Form, FormRow } from "../ui/FormRow.ts"
+import { Panel, PanelStack } from "../ui/Panel.ts"
+import { List } from "../ui/Row.ts"
+import { Table, Trunc } from "../ui/Table.ts"
 import {
   AccessState,
   addAdmin,
@@ -13,6 +19,7 @@ import {
   saveSessionHours,
 } from "./client.ts"
 import { SettingsSectionEvents } from "./events.ts"
+import { AddForm, Confirm, Empty, ErrorLine, State } from "./parts.ts"
 
 export const AccessSectionMessage = UiSchema.TaggedEnum({
   SucceededLoadAccess: { access: AccessState },
@@ -192,224 +199,185 @@ export const AccessSection = Html.component({
   },
   view: (h, model) => {
     const access = model.access
-    const errorLine =
-      model.error !== null &&
-      h.p.class("hint text-error").attr("role", "alert").children(model.error)
+    const errorLine = model.error !== null && ErrorLine(h, model.error)
     if (access === null) {
-      return h.div
-        .class("settings-body")
-        .children(
-          h.section
-            .class("setup-section")
-            .children(
-              h.div
-                .class("section-head")
-                .children(h.h2.class("section-label").children("Cloudflare")),
-              errorLine,
-              model.absent
-                ? h.p
-                    .class("empty")
-                    .attr("role", "status")
-                    .children(
-                      "Not available yet: this lasso does not manage its Cloudflare Access front door.",
-                    )
-                : model.error === null && h.p.class("empty").children("Reading the front door…"),
-            ),
-        )
+      return PanelStack(
+        h,
+        Panel(
+          h,
+          { title: "Cloudflare" },
+          errorLine,
+          model.absent
+            ? Empty(
+                h,
+                "Not available yet: this lasso does not manage its Cloudflare Access front door.",
+                true,
+              )
+            : model.error === null && Empty(h, "Reading the front door…"),
+        ),
+      )
     }
-    const row = (
-      term: string,
-      value: Html.Element<AccessSectionMessage, never, any, any, any> | string,
-    ) => h.div.class("dl-row").children(h.dt.children(term), h.dd.children(value))
+    const mono = (text: string) => h.span.class("font-mono text-12 text-strong").children(text)
     const draft = model.admin.trim()
     const choices = sessionChoices.some(([hours]) => hours === access.sessionHours)
       ? sessionChoices
       : [...sessionChoices, [access.sessionHours, `${access.sessionHours} hours`] as const]
-    return h.div.class("settings-body").children(
+    return PanelStack(
+      h,
       errorLine,
-      h.section
-        .class("setup-section")
-        .children(
-          h.div.class("section-head").children(h.h2.class("section-label").children("Cloudflare")),
-          h.dl
-            .class("dl")
-            .children(
-              row("Team domain", h.span.class("mono").children(access.team)),
-              row("Account", access.account),
-              row(
-                "API token",
-                h.span
-                  .class("inline-status")
-                  .children(
-                    h.span
-                      .class("state")
-                      .children(
-                        Mark(h, access.connected ? "running" : "error"),
-                        access.connected ? "connected · can manage Access apps" : "not connected",
-                      ),
-                    h.button
-                      .class("button button-small button-quiet")
-                      .attr("type", "button")
-                      .on("click", M.ClickedReconnect())
-                      .children("Reconnect"),
-                  ),
-              ),
-              row("Public hostname", h.span.class("mono").children(access.hostname)),
-              row(
-                "Bot path",
-                h.span.children(
-                  h.span.class("mono").children("/b/<bot>/"),
-                  h.span.class("muted").children(" · each bot behind its own Access app"),
-                ),
-              ),
-            ),
-        ),
-      h.section.class("setup-section").children(
-        h.div
-          .class("section-head")
-          .children(
-            h.h2.class("section-label").children("Admins"),
+      Panel(
+        h,
+        { title: "Cloudflare" },
+        Form(
+          h,
+          FormRow(h, { label: "Team domain" }, mono(access.team)),
+          FormRow(h, { label: "Account" }, access.account),
+          FormRow(
+            h,
+            { label: "API token" },
             h.span
-              .class("muted small")
+              .class("inline-status flex flex-wrap items-center gap-x-3 gap-y-1")
               .children(
-                "Admins reach everything. Everyone else is a bot's client, set in that bot's Setup.",
+                State(
+                  h,
+                  access.connected ? "running" : "error",
+                  access.connected ? "connected · can manage Access apps" : "not connected",
+                ),
+                Button(h, { label: "Reconnect" }).on("click", M.ClickedReconnect()),
               ),
           ),
-        h.ul
-          .class("plain-list")
-          .attr("aria-label", "Admins")
-          .children(
-            access.admins.map((one) =>
-              h.li
-                .key(one)
-                .class("plain-row")
-                .children(
-                  h.span.class("mono").children(one),
-                  h.span.class("tag").children("admin"),
-                  model.confirming === one
-                    ? h.span.class("inline-confirm").children(
-                        `Remove ${one} as an admin?`,
-                        h.button
-                          .class("button button-small button-primary")
-                          .attr("type", "button")
-                          .on("click", M.ClickedConfirmRemoveAdmin({ email: one }))
-                          .children("Remove"),
-                        h.button
-                          .class("button button-small button-quiet")
-                          .attr("type", "button")
-                          .on("click", M.ClickedKeepAdmin())
-                          .children("Keep"),
-                      )
-                    : access.admins.length <= 1
-                      ? h.span.class("muted small").children("The last admin cannot be removed")
-                      : h.button
-                          .class("link-button")
-                          .attr("type", "button")
-                          .attr("aria-label", `Remove ${one}`)
-                          .on("click", M.ClickedRemoveAdmin({ email: one }))
-                          .children("Remove"),
-                ),
-            ),
-          ),
-        h.form
-          .class("inline-form")
-          .attr("novalidate", "")
-          .on("submit", M.SubmittedAdmin(), { preventDefault: true })
-          .children(
-            h.label.class("field-label").attr("for", h.id("admin")).children("Add an admin"),
-            h.div.class("inline-form-row").children(
-              h.input
-                .id(h.id("admin"))
-                .class("field")
-                .attr("type", "email")
-                .attr("autocomplete", "off")
-                .attr("placeholder", "name@example.com")
-                .value(model.admin)
-                .on("input", ({ value }) => M.UpdatedAdmin({ value })),
-              h.button
-                .class("button")
-                .attr("type", "submit")
-                .disabled(!emailShape.test(draft))
-                .children("Add admin"),
-            ),
-          ),
-      ),
-      h.section.class("setup-section").children(
-        h.div
-          .class("section-head")
-          .children(h.h2.class("section-label").children("Client sessions")),
-        h.dl.class("dl").children(
-          h.div.class("dl-row").children(
-            h.dt.children(h.label.attr("for", h.id("hours")).children("Stay signed in for")),
-            h.dd.children(
-              h.select
-                .id(h.id("hours"))
-                .class("field field-inline")
-                .value(String(access.sessionHours))
-                .on("change", ({ value }) => M.PickedSessionHours({ hours: Number(value) }))
-                .children(
-                  choices.map(([hours, label]) =>
-                    h.option.key(String(hours)).attr("value", String(hours)).children(label),
-                  ),
-                ),
+          FormRow(h, { label: "Public hostname" }, mono(access.hostname)),
+          FormRow(
+            h,
+            { label: "Bot path" },
+            h.span.children(
+              mono("/b/<bot>/"),
+              h.span.class("text-muted").children(" · each bot behind its own Access app"),
             ),
           ),
         ),
       ),
-      h.section.class("setup-section").children(
-        h.div
-          .class("section-head")
-          .children(
-            h.h2.class("section-label").children("Access applications"),
-            h.span.class("muted small").children("Lasso creates one per bot and keeps it in step."),
-          ),
-        access.bots.length === 0
-          ? h.p.class("empty").children("No bots, so no applications.")
-          : h.div.class("table-wrap").children(
-              h.table
-                .class("table")
-                .attr("aria-label", "Access applications")
-                .children(
-                  h.thead.children(
-                    h.tr.children(
-                      h.th.attr("scope", "col").children("Bot"),
-                      h.th.attr("scope", "col").children("Application"),
-                      h.th.attr("scope", "col").children("Path"),
-                      h.th.attr("scope", "col").class("num").children("Clients"),
-                      h.th.attr("scope", "col").children("Status"),
-                    ),
-                  ),
-                  h.tbody.children(
-                    access.bots.map((bot) =>
-                      h.tr.key(bot.name).children(
-                        h.th
-                          .attr("scope", "row")
-                          .children(
-                            h.a.attr("href", href(botRoute(bot.name, "setup"))).children(bot.name),
-                          ),
-                        h.td.class("mono small").children(bot.app),
-                        h.td.class("mono small").children(`${access.hostname}/b/${bot.name}/`),
-                        h.td
-                          .class("num")
-                          .children(bot.clients === undefined ? "" : String(bot.clients)),
-                        h.td.children(
-                          bot.drifted
-                            ? h.span.class("state text-error").children(
-                                "drifted ",
-                                h.button
-                                  .class("link-button")
-                                  .attr("type", "button")
-                                  .attr("aria-label", `Fix ${bot.name}'s application`)
-                                  .on("click", M.ClickedFixApp({ name: bot.name }))
-                                  .children("Fix"),
-                              )
-                            : h.span.class("state").children(Mark(h, "running"), "in step"),
-                        ),
+      Panel(
+        h,
+        {
+          title: "Admins",
+          description:
+            "Admins reach everything. Everyone else is a bot's client, set in that bot's Setup.",
+        },
+        List(
+          h,
+          { hook: "plain-list", divided: true, label: "Admins" },
+          ...access.admins.map((one) =>
+            h.li
+              .key(one)
+              .class(
+                "plain-row flex min-h-row flex-wrap items-center gap-x-3 gap-y-1 py-1 first:pt-0",
+              )
+              .children(
+                mono(one),
+                Tag(h, "admin"),
+                model.confirming === one
+                  ? h.span.class("ml-auto").children(
+                      Confirm(h, {
+                        question: `Remove ${one} as an admin?`,
+                        yes: "Remove",
+                        confirm: M.ClickedConfirmRemoveAdmin({ email: one }),
+                        no: "Keep",
+                        cancel: M.ClickedKeepAdmin(),
+                      }),
+                    )
+                  : access.admins.length <= 1
+                    ? h.span
+                        .class("ml-auto text-12 text-muted")
+                        .children("The last admin cannot be removed")
+                    : h.span.class("ml-auto").children(
+                        Button(h, {
+                          kind: "link",
+                          label: "Remove",
+                          ariaLabel: `Remove ${one}`,
+                        }).on("click", M.ClickedRemoveAdmin({ email: one })),
                       ),
-                    ),
-                  ),
+              ),
+          ),
+        ),
+        AddForm(
+          h,
+          { label: "Add an admin", for: h.id("admin"), submit: M.SubmittedAdmin() },
+          h.input
+            .id(h.id("admin"))
+            .class(fieldClass("flex-1"))
+            .attr("type", "email")
+            .attr("autocomplete", "off")
+            .attr("placeholder", "name@example.com")
+            .value(model.admin)
+            .on("input", ({ value }) => M.UpdatedAdmin({ value })),
+          Button(h, { label: "Add admin", type: "submit" }).disabled(!emailShape.test(draft)),
+        ),
+      ),
+      Panel(
+        h,
+        { title: "Client sessions" },
+        Form(
+          h,
+          FormRow(
+            h,
+            { label: "Stay signed in for", for: h.id("hours") },
+            h.select
+              .id(h.id("hours"))
+              .class(fieldClass("field-inline max-w-field"))
+              .value(String(access.sessionHours))
+              .on("change", ({ value }) => M.PickedSessionHours({ hours: Number(value) }))
+              .children(
+                choices.map(([hours, label]) =>
+                  h.option.key(String(hours)).attr("value", String(hours)).children(label),
                 ),
-            ),
+              ),
+          ),
+        ),
+      ),
+      Panel(
+        h,
+        {
+          title: "Access applications",
+          description: "Lasso creates one per bot and keeps it in step.",
+        },
+        access.bots.length === 0
+          ? Empty(h, "No bots, so no applications.")
+          : Table(h, {
+              label: "Access applications",
+              rowHeader: true,
+              columns: [
+                { label: "Bot" },
+                { label: "Application" },
+                { label: "Path" },
+                { label: "Clients", num: true },
+                { label: "Status" },
+              ],
+              rows: access.bots.map((bot) => ({
+                key: bot.name,
+                cells: [
+                  h.a
+                    .class("text-strong hover:text-accent")
+                    .attr("href", href(botRoute(bot.name, "setup")))
+                    .children(bot.name),
+                  Trunc(h, bot.app, "font-mono text-12"),
+                  Trunc(h, `${access.hostname}/b/${bot.name}/`, "font-mono text-12"),
+                  bot.clients === undefined ? "" : String(bot.clients),
+                  bot.drifted
+                    ? h.span
+                        .class("state inline-flex items-center gap-2 whitespace-nowrap text-bad")
+                        .children(
+                          "drifted",
+                          Button(h, {
+                            kind: "link",
+                            label: "Fix",
+                            ariaLabel: `Fix ${bot.name}'s application`,
+                          }).on("click", M.ClickedFixApp({ name: bot.name })),
+                        )
+                    : State(h, "running", "in step"),
+                ],
+              })),
+            }),
       ),
     )
   },

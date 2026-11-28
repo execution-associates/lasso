@@ -3,7 +3,12 @@ import { Html } from "@effect/ui/html"
 import { Project } from "@lasso/protocol"
 import { Effect, Schema } from "effect"
 import { addProject, removeProject } from "../client.ts"
+import { Button } from "../ui/Button.ts"
+import { fieldClass } from "../ui/Field.ts"
+import { Panel, PanelStack } from "../ui/Panel.ts"
+import { Table, Trunc } from "../ui/Table.ts"
 import { SettingsSectionEvents } from "./events.ts"
+import { AddForm, Empty, ErrorLine } from "./parts.ts"
 
 export const ProjectsSectionMessage = UiSchema.TaggedEnum({
   UpdatedPath: { value: Schema.String },
@@ -105,88 +110,71 @@ export const ProjectsSection = Html.component({
   view: (h, model) => {
     const { projects, agents } = h.props
     const draft = model.path.trim()
-    return h.div.class("settings-body").children(
-      h.section.class("setup-section").children(
-        h.div
-          .class("section-head")
-          .children(
-            h.h2.class("section-label").children("Projects"),
-            h.span.class("muted small").children("The folders Now's launcher offers."),
-          ),
-        model.error !== null &&
-          h.p.class("hint text-error").attr("role", "alert").children(model.error),
+    return PanelStack(
+      h,
+      Panel(
+        h,
+        { title: "Projects", description: "The folders Now's launcher offers." },
+        model.error !== null && ErrorLine(h, model.error),
         model.absent &&
           h.p
-            .class("section-intro")
+            .class("section-intro max-w-prose text-13 text-muted")
             .attr("role", "status")
             .children(
               "Not available yet: this lasso keeps no list of its own. The launcher offers the repositories under LASSO_PROJECT_ROOTS.",
             ),
         projects.length === 0
-          ? h.p.class("empty").children("No projects yet.")
-          : h.div.class("table-wrap").children(
-              h.table
-                .class("table")
-                .attr("aria-label", "Projects")
-                .children(
-                  h.thead.children(
-                    h.tr.children(
-                      h.th.attr("scope", "col").children("Name"),
-                      h.th.attr("scope", "col").children("Folder"),
-                      h.th.attr("scope", "col").class("num").children("Agents"),
-                      h.th
-                        .attr("scope", "col")
-                        .children(h.span.class("visually-hidden").children("Actions")),
-                    ),
-                  ),
-                  h.tbody.children(
-                    projects.map((project) =>
-                      h.tr.key(project.path).children(
-                        h.th.attr("scope", "row").children(project.name),
-                        h.td.class("mono small").children(project.path),
-                        h.td.class("num").children(String(agents[project.path] ?? 0)),
-                        h.td.class("cell-action").children(
-                          !model.absent &&
-                            h.button
-                              .class("link-button")
-                              .attr("type", "button")
-                              .attr("aria-label", `Remove ${project.name}`)
-                              .disabled(model.removing !== null)
-                              .on(
-                                "click",
-                                ProjectsSectionMessage.ClickedRemoveProject({ path: project.path }),
-                              )
-                              .children(model.removing === project.path ? "Removing…" : "Remove"),
-                        ),
+          ? Empty(h, "No projects yet.")
+          : Table(h, {
+              label: "Projects",
+              rowHeader: true,
+              columns: [
+                { label: "Name" },
+                { label: "Folder" },
+                { label: "Agents", num: true },
+                { label: "Actions", hidden: true },
+              ],
+              rows: projects.map((project) => ({
+                key: project.path,
+                cells: [
+                  project.name,
+                  Trunc(h, project.path, "font-mono text-12"),
+                  String(agents[project.path] ?? 0),
+                  !model.absent &&
+                    Button(h, {
+                      kind: "link",
+                      label: model.removing === project.path ? "Removing…" : "Remove",
+                      ariaLabel: `Remove ${project.name}`,
+                    })
+                      .disabled(model.removing !== null)
+                      .on(
+                        "click",
+                        ProjectsSectionMessage.ClickedRemoveProject({ path: project.path }),
                       ),
-                    ),
-                  ),
-                ),
-            ),
+                ],
+              })),
+            }),
         !model.absent &&
-          h.form
-            .class("inline-form")
-            .attr("novalidate", "")
-            .on("submit", ProjectsSectionMessage.SubmittedProject(), { preventDefault: true })
-            .children(
-              h.label.class("field-label").attr("for", h.id("path")).children("Add a folder"),
-              h.div.class("inline-form-row").children(
-                h.input
-                  .id(h.id("path"))
-                  .class("field mono")
-                  .attr("placeholder", "/home/stephan/projects/monicron")
-                  .attr("autocomplete", "off")
-                  .attr("autocapitalize", "none")
-                  .attr("spellcheck", "false")
-                  .value(model.path)
-                  .on("input", ({ value }) => ProjectsSectionMessage.UpdatedPath({ value })),
-                h.button
-                  .class("button")
-                  .attr("type", "submit")
-                  .disabled(model.adding || !draft.startsWith("/"))
-                  .children(model.adding ? "Adding…" : "Add project"),
-              ),
+          AddForm(
+            h,
+            {
+              label: "Add a folder",
+              for: h.id("path"),
+              submit: ProjectsSectionMessage.SubmittedProject(),
+            },
+            h.input
+              .id(h.id("path"))
+              .class(fieldClass("flex-1 font-mono"))
+              .attr("placeholder", "/home/stephan/projects/monicron")
+              .attr("autocomplete", "off")
+              .attr("autocapitalize", "none")
+              .attr("spellcheck", "false")
+              .value(model.path)
+              .on("input", ({ value }) => ProjectsSectionMessage.UpdatedPath({ value })),
+            Button(h, { label: model.adding ? "Adding…" : "Add project", type: "submit" }).disabled(
+              model.adding || !draft.startsWith("/"),
             ),
+          ),
       ),
     )
   },
