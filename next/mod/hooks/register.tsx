@@ -1,89 +1,72 @@
-// lasso: model profiles with fallback chains, subagents on other models, and
-// lasso's channel tools kept in front.
+// lasso: model profiles with fallback chains, agents on models served by lasso's
+// model gateway, and lasso's channel tools kept in front.
 //
-// ~/.config/lasso/models.json names the gateway, the profiles, the one in force and
-// the agents; the lasso server reads and writes the same file. A profile gives the
-// main loop, the subagents and the small/fast model each an ordered chain of
-// fallbacks. A step asks the model the engine was about to ask, untouched; when
-// that request fails in a way another model could survive, the same step is asked
-// of the next in the chain (`turn.step`), and the next turn starts from the
-// session's own model again. LASSO_MODEL_PROFILE picks the profile per session.
+// ~/.config/lasso/models.json names the profiles, the one in force and the agents;
+// the lasso server reads and writes the same file. A profile gives the main loop,
+// the subagents and the small/fast model each an ordered chain of fallbacks. A step
+// asks the model the engine was about to ask, untouched; when that request fails in
+// a way another model could survive, the same step is asked of the next in the chain
+// (`turn.step`), and the next turn starts from the session's own model again.
+// LASSO_MODEL_PROFILE picks the profile per session.
 //
 // Every model request the engine sends passes `http.fetch`. One whose model is a
-// gateway id (deepseek/deepseek-v4-flash, ...) goes to the gateway instead of
-// Anthropic, without the Claude login; every other goes on as it came.
+// `<provider>/<model>` id goes to lasso's model gateway instead of Anthropic,
+// unchanged in body and without the Claude login; every other goes on as it came.
 import { atom, read, update } from "claude-code";
 import type { EngineInterface, Register } from "claude-code";
-import { bodyWithNote, noteApplies, withNote } from "./skillsnote";
-import type { Auth, Edit, FileView, PaneState, Provider } from "../types";
-import { type Fetch, PRESETS, call, loadProviders, matching, modelKey, pollDevice, startDevice } from "./account";
+import type { Edit, FileView, GatewayView, PaneState } from "../types";
 import { type Attempt, type Failure, chainFor, classify, fallbackChain, sameModel, walk } from "./chain";
 import {
-  type Config, type Followed, DEFAULT_FILE, EMPTY_CONFIG, EMPTY_PROFILE, HOSTED_GATEWAY, defaultDescription, followedProfile, namedModels, parseConfig,
-  serialize, validModel, validName, withActive, withAgent, withoutAgent,
+  type Config, type Followed, DEFAULT_FILE, DEFAULT_GATEWAY, EMPTY_CONFIG, EMPTY_PROFILE, defaultDescription, followedProfile,
+  parseChainText, parseConfig, serialize, validModel, validName, withActive, withAgent, withChain, withoutAgent,
 } from "./config";
 import {
-  type GatewayView, type Remote, type RouteContext, EMPTY_VIEW, agentSpec, errorValue, failureIn, fastFetch, isAbort, isGatewayShaped,
-  messagesPath, parseGatewayView, routeFetch, routes, topModel, unretried,
+  type RouteContext, agentSpec, errorValue, failureIn, fastFetch, isAbort, isGatewayModel, messagesPath, parseModelList, routeFetch,
+  topModel, unretried,
 } from "./route";
+import { bodyWithNote, noteApplies, withNote } from "./skillsnote";
 
 const PANE = "lasso";
 const COMMAND = "lasso";
 const TITLE = "Lasso models";
 const NO_FILE: FileView = { path: "", error: null, active: "", follows: "", profiles: {}, agents: [] };
-const INITIAL: PaneState = { auth: { kind: "signed-out", base: HOSTED_GATEWAY }, file: NO_FILE, providers: null, busy: null, error: null, notice: null, edit: null };
+const NO_GATEWAY: GatewayView = { url: DEFAULT_GATEWAY, source: "default", answers: null, models: [], error: null };
+const INITIAL: PaneState = { file: NO_FILE, gateway: NO_GATEWAY, error: null, notice: null, edit: null };
 const pane = atom({ plugin: "lasso", key: "pane" } as const, INITIAL);
 
-// ---- what the module holds between hooks (a reload starts these over; the file,
-// the store and $.state bring them back at session.start)
+// ---- what the module holds between hooks (a reload starts these over; the file
+// and $.state bring them back at session.start)
 
-let options: Record<string, unknown> = {};
 let config: Config = EMPTY_CONFIG;
-let named: string[] = [];
 let configPath = "";
 let configStamp = "";
 let configError: string | null = null;
 const warned = new Set<string>();
 
-let view: GatewayView = EMPTY_VIEW;
-let viewAt = 0;
-/** The gateway's base URL: LASSO_GATEWAY_URL, else the file's. */
-let base = HOSTED_GATEWAY;
-let envBase: string | null = null;
-/** A key from the settings or the environment: it wins over a signed-in account. */
-let fixedKey: string | null = null;
-let accessHeaders: Record<string, string> = {};
-let account: { key: string; email: string | null } | null = null;
-let remote: Remote | null = null;
-let devicePoll: { cancel: () => void } | null = null;
+/** The gateway in use: LASSO_GATEWAY_URL, else the file's `gateway.url`, else lasso's own server. */
+let gateway: GatewayView = NO_GATEWAY;
+let envGateway: string | null = null;
+let gatewayKey: string | null = null;
+let gatewayCheckedAt = 0;
 /** Model ids the environment names as the small/fast model. */
 let fastIds: string[] = [];
 
-/** Where each turn's chain stands: a step that fell back keeps the rest of its turn there. */
-const turns = new Map<string, { index: number }>();
 /** LASSO_MODEL_PROFILE as this session has it, and the profile that follows from it and the file. */
 let envProfile: string | undefined;
 let followed: Followed = { name: "", profile: EMPTY_PROFILE, source: "file", problem: null };
-/** Steps in flight per model id asked, and how many of them have a model left to fall to. */
+
+/** Where each turn's chain stands: a step that fell back keeps the rest of its turn there. */
+const turns = new Map<string, { index: number }>();
+/** Steps in flight per model id asked: how many have a model left to fall to, how many are the main loop's. */
 const inflight = new Map<string, { steps: number; canFall: number; main: number }>();
 const failures: (Failure & { model: string; at: number })[] = [];
 let stoppedAt = 0;
 let isNoteShown = false;
-
 /** The model the main loop's turn is on now, for the skills note; "" from its turn.start to its first request. */
 let mainModel = "";
 
-const accountKey = (b: string) => `account:${b}`;
-const viewKey = (b: string) => `view:${b}`;
-const host = (b: string) => b.replace(/^https?:\/\//, "");
 const message = (e: unknown) => (e as Error)?.message ?? String(e);
-
-const keyInUse = () => fixedKey ?? account?.key ?? null;
-/** A gateway of one's own behind Cloudflare Access may take the Access token alone. */
-const credentialed = () => keyInUse() !== null || Object.keys(accessHeaders).length > 0;
-const isRouted = (id: string) => routes(id, named, view);
-const needsGateway = () => named.some(isGatewayShaped);
-const routeContext = (): RouteContext => ({ isRouted, remote, base, view });
+const routeContext = (): RouteContext => ({ base: gateway.url, key: gatewayKey });
 const isFastModel = (id: string) => fastIds.includes(id) || /haiku/i.test(id);
 
 function stepFor(model: string): { steps: number; canFall: number; main: number } | null {
@@ -91,20 +74,23 @@ function stepFor(model: string): { steps: number; canFall: number; main: number 
   return null;
 }
 
-function useKey() {
-  const key = keyInUse();
-  remote = credentialed() ? { base, headers: { ...accessHeaders, ...(key ? { authorization: `Bearer ${key}` } : {}) } } : null;
-}
-
-function httpFetch($: EngineInterface): Fetch {
-  return async (url, init) => {
-    const r = await $.http.fetch(url, { method: init.method, headers: { ...accessHeaders, ...init.headers }, ...(init.body === undefined ? {} : { body: init.body }) });
-    return { status: r.status, text: r.text };
-  };
-}
-
 function setPane($: EngineInterface, fn: (s: PaneState) => PaneState): Promise<void> {
   return update($, pane, fn).then(() => {}, () => {});
+}
+
+/** One line to the log, once per session however often its cause recurs. */
+function warnOnce($: EngineInterface, text: string) {
+  if (warned.has(text)) return;
+  warned.add(text);
+  $.ui.log(text);
+}
+
+/** Which profile this session follows, and why, in words. */
+function followsText(): string {
+  if (followed.source === "environment") {
+    return followed.name ? `profile ${followed.name} (LASSO_MODEL_PROFILE)` : `no profile (LASSO_MODEL_PROFILE=${(envProfile ?? "").trim()})`;
+  }
+  return followed.name ? `profile ${followed.name} (the file's active one)` : "no profile (the file names none in force)";
 }
 
 function fileView(): FileView {
@@ -118,29 +104,44 @@ function fileView(): FileView {
   };
 }
 
-function authNow(): Auth {
-  if (fixedKey || Object.keys(accessHeaders).length) return { kind: "key", base };
-  return account ? { kind: "signed-in", base, email: account.email } : { kind: "signed-out", base };
-}
-
-/** The status line when no fallback note is up: how to sign in, when the file needs the gateway. */
-function restStatus(): string | undefined {
-  return needsGateway() && !credentialed() ? `sign in with /${COMMAND} login` : undefined;
-}
-
-/** Which profile this session follows, and why, in words. */
-function followsText(): string {
-  if (followed.source === "environment") {
-    return followed.name ? `profile ${followed.name} (LASSO_MODEL_PROFILE)` : `no profile (LASSO_MODEL_PROFILE=${(envProfile ?? "").trim()})`;
-  }
-  return followed.name ? `profile ${followed.name} (the file's active one)` : "no profile (the file names none in force)";
-}
-
 /** Reads LASSO_MODEL_PROFILE and settles the profile this session follows; an unknown name is logged once. */
 async function followProfile($: EngineInterface) {
   envProfile = await $.env.get("LASSO_MODEL_PROFILE").catch(() => undefined);
   followed = followedProfile(config, envProfile);
-  if (followed.problem && !warned.has(followed.problem)) { warned.add(followed.problem); $.ui.log(followed.problem); }
+  if (followed.problem) warnOnce($, followed.problem);
+}
+
+// ---- the gateway
+
+/** Settles which gateway is in use; a change of URL forgets what the last one answered. */
+function useGateway() {
+  const [url, source] = envGateway ? [envGateway, "LASSO_GATEWAY_URL"] : config.gateway.url ? [config.gateway.url, "models.json"] : [DEFAULT_GATEWAY, "default"];
+  if (url === gateway.url && source === gateway.source) return;
+  gateway = { url, source, answers: null, models: [], error: null };
+  gatewayCheckedAt = 0;
+}
+
+/**
+ * Asks the gateway for the models it serves (`GET <gateway>/v1/models`): whether
+ * it answers, and the ids the pane offers as suggestions. Nothing routes by this
+ * list: every `<provider>/<model>` request goes to the gateway whatever it says.
+ */
+async function checkGateway($: EngineInterface, force = false) {
+  const now = Date.now();
+  if (!force && now - gatewayCheckedAt < 60_000) return;
+  gatewayCheckedAt = now;
+  const url = gateway.url;
+  let next: Pick<GatewayView, "answers" | "models" | "error">;
+  try {
+    const r = await $.http.fetch(`${url}/v1/models`, { method: "GET", headers: gatewayKey ? { authorization: `Bearer ${gatewayKey}` } : {} });
+    const models = r.status === 200 ? parseModelList(r.text) : null;
+    next = models ? { answers: true, models, error: null } : { answers: false, models: [], error: r.status === 200 ? "its /v1/models answer is not a model list" : `HTTP ${r.status} for /v1/models` };
+  } catch (e) {
+    next = { answers: false, models: [], error: message(e) };
+  }
+  if (url !== gateway.url) return;
+  gateway = { ...gateway, ...next };
+  await setPane($, s => ({ ...s, gateway }));
 }
 
 // ---- models.json
@@ -156,25 +157,11 @@ async function resolveConfigPath($: EngineInterface): Promise<string> {
 async function registerAgents($: EngineInterface) {
   for (const a of config.agents) {
     try {
-      await $.agent.register(agentSpec(a, view) as Parameters<EngineInterface["agent"]["register"]>[0]);
+      await $.agent.register(agentSpec(a) as Parameters<EngineInterface["agent"]["register"]>[0]);
     } catch (e) {
       $.ui.log(`agent ${a.name} not registered: ${message(e)}`);
     }
   }
-}
-
-/** The gateway in force changed (the file's URL, or the first load): its saved sign-in and view. */
-async function useGateway($: EngineInterface, force = false) {
-  const b = envBase ?? config.gateway.url;
-  if (b !== base || force) {
-    base = b;
-    devicePoll?.cancel();
-    devicePoll = null;
-    account = ((await $.store.get(accountKey(base)).catch(() => undefined)) as typeof account) ?? null;
-    view = ((await $.store.get(viewKey(base)).catch(() => undefined)) as GatewayView | undefined) ?? EMPTY_VIEW;
-    viewAt = 0;
-  }
-  useKey();
 }
 
 /**
@@ -210,12 +197,11 @@ async function loadConfig($: EngineInterface, force = false): Promise<boolean> {
   if (!p.ok) return fail(`${configPath}: ${p.error}`);
   configError = null;
   config = p.config;
-  named = namedModels(config);
+  for (const w of p.warnings) warnOnce($, `${configPath}: ${w}`);
   await followProfile($);
-  for (const w of p.warnings) if (!warned.has(w)) { warned.add(w); $.ui.log(`${configPath}: ${w}`); }
-  await useGateway($);
+  useGateway();
   await registerAgents($);
-  await setPane($, s => ({ ...s, file: fileView(), auth: s.auth.kind === "device" && s.auth.base === base ? s.auth : authNow() }));
+  await setPane($, s => ({ ...s, file: fileView(), gateway }));
   return true;
 }
 
@@ -235,144 +221,6 @@ async function editConfig($: EngineInterface, what: string, change: (raw: Record
   }
 }
 
-// ---- the gateway: what it reports of the account, signing in and out
-
-async function refreshView($: EngineInterface, force = false) {
-  if (!remote) return;
-  const now = Date.now();
-  if (!force && now - viewAt < 60_000) return;
-  viewAt = now;
-  const r = remote;
-  let p: ReturnType<typeof parseGatewayView>;
-  let status = 0;
-  try {
-    const res = await $.http.fetch(`${r.base}/mod-config`, { method: "GET", headers: r.headers });
-    status = res.status;
-    p = parseGatewayView(r.base, res);
-  } catch (e) {
-    p = { ok: false, error: `the gateway at ${r.base} is not answering (${message(e)})` };
-  }
-  if (r.base !== base) return;
-  if (!p.ok) {
-    if (status === 401 && account && !fixedKey) await signedOut($, "Your sign-in to the gateway ended (the key was revoked). Sign in again.");
-    else if (force) $.ui.log(`${p.error}`);
-    return;
-  }
-  if (JSON.stringify(p.view) === JSON.stringify(view)) return;
-  view = p.view;
-  await $.store.set(viewKey(base), view).catch(() => {});
-  await registerAgents($);
-}
-
-async function reloadProviders($: EngineInterface) {
-  const key = keyInUse();
-  if (!key) return;
-  const r = await loadProviders(httpFetch($), base, key);
-  if (!r.ok) {
-    if (r.status === 401 && account && !fixedKey) return signedOut($, "Your sign-in to the gateway ended. Sign in again.");
-    await setPane($, s => ({ ...s, error: r.error }));
-    return;
-  }
-  await setPane($, s => ({ ...s, providers: r.data }));
-}
-
-async function signedOut($: EngineInterface, why: string | null) {
-  account = null;
-  await $.store.delete(accountKey(base)).catch(() => {});
-  await $.store.delete(viewKey(base)).catch(() => {});
-  view = EMPTY_VIEW;
-  useKey();
-  if (!isNoteShown) $.ui.status(restStatus());
-  await setPane($, s => ({ ...s, auth: authNow(), providers: null, busy: null, edit: null, notice: null, error: why }));
-}
-
-async function clientName($: EngineInterface) {
-  const name = (await $.env.get("HOSTNAME").catch(() => undefined)) || "";
-  return name ? `Claude Code on ${name}` : "Claude Code";
-}
-
-/** Starts a device sign-in; the poll carries on in the background. */
-async function signIn($: EngineInterface): Promise<{ url: string; userCode: string } | { error: string }> {
-  const b = base;
-  devicePoll?.cancel();
-  const d = await startDevice(httpFetch($), b, await clientName($));
-  if ("error" in d) {
-    await setPane($, s => ({ ...s, error: d.error }));
-    return d;
-  }
-  await setPane($, s => ({ ...s, auth: { kind: "device", base: b, userCode: d.userCode, url: d.url, expiresAt: d.expiresAt }, error: null, notice: null }));
-  let interval = d.intervalMs;
-  const tick = async () => {
-    devicePoll = null;
-    if (b !== base) return;
-    if (Date.now() > d.expiresAt) {
-      await setPane($, s => ({ ...s, auth: authNow(), error: "The sign-in code expired. Start again." }));
-      return;
-    }
-    const p = await pollDevice(httpFetch($), b, d.deviceCode);
-    if (p.kind === "pending") {
-      if (p.intervalMs) interval = Math.max(interval, p.intervalMs);
-      devicePoll = $.clock.after(interval, () => { void tick(); });
-      return;
-    }
-    if (p.kind === "failed") {
-      await setPane($, s => ({ ...s, auth: authNow(), error: p.message }));
-      return;
-    }
-    account = { key: p.apiKey, email: p.email };
-    await $.store.set(accountKey(b), account).catch(() => {});
-    useKey();
-    if (!isNoteShown) $.ui.status(restStatus());
-    $.ui.toast(`Signed in to the gateway${p.email ? ` as ${p.email}` : ""}`);
-    await setPane($, s => ({ ...s, auth: authNow(), error: null }));
-    await refreshView($, true).catch(() => {});
-    await reloadProviders($);
-  };
-  devicePoll = $.clock.after(interval, () => { void tick(); });
-  return { url: d.url, userCode: d.userCode };
-}
-
-async function signOut($: EngineInterface) {
-  devicePoll?.cancel();
-  devicePoll = null;
-  if (account) await call(httpFetch($), base, account.key, "DELETE", "/keys/current").catch(() => {});
-  await signedOut($, null);
-}
-
-/** One change to the gateway's providers: busy while it runs, then the pane and the view reloaded. */
-async function change($: EngineInterface, what: string, method: string, path: string, body: unknown, after: Edit = null) {
-  const key = keyInUse();
-  if (!key) return;
-  await setPane($, s => ({ ...s, busy: what, error: null, notice: null }));
-  const r = await call<unknown>(httpFetch($), base, key, method, path, body);
-  if (!r.ok) {
-    await setPane($, s => ({ ...s, busy: null, error: r.error }));
-    return;
-  }
-  await reloadProviders($);
-  await refreshView($, true).catch(() => {});
-  await setPane($, s => ({ ...s, busy: null, edit: after, notice: `${what}: done` }));
-}
-
-async function fetchModels($: EngineInterface, d: Extract<Edit, { kind: "provider-new" }>) {
-  const key = keyInUse();
-  if (!key) return;
-  await setPane($, s => ({ ...s, busy: "Fetching the models", error: null }));
-  const r = await call<{ ok: boolean; models: string[]; error?: string }>(httpFetch($), base, key, "POST", "/providers/test", { api: d.api, baseUrl: d.baseUrl, apiKey: d.apiKey.trim() });
-  const err = !r.ok ? r.error : r.data.ok ? null : (r.data.error ?? "the provider refused");
-  await setPane($, s => ({
-    ...s, busy: null, error: err,
-    edit: s.edit?.kind === "provider-new" ? { ...s.edit, available: r.ok && r.data.ok ? r.data.models.sort() : s.edit.available } : s.edit,
-  }));
-}
-
-async function saveProvider($: EngineInterface, d: Extract<Edit, { kind: "provider-new" }>) {
-  const models = d.picked.map(id => ({ key: modelKey(id), upstreamId: id }));
-  const name = d.name.trim();
-  // The provider's API key goes to the gateway, which stores it; the mod keeps no copy.
-  await change($, `Provider ${name} added`, "POST", "/providers", { name, api: d.api, baseUrl: d.baseUrl.trim(), apiKey: d.apiKey.trim(), models });
-}
-
 async function saveAgent($: EngineInterface, d: Extract<Edit, { kind: "agent" }>) {
   const name = d.name.trim();
   const model = d.model.trim();
@@ -382,30 +230,45 @@ async function saveAgent($: EngineInterface, d: Extract<Edit, { kind: "agent" }>
   await editConfig($, `Agent ${name} saved`, raw => withAgent(raw, { name, model, description: d.description.trim() }, d.original ?? undefined));
 }
 
-async function switchProfile($: EngineInterface, name: string): Promise<string | null> {
-  if (!config.profiles[name]) return `no profile named ${name} in ${configPath}`;
-  return editConfig($, `Profile ${name} is in force`, raw => withActive(raw, name));
+async function saveChain($: EngineInterface, d: Extract<Edit, { kind: "chain" }>) {
+  const chain = parseChainText(d.text);
+  const bad = chain.find(m => !validModel(m));
+  if (bad !== undefined) return setPane($, s => ({ ...s, error: `${bad} is not a model id.` }));
+  await editConfig($, `Profile ${d.profile}: ${d.which} fallbacks saved`, raw => withChain(raw, d.profile, d.which, chain));
 }
 
-// ---- describing where things stand, for the command's text
+async function switchProfile($: EngineInterface, name: string): Promise<string | null> {
+  if (!config.profiles[name]) return `no profile named ${name} in ${configPath}`;
+  return editConfig($, `Profile ${name} is the file's active one`, raw => withActive(raw, name));
+}
+
+// ---- describing where things stand, for the command's text and the pane
 
 const chainText = (c: readonly string[]) => (c.length ? c.join(" → ") : "no fallbacks");
 
-function statusText(a: Auth, model: string): string {
-  const gateway =
-    a.kind === "signed-out" ? `not signed in to ${host(a.base)}${needsGateway() ? ` (run /${COMMAND} login)` : ""}`
-    : a.kind === "device" ? `waiting for you to approve code ${a.userCode} at ${a.url}`
-    : a.kind === "signed-in" ? `signed in to ${host(a.base)}${a.email ? ` as ${a.email}` : ""}`
-    : `using a gateway key for ${host(a.base)}`;
+function gatewayText(): string {
+  const where = `${gateway.url} (${gateway.source === "default" ? "the default, lasso's own server" : gateway.source})`;
+  if (gateway.answers === null) return `Model gateway: ${where}, not asked yet.`;
+  return gateway.answers
+    ? `Model gateway: ${where} answers, ${gateway.models.length} model${gateway.models.length === 1 ? "" : "s"}.`
+    : `Model gateway: ${where} does not answer (${gateway.error ?? "no answer"}).`;
+}
+
+function orderText(model: string): string {
+  if (!model) return "";
+  const order = fallbackChain(model, followed.profile.session);
+  return order.length > 1 ? `On ${model}, a failed request falls back to ${order.slice(1).join(" → ")}.` : `On ${model}, a failed request has no fallback.`;
+}
+
+function statusText(model: string): string {
   const p = followed.profile;
-  const order = model ? fallbackChain(model, p.session) : [];
   const lines = [
-    `${gateway[0]!.toUpperCase()}${gateway.slice(1)}.`,
     `This session follows ${followsText()}.`,
     ...(followed.name ? [`Fallbacks: session ${chainText(p.session)}; subagents ${chainText(p.subagent)}; small/fast ${chainText(p.fast)}.`] : []),
-    model ? (order.length > 1 ? `On ${model}, a failed request falls back to ${order.slice(1).join(" → ")}.` : `On ${model}, a failed request has no fallback.`) : "",
+    orderText(model),
     config.agents.length ? `Agents: ${config.agents.map(x => `lasso:${x.name} (${x.model})`).join(", ")}.` : "No agents.",
-    model ? `Skills note: ${isRouted(model) ? "in this session's system prompt (its model is served by the gateway)" : "not in this session's system prompt (its model is Anthropic's); added on a turn that falls back to a gateway model"}.` : "",
+    gatewayText(),
+    model ? `Skills note: ${isGatewayModel(model) ? "in this session's system prompt (its model is served by the gateway)" : "not in this session's system prompt (its model is Anthropic's); added on a turn that falls back to a gateway model"}.` : "",
     `Configured in ${configPath}.`,
   ];
   if (configError) lines.push(`Problem: ${configError}`);
@@ -417,58 +280,32 @@ function statusText(a: Auth, model: string): string {
 
 async function onSessionStart($: EngineInterface, e: any, next: any) {
   try {
-    const setting = typeof options.gatewayKey === "string" && options.gatewayKey.trim() ? options.gatewayKey.trim() : null;
     const url = ((await $.env.get("LASSO_GATEWAY_URL")) || "").trim();
-    envBase = /^https?:\/\/[^/\s]+/.test(url) ? url.replace(/\/+$/, "") : null;
-    fixedKey = (await $.env.get("LASSO_GATEWAY_KEY")) || setting;
-    const id = await $.env.get("LASSO_GATEWAY_ACCESS_ID");
-    const secret = await $.env.get("LASSO_GATEWAY_ACCESS_SECRET");
-    accessHeaders = id && secret ? { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret } : {};
+    envGateway = /^https?:\/\/[^/\s]+/.test(url) ? url.replace(/\/+$/, "") : null;
+    gatewayKey = ((await $.env.get("LASSO_GATEWAY_KEY")) || "").trim() || null;
     fastIds = [await $.env.get("ANTHROPIC_SMALL_FAST_MODEL"), await $.env.get("ANTHROPIC_DEFAULT_HAIKU_MODEL")].filter((x): x is string => !!x);
     configPath = "";
     configStamp = "";
     await loadConfig($, true);
     await followProfile($);
-    await useGateway($, true);
-    await registerAgents($);
-    await setPane($, s => ({ ...s, file: fileView(), auth: authNow(), busy: null, error: null }));
-  } catch (err) { $.ui.log(`${message(err)}`); }
+    useGateway();
+    await setPane($, s => ({ ...s, file: fileView(), gateway, error: null }));
+  } catch (err) { $.ui.log(message(err)); }
 
-  await $.command.register({ name: COMMAND, description: "Model profiles and fallbacks, agents on other models, and the gateway sign-in (login, logout, status, profile <name>)" }).catch(() => {});
-
+  await $.command.register({ name: COMMAND, description: "Model profiles and fallbacks, agents on other models, and the model gateway (status, profile <name>)" }).catch(() => {});
   isNoteShown = false;
-  const rest = restStatus();
-  if (rest) {
-    $.ui.status(rest);
-    // The file asks for the gateway and nobody is signed in: show the pane once, unasked.
-    if (!(await $.store.get("introduced").catch(() => true))) {
-      await $.store.set("introduced", true).catch(() => {});
-      void $.ui.open({ id: PANE, title: TITLE }).catch(() => {});
-    }
-  } else {
-    void refreshView($, true).catch(() => {});
-  }
+  void checkGateway($, true).catch(() => {});
   return next(e);
 }
 
 async function onCommand($: EngineInterface, run: any) {
   await loadConfig($).catch(() => {});
-  const s = await read($, pane);
   const model = await $.session.model().catch(() => "");
   const [verb = "", arg = ""] = String(run.args ?? "").trim().split(/\s+/);
   switch (verb.toLowerCase()) {
-    case "login": case "signin": case "sign-in": {
-      if (s.auth.kind === "key") return { text: statusText(s.auth, model) };
-      const r = await signIn($);
-      if ("error" in r) return { text: r.error };
-      void $.ui.open({ id: PANE, title: TITLE }).catch(() => {});
-      return { text: `To sign in, open ${r.url} and approve the code ${r.userCode}. New to the gateway? The same page creates your account. Claude Code picks the sign-in up on its own.` };
-    }
-    case "logout": case "signout": case "sign-out":
-      await signOut($);
-      return { text: "Signed out; this machine's gateway key is revoked." };
     case "status":
-      return { text: statusText(s.auth, model) };
+      await checkGateway($, true).catch(() => {});
+      return { text: statusText(model) };
     case "profile": {
       const names = Object.keys(config.profiles).join(", ") || "none";
       if (!arg) return { text: `This session follows ${followsText()}. The file's active profile is ${config.active || "(none)"}. Profiles: ${names}.` };
@@ -479,9 +316,9 @@ async function onCommand($: EngineInterface, run: any) {
         : `Profile ${arg} is in force from the next turn.` };
     }
   }
-  void reloadProviders($).catch(() => {});
+  void checkGateway($, true).catch(() => {});
   const { isPlaced } = await $.ui.open({ id: PANE, title: TITLE, focus: true }).catch(() => ({ isPlaced: false }));
-  return { text: isPlaced ? "" : `${statusText(s.auth, model)}\nRun /${COMMAND} status, login, logout or profile <name>.` };
+  return { text: isPlaced ? "" : `${statusText(model)}\nRun /${COMMAND} status or /${COMMAND} profile <name>.` };
 }
 
 /** A `lasso:` agent the file no longer lists stays registered until the mod reloads; the model is not offered it. */
@@ -504,20 +341,19 @@ async function onToolDescribe($: EngineInterface, e: any, next: any) {
  */
 async function onPromptCompose($: EngineInterface, e: any, next: any) {
   const composed = await next(e);
-  return { ...composed, sections: withNote(composed.sections, noteApplies(String(e.model), mainModel, isRouted)) };
+  return { ...composed, sections: withNote(composed.sections, noteApplies(String(e.model), mainModel, isGatewayModel)) };
 }
 
 async function onTurnStart($: EngineInterface, e: any, next: any) {
   try {
     if (e.agentId === undefined) {
       await loadConfig($);
-      void refreshView($).catch(() => {});
+      void checkGateway($).catch(() => {});
       mainModel = "";
-      // A fallback note lasts until the next turn, which starts from the first choice again.
-      isNoteShown = false;
-      $.ui.status(restStatus());
+      // A fallback note lasts until the next turn, which starts from the session's own model again.
+      if (isNoteShown) { isNoteShown = false; $.ui.status(undefined); }
     }
-  } catch (err) { $.ui.log(`${message(err)}`); }
+  } catch (err) { $.ui.log(message(err)); }
   return next(e);
 }
 
@@ -592,7 +428,7 @@ async function onHttpFetch($: EngineInterface, e: any, next: any) {
   if (!model) return next(e);
   const ctx = routeContext();
   const send = (x: any) => next(x);
-  const log = (m: string) => $.ui.log(`${m}`);
+  const log = (m: string) => warnOnce($, m);
   const isCount = path.startsWith("/v1/messages/count_tokens");
   const step = isCount ? null : stepFor(model);
   if (!step && !isCount && isFastModel(model)) {
@@ -601,7 +437,7 @@ async function onHttpFetch($: EngineInterface, e: any, next: any) {
   }
   // The main loop's step, asked of a gateway model: its prompt was composed for the model
   // the engine meant to ask, so after a fallback the skills note is added here.
-  if (step && step.main > 0 && isRouted(model)) {
+  if (step && step.main > 0 && isGatewayModel(model)) {
     const noted = bodyWithNote(body);
     if (noted !== body) e = { ...e, init: { ...e.init, body: noted } };
   }
@@ -625,51 +461,36 @@ async function onHttpFetchFailed($: EngineInterface, e: any, next: any) {
   if (next.called) return next(e);
   const body = e.init?.body;
   const model = typeof body === "string" && messagesPath(e.url) ? topModel(body) : null;
-  return model && isRouted(model) ? errorValue(503, `lasso: the routing hook failed for ${model}; nothing was sent to Claude. Run claude --debug for the reason`) : next(e);
+  return model && isGatewayModel(model) ? errorValue(503, `lasso: the routing hook failed for ${model}; nothing was sent to Claude. Run claude --debug for the reason`) : next(e);
 }
 
 async function onPane($: EngineInterface, e: any) {
-  const { Box, Text, Button, Input, Select, Link } = $.ui.resolve(e);
+  const { Box, Text, Button, Input, Select } = $.ui.resolve(e);
   const s = await read($, pane);
+  const model = await $.session.model().catch(() => "");
   const set = (fn: (x: PaneState) => PaneState) => { void update($, pane, fn); };
   const setEdit = <K extends NonNullable<Edit>["kind"]>(kind: K, patch: Partial<Extract<NonNullable<Edit>, { kind: K }>>) =>
     set(x => (x.edit?.kind === kind ? { ...x, edit: { ...x.edit, ...patch } as Edit } : x));
   const rows = e.viewport?.rows ?? 30;
-  const a = s.auth;
   const f = s.file;
+  const g = s.gateway;
   const d = s.edit;
 
   const messages = (
     <Box flexDirection="column">
-      {s.busy && <Text dimColor>{s.busy}…</Text>}
       {s.error && <Text color="error">{s.error}</Text>}
       {!s.error && s.notice && <Text color="success">{s.notice}</Text>}
     </Box>
   );
   const back = <Button key="back" onPress={() => set(x => ({ ...x, edit: null, error: null }))}>Cancel</Button>;
 
-  if (a.kind === "device") {
-    const mins = Math.max(0, Math.ceil((a.expiresAt - Date.now()) / 60_000));
-    return (
-      <Box flexDirection="column" gap={1}>
-        <Text>Open this link and approve the code:</Text>
-        <Link href={a.url} />
-        <Text bold size="title" mono>{a.userCode}</Text>
-        <Text dimColor>Waiting for you to approve it (the code lasts {mins} more minute{mins === 1 ? "" : "s"}).</Text>
-        <Box><Button key="cancel-sign-in" onPress={() => { devicePoll?.cancel(); devicePoll = null; set(x => ({ ...x, auth: authNow() })); }}>Cancel</Button></Box>
-        {messages}
-      </Box>
-    );
-  }
-
   if (d?.kind === "agent") {
-    const models = (s.providers ?? []).flatMap(p => p.models.map(m => m.id));
     return (
       <Box flexDirection="column" gap={1}>
         <Text bold>{d.original ? `Agent ${d.original}` : "New agent"}</Text>
         <Input key="agent-name" label="Name " value={d.name} onInput={(v: string) => setEdit("agent", { name: v })} onSubmit={(v: string) => setEdit("agent", { name: v })} />
-        <Input key="agent-model" label="Model " placeholder="deepseek/deepseek-v4-flash, or a Claude model id" value={d.model} onInput={(v: string) => setEdit("agent", { model: v })} onSubmit={(v: string) => setEdit("agent", { model: v })} />
-        {models.length > 0 && <Select key="agent-model-pick" label="From the gateway " value={models.includes(d.model) ? d.model : models[0]} options={models.map(m => ({ value: m }))} onSelect={(v: string) => setEdit("agent", { model: v, ...(d.description.trim() === defaultDescription(d.model) ? { description: defaultDescription(v) } : {}) })} />}
+        <Input key="agent-model" label="Model " placeholder="a <provider>/<model> id of the gateway's, or a Claude model id" value={d.model} onInput={(v: string) => setEdit("agent", { model: v })} onSubmit={(v: string) => setEdit("agent", { model: v })} />
+        {g.models.length > 0 && <Select key="agent-model-pick" label="From the gateway " value={g.models.includes(d.model) ? d.model : g.models[0]} options={g.models.map(m => ({ value: m }))} onSelect={(v: string) => setEdit("agent", { model: v, ...(d.description.trim() === defaultDescription(d.model) ? { description: defaultDescription(v) } : {}) })} />}
         <Input key="agent-description" label="When to use it " rows={3} value={d.description} onInput={(v: string) => setEdit("agent", { description: v })} onSubmit={(v: string) => setEdit("agent", { description: v })} />
         <Box flexDirection="row" gap={1}>
           <Button key="agent-save" variant="primary" onPress={() => { void saveAgent($, d); }}>{d.original ? "Save" : "Add agent"}</Button>
@@ -681,38 +502,22 @@ async function onPane($: EngineInterface, e: any) {
     );
   }
 
-  if (d?.kind === "provider-new") {
-    const shown = d.available ? matching(d.available, d.filter, Math.max(4, Math.min(12, rows - 22))) : [];
-    const preset = PRESETS.find(p => p.id === d.preset);
+  if (d?.kind === "chain") {
+    const chosen = parseChainText(d.text);
+    const offered = g.models.filter(m => !chosen.includes(m)).slice(0, Math.max(4, Math.min(12, rows - 14)));
     return (
       <Box flexDirection="column" gap={1}>
-        <Text bold>Add a provider</Text>
-        <Select key="provider-preset" label="Provider " value={d.preset} options={PRESETS.map(p => ({ value: p.id, label: p.label }))}
-          onSelect={(v: string) => { const p = PRESETS.find(x => x.id === v)!; setEdit("provider-new", { preset: v, name: p.name, api: p.api, baseUrl: p.baseUrl, available: null, picked: [] }); }} />
-        {preset?.id === "custom" ? (
-          <Box flexDirection="column" gap={1}>
-            <Input key="provider-name" label="Name " placeholder="lowercase, used in model ids" value={d.name} onInput={(v: string) => setEdit("provider-new", { name: v })} onSubmit={(v: string) => setEdit("provider-new", { name: v })} />
-            <Select key="provider-api" label="API " value={d.api} options={[{ value: "openai-completions", label: "OpenAI chat completions" }, { value: "anthropic-messages", label: "Anthropic messages" }]} onSelect={(v: string) => setEdit("provider-new", { api: v as typeof d.api })} />
-            <Input key="provider-url" label="Base URL " placeholder="https://…/v1" value={d.baseUrl} onInput={(v: string) => setEdit("provider-new", { baseUrl: v })} onSubmit={(v: string) => setEdit("provider-new", { baseUrl: v })} />
-          </Box>
-        ) : <Text dimColor>{d.baseUrl}</Text>}
-        <Input key="provider-key" label="API key " placeholder="paste it; the gateway stores it encrypted, this mod keeps no copy" value={d.apiKey}
-          onInput={(v: string) => setEdit("provider-new", { apiKey: v })} onSubmit={(v: string) => { setEdit("provider-new", { apiKey: v }); void fetchModels($, { ...d, apiKey: v }); }} />
-        <Box><Button key="provider-fetch" onPress={() => { void fetchModels($, d); }}>{d.available ? "Fetch the models again" : "Check the key and list its models"}</Button></Box>
-        {d.available && (
+        <Text bold>Profile {d.profile}: {d.which === "fast" ? "small/fast" : d.which} fallbacks</Text>
+        <Text dimColor>Model ids in the order to fall back through, separated by commas. A request asks its own model first; these are where it goes when that fails.</Text>
+        <Input key="chain-text" label="Then " rows={2} value={d.text} onInput={(v: string) => setEdit("chain", { text: v })} onSubmit={(v: string) => setEdit("chain", { text: v })} />
+        {offered.length > 0 && (
           <Box flexDirection="column">
-            <Input key="provider-filter" label="Find a model " placeholder={`${d.available.length} available`} value={d.filter} onInput={(v: string) => setEdit("provider-new", { filter: v })} onSubmit={(v: string) => setEdit("provider-new", { filter: v })} />
-            {shown.map(id => {
-              const picked = d.picked.includes(id);
-              return <Button key={`pick:${id}`} plain dimColor={!picked} onPress={() => setEdit("provider-new", { picked: picked ? d.picked.filter(x => x !== id) : [...d.picked, id] })}>{picked ? "[x]" : "[ ]"} {id}</Button>;
-            })}
+            <Text dimColor>From the gateway:</Text>
+            {offered.map(m => <Button key={`suggest:${m}`} plain dimColor onPress={() => setEdit("chain", { text: [...chosen, m].join(", ") })}>+ {m}</Button>)}
           </Box>
         )}
-        <Input key="provider-add-model" label="Or add a model id " placeholder="as the provider names it; Enter adds it" value=""
-          onSubmit={(v: string) => { const id = v.trim(); if (id && !d.picked.includes(id)) setEdit("provider-new", { picked: [...d.picked, id] }); }} />
-        <Text dimColor>{d.picked.length ? `Chosen: ${d.picked.join(", ")}` : "Choose at least one model."}</Text>
         <Box flexDirection="row" gap={1}>
-          <Button key="provider-save" variant="primary" onPress={() => { void saveProvider($, d); }}>Add provider</Button>
+          <Button key="chain-save" variant="primary" onPress={() => { void saveChain($, d); }}>Save</Button>
           {back}
         </Box>
         {messages}
@@ -720,37 +525,11 @@ async function onPane($: EngineInterface, e: any) {
     );
   }
 
-  if (d?.kind === "provider") {
-    const p = s.providers?.find(x => x.id === d.id);
-    if (!p) return <Box flexDirection="column">{back}</Box>;
-    const here: Edit = { kind: "provider", id: p.id, add: "" };
-    const current = p.models.map(m => ({ key: m.key }));
-    const patchModels = (keys: { key: string; upstreamId?: string }[], what: string) => void change($, what, "PATCH", `/providers/${p.id}`, { models: keys }, here);
-    return (
-      <Box flexDirection="column" gap={1}>
-        <Text bold>{p.name}</Text>
-        <Text dimColor>{p.baseUrl} · key …{p.keyLast4}</Text>
-        <Box flexDirection="column">
-          {p.models.slice(0, Math.max(5, rows - 16)).map(m => (
-            <Button key={`model:${m.id}`} plain dimColor onPress={() => { if (p.models.length > 1) patchModels(current.filter(x => x.key !== m.key), `Removed ${m.id}`); }}>× {m.id}</Button>
-          ))}
-        </Box>
-        <Input key="provider-more" label="Add a model id " placeholder="Enter adds it" value={d.add} onInput={(v: string) => setEdit("provider", { add: v })}
-          onSubmit={(v: string) => { const id = v.trim(); if (id) patchModels([...current, { key: modelKey(id), upstreamId: id }], `Added ${p.name}/${modelKey(id)}`); }} />
-        <Input key="provider-new-key" label="Replace the API key " placeholder="Enter sends it to the gateway" value=""
-          onSubmit={(v: string) => { if (v.trim()) void change($, `${p.name}'s key replaced`, "PATCH", `/providers/${p.id}`, { apiKey: v.trim() }, here); }} />
-        <Box flexDirection="row" gap={1}>
-          <Button key="provider-delete" onPress={() => { void change($, `Provider ${p.name} deleted`, "DELETE", `/providers/${p.id}`, undefined); }}>Delete provider</Button>
-          <Button key="back" onPress={() => set(x => ({ ...x, edit: null, error: null }))}>Back</Button>
-        </Box>
-        {messages}
-      </Box>
-    );
-  }
-
-  // The overview: the profile in force, the agents, the gateway.
+  // The overview: the profiles, the agents, the gateway.
   const names = Object.keys(f.profiles);
-  const p = f.profiles[f.active] ?? { session: [], subagent: [], fast: [] };
+  const p = f.profiles[f.active];
+  const editChain = (which: "session" | "subagent" | "fast") => () =>
+    set(x => ({ ...x, edit: { kind: "chain", profile: f.active, which, text: (p?.[which] ?? []).join(", ") }, error: null, notice: null }));
   return (
     <Box flexDirection="column" gap={1}>
       <Box flexDirection="column">
@@ -758,10 +537,11 @@ async function onPane($: EngineInterface, e: any) {
         {names.length > 0
           ? <Select key="profile" label="Active in the file " value={f.active || names[0]} options={names.map(n => ({ value: n }))} onSelect={(v: string) => { void switchProfile($, v); }} />
           : <Text dimColor>None yet. A profile gives the session, its subagents and the small/fast model each a chain of models to fall back to.</Text>}
-        {f.active !== "" && <Text dimColor>Session falls back to: {chainText(p.session)}</Text>}
-        {f.active !== "" && <Text dimColor>Subagents fall back to: {chainText(p.subagent)}</Text>}
-        {f.active !== "" && <Text dimColor>Small/fast falls back to: {chainText(p.fast)}</Text>}
+        {p && <Button key="chain:session" plain onPress={editChain("session")}>Session falls back to: <Text dimColor>{chainText(p.session)}</Text></Button>}
+        {p && <Button key="chain:subagent" plain onPress={editChain("subagent")}>Subagents fall back to: <Text dimColor>{chainText(p.subagent)}</Text></Button>}
+        {p && <Button key="chain:fast" plain onPress={editChain("fast")}>Small/fast falls back to: <Text dimColor>{chainText(p.fast)}</Text></Button>}
         <Text dimColor>This session follows {f.follows}.</Text>
+        {model !== "" && <Text dimColor>{orderText(model)}</Text>}
       </Box>
       <Box flexDirection="column">
         <Text bold>Agents</Text>
@@ -772,31 +552,21 @@ async function onPane($: EngineInterface, e: any) {
           </Button>
         ))}
         <Button key="add-agent" plain hotkey="a" dimColor onPress={() => {
-          const model = s.providers?.[0]?.models[0]?.id ?? "";
+          const first = g.models[0] ?? "";
           let name = "worker";
           for (let i = 2; f.agents.some(x => x.name === name); i++) name = `worker-${i}`;
-          set(y => ({ ...y, edit: { kind: "agent", original: null, name, model, description: defaultDescription(model) }, error: null, notice: null }));
+          set(y => ({ ...y, edit: { kind: "agent", original: null, name, model: first, description: defaultDescription(first) }, error: null, notice: null }));
         }}>+ New agent</Button>
       </Box>
       <Box flexDirection="column">
-        <Text bold>Gateway</Text>
+        <Text bold>Model gateway</Text>
         <Box flexDirection="row" gap={2}>
-          <Text dimColor>{a.kind === "signed-in" ? `${a.email ?? "Signed in"} · ${host(a.base)}` : a.kind === "key" ? `Gateway key · ${host(a.base)}` : `Not signed in · ${host(a.base)}`}</Text>
-          {a.kind === "signed-out" && <Button key="sign-in" variant="primary" hotkey="s" onPress={() => { void signIn($); }}>Sign in</Button>}
-          {a.kind !== "signed-out" && <Button key="refresh" plain hotkey="r" dimColor onPress={() => { void reloadProviders($); }}>Refresh</Button>}
-          {a.kind === "signed-in" && <Button key="sign-out" plain dimColor onPress={() => { void signOut($); }}>Sign out</Button>}
+          <Text dimColor>{g.url} ({g.source === "default" ? "the default, lasso's own server" : g.source})</Text>
+          <Button key="refresh" plain hotkey="r" dimColor onPress={() => { void checkGateway($, true); }}>Refresh</Button>
         </Box>
-        {a.kind === "signed-out" && <Text dimColor>The gateway serves the models that are not Claude's (ids like deepseek/deepseek-v4-flash) from your own providers' API keys. New here? The sign-in link creates your account.</Text>}
-        {a.kind !== "signed-out" && (s.providers ?? []).map(x => (
-          <Button key={`provider:${x.id}`} plain onPress={() => set(y => ({ ...y, edit: { kind: "provider", id: x.id, add: "" }, error: null, notice: null }))}>
-            {x.name} <Text dimColor>{x.models.length} model{x.models.length === 1 ? "" : "s"}</Text>
-          </Button>
-        ))}
-        {a.kind !== "signed-out" && s.providers?.length === 0 && <Text dimColor>No providers yet. Add one with an API key from OpenRouter, OpenAI, DeepSeek, Moonshot…</Text>}
-        {a.kind !== "signed-out" && <Button key="add-provider" plain hotkey="p" dimColor onPress={() => {
-          const first = PRESETS[0]!;
-          set(x => ({ ...x, error: null, notice: null, edit: { kind: "provider-new", preset: first.id, name: first.name, api: first.api, baseUrl: first.baseUrl, apiKey: "", available: null, filter: "", picked: [] } }));
-        }}>+ Add a provider</Button>}
+        {g.answers === null && <Text dimColor>Not asked yet.</Text>}
+        {g.answers === true && <Text color="success">Answers: {g.models.length} model{g.models.length === 1 ? "" : "s"}.</Text>}
+        {g.answers === false && <Text color="warning">Does not answer ({g.error ?? "no answer"}).</Text>}
       </Box>
       <Text dimColor>{f.path}</Text>
       {f.error && <Text color="error">{f.error}</Text>}
@@ -805,8 +575,7 @@ async function onPane($: EngineInterface, e: any) {
   );
 }
 
-export const register: Register = (on, opts) => {
-  options = (opts ?? {}) as Record<string, unknown>;
+export const register: Register = on => {
   on("session.start", onSessionStart);
   on("command.run", { command: COMMAND }, onCommand);
   on("agent.offer", onAgentOffer);

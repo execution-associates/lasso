@@ -2,51 +2,40 @@
 // The http.fetch decisions, with `send` standing for the hook's `next`.
 import { describe, expect, test } from "claude-code/testing";
 import {
-  type RouteContext, agentSpec, anthropicBody, claudeBody, failureIn, fastFetch, gatewayHeaders, messagesPath, parseGatewayView,
-  routeFetch, routes, swapModel, topModel, unretried, EFFORT_HEADER, FALLBACK_HEADER,
+  type RouteContext, GATEWAY_THINKING_SIGNATURE, agentSpec, anthropicBody, failureIn, fastFetch, gatewayHeaders, isGatewayModel,
+  messagesPath, parseModelList, routeFetch, swapModel, topModel, unretried,
 } from "./route";
 
 const URL = "https://api.anthropic.com/v1/messages?beta=true";
-const GATEWAY = "https://gateway.example.test";
-const VIEW = { models: { "deepseek/v4-flash": { name: "DeepSeek", contextWindow: 131072 } }, claudeFallbacks: { "deepseek/v4-flash": ["claude-haiku-5-5"] }, providers: ["deepseek"] };
-const NAMED = ["kimi/k2", "claude-fable-5-2"];
-const ctx = (over: Partial<RouteContext> = {}): RouteContext => ({
-  isRouted: id => routes(id, NAMED, VIEW),
-  remote: { base: GATEWAY, headers: { authorization: "Bearer smk_test", "CF-Access-Client-Id": "id.access" } },
-  base: GATEWAY,
-  view: VIEW,
-  ...over,
-});
-const SMG = "smg1.eyJtIjoiZGVlcHNlZWsifQ";
+const GATEWAY = "http://127.0.0.1:8390/llm";
+const ctx = (over: Partial<RouteContext> = {}): RouteContext => ({ base: GATEWAY, key: null, ...over });
 const body = (model: string) => JSON.stringify({
   model, stream: true, max_tokens: 100,
-  system: [{ type: "text", text: "You are powered by the model named X." }],
+  system: [{ type: "text", text: "You are Claude Code." }],
   messages: [
     { role: "user", content: [{ type: "text", text: "hi" }] },
-    { role: "assistant", content: [{ type: "thinking", thinking: "t", signature: SMG }, { type: "text", text: "ok" }] },
-    { role: "assistant", content: [{ type: "thinking", thinking: "", signature: SMG }] },
+    { role: "assistant", content: [{ type: "thinking", thinking: "provider reasoning", signature: GATEWAY_THINKING_SIGNATURE }, { type: "text", text: "ok" }] },
+    { role: "assistant", content: [{ type: "thinking", thinking: "only reasoning", signature: GATEWAY_THINKING_SIGNATURE }] },
     { role: "assistant", content: [{ type: "thinking", thinking: "c", signature: "EqClaudeOwn" }, { type: "text", text: "mine" }] },
     { role: "user", content: "go on" },
   ],
 });
-const headers = { authorization: "[redacted]", "x-api-key": "sk-ant-x", "anthropic-beta": "x", "content-type": "application/json" };
+const headers = { authorization: "[redacted]", "x-api-key": "sk-ant-x", "anthropic-beta": "oauth-2025-04-20,claude-code-20250219", "anthropic-version": "2023-06-01", "content-type": "application/json" };
 const ok = (h: Record<string, string> = {}) => ({ value: { status: 200, ok: true, headers: h, text: "", isStreaming: true as const } });
 const status = (s: number, h: Record<string, string> = {}, text = "") => ({ value: { status: s, ok: false, headers: h, text } });
 
 async function run(b: string, answer: (e: any, n: number) => any, c: RouteContext = ctx()) {
   const sent: any[] = [];
+  const logs: string[] = [];
   const send = async (e: any) => { sent.push(e); const a = answer(e, sent.length); if (a instanceof Error) throw a; return a; };
-  const r: any = await routeFetch({ url: URL, init: { method: "POST", headers, body: b, compress: "gzip" } }, c, send);
-  return { r, sent };
+  const r: any = await routeFetch({ url: URL, init: { method: "POST", headers, body: b, compress: "gzip", auth: "handle" } }, c, send, m => logs.push(m));
+  return { r, sent, logs };
 }
 
 describe("which ids are the gateway's", () => {
-  test("a provider the gateway reports, or an id models.json names; never a Claude model", () => {
-    expect(routes("deepseek/v4-flash", NAMED, VIEW)).toBe(true);
-    expect(routes("deepseek/brand-new", NAMED, VIEW)).toBe(true);
-    expect(routes("kimi/k2", NAMED, VIEW)).toBe(true);
-    expect(routes("kimi/k3", NAMED, VIEW)).toBe(false);
-    for (const id of ["claude-fable-5-2", "anthropic/claude-sonnet-5-5", "deepseek/claude-lookalike", "sonnet", "other/x"]) expect(routes(id, NAMED, VIEW)).toBe(false);
+  test("<provider>/<model>, and nothing Anthropic names", () => {
+    for (const id of ["deepseek/deepseek-v4-flash", "moonshot/kimi-k2", "openrouter/moonshotai/kimi-k2"]) expect(isGatewayModel(id)).toBe(true);
+    for (const id of ["claude-fable-5-2", "haiku", "claude-haiku-5-5-20260101", "claude-fable-5-2[1m]", "/x", "x/", "a b/c", ""]) expect(isGatewayModel(id)).toBe(false);
   });
   test("the top-level model of a body, and the same body asking another", () => {
     expect(topModel(body("deepseek/v4-flash"))).toBe("deepseek/v4-flash");
@@ -58,45 +47,36 @@ describe("which ids are the gateway's", () => {
   test("messagesPath", () => {
     expect(messagesPath(URL)).toBe("/v1/messages?beta=true");
     expect(messagesPath("https://api.anthropic.com/v1/messages/count_tokens?beta=true")).toBe("/v1/messages/count_tokens?beta=true");
+    expect(messagesPath("https://proxy.example.test/anthropic/v1/messages")).toBe("/v1/messages");
     expect(messagesPath("https://api.anthropic.com/api/event_logging/v2/batch")).toBe(null);
   });
 });
 
-describe("routing a model request", () => {
-  test("a Claude request with no gateway thinking goes on untouched", async () => {
-    const b = JSON.stringify({ model: "claude-sonnet-5-5", messages: [] });
-    const { sent } = await run(b, () => ok());
-    expect(sent).toEqual([{ url: URL, init: { method: "POST", headers, body: b, compress: "gzip" } }]);
-  });
-
-  test("a Claude request loses a gateway model's thinking and keeps Claude's own", async () => {
-    const { sent } = await run(body("claude-sonnet-5-5"), () => ok());
-    expect(sent[0].url).toBe(URL);
-    expect(sent[0].init.headers).toEqual(headers);
-    const m = JSON.parse(sent[0].init.body).messages;
-    expect(m[1].content).toEqual([{ type: "text", text: "ok" }]);
-    expect(m[2].content).toEqual([{ type: "text", text: "(no content)" }]);
-    expect(m[3].content[0].signature).toBe("EqClaudeOwn");
-    expect(anthropicBody("{\"model\":\"x\"}")).toBe("{\"model\":\"x\"}");
-  });
-
-  test("a gateway model goes to the gateway with its key, without the Claude login", async () => {
+describe("a request for a gateway model", () => {
+  test("goes to <gateway>/v1/messages, its body unchanged, the Claude credentials removed", async () => {
     const b = body("deepseek/v4-flash");
-    const { r, sent } = await run(b, () => ok());
+    const { r, sent, logs } = await run(b, () => ok());
     expect(sent.length).toBe(1);
     expect(sent[0].url).toBe(`${GATEWAY}/v1/messages?beta=true`);
-    expect(sent[0].init.headers).toEqual({ "anthropic-beta": "x", "content-type": "application/json", authorization: "Bearer smk_test", "CF-Access-Client-Id": "id.access" });
-    expect(sent[0].init.compress).toBe(undefined);
     expect(sent[0].init.body).toBe(b);
+    expect(sent[0].init.headers).toEqual({ "anthropic-beta": "claude-code-20250219", "anthropic-version": "2023-06-01", "content-type": "application/json" });
+    expect(sent[0].init.compress).toBe(undefined);
+    expect(sent[0].init.auth).toBe(undefined);
+    expect(sent[0].init.method).toBe("POST");
     expect(r.value.status).toBe(200);
+    expect(logs).toEqual([]);
   });
 
-  test("signed out, a gateway model is a loud error and nothing is sent anywhere", async () => {
-    const { r, sent } = await run(body("deepseek/v4-flash"), () => ok(), ctx({ remote: null }));
-    expect(sent).toEqual([]);
-    expect(r.value.status).toBe(503);
-    expect(r.value.headers["x-should-retry"]).toBe("false");
-    expect(JSON.parse(r.value.text).error.message).toContain("/lasso login");
+  test("carries LASSO_GATEWAY_KEY as the Bearer token only when it is set", async () => {
+    const { sent } = await run(body("deepseek/v4-flash"), () => ok(), ctx({ key: "gw-key" }));
+    expect(sent[0].init.headers.authorization).toBe("Bearer gw-key");
+    expect(sent[0].init.headers["x-api-key"]).toBe(undefined);
+  });
+
+  test("gatewayHeaders: the login, an API key, cookies and the OAuth capability stay behind", () => {
+    expect(gatewayHeaders({ Authorization: "Bearer sk-ant-oat", "X-Api-Key": "k", Cookie: "c", "x-c": "[redacted]", "Anthropic-Beta": "oauth-2025-04-20", "user-agent": "claude-cli" }, null)).toEqual({ "user-agent": "claude-cli" });
+    expect(gatewayHeaders({ "anthropic-beta": "a-1, oauth-2025-04-20 ,b-2" }, "k")).toEqual({ "anthropic-beta": "a-1,b-2", authorization: "Bearer k" });
+    expect(gatewayHeaders(undefined, null)).toEqual({});
   });
 
   for (const [name, answer] of [["throws", () => new Error("ECONNREFUSED")], ["is denied", () => ({ deny: "blocked" })], ["gives no status", () => status(0)]] as const) {
@@ -104,9 +84,34 @@ describe("routing a model request", () => {
       const { r, sent } = await run(body("deepseek/v4-flash"), answer as any);
       expect(sent.length).toBe(1);
       expect(r.value.status).toBe(503);
+      expect(r.value.headers["x-should-retry"]).toBe("false");
+      expect(JSON.parse(r.value.text).error.message).toContain(GATEWAY);
       expect(JSON.parse(r.value.text).error.message).toContain("Nothing was sent to Claude");
     });
   }
+
+  for (const s of [429, 529, 400, 502]) {
+    test(`the gateway's own ${s} passes through as the request's error`, async () => {
+      const err = status(s, {}, "{}");
+      const { r, sent, logs } = await run(body("deepseek/v4-flash"), () => err);
+      expect(sent.length).toBe(1);
+      expect(r).toBe(err);
+      expect(logs).toEqual([]);
+    });
+  }
+
+  test("a 404 passes through too, with one line naming the id the gateway does not have", async () => {
+    const err = status(404, {}, "{}");
+    const { r, logs } = await run(body("deepseek/v4-flash"), () => err);
+    expect(r).toBe(err);
+    expect(logs).toEqual([`the model gateway at ${GATEWAY} has no model deepseek/v4-flash`]);
+  });
+
+  test("its thinking blocks stay in a request that goes back to the gateway", async () => {
+    const b = body("deepseek/v4-flash");
+    const { sent } = await run(b, () => ok());
+    expect(sent[0].init.body).toContain(GATEWAY_THINKING_SIGNATURE);
+  });
 
   test("a request the person stopped rejects as it did: no error of the mod's, no other model", async () => {
     const stop = Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
@@ -117,38 +122,25 @@ describe("routing a model request", () => {
     try { await fastFetch({ url: URL, init: { method: "POST", headers, body: body("claude-haiku-5-5") } }, ["claude-haiku-5-5", "deepseek/v4-flash"], ctx(), async (e: any) => { sent.push(JSON.parse(e.init.body).model); throw stop; }); } catch (e) { error = e; }
     expect(sent).toEqual(["claude-haiku-5-5"]);
   });
+});
 
-  test("the gateway's own error passes through as the request's error", async () => {
-    const err = status(429, {}, "{}");
-    const { r, sent } = await run(body("deepseek/v4-flash"), () => err);
-    expect(sent.length).toBe(1);
-    expect(r).toBe(err);
+describe("a request for a Claude model", () => {
+  test("with no gateway thinking in it goes on untouched", async () => {
+    const b = JSON.stringify({ model: "claude-sonnet-5-5", messages: [] });
+    const { sent } = await run(b, () => ok());
+    expect(sent).toEqual([{ url: URL, init: { method: "POST", headers, body: b, compress: "gzip", auth: "handle" } }]);
   });
 
-  test("a Claude hand-back the gateway's chain names is re-sent to Anthropic with the model swapped", async () => {
-    const { r, sent } = await run(body("deepseek/v4-flash"), (_e, n) => (n === 1 ? status(409, { [FALLBACK_HEADER]: "claude-haiku-5-5", [EFFORT_HEADER]: "minimal" }) : ok()));
-    expect(sent.length).toBe(2);
-    expect(sent[1].url).toBe(URL);
-    expect(sent[1].init.headers.authorization).toBe("[redacted]");
-    const b = JSON.parse(sent[1].init.body);
-    expect(b.model).toBe("claude-haiku-5-5");
-    expect(b.output_config.effort).toBe("low");
-    expect(b.system[0].text).toBe("You are powered by the model claude-haiku-5-5.");
-    expect(JSON.stringify(b)).not.toContain("smg1.");
-    expect(r.value.status).toBe(200);
-  });
-
-  test("a Claude hand-back the chain does not name is refused", async () => {
-    const { r, sent } = await run(body("deepseek/v4-flash"), () => status(409, { [FALLBACK_HEADER]: "claude-opus-5-5" }));
-    expect(sent.length).toBe(1);
-    expect(r.value.status).toBe(503);
-    expect(JSON.parse(r.value.text).error.message).toContain("does not name; refused");
-  });
-
-  test("claudeBody keeps Claude's own signed thinking and leaves effort alone when none is given", () => {
-    const b = JSON.parse(claudeBody(body("deepseek/v4-flash"), "claude-haiku-5-5", null));
-    expect(b.messages[3].content[0].signature).toBe("EqClaudeOwn");
-    expect(b.output_config).toBe(undefined);
+  test("loses the thinking the gateway signed and keeps Claude's own, with its login", async () => {
+    const { sent } = await run(body("claude-sonnet-5-5"), () => ok());
+    expect(sent[0].url).toBe(URL);
+    expect(sent[0].init.headers).toEqual(headers);
+    const m = JSON.parse(sent[0].init.body).messages;
+    expect(m[1].content).toEqual([{ type: "text", text: "ok" }]);
+    expect(m[2].content).toEqual([{ type: "text", text: "(no content)" }]);
+    expect(m[3].content).toEqual([{ type: "thinking", thinking: "c", signature: "EqClaudeOwn" }, { type: "text", text: "mine" }]);
+    expect(sent[0].init.body).not.toContain(GATEWAY_THINKING_SIGNATURE);
+    expect(anthropicBody('{"model":"x"}')).toBe('{"model":"x"}');
   });
 });
 
@@ -174,8 +166,15 @@ describe("the small/fast chain", () => {
     expect(asked).toEqual([`${OWN} anthropic`, "claude-sonnet-5-5 anthropic", "deepseek/v4-flash gateway"]);
     expect(r.value.status).toBe(200);
   });
+  test("a gateway model that is not configured (404) or whose provider key failed (502) moves on", async () => {
+    for (const s of [404, 502]) {
+      const { r, asked } = await fast([OWN, "deepseek/v4-flash", "kimi/k2"], m => (m === OWN ? status(529) : m === "deepseek/v4-flash" ? status(s) : ok()));
+      expect(asked).toEqual([`${OWN} anthropic`, "deepseek/v4-flash gateway", "kimi/k2 gateway"]);
+      expect(r.value.status).toBe(200);
+    }
+  });
   test("a request the API calls malformed or too long stays on its model", async () => {
-    const { r, asked } = await fast([OWN, "deepseek/v4-flash"], () => status(400, {}, "prompt is too long"));
+    const { r, asked } = await fast([OWN, "deepseek/v4-flash"], () => status(400, {}, '{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long"}}'));
     expect(asked).toEqual([`${OWN} anthropic`]);
     expect(r.value.status).toBe(400);
   });
@@ -203,19 +202,15 @@ describe("what a step's request reports", () => {
 });
 
 describe("helpers", () => {
-  test("gatewayHeaders drops credentials", () => {
-    expect(gatewayHeaders({ authorization: "Bearer x", "X-Api-Key": "k", "x-c": "[redacted]", "anthropic-beta": "b" })).toEqual({ "anthropic-beta": "b" });
+  test("agentSpec passes the model, effort and prompt on", () => {
+    expect(agentSpec({ name: "s", model: "deepseek/v4-flash", effort: "high", description: "d", prompt: "p" })).toEqual({ name: "s", description: "d", prompt: "p", model: "deepseek/v4-flash", effort: "high" });
+    expect(agentSpec({ name: "s", model: "kimi/k2", effort: null, description: "d", prompt: null }).prompt).toContain("You are an agent for Claude Code");
   });
-  test("agentSpec lowers the compaction window for a smaller model and passes effort and prompt on", () => {
-    const s = agentSpec({ name: "s", model: "deepseek/v4-flash", effort: "high", description: "d", prompt: "p" }, VIEW);
-    expect(s).toEqual({ name: "s", description: "d", prompt: "p", model: "deepseek/v4-flash", effort: "high", autoCompactWindow: 131072 });
-    expect(agentSpec({ name: "s", model: "kimi/k2", effort: null, description: "d", prompt: null }, VIEW).autoCompactWindow).toBe(undefined);
-  });
-  test("the gateway's /mod-config answer", () => {
-    expect(parseGatewayView(GATEWAY, { status: 200, text: JSON.stringify({ ok: true, config: { ...VIEW, agents: [], socket: "x" } }) })).toEqual({ ok: true, view: VIEW });
-    const refused = parseGatewayView(GATEWAY, { status: 401, text: "{}" });
-    expect(refused.ok).toBe(false);
-    expect((refused as { error: string }).error).toContain("/lasso login");
-    expect(parseGatewayView(GATEWAY, { status: 200, text: "<html>" }).ok).toBe(false);
+  test("the gateway's /v1/models answer", () => {
+    expect(parseModelList(JSON.stringify({ data: [{ id: "kimi/k2", type: "model" }, { id: "deepseek/v4-flash" }, { id: "kimi/k2" }, { name: "no id" }] }))).toEqual(["deepseek/v4-flash", "kimi/k2"]);
+    expect(parseModelList(JSON.stringify(["b/y", "a/x"]))).toEqual(["a/x", "b/y"]);
+    expect(parseModelList(JSON.stringify({ data: [] }))).toEqual([]);
+    expect(parseModelList(JSON.stringify({ error: "no" }))).toBe(null);
+    expect(parseModelList("<html>")).toBe(null);
   });
 });

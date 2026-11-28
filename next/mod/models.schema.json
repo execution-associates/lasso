@@ -2,28 +2,18 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://lasso.orangecountyai.com/schemas/models.schema.json",
   "title": "lasso models.json",
-  "description": "~/.config/lasso/models.json: the gateway, the model profiles, the profile in force and the agents. The lasso server and the lasso Claude Code mod both read and write it. Keys this schema does not name are kept by the mod when it writes.",
+  "description": "~/.config/lasso/models.json: the model profiles, the profile in force, the agents, and an optional override of the model gateway's URL. The lasso server and the lasso Claude Code mod both read and write it. Keys this schema does not name are kept by the mod when it writes.",
   "type": "object",
   "properties": {
-    "gateway": {
-      "type": "object",
-      "description": "The gateway that serves the models that are not Claude's.",
-      "properties": {
-        "url": {
-          "type": "string",
-          "format": "uri",
-          "pattern": "^https?://[^/\\s]+",
-          "default": "https://llm-gateway.execution.associates",
-          "description": "Its base URL: the hosted gateway, or one you run. The environment variable LASSO_GATEWAY_URL overrides it for one session."
-        }
-      },
-      "additionalProperties": true
-    },
     "profiles": {
       "type": "object",
       "description": "Named profiles. Each gives the session, its subagents and the small/fast model a chain of fallback models. A session follows the profile its environment variable LASSO_MODEL_PROFILE names (none: no fallbacks), else the one `active` names.",
-      "propertyNames": { "$ref": "#/$defs/name" },
-      "additionalProperties": { "$ref": "#/$defs/profile" }
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/profile"
+      }
     },
     "active": {
       "type": "string",
@@ -32,7 +22,23 @@
     "agents": {
       "type": "array",
       "description": "Subagent types offered to the model as lasso:<name>.",
-      "items": { "$ref": "#/$defs/agent" }
+      "items": {
+        "$ref": "#/$defs/agent"
+      }
+    },
+    "gateway": {
+      "type": "object",
+      "description": "Optional. Where requests for <provider>/<model> ids go. Left out, lasso's own server on loopback serves them.",
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://[^/\\s]+",
+          "default": "http://127.0.0.1:8390/llm",
+          "description": "The model gateway's base URL, in place of the default: lasso's own server at http://127.0.0.1:8390/llm. Requests go to <url>/v1/messages in Anthropic's Messages format. The environment variable LASSO_GATEWAY_URL overrides it for one session."
+        }
+      },
+      "additionalProperties": true
     }
   },
   "additionalProperties": true,
@@ -45,33 +51,72 @@
     "model": {
       "type": "string",
       "pattern": "^[^\\s\"\\\\]{1,200}$",
-      "description": "A model id. One Claude Code knows (claude-fable-5-2, or an alias such as haiku) goes to Anthropic on the session's own login. A <provider>/<model> id (deepseek/deepseek-v4-flash) goes to the gateway.",
-      "examples": ["claude-fable-5-2", "claude-opus-5-5", "deepseek/deepseek-v4-flash"]
+      "description": "A model id. One Claude Code knows (claude-fable-5-2, or an alias such as haiku) goes to Anthropic on the session's own login. A <provider>/<model> id (deepseek/deepseek-v4-flash) goes to the model gateway.",
+      "examples": [
+        "claude-fable-5-2",
+        "claude-opus-5-5",
+        "deepseek/deepseek-v4-flash"
+      ]
     },
     "chain": {
       "type": "array",
       "description": "Fallback models in order. A request always asks its own model first (the session's from --model or /model, a subagent's, the small/fast model); this chain says where it goes when that fails in a way another model could survive. When the failing model is in the chain, the fallbacks are the entries after it; when it is not, the whole chain from its start. An empty chain means no fallback. A model listed twice counts once.",
-      "items": { "$ref": "#/$defs/model" },
+      "items": {
+        "$ref": "#/$defs/model"
+      },
       "default": []
     },
     "profile": {
       "type": "object",
       "properties": {
-        "session": { "$ref": "#/$defs/chain", "description": "The main conversation's fallbacks." },
-        "subagent": { "$ref": "#/$defs/chain", "description": "Every subagent's fallbacks, a lasso:<name> agent's included." },
-        "fast": { "$ref": "#/$defs/chain", "description": "The fallbacks of requests for the small/fast model (titles, summaries)." }
+        "session": {
+          "$ref": "#/$defs/chain",
+          "description": "The main conversation's fallbacks."
+        },
+        "subagent": {
+          "$ref": "#/$defs/chain",
+          "description": "Every subagent's fallbacks, a lasso:<name> agent's included."
+        },
+        "fast": {
+          "$ref": "#/$defs/chain",
+          "description": "The fallbacks of requests for the small/fast model (titles, summaries)."
+        }
       },
       "additionalProperties": true
     },
     "agent": {
       "type": "object",
-      "required": ["name", "model"],
+      "required": [
+        "name",
+        "model"
+      ],
       "properties": {
-        "name": { "$ref": "#/$defs/name", "description": "The agent is offered as lasso:<name>." },
-        "model": { "$ref": "#/$defs/model", "description": "The model the agent runs on." },
-        "description": { "type": "string", "description": "When the model should delegate to it. Left out, a general-purpose line naming the model." },
-        "prompt": { "type": "string", "description": "The agent's system prompt. Left out, the general-purpose agent's." },
-        "effort": { "enum": ["low", "medium", "high", "xhigh", "max"], "description": "How hard the agent's requests ask the model to think. Left out, the model's default." }
+        "name": {
+          "$ref": "#/$defs/name",
+          "description": "The agent is offered as lasso:<name>."
+        },
+        "model": {
+          "$ref": "#/$defs/model",
+          "description": "The model the agent runs on."
+        },
+        "description": {
+          "type": "string",
+          "description": "When the model should delegate to it. Left out, a general-purpose line naming the model."
+        },
+        "prompt": {
+          "type": "string",
+          "description": "The agent's system prompt. Left out, the general-purpose agent's."
+        },
+        "effort": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "description": "How hard the agent's requests ask the model to think. Left out, the model's default."
+        }
       },
       "additionalProperties": true
     }

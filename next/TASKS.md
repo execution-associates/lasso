@@ -43,14 +43,14 @@ The work spans three repositories:
 ### Mod (`lasso` Claude Code mod)
 
 - [x] Status needs no mod: Claude Code reports idle, working, blocked and done to herdr-core by itself, with the question or a one-line summary as the message (verified with a real session; permission prompts not yet seen)
-- [x] Model profiles with fallbacks for the session, subagents and the small/fast model, replacing the subagent-models mod (`next/mod`, configured in `~/.config/lasso/models.json`)
+- [x] Model profiles with fallbacks for the session, subagents and the small/fast model (`next/mod`, configured in `~/.config/lasso/models.json`)
 - [x] The session's own model is always asked first; the profile is the fallback order, chosen per session by `LASSO_MODEL_PROFILE` (else the file's `active`)
-- [x] `lasso:<name>` agents on gateway models, the gateway sign-in pane and `/lasso` (`login`, `logout`, `status`, `profile <name>`)
+- [x] `lasso:<name>` agents on gateway models; `<provider>/<model>` requests go to lasso's own model gateway in plain Anthropic Messages; the pane and `/lasso` (`status`, `profile <name>`)
 - [x] Channel tools (`mcp__parley__*`) described not deferred
 - [x] On a gateway model, one system-prompt line: load the skills that cover a task before the first reply
 - [x] Models screen (`/models`) over `GET/PUT /api/models`: the profile in force, each profile's three chains (add, remove, reorder by button or Alt+Up/Alt+Down), new and delete profile, the subagent types, the gateway URL; Save sends all of it and shows the server's refusal in its own words
 - [ ] `PUT /api/models` keeps only a profile's three chains, so any other key a profile holds in `models.json` is dropped by a save
-- [ ] Try the mod against the hosted gateway and real Anthropic failures (verified against a fake gateway only)
+- [ ] Try the mod against lasso's model gateway and real Anthropic failures (verified against a fake gateway only)
 - [ ] Send questions and permission prompts to the Now queue and type the answer back
 - [ ] Checkouts through the mod's `vcs.isolate` and `vcs.release` hooks
 

@@ -1,11 +1,11 @@
 # lasso mod
 
-A Claude Code mod (a plugin whose `hooks/hooks.json` names a function-hooks module). It replaces the `subagent-models` mod.
+A Claude Code mod (a plugin whose `hooks/hooks.json` names a function-hooks module).
 
 It does four things:
 
 - **Model profiles with fallbacks.** A profile gives the session, its subagents and the small/fast model each an ordered chain of fallback models. A request always asks the model Claude Code was about to ask; when that fails in a way another model could survive, the same step is asked of the next model in the chain.
-- **Agents on other models.** Each agent in the config is offered to the model as the subagent type `lasso:<name>`, on the model the config gives it. Requests for model ids that are not Claude's go to a gateway, which serves them from OpenAI- or Anthropic-compatible APIs.
+- **Agents on other models.** Each agent in the config is offered to the model as the subagent type `lasso:<name>`, on the model the config gives it. A request for a model id of the form `<provider>/<model>` goes to lasso's model gateway, which answers in Anthropic's Messages format.
 - **Lasso's channel tools stay in front.** Every tool named `mcp__parley__*` is described to the model not deferred (`isDeferred: false`), because a deferred reply tool is not called.
 - **Skills before the first reply, on gateway models.** A main-loop request to a model that is not Anthropic's carries one extra line of system prompt asking it to load the skills that cover a task before replying.
 
@@ -17,7 +17,6 @@ The lasso server and this mod both read and write this file; [`models.schema.jso
 
 ```json
 {
-  "gateway": { "url": "https://llm-gateway.execution.associates" },
   "profiles": {
     "default": {
       "session": ["claude-fable-5-2", "claude-opus-5-5", "deepseek/deepseek-v4-flash"],
@@ -34,12 +33,12 @@ The lasso server and this mod both read and write this file; [`models.schema.jso
 
 | Key | Meaning |
 | --- | --- |
-| `gateway.url` | The gateway's base URL: the hosted one (the default), or one you run. |
 | `profiles.<name>` | A profile: three fallback chains, `session`, `subagent` and `fast`. Each is a list of model ids in the order to fall back through; a missing or empty chain means no fallback. A name is lowercase letters, digits and hyphens, and not `none`. |
 | `active` | The profile a session follows when its environment names none. Empty, missing, or naming no profile: no fallbacks. |
 | `agents[]` | `name` and `model` are required. `description` says when to delegate to it; `prompt` is its system prompt (the general-purpose agent's when left out); `effort` is `low`, `medium`, `high`, `xhigh` or `max`. |
+| `gateway.url` | Optional. Another base URL for the model gateway, in place of lasso's own server. |
 
-A model id Claude Code knows (`claude-fable-5-2`, or an alias such as `haiku`) goes to Anthropic on the session's own login. An id of the form `<provider>/<model>` goes to the gateway when the file names it or the gateway reports its provider. An id that names a Claude model, `anthropic/…` included, never goes to the gateway.
+A model id Claude Code knows (`claude-fable-5-2`, or an alias such as `haiku`) goes to Anthropic on the session's own login. An id of the form `<provider>/<model>` goes to the model gateway.
 
 The mod keeps every key it does not own when it writes the file, so the server may store more there. A bad entry is skipped with a logged warning and the rest of the file stands.
 
@@ -53,7 +52,7 @@ The file a missing one is created as has one profile, `default`, with three empt
 
 **Where it falls back to.** The profile's chain for that kind of request: `session` for the main conversation, `subagent` for every subagent (`lasso:<name>` agents included), `fast` for a request for the small/fast model that is not a step of a turn (a title, a status summary). When the model that failed is in the chain, the fallbacks are the entries after it. When it is not, they are the whole chain from its start. With `session: [claude-fable-5-2, claude-opus-5-5, deepseek/deepseek-v4-flash]`, a session on `claude-opus-5-5` falls back to `deepseek/deepseek-v4-flash` only, and a session on `claude-haiku-5-5` falls back to all three in order.
 
-**When it moves on.** The same step goes to the next model in its chain when the request gets no answer, times out (408), is rate-limited (429), is overloaded (529), fails with any 5xx, or the provider refuses to serve that model (403, 404). It never moves on for:
+**When it moves on.** The same step goes to the next model in its chain when the request gets no answer, times out (408), is rate-limited (429), is overloaded (529), fails with any 5xx (the gateway's 502 for a provider key that failed is one), or the model is not served (403, and 404, which from the gateway means the id is not configured and is logged once). It never moves on for:
 
 - a stop from the person;
 - a request the API calls malformed or too long (400, 413, 422), which covers a context-length error and a content-policy refusal of the request;
@@ -82,27 +81,24 @@ It is decided per request:
 
 `/lasso status` says whether the note is in this session's system prompt.
 
-## The gateway
+## The model gateway
 
-The gateway holds your providers' API keys and serves their models in the Anthropic Messages format. The mod never stores a provider key: the pane posts one to the gateway and keeps no copy. What the mod does keep, in its plugin store, is the gateway key a sign-in returns.
+Lasso's own server runs a model gateway on loopback that speaks plain Anthropic Messages: the same request body, the same stream events, the same error shapes. The mod sends it every request whose model is a `<provider>/<model>` id.
 
-A request for a gateway model is sent to `<gateway.url>/v1/messages` with the gateway key and without the Claude login. When the gateway cannot be reached, or nobody is signed in, the request fails loudly and nothing is sent to Claude in its place; a chain with a later model then moves on to it.
+**Where.** `<gateway>/v1/messages`, where `<gateway>` is `LASSO_GATEWAY_URL` when set, else `gateway.url` from `models.json`, else `http://127.0.0.1:8390/llm`.
 
-When the gateway's own fallback chain for a model ends at a Claude model, the mod sends the original request to Anthropic on that model, but only if the gateway's config names it for that id.
+**What is sent.** The request body, unchanged. The session's Claude credentials are removed: no `Authorization`, no `x-api-key`, no cookies, and no OAuth capability in `anthropic-beta`. When `LASSO_GATEWAY_KEY` is set, it goes as `Authorization: Bearer`. The mod stores no key.
 
-A conversation that ran a step on a gateway model holds that model's thinking blocks. They are removed from every later request to Anthropic, which refuses a thinking signature it did not write.
+**When it cannot be reached.** The request fails loudly and nothing is sent to Claude in its place; a chain with a later model then moves on to it.
 
-### Signing in
+**Thinking blocks.** The gateway returns a provider's reasoning as `thinking` blocks under a placeholder signature. A later request to the gateway keeps them. A later request to Anthropic, which would refuse that signature, has them removed.
 
-`/lasso login` starts a device sign-in: open the link, approve the code, and the session picks it up. The same page creates an account. `/lasso logout` revokes this machine's key.
-
-For a gateway you run yourself, give its key or its Cloudflare Access service token in the environment instead:
+**Which models it serves.** `GET <gateway>/v1/models` lists the configured ids. The mod asks it to say whether the gateway answers and to offer the ids as suggestions in the pane; nothing routes by that list.
 
 | Variable | Meaning |
 | --- | --- |
-| `LASSO_GATEWAY_KEY` | A gateway key, sent as a Bearer token. Also settable as the plugin option `gatewayKey`. |
-| `LASSO_GATEWAY_ACCESS_ID`, `LASSO_GATEWAY_ACCESS_SECRET` | A Cloudflare Access service token for a gateway behind Access. |
-| `LASSO_GATEWAY_URL` | Overrides `gateway.url` for this session. |
+| `LASSO_GATEWAY_URL` | The gateway's base URL for this session, over the file's and the default. |
+| `LASSO_GATEWAY_KEY` | Sent to the gateway as a Bearer token. |
 | `LASSO_MODELS_CONFIG` | Another path for `models.json`. |
 | `LASSO_MODEL_PROFILE` | The profile this session follows, over the file's `active`; `none` for no fallbacks. |
 
@@ -110,10 +106,9 @@ For a gateway you run yourself, give its key or its Cloudflare Access service to
 
 | Command | Does |
 | --- | --- |
-| `/lasso` | Opens the pane: the file's active profile (and a picker to change it), the profile this session follows, the agents (add, edit, delete), and the gateway (sign in, providers and their models). |
-| `/lasso status` | The gateway sign-in, which profile this session follows and why, its three chains, the fallback order for the session's current model, the agents, whether the skills note applies, and the config path, as text. |
+| `/lasso` | Opens the pane: the file's active profile (a picker to change it, and its three chains, each editable with the gateway's ids offered), the profile this session follows, the fallback order for the session's current model, the agents (add, edit, delete), and the gateway's URL and whether it answers. |
+| `/lasso status` | Which profile this session follows and why, its three chains, the fallback order for the session's current model, the agents, the gateway's URL and whether it answers, whether the skills note applies, and the config path, as text. |
 | `/lasso profile <name>` | Writes `active` in the file. It says so when `LASSO_MODEL_PROFILE` is set, since this session then does not follow the file. |
-| `/lasso login`, `/lasso logout` | The gateway sign-in. |
 
 ## Developing
 

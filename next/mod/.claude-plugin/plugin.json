@@ -1,17 +1,8 @@
 {
   "name": "lasso",
-  "version": "0.1.0",
-  "description": "Model profiles with fallback chains for the session, its subagents and the small/fast model; subagents on non-Claude models through a gateway; lasso's channel tools kept in front. Configured in ~/.config/lasso/models.json; /lasso signs in to the gateway.",
+  "version": "0.2.0",
+  "description": "Model profiles with fallback chains for the session, its subagents and the small/fast model; agents on models served by lasso's model gateway; lasso's channel tools kept in front. Configured in ~/.config/lasso/models.json.",
   "author": { "name": "Execution Associates" },
   "license": "MIT",
-  "userConfig": {
-    "gatewayKey": {
-      "type": "string",
-      "title": "Gateway key",
-      "description": "Not needed for the hosted gateway: sign in with /lasso login instead. A key for a gateway you run yourself, sent as a Bearer token. LASSO_GATEWAY_KEY overrides it.",
-      "required": false,
-      "sensitive": true
-    }
-  },
   "types": "./types/index.d.ts"
 }
