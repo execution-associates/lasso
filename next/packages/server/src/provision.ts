@@ -14,18 +14,22 @@ export interface Service {
 }
 
 export interface ProvisionSettings {
-  readonly parley?: Service & {
-    /** Where a bot's channel reaches parley, such as `http://127.0.0.1:8787`. */
-    readonly url: string
-    /** The compiled channel on this machine. */
-    readonly channel: string
-    /** The person who owns every bot lasso connects: lasso's own person. */
-    readonly owner: string
-  }
-  readonly gate?: Service & {
-    /** Where a bot reaches gate, such as `http://127.0.0.1:8730/mcp`. */
-    readonly url: string
-  }
+  readonly parley?:
+    | (Service & {
+        /** Where a bot's channel reaches parley, such as `http://127.0.0.1:8787`. */
+        readonly url: string
+        /** The compiled channel on this machine. */
+        readonly channel: string
+        /** The person who owns every bot lasso connects: lasso's own person. */
+        readonly owner: string
+      })
+    | undefined
+  readonly gate?:
+    | (Service & {
+        /** Where a bot reaches gate, such as `http://127.0.0.1:8730/mcp`. */
+        readonly url: string
+      })
+    | undefined
 }
 
 export class ProvisionError extends Error {}
