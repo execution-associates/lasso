@@ -17,6 +17,7 @@ const bot = (name: string, fields: Partial<Bot> = {}): Bot => ({
   model: null,
   channel: null,
   args: [],
+  ownMcpOnly: true,
   shellSandbox: false,
   shellHosts: [],
   autostart: true,
