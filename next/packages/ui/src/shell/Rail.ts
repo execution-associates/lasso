@@ -535,15 +535,16 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         .children(
           h.a
             .class(
-              "rail-settings flex h-control min-w-0 flex-1 items-center px-2 text-13 no-underline",
-              place.kind === "settings"
-                ? "row-here bg-here text-strong"
-                : "text-ink hover:bg-hover",
+              "rail-settings",
+              buttonClass("icon"),
+              place.kind === "settings" ? "row-here bg-here text-strong" : "text-ink",
             )
             .attr("href", href(settingsRoute()))
+            .attr("aria-label", "Settings")
+            .attr("title", "Settings")
             .attr("aria-current", place.kind === "settings" ? "page" : undefined)
-            .children("Settings"),
-          KeysButton(h, model),
+            .children(Icon(h, "gear")),
+          h.span.class("flex-1").attr("aria-hidden", "true"),
           AppearanceToggle(h, model),
           NewAgentButton(h, model.tip, "rail"),
         ),
@@ -587,20 +588,31 @@ export const AppearanceToggle = (h: Html.H<AppMessage>, model: AppModel) => {
         .trigger(h.button.class("icon mode-toggle", buttonClass("icon")))
         .attr("type", "button")
         .attr("data-mode", mode)
-        .attr("aria-label", `Appearance: ${modeWords[mode]} · ⌘⇧L`)
-        .attr("aria-haspopup", "menu")
+        .attr(
+          "aria-label",
+          `Appearance: ${modeWords[mode]}. Click for the next, right-click for every choice · ⌘⇧L`,
+        )
         .attr("aria-expanded", model.menu?.target === "appearance" ? "true" : "false")
         .attr("aria-keyshortcuts", "Meta+Shift+L Control+Shift+L")
-        // From the keyboard there is no pointer: the menu rises from the foot's left end.
-        .on("click", ({ x, y }) =>
-          AppMessage.OpenedMenu({
-            target: "appearance",
-            x: x === 0 && y === 0 ? 12 : x,
-            y: x === 0 && y === 0 ? 4000 : y,
-          }),
+        // A click steps System → Light → Dark; a right click (or the menu key)
+        // opens every choice and the way to Settings. From the keyboard there is
+        // no pointer: that menu rises from the foot's left end.
+        .on("click", () => AppMessage.CycledMode())
+        .on(
+          "contextmenu",
+          ({ x, y }) =>
+            AppMessage.OpenedMenu({
+              target: "appearance",
+              x: x === 0 && y === 0 ? 12 : x,
+              y: x === 0 && y === 0 ? 4000 : y,
+            }),
+          { preventDefault: true },
         )
         .children(Icon(h, modeIcon[mode])),
-    content: [`Appearance: ${modeWords[mode]} · `, h.kbd.children("⌘⇧L")],
+    content: [
+      `${modeWords[mode]} · click for the next, right-click for all · `,
+      h.kbd.children("⌘⇧L"),
+    ],
   })
 }
 
