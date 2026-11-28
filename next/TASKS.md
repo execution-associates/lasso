@@ -190,6 +190,10 @@ The work spans two repositories:
 - [ ] After web and desktop: spike ns-effect-ui (a NativeScript host for Effect UI, one day old at the time of writing, no WebView) by running the Now screen under its HTML mode on an iOS simulator, to see how much of the view code survives
 - [x] Cloudflare Access verified on a listener of its own, fail closed, people named in `/etc/lasso-next.env` (6 tests)
 - [x] Deployed: `lasso-next.service` on titan (local 8390, access 8396), `lasso.knowsuchagency.ai` through the titan tunnel behind the existing "Lasso" Access app. `mise run deploy` rebuilds and restarts
+- [x] Deploys with Alchemy in the sandbox (`infra/`): a `Release` resource builds into the drop folder, `lasso-next-release.path` on titan installs and reports back, and the CNAME and the "Lasso" Access app are adopted with no change to either (seen with a read-only deploy)
+- [ ] First Alchemy deploy to the running service, then retire `scripts/deploy.sh`
+- [ ] The runtime token: a deploy token with API Tokens Write in 1Password, then a deploy that creates it
+- [ ] Schema as numbered `.sql` migrations in Alchemy's format, applied by lasso at start (proposed in the deploy work)
 - [x] Event streams stay open (a quiet stream held 40 s in a test; an earlier claim that this was fixed was wrong)
 - [ ] Signed-in path checked in a browser (the edge shows the Access sign-in; nobody has signed in yet)
 - [x] The release is one file: the built UI is inside the binary

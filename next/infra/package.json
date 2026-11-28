@@ -1,0 +1,21 @@
+{
+  "name": "lasso-next-infra",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "plan": "alchemy plan",
+    "deploy": "alchemy deploy"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "^2.0.0-beta.87",
+    "@alchemy.run/sql": "^2.0.0-beta.87",
+    "@effect/platform-bun": "^4.1.7",
+    "@effect/platform-node": "^4.1.7",
+    "alchemy": "^2.0.0-beta.87",
+    "effect": "^4.1.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^5.9"
+  }
+}

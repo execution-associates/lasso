@@ -25,6 +25,18 @@ run = "isb up -d && isb exec dev -- bash -lc '(cd packages/ui && bunx vite build
 description = "Build parley-relay (Go, static) for linux/amd64, linux/arm64 and darwin/arm64 into dist/"
 run = "isb up -d && isb exec dev -- bash -lc 'scripts/build-relay.sh'"
 
+[tasks.plan]
+description = "Alchemy plan in the sandbox: what a deploy would change (the release, Cloudflare)"
+run = "scripts/alchemy.sh plan"
+
 [tasks.deploy]
-description = "Build and restart lasso-next.service on this host"
+description = "Alchemy deploy in the sandbox: build a release into releases/, which lasso-next-release.path installs"
+run = "scripts/alchemy.sh deploy"
+
+[tasks."deploy:rollback"]
+description = "Put the previous release back on this host and restart lasso-next.service"
+run = "sudo /usr/local/lib/lasso-next/install-release.sh --rollback"
+
+[tasks."deploy:script"]
+description = "The fallback: build in the sandbox, install and restart lasso-next.service directly"
 run = "scripts/deploy.sh"
