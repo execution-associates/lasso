@@ -208,3 +208,23 @@ export const testNaming = (prompt: string) =>
   send(Schema.decodeUnknownSync(NamingTest))("POST", "/api/naming/test", { prompt })
 
 // ---------------------------------------------------------------- machines
+
+/** The Claude API for agents on its monthly credits: references, never keys. */
+export const ClaudeApi = Schema.Struct({
+  key: Schema.String,
+  adminKey: Schema.String,
+  grantUsd: Schema.Number,
+  cycleDay: Schema.Number,
+})
+export type ClaudeApi = typeof ClaudeApi.Type
+const decodeClaudeApi = Schema.decodeUnknownSync(ClaudeApi)
+
+/** `GET /api/claude-api` (get_claude_api). */
+export const loadClaudeApi = () => send(decodeClaudeApi)("GET", "/api/claude-api")
+
+/** `PUT /api/claude-api` (set_claude_api): the API key's reference, the grant and its renewal day. */
+export const saveClaudeApi = (change: {
+  readonly key: string
+  readonly grantUsd: number
+  readonly cycleDay: number
+}) => send(decodeClaudeApi)("PUT", "/api/claude-api", change)

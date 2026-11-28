@@ -3,7 +3,7 @@ import type { Changes as FolderChanges, Terminal } from "@lasso/protocol"
 import { type DiffFile, parseDiff } from "../domain/diff.ts"
 import { childrenOf, idOf, machineOf, projectOf, titleOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel, viewOf } from "../model.ts"
+import { type AppModel, hasClaudeSession, viewOf } from "../model.ts"
 import { agentRoute, agentsRoute, type AgentTab, href } from "../routes.ts"
 import { Bar, MoreButton } from "../ui.ts"
 import { Tag } from "../ui/Badge.ts"
@@ -182,7 +182,7 @@ export const AgentView = (
       meta,
       back: model.narrow ? { href: href(agentsRoute), label: "Agents" } : null,
       controls: [
-        terminal.program === "claude" &&
+        hasClaudeSession(terminal) &&
           ModeMenu(h, {
             key: `mode-${id}`,
             props: {

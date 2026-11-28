@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { SdkLive } from "./domain/sdk.ts"
 import { builtInThemes, Texture, ThemeDef } from "./domain/themes.ts"
 import { World } from "./domain/world.ts"
 import { AppRoute } from "./routes.ts"
@@ -135,6 +136,8 @@ export const AppModel = Schema.Struct({
   pictureRev: Schema.Record(Schema.String, Schema.Number),
   /** A session's claude.ai page, by terminal address, when its remote control is on; null when off. */
   remote: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+  /** An Agent SDK agent's turn as it streams, by its address (domain/sdk.ts). */
+  sdkLive: Schema.Record(Schema.String, SdkLive),
   /** Whether lasso's kept UI state has been read once (seeding it from this browser if empty). */
   uiStateRead: Schema.Boolean,
   /** The tooltip that shows, by its id: one at a time. */
@@ -233,13 +236,25 @@ export const viewOf = (
   },
 ): "chat" | "terminal" =>
   model.agentView[terminal.name ?? terminal.address.replaceAll("/", "~")] ??
+  // An API-credits agent opens on its Chat everywhere: its terminal is a plain render.
+  (isSdkAgent(terminal) ||
   // A phone opens a Claude Code agent on its Chat; a desktop on its Terminal.
   (model.narrow &&
-  terminal.program === "claude" &&
-  terminal.labels["lasso.kind"] !== "terminal" &&
-  model.world.transcripts[terminal.address]?.state !== "absent"
+    terminal.program === "claude" &&
+    terminal.labels["lasso.kind"] !== "terminal" &&
+    model.world.transcripts[terminal.address]?.state !== "absent")
     ? "chat"
     : "terminal")
+
+/** An agent on the Claude Agent SDK, billed to the API credits: its runner, not `claude`, is its program. */
+export const isSdkAgent = (terminal: { readonly labels: Readonly<Record<string, string>> }) =>
+  terminal.labels["lasso.sdk"] !== undefined
+
+/** A terminal whose Claude Code conversation lasso can read: `claude` itself, or an SDK agent. */
+export const hasClaudeSession = (terminal: {
+  readonly program: string | null
+  readonly labels: Readonly<Record<string, string>>
+}) => terminal.program === "claude" || isSdkAgent(terminal)
 
 /** What the person has seen: the server's marks, and the ones still on their way. */
 export const seenOf = (model: AppModel): Readonly<Record<string, number>> => ({

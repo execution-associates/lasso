@@ -81,7 +81,7 @@ export const AgentDefaults = Schema.Struct({
   machine: Schema.optionalKey(Schema.String),
   profile: Schema.optionalKey(Schema.String),
   /** What the agent runs (absent: claude), and omp's model and thinking level picked last. */
-  harness: Schema.optionalKey(Schema.Literals(["claude", "omp"])),
+  harness: Schema.optionalKey(Schema.Literals(["claude", "omp", "claude-sdk"])),
   ompModel: Schema.optionalKey(Schema.String),
   ompEffort: Schema.optionalKey(Schema.String),
   /** Each project's own: what its worktrees start from, what its branches are prefixed with. */
@@ -101,7 +101,7 @@ export const AgentDefaultsChange = Schema.Struct({
   project: Schema.optionalKey(Schema.NullOr(Schema.String)),
   machine: Schema.optionalKey(Schema.NullOr(Schema.String)),
   profile: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  harness: Schema.optionalKey(Schema.NullOr(Schema.Literals(["claude", "omp"]))),
+  harness: Schema.optionalKey(Schema.NullOr(Schema.Literals(["claude", "omp", "claude-sdk"]))),
   ompModel: Schema.optionalKey(Schema.NullOr(Schema.String)),
   ompEffort: Schema.optionalKey(Schema.NullOr(Schema.String)),
   for_project: Schema.optionalKey(Schema.String),
@@ -117,7 +117,7 @@ export const saveAgentDefaults = (change: AgentDefaultsChange) =>
 
 /** What an agent can run: Claude Code, and omp with its thinking levels and that machine's models. */
 export const Harness = Schema.Struct({
-  id: Schema.Literals(["claude", "omp"]),
+  id: Schema.Literals(["claude", "omp", "claude-sdk"]),
   label: Schema.String,
   effortLevels: Schema.Array(Schema.String),
   models: Schema.Array(Schema.String),
@@ -208,7 +208,7 @@ export const startAgent = (body: {
   /** A browser's id: create_agent gives the agent that browser. */
   readonly browser?: string | null
   /** What it runs: claude (absent) or omp, with omp's model and thinking level. */
-  readonly harness?: "claude" | "omp"
+  readonly harness?: "claude" | "omp" | "claude-sdk"
   readonly model?: string
   readonly effort?: string
 }) =>

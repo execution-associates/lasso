@@ -185,7 +185,7 @@ const CreatorModel = Schema.Struct({
   machine: Schema.String,
   profile: Schema.String,
   /** What it runs, and omp's model and thinking level (empty: omp's own). */
-  harness: Schema.Literals(["claude", "omp"]),
+  harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
   ompModel: Schema.String,
   ompEffort: Schema.String,
   /** omp's models on the picked machine (its role aliases first) and its thinking levels. */
@@ -290,11 +290,15 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     /** The browser given to it; empty for none. */
     browser: Schema.String,
     /** What it runs, and omp's model and thinking level (empty for Claude Code, and for omp's own). */
-    harness: Schema.Literals(["claude", "omp"]),
+    harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
     model: Schema.String,
     effort: Schema.String,
   },
 })
+
+/** An API-credits agent's model aliases and effort levels: Claude Code's own. */
+const sdkModels: ReadonlyArray<string> = ["opus", "sonnet", "haiku"]
+const sdkEfforts: ReadonlyArray<string> = ["low", "medium", "high", "max"]
 
 const Prompt = Html.ref("Creator.prompt", "textarea")
 
@@ -637,7 +641,10 @@ export const Creator = Html.component({
     PickedProfile: ($, { value }) =>
       $.evolve({ profile: value, touched: touch($.model, "profile") }),
     PickedHarness: ($, { value }) =>
-      $.evolve({ harness: value === "omp" ? "omp" : "claude", touched: touch($.model, "harness") }),
+      $.evolve({
+        harness: value === "omp" || value === "claude-sdk" ? value : "claude",
+        touched: touch($.model, "harness"),
+      }),
     UpdatedOmpModel: ($, { value }) =>
       $.evolve({ ompModel: value, touched: touch($.model, "ompModel") }),
     PickedOmpEffort: ($, { value }) =>
@@ -706,15 +713,16 @@ export const Creator = Html.component({
           base: git ? model.base.trim() : "",
           worktree: git && model.worktree,
           machine: model.machine,
-          // A model profile is Claude Code's environment; omp brings its own providers.
-          profile: model.harness === "omp" ? "" : model.profile,
+          // A model profile is Claude Code's environment; omp brings its own providers,
+          // and an API-credits agent bills the Claude API key.
+          profile: model.harness === "claude" ? model.profile : "",
           command: "",
           prefix: git ? model.prefix.trim() : "",
           pickedProfile: model.profile,
           browser: model.browser,
           harness: model.harness,
-          model: model.harness === "omp" ? model.ompModel.trim() : "",
-          effort: model.harness === "omp" ? model.ompEffort : "",
+          model: model.harness === "claude" ? "" : model.ompModel.trim(),
+          effort: model.harness === "claude" ? "" : model.ompEffort,
         }),
       )
     },
@@ -896,8 +904,21 @@ export const Creator = Html.component({
             .attr("value", "omp")
             .selected(model.harness === "omp")
             .children("Oh My Pi"),
+          h.option
+            .key("claude-sdk")
+            .attr("value", "claude-sdk")
+            .selected(model.harness === "claude-sdk")
+            .children("Claude (API credits)"),
         ),
+      model.harness === "claude-sdk" &&
+        h.p
+          .class("creator-hint text-12 text-muted")
+          .children("Billed to your plan's monthly API credits, on this machine."),
     )
+    // An API-credits agent's models and efforts are Claude's; omp's come from its machine.
+    const sdk = model.harness === "claude-sdk"
+    const modelChoices = sdk ? sdkModels : model.ompModels
+    const effortChoices = sdk ? sdkEfforts : model.ompEfforts
     const ompModelRow = row(
       "ompModel",
       "Model",
@@ -907,12 +928,12 @@ export const Creator = Html.component({
         .attr("list", h.id("ompModels"))
         .attr("spellcheck", "false")
         .attr("autocomplete", "off")
-        .attr("placeholder", "omp's default")
+        .attr("placeholder", sdk ? "Claude Code's default" : "omp's default")
         .value(model.ompModel)
         .on("input", ({ value }) => CreatorMessage.UpdatedOmpModel({ value })),
       h.datalist
         .id(h.id("ompModels"))
-        .children(model.ompModels.map((one) => h.option.key(one).attr("value", one))),
+        .children(modelChoices.map((one) => h.option.key(one).attr("value", one))),
     )
     const ompEffortRow = row(
       "ompEffort",
@@ -928,7 +949,7 @@ export const Creator = Html.component({
             .attr("value", "")
             .selected(model.ompEffort === "")
             .children("default"),
-          model.ompEfforts.map((one) =>
+          effortChoices.map((one) =>
             h.option
               .key(one)
               .attr("value", one)
@@ -1115,7 +1136,7 @@ export const Creator = Html.component({
             .class("creator-agent-row grid grid-cols-3 gap-x-4 gap-y-3 max-md:grid-cols-1")
             .children(
               harnessRow,
-              ...(model.harness === "omp"
+              ...(model.harness !== "claude"
                 ? [ompModelRow, ompEffortRow]
                 : [h.div.class("col-span-2 max-md:col-span-1").children(profileRow)]),
             ),
