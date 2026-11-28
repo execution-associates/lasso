@@ -70,31 +70,64 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
 
 /**
  * The sections as tabs under the header, as a bot's settings has them: each
- * a link to its own route, the open one underlined; on a phone the strip
- * scrolls sideways rather than wrapping.
+ * a link to its own route, the open one underlined, the strip a tablist the
+ * arrow keys walk (←/→, Home, End), focus staying on the open tab. On a
+ * phone the strip scrolls sideways rather than wrapping.
  */
-const Tabs = (h: Html.H<AppMessage>, section: SettingsSection) =>
-  h.nav
+export const SettingsTabs = <M>(
+  h: Html.H<M>,
+  section: SettingsSection,
+  go: (section: SettingsSection) => M,
+) => {
+  const at = Math.max(
+    0,
+    sections.findIndex((one) => one.id === section),
+  )
+  const step = (key: string): M | undefined => {
+    const to =
+      key === "ArrowRight"
+        ? (at + 1) % sections.length
+        : key === "ArrowLeft"
+          ? (at - 1 + sections.length) % sections.length
+          : key === "Home"
+            ? 0
+            : key === "End"
+              ? sections.length - 1
+              : undefined
+    return to === undefined ? undefined : go(sections[to]!.id)
+  }
+  return h.nav
     .class("settings-tabs flex flex-none gap-1 overflow-x-auto border-b border-line px-page")
     .attr("aria-label", "Settings sections")
     .children(
-      sections.map((one) => {
-        const on = one.id === section
-        return h.a
-          .key(one.id)
-          .class(
-            cx(
-              "settings-tab -mb-px flex-none border-b-2 px-3 py-2 text-13 whitespace-nowrap no-underline",
-              on
-                ? "settings-tab-on border-accent font-medium text-strong"
-                : "border-transparent text-muted hover:text-strong",
-            ),
-          )
-          .attr("href", href(settingsRoute(one.id)))
-          .attr("aria-current", on ? "page" : undefined)
-          .children(one.label)
-      }),
+      h.div
+        .class("flex gap-1")
+        .attr("role", "tablist")
+        .attr("aria-label", "Settings sections")
+        .children(
+          sections.map((one) => {
+            const on = one.id === section
+            return h.a
+              .key(one.id)
+              .class(
+                cx(
+                  "settings-tab -mb-px flex-none border-b-2 px-3 py-2 text-13 whitespace-nowrap no-underline",
+                  on
+                    ? "settings-tab-on border-accent font-medium text-strong"
+                    : "border-transparent text-muted hover:text-strong",
+                ),
+              )
+              .attr("role", "tab")
+              .attr("aria-selected", on ? "true" : "false")
+              .attr("tabindex", on ? "0" : "-1")
+              .attr("href", href(settingsRoute(one.id)))
+              .on("click", go(one.id), { preventDefault: true })
+              .on("keydown", ({ key }) => step(key), { preventDefault: true })
+              .children(one.label)
+          }),
+        ),
     )
+}
 
 /**
  * Settings: the sections as tabs under the header, the open one below them
@@ -109,7 +142,7 @@ export const SettingsView = (h: Html.H<AppMessage>, model: AppModel, section: Se
       meta: model.world.core === "" ? [] : [model.world.core],
       controls: [KeysButton(h, model)],
     }),
-    Tabs(h, section),
+    SettingsTabs(h, section, (to) => AppMessage.ClickedGo({ route: settingsRoute(to) })),
     h.div
       .class("settings-body max-w-page min-w-0 px-page pt-4 pb-8 max-md:pt-3")
       .children(Section(h, model, section)),

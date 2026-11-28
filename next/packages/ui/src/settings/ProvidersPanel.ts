@@ -224,6 +224,7 @@ export const ProvidersPanel = Html.component({
       Table(h, {
         hook: "providers-table",
         label: "Providers",
+        stack: true,
         rowHeader: true,
         columns: [
           { label: "Provider" },
@@ -292,6 +293,7 @@ export const ProvidersPanel = Html.component({
           Table(h, {
             hook: "provider-models-table",
             label: `${open.name}'s models`,
+            stack: true,
             columns: [{ label: "Model" }, { label: "Named as" }, { label: "Available" }],
             rows: open.models.map((one) => {
               const id = `${open.name}/${one.id}`
