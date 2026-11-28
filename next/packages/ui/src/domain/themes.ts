@@ -4,6 +4,7 @@
 // from the CSS custom properties `themeVars` makes of one; nothing in a
 // component names a colour.
 import { Schema } from "effect"
+import { WHOLE_PLATE } from "./character.ts"
 import { thumbs } from "./thumbs.ts"
 
 const Hex = Schema.String
@@ -268,6 +269,31 @@ export const legibleMuted = (theme: ThemeDef): string => {
     if (surfaces.every((one) => contrast(muted, one) >= 4.75)) return muted
   }
   return u.text
+}
+
+/**
+ * The scrim with the backdrop across the whole window: the person's dim,
+ * raised only as far as it takes for body text (6.25:1) and muted text
+ * (4.5:1) to read on a WHOLE_PLATE surface over the backdrop's black or
+ * white pixel. Blur is not counted, so this is a floor.
+ */
+export const wholeDim = (theme: ThemeDef, dim: number): number => {
+  const u = theme.ui
+  const muted = legibleMuted(theme)
+  const surfaces = [u.panelBg, u.surface0, u.surfaceDim].flatMap((one) => [
+    one,
+    mix(one, u.text, 0.1),
+  ])
+  const reads = (d: number) =>
+    ["#000000", "#ffffff"].every((pixel) => {
+      const under = mix(pixel, u.panelBg, d)
+      return surfaces.every((surface) => {
+        const seen = mix(surface, under, 1 - WHOLE_PLATE)
+        return contrast(u.text, seen) >= 6.25 && contrast(muted, seen) >= 4.5
+      })
+    })
+  for (let d = Math.round(dim * 20) / 20; d < 0.95; d += 0.05) if (reads(d)) return d
+  return 0.95
 }
 
 /**
