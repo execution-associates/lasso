@@ -328,7 +328,6 @@ export type ModelProfile = typeof ModelProfile.Type
  * follows. Sessions pick a change up at their next turn.
  */
 export const ModelSettings = Schema.Struct({
-  gateway: Schema.Struct({ url: Schema.String }),
   profiles: Schema.Record(Schema.String, ModelProfile),
   active: Schema.NullOr(Schema.String),
   agents: Schema.Array(
@@ -374,8 +373,21 @@ export type Provider = typeof Provider.Type
  * was given. `model` is a gateway model, `<provider>/<model id>`, asked first;
  * `fallback` is what is asked when there is none or it fails.
  */
+/**
+ * An OpenAI-compatible endpoint for lasso's own errands (naming): its base
+ * URL (`…/v1`), the model asked, and its API key as a reference
+ * (`op://vault/item/field`, or an environment variable's name), never the key.
+ */
+export const NamingLlm = Schema.Struct({
+  baseUrl: Schema.String,
+  model: Schema.String,
+  key: Schema.String,
+})
+export type NamingLlm = typeof NamingLlm.Type
+
 export const NamingSettings = Schema.Struct({
-  model: Schema.NullOr(Schema.String),
+  /** Asked first; null for the fallback alone. */
+  llm: Schema.NullOr(NamingLlm),
   fallback: Schema.Literals(["claude", "none"]),
   agents: Schema.Boolean,
   terminals: Schema.Boolean,

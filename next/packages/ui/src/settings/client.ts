@@ -137,10 +137,17 @@ export const testDevice = (id: string) => ignored("POST", `/api/push/devices/${s
  * What lasso asks for its own small errands: the titles of new agents (from
  * their prompt) and of terminals (from their command and folder).
  */
+/**
+ * Naming as the panel edits it: an OpenAI-compatible endpoint (its base URL,
+ * model and key reference; all empty for none), then the fallback and what
+ * is named.
+ */
 export const NamingSettings = Schema.Struct({
-  /** The model asked first, as `<provider>/<model>`; empty asks none. */
+  baseUrl: Schema.String,
   model: Schema.String,
-  /** What serves when the model cannot: `claude` (`claude -p` with no tools) or `none`. */
+  /** An environment variable's name or an op:// reference, never the key. */
+  key: Schema.String,
+  /** What serves when the endpoint cannot: `claude` (`claude -p` with no tools) or `none`. */
   fallback: Schema.String,
   /** Whether new agents are named from their prompt. */
   agents: Schema.Boolean,
@@ -153,27 +160,43 @@ export type NamingSettings = typeof NamingSettings.Type
 export const NamingTest = Schema.Struct({ title: Schema.String, ms: Schema.Number })
 export type NamingTest = typeof NamingTest.Type
 
-/** The wire's shape: the server says no model as null. */
+/** The wire's shape: no endpoint is `llm: null`, and a key kept as `env:NAME`. */
 const NamingWire = Schema.Struct({
-  model: Schema.NullOr(Schema.String),
+  llm: Schema.NullOr(
+    Schema.Struct({ baseUrl: Schema.String, model: Schema.String, key: Schema.String }),
+  ),
   fallback: Schema.String,
   agents: Schema.Boolean,
   terminals: Schema.Boolean,
 })
+
 const fromWire = (body: unknown): NamingSettings => {
-  const wire = Schema.decodeUnknownSync(NamingWire)(body)
-  return { ...wire, model: wire.model ?? "" }
+  const { llm, ...rest } = Schema.decodeUnknownSync(NamingWire)(body)
+  return {
+    ...rest,
+    baseUrl: llm?.baseUrl ?? "",
+    model: llm?.model ?? "",
+    // Shown as typed: the variable's name alone.
+    key: llm?.key.replace(/^env:/, "") ?? "",
+  }
 }
 
-/** `GET /api/naming` (get_naming) answers the settings; a model of null is "". */
+/** `GET /api/naming` (get_naming) answers the settings. */
 export const loadNaming = () => send(fromWire)("GET", "/api/naming")
 
 /** `PUT /api/naming` (update_naming) with the whole settings; answers what it kept. */
-export const saveNaming = (naming: NamingSettings) =>
+export const saveNaming = ({ baseUrl, model, key, ...rest }: NamingSettings) =>
   send(fromWire)("PUT", "/api/naming", {
-    ...naming,
-    model: naming.model === "" ? null : naming.model,
+    ...rest,
+    llm: baseUrl.trim() === "" ? null : { baseUrl, model, key },
   })
+
+/** `POST /api/naming/models {baseUrl, key}` (list_naming_models): the endpoint's model ids. */
+export const listNamingModels = (baseUrl: string, key: string) =>
+  send(
+    (body) =>
+      Schema.decodeUnknownSync(Schema.Struct({ models: Schema.Array(Schema.String) }))(body).models,
+  )("POST", "/api/naming/models", { baseUrl, key })
 
 /** `POST /api/naming/test {prompt}` (test_naming) names that prompt as a new agent would be; answers `{title, ms}`. */
 export const testNaming = (prompt: string) =>

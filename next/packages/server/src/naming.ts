@@ -4,9 +4,9 @@
 // paragraph. A port of today's lasso (`autotitle.go`, `terminaltitle.go`,
 // `llm.go`).
 //
-// The name comes from a model of the gateway's providers when one is chosen
-// (asked through lasso's own model gateway, so its key and translation are
-// the gateway's), else, or when that fails, from `claude -p` on this machine:
+// The name comes from the OpenAI-compatible endpoint set for it (a base URL,
+// a model and a key reference, as today's lasso's `llm` setting) when one is
+// set, else, or when that fails, from `claude -p` on this machine:
 // no MCP servers, no tools, no session kept, a short timeout. Each source's
 // failure is one line of the error, never fatal: a start never waits for a
 // name. The name is the terminal's `lasso.title` label, set in the background
@@ -14,17 +14,16 @@
 import type { Database } from "bun:sqlite"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
-import { NamingSettings } from "@lasso/protocol"
+import { type NamingLlm, NamingSettings } from "@lasso/protocol"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
-import { serveLlm } from "./llm/gateway.ts"
-import { findModel, listProviders } from "./llm/providers.ts"
+import { resolveRef } from "./secrets.ts"
 
 export type { NamingSettings }
 
 /** What a lasso that was never told starts with: claude names both. */
 export const defaultNaming: NamingSettings = {
-  model: null,
+  llm: null,
   fallback: "claude",
   agents: true,
   terminals: true,
@@ -145,35 +144,85 @@ export function readNaming(store: Database): NamingSettings {
   }
 }
 
-/** Asks a gateway model, through lasso's own gateway; its text. */
-export type AskModel = (model: string, instruction: string) => Promise<string>
+/** Asks the naming endpoint; its text. */
+export type AskModel = (llm: NamingLlm, instruction: string) => Promise<string>
 /** Asks `claude -p`; its stdout. */
 export type AskClaude = (instruction: string) => Promise<string>
 
-/** A gateway model, asked as a session would ask it: one user turn, not streamed. */
-export function gatewayAsker(store: Database, timeoutMs = modelTimeoutMs): AskModel {
-  return async (model, instruction) => {
-    const request = new Request("http://lasso.internal/llm/v1/messages", {
+/** A key reference as stored: `op://…`, or `env:NAME` for an environment variable's name. */
+export function keyReference(key: string): string | null {
+  const trimmed = key.trim()
+  if (/^op:\/\/[^/\r\n]+\/[^/\r\n]+\/[^\r\n]+$/.test(trimmed)) return trimmed
+  const name = trimmed.startsWith("env:") ? trimmed.slice(4) : trimmed
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? `env:${name}` : null
+}
+
+/** The endpoint's base URL, without a trailing slash: https, or http on loopback. */
+export function endpointUrl(baseUrl: string): string | null {
+  let url: URL
+  try {
+    url = new URL(baseUrl.trim())
+  } catch {
+    return null
+  }
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) return null
+  return url.toString().replace(/\/+$/, "")
+}
+
+const keyLifeMs = 10 * 60_000
+const keys = new Map<string, { value: string; readMs: number }>()
+
+/** The endpoint's key, read through its reference at most every ten minutes. */
+async function endpointKey(ref: string): Promise<string> {
+  const held = keys.get(ref)
+  if (held && Date.now() - held.readMs < keyLifeMs) return held.value
+  const value = (await resolveRef(ref)).trim()
+  if (value === "") throw new Error("its key is empty")
+  keys.set(ref, { value, readMs: Date.now() })
+  return value
+}
+
+/** One chat completion from the endpoint: one user turn, not streamed. */
+export function openAiAsker(timeoutMs = modelTimeoutMs): AskModel {
+  return async (llm, instruction) => {
+    const key = await endpointKey(llm.key)
+    const answer = await fetch(`${llm.baseUrl}/chat/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
       body: JSON.stringify({
-        model,
+        model: llm.model,
         max_tokens: 400,
         temperature: 0,
         messages: [{ role: "user", content: instruction }],
       }),
+      signal: AbortSignal.timeout(timeoutMs),
     })
-    const answer = await serveLlm(request, "/v1/messages", { db: store, answerMs: timeoutMs })
     const body = (await answer.json().catch(() => ({}))) as {
-      content?: Array<{ type?: string; text?: string }>
+      choices?: Array<{ message?: { content?: string } }>
       error?: { message?: string }
     }
-    if (!answer.ok) throw new Error(body.error?.message ?? `the gateway answered ${answer.status}`)
-    return (body.content ?? [])
-      .filter((one) => one.type === "text" && typeof one.text === "string")
-      .map((one) => one.text)
-      .join("\n")
+    if (!answer.ok) throw new Error(body.error?.message ?? `the endpoint answered ${answer.status}`)
+    return body.choices?.[0]?.message?.content ?? ""
   }
+}
+
+/** The endpoint's models, for the picker: a hint, since any id may be typed. */
+export async function endpointModels(baseUrl: string, key: string): Promise<Array<string>> {
+  const url = endpointUrl(baseUrl)
+  const ref = keyReference(key)
+  if (!url) throw new NamingError("the base URL is https, or http on loopback")
+  if (!ref) throw new NamingError("the key is an op:// reference or an environment variable's name")
+  const answer = await fetch(`${url}/models`, {
+    headers: { authorization: `Bearer ${await endpointKey(ref)}` },
+    signal: AbortSignal.timeout(10_000),
+  })
+  if (!answer.ok) throw new NamingError(`the endpoint answered ${answer.status}`)
+  const body = (await answer.json().catch(() => ({}))) as { data?: Array<{ id?: unknown }> }
+  return (body.data ?? [])
+    .map((one) => one.id)
+    .filter((id): id is string => typeof id === "string")
+    .toSorted()
 }
 
 /** Where `claude` is: PATH, then where it installs. A service's PATH is short. */
@@ -261,7 +310,7 @@ export function claudeAsker(
 
 export interface NamerDeps {
   readonly store: Database
-  /** A gateway model; `gatewayAsker(store)` when not given. */
+  /** The naming endpoint; `openAiAsker()` when not given. */
   readonly askModel?: AskModel
   /** `claude -p`; `claudeAsker()` when not given, none when null. */
   readonly askClaude?: AskClaude | null
@@ -286,7 +335,7 @@ export class Namer {
   private readonly now: () => number
 
   constructor(private readonly deps: NamerDeps) {
-    this.askModel = deps.askModel ?? gatewayAsker(deps.store)
+    this.askModel = deps.askModel ?? openAiAsker()
     this.askClaude = deps.askClaude === undefined ? claudeAsker() : deps.askClaude
     this.now = deps.now ?? Date.now
   }
@@ -295,15 +344,23 @@ export class Namer {
     return readNaming(this.deps.store)
   }
 
-  /** Replaces the settings whole; a model must be one of the gateway's. */
+  /** Replaces the settings whole; an endpoint must be complete and its key a reference. */
   save(input: NamingSettings): NamingSettings {
-    const model = input.model?.trim() || null
-    if (model !== null && !findModel(listProviders(this.deps.store), model)) {
-      throw new NamingError(
-        `the model gateway has no model ${model.slice(0, 200)}; list_providers shows them`,
-      )
+    let llm: NamingLlm | null = null
+    if (input.llm !== null) {
+      const baseUrl = endpointUrl(input.llm.baseUrl)
+      if (!baseUrl) throw new NamingError("the base URL is https, or http on loopback")
+      const model = input.llm.model.trim()
+      if (model === "") throw new NamingError("the endpoint needs a model")
+      const key = keyReference(input.llm.key)
+      if (!key) {
+        throw new NamingError(
+          "the key is an op:// reference or an environment variable's name, never the key itself",
+        )
+      }
+      llm = { baseUrl, model, key }
     }
-    const saved: NamingSettings = { ...input, model }
+    const saved: NamingSettings = { ...input, llm }
     this.deps.store
       .query(
         "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -318,9 +375,9 @@ export class Namer {
     const started = this.now()
     const failures: Array<string> = []
     const sources: Array<["model" | "claude", () => Promise<string>]> = []
-    if (settings.model !== null) {
-      const model = settings.model
-      sources.push(["model", () => this.askModel(model, instruction)])
+    if (settings.llm !== null) {
+      const llm = settings.llm
+      sources.push(["model", () => this.askModel(llm, instruction)])
     }
     if (settings.fallback === "claude") {
       const claude = this.askClaude
@@ -389,7 +446,7 @@ export function namingActions(namer: Namer): ReadonlyArray<LassoAction> {
     action({
       name: "get_naming",
       description:
-        "How lasso names a new agent (from its prompt) and a new terminal (from its command and folder) when no title was given: the gateway model asked first (provider/model, or null), the fallback (claude, or none), and whether agents and terminals are named.",
+        "How lasso names a new agent (from its prompt) and a new terminal (from its command and folder) when no title was given: the OpenAI-compatible endpoint asked first (llm: base URL, model, key reference; or null), the fallback (claude, or none), and whether agents and terminals are named.",
       method: "GET",
       path: "naming",
       run: () => namer.settings(),
@@ -397,11 +454,21 @@ export function namingActions(namer: Namer): ReadonlyArray<LassoAction> {
     action({
       name: "update_naming",
       description:
-        "Replace the naming settings whole: model (a gateway model as provider/model, or null), fallback (claude: `claude -p` with no tools; none), agents and terminals (on or off).",
+        "Replace the naming settings whole: llm (an OpenAI-compatible endpoint: baseUrl, model, and key as an op:// reference or an environment variable's name; or null), fallback (claude: `claude -p` with no tools; none), agents and terminals (on or off).",
       method: "PUT",
       path: "naming",
       input: NamingSettings,
       run: (settings) => refusing(() => namer.save(settings)),
+    }),
+    action({
+      name: "list_naming_models",
+      description:
+        "The models an OpenAI-compatible endpoint lists (GET <baseUrl>/models), for picking naming's model. The key is a reference; any id may be used.",
+      method: "POST",
+      path: "naming/models",
+      input: Schema.Struct({ baseUrl: Schema.String, key: Schema.String }),
+      run: ({ baseUrl, key }) =>
+        refusing(async () => ({ models: await endpointModels(baseUrl, key) })),
     }),
     action({
       name: "test_naming",

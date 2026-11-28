@@ -1,7 +1,7 @@
 // ~/.config/lasso/models.json: the file the lasso server and this mod both read and
 // write. Pure (no `$`), so tests run it directly. models.schema.json is its contract.
 
-/** The model gateway of lasso's own server, on loopback: where gateway requests go unless told otherwise. */
+/** The model gateway: lasso's own server, on loopback (LASSO_GATEWAY_URL when lasso gives another address). */
 export const DEFAULT_GATEWAY = "http://127.0.0.1:8390/llm"
 
 export type Profile = { session: string[]; subagent: string[]; fast: string[] }
@@ -13,8 +13,6 @@ export type AgentEntry = {
   effort: string | null
 }
 export type Config = {
-  /** `url` is null when the file names none: the default, or LASSO_GATEWAY_URL, is used. */
-  gateway: { url: string | null }
   profiles: Record<string, Profile>
   /** The profile in force; "" when the file names none that exists. */
   active: string
@@ -76,13 +74,6 @@ export function parseConfig(text: string): Parsed {
   }
   if (!isObject(raw)) return { ok: false, error: "models.json must hold a JSON object" }
   const warnings: string[] = []
-
-  let url: string | null = null
-  const g = raw.gateway
-  if (isObject(g) && typeof g.url === "string" && g.url.trim()) {
-    if (/^https?:\/\/[^/\s]+/.test(g.url.trim())) url = g.url.trim().replace(/\/+$/, "")
-    else warnings.push(`gateway.url ${JSON.stringify(g.url)} is not an http(s) URL; ignored`)
-  }
 
   const profiles: Record<string, Profile> = {}
   if (isObject(raw.profiles)) {
@@ -152,10 +143,10 @@ export function parseConfig(text: string): Parsed {
     }
   } else if (raw.agents !== undefined) warnings.push("agents is not a list; ignored")
 
-  return { ok: true, config: { gateway: { url }, profiles, active, agents }, raw, warnings }
+  return { ok: true, config: { profiles, active, agents }, raw, warnings }
 }
 
-export const EMPTY_CONFIG: Config = { gateway: { url: null }, profiles: {}, active: "", agents: [] }
+export const EMPTY_CONFIG: Config = { profiles: {}, active: "", agents: [] }
 
 export const activeProfile = (c: Config): Profile => c.profiles[c.active] ?? EMPTY_PROFILE
 

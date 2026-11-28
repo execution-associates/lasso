@@ -51,8 +51,6 @@ export const ModelsSectionMessage = UiSchema.TaggedEnum({
   ClickedRemoveAgent: { index: Schema.Number },
   UpdatedAgent: { index: Schema.Number, field: AgentField, value: Schema.String },
   ChangedAgent: {},
-  UpdatedGateway: { value: Schema.String },
-  ChangedGateway: {},
   SucceededSaveModels: { draft: ModelsDraft },
   FailedSaveModels: { reason: Schema.String },
   NoticedNaming: { text: Schema.String },
@@ -170,7 +168,7 @@ const tokens = (n: number | undefined) =>
 /**
  * Settings › Models: the profiles the lasso Claude Code mod follows, each
  * with its three chains, which one is the default, the subagent types, and
- * the gateway with the providers behind it. Every change is saved as it is
+ * the providers lasso's own gateway serves. Every change is saved as it is
  * made; a text field is saved when it is left.
  */
 export const ModelsSection = Html.component({
@@ -308,12 +306,6 @@ export const ModelsSection = Html.component({
           },
       }),
     ChangedAgent: ($) =>
-      $.model.draft === null
-        ? $.model
-        : $.evolve({ saves: (n) => n + 1 }).run(SaveModels.make({ draft: $.model.draft })),
-    UpdatedGateway: ($, { value }) =>
-      $.evolve({ draft: (draft) => draft && { ...draft, gatewayUrl: value } }),
-    ChangedGateway: ($) =>
       $.model.draft === null
         ? $.model
         : $.evolve({ saves: (n) => n + 1 }).run(SaveModels.make({ draft: $.model.draft })),
@@ -667,7 +659,7 @@ export const ModelsSection = Html.component({
             ),
       ),
       NamingPanel(h, {
-        props: { known },
+        props: {},
         onEmit: { Noticed: ({ text }) => ModelsSectionMessage.NoticedNaming({ text }) },
       }),
       Panel(
@@ -675,99 +667,65 @@ export const ModelsSection = Html.component({
         {
           title: "Providers",
           label: "Providers",
-          description: h.span
-            .class("font-mono")
-            .children(draft.gatewayUrl === "" ? "Hosted gateway" : `Gateway ${draft.gatewayUrl}`),
+          description: "Served to sessions by lasso's own model gateway.",
         },
-        h.form
-          .attr("novalidate", "")
-          .on("submit", ModelsSectionMessage.ChangedGateway(), { preventDefault: true })
-          .children(
-            Form(
-              h,
-              FormRow(
-                h,
-                { label: "Gateway URL", for: h.id("gateway") },
-                h.input
-                  .id(h.id("gateway"))
-                  .class(fieldClass("max-w-field font-mono"))
-                  .attr("autocomplete", "off")
-                  .attr("autocapitalize", "none")
-                  .attr("spellcheck", "false")
-                  .attr("placeholder", "https://")
-                  .value(draft.gatewayUrl)
-                  .on("input", ({ value }) => ModelsSectionMessage.UpdatedGateway({ value }))
-                  .on("change", ModelsSectionMessage.ChangedGateway()),
-                Hint(
-                  h,
-                  "Serves the models that are not Claude's. It is https, or on loopback. Left empty, the mod uses its hosted gateway.",
-                ),
+        props.providers.length === 0
+          ? h.p.class("empty text-13 text-muted").children("No providers yet.")
+          : h.div.class("providers flex flex-col divide-y divide-line").children(
+              props.providers.map((provider) =>
+                h.article
+                  .key(provider.name)
+                  .class("provider flex flex-col gap-3 py-4 last:pb-0")
+                  .children(
+                    h.header
+                      .class("provider-head flex flex-wrap items-center gap-2")
+                      .children(
+                        h.h3
+                          .class("provider-name font-mono text-13 font-medium text-strong")
+                          .children(provider.name),
+                        Tag(h, provider.api === "anthropic" ? "Anthropic API" : "OpenAI chat"),
+                      ),
+                    Form(
+                      h,
+                      FormRow(
+                        h,
+                        { label: "Base URL" },
+                        h.span
+                          .class("min-w-0 truncate-1 font-mono text-12")
+                          .attr("title", provider.baseUrl)
+                          .children(provider.baseUrl),
+                      ),
+                      FormRow(
+                        h,
+                        { label: "Key" },
+                        h.span.class("min-w-0 truncate-1 font-mono text-12").children(provider.key),
+                      ),
+                    ),
+                    Table(h, {
+                      label: `${provider.name} models`,
+                      columns: [
+                        { label: "Model" },
+                        { label: "Context", num: true },
+                        { label: "Output", num: true },
+                        { label: "Reasoning" },
+                      ],
+                      rows: provider.models.map((one) => ({
+                        key: one.id,
+                        cells: [
+                          h.span.class("font-mono text-12").children(one.id),
+                          tokens(one.contextWindow),
+                          tokens(one.maxOutputTokens),
+                          one.reasoning
+                            ? one.reasoningEfforts && one.reasoningEfforts.length > 0
+                              ? one.reasoningEfforts.join(", ")
+                              : "Yes"
+                            : h.span.class("text-muted").children("No"),
+                        ],
+                      })),
+                    }),
+                  ),
               ),
             ),
-          ),
-        props.providers.length === 0
-          ? h.p
-              .class("empty border-t border-line pt-3 text-13 text-muted")
-              .children("No providers behind the gateway yet.")
-          : h.div
-              .class("providers flex flex-col divide-y divide-line border-t border-line")
-              .children(
-                props.providers.map((provider) =>
-                  h.article
-                    .key(provider.name)
-                    .class("provider flex flex-col gap-3 py-4 last:pb-0")
-                    .children(
-                      h.header
-                        .class("provider-head flex flex-wrap items-center gap-2")
-                        .children(
-                          h.h3
-                            .class("provider-name font-mono text-13 font-medium text-strong")
-                            .children(provider.name),
-                          Tag(h, provider.api === "anthropic" ? "Anthropic API" : "OpenAI chat"),
-                        ),
-                      Form(
-                        h,
-                        FormRow(
-                          h,
-                          { label: "Base URL" },
-                          h.span
-                            .class("min-w-0 truncate-1 font-mono text-12")
-                            .attr("title", provider.baseUrl)
-                            .children(provider.baseUrl),
-                        ),
-                        FormRow(
-                          h,
-                          { label: "Key" },
-                          h.span
-                            .class("min-w-0 truncate-1 font-mono text-12")
-                            .children(provider.key),
-                        ),
-                      ),
-                      Table(h, {
-                        label: `${provider.name} models`,
-                        columns: [
-                          { label: "Model" },
-                          { label: "Context", num: true },
-                          { label: "Output", num: true },
-                          { label: "Reasoning" },
-                        ],
-                        rows: provider.models.map((one) => ({
-                          key: one.id,
-                          cells: [
-                            h.span.class("font-mono text-12").children(one.id),
-                            tokens(one.contextWindow),
-                            tokens(one.maxOutputTokens),
-                            one.reasoning
-                              ? one.reasoningEfforts && one.reasoningEfforts.length > 0
-                                ? one.reasoningEfforts.join(", ")
-                                : "Yes"
-                              : h.span.class("text-muted").children("No"),
-                          ],
-                        })),
-                      }),
-                    ),
-                ),
-              ),
       ),
       h.datalist.id(suggestions).children(known.map((id) => h.option.key(id).attr("value", id))),
     )

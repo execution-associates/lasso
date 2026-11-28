@@ -9,7 +9,6 @@ declare const setTimeout: (fn: () => void, ms: number) => unknown
 const PATH = "/home/t/.config/lasso/models.json"
 const GATEWAY = "https://gateway.example.test"
 const FILE = {
-  gateway: { url: GATEWAY },
   profiles: {
     default: {
       session: ["claude-fable-5-2", "claude-opus-5-5", "deepseek/v4-flash"],
@@ -99,6 +98,8 @@ function world(
   const env = new Map<string, string>(
     Object.entries({
       HOME: "/home/t",
+      // The tests' gateway; one test clears it to see lasso's default.
+      LASSO_GATEWAY_URL: GATEWAY,
       ...(o.profileEnv === undefined ? {} : { LASSO_MODEL_PROFILE: o.profileEnv }),
       ...o.env,
     }),
@@ -573,7 +574,7 @@ describe("/lasso", () => {
     world(on)
     await start($)
     const { text } = await run($, "status")
-    expect(text).toContain(`Model gateway: ${GATEWAY} (models.json) answers, 2 models.`)
+    expect(text).toContain(`Model gateway: ${GATEWAY} (LASSO_GATEWAY_URL) answers, 2 models.`)
     expect(text).toContain(
       "Fallbacks: session claude-fable-5-2 → claude-opus-5-5 → deepseek/v4-flash; subagents claude-sonnet-5-5 → kimi/k2; small/fast claude-haiku-5-5 → deepseek/v4-flash.",
     )
@@ -593,9 +594,11 @@ describe("/lasso", () => {
     expect((await run($, "profile nope")).text).toContain("no profile named nope")
   })
 
-  test("the gateway in use: lasso's own server by default, the file's, or LASSO_GATEWAY_URL; its key is never shown", async ($, on) => {
-    const { gateway: _g, ...noGateway } = FILE
-    const w = world(on, { file: noGateway, env: { LASSO_GATEWAY_KEY: "gw-secret" } })
+  test("the gateway in use: lasso's own server by default, or LASSO_GATEWAY_URL; its key is never shown", async ($, on) => {
+    const w = world(on, {
+      file: { ...FILE, gateway: { url: "https://an-old-file.example" } },
+      env: { LASSO_GATEWAY_URL: "", LASSO_GATEWAY_KEY: "gw-secret" },
+    })
     await start($)
     const { text } = await run($, "status")
     expect(text).toContain(
@@ -612,7 +615,7 @@ describe("/lasso", () => {
     ).toBe(true)
   })
 
-  test("LASSO_GATEWAY_URL wins over the file", async ($, on) => {
+  test("LASSO_GATEWAY_URL names where lasso's gateway is", async ($, on) => {
     const w = world(on, { env: { LASSO_GATEWAY_URL: "http://127.0.0.1:9999/llm/" } })
     await start($)
     expect((await run($, "status")).text).toContain(
@@ -633,7 +636,7 @@ describe("/lasso", () => {
     const w = world(on, { gateway: "down" })
     await start($)
     expect((await run($, "status")).text).toContain(
-      `Model gateway: ${GATEWAY} (models.json) does not answer (`,
+      `Model gateway: ${GATEWAY} (LASSO_GATEWAY_URL) does not answer (`,
     )
     expect(w.logs).toEqual([])
     const r = await step($, { turnId: "t1", model: "claude-haiku-5-5" })

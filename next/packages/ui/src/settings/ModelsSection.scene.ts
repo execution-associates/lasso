@@ -16,7 +16,6 @@ import {
 import { NamingPanel, NamingPanelEvents } from "./NamingPanel.ts"
 
 const settings = {
-  gateway: { url: "https://gw.example" },
   profiles: {
     default: { session: ["opus", "deepseek/v4", "glm/5"], subagent: ["haiku"], fast: [] },
     cheap: { session: ["deepseek/v4"], subagent: [], fast: [] },
@@ -71,7 +70,7 @@ const sent = (s: Effect.Success<ReturnType<typeof section>>) =>
 
 describe("ModelsSection", () => {
   it.effect(
-    "shows each profile with its chains in order, who uses it, the subagent types, the gateway and the providers",
+    "shows each profile with its chains in order, who uses it, the subagent types and the providers",
     () =>
       Effect.gen(function* () {
         const s = yield* section()
@@ -87,8 +86,6 @@ describe("ModelsSection", () => {
           .toHaveValue("scout")
           .expect(field("Subagent 1 description"))
           .toHaveValue("Looks things up.")
-          .expect(field("Gateway URL"))
-          .toHaveValue("https://gw.example")
           .expect(HtmlLocator.role("table", { name: "deepseek models" }))
           .toHaveText(/v4.*1M.*64K.*Yes/s)
       }),
@@ -192,17 +189,15 @@ describe("ModelsSection", () => {
   it.effect("the server's refusal is shown in its own words, and the draft stays", () =>
     Effect.gen(function* () {
       const s = yield* section()
-      s.type(field("Gateway URL"), "http://gw.example").expectNone()
-      s.change(field("Gateway URL"), "http://gw.example").expectExact(SaveModels)
-      assert.strictEqual(sent(s).gateway.url, "http://gw.example")
+      s.type(field("New profile"), "night").click(button("Add profile")).expectExact(SaveModels)
       s.resolve(
         SaveModels,
-        ModelsSectionMessage.FailedSaveModels({ reason: "the gateway is https, or on loopback" }),
+        ModelsSectionMessage.FailedSaveModels({ reason: "the active profile x does not exist" }),
       )
         .expect(HtmlLocator.role("alert"))
-        .toHaveText("the gateway is https, or on loopback")
-        .expect(field("Gateway URL"))
-        .toHaveValue("http://gw.example")
+        .toHaveText("the active profile x does not exist")
+        .expect(Locator.text("night"))
+        .toExist()
     }),
   )
 

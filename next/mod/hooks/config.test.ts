@@ -15,7 +15,6 @@ import {
 } from "./config"
 
 const FILE = {
-  gateway: { url: "https://gateway.example.test/" },
   profiles: {
     default: {
       session: ["claude-fable-5-2", "claude-opus-5-5", "deepseek/deepseek-v4-flash"],
@@ -41,7 +40,6 @@ describe("parsing models.json", () => {
   test("the whole schema", () => {
     const { config, warnings } = parsed(FILE)
     expect(warnings).toEqual([])
-    expect(config.gateway.url).toBe("https://gateway.example.test")
     expect(config.active).toBe("default")
     expect(activeProfile(config)).toEqual(FILE.profiles.default)
     expect(config.profiles.cheap).toEqual({
@@ -67,18 +65,17 @@ describe("parsing models.json", () => {
     ])
   })
 
-  test("the file a missing one is created as has no fallbacks and names no gateway", () => {
+  test("the file a missing one is created as has no fallbacks and no gateway", () => {
     const { config, warnings } = parsed(JSON.parse(serialize(DEFAULT_FILE)))
     expect(warnings).toEqual([])
-    expect(config.gateway.url).toBe(null)
     expect(JSON.parse(serialize(DEFAULT_FILE)).gateway).toBe(undefined)
     expect(activeProfile(config)).toEqual({ session: [], subagent: [], fast: [] })
     expect(config.agents).toEqual([])
   })
 
-  test("an empty object is no gateway override, no profile and no agents", () => {
+  test("an empty object is no profile and no agents", () => {
     const { config } = parsed({})
-    expect(config).toEqual({ gateway: { url: null }, profiles: {}, active: "", agents: [] })
+    expect(config).toEqual({ profiles: {}, active: "", agents: [] })
   })
 
   test("text that is not a JSON object fails, with the reason", () => {
@@ -88,7 +85,7 @@ describe("parsing models.json", () => {
 
   test("a bad entry is skipped with a warning and the rest stands", () => {
     const { config, warnings } = parsed({
-      gateway: { url: "ftp://x" },
+      gateway: { url: "https://an-old-file.example" },
       profiles: {
         default: { session: ["a/b", 7, "a/b", "has space"], subagent: "nope" },
         "Bad Name": {},
@@ -104,12 +101,11 @@ describe("parsing models.json", () => {
         "x",
       ],
     })
-    expect(config.gateway.url).toBe(null)
     expect(config.profiles).toEqual({ default: { session: ["a/b"], subagent: [], fast: [] } })
     expect(config.active).toBe("")
     expect(activeProfile(config).session).toEqual([])
     expect(config.agents.map((a) => `${a.name}=${a.model}`)).toEqual(["ok=a/b"])
-    expect(warnings.length).toBe(12)
+    expect(warnings.length).toBe(11)
   })
 
   test("an agent's optional prompt and effort", () => {
