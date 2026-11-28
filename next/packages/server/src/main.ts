@@ -27,6 +27,8 @@ import { Projects } from "./projects.ts"
 import { AdminPush, AgentNotices } from "./push.ts"
 import { ProvisionError, type ProvisionSettings } from "./provision.ts"
 import { localFolder, packFolder, remoteFolder } from "./folder.ts"
+import { readModels, writeAgents } from "./models.ts"
+import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { resolveRef } from "./secrets.ts"
 import { openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
@@ -113,6 +115,23 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
   })
 
 const store = openStore()
+// Model profiles are lasso's own (profiles.ts): those an older models.json
+// kept move here once, and the file keeps only the mod's subagent types.
+{
+  const file = await readModels()
+  const made = migrateProfiles(store, file)
+  if (made.length > 0) console.log(`model profiles moved from models.json: ${made.join(", ")}`)
+  if ("profiles" in file || "active" in file) {
+    await writeAgents(file).catch((error: unknown) => {
+      console.log(
+        `models.json keeps its profiles: ${error instanceof Error ? error.message : error}`,
+      )
+    })
+  }
+}
+const profiles = new Profiles(store)
+/** Lasso's model gateway, as a session on this machine reaches it. */
+const gatewayUrl = `http://127.0.0.1:${port}/llm`
 // Browsers for agents and bots (browsers.ts), reached at /cdp/b/<id>/<token>/.
 const browserStore = new BrowserStore(store)
 const browserTokens = new BrowserTokens(join(stateDir(), "browser-token.key"))
@@ -210,6 +229,15 @@ const bots = new Bots(store, {
   },
   environment: environmentOf,
   resolveOnce: resolveRef,
+  profileEnv: async (bot: BotSpec) => {
+    const profile = bot.profile ? profiles.get(bot.profile) : undefined
+    if (!profile) throw new ProfileError(`no model profile ${bot.profile}`)
+    // The gateway is on this machine's loopback; a bot elsewhere does not reach it.
+    return profileEnv(profile, {
+      gateway: bot.machine === null ? gatewayUrl : undefined,
+      resolve: resolveRef,
+    })
+  },
   // Its granted browsers: chrome-devtools-mcp servers in its .mcp.json, and
   // the first as LASSO_BROWSER_URL. Elsewhere, through its bots listener.
   browsers: async (bot: BotSpec): Promise<Record<string, string>> => {
@@ -310,6 +338,7 @@ const deps: ApiDeps = {
   // New agents and terminals named from their prompt or command.
   naming: new Namer({ store, log: (line) => console.log(line) }),
   browsers: { ...cdpDeps, localBase: () => `http://127.0.0.1:${server.port}` },
+  gatewayUrl,
 }
 const actions = lassoActions(deps)
 // One tool per action: lasso's, then chat's, served through /api/chat.

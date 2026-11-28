@@ -301,19 +301,46 @@ export type Parked = typeof Parked.Type
 export const SeenMark = Schema.Struct({ terminal: Schema.String, turn: Schema.Number })
 export type SeenMark = typeof SeenMark.Type
 
-/** A chain of model ids: the first is asked, the next when it cannot serve. */
-const ModelChain = Schema.Array(Schema.String)
+/**
+ * A model profile: the environment an agent or bot that names it starts with,
+ * for a session that should not run on the person's own Claude Code
+ * subscription. No profile is plain `claude`; there is no default profile.
+ * `baseUrl` is "lasso" (lasso's model gateway, which serves
+ * `<provider>/<model>` ids), "" (Claude Code's own endpoint) or a URL. Each
+ * model slot left empty is not set (on the gateway it takes `model`).
+ * `authToken` is a reference (`op://…`, `env:NAME`), never the token. `GET
+ * /api/profiles`, `PUT /api/profiles/:name`, `DELETE /api/profiles/:name`.
+ */
+export const Profile = Schema.Struct({
+  name: Schema.String,
+  baseUrl: Schema.String,
+  /** ANTHROPIC_MODEL: the session's own model. */
+  model: Schema.String,
+  /** ANTHROPIC_DEFAULT_OPUS_MODEL, _SONNET_, _HAIKU_: what each alias asks. */
+  opus: Schema.String,
+  sonnet: Schema.String,
+  haiku: Schema.String,
+  /** CLAUDE_CODE_SUBAGENT_MODEL. */
+  subagent: Schema.String,
+  /** ANTHROPIC_AUTH_TOKEN, as a reference. */
+  authToken: Schema.String,
+  /** More variables, as written. */
+  env: Schema.Record(Schema.String, Schema.String),
+})
+export type Profile = typeof Profile.Type
 
+/** What `GET /api/models` names of a profile: its name only, for pickers. Profiles are `/api/profiles`. */
 export const ModelProfile = Schema.Struct({
-  session: ModelChain,
-  subagent: ModelChain,
-  fast: ModelChain,
+  session: Schema.Array(Schema.String),
+  subagent: Schema.Array(Schema.String),
+  fast: Schema.Array(Schema.String),
 })
 export type ModelProfile = typeof ModelProfile.Type
 
 /**
- * `GET /api/models` and `PUT /api/models`: the model settings the lasso mod
- * follows. Sessions pick a change up at their next turn.
+ * `GET /api/models` and `PUT /api/models`: the subagent types the lasso mod
+ * offers (`agents`). `profiles` lists each profile's name with empty chains,
+ * and `active` is always null; a PUT changes `agents` only.
  */
 export const ModelSettings = Schema.Struct({
   profiles: Schema.Record(Schema.String, ModelProfile),

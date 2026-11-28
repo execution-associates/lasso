@@ -84,6 +84,10 @@ function world() {
     mod: async (bot) => (bot.name === "modded" ? "/opt/mod" : null),
     environment: (spec) => environment(spec.name),
     resolveOnce: async (reference) => `resolved(${reference})`,
+    profileEnv: async (spec) => {
+      if (spec.profile !== "economy") throw new Error(`no model profile ${spec.profile}`)
+      return { ANTHROPIC_MODEL: "deepseek/v4-flash" }
+    },
   }
   const db = openStore(":memory:")
   const bots = new Bots(db, core, () => clock, 5)
@@ -328,15 +332,19 @@ test("a bot is launched with the lasso mod when it is installed", async () => {
   expect(runs[0]?.argv).toEqual(["claude", "--plugin-dir", "/opt/mod", ...mine.slice(1)])
 })
 
-test("a bot's profile reaches its session's environment", async () => {
+test("a bot's profile is its session's environment; on none, nothing is added", async () => {
   const { bots, runs } = world()
   bots.save({ name: "cheap", folder: "/bots/cheap", profile: "economy" })
   bots.save({ name: "plain", folder: "/bots/plain" })
+  bots.save({ name: "lost", folder: "/bots/lost", profile: "gone" })
   await bots.tick()
   const env = (name: string) =>
     runs.find((run) => (run.labels as Record<string, string>)["lasso.bot"] === name)?.env
-  expect(env("cheap")).toEqual({ LASSO_MODEL_PROFILE: "economy" })
+  expect(env("cheap")).toEqual({ ANTHROPIC_MODEL: "deepseek/v4-flash" })
   expect(env("plain")).toBeUndefined()
+  // A profile that does not exist fails the launch, saying why.
+  expect(env("lost")).toBeUndefined()
+  expect(bots.list().find((one) => one.name === "lost")?.error).toBe("no model profile gone")
   expect(() => bots.save({ name: "x", folder: "/b", profile: "Bad Name" })).toThrow()
 })
 

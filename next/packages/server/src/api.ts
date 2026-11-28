@@ -35,9 +35,11 @@ import {
   removeCheckout,
 } from "./checkouts.ts"
 import { listProviders, saveProviders } from "./llm/providers.ts"
-import { ModelsError, readModels, validateModels, writeModels } from "./models.ts"
+import { ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
 import { Namer, namingActions } from "./naming.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
+import { ProfileError, profileEnv, Profiles } from "./profiles.ts"
+import { resolveRef } from "./secrets.ts"
 import { chatServer, connectBot, type ProvisionSettings } from "./provision.ts"
 import { listSkills } from "./skills.ts"
 
@@ -60,6 +62,10 @@ export interface ApiDeps {
   readonly naming?: Namer
   /** The browsers lasso keeps for agents and bots; none in tests that need none. */
   readonly browsers?: BrowserDeps
+  /** Lasso's model gateway as a session on this machine reaches it, `http://127.0.0.1:<port>/llm`. */
+  readonly gatewayUrl?: string
+  /** Reads a profile's auth token reference; `resolveRef` when not given. */
+  readonly resolve?: (reference: string) => Promise<string>
 }
 
 const S = Schema
@@ -79,6 +85,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     await call("terminal.label", { terminal: address, labels: { "lasso.title": title } })
   }
   const naming = deps.naming ?? new Namer({ store: deps.store, askClaude: null })
+  const profiles = new Profiles(deps.store)
   const agentDefaults = new AgentDefaultsStore(deps.store)
 
   /** A project's repository path from its name in list_projects, or an absolute path as it is. */
@@ -250,7 +257,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           S.NullOr(S.String.annotate({ description: "Another machine herdr-core knows." })),
         ),
         profile: optional(
-          S.NullOr(S.String.annotate({ description: "The model profile its session follows." })),
+          S.NullOr(
+            S.String.annotate({
+              description:
+                "A model profile from list_profiles, whose environment the session starts with; null or absent for none (plain claude, the person's own subscription).",
+            }),
+          ),
         ),
         branch: optional(
           S.NullOr(S.String.annotate({ description: "The worktree's new branch." })),
@@ -284,8 +296,24 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (title !== "") labels["lasso.title"] = title
         const env: Record<string, string> = {}
         if (args.profile) {
-          if (!/^[A-Za-z0-9._-]{1,64}$/.test(args.profile)) throw new ActionError("no such profile")
-          env.LASSO_MODEL_PROFILE = args.profile
+          const profile = profiles.get(args.profile)
+          if (!profile) {
+            throw new ActionError(`no profile ${args.profile}; list_profiles shows them`)
+          }
+          try {
+            Object.assign(
+              env,
+              await profileEnv(profile, {
+                // The gateway is on lasso's own loopback: another machine does not reach it.
+                gateway: machine === null ? deps.gatewayUrl : undefined,
+                resolve: deps.resolve ?? resolveRef,
+              }),
+            )
+          } catch (error) {
+            if (error instanceof ProfileError) throw new ActionError(error.message)
+            throw error
+          }
+          labels["lasso.profile"] = profile.name
         }
         // Its browser: the one asked for, else the one marked for new agents.
         // Only on this machine, where lasso's address reaches.
@@ -1022,14 +1050,66 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
 
     // ---- models and providers -----------------------------------------------------
     action({
+      name: "list_profiles",
+      description:
+        "The model profiles: each a named set of environment variables an agent or bot that names it starts with (ANTHROPIC_BASE_URL from its endpoint, ANTHROPIC_MODEL, ANTHROPIC_DEFAULT_OPUS/SONNET/HAIKU_MODEL, CLAUDE_CODE_SUBAGENT_MODEL, ANTHROPIC_AUTH_TOKEN from a reference, and more). An agent or bot on no profile is plain claude on the person's own subscription; there is no default profile.",
+      method: "GET",
+      path: "profiles",
+      run: () => ({ profiles: profiles.list() }),
+    }),
+    action({
+      name: "set_profile",
+      description:
+        'Create a model profile, or replace the one of that name. baseUrl: "lasso" (the default: lasso\'s model gateway, for <provider>/<model> ids; each empty model slot then takes model), "" (Claude Code\'s own endpoint, to remap models on the subscription), or an Anthropic-compatible URL. model, opus, sonnet, haiku, subagent: model ids, empty for not set. authToken: an op:// or env:NAME reference, never the token. env: more variables. Sessions take a change at their next start.',
+      method: "PUT",
+      path: "profiles/:name",
+      input: S.Struct({
+        name: S.String,
+        baseUrl: optional(S.String),
+        model: optional(S.String),
+        opus: optional(S.String),
+        sonnet: optional(S.String),
+        haiku: optional(S.String),
+        subagent: optional(S.String),
+        authToken: optional(S.String),
+        env: optional(S.Record(S.String, S.String)),
+      }),
+      run: (input) => {
+        try {
+          return profiles.set(input)
+        } catch (error) {
+          if (error instanceof ProfileError) throw new ActionError(error.message)
+          throw error
+        }
+      },
+    }),
+    action({
+      name: "delete_profile",
+      description:
+        "Delete a model profile. A bot that named it runs on no profile from its next start; a running agent keeps the environment it started with.",
+      method: "DELETE",
+      path: "profiles/:name",
+      input: S.Struct({ name: S.String }),
+      run: ({ name }) => {
+        if (!profiles.delete(name)) throw new ActionError(`no profile ${name}`, 404)
+        return { ok: true }
+      },
+    }),
+    action({
       name: "get_models",
       description:
-        "The model settings the lasso mod follows: the gateway, each profile's session, subagent and fast chains, the active profile, and the subagent types.",
+        "The subagent types the lasso mod offers as lasso:<name>, each on a model of its own; profiles names each model profile (list_profiles has them whole), and active is always null.",
       method: "GET",
       path: "models",
       run: async () => {
         try {
-          return validateModels(await readModels())
+          return {
+            profiles: Object.fromEntries(
+              profiles.list().map((one) => [one.name, { session: [], subagent: [], fast: [] }]),
+            ),
+            active: null,
+            agents: validateAgents(await readModels()),
+          }
         } catch (error) {
           if (error instanceof ModelsError) throw new ActionError(error.message)
           throw error
@@ -1039,13 +1119,20 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "update_models",
       description:
-        "Replace the model settings whole: profiles and their chains, the active profile, the subagent types, the gateway URL. Sessions pick a change up at their next turn.",
+        "Replace the subagent types the lasso mod offers (agents); profiles and active are not changed here (set_profile, delete_profile). Sessions pick a change up at their next turn.",
       method: "PUT",
       path: "models",
       input: ModelSettings,
       run: async (settings) => {
         try {
-          return await writeModels(settings)
+          const agents = await writeAgents(settings)
+          return {
+            profiles: Object.fromEntries(
+              profiles.list().map((one) => [one.name, { session: [], subagent: [], fast: [] }]),
+            ),
+            active: null,
+            agents,
+          }
         } catch (error) {
           if (error instanceof ModelsError) throw new ActionError(error.message)
           throw error

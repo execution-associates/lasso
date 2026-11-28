@@ -2,47 +2,33 @@ import { expect, test } from "bun:test"
 import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { ModelsError, readModels, validateModels, writeModels } from "../src/models.ts"
+import { ModelsError, readModels, validateAgents, writeAgents } from "../src/models.ts"
 
-const good = {
-  profiles: {
-    default: { session: ["claude-fable-5-2", "claude-opus-5-5"], subagent: [], fast: [] },
-  },
-  active: "default",
-  agents: [{ name: "deep", model: "deepseek/v4", description: "cheap worker" }],
-}
+const agents = [{ name: "deep", model: "deepseek/v4", description: "cheap worker" }]
 
-test("a write keeps the keys lasso does not own, mode 600, and reads back", async () => {
+test("a write keeps the keys lasso does not own, drops profiles, active and gateway, mode 600", async () => {
   const path = join(await mkdtemp(join(tmpdir(), "lasso-models-")), "models.json")
   await writeFile(
     path,
     JSON.stringify({
       somethingTheModKeeps: { a: 1 },
-      active: "old",
+      profiles: { default: { session: [] } },
+      active: "default",
       gateway: { url: "https://x" },
     }),
   )
-  await writeModels(good, path)
+  await writeAgents({ agents }, path)
   const file = JSON.parse(await readFile(path, "utf8"))
-  expect(file.somethingTheModKeeps).toEqual({ a: 1 })
-  expect(file.active).toBe("default")
-  expect(file.gateway).toBe(undefined)
+  expect(file).toEqual({ somethingTheModKeeps: { a: 1 }, agents })
   expect((await stat(path)).mode & 0o777).toBe(0o600)
-  expect(validateModels(await readModels(path))).toMatchObject({ active: "default" })
+  expect(validateAgents(await readModels(path))).toEqual(agents)
 })
 
-test("a missing or broken file reads as empty settings", async () => {
-  expect(validateModels(await readModels("/nonexistent/models.json"))).toEqual({
-    profiles: {},
-    active: null,
-    agents: [],
-  })
+test("a missing or broken file reads as no agents", async () => {
+  expect(validateAgents(await readModels("/nonexistent/models.json"))).toEqual([])
 })
 
-test("bad names, ids with spaces, a missing active profile are refused", () => {
-  const bad = (change: Record<string, unknown>) => () => validateModels({ ...good, ...change })
-  expect(bad({ profiles: { "Bad Name": {} }, active: null })).toThrow(ModelsError)
-  expect(bad({ profiles: { default: { session: ["two words"] } } })).toThrow(ModelsError)
-  expect(bad({ active: "missing" })).toThrow(ModelsError)
-  expect(bad({ agents: [{ name: "UPPER", model: "x" }] })).toThrow(ModelsError)
+test("bad agent names and ids with spaces are refused", () => {
+  expect(() => validateAgents({ agents: [{ name: "UPPER", model: "x" }] })).toThrow(ModelsError)
+  expect(() => validateAgents({ agents: [{ name: "a", model: "two words" }] })).toThrow(ModelsError)
 })
