@@ -6,12 +6,10 @@ import { request } from "../api.ts"
 import {
   added,
   ChainKind,
-  chainKinds,
   draftOf,
   knownModels,
   ModelsDraft,
   moved,
-  type ProfileDraft,
   profileNameProblem,
   settingsOf,
 } from "../domain/models.ts"
@@ -19,7 +17,7 @@ import { Tag } from "../ui/Badge.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
-import { Intro, Panel, PanelStack } from "../ui/Panel.ts"
+import { Panel, PanelStack } from "../ui/Panel.ts"
 import { List } from "../ui/Row.ts"
 import { Table } from "../ui/Table.ts"
 import { SettingsSectionEvents } from "./events.ts"
@@ -149,18 +147,6 @@ const withChain = (
 
 const chainOf = (draft: Draft | null, name: string, chain: ChainKind): ReadonlyArray<string> =>
   draft?.profiles.find((profile) => profile.name === name)?.[chain] ?? []
-
-const chainLabel: Record<ChainKind, string> = {
-  session: "Session",
-  subagent: "Subagents",
-  fast: "Fast",
-}
-
-const chainHint: Record<ChainKind, string> = {
-  session: "The agent's own turns",
-  subagent: "Task and Explore agents",
-  fast: "Titles, summaries, small errands",
-}
 
 const tokens = (n: number | undefined) =>
   n === undefined ? "" : n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n / 1024)}K`
@@ -332,7 +318,7 @@ export const ModelsSection = Html.component({
         h,
         Panel(
           h,
-          { title: "Profiles" },
+          { title: "Models" },
           model.loadError !== null
             ? h.p.class("empty text-13 text-bad").attr("role", "alert").children(model.loadError)
             : h.p.class("empty text-13 text-muted").children("Reading the model settings…"),
@@ -348,194 +334,6 @@ export const ModelsSection = Html.component({
         ...knownModels(draft),
       ]),
     ]
-    const muted = (text: string, extra?: string) =>
-      h.span.class("text-12 text-muted", extra ?? false).children(text)
-
-    const usersOf = (name: string) => {
-      const users = props.bots.filter((bot) => (bot.profile ?? draft.active) === name)
-      return users.length === 0 ? "No bots" : `Used by ${users.map((bot) => bot.name).join(", ")}`
-    }
-
-    const chain = (profile: ProfileDraft, kind: ChainKind) => {
-      const list = profile[kind]
-      const where = { profile: profile.name, chain: kind }
-      const key = chainKey(profile.name, kind)
-      return h.div
-        .key(kind)
-        .class("chain flex min-w-0 flex-col gap-2")
-        .children(
-          h.div
-            .class("chain-head flex flex-wrap items-baseline gap-x-2 border-b border-line pb-1")
-            .children(
-              h.span
-                .class("chain-label text-12 font-medium text-strong")
-                .children(chainLabel[kind]),
-              muted(chainHint[kind], "chain-hint"),
-            ),
-          list.length === 0
-            ? h.p.class("text-12 text-muted").children("None, so this stays as Claude Code has it.")
-            : h.ol
-                .class("chain-list flex flex-col divide-y divide-line")
-                .attr("aria-label", `${profile.name}: ${chainLabel[kind]}`)
-                .children(
-                  list.map((id, index) =>
-                    h.li
-                      .key(id)
-                      .class(
-                        "chain-item group/chain relative flex min-h-row flex-wrap items-center gap-x-2",
-                        "focus:outline-none focus-visible:bg-hover",
-                      )
-                      .attr("tabindex", "0")
-                      .attr("data-chain", key)
-                      .attr("data-index", String(index))
-                      .attr(
-                        "aria-label",
-                        `${id}, ${index + 1} of ${list.length}. Alt+Up and Alt+Down move it.`,
-                      )
-                      .on(
-                        "keydown",
-                        ({ alt, key: pressed }) =>
-                          alt && (pressed === "ArrowUp" || pressed === "ArrowDown")
-                            ? ModelsSectionMessage.PressedMoveKey({ ...where, index, key: pressed })
-                            : undefined,
-                        { preventDefault: true },
-                      )
-                      .children(
-                        h.span
-                          .class("chain-n w-4 flex-none font-mono text-11 text-muted")
-                          .children(String(index + 1)),
-                        h.span
-                          .class(
-                            "chain-model min-w-0 flex-1 truncate-1 font-mono text-12 text-strong",
-                          )
-                          .attr("title", id)
-                          .children(id),
-                        h.span
-                          .class(
-                            "chain-tools absolute right-0 top-px flex items-center gap-1 bg-plate opacity-0",
-                            "group-hover/chain:opacity-100 group-focus-within/chain:opacity-100",
-                            "pointer-coarse:static pointer-coarse:opacity-100 max-md:static max-md:opacity-100",
-                          )
-                          .children(
-                            Button(h, {
-                              kind: "quiet",
-                              label: "Up",
-                              hook: "icon-button",
-                              ariaLabel: `Move ${id} up`,
-                            })
-                              .disabled(index === 0)
-                              .on("click", ModelsSectionMessage.ClickedMoveUp({ ...where, index })),
-                            Button(h, {
-                              kind: "quiet",
-                              label: "Down",
-                              hook: "icon-button",
-                              ariaLabel: `Move ${id} down`,
-                            })
-                              .disabled(index === list.length - 1)
-                              .on(
-                                "click",
-                                ModelsSectionMessage.ClickedMoveDown({ ...where, index }),
-                              ),
-                            Button(h, {
-                              kind: "quiet",
-                              label: "Remove",
-                              hook: "icon-button",
-                              ariaLabel: `Remove ${id}`,
-                            }).on(
-                              "click",
-                              ModelsSectionMessage.ClickedRemoveModel({ ...where, index }),
-                            ),
-                          ),
-                      ),
-                  ),
-                ),
-          h.form
-            .attr("novalidate", "")
-            .on("submit", ModelsSectionMessage.SubmittedModel(where), { preventDefault: true })
-            .children(
-              h.input
-                .class(fieldClass("field-add font-mono text-12"))
-                .attr("aria-label", `Add a model to ${profile.name}: ${chainLabel[kind]}`)
-                .attr("list", suggestions)
-                .attr("autocomplete", "off")
-                .attr("autocapitalize", "none")
-                .attr("spellcheck", "false")
-                .attr("placeholder", "Add a fallback…")
-                .value(model.adding[key] ?? "")
-                .on("input", ({ value }) =>
-                  ModelsSectionMessage.UpdatedModelToAdd({ ...where, value }),
-                ),
-            ),
-        )
-    }
-
-    const profileCard = (profile: ProfileDraft) => {
-      const active = draft.active === profile.name
-      return h.article
-        .key(profile.name)
-        .class(
-          "profile flex flex-col gap-3 border p-3",
-          active ? "profile-on border-outline" : "border-faint",
-        )
-        .attr("aria-label", `Profile ${profile.name}`)
-        .children(
-          h.header
-            .class("profile-head flex min-h-row flex-wrap items-center gap-x-3 gap-y-1")
-            .children(
-              h.h3
-                .class("profile-name font-mono text-13 font-medium text-strong")
-                .children(profile.name),
-              active
-                ? [
-                    Tag(h, "Default", { hook: "tag tag-on", tone: "accent" }),
-                    Button(h, { kind: "link", label: "Use none", ariaLabel: "Use no profile" }).on(
-                      "click",
-                      ModelsSectionMessage.ClickedUnsetDefault(),
-                    ),
-                  ]
-                : [
-                    Button(h, {
-                      kind: "link",
-                      label: "Make default",
-                      ariaLabel: `Make ${profile.name} the default`,
-                    }).on(
-                      "click",
-                      ModelsSectionMessage.ClickedMakeDefault({ profile: profile.name }),
-                    ),
-                    model.deleting === profile.name
-                      ? h.span
-                          .class(
-                            "inline-confirm flex flex-wrap items-center gap-2 text-13 text-ink",
-                          )
-                          .children(
-                            `Delete ${profile.name}?`,
-                            Button(h, { kind: "primary", label: "Delete" }).on(
-                              "click",
-                              ModelsSectionMessage.ClickedConfirmDeleteProfile({
-                                name: profile.name,
-                              }),
-                            ),
-                            Button(h, { kind: "quiet", label: "Keep" }).on(
-                              "click",
-                              ModelsSectionMessage.ClickedKeepProfile(),
-                            ),
-                          )
-                      : Button(h, {
-                          kind: "link",
-                          label: "Delete",
-                          ariaLabel: `Delete ${profile.name}`,
-                        }).on(
-                          "click",
-                          ModelsSectionMessage.ClickedDeleteProfile({ name: profile.name }),
-                        ),
-                  ],
-              muted(usersOf(profile.name), "profile-users ml-auto"),
-            ),
-          h.div
-            .class("chains grid grid-cols-3 gap-4 @max-narrow/panel:grid-cols-1")
-            .children(chainKinds.map((kind) => chain(profile, kind))),
-        )
-    }
 
     const agentField = (
       index: number,
@@ -564,51 +362,6 @@ export const ModelsSection = Html.component({
       h,
       model.error !== null &&
         h.p.class("text-13 text-bad").attr("role", "alert").children(model.error),
-      Panel(
-        h,
-        {
-          title: "Profiles",
-          description: "Each chain is asked in order: the next model serves when one cannot.",
-        },
-        draft.active === null &&
-          Intro(h, "No profile is the default, so every model is as Claude Code has it."),
-        h.div.class("profiles flex flex-col gap-3").children(draft.profiles.map(profileCard)),
-        h.form
-          .class("inline-form border-t border-line pt-3")
-          .attr("novalidate", "")
-          .on("submit", ModelsSectionMessage.SubmittedProfile(), { preventDefault: true })
-          .children(
-            Form(
-              h,
-              FormRow(
-                h,
-                { label: "New profile", for: h.id("new-profile") },
-                h.div
-                  .class("inline-form-row flex w-full max-w-field min-w-0 items-center gap-2")
-                  .children(
-                    h.input
-                      .id(h.id("new-profile"))
-                      .class(fieldClass("flex-1 font-mono"))
-                      .attr("autocomplete", "off")
-                      .attr("autocapitalize", "none")
-                      .attr("spellcheck", "false")
-                      .attr("placeholder", "night-shift")
-                      .attr("aria-invalid", model.profileProblem === null ? undefined : "true")
-                      .value(model.newProfile)
-                      .on("input", ({ value }) =>
-                        ModelsSectionMessage.UpdatedProfileName({ value }),
-                      ),
-                    Button(h, { label: "Add profile", type: "submit" }),
-                  ),
-                model.profileProblem !== null &&
-                  h.span
-                    .class("hint basis-full text-12 text-bad")
-                    .attr("role", "alert")
-                    .children(model.profileProblem),
-              ),
-            ),
-          ),
-      ),
       Panel(
         h,
         {

@@ -1,18 +1,10 @@
-import { Component } from "@effect/ui"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
 import type { Provider } from "@lasso/protocol"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { draftOf, type ModelsDraft, settingsOf } from "../domain/models.ts"
 import { SettingsSectionEvents } from "./events.ts"
-import {
-  FocusChainRow,
-  LoadModels,
-  ModelsSection,
-  ModelsSectionMessage,
-  SaveModels,
-} from "./ModelsSection.ts"
+import { LoadModels, ModelsSection, ModelsSectionMessage, SaveModels } from "./ModelsSection.ts"
 import { NamingPanel, NamingPanelEvents } from "./NamingPanel.ts"
 
 const settings = {
@@ -43,15 +35,7 @@ const props = {
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 const field = (name: string) => HtmlLocator.role("textbox", { name })
 const combo = (name: string) => HtmlLocator.role("combobox", { name })
-const chain = (name: string) => HtmlLocator.role("list", { name })
 const profile = (name: string) => HtmlLocator.role("article", { name: `Profile ${name}` })
-
-const saved = [
-  SettingsSectionEvents.Changed({ what: "models" }),
-  SettingsSectionEvents.Noticed({
-    text: "Saved the models. Sessions pick this up at their next turn.",
-  }),
-] as const
 
 const section = (from: unknown = settings) =>
   Effect.map(HtmlScene.make(ModelsSection, props), (s) =>
@@ -69,138 +53,6 @@ const sent = (s: Effect.Success<ReturnType<typeof section>>) =>
   )
 
 describe("ModelsSection", () => {
-  it.effect(
-    "shows each profile with its chains in order, who uses it, the subagent types and the providers",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* section()
-        s.expect(profile("default"))
-          .toHaveText(/default.*Default.*Used by jessica/s)
-          .expect(profile("cheap"))
-          .toHaveText(/Make default.*Used by stub/s)
-          .expect(chain("default: Session"))
-          .toHaveText(/1.*opus.*2.*deepseek\/v4.*3.*glm\/5/s)
-          .expect(profile("default"))
-          .toHaveText(/Fast.*None, so this stays as Claude Code has it\./s)
-          .expect(field("Subagent 1 name"))
-          .toHaveValue("scout")
-          .expect(field("Subagent 1 description"))
-          .toHaveValue("Looks things up.")
-          .expect(HtmlLocator.role("table", { name: "deepseek models" }))
-          .toHaveText(/v4.*1M.*64K.*Yes/s)
-      }),
-  )
-
-  it.effect("Make default saves at once, and the shell hears of it", () =>
-    Effect.gen(function* () {
-      const s = yield* section()
-      s.click(button("Make cheap the default")).expectExact(SaveModels)
-      assert.strictEqual(sent(s).active, "cheap")
-      s.resolve(SaveModels, ModelsSectionMessage.SucceededSaveModels({ draft: draftOf(sent(s)) }))
-        .emitted(...saved)
-        .expect(profile("cheap"))
-        .toHaveText(/Default/)
-    }),
-  )
-
-  it.effect("Alt+Up on a row moves it, keeps the keyboard on it, and saves the new order", () =>
-    Effect.gen(function* () {
-      const s = yield* section()
-      const row = (index: number) =>
-        Locator.inside(chain("default: Session"), Locator.attr("data-index", String(index)))
-      s.keydown(row(2), "ArrowUp", { alt: true }).expectExact(SaveModels, FocusChainRow)
-      assert.isTrue(s.defaultPrevented)
-      assert.deepStrictEqual(sent(s).profiles.default?.session, ["opus", "glm/5", "deepseek/v4"])
-      s.resolve(FocusChainRow, Component.noop)
-        .expect(chain("default: Session"))
-        .toHaveText(/opus.*glm\/5.*deepseek\/v4/s)
-      // The buttons do the same, one place at a time; the first has nowhere higher to go.
-      s.expect(button("Move opus up")).toBeDisabled().click(button("Move opus down"))
-      s.expect(chain("default: Session")).toHaveText(/glm\/5.*opus.*deepseek\/v4/s)
-      // The top row has nowhere to go, and nothing more is sent.
-      s.keydown(row(0), "ArrowUp", { alt: true })
-      assert.strictEqual(s.pending.length, 2)
-      // The first answer comes while the second save is on its way: the screen keeps the newer order.
-      s.resolve(SaveModels, ModelsSectionMessage.SucceededSaveModels({ draft: draftOf(settings) }))
-        .expect(chain("default: Session"))
-        .toHaveText(/glm\/5.*opus.*deepseek\/v4/s)
-      assert.deepStrictEqual(sent(s), {
-        ...settings,
-        profiles: {
-          ...settings.profiles,
-          default: { ...settings.profiles.default, session: ["glm/5", "opus", "deepseek/v4"] },
-        },
-      })
-      s.resolve(
-        SaveModels,
-        ModelsSectionMessage.SucceededSaveModels({ draft: draftOf(sent(s)) }),
-      ).emitted(...saved)
-    }),
-  )
-
-  it.effect(
-    "a model is added by typing any id, offered the providers' and the ones named, and removed",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* section()
-        const add = combo("Add a model to cheap: Subagents")
-        for (const id of ["deepseek/v4", "opus", "glm/5", "haiku"]) {
-          s.expect(Locator.inside(Locator.tag("datalist"), Locator.attr("value", id))).toExist()
-        }
-        s.type(add, " made-up/model-9 ").submit(add).expectExact(SaveModels)
-        assert.deepStrictEqual(sent(s).profiles.cheap?.subagent, ["made-up/model-9"])
-        s.expect(chain("cheap: Subagents"))
-          .toHaveText(/1.*made-up\/model-9/s)
-          .expect(add)
-          .toHaveValue("")
-        s.resolve(
-          SaveModels,
-          ModelsSectionMessage.SucceededSaveModels({ draft: draftOf(sent(s)) }),
-        ).emitted(...saved)
-        s.click(Locator.inside(chain("cheap: Session"), button("Remove deepseek/v4"))).expectExact(
-          SaveModels,
-        )
-        assert.deepStrictEqual(sent(s).profiles.cheap?.session, [])
-        s.resolve(SaveModels, ModelsSectionMessage.FailedSaveModels({ reason: "no" }))
-      }),
-  )
-
-  it.effect("the default profile cannot be deleted; another one asks once and goes", () =>
-    Effect.gen(function* () {
-      const s = yield* section()
-      s.expect(button("Delete default")).toBeAbsent()
-      s.click(button("Delete cheap")).expectNone()
-      s.click(button("Keep")).click(button("Delete cheap")).click(button("Delete"))
-      s.expectExact(SaveModels)
-      assert.deepStrictEqual(Object.keys(sent(s).profiles), ["default"])
-      s.expect(profile("cheap")).toBeAbsent()
-      s.resolve(SaveModels, ModelsSectionMessage.FailedSaveModels({ reason: "no" }))
-      s.type(field("New profile"), "Night Shift")
-        .click(button("Add profile"))
-        .expectNone()
-        .expect(Locator.inside(Locator.tag("form"), HtmlLocator.role("alert")))
-        .toHaveText(/lowercase letters, digits and hyphens/)
-      s.type(field("New profile"), "night").click(button("Add profile")).expectExact(SaveModels)
-      assert.deepStrictEqual(sent(s).profiles.night, { session: [], subagent: [], fast: [] })
-      s.resolve(SaveModels, ModelsSectionMessage.FailedSaveModels({ reason: "no" }))
-    }),
-  )
-
-  it.effect("the server's refusal is shown in its own words, and the draft stays", () =>
-    Effect.gen(function* () {
-      const s = yield* section()
-      s.type(field("New profile"), "night").click(button("Add profile")).expectExact(SaveModels)
-      s.resolve(
-        SaveModels,
-        ModelsSectionMessage.FailedSaveModels({ reason: "the active profile x does not exist" }),
-      )
-        .expect(HtmlLocator.role("alert"))
-        .toHaveText("the active profile x does not exist")
-        .expect(Locator.text("night"))
-        .toExist()
-    }),
-  )
-
   it.effect(
     "subagent types are rows of name, model and description, saved when a field is left, keeping what the screen does not edit",
     () =>
