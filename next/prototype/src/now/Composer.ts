@@ -51,7 +51,8 @@ const ComposerModel = Schema.Struct({
 })
 type ComposerModel = typeof ComposerModel.Type
 
-const Prompt = Html.ref("Composer.prompt", "textarea")
+/** The launcher's prompt; "/" on Now focuses it. */
+export const Prompt = Html.ref("Composer.prompt", "textarea")
 
 const choicesOf = (projects: ReadonlyArray<Project>, filter: string) =>
   projects
@@ -149,16 +150,36 @@ export const Composer = Html.component({
       .attr("aria-label", "Start an agent")
       .on("submit", ComposerMessage.Submitted(), { preventDefault: true })
       .children(
-        h.div.class("composer-head").children(
-          h.span.class("label").children("Start an agent"),
-          h.span.class("composer-hint").children(h.kbd.children("⌘ Enter")),
+        h.div.class("composer-box").children(
+          h.label.class("visually-hidden").attr("for", h.id("prompt")).children("What should a new agent do?"),
+          h.textarea
+            .id(h.id("prompt"))
+            .ref(Prompt)
+            .class("composer-prompt")
+            .attr("rows", String(Math.min(8, Math.max(1, model.prompt.split("\n").length))))
+            .attr("placeholder", "Start an agent: what should it do?")
+            .value(model.prompt)
+            .on("focus", ComposerMessage.FocusedPrompt())
+            .on("input", ({ value }) => ComposerMessage.UpdatedPrompt({ value }))
+            .on(
+              "keydown",
+              ({ key, meta, ctrl }) =>
+                key === "Enter" && (meta || ctrl) ? ComposerMessage.Submitted() : undefined,
+              { preventDefault: true },
+            ),
+          h.button
+            .class("button button-primary composer-start")
+            .attr("type", "submit")
+            .attr("aria-keyshortcuts", "Meta+Enter Control+Enter")
+            .disabled(!ready)
+            .children("Start"),
         ),
-        h.div.class("composer-row").children(
+        h.div.class("composer-opts").children(
           h.div.class("composer-project").children(
-            h.label.class("field-label").attr("for", h.id("project")).children("Project"),
+            h.label.class("visually-hidden").attr("for", h.id("project")).children("Project"),
             h.input
               .id(h.id("project"))
-              .class("field composer-project-field")
+              .class("field field-small composer-project-field")
               .attr("role", "combobox")
               .attr("aria-expanded", model.picking ? "true" : "false")
               .attr("aria-controls", h.id("projects"))
@@ -188,10 +209,7 @@ export const Composer = Html.component({
                     ? h.li.class("composer-none").children("No project matches.")
                     : choices.map((project, index) =>
                         h.li
-                          .class(
-                            "composer-option",
-                            index === model.highlighted && "composer-option-on",
-                          )
+                          .class("composer-option", index === model.highlighted && "composer-option-on")
                           .attr("role", "option")
                           .attr("aria-selected", index === model.highlighted ? "true" : "false")
                           .on("mousedown", ComposerMessage.PickedProject({ path: project.path }), {
@@ -204,59 +222,28 @@ export const Composer = Html.component({
                       ),
                 ),
           ),
-          h.div.class("composer-profile").children(
-            h.label.class("field-label").attr("for", h.id("profile")).children("Model profile"),
-            h.select
-              .id(h.id("profile"))
-              .class("field")
-              .on("change", ({ value }) => ComposerMessage.PickedProfile({ value }))
-              .children(
-                profiles.map((name) =>
-                  h.option
-                    .attr("value", name)
-                    .selected((model.profile === "" ? defaultProfile : model.profile) === name)
-                    .children(name),
-                ),
+          h.label.class("visually-hidden").attr("for", h.id("profile")).children("Model profile"),
+          h.select
+            .id(h.id("profile"))
+            .class("field field-small composer-profile")
+            .on("change", ({ value }) => ComposerMessage.PickedProfile({ value }))
+            .children(
+              profiles.map((name) =>
+                h.option
+                  .attr("value", name)
+                  .selected((model.profile === "" ? defaultProfile : model.profile) === name)
+                  .children(`Profile: ${name}`),
               ),
-          ),
-        ),
-        h.label.class("field-label composer-prompt-label").attr("for", h.id("prompt")).children("What should it do?"),
-        h.textarea
-          .id(h.id("prompt"))
-          .ref(Prompt)
-          .class("field composer-prompt")
-          .attr("rows", "3")
-          .attr("placeholder", model.open ? "Fix the flaky macOS runner in TestDesktopContract…" : "What should a new agent do?")
-          .value(model.prompt)
-          .on("focus", ComposerMessage.FocusedPrompt())
-          .on("input", ({ value }) => ComposerMessage.UpdatedPrompt({ value }))
-          .on(
-            "keydown",
-            ({ key, meta, ctrl }) =>
-              key === "Enter" && (meta || ctrl) ? ComposerMessage.Submitted() : undefined,
-            { preventDefault: true },
-          ),
-        h.div.class("composer-foot").children(
+            ),
           h.label.class("check").children(
             h.input
               .attr("type", "checkbox")
               .class("check-box")
               .checked(model.worktree)
               .on("change", ({ checked }) => ComposerMessage.ToggledWorktree({ on: checked })),
-            h.span.children("In a new worktree"),
+            h.span.children("New worktree"),
           ),
-          h.span
-            .class("composer-where")
-            .children(
-              model.worktree
-                ? `On a new branch of ${nameOf(projects, model.folder)}`
-                : `In ${model.folder}`,
-            ),
-          h.button
-            .class("button button-primary")
-            .attr("type", "submit")
-            .disabled(!ready)
-            .children("Start"),
+          h.span.class("composer-hint").children(h.kbd.children("⌘ Enter"), " starts"),
         ),
       )
   },

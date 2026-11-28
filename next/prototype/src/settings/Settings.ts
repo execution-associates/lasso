@@ -3,7 +3,7 @@ import { agents, isBot, machineOf } from "../domain/fleet.ts"
 import { AppMessage, type Chain } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
 import { botRoute, href, type SettingsSection, settingsRoute } from "../routes.ts"
-import { Mark, ViewHead } from "../ui.ts"
+import { Bar, Mark } from "../ui.ts"
 
 const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: string; readonly blurb: string }> = [
   { id: "models", label: "Models", blurb: "Profiles and providers" },
@@ -29,7 +29,7 @@ const Models = (h: Html.H<AppMessage>, model: AppModel) => {
   return h.div.class("settings-body").children(
     h.section.class("setup-section").children(
       h.div.class("section-head").children(
-        h.h2.class("label section-label").children("Profiles"),
+        h.h2.class("section-label").children("Profiles"),
         h.span.class("muted small").children("Each chain is asked in order: the next model serves when one cannot."),
       ),
       h.div.class("profiles").children(
@@ -41,10 +41,11 @@ const Models = (h: Html.H<AppMessage>, model: AppModel) => {
               active
                 ? h.span.class("tag tag-on").children("Default")
                 : h.button
-                    .class("text-button")
+                    .class("link-button")
                     .attr("type", "button")
                     .on("click", AppMessage.MadeDefault({ profile: name }))
                     .children("Make default"),
+              
               h.span.class("profile-users muted small").children(
                 (() => {
                   const users = model.world.bots.filter((bot) => (bot.profile ?? settings.active) === name)
@@ -57,7 +58,7 @@ const Models = (h: Html.H<AppMessage>, model: AppModel) => {
                 const list = profile[chain.id]
                 return h.div.key(chain.id).class("chain").children(
                   h.div.class("chain-head").children(
-                    h.span.class("label").children(chain.label),
+                    h.span.class("chain-label").children(chain.label),
                     h.span.class("chain-hint").children(chain.hint),
                   ),
                   h.ol.class("chain-list").children(
@@ -112,7 +113,7 @@ const Models = (h: Html.H<AppMessage>, model: AppModel) => {
     ),
     h.section.class("setup-section").children(
       h.div.class("section-head").children(
-        h.h2.class("label section-label").children("Providers"),
+        h.h2.class("section-label").children("Providers"),
         h.span.class("muted small mono").children(`Gateway ${settings.gateway.url}`),
       ),
       model.world.providers.map((provider) =>
@@ -183,7 +184,7 @@ const Machines = (h: Html.H<AppMessage>, model: AppModel) => {
   const draft = draftOf(model, "sandbox")
   return h.div.class("settings-body").children(
     h.section.class("setup-section").children(
-      h.div.class("section-head").children(h.h2.class("label section-label").children("Machines")),
+      h.div.class("section-head").children(h.h2.class("section-label").children("Machines")),
       h.div.class("table-wrap").children(
         h.table.class("table machines").children(
           h.thead.children(
@@ -210,7 +211,7 @@ const Machines = (h: Html.H<AppMessage>, model: AppModel) => {
                 h.td.class("cell-action").children(
                   row.removable && row.runs.length === 0
                     ? h.button
-                        .class("text-button")
+                        .class("link-button")
                         .attr("type", "button")
                         .on("click", AppMessage.ClickedRemoveMachine({ name: row.name }))
                         .children("Remove")
@@ -252,7 +253,7 @@ const Access = (h: Html.H<AppMessage>, model: AppModel) => {
   return h.div.class("settings-body").children(
     h.section.class("setup-section").children(
       h.div.class("section-head").children(
-        h.h2.class("label section-label").children("Upstreams"),
+        h.h2.class("section-label").children("Upstreams"),
         h.span.class("muted small").children("MCP servers Gate holds, and what each serves."),
       ),
       h.div.class("table-wrap").children(
@@ -290,7 +291,7 @@ const Access = (h: Html.H<AppMessage>, model: AppModel) => {
     ),
     h.section.class("setup-section").children(
       h.div.class("section-head").children(
-        h.h2.class("label section-label").children("Grants"),
+        h.h2.class("section-label").children("Grants"),
         h.span.class("muted small").children("Click a cell to grant or take back an upstream. Skills are set on the bot's Setup."),
       ),
       h.div.class("table-wrap").children(
@@ -332,7 +333,7 @@ const Access = (h: Html.H<AppMessage>, model: AppModel) => {
       ),
     ),
     h.section.class("setup-section").children(
-      h.div.class("section-head").children(h.h2.class("label section-label").children("Skills catalog")),
+      h.div.class("section-head").children(h.h2.class("section-label").children("Skills catalog")),
       h.div.class("catalog").children(
         world.upstreams.map((upstream) =>
           h.div.key(upstream.name).class("catalog-group").children(
@@ -365,7 +366,7 @@ const Projects = (h: Html.H<AppMessage>, model: AppModel) => {
   return h.div.class("settings-body").children(
     h.section.class("setup-section").children(
       h.div.class("section-head").children(
-        h.h2.class("label section-label").children("Projects"),
+        h.h2.class("section-label").children("Projects"),
         h.span.class("muted small").children("The folders Now's launcher offers."),
       ),
       h.div.class("table-wrap").children(
@@ -389,7 +390,7 @@ const Projects = (h: Html.H<AppMessage>, model: AppModel) => {
                 h.td.class("num").children(String(count)),
                 h.td.class("cell-action").children(
                   h.button
-                    .class("text-button")
+                    .class("link-button")
                     .attr("type", "button")
                     .on("click", AppMessage.ClickedRemoveProject({ path: project.path }))
                     .children("Remove"),
@@ -425,8 +426,8 @@ const Projects = (h: Html.H<AppMessage>, model: AppModel) => {
 
 /** Settings: a sub-nav of the admin sections, each a dense table with hairline rules. */
 export const SettingsView = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSection) =>
-  h.div.class("view settings").children(
-    ViewHead(h, { title: "Settings", meta: ["titan", "lasso 7.42.0-next"] }),
+  h.div.class("view view-page settings").children(
+    Bar(h, { title: "Settings", meta: ["titan", "lasso 7.42.0-next"] }),
     h.div.class("settings-grid").children(
       h.nav.class("subnav").attr("aria-label", "Settings sections").children(
         sections.map((one) =>
@@ -437,7 +438,6 @@ export const SettingsView = (h: Html.H<AppMessage>, model: AppModel, section: Se
             .attr("aria-current", one.id === section ? "page" : undefined)
             .children(h.span.class("subnav-label").children(one.label), h.span.class("subnav-blurb").children(one.blurb)),
         ),
-        h.p.class("subnav-note").children("Prototype with sample data. Nothing here reaches titan."),
       ),
       section === "models"
         ? Models(h, model)

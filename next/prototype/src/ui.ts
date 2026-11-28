@@ -4,77 +4,97 @@ import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import type { Attention, BotState } from "./domain/fleet.ts"
 
-/** A status mark: a small square drawn in CSS, its colour and motion from `kind`. */
-export const Mark = <M>(h: Html.H<M>, kind: Attention | BotState, label?: string) =>
+const markWords: Record<Attention | BotState, string> = {
+  "needs-you": "needs you",
+  working: "working",
+  done: "done",
+  error: "error",
+  quiet: "quiet",
+  running: "running",
+  stopped: "stopped",
+  starting: "starting",
+}
+
+/**
+ * A status mark: a small square drawn in CSS, its colour and motion from
+ * `kind`, with its meaning as hidden text for a screen reader.
+ */
+export const Mark = <M>(h: Html.H<M>, kind: Attention | BotState, spoken = true) =>
   h.span
     .class("mark")
     .attr("data-kind", kind)
-    .attr("role", label === undefined ? undefined : "img")
-    .attr("aria-label", label)
-    .attr("aria-hidden", label === undefined ? "true" : undefined)
+    .children(spoken ? h.span.class("visually-hidden").children(markWords[kind]) : false)
 
-/** A mono, uppercase label: section heads, column heads, tags. */
-export const Label = <M>(h: Html.H<M>, text: string) => h.span.class("label").children(text)
+/** Three small squares: the "more" control, drawn rather than typed. */
+export const Dots = <M>(h: Html.H<M>) => h.span.class("dots").attr("aria-hidden", "true")
 
 const words = ["Nothing", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"]
 
-/** A count as a word, capitalised, for a title's first beat. */
+/** A count as a word, capitalised, for a sentence's first beat. */
 export const countWord = (n: number): string => words[n] ?? String(n)
 
-/** The view's title bar: a two-beat title in Archivo, a mono line beneath, actions at the right. */
-export const ViewHead = <M>(
+/**
+ * A view's header: one row, never two. The title takes its width and
+ * ellipsizes; the mono meta after it gives way first; controls sit at the
+ * right. On a phone the same row is the app bar, with its back link.
+ */
+export const Bar = <M>(
   h: Html.H<M>,
   options: {
     readonly title: string
     readonly meta?: ReadonlyArray<string>
     readonly back?: { readonly href: string; readonly label: string } | null
-    readonly status?: View.Input<M>
-    readonly actions?: View.Children<M, never>
+    readonly controls?: View.Children<M, never>
   },
 ) =>
-  h.header.class("view-head").children(
+  h.header.class("bar").children(
     options.back
-      ? h.a.class("back").attr("href", options.back.href).children(options.back.label)
+      ? h.a
+          .class("bar-back")
+          .attr("href", options.back.href)
+          .attr("aria-label", options.back.label)
+          .children(h.span.class("bar-back-text").children(options.back.label))
       : false,
-    h.div.class("view-head-main").children(
-      h.h1.class("view-title").children(options.title),
-      options.meta && options.meta.length > 0
-        ? h.p.class("view-meta").children(
-            options.meta.map((part, index) =>
-              h.span.class("view-meta-part").children(index === 0 ? part : [h.span.class("sep").attr("aria-hidden", "true").children("·"), part]),
-            ),
-          )
-        : false,
-      options.status ?? false,
-    ),
-    options.actions && options.actions.length > 0
-      ? h.div.class("view-actions").children(options.actions)
+    h.h1.class("bar-title").attr("title", options.title).children(options.title),
+    options.meta && options.meta.length > 0
+      ? h.p.class("bar-meta").attr("title", options.meta.join(" · ")).children(options.meta.join(" · "))
+      : h.span.class("bar-spacer"),
+    options.controls && options.controls.length > 0
+      ? h.div.class("bar-controls").children(options.controls)
       : false,
   )
 
-/** A row of tabs as links; the current one is marked for the eye and for screen readers. */
-export const Tabs = <M>(
+/** A small segmented toggle of links, for the views of one thing. */
+export const Seg = <M>(
   h: Html.H<M>,
   label: string,
-  tabs: ReadonlyArray<{ readonly href: string; readonly label: string; readonly on: boolean; readonly count?: number }>,
+  items: ReadonlyArray<{ readonly href: string; readonly label: string; readonly on: boolean; readonly count?: number }>,
 ) =>
   h.nav
-    .class("tabs")
+    .class("seg")
     .attr("aria-label", label)
     .children(
-      tabs.map((tab) =>
+      items.map((item) =>
         h.a
-          .class("tab", tab.on && "tab-on")
-          .attr("href", tab.href)
-          .attr("aria-current", tab.on ? "page" : undefined)
+          .class("seg-item", item.on && "seg-on")
+          .attr("href", item.href)
+          .attr("aria-current", item.on ? "page" : undefined)
           .children(
-            tab.label,
-            tab.count !== undefined && tab.count > 0
-              ? h.span.class("tab-count").children(String(tab.count))
-              : false,
+            item.label,
+            item.count !== undefined && item.count > 0 ? h.span.class("seg-count").children(String(item.count)) : false,
           ),
       ),
     )
+
+/** The "⋯" button that opens a thing's menu at the button. */
+export const MoreButton = <M>(h: Html.H<M>, label: string, open: (x: number, y: number) => M) =>
+  h.button
+    .class("icon", "more")
+    .attr("type", "button")
+    .attr("aria-label", label)
+    .attr("aria-haspopup", "menu")
+    .on("click", ({ x, y }) => open(x, y))
+    .children(Dots(h))
 
 /** A switch: a checkbox drawn as a track, with its label. */
 export const Switch = <M>(

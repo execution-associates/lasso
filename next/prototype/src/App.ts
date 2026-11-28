@@ -8,6 +8,8 @@ import { BotView } from "./bot/Bot.ts"
 import {
   agentById,
   agents,
+  asksTrust,
+  permissionOf,
   finished,
   idOf,
   isBot,
@@ -26,11 +28,15 @@ import { cannedReply, seed } from "./domain/seed.ts"
 import type { AgentDetail, Line, World } from "./domain/world.ts"
 import { AppMessage } from "./messages.ts"
 import { AppModel, draftOf } from "./model.ts"
+import { cardRefs, currentQuestion } from "./now/Cards.ts"
 import { NowView } from "./now/Now.ts"
+import { openThreadOf } from "./bot/Bot.ts"
+import { Help } from "./shell/Help.ts"
 import {
   agentRoute,
   AppRoute,
   botRoute,
+  type BotTab,
   nowRoute,
   placeOf,
   type SettingsSection,
@@ -55,7 +61,7 @@ const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop
 const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop)
 
 /** How long a notice stays at the foot of the screen. */
-const noticeFor = "8 seconds"
+const noticeFor = "5 seconds"
 
 // ---------------------------------------------------------------------------
 // The world, changed. Each helper returns a new world.
@@ -179,10 +185,12 @@ const menuItemsOf = (model: AppModel, target: string): { label: string; items: R
   if (kind === "agent") {
     const terminal = agentById(model.world, id)
     if (!terminal) return { label: id, items: [] }
+    const here = placeOf(model.route)
+    const onPage = here.kind === "agent" && here.id === id
     return {
       label: titleOf(terminal),
       items: [
-        { id: "open", label: "Open", danger: false },
+        ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
         ...(parkable(terminal) ? [{ id: "park", label: "Park", danger: false }] : []),
         { id: "close", label: "Close", danger: true },
       ],
@@ -191,10 +199,21 @@ const menuItemsOf = (model: AppModel, target: string): { label: string; items: R
   const bot = model.world.bots.find((one) => one.name === id)
   if (!bot) return { label: id, items: [] }
   const running = bot.terminal !== null && !bot.held
+  const here = placeOf(model.route)
+  const onPage = here.kind === "bot" && here.name === id
   return {
     label: bot.name,
     items: [
-      { id: "open", label: "Open", danger: false },
+      ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
+      // On a phone the header has no room for the toggle; its places are here.
+      ...(onPage && model.narrow
+        ? [
+            { id: "nav:threads", label: "Chat", danger: false },
+            { id: "nav:jobs", label: "Jobs", danger: false },
+            { id: "nav:terminal", label: "Terminal", danger: false },
+            { id: "nav:setup", label: "Setup", danger: false },
+          ]
+        : []),
       running ? { id: "stop", label: "Stop", danger: true } : { id: "start", label: "Start", danger: false },
       ...(running ? [{ id: "restart", label: "Restart", danger: false }] : []),
     ],
@@ -242,6 +261,12 @@ export const App = Html.component({
       preset: "",
       presets: 0,
       made: 100,
+      focusCard: 0,
+      expanded: {},
+      threadsOpen: false,
+      folded: {},
+      noteHidden: false,
+      help: false,
     })
     const tag = $.props.route._tag
     return tag === "Home" || tag === "NotFound" ? start.run(replace(nowRoute)) : start
@@ -295,8 +320,8 @@ export const App = Html.component({
           : kept
             ? `Closed ${titleOf(terminal)} and removed its clean, merged worktree.`
             : `Closed ${titleOf(terminal)}.`
-      // Closing is for good: no undo, unlike parking.
-      const updated = notice({ ...model, world: withoutTerminal(world, terminal.address), confirm: null }, text)
+      // The close is held for the five seconds its Undo shows.
+      const updated = notice({ ...model, world: withoutTerminal(world, terminal.address), confirm: null }, text, world)
       return leaveIfOn(id) ? $.set(updated).run(go(nowRoute)) : $.set(updated)
     }
 
@@ -304,20 +329,18 @@ export const App = Html.component({
       Later.make({ ms, message: AppMessage.LaterFinishedTurn({ address }) })
 
     /** Changes a blocked agent's dialog into work, with a line on its screen saying what was chosen. */
-    const resume = (id: string, lines: ReadonlyArray<Line>, ms: number) => {
-      const terminal = agentById(world, id)
-      if (!terminal) return model
-      const next = withLines(withTerminal(world, terminal.address, working(now)), terminal.address, lines)
-      return $.set({ ...model, world: next }).run(finishLater(terminal.address, ms))
-    }
-
-    /** `resume`, on a model the caller has already changed. */
-    const resumeFrom = (base: AppModel, id: string, lines: ReadonlyArray<Line>, ms: number) => {
+    /** `resume`, on a model the caller has already changed. Says what was sent, with Undo. */
+    const resumeFrom = (base: AppModel, id: string, lines: ReadonlyArray<Line>, ms: number, said?: string) => {
       const terminal = agentById(world, id)
       if (!terminal) return $.set(base)
       const next = withLines(withTerminal(world, terminal.address, working(now)), terminal.address, lines)
-      return $.set({ ...base, world: next }).run(finishLater(terminal.address, ms))
+      return $.set(notice({ ...base, world: next }, said ?? `Answered ${titleOf(terminal)}.`, world)).run(
+        finishLater(terminal.address, ms),
+      )
     }
+
+    const resume = (id: string, lines: ReadonlyArray<Line>, ms: number, said?: string) =>
+      resumeFrom(model, id, lines, ms, said)
 
     const startBot = (name: string) => {
       const next = {
@@ -337,7 +360,7 @@ export const App = Html.component({
         bots: world.bots.map((one) => (one.name === bot.name ? { ...one, held: true, terminal: null, status: null } : one)),
         terminals: world.terminals.map((t) => (t.address === bot.terminal ? { ...t, live: false } : t)),
       }
-      return $.set(notice({ ...model, world: next }, `Stopped ${bot.name}. Lasso leaves it alone until you start it.`))
+      return $.set(notice({ ...model, world: next }, `Stopped ${bot.name}. Lasso leaves it alone until you start it.`, world))
     }
 
     const reply = (thread: string, text: string, ms = 1500) =>
@@ -372,6 +395,7 @@ export const App = Html.component({
           drafts: { ...model.drafts, [`ask:${askId}`]: "" },
         },
         `Answered ${ask.bot}: ${label}`,
+        world,
       )
       return $.set(updated).run(reply(ask.thread_id, afterAsk(ask.bot, option, label), 1800))
     }
@@ -390,14 +414,10 @@ export const App = Html.component({
           if (terminal) seen = { ...seen, [terminal.address]: terminal.turn }
         }
         if (place.kind === "bot" && place.tab === "threads") {
-          const open =
-            place.thread ??
-            (model.narrow
-              ? null
-              : (world.threads.filter((thread) => thread.bot === place.name && !thread.archived).at(0)?.id ?? null))
-          if (open !== null) unread = { ...unread, [open]: 0 }
+          const open = openThreadOf(model, place.name, place.thread)
+          if (open) unread = { ...unread, [open.id]: 0 }
         }
-        return $.set({ ...model, route, seen, world: { ...world, unread }, menu: null, palette: false })
+        return $.set({ ...model, route, seen, world: { ...world, unread }, menu: null, palette: false, threadsOpen: false, help: false })
       }
       case "ClickedGo":
         return $.run(go(message.route))
@@ -470,6 +490,9 @@ export const App = Html.component({
               return close(id, false)
           }
         }
+        if (message.id.startsWith("nav:")) {
+          return $.set(closed).run(go(botRoute(id, message.id.slice(4) as BotTab)))
+        }
         switch (message.id) {
           case "open":
             return $.set(closed).run(go(botRoute(id)))
@@ -487,9 +510,84 @@ export const App = Html.component({
       case "TickedNotice":
         return model.notice?.n === message.n ? $.set({ ...model, notice: null }) : model
       case "ClickedUndo":
-        return model.notice?.undo ? $.set({ ...model, world: model.notice.undo, notice: null }) : model
+        return model.notice?.undo ? $.set({ ...model, world: model.notice.undo, notice: null, typing: {} }) : model
 
       // Agents.
+      case "MovedCardFocus": {
+        const count = waiting(world).length
+        if (count === 0) return model
+        const at = Math.max(0, Math.min(count - 1, Math.min(model.focusCard, count - 1) + message.by))
+        const ref = cardRefs[at]
+        return ref ? $.set({ ...model, focusCard: at }).run(HtmlCommand.focus(ref, () => Component.noop)) : model
+      }
+      case "PickedFocused":
+      case "PressedYes":
+      case "PressedNo": {
+        const all = waiting(world)
+        const one = all[Math.min(model.focusCard, all.length - 1)]
+        if (!one) return model
+        const yes = message._tag === "PressedYes"
+        if (one.kind === "ask") {
+          const ask = one.ask
+          const index = message._tag === "PickedFocused" ? message.n - 1 : ask.options.length === 2 ? (yes ? 0 : 1) : -1
+          const option = ask.options[index]
+          return option ? answerAsk(ask.id, option.id, option.label) : model
+        }
+        const t = one.terminal
+        const id = idOf(t)
+        if (message._tag === "PickedFocused") {
+          const questions = questionsOf(world, t)
+          if (questions.length === 0) return model
+          if (questions.length === 1 && !questions[0]!.multi) {
+            return message.n <= questions[0]!.options.length
+              ? $.set(model).run(Later.make({ ms: 0, message: AppMessage.AnsweredQuestion({ id, choice: message.n }) }))
+              : model
+          }
+          const q = currentQuestion(model, id, questions.length)
+          const option = questions[q]?.options[message.n - 1]
+          return option ? $.set(model).run(Later.make({ ms: 0, message: AppMessage.PickedOption({ id, q, option }) })) : model
+        }
+        if (asksTrust(t)) return $.set(model).run(Later.make({ ms: 0, message: yes ? AppMessage.TrustedFolder({ id }) : AppMessage.DeclinedTrust({ id }) }))
+        if (permissionOf(t)) return $.set(model).run(Later.make({ ms: 0, message: yes ? AppMessage.AllowedPermission({ id }) : AppMessage.DeniedPermission({ id }) }))
+        return model
+      }
+      case "PressedOpenFocused": {
+        const one = waiting(world)[model.focusCard]
+        if (!one) return model
+        return $.run(go(one.kind === "agent" ? agentRoute(idOf(one.terminal)) : threadRoute(one.ask.bot, one.ask.thread_id)))
+      }
+      // A ref lives in its component, so the launcher is drawn afresh with its cursor in the prompt.
+      case "PressedSlash":
+        return $.set({ ...model, presets: model.presets + 1 })
+      case "OpenedHelp":
+        return $.set({ ...model, help: true, palette: false, menu: null })
+      case "ClosedHelp":
+        return $.set({ ...model, help: false })
+      case "ToggledExpand":
+        return $.set({ ...model, expanded: { ...model.expanded, [message.key]: !model.expanded[message.key] } })
+      case "ToggledThreads":
+        return $.set({ ...model, threadsOpen: !model.threadsOpen })
+      case "ToggledRailSection":
+        return $.set({ ...model, folded: { ...model.folded, [message.section]: !model.folded[message.section] } })
+      case "HidNote":
+        return $.set({ ...model, noteHidden: true })
+      case "FocusedTerminal":
+        return $.run(HtmlCommand.focus(TermInput, () => Component.noop, { preventScroll: true }))
+      case "CommittedAnswerText": {
+        const key = `answer:${message.id}:${message.q}`
+        const text = draftOf(model, key).trim()
+        const terminal = agentById(world, message.id)
+        const question = terminal ? questionsOf(world, terminal)[message.q] : undefined
+        if (text === "" || !question) return model
+        const held = model.picks[`${message.id}:${message.q}`] ?? []
+        return $.set({
+          ...model,
+          drafts: { ...model.drafts, [key]: "" },
+          picks: { ...model.picks, [`${message.id}:${message.q}`]: question.multi ? [...held, text] : [text] },
+        })
+      }
+      case "ClearedPick":
+        return $.set({ ...model, picks: { ...model.picks, [`${message.id}:${message.q}`]: [] } })
       case "PickedOption": {
         const terminal = agentById(world, message.id)
         const question = terminal ? questionsOf(world, terminal)[message.q] : undefined
@@ -547,11 +645,11 @@ export const App = Html.component({
         return resume(message.id, [{ kind: "prompt", text: option ?? String(message.choice) }, { kind: "say", text: "Going with that. Updating the handlers and their tests." }], 9000)
       }
       case "AllowedPermission":
-        return resume(message.id, [{ kind: "ok", text: "Allowed once" }], 8000)
+        return resume(message.id, [{ kind: "ok", text: "Allowed once" }], 8000, "Allowed once.")
       case "DeniedPermission":
-        return resume(message.id, [{ kind: "err", text: "Denied. I'll run the tests without clearing the cache." }], 8000)
+        return resume(message.id, [{ kind: "err", text: "Denied. I'll run the tests without clearing the cache." }], 8000, "Denied.")
       case "TrustedFolder":
-        return resume(message.id, [{ kind: "ok", text: "Trusted this folder" }, { kind: "say", text: "Reading the tunnel config and the cloudflared unit." }], 10000)
+        return resume(message.id, [{ kind: "ok", text: "Trusted this folder" }, { kind: "say", text: "Reading the tunnel config and the cloudflared unit." }], 10000, "Trusted the folder.")
       case "DeclinedTrust": {
         const terminal = agentById(world, message.id)
         if (!terminal) return model
@@ -693,7 +791,14 @@ export const App = Html.component({
               { kind: "say", text: "Understood. I'll do it that way." },
             ], 9000)
           }
-          return $.set({ ...model, answering: null, drafts: { ...drafts, [`answer:${message.id}:${q}`]: text } })
+          const question = questions[q]
+          const held = model.picks[`${message.id}:${q}`] ?? []
+          return $.set({
+            ...model,
+            answering: null,
+            drafts,
+            picks: { ...model.picks, [`${message.id}:${q}`]: question?.multi ? [...held, text] : [text] },
+          })
         }
         if (terminal.program !== "claude") {
           const next = withLines(world, terminal.address, [
@@ -743,6 +848,8 @@ export const App = Html.component({
         }).run(reply(thread.id, cannedReply(thread.bot, text)))
       }
       case "LaterBotReplied": {
+        // An answer that was undone gets no reply.
+        if (model.typing[message.thread] !== true) return model
         const made = model.made + 1
         const answer: Message = {
           id: `m${made}`,
@@ -970,6 +1077,18 @@ export const App = Html.component({
     HtmlSubscription.shortcuts([
       { key: "k", mod: true, whileTyping: true, whileModal: true, message: model.palette ? AppMessage.DismissedPalette() : AppMessage.OpenedPalette() },
       { key: "b", mod: true, whileTyping: true, message: AppMessage.ToggledRail() },
+      { key: "?", message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp() },
+      // Now's keys, while Now is on screen and nothing covers it.
+      ...(placeOf(model.route).kind === "now"
+        ? [
+            { key: "j", message: AppMessage.MovedCardFocus({ by: 1 }) },
+            { key: "k", message: AppMessage.MovedCardFocus({ by: -1 }) },
+            { key: "y", message: AppMessage.PressedYes() },
+            { key: "n", message: AppMessage.PressedNo() },
+            { key: "/", message: AppMessage.PressedSlash() },
+            ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ key: String(n), message: AppMessage.PickedFocused({ n }) })),
+          ]
+        : []),
     ]),
     // In the capture phase, so the key works while a field has focus.
     // Matched by position: Alt changes what a key types on a Mac.
@@ -1022,7 +1141,8 @@ export const App = Html.component({
           return SettingsView(h, model, place.section)
       }
     })()
-    return h.div.class("app", !model.railOpen && "app-rail-closed").children(
+    const inside = place.kind === "agent" || place.kind === "bot"
+    return h.div.class("app", !model.railOpen && "app-rail-closed", inside && "app-inside").children(
       model.railOpen ? Rail(h, model, place) : RailStrip(h, model),
       h.main.class("main").attr("id", "main").children(
         h.div.class("main-body").children(screen),
@@ -1040,6 +1160,7 @@ export const App = Html.component({
             Dismissed: () => AppMessage.DismissedMenu({ n: menu.n }),
           },
         }),
+      model.help && Help(h),
       model.palette &&
         Palette(h, {
           key: "palette",

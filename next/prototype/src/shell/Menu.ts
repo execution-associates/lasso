@@ -121,10 +121,15 @@ export const Menu = Html.component({
       .class("menu")
       .attr("role", "menu")
       .attr("aria-label", label)
-      .style({
-        left: `min(${x}px, calc(100vw - 13rem))`,
-        top: `min(${y}px, calc(100dvh - ${items.length * 2.75 + 3}rem))`,
-      })
+      // Opened from the keyboard there is no pointer: it hangs from the header's right end.
+      .style(
+        x === 0 && y === 0
+          ? { right: "16px", top: "52px" }
+          : {
+              left: `min(${x}px, calc(100vw - 13rem))`,
+              top: `min(${y}px, calc(100dvh - ${items.length * 2.25 + 3}rem))`,
+            },
+      )
       .popover("auto", true)
       .on("toggle", ({ open }) => (open ? undefined : MenuMessage.ClosedPopover()))
       .children(
