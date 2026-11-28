@@ -26,6 +26,7 @@ import {
   RenderTexture,
   StartAgent,
   TrustFolder,
+  SaveAgentDefaults,
 } from "./commands.ts"
 import { blocked, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
 import { type Fleet, waiting } from "./domain/fleet.ts"
@@ -298,21 +299,22 @@ describe("the app", () => {
       s.send(AppMessage.ChangedFleet({ fleet: fleetOf() }))
       s.send(AppMessage.OpenedCreator({ kind: "git", path: "" }))
       s.resolve(LoadProjects, Component.noop).resolve(LoadMachines, Component.noop)
-      s.send(
-        AppMessage.CreatedAgent({
-          kind: "git",
-          title: "Fix login",
-          prompt: "Fix login",
-          project: "app",
-          cwd: "/w/app",
-          branch: "fix-login-ab12",
-          base: "",
-          worktree: true,
-          machine: "titan",
-          profile: "",
-          command: "",
-        }),
-      )
+      const created = AppMessage.CreatedAgent({
+        kind: "git",
+        title: "Fix login",
+        prompt: "Fix login",
+        project: "app",
+        cwd: "/w/app",
+        branch: "stephan/fix-login-ab12",
+        base: "origin/main",
+        worktree: true,
+        machine: "titan",
+        profile: "",
+        command: "",
+        prefix: "stephan",
+        pickedProfile: "",
+      })
+      s.send(created)
       assert.strictEqual(s.model.creator.busy, true)
       const run = s.pending.find((one) => one.command.name === StartAgent.name)
       assert.deepInclude(run?.command.args as object, {
@@ -322,16 +324,35 @@ describe("the app", () => {
         title: "Fix login",
         machine: null,
         profile: null,
-        branch: "fix-login-ab12",
-        base: null,
+        branch: "stephan/fix-login-ab12",
+        base: "origin/main",
         scratch: false,
       })
       s.resolve(StartAgent, AppMessage.FailedStart({ reason: "the prompt is empty" }))
       assert.strictEqual(s.model.creator.problem, "the prompt is empty")
       assert.strictEqual(s.model.creator.open, true)
-      s.send(AppMessage.Started({ address: "t9", title: "Fix login", open: false }))
+      // A refused Create saves nothing; one that starts saves its picks as lasso's defaults.
+      assert.isUndefined(s.pending.find((one) => one.command.name === SaveAgentDefaults.name))
+      s.send(created)
+      s.resolve(StartAgent, AppMessage.Started({ address: "t9", title: "Fix login", open: false }))
       assert.strictEqual(s.model.creator.open, false)
       assert.strictEqual(s.model.notice?.text, "Started Fix login")
+      assert.deepStrictEqual(
+        s.pending.find((one) => one.command.name === SaveAgentDefaults.name)?.command.args,
+        {
+          change: {
+            kind: "git",
+            machine: null,
+            profile: null,
+            project: "/w/app",
+            for_project: "/w/app",
+            base: "origin/main",
+            prefix: "stephan",
+          },
+        },
+      )
+      s.resolve(SaveAgentDefaults, Component.noop)
+      assert.strictEqual(s.model.lastKind, "git")
     }),
   )
 

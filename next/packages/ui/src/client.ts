@@ -74,6 +74,40 @@ const parkedOf = Schema.decodeUnknownSync(Schema.Struct({ parked: Schema.Array(P
 export const loadParked = () => read((body) => parkedOf(body).parked)("GET", "/api/parked")
 
 const projectsOf = Schema.decodeUnknownSync(Schema.Struct({ projects: Schema.Array(Project) }))
+/** What the new-agent dialog starts on, kept by lasso so every browser and agent sees the same. */
+export const AgentDefaults = Schema.Struct({
+  kind: Schema.optionalKey(Schema.Literals(["git", "scratch", "terminal"])),
+  project: Schema.optionalKey(Schema.String),
+  machine: Schema.optionalKey(Schema.String),
+  profile: Schema.optionalKey(Schema.String),
+  /** Each project's own: what its worktrees start from, what its branches are prefixed with. */
+  projects: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      base: Schema.optionalKey(Schema.String),
+      prefix: Schema.optionalKey(Schema.String),
+    }),
+  ),
+})
+export type AgentDefaults = typeof AgentDefaults.Type
+
+/** A change to them: a string sets, null clears, absent keeps; base and prefix are `for_project`'s. */
+export const AgentDefaultsChange = Schema.Struct({
+  kind: Schema.optionalKey(Schema.Literals(["git", "scratch", "terminal"])),
+  project: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  machine: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  profile: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  for_project: Schema.optionalKey(Schema.String),
+  base: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  prefix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+})
+export type AgentDefaultsChange = typeof AgentDefaultsChange.Type
+
+const decodeDefaults = Schema.decodeUnknownSync(AgentDefaults)
+export const loadAgentDefaults = () => read(decodeDefaults)("GET", "/api/agents/defaults")
+export const saveAgentDefaults = (change: AgentDefaultsChange) =>
+  read(decodeDefaults)("POST", "/api/agents/defaults", change)
+
 export const loadProjects = () => read((body) => projectsOf(body).projects)("GET", "/api/projects")
 
 export const loadModels = () => read(Schema.decodeUnknownSync(ModelSettings))("GET", "/api/models")

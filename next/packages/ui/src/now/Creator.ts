@@ -3,6 +3,7 @@ import { Html, HtmlCommand } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { Icon } from "../icons.ts"
 import { Project } from "@lasso/protocol"
+import * as client from "../client.ts"
 import { Switch } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
@@ -16,7 +17,9 @@ import { fuzzy } from "../shell/Palette.ts"
 // (a project and its base branch, in a new worktree on a branch named from
 // the prompt; or a fresh scratch folder), the machine and the model profile,
 // with the branch's prefix and name under Advanced. ⌘Enter creates, Esc
-// closes. What was last picked is remembered per browser.
+// closes. It starts on lasso's defaults (the kind, project, machine and
+// profile picked last, and each project's base and branch prefix), which
+// the App saves after each Create: one answer for every browser and agent.
 
 export const AgentKind = Schema.Literals(["git", "scratch", "terminal"])
 export type AgentKind = typeof AgentKind.Type
@@ -35,40 +38,19 @@ export const PROMPT_PLACEHOLDERS = [
   "The first line becomes the title…",
 ]
 
-// A per-browser convenience (what this browser last picked), not something the server keeps.
-const storageKey = "lasso.creator"
+const ProjectDefaults = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    base: Schema.optionalKey(Schema.String),
+    prefix: Schema.optionalKey(Schema.String),
+  }),
+)
 
-const Remembered = Schema.Struct({
-  project: Schema.optionalKey(Schema.String),
-  machine: Schema.optionalKey(Schema.String),
-  profile: Schema.optionalKey(Schema.String),
-  kind: Schema.optionalKey(AgentKind),
-})
-type Remembered = typeof Remembered.Type
-
-const decodeRemembered = Schema.decodeUnknownOption(Schema.fromJsonString(Remembered))
-
-/** What this browser last picked; nothing when storage is blocked or empty. */
-export const remembered = (): Remembered => {
-  try {
-    const raw = window.localStorage.getItem(storageKey)
-    if (raw === null) return {}
-    const decoded = decodeRemembered(raw)
-    return decoded._tag === "Some" ? decoded.value : {}
-  } catch {
-    return {}
-  }
-}
-
-/** Keeps what was picked, whether or not the agent was created, as today's creator does. */
-const Remember = Command.make("creator/Remember", { args: { picked: Remembered } }, ({ picked }) =>
-  Effect.sync(() => {
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify({ ...remembered(), ...picked }))
-    } catch {
-      // Private mode or blocked site data: the creator just stops remembering.
-    }
-    return Component.noop
+/** Reads lasso's defaults as the dialog opens, so one set over MCP shows here too. */
+export const LoadAgentDefaults = Command.make("creator/LoadAgentDefaults", {}, () =>
+  Effect.promise(async () => {
+    const read = await client.loadAgentDefaults()
+    return read.ok ? CreatorMessage.LoadedDefaults({ defaults: read.value }) : Component.noop
   }),
 )
 
@@ -101,8 +83,10 @@ const CreatorProps = Schema.Struct({
   /** Open while the App says so; closing hands focus back to the opener. */
   open: Schema.Boolean,
   kind: AgentKind,
-  /** A project the opener asked for ("New agent in lasso"); empty for the remembered one. */
+  /** A project the opener asked for ("New agent in lasso"); empty for the default one. */
   preset: Schema.String,
+  /** The opener asked for the kind picked last: lasso's default kind wins once it is read. */
+  lastKind: Schema.Boolean,
   projects: Schema.Array(Project),
   machines: Schema.Array(Machine),
   profiles: Schema.Array(Schema.String),
@@ -133,10 +117,14 @@ const CreatorModel = Schema.Struct({
   name: Schema.String,
   /** Set after a Create that could not go: what is missing. */
   problem: Schema.NullOr(Schema.String),
+  /** Each project's saved base and prefix, by repository path, from lasso's defaults. */
+  projectDefaults: ProjectDefaults,
+  /** What the person set by hand before the defaults came: those stay. */
+  touched: Schema.Array(Schema.String),
 })
 type CreatorModel = typeof CreatorModel.Type
 
-const CreatorMessage = UiSchema.TaggedEnum({
+export const CreatorMessage = UiSchema.TaggedEnum({
   Cancelled: {},
   ClickedKind: { kind: AgentKind },
   PressedKindKey: { key: Schema.String },
@@ -156,6 +144,7 @@ const CreatorMessage = UiSchema.TaggedEnum({
   UpdatedCommand: { value: Schema.String },
   UpdatedName: { value: Schema.String },
   Submitted: {},
+  LoadedDefaults: { defaults: client.AgentDefaults },
 })
 
 export const CreatorEvents = UiSchema.TaggedEnum({
@@ -176,6 +165,10 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     profile: Schema.String,
     /** A terminal's command; empty for an agent, and for a login shell. */
     command: Schema.String,
+    /** The branch prefix as submitted (Advanced), for the project's defaults. */
+    prefix: Schema.String,
+    /** The profile picked; empty for the default one. */
+    pickedProfile: Schema.String,
   },
 })
 
@@ -207,6 +200,18 @@ const branchOf = (model: CreatorModel, opened: number): string => {
   return prefix && raw ? `${prefix}/${raw}` : raw
 }
 
+/** A project picked: its own saved base and branch prefix come with it. */
+const withProject = (model: CreatorModel, path: string) => ({
+  project: path,
+  base: model.projectDefaults[path]?.base ?? "",
+  prefix: model.projectDefaults[path]?.prefix ?? "",
+})
+
+const touch = (model: CreatorModel, ...fields: ReadonlyArray<string>) => [
+  ...model.touched,
+  ...fields.filter((field) => !model.touched.includes(field)),
+]
+
 /**
  * The new-agent dialog. A modal: focus stays inside, Esc closes, and the
  * browser hands focus back to whatever opened it.
@@ -220,17 +225,11 @@ export const Creator = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    const last = remembered()
-    const known = (path: string | undefined) =>
-      path !== undefined && $.props.projects.some((one) => one.path === path) ? path : ""
-    const project = known($.props.preset) || known(last.project)
-    const machine =
-      last.machine !== undefined &&
-      $.props.machines.some((one) => one.name === last.machine && one.ready)
-        ? last.machine
-        : ($.props.machines[0]?.name ?? "")
-    const profile =
-      last.profile !== undefined && $.props.profiles.includes(last.profile) ? last.profile : ""
+    const project = $.props.projects.some((one) => one.path === $.props.preset)
+      ? $.props.preset
+      : ""
+    const machine = $.props.machines[0]?.name ?? ""
+    const profile = ""
     const start = $.set({
       prompt: "",
       project,
@@ -247,22 +246,69 @@ export const Creator = Html.component({
       command: "",
       name: "",
       problem: null,
+      projectDefaults: {},
+      touched: [],
     })
     // As today: a Git agent with no project yet starts on the picker; a terminal on its command; else the prompt.
-    return start.run(
-      $.props.kind === "terminal"
-        ? HtmlCommand.focus(CommandField, () => Component.noop)
-        : $.props.kind === "git" && project === ""
-          ? HtmlCommand.focus(Picker, () => Component.noop)
-          : HtmlCommand.focus(Prompt, () => Component.noop),
-    )
+    return start
+      .run(
+        $.props.kind === "terminal"
+          ? HtmlCommand.focus(CommandField, () => Component.noop)
+          : $.props.kind === "git" && project === ""
+            ? HtmlCommand.focus(Picker, () => Component.noop)
+            : HtmlCommand.focus(Prompt, () => Component.noop),
+      )
+      .run(LoadAgentDefaults.make())
   },
   update: {
     Cancelled: ($) => $.emit(CreatorEvents.Closed()),
     ClickedKind: ($, { kind }) =>
-      $.evolve({ problem: null })
-        .emit(CreatorEvents.ChoseKind({ kind }))
-        .run(Remember.make({ picked: { kind } })),
+      $.evolve({ problem: null, touched: touch($.model, "kind") }).emit(
+        CreatorEvents.ChoseKind({ kind }),
+      ),
+    LoadedDefaults: ($, { defaults }) => {
+      const model = $.model
+      const { props } = $
+      const projectDefaults = defaults.projects
+      const seeded = { ...model, projectDefaults }
+      const known = (path: string | undefined) =>
+        path !== undefined && props.projects.some((one) => one.path === path)
+      // A project the opener asked for, or one already picked, wins; else the default one.
+      const project =
+        model.project === "" && !model.touched.includes("project") && known(defaults.project)
+          ? defaults.project!
+          : model.project
+      const machine =
+        !model.touched.includes("machine") &&
+        defaults.machine !== undefined &&
+        props.machines.some((one) => one.name === defaults.machine && one.ready)
+          ? defaults.machine
+          : model.machine
+      const profile =
+        !model.touched.includes("profile") &&
+        defaults.profile !== undefined &&
+        props.profiles.includes(defaults.profile)
+          ? defaults.profile
+          : model.profile
+      const placed = project === "" ? {} : withProject(seeded, project)
+      const typing = model.filter !== "" || model.prompt !== ""
+      const next = $.set({
+        ...seeded,
+        ...placed,
+        machine,
+        profile,
+        ...(project !== model.project && !typing ? { picking: false } : {}),
+      })
+      const follow =
+        props.lastKind &&
+        !model.touched.includes("kind") &&
+        defaults.kind !== undefined &&
+        defaults.kind !== props.kind
+      const moved = follow ? next.emit(CreatorEvents.ChoseKind({ kind: defaults.kind! })) : next
+      return project !== model.project && !typing && props.kind !== "terminal"
+        ? moved.run(HtmlCommand.focus(Prompt, () => Component.noop))
+        : moved
+    },
     // Manual activation, as today's tabs: arrows move focus, Enter or Space picks.
     PressedKindKey: ($, { key }) => {
       const tabs = [GitTab, ScratchTab, TerminalTab] as const
@@ -276,7 +322,14 @@ export const Creator = Html.component({
     BlurredProject: ($) => {
       const typed = $.model.filter.trim().replace(/\/+$/, "")
       return typed.startsWith("/") && typed !== ""
-        ? $.evolve({ picking: false, filter: "", project: typed, problem: null })
+        ? $.set({
+            ...$.model,
+            ...withProject($.model, typed),
+            picking: false,
+            filter: "",
+            problem: null,
+            touched: touch($.model, "project"),
+          })
         : $.evolve({ picking: false, filter: "" })
     },
     UpdatedFilter: ($, { value }) => $.evolve({ picking: true, filter: value, highlighted: 0 }),
@@ -291,9 +344,14 @@ export const Creator = Html.component({
         case "Enter": {
           const choice = choices[$.model.highlighted]
           return choice
-            ? $.evolve({ picking: false, filter: "", project: choice.path, problem: null })
-                .run(Remember.make({ picked: { project: choice.path } }))
-                .run(HtmlCommand.focus(Prompt, () => Component.noop))
+            ? $.set({
+                ...$.model,
+                ...withProject($.model, choice.path),
+                picking: false,
+                filter: "",
+                problem: null,
+                touched: touch($.model, "project"),
+              }).run(HtmlCommand.focus(Prompt, () => Component.noop))
             : $.model
         }
         default:
@@ -301,15 +359,20 @@ export const Creator = Html.component({
       }
     },
     PickedProject: ($, { path }) =>
-      $.evolve({ picking: false, filter: "", project: path, problem: null })
-        .run(Remember.make({ picked: { project: path } }))
-        .run(HtmlCommand.focus(Prompt, () => Component.noop)),
+      $.set({
+        ...$.model,
+        ...withProject($.model, path),
+        picking: false,
+        filter: "",
+        problem: null,
+        touched: touch($.model, "project"),
+      }).run(HtmlCommand.focus(Prompt, () => Component.noop)),
     PickedBase: ($, { value }) => $.evolve({ base: value }),
     ToggledWorktree: ($, { on }) => $.evolve({ worktree: on }),
     PickedMachine: ($, { value }) =>
-      $.evolve({ machine: value }).run(Remember.make({ picked: { machine: value } })),
+      $.evolve({ machine: value, touched: touch($.model, "machine") }),
     PickedProfile: ($, { value }) =>
-      $.evolve({ profile: value }).run(Remember.make({ picked: { profile: value } })),
+      $.evolve({ profile: value, touched: touch($.model, "profile") }),
     ToggledAdvanced: ($) => $.evolve({ advanced: (open) => !open }),
     UpdatedPrefix: ($, { value }) => $.evolve({ prefix: value }),
     UpdatedBranch: ($, { value }) => $.evolve({ branch: value.replace(/\s+/g, "-") }),
@@ -336,10 +399,8 @@ export const Creator = Html.component({
             machine: model.machine,
             profile: "",
             command,
-          }),
-        ).run(
-          Remember.make({
-            picked: { kind, ...(model.project !== "" ? { project: model.project } : {}) },
+            prefix: "",
+            pickedProfile: "",
           }),
         )
       }
@@ -368,8 +429,10 @@ export const Creator = Html.component({
           machine: model.machine,
           profile: model.profile === "" ? defaultProfile : model.profile,
           command: "",
+          prefix: git ? model.prefix.trim() : "",
+          pickedProfile: model.profile,
         }),
-      ).run(Remember.make({ picked: { kind, ...(git ? { project: model.project } : {}) } }))
+      )
     },
   },
   view: (h, model) => {
@@ -563,20 +626,16 @@ export const Creator = Html.component({
             row(
               "base",
               "Base branch",
-              h.select
+              // What the worktree starts from: empty is the repository's HEAD; a remote branch is fetched first.
+              h.input
                 .id(h.id("base"))
-                .class(fieldClass())
+                .class(fieldClass("mono font-mono"))
+                .attr("placeholder", "HEAD (the repository's own)")
+                .attr("spellcheck", "false")
+                .attr("autocomplete", "off")
                 .disabled(model.project === "")
-                .on("change", ({ value }) => CreatorMessage.PickedBase({ value }))
-                .children(
-                  ["main", "next", "release/7.41"].map((name) =>
-                    h.option
-                      .key(name)
-                      .attr("value", name)
-                      .selected(model.base === name)
-                      .children(name),
-                  ),
-                ),
+                .value(model.base)
+                .on("input", ({ value }) => CreatorMessage.PickedBase({ value })),
             ),
           git &&
             FormRow(

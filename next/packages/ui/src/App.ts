@@ -44,6 +44,7 @@ import {
   TrustFolder,
   agentOrderKey,
   RememberAgentOrder,
+  SaveAgentDefaults,
 } from "./commands.ts"
 import { remembered } from "./storage.ts"
 import { PLATE, STRENGTH } from "./domain/character.ts"
@@ -96,7 +97,7 @@ import {
 import { chatOfRecords } from "./domain/transcript.ts"
 import { chatInput } from "./agent/Chat.ts"
 import { currentQuestion, cardRefs } from "./now/Cards.ts"
-import { Creator, remembered as rememberedCreator } from "./now/Creator.ts"
+import { Creator } from "./now/Creator.ts"
 import { NowView } from "./now/NowView.ts"
 import {
   agentRoute,
@@ -443,7 +444,10 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
     opened: now,
     problem: null,
     busy: false,
+    last: false,
+    picks: null,
   },
+  lastKind: null,
   focusCard: 0,
   expanded: {},
   threadsOpen: false,
@@ -655,7 +659,7 @@ export const App = Html.component({
           ? $.set(base)
           : $.set({ ...base, creator: { ...base.creator, kind } })
       }
-      const chosen = kind === "last" ? (rememberedCreator().kind ?? "git") : kind
+      const chosen = kind === "last" ? (base.lastKind ?? "git") : kind
       return $.set({
         ...base,
         palette: false,
@@ -670,6 +674,8 @@ export const App = Html.component({
           opened: now,
           problem: null,
           busy: false,
+          last: kind === "last" && path === "",
+          picks: null,
         },
       })
         .run(LoadProjects.make())
@@ -1447,9 +1453,26 @@ export const App = Html.component({
       case "ClosedCreator":
         return $.set({ ...model, creator: { ...model.creator, open: false, busy: false } })
       case "CreatedAgent": {
-        const creator = { ...model.creator, busy: true, problem: null }
         const machine =
           message.machine === "" || message.machine === world.core ? null : message.machine
+        // Saved as lasso's defaults once the agent starts: the next dialog, anywhere, starts here.
+        const git = message.kind === "git"
+        const picks = {
+          kind: message.kind,
+          machine,
+          ...(message.kind === "terminal"
+            ? {}
+            : { profile: message.pickedProfile === "" ? null : message.pickedProfile }),
+          ...(git
+            ? {
+                project: message.cwd,
+                for_project: message.cwd,
+                base: message.base === "" ? null : message.base,
+                prefix: message.prefix === "" ? null : message.prefix,
+              }
+            : {}),
+        }
+        const creator = { ...model.creator, busy: true, problem: null, picks }
         if (message.kind === "terminal") {
           return $.set({ ...model, creator }).run(
             StartTerminal.make({
@@ -1477,16 +1500,20 @@ export const App = Html.component({
       }
       // Stays on the current view; the notice has Open once the fleet lists it.
       case "Started": {
+        const picks = model.creator.picks
         const next = notice(
           {
             ...model,
-            creator: { ...model.creator, open: false, busy: false },
+            creator: { ...model.creator, open: false, busy: false, picks: null },
+            lastKind: picks?.kind ?? model.lastKind,
             awaiting: message.open ? message.address : model.awaiting,
           },
           `Started ${message.title}`,
           { open: message.address },
         )
-        return $.set(next)
+        return picks === null
+          ? $.set(next)
+          : $.set(next).run(SaveAgentDefaults.make({ change: picks }))
       }
       case "FailedStart":
         return $.set({
@@ -1494,6 +1521,7 @@ export const App = Html.component({
           creator: {
             ...model.creator,
             busy: false,
+            picks: null,
             problem:
               message.reason === "not available yet"
                 ? "The server cannot start this yet."
@@ -2281,6 +2309,7 @@ export const App = Html.component({
               open: model.creator.open,
               kind: model.creator.kind,
               preset: model.creator.preset,
+              lastKind: model.creator.last,
               projects: world.projects,
               machines: [
                 {

@@ -3,6 +3,7 @@ import { builtInThemes, Texture, ThemeDef } from "./domain/themes.ts"
 import { World } from "./domain/world.ts"
 import { AppRoute } from "./routes.ts"
 import { MenuAt } from "./shell/Menu.ts"
+import { AgentDefaultsChange } from "./client.ts"
 
 /**
  * An action held for the few seconds its Undo shows, then sent. Until then
@@ -103,7 +104,13 @@ export const AppModel = Schema.Struct({
     /** What the server said when it refused, shown in the dialog. */
     problem: Schema.NullOr(Schema.String),
     busy: Schema.Boolean,
+    /** The opener asked for the kind picked last. */
+    last: Schema.Boolean,
+    /** The picks of the Create on its way, saved as lasso's defaults once it starts. */
+    picks: Schema.NullOr(AgentDefaultsChange),
   }),
+  /** The kind the new-agent dialog was last created as, for ⌘N's "last". */
+  lastKind: Schema.NullOr(Schema.Literals(["git", "scratch", "terminal"])),
   /** The Now card the keyboard is on (j/k move it). */
   focusCard: Schema.Number,
   /** Collapsed commands on cards that the person expanded, by card. */
