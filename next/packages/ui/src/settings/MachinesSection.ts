@@ -2,16 +2,10 @@ import { Command, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Machine } from "@lasso/protocol"
 import { Effect, Schema, Stream } from "effect"
-import {
-  addMachine,
-  loadMachines,
-  loadProjectRoots,
-  removeMachine,
-  setProjectRoots,
-} from "../client.ts"
+import { addMachine, loadMachines, removeMachine } from "../client.ts"
 import type { MarkKind } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
-import { areaClass, fieldClass } from "../ui/Field.ts"
+import { fieldClass } from "../ui/Field.ts"
 import { Hint } from "../ui/FormRow.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { Table, Trunc } from "../ui/Table.ts"
@@ -32,11 +26,6 @@ export const MachinesSectionMessage = UiSchema.TaggedEnum({
   ClickedConfirmRemove: { name: Schema.String },
   SucceededRemoveMachine: { name: Schema.String },
   FailedRemoveMachine: { reason: Schema.String },
-  SucceededLoadRoots: { roots: Schema.Array(Schema.String) },
-  EditedRoots: { value: Schema.String },
-  BlurredRoots: {},
-  SucceededSaveRoots: { roots: Schema.Array(Schema.String) },
-  FailedRoots: { reason: Schema.String },
 })
 export type MachinesSectionMessage = typeof MachinesSectionMessage.Type
 
@@ -73,34 +62,6 @@ export const RemoveMachine = Command.make(
     }),
 )
 
-export const LoadRoots = Command.make("settings/LoadProjectRoots", {}, () =>
-  Effect.promise(async () => {
-    const answer = await loadProjectRoots()
-    return answer.ok
-      ? MachinesSectionMessage.SucceededLoadRoots({ roots: answer.value })
-      : MachinesSectionMessage.FailedRoots({ reason: answer.reason })
-  }),
-)
-
-export const SaveRoots = Command.make(
-  "settings/SaveProjectRoots",
-  { args: { roots: Schema.Array(Schema.String) } },
-  ({ roots }) =>
-    Effect.promise(async () => {
-      const answer = await setProjectRoots(roots)
-      return answer.ok
-        ? MachinesSectionMessage.SucceededSaveRoots({ roots: answer.value })
-        : MachinesSectionMessage.FailedRoots({ reason: answer.reason })
-    }),
-)
-
-/** The folders as the textarea holds them: one a line. */
-const linesOf = (text: string) =>
-  text
-    .split("\n")
-    .map((one) => one.trim())
-    .filter((one) => one !== "")
-
 const MachinesSectionProps = Schema.Struct({
   /** This machine's name in herdr-core. */
   core: Schema.String,
@@ -117,11 +78,6 @@ const MachinesSectionModel = Schema.Struct({
   adding: Schema.Boolean,
   /** The machine whose removal waits for a second press. */
   confirming: Schema.NullOr(Schema.String),
-  /** The folders to look in for repositories, as typed: one a line; null until read. */
-  roots: Schema.NullOr(Schema.String),
-  /** The folders as last saved, to tell an edit from a blur. */
-  savedRoots: Schema.Array(Schema.String),
-  rootsError: Schema.NullOr(Schema.String),
 })
 
 const stateWords = (state: string) =>
@@ -151,12 +107,7 @@ export const MachinesSection = Html.component({
       name: "",
       adding: false,
       confirming: null,
-      roots: null,
-      savedRoots: [],
-      rootsError: null,
-    })
-      .run(ListMachines.make())
-      .run(LoadRoots.make()),
+    }).run(ListMachines.make()),
   update: {
     Ticked: ($) => $.run(ListMachines.make()),
     SucceededListMachines: ($, { machines }) => $.evolve({ machines }),
@@ -190,22 +141,6 @@ export const MachinesSection = Html.component({
         SettingsSectionEvents.Noticed({ text: `Removed ${name}` }),
       ),
     FailedRemoveMachine: ($, { reason }) => $.evolve({ error: reason }).run(ListMachines.make()),
-    SucceededLoadRoots: ($, { roots }) =>
-      $.evolve({ roots: roots.join("\n"), savedRoots: [...roots], rootsError: null }),
-    EditedRoots: ($, { value }) => $.evolve({ roots: value }),
-    // Saved when the field is left, as today's lasso does, and only when it changed.
-    BlurredRoots: ($) => {
-      const lines = linesOf($.model.roots ?? "")
-      return $.model.roots === null || lines.join("\n") === $.model.savedRoots.join("\n")
-        ? $.model
-        : $.run(SaveRoots.make({ roots: lines }))
-    },
-    SucceededSaveRoots: ($, { roots }) =>
-      $.evolve({ roots: roots.join("\n"), savedRoots: [...roots], rootsError: null }).emit(
-        SettingsSectionEvents.Changed({ what: "projects" }),
-        SettingsSectionEvents.Noticed({ text: "Saved the folders to look in" }),
-      ),
-    FailedRoots: ($, { reason }) => $.evolve({ rootsError: reason }),
   },
   subscriptions: () => [
     Subscription.make("refresh", "5 seconds", (every) =>
@@ -245,30 +180,6 @@ export const MachinesSection = Html.component({
         .attr("spellcheck", "false")
     return PanelStack(
       h,
-      Panel(
-        h,
-        {
-          title: "Git repos directories",
-          description:
-            "Where the new-agent dialog looks for repositories on this machine, each one or two levels down.",
-        },
-        model.rootsError !== null && ErrorLine(h, model.rootsError),
-        model.roots === null && model.rootsError === null
-          ? Empty(h, "Reading the folders…")
-          : h.div.class("flex flex-col gap-1").children(
-              h.textarea
-                .id(h.id("roots"))
-                .class(areaClass("roots font-mono"))
-                .attr("aria-label", "Git repos directories")
-                .attr("rows", "3")
-                .attr("spellcheck", "false")
-                .attr("placeholder", "~/projects")
-                .value(model.roots ?? "")
-                .on("input", ({ value }) => MachinesSectionMessage.EditedRoots({ value }))
-                .on("blur", MachinesSectionMessage.BlurredRoots()),
-              Hint(h, "One folder a line; ~ is your home folder. Saved when you leave the field."),
-            ),
-      ),
       Panel(
         h,
         { title: "Machines", description: "A machine that runs nothing can be removed." },

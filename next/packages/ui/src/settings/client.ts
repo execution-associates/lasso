@@ -143,6 +143,8 @@ export const testDevice = (id: string) => ignored("POST", `/api/push/devices/${s
  * is named.
  */
 export const NamingSettings = Schema.Struct({
+  /** A model from the pool (`<provider>/<model>`), asked through lasso's gateway with its fallbacks; empty for none. */
+  pool: Schema.String,
   baseUrl: Schema.String,
   model: Schema.String,
   /** An environment variable's name or an op:// reference, never the key. */
@@ -162,6 +164,7 @@ export type NamingTest = typeof NamingTest.Type
 
 /** The wire's shape: no endpoint is `llm: null`, and a key kept as `env:NAME`. */
 const NamingWire = Schema.Struct({
+  model: Schema.optional(Schema.String),
   llm: Schema.NullOr(
     Schema.Struct({ baseUrl: Schema.String, model: Schema.String, key: Schema.String }),
   ),
@@ -171,9 +174,10 @@ const NamingWire = Schema.Struct({
 })
 
 const fromWire = (body: unknown): NamingSettings => {
-  const { llm, ...rest } = Schema.decodeUnknownSync(NamingWire)(body)
+  const { llm, model: pool, ...rest } = Schema.decodeUnknownSync(NamingWire)(body)
   return {
     ...rest,
+    pool: pool ?? "",
     baseUrl: llm?.baseUrl ?? "",
     model: llm?.model ?? "",
     // Shown as typed: the variable's name alone.
@@ -185,9 +189,10 @@ const fromWire = (body: unknown): NamingSettings => {
 export const loadNaming = () => send(fromWire)("GET", "/api/naming")
 
 /** `PUT /api/naming` (update_naming) with the whole settings; answers what it kept. */
-export const saveNaming = ({ baseUrl, model, key, ...rest }: NamingSettings) =>
+export const saveNaming = ({ pool, baseUrl, model, key, ...rest }: NamingSettings) =>
   send(fromWire)("PUT", "/api/naming", {
     ...rest,
+    ...(pool.trim() === "" ? {} : { model: pool.trim() }),
     llm: baseUrl.trim() === "" ? null : { baseUrl, model, key },
   })
 

@@ -10,19 +10,16 @@ import { BrowsersSection } from "./BrowsersSection.ts"
 import { MachinesSection } from "./MachinesSection.ts"
 import { ModelsSection } from "./ModelsSection.ts"
 import { NotificationsSection } from "./NotificationsSection.ts"
-import { ProfilesSection } from "./ProfilesSection.ts"
+import { KeysButton } from "../shell/Rail.ts"
+import { AgentsSection } from "./AgentsSection.ts"
 
-const sections: ReadonlyArray<{
-  readonly id: SettingsSection
-  readonly label: string
-  readonly blurb: string
-}> = [
-  { id: "appearance", label: "Appearance", blurb: "Themes, texture, backdrop" },
-  { id: "models", label: "Models", blurb: "Providers and naming" },
-  { id: "profiles", label: "Profiles", blurb: "Environments for agents and bots" },
-  { id: "machines", label: "Machines", blurb: "Where to look for repositories, and ssh" },
-  { id: "browsers", label: "Browsers", blurb: "Chromiums for agents and bots" },
-  { id: "notifications", label: "Notifications", blurb: "Web Push to your devices" },
+const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: string }> = [
+  { id: "appearance", label: "Appearance" },
+  { id: "models", label: "Models" },
+  { id: "agents", label: "Agents" },
+  { id: "machines", label: "Machines" },
+  { id: "browsers", label: "Browsers" },
+  { id: "notifications", label: "Notifications" },
 ]
 
 /** What every section tells the shell, as the shell's own messages. */
@@ -56,15 +53,9 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
     case "appearance":
       return Appearance(h, model)
     case "models":
-      return ModelsSection(h, {
-        props: {
-          providers: world.providers,
-          bots: world.bots.map((bot) => ({ name: bot.name, profile: bot.profile ?? null })),
-        },
-        onEmit,
-      })
-    case "profiles":
-      return ProfilesSection(h, { props: { providers: world.providers }, onEmit })
+      return ModelsSection(h, { props: { providers: world.providers, now: model.now }, onEmit })
+    case "agents":
+      return AgentsSection(h, { props: { providers: world.providers }, onEmit })
     case "machines":
       return MachinesSection(h, { props: { core: world.core, runs: runsByMachine(model) }, onEmit })
     case "browsers":
@@ -77,16 +68,15 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
   }
 }
 
-/** The sub-nav: a plate of its own beside the panels; on a phone, a strip that scrolls sideways. */
-const SubNav = (h: Html.H<AppMessage>, section: SettingsSection) =>
+/**
+ * The sections as tabs under the header, as a bot's settings has them: each
+ * a link to its own route, the open one underlined; on a phone the strip
+ * scrolls sideways rather than wrapping.
+ */
+const Tabs = (h: Html.H<AppMessage>, section: SettingsSection) =>
   h.nav
-    .class(
-      "subnav flex min-w-0 flex-col gap-px border border-line bg-plate p-1",
-      "md:sticky max-md:flex-row max-md:overflow-x-auto",
-    )
+    .class("settings-tabs flex flex-none gap-1 overflow-x-auto border-b border-line px-page")
     .attr("aria-label", "Settings sections")
-    // Sticky under the view's header, 16px below it.
-    .style({ top: "calc(var(--bar) + 16px)" })
     .children(
       sections.map((one) => {
         const on = one.id === section
@@ -94,35 +84,33 @@ const SubNav = (h: Html.H<AppMessage>, section: SettingsSection) =>
           .key(one.id)
           .class(
             cx(
-              "subnav-item flex flex-none flex-col gap-px px-3 py-2 no-underline",
-              on ? "subnav-item-on bg-here" : "hover:bg-hover",
+              "settings-tab -mb-px flex-none border-b-2 px-3 py-2 text-13 whitespace-nowrap no-underline",
+              on
+                ? "settings-tab-on border-accent font-medium text-strong"
+                : "border-transparent text-muted hover:text-strong",
             ),
           )
           .attr("href", href(settingsRoute(one.id)))
           .attr("aria-current", on ? "page" : undefined)
-          .children(
-            h.span
-              .class("subnav-label text-13 text-strong whitespace-nowrap", on && "font-medium")
-              .children(one.label),
-            h.span.class("subnav-blurb text-12 text-muted max-md:hidden").children(one.blurb),
-          )
+          .children(one.label)
       }),
     )
 
 /**
- * Settings: a sub-nav of the sections beside the one open, each a stack of
- * panels. On a phone the sub-nav is a strip of tabs above. Each section but
- * Appearance is a component that reads and writes lasso itself, and tells
- * the shell what to say and what to read again.
+ * Settings: the sections as tabs under the header, the open one below them
+ * at the page's width, a stack of panels. Each section but Appearance is a
+ * component that reads and writes lasso itself, and tells the shell what to
+ * say and what to read again. The keyboard shortcuts are at the header's end.
  */
 export const SettingsView = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSection) =>
-  h.div
-    .class("view view-page settings ground min-h-full")
-    .children(
-      Bar(h, { title: "Settings", meta: model.world.core === "" ? [] : [model.world.core] }),
-      h.div
-        .class(
-          "settings-grid grid max-w-page items-start gap-6 px-page pt-4 pb-8 md:grid-form max-md:gap-4 max-md:pt-3",
-        )
-        .children(SubNav(h, section), h.div.class("min-w-0").children(Section(h, model, section))),
-    )
+  h.div.class("view view-page settings ground min-h-full").children(
+    Bar(h, {
+      title: "Settings",
+      meta: model.world.core === "" ? [] : [model.world.core],
+      controls: [KeysButton(h, model)],
+    }),
+    Tabs(h, section),
+    h.div
+      .class("settings-body max-w-page min-w-0 px-page pt-4 pb-8 max-md:pt-3")
+      .children(Section(h, model, section)),
+  )

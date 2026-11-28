@@ -23,6 +23,7 @@ export const NamingPanelMessage = UiSchema.TaggedEnum({
   SucceededListModels: { models: Schema.Array(Schema.String) },
   FailedListModels: { reason: Schema.String },
   PickedNamingFallback: { fallback: Schema.String },
+  PickedPool: { value: Schema.String },
   ToggledNaming: { what: NamingWhat },
   SucceededSaveNaming: { naming: NamingSettings },
   FailedSaveNaming: { reason: Schema.String, absent: Schema.Boolean },
@@ -89,7 +90,12 @@ export const TestNaming = Command.make(
 export const namingSample =
   "The file viewer still follows a process-wide host. Make it per tab, like the terminal, and drop the global if nothing needs it."
 
-const NamingPanelProps = Schema.Struct({})
+const NamingPanelProps = Schema.Struct({
+  /** The pool's model ids. */
+  models: Schema.Array(Schema.String),
+  /** Each model's fallbacks, shown under the one picked. */
+  chains: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+})
 
 const NamingPanelModel = Schema.Struct({
   /** Null until the server has answered. */
@@ -117,7 +123,13 @@ const NamingPanelModel = Schema.Struct({
 
 /** Who a Test asks first, in words: the endpoint's model, the CLI, or nobody. */
 const askedBy = (naming: NamingSettings) =>
-  naming.baseUrl !== "" ? naming.model : naming.fallback === "claude" ? "claude -p" : ""
+  naming.pool !== ""
+    ? naming.pool
+    : naming.baseUrl !== ""
+      ? naming.model
+      : naming.fallback === "claude"
+        ? "claude -p"
+        : ""
 
 const endpointOf = (naming: NamingSettings): Endpoint => ({
   baseUrl: naming.baseUrl,
@@ -187,6 +199,14 @@ export const NamingPanel = Html.component({
     },
     SucceededListModels: ($, { models }) => $.evolve({ models, listing: false }),
     FailedListModels: ($, { reason }) => $.evolve({ listing: false, error: reason }),
+    PickedPool: ($, { value }) => {
+      const naming = $.model.naming
+      if (naming === null || naming.pool === value) return $.model
+      const next = { ...naming, pool: value }
+      return $.evolve({ naming: next, test: null, error: null, saves: (n) => n + 1 }).run(
+        SaveNaming.make({ naming: next }),
+      )
+    },
     PickedNamingFallback: ($, { fallback }) => {
       const naming = $.model.naming
       if (naming === null || naming.fallback === fallback) return $.model
@@ -237,7 +257,8 @@ export const NamingPanel = Html.component({
     const naming = model.naming
     const panel = {
       title: "Naming",
-      description: "Lasso's own errands: the titles of new agents and terminals.",
+      hook: "naming",
+      description: "The model that names new agents and terminals from their prompt or command.",
     }
     const error =
       model.error !== null &&
@@ -285,6 +306,10 @@ export const NamingPanel = Html.component({
         ? []
         : [[naming.fallback, naming.fallback] as const]),
     ]
+    const pool = naming.pool
+    const chain = h.props.chains[pool] ?? []
+    const poolModels =
+      pool !== "" && !h.props.models.includes(pool) ? [pool, ...h.props.models] : h.props.models
     return Panel(
       h,
       panel,
@@ -293,52 +318,80 @@ export const NamingPanel = Html.component({
         h,
         FormRow(
           h,
-          { label: "Endpoint", for: h.id("naming-baseUrl") },
-          field("baseUrl", "https://api.openai.com/v1"),
-          h.p
-            .class("hint text-12 text-muted")
-            .children("Any OpenAI-compatible API, asked first. Empty: the fallback alone."),
-        ),
-        FormRow(
-          h,
-          { label: "API key", for: h.id("naming-key") },
-          field("key", "OPENAI_API_KEY or op://vault/item/field"),
+          { label: "Model", for: h.id("naming-pool") },
+          h.select
+            .id(h.id("naming-pool"))
+            .class(fieldClass("naming-field max-w-field font-mono"))
+            .value(pool)
+            .on("change", ({ value }) => M.PickedPool({ value }))
+            .children(
+              poolModels.map((id) => h.option.key(id).attr("value", id).children(id)),
+              h.option
+                .key("")
+                .attr("value", "")
+
+                .children("An endpoint of its own…"),
+            ),
           h.p
             .class("hint text-12 text-muted")
             .children(
-              "The name of an environment variable lasso has, or a 1Password reference. The key itself is never stored.",
+              pool === ""
+                ? "Asked at the endpoint below."
+                : `Asked through lasso's gateway${chain.length > 0 ? `; its fallbacks: ${chain.join(" → ")}` : ""}${naming.fallback === "claude" ? ", then claude -p" : ""}.`,
             ),
         ),
-        FormRow(
-          h,
-          { label: "Model", for: h.id("naming-model") },
-          h.div.class("flex min-w-0 max-w-field items-center gap-2").children(
-            field("model", "gpt-5-mini", h.id("naming-models")),
-            Button(h, { label: model.listing ? "Listing…" : "List models" })
-              .disabled(model.listing || endpoint.baseUrl.trim() === "")
-              .on("click", M.ClickedListModels()),
-          ),
-          h.datalist
-            .id(h.id("naming-models"))
-            .children(model.models.map((id) => h.option.key(id).attr("value", id))),
-          model.models.length > 0 &&
+        pool === "" &&
+          FormRow(
+            h,
+            { label: "Endpoint", for: h.id("naming-baseUrl") },
+            field("baseUrl", "https://api.openai.com/v1"),
             h.p
               .class("hint text-12 text-muted")
-              .children(`${model.models.length} models listed; any id may be typed.`),
-        ),
-        FormRow(
-          h,
-          { label: "" },
-          h.div
-            .class("flex flex-wrap gap-2")
-            .children(
-              Button(h, { kind: "primary", label: "Save endpoint" })
-                .disabled(!changed)
-                .on("click", M.SavedEndpoint()),
-              naming.baseUrl !== "" &&
-                Button(h, { label: "Remove endpoint" }).on("click", M.ClearedEndpoint()),
+              .children("Any OpenAI-compatible API, asked first. Empty: the fallback alone."),
+          ),
+        pool === "" &&
+          FormRow(
+            h,
+            { label: "API key", for: h.id("naming-key") },
+            field("key", "OPENAI_API_KEY or op://vault/item/field"),
+            h.p
+              .class("hint text-12 text-muted")
+              .children(
+                "The name of an environment variable lasso has, or a 1Password reference. The key itself is never stored.",
+              ),
+          ),
+        pool === "" &&
+          FormRow(
+            h,
+            { label: "Endpoint model", for: h.id("naming-model") },
+            h.div.class("flex min-w-0 max-w-field items-center gap-2").children(
+              field("model", "gpt-5-mini", h.id("naming-models")),
+              Button(h, { label: model.listing ? "Listing…" : "List models" })
+                .disabled(model.listing || endpoint.baseUrl.trim() === "")
+                .on("click", M.ClickedListModels()),
             ),
-        ),
+            h.datalist
+              .id(h.id("naming-models"))
+              .children(model.models.map((id) => h.option.key(id).attr("value", id))),
+            model.models.length > 0 &&
+              h.p
+                .class("hint text-12 text-muted")
+                .children(`${model.models.length} models listed; any id may be typed.`),
+          ),
+        pool === "" &&
+          FormRow(
+            h,
+            { label: "" },
+            h.div
+              .class("flex flex-wrap gap-2")
+              .children(
+                Button(h, { kind: "primary", label: "Save endpoint" })
+                  .disabled(!changed)
+                  .on("click", M.SavedEndpoint()),
+                naming.baseUrl !== "" &&
+                  Button(h, { label: "Remove endpoint" }).on("click", M.ClearedEndpoint()),
+              ),
+          ),
         FormRow(
           h,
           { label: "Then", for: h.id("naming-fallback") },
