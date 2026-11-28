@@ -103,6 +103,24 @@ export const LoadBrowsers = Command.make("creator/LoadBrowsers", {}, () =>
   }),
 )
 
+/** omp's models (that machine's config) and thinking levels, for its Model and Thinking effort. */
+export const LoadHarnesses = Command.make(
+  "creator/LoadHarnesses",
+  { args: { machine: Schema.String } },
+  ({ machine }) =>
+    Effect.promise(async () => {
+      const read = await client.loadHarnesses(machine)
+      const omp = read.ok ? read.value.find((one) => one.id === "omp") : undefined
+      return omp
+        ? CreatorMessage.LoadedHarnesses({
+            machine,
+            models: [...omp.models],
+            efforts: [...omp.effortLevels],
+          })
+        : Component.noop
+    }),
+)
+
 /** Reads lasso's defaults as the dialog opens, so one set over MCP shows here too. */
 export const LoadAgentDefaults = Command.make("creator/LoadAgentDefaults", {}, () =>
   Effect.promise(async () => {
@@ -166,6 +184,13 @@ const CreatorModel = Schema.Struct({
   worktree: Schema.Boolean,
   machine: Schema.String,
   profile: Schema.String,
+  /** What it runs, and omp's model and thinking level (empty: omp's own). */
+  harness: Schema.Literals(["claude", "omp"]),
+  ompModel: Schema.String,
+  ompEffort: Schema.String,
+  /** omp's models on the picked machine (its role aliases first) and its thinking levels. */
+  ompModels: Schema.Array(Schema.String),
+  ompEfforts: Schema.Array(Schema.String),
   advanced: Schema.Boolean,
   prefix: Schema.String,
   branch: Schema.String,
@@ -212,6 +237,14 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   ToggledWorktree: { on: Schema.Boolean },
   PickedMachine: { value: Schema.String },
   PickedProfile: { value: Schema.String },
+  PickedHarness: { value: Schema.String },
+  UpdatedOmpModel: { value: Schema.String },
+  PickedOmpEffort: { value: Schema.String },
+  LoadedHarnesses: {
+    machine: Schema.String,
+    models: Schema.Array(Schema.String),
+    efforts: Schema.Array(Schema.String),
+  },
   ToggledAdvanced: {},
   UpdatedPrefix: { value: Schema.String },
   UpdatedBranch: { value: Schema.String },
@@ -256,6 +289,10 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     pickedProfile: Schema.String,
     /** The browser given to it; empty for none. */
     browser: Schema.String,
+    /** What it runs, and omp's model and thinking level (empty for Claude Code, and for omp's own). */
+    harness: Schema.Literals(["claude", "omp"]),
+    model: Schema.String,
+    effort: Schema.String,
   },
 })
 
@@ -395,6 +432,11 @@ export const Creator = Html.component({
       worktree: true,
       machine,
       profile,
+      harness: "claude",
+      ompModel: "",
+      ompEffort: "",
+      ompModels: [],
+      ompEfforts: [],
       advanced: false,
       prefix: "",
       branch: "",
@@ -418,6 +460,11 @@ export const Creator = Html.component({
       )
       .run(LoadAgentDefaults.make())
       .run(LoadBrowsers.make())
+      .run(
+        LoadHarnesses.make({
+          machine: machine === ($.props.machines[0]?.name ?? "") ? "" : machine,
+        }),
+      )
     return project === "" ? focused : focused.run(LoadBranches.make({ project }))
   },
   update: {
@@ -461,6 +508,18 @@ export const Creator = Html.component({
         props.profiles.includes(defaults.profile)
           ? defaults.profile
           : model.profile
+      const harness =
+        !model.touched.includes("harness") && defaults.harness !== undefined
+          ? defaults.harness
+          : model.harness
+      const ompModel =
+        !model.touched.includes("ompModel") && defaults.ompModel !== undefined
+          ? defaults.ompModel
+          : model.ompModel
+      const ompEffort =
+        !model.touched.includes("ompEffort") && defaults.ompEffort !== undefined
+          ? defaults.ompEffort
+          : model.ompEffort
       const placed = project === "" ? {} : withProject(seeded, project)
       const typing = model.filter !== "" || model.prompt !== ""
       const next = $.set({
@@ -468,6 +527,9 @@ export const Creator = Html.component({
         ...placed,
         machine,
         profile,
+        harness,
+        ompModel,
+        ompEffort,
         ...(project !== model.project && !typing ? { picking: false } : {}),
       })
       const follow =
@@ -476,10 +538,19 @@ export const Creator = Html.component({
         defaults.kind !== undefined &&
         defaults.kind !== props.kind
       const told = follow ? next.emit(CreatorEvents.ChoseKind({ kind: defaults.kind! })) : next
-      const moved =
+      const branched =
         project !== "" && project !== model.project
           ? told.run(LoadBranches.make({ project }))
           : told
+      // Another machine: omp's models are that machine's.
+      const moved =
+        machine !== model.machine
+          ? branched.run(
+              LoadHarnesses.make({
+                machine: machine === (props.machines[0]?.name ?? "") ? "" : machine,
+              }),
+            )
+          : branched
       return project !== model.project && !typing && props.kind !== "terminal"
         ? moved.run(HtmlCommand.focus(Prompt, () => Component.noop))
         : moved
@@ -560,9 +631,23 @@ export const Creator = Html.component({
     PickedBase: ($, { value }) => $.evolve({ base: value }),
     ToggledWorktree: ($, { on }) => $.evolve({ worktree: on }),
     PickedMachine: ($, { value }) =>
-      $.evolve({ machine: value, touched: touch($.model, "machine") }),
+      $.evolve({ machine: value, touched: touch($.model, "machine") }).run(
+        LoadHarnesses.make({ machine: value === ($.props.machines[0]?.name ?? "") ? "" : value }),
+      ),
     PickedProfile: ($, { value }) =>
       $.evolve({ profile: value, touched: touch($.model, "profile") }),
+    PickedHarness: ($, { value }) =>
+      $.evolve({ harness: value === "omp" ? "omp" : "claude", touched: touch($.model, "harness") }),
+    UpdatedOmpModel: ($, { value }) =>
+      $.evolve({ ompModel: value, touched: touch($.model, "ompModel") }),
+    PickedOmpEffort: ($, { value }) =>
+      $.evolve({ ompEffort: value, touched: touch($.model, "ompEffort") }),
+    LoadedHarnesses: ($, { machine, models, efforts }) => {
+      const asked = $.model.machine === ($.props.machines[0]?.name ?? "") ? "" : $.model.machine
+      return machine !== asked
+        ? $.model
+        : $.evolve({ ompModels: [...models], ompEfforts: [...efforts] })
+    },
     ToggledAdvanced: ($) => $.evolve({ advanced: (open) => !open }),
     UpdatedPrefix: ($, { value }) => $.evolve({ prefix: value }),
     UpdatedBranch: ($, { value }) => $.evolve({ branch: value.replace(/\s+/g, "-") }),
@@ -592,6 +677,9 @@ export const Creator = Html.component({
             prefix: "",
             pickedProfile: "",
             browser: "",
+            harness: "claude",
+            model: "",
+            effort: "",
           }),
         )
       }
@@ -618,11 +706,15 @@ export const Creator = Html.component({
           base: git ? model.base.trim() : "",
           worktree: git && model.worktree,
           machine: model.machine,
-          profile: model.profile,
+          // A model profile is Claude Code's environment; omp brings its own providers.
+          profile: model.harness === "omp" ? "" : model.profile,
           command: "",
           prefix: git ? model.prefix.trim() : "",
           pickedProfile: model.profile,
           browser: model.browser,
+          harness: model.harness,
+          model: model.harness === "omp" ? model.ompModel.trim() : "",
+          effort: model.harness === "omp" ? model.ompEffort : "",
         }),
       )
     },
@@ -783,6 +875,66 @@ export const Creator = Html.component({
           model.profile === ""
             ? "Runs on your Claude Code subscription."
             : "Runs with that profile's models.",
+        ),
+    )
+    const harnessRow = row(
+      "harness",
+      "AI agent",
+      h.select
+        .id(h.id("harness"))
+        .class(fieldClass())
+        .value(model.harness)
+        .on("change", ({ value }) => CreatorMessage.PickedHarness({ value }))
+        .children(
+          h.option
+            .key("claude")
+            .attr("value", "claude")
+            .selected(model.harness === "claude")
+            .children("Claude Code"),
+          h.option
+            .key("omp")
+            .attr("value", "omp")
+            .selected(model.harness === "omp")
+            .children("Oh My Pi"),
+        ),
+    )
+    const ompModelRow = row(
+      "ompModel",
+      "Model",
+      h.input
+        .id(h.id("ompModel"))
+        .class(fieldClass("mono font-mono"))
+        .attr("list", h.id("ompModels"))
+        .attr("spellcheck", "false")
+        .attr("autocomplete", "off")
+        .attr("placeholder", "omp's default")
+        .value(model.ompModel)
+        .on("input", ({ value }) => CreatorMessage.UpdatedOmpModel({ value })),
+      h.datalist
+        .id(h.id("ompModels"))
+        .children(model.ompModels.map((one) => h.option.key(one).attr("value", one))),
+    )
+    const ompEffortRow = row(
+      "ompEffort",
+      "Thinking effort",
+      h.select
+        .id(h.id("ompEffort"))
+        .class(fieldClass())
+        .value(model.ompEffort)
+        .on("change", ({ value }) => CreatorMessage.PickedOmpEffort({ value }))
+        .children(
+          h.option
+            .key("")
+            .attr("value", "")
+            .selected(model.ompEffort === "")
+            .children("default"),
+          model.ompEfforts.map((one) =>
+            h.option
+              .key(one)
+              .attr("value", one)
+              .selected(model.ompEffort === one)
+              .children(one),
+          ),
         ),
     )
     const repositoryRow = row(
@@ -959,7 +1111,15 @@ export const Creator = Html.component({
               .class("creator-problem text-12 text-bad")
               .attr("role", "alert")
               .children(model.problem),
-          grid(machineRow, profileRow),
+          h.div
+            .class("creator-agent-row grid grid-cols-3 gap-x-4 gap-y-3 max-md:grid-cols-1")
+            .children(
+              harnessRow,
+              ...(model.harness === "omp"
+                ? [ompModelRow, ompEffortRow]
+                : [h.div.class("col-span-2 max-md:col-span-1").children(profileRow)]),
+            ),
+          grid(machineRow),
           advanced,
         ]
     const segment = (selected: boolean) =>

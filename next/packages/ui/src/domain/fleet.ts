@@ -124,6 +124,9 @@ export const rowTitleOf = (terminal: Terminal): string => {
     : title
 }
 
+/** The programs that are coding agents, by their process name: Claude Code and Oh My Pi. */
+export const agentPrograms: ReadonlySet<string> = new Set(["claude", "omp"])
+
 /**
  * A plain terminal: a command or a shell, no agent in it. An agent lasso
  * started stays one when claude exits and its shell takes the foreground, so
@@ -133,7 +136,7 @@ export const isTerminal = (terminal: Terminal): boolean =>
   terminal.labels[kindLabel] === "terminal" ||
   (terminal.labels[kindLabel] !== "agent" &&
     terminal.program !== null &&
-    terminal.program !== "claude" &&
+    !agentPrograms.has(terminal.program) &&
     !isBot(terminal))
 
 /**
@@ -323,7 +326,7 @@ export const statusLine = (terminal: Terminal): string => {
     case "error":
       return terminal.status?.msg ?? "Stopped on an error"
     default:
-      return terminal.program === "claude" ? "Idle, waiting for a prompt" : "Shell"
+      return agentPrograms.has(terminal.program ?? "") ? "Idle, waiting for a prompt" : "Shell"
   }
 }
 

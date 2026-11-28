@@ -361,13 +361,24 @@ export const StartAgent = Command.make(
       base: Schema.NullOr(Schema.String),
       scratch: Schema.Boolean,
       browser: Schema.NullOr(Schema.String),
+      /** What it runs; omp takes its model and thinking level (empty: omp's own). */
+      harness: Schema.Literals(["claude", "omp"]),
+      model: Schema.String,
+      effort: Schema.String,
     },
   },
-  (args) =>
+  ({ harness, model, effort, ...args }) =>
     Effect.promise(async () => {
       const read = await client.startAgent({
         ...args,
         checkout: args.worktree ? "worktree" : "none",
+        ...(harness === "omp"
+          ? {
+              harness,
+              ...(model.trim() === "" ? {} : { model: model.trim() }),
+              ...(effort === "" ? {} : { effort }),
+            }
+          : {}),
       })
       return read.ok
         ? AppMessage.Started({ address: read.value.address, title: args.title, open: false })

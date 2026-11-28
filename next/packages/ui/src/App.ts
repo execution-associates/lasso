@@ -1636,7 +1636,16 @@ export const App = Html.component({
           machine,
           ...(message.kind === "terminal"
             ? {}
-            : { profile: message.pickedProfile === "" ? null : message.pickedProfile }),
+            : {
+                profile: message.pickedProfile === "" ? null : message.pickedProfile,
+                harness: message.harness,
+                ...(message.harness === "omp"
+                  ? {
+                      ompModel: message.model === "" ? null : message.model,
+                      ompEffort: message.effort === "" ? null : message.effort,
+                    }
+                  : {}),
+              }),
           ...(git
             ? {
                 project: message.cwd,
@@ -1670,6 +1679,9 @@ export const App = Html.component({
             base: message.base === "" ? null : message.base,
             scratch: message.kind === "scratch",
             browser: message.browser === "" ? null : message.browser,
+            harness: message.harness,
+            model: message.model,
+            effort: message.effort,
           }),
         )
       }

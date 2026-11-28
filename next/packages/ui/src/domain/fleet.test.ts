@@ -158,6 +158,8 @@ describe("names and groups", () => {
   it("tells a plain terminal from an agent", () => {
     expect(isTerminal(terminal("t1", { labels: { "lasso.kind": "terminal" } }))).toBe(true)
     expect(isTerminal(terminal("t1", { program: "bash" }))).toBe(true)
+    // Oh My Pi is an agent too, started by lasso or by hand.
+    expect(isTerminal(terminal("t1", { program: "omp" }))).toBe(false)
     expect(isTerminal(terminal("t1"))).toBe(false)
     // claude exited and its shell took the foreground: still the agent it was.
     expect(isTerminal(terminal("t1", { program: "bash", labels: { "lasso.kind": "agent" } }))).toBe(
