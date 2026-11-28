@@ -180,7 +180,10 @@ const GroupHead = (
   action?: View.Input<AppMessage, never>,
 ) =>
   h.div
-    .class("group-head flex h-8 items-center gap-2", inset === "page" ? "px-page" : "px-2")
+    .class(
+      "group-head flex items-center gap-2",
+      inset === "page" ? "min-h-row px-page pt-2" : "h-8 px-2",
+    )
     .children(
       h.span.class("w-gutter flex-none").attr("aria-hidden", "true"),
       h.span.class("min-w-0 flex-1").children(GroupName(h, name)),
@@ -203,7 +206,7 @@ export const AgentGroups = (
     const project = model.world.projects.find((one) => one.name === group.name.split(" · ")[0])
     return h.section
       .key(group.name)
-      .class("group group/grp", inset === "page" && "bg-plate")
+      .class("group group/grp", inset === "page" && "pb-1 not-first:border-t not-first:border-line")
       .attr("aria-label", group.name)
       .children(
         GroupHead(
@@ -476,7 +479,9 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             ),
         ),
       h.div
-        .class("rail-foot flex h-footer flex-none items-center gap-2 border-t border-line bg-plate-deep px-2")
+        .class(
+          "rail-foot flex h-footer flex-none items-center gap-2 border-t border-line bg-plate-deep px-2",
+        )
         .children(
           h.a
             .class(
