@@ -1,7 +1,6 @@
 // The fallback chain: which model a step asks first, which failures move it to the
 // next one, and the walk itself. Pure (no `$`), so tests run it directly.
-import type { Config } from "./config";
-import { activeProfile } from "./config";
+import type { Profile } from "./config";
 
 /** A model request that failed, as the mod's `http.fetch` hook saw it. */
 export type Failure = {
@@ -34,21 +33,6 @@ export function classify(f: Failure | null): { fallThrough: boolean; why: string
 }
 
 /**
- * The chain a step walks. The main loop: the profile's `session`. A `lasso:<name>`
- * agent: its own model, then the profile's `subagent` chain. Any other subagent: the
- * profile's `subagent` chain. An empty chain leaves the step as the engine made it.
- */
-export function chainFor(c: Config, step: { agentId?: string; model: string }, agentType: string | undefined, isRouted: (id: string) => boolean): string[] {
-  const p = activeProfile(c);
-  if (step.agentId === undefined) return p.session;
-  const own = agentType?.startsWith("lasso:")
-    ? (c.agents.find(a => a.name === agentType.slice(6))?.model ?? step.model)
-    // The type could not be read: a step on a gateway model is one of ours all the same.
-    : agentType === undefined && isRouted(step.model) ? step.model : null;
-  return own === null ? p.subagent : [own, ...p.subagent.filter(m => m !== own)];
-}
-
-/**
  * Whether a request's model id is the one a chain entry asked for. The engine
  * resolves an alias (`haiku`) and a context suffix (`[1m]`) before it sends, and an
  * API id may carry a date the entry leaves out.
@@ -56,6 +40,28 @@ export function chainFor(c: Config, step: { agentId?: string; model: string }, a
 export function sameModel(entry: string, id: string): boolean {
   const k = entry.replace(/\[[^\]]*\]$/, "");
   return id === k || id === entry || (id.startsWith(`${k}-`) && /^\d{6,8}$/.test(id.slice(k.length + 1))) || (!k.includes("-") && !k.includes("/") && id.includes(k));
+}
+
+/**
+ * The models a request walks: the one it was about to ask, always first and never
+ * replaced, then the fallbacks. When that model is in the profile's chain, the
+ * fallbacks are the entries after it; when it is not, the whole chain from its
+ * start. No model appears twice.
+ */
+export function fallbackChain(own: string, fallbacks: readonly string[]): string[] {
+  const at = fallbacks.findIndex(m => sameModel(m, own));
+  const out = [own];
+  for (const m of at >= 0 ? fallbacks.slice(at + 1) : fallbacks) if (!out.some(x => sameModel(m, x) || sameModel(x, m))) out.push(m);
+  return out;
+}
+
+/**
+ * The chain a step walks: its own model, then the profile's `session` fallbacks on
+ * the main loop, its `subagent` fallbacks in any subagent (a `lasso:<name>` agent's
+ * own model is the one its config names, which is the one the engine asks).
+ */
+export function chainFor(p: Profile, step: { agentId?: string; model: string }): string[] {
+  return fallbackChain(step.model, step.agentId === undefined ? p.session : p.subagent);
 }
 
 export type Attempt = { model: string; canFall: boolean };

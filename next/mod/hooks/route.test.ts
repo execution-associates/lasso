@@ -153,35 +153,38 @@ describe("routing a model request", () => {
 });
 
 describe("the small/fast chain", () => {
+  const OWN = "claude-haiku-4-5-20251001";
+  const original = JSON.stringify({ model: OWN, max_tokens: 100, messages: [{ role: "user", content: "name this chat" }] });
   const fast = async (chain: string[], answer: (model: string) => any) => {
     const sent: any[] = [];
     const send = async (e: any) => { sent.push(e); const a = answer(JSON.parse(e.init.body).model); if (a instanceof Error) throw a; return a; };
     let r: any, error: unknown;
-    try { r = await fastFetch({ url: URL, init: { method: "POST", headers, body: body("claude-haiku-4-5-20251001") } }, chain, ctx(), send); } catch (e) { error = e; }
-    return { r, error, asked: sent.map(e => `${JSON.parse(e.init.body).model} ${e.url.startsWith(GATEWAY) ? "gateway" : "anthropic"}`) };
+    try { r = await fastFetch({ url: URL, init: { method: "POST", headers, body: original } }, chain, ctx(), send); } catch (e) { error = e; }
+    return { r, error, sent, asked: sent.map(e => `${JSON.parse(e.init.body).model} ${e.url.startsWith(GATEWAY) ? "gateway" : "anthropic"}`) };
   };
 
-  test("the chain's first model is the one asked", async () => {
-    const { r, asked } = await fast(["claude-haiku-5-5", "deepseek/v4-flash"], () => ok());
-    expect(asked).toEqual(["claude-haiku-5-5 anthropic"]);
+  test("the first request is the one that came, byte for byte", async () => {
+    const { r, asked, sent } = await fast([OWN, "claude-haiku-5-5", "deepseek/v4-flash"], () => ok());
+    expect(asked).toEqual([`${OWN} anthropic`]);
+    expect(sent[0].init.body).toBe(original);
     expect(r.value.status).toBe(200);
   });
   test("overloaded, unreachable: each model once, the gateway model through the gateway", async () => {
-    const { r, asked } = await fast(["claude-haiku-5-5", "claude-sonnet-5-5", "deepseek/v4-flash"], m => (m === "claude-haiku-5-5" ? status(529) : m === "claude-sonnet-5-5" ? new Error("ECONNRESET") : ok()));
-    expect(asked).toEqual(["claude-haiku-5-5 anthropic", "claude-sonnet-5-5 anthropic", "deepseek/v4-flash gateway"]);
+    const { r, asked } = await fast([OWN, "claude-sonnet-5-5", "deepseek/v4-flash"], m => (m === OWN ? status(529) : m === "claude-sonnet-5-5" ? new Error("ECONNRESET") : ok()));
+    expect(asked).toEqual([`${OWN} anthropic`, "claude-sonnet-5-5 anthropic", "deepseek/v4-flash gateway"]);
     expect(r.value.status).toBe(200);
   });
   test("a request the API calls malformed or too long stays on its model", async () => {
-    const { r, asked } = await fast(["claude-haiku-5-5", "deepseek/v4-flash"], () => status(400, {}, "prompt is too long"));
-    expect(asked).toEqual(["claude-haiku-5-5 anthropic"]);
+    const { r, asked } = await fast([OWN, "deepseek/v4-flash"], () => status(400, {}, "prompt is too long"));
+    expect(asked).toEqual([`${OWN} anthropic`]);
     expect(r.value.status).toBe(400);
   });
   test("the last model's failure stands, so the engine's own retries apply to it", async () => {
-    const { r, asked } = await fast(["claude-haiku-5-5", "claude-sonnet-5-5"], () => status(529));
+    const { r, asked } = await fast([OWN, "claude-sonnet-5-5"], () => status(529));
     expect(asked.length).toBe(2);
     expect(r.value.status).toBe(529);
     expect(r.value.headers["x-should-retry"]).toBe(undefined);
-    expect((await fast(["claude-haiku-5-5"], () => new Error("down"))).error).toBeTruthy();
+    expect((await fast([OWN], () => new Error("down"))).error).toBeTruthy();
   });
 });
 

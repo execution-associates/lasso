@@ -256,15 +256,17 @@ export function unretried(res: any): any {
 }
 
 /**
- * A request for the small/fast model, sent down the profile's `fast` chain: each
- * model once, in order, moving on for the failures a step's chain moves on for.
+ * A request for the small/fast model, sent down its chain (its own model first,
+ * then the profile's `fast` fallbacks): each model once, in order, moving on for
+ * the failures a step's chain moves on for.
  * The last model's answer stands whatever it is, so the engine's own retries apply to it.
  */
 export async function fastFetch<E extends FetchEvent>(e: E, chain: readonly string[], ctx: RouteContext, send: (e: E) => Promise<any>, log: (m: string) => void = () => {}): Promise<any> {
   const body = e.init?.body as string;
   for (let i = 0; ; i++) {
     const isLast = i >= chain.length - 1;
-    const to = { ...e, init: { ...e.init, body: swapModel(body, chain[i]!) } };
+    // The first is the request as it came: its own model is never replaced.
+    const to = i === 0 ? e : { ...e, init: { ...e.init, body: swapModel(body, chain[i]!) } };
     let res: any;
     try {
       res = await routeFetch(to, ctx, send, log);

@@ -4,7 +4,7 @@ A Claude Code mod (a plugin whose `hooks/hooks.json` names a function-hooks modu
 
 It does three things:
 
-- **Model profiles with fallbacks.** A profile gives the session, its subagents and the small/fast model each an ordered chain of models. A request asks the chain's first model; when that fails in a way another model could survive, the same step is asked of the next.
+- **Model profiles with fallbacks.** A profile gives the session, its subagents and the small/fast model each an ordered chain of fallback models. A request always asks the model Claude Code was about to ask; when that fails in a way another model could survive, the same step is asked of the next model in the chain.
 - **Agents on other models.** Each agent in the config is offered to the model as the subagent type `lasso:<name>`, on the model the config gives it. Requests for model ids that are not Claude's go to a gateway, which serves them from OpenAI- or Anthropic-compatible APIs.
 - **Lasso's channel tools stay in front.** Every tool named `mcp__parley__*` is described to the model not deferred (`isDeferred: false`), because a deferred reply tool is not called.
 
@@ -34,24 +34,23 @@ The lasso server and this mod both read and write this file; [`models.schema.jso
 | Key | Meaning |
 | --- | --- |
 | `gateway.url` | The gateway's base URL: the hosted one (the default), or one you run. |
-| `profiles.<name>` | A profile: three chains, `session`, `subagent` and `fast`. Each is a list of model ids in order of preference; a missing or empty chain changes nothing. A name is lowercase letters, digits and hyphens. |
-| `active` | The profile in force. Empty, missing, or naming no profile: none is, and every model is as Claude Code has it. |
+| `profiles.<name>` | A profile: three fallback chains, `session`, `subagent` and `fast`. Each is a list of model ids in the order to fall back through; a missing or empty chain means no fallback. A name is lowercase letters, digits and hyphens, and not `none`. |
+| `active` | The profile a session follows when its environment names none. Empty, missing, or naming no profile: no fallbacks. |
 | `agents[]` | `name` and `model` are required. `description` says when to delegate to it; `prompt` is its system prompt (the general-purpose agent's when left out); `effort` is `low`, `medium`, `high`, `xhigh` or `max`. |
 
 A model id Claude Code knows (`claude-fable-5-2`, or an alias such as `haiku`) goes to Anthropic on the session's own login. An id of the form `<provider>/<model>` goes to the gateway when the file names it or the gateway reports its provider. An id that names a Claude model, `anthropic/…` included, never goes to the gateway.
 
 The mod keeps every key it does not own when it writes the file, so the server may store more there. A bad entry is skipped with a logged warning and the rest of the file stands.
 
-The file a missing one is created as has one profile, `default`, with three empty chains: the mod then changes nothing until someone fills it in.
+The file a missing one is created as has one profile, `default`, with three empty chains: no request falls back until someone fills it in.
 
 ## What a profile does
 
-**Which model a step asks.** While a profile is in force:
+**Which profile a session follows.** The environment variable `LASSO_MODEL_PROFILE` when the session has it, else the file's `active`. `LASSO_MODEL_PROFILE=none` means no fallbacks at all for that session. A name the file does not define means none too, with one logged warning. The variable is read at session start and again each time the file is reloaded.
 
-- The main conversation asks `session[0]`, whatever `/model` or `--model` says.
-- A `lasso:<name>` agent asks its own `model` first, then the `subagent` chain.
-- Every other subagent asks `subagent[0]`.
-- A request for the small/fast model that is not a step of a turn (a title, a status summary) asks `fast[0]`.
+**Which model a request asks first.** Always the one Claude Code was about to ask: the session's from `--model`, `/model` or the default; a subagent's own; a `lasso:<name>` agent's configured `model`; the small/fast model. The mod never rewrites the first request.
+
+**Where it falls back to.** The profile's chain for that kind of request: `session` for the main conversation, `subagent` for every subagent (`lasso:<name>` agents included), `fast` for a request for the small/fast model that is not a step of a turn (a title, a status summary). When the model that failed is in the chain, the fallbacks are the entries after it. When it is not, they are the whole chain from its start. With `session: [claude-fable-5-2, claude-opus-5-5, deepseek/deepseek-v4-flash]`, a session on `claude-opus-5-5` falls back to `deepseek/deepseek-v4-flash` only, and a session on `claude-haiku-5-5` falls back to all three in order.
 
 **When it moves on.** The same step goes to the next model in its chain when the request gets no answer, times out (408), is rate-limited (429), is overloaded (529), fails with any 5xx, or the provider refuses to serve that model (403, 404). It never moves on for:
 
@@ -63,7 +62,7 @@ The file a missing one is created as has one profile, `default`, with three empt
 
 **Bounds.** Each model is asked at most once per step. The engine's own retries are turned off for a model that has another after it in the chain, and left alone for the last one.
 
-**Scope.** A step that fell back keeps the rest of its turn on the model it reached. The next turn starts from the first choice again.
+**Scope.** A step that fell back keeps the rest of its turn on the model it reached. The next turn starts from the session's own model again.
 
 **What you see.** One status-line note per move, naming the model now in use and why (`on claude-opus-5-5 (claude-fable-5-2 overloaded)`), cleared when the next turn starts.
 
@@ -89,14 +88,15 @@ For a gateway you run yourself, give its key or its Cloudflare Access service to
 | `LASSO_GATEWAY_ACCESS_ID`, `LASSO_GATEWAY_ACCESS_SECRET` | A Cloudflare Access service token for a gateway behind Access. |
 | `LASSO_GATEWAY_URL` | Overrides `gateway.url` for this session. |
 | `LASSO_MODELS_CONFIG` | Another path for `models.json`. |
+| `LASSO_MODEL_PROFILE` | The profile this session follows, over the file's `active`; `none` for no fallbacks. |
 
 ## `/lasso`
 
 | Command | Does |
 | --- | --- |
-| `/lasso` | Opens the pane: the profile in force (and a picker to change it), the agents (add, edit, delete), and the gateway (sign in, providers and their models). |
-| `/lasso status` | The gateway sign-in, the profile's three chains, the agents and the config path, as text. |
-| `/lasso profile <name>` | Puts another profile in force by writing `active`. |
+| `/lasso` | Opens the pane: the file's active profile (and a picker to change it), the profile this session follows, the agents (add, edit, delete), and the gateway (sign in, providers and their models). |
+| `/lasso status` | The gateway sign-in, which profile this session follows and why, its three chains, the fallback order for the session's current model, the agents and the config path, as text. |
+| `/lasso profile <name>` | Writes `active` in the file. It says so when `LASSO_MODEL_PROFILE` is set, since this session then does not follow the file. |
 | `/lasso login`, `/lasso logout` | The gateway sign-in. |
 
 ## Developing
@@ -113,5 +113,5 @@ The mod has no dependencies and nothing to build. `hooks/register.tsx` holds the
 
 - A fallback is decided from the HTTP status of the failed request. An engine request's error body streams to the engine, so a hook cannot read it.
 - A 529 from a model with a fallback after it is still sent twice by Claude Code before the step moves on.
-- The system prompt names the model the session was started on, also while a step runs on another.
-- Requests Claude Code makes outside a turn's steps on the session's own model (prompt suggestions) follow no chain, unless that model is the small/fast one.
+- The system prompt names the session's own model, also while a step runs on a fallback.
+- Requests Claude Code makes outside a turn's steps (prompt suggestions, summaries) fall back only when they ask for the small/fast model, along the `fast` chain.

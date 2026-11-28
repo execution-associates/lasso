@@ -35,7 +35,7 @@ async function* stepBeneath(_$: unknown, e: any): AsyncGenerator<any, any> {
 type Sent = { url: string; model: string | null; headers: Record<string, string>; body?: string };
 
 /** The engine beneath the mod. `status(model, url)` is what a model request is answered with. */
-function world(on: any, o: { file?: unknown | null; key?: string | null; down?: string[]; agents?: { id: string; type: string }[]; device?: boolean } = {}) {
+function world(on: any, o: { file?: unknown | null; key?: string | null; down?: string[]; agents?: { id: string; type: string }[]; device?: boolean; profileEnv?: string } = {}) {
   const files = new Map<string, { text: string; mtimeMs: number }>();
   if (o.file !== null) files.set(PATH, { text: typeof o.file === "string" ? o.file : JSON.stringify(o.file ?? FILE), mtimeMs: 1 });
   const sent: Sent[] = [];
@@ -45,7 +45,8 @@ function world(on: any, o: { file?: unknown | null; key?: string | null; down?: 
   const ran: string[][] = [];
   let clockMs = 10;
   mock.store(on, {});
-  mock.env(on, { HOME: "/home/t", ...(o.key === null ? {} : { LASSO_GATEWAY_KEY: o.key ?? "smk_test" }) });
+  on("session.model", async () => ({ value: "claude-haiku-5-5" }));
+  mock.env(on, { HOME: "/home/t", ...(o.profileEnv === undefined ? {} : { LASSO_MODEL_PROFILE: o.profileEnv }), ...(o.key === null ? {} : { LASSO_GATEWAY_KEY: o.key ?? "smk_test" }) });
   on("session.start", async (_$: any, e: any) => ({ cwd: e.cwd }));
   on("command.register", async () => ({ value: { command: "lasso" } }));
   on("ui.open", async () => ({ value: { isPlaced: false } }));
@@ -139,8 +140,6 @@ describe("models.json", () => {
     await $.turn.start({ text: "hi", turnId: "t1" });
     expect(w.logs.some(l => l.includes("not JSON") && l.includes("keeping the previous config"))).toBe(true);
     expect((await $.agent.offer({ agent: "lasso:deep", description: "", source: "plugin", provider: { plugin: "lasso", tier: "user" } })).isOffered).toBe(true);
-    await step($, { turnId: "t1", model: "claude-haiku-5-5" });
-    expect(w.steps).toEqual(["claude-fable-5-2"]);
   });
 });
 
@@ -172,41 +171,86 @@ describe("lasso's channel tools", () => {
   });
 });
 
-describe("a step's chain, through the engine", () => {
-  test("the profile's first choice is the model asked, whatever the session's own", async ($, on) => {
+describe("a step, through the engine", () => {
+  const run = ($: any, args: string) => $.command.run({ command: "lasso", args, origin: { kind: "person" }, presentation: "inline" });
+
+  test("the first request of a step is never rewritten: a model outside the chain, one inside it, a subagent's, a lasso agent's", async ($, on) => {
     const w = world(on);
     await start($);
-    const r = await step($, { turnId: "t1", model: "claude-haiku-5-5" });
-    expect(w.steps).toEqual(["claude-fable-5-2"]);
-    expect(r.result.answer).toBe("from claude-fable-5-2");
-    expect(r.chunks.map((c: any) => c.kind)).toEqual(["text", "stop"]);
+    for (const [i, e] of [
+      { model: "claude-haiku-5-5" },
+      { model: "claude-opus-5-5" },
+      { model: "claude-haiku-5-5", agentId: "a2" },
+      { model: "deepseek/v4-flash", agentId: "a1" },
+    ].entries()) {
+      const r = await step($, { turnId: `t${i}`, ...e });
+      expect(r.result.answer).toBe(`from ${e.model}`);
+      expect(r.chunks.map((c: any) => c.kind)).toEqual(["text", "stop"]);
+    }
+    expect(w.steps).toEqual(["claude-haiku-5-5", "claude-opus-5-5", "claude-haiku-5-5", "deepseek/v4-flash"]);
     expect(w.status.filter(Boolean)).toEqual([]);
   });
 
   test("a failure with nothing recorded for it (an interrupt, an error of the client's) is not retried", async ($, on) => {
-    const w = world(on, { down: ["claude-fable-5-2"] });
+    const w = world(on, { down: ["claude-haiku-5-5"] });
     await start($);
     const r = await step($, { turnId: "t1", model: "claude-haiku-5-5" });
-    expect(w.steps).toEqual(["claude-fable-5-2"]);
+    expect(w.steps).toEqual(["claude-haiku-5-5"]);
     expect(r.result.stopReason).toBe(null);
     expect(w.status.filter(Boolean)).toEqual([]);
   });
 
-  test("a lasso agent asks its own model; another subagent asks the subagent chain's first", async ($, on) => {
-    const w = world(on, { agents: [{ id: "a1", type: "lasso:deep" }, { id: "a2", type: "Explore" }] });
+  test("status: the file's active profile, and the fallback order for the session's model", async ($, on) => {
+    world(on);
     await start($);
-    await $.turn.start({ text: "task", turnId: "s1", agentId: "a1" });
-    await step($, { turnId: "s1", model: "deepseek/v4-flash", agentId: "a1" });
-    await $.turn.start({ text: "look", turnId: "s2", agentId: "a2" });
-    await step($, { turnId: "s2", model: "claude-haiku-5-5", agentId: "a2" });
-    expect(w.steps).toEqual(["deepseek/v4-flash", "claude-sonnet-5-5"]);
+    const { text } = await run($, "status");
+    expect(text).toContain("This session follows profile default (the file's active one).");
+    expect(text).toContain("On claude-haiku-5-5, a failed request falls back to claude-fable-5-2 → claude-opus-5-5 → deepseek/v4-flash.");
   });
 
-  test("no profile in force: the step goes on as the engine made it", async ($, on) => {
-    const w = world(on, { file: { ...FILE, active: "" } });
+  test("LASSO_MODEL_PROFILE picks the profile for this session, over the file", async ($, on) => {
+    const w = world(on, { profileEnv: "cheap" });
     await start($);
+    const { text } = await run($, "status");
+    expect(text).toContain("This session follows profile cheap (LASSO_MODEL_PROFILE).");
+    expect(text).toContain("On claude-haiku-5-5, a failed request falls back to deepseek/v4-flash.");
+    expect(w.logs).toEqual([]);
+    const said = (await run($, "profile default")).text;
+    expect(JSON.parse(w.files.get(PATH)!.text).active).toBe("default");
+    expect(said).toContain("This session does not follow it: LASSO_MODEL_PROFILE is set, and it follows profile cheap (LASSO_MODEL_PROFILE).");
+    expect((await run($, "status")).text).toContain("This session follows profile cheap (LASSO_MODEL_PROFILE).");
+  });
+
+  test("LASSO_MODEL_PROFILE=none: no fallbacks at all, and nothing logged", async ($, on) => {
+    const w = world(on, { profileEnv: "none" });
+    await start($);
+    const { text } = await run($, "status");
+    expect(text).toContain("This session follows no profile (LASSO_MODEL_PROFILE=none).");
+    expect(text).toContain("On claude-haiku-5-5, a failed request has no fallback.");
+    expect(w.logs).toEqual([]);
     await step($, { turnId: "t1", model: "claude-haiku-5-5" });
     expect(w.steps).toEqual(["claude-haiku-5-5"]);
+  });
+
+  test("a LASSO_MODEL_PROFILE the file does not define: none, with one logged warning across reloads", async ($, on) => {
+    const w = world(on, { profileEnv: "nope" });
+    await start($);
+    w.touch({ ...FILE, agents: [] });
+    await $.turn.start({ text: "hi", turnId: "t1" });
+    w.touch({ ...FILE });
+    await $.turn.start({ text: "hi", turnId: "t2" });
+    expect(w.logs.filter(l => l.includes("LASSO_MODEL_PROFILE"))).toEqual(['LASSO_MODEL_PROFILE names profile "nope", which models.json does not define; this session has no fallbacks']);
+    const { text } = await run($, "status");
+    expect(text).toContain("This session follows no profile (LASSO_MODEL_PROFILE=nope).");
+    expect(text).toContain("a failed request has no fallback");
+  });
+
+  test("the environment is read again when the file reloads: a profile defined later is followed", async ($, on) => {
+    const w = world(on, { profileEnv: "later" });
+    await start($);
+    w.touch({ ...FILE, profiles: { ...FILE.profiles, later: { session: ["kimi/k2"] } } });
+    await $.turn.start({ text: "hi", turnId: "t1" });
+    expect((await run($, "status")).text).toContain("On claude-haiku-5-5, a failed request falls back to kimi/k2.");
   });
 });
 
@@ -218,20 +262,19 @@ describe("/lasso", () => {
     await start($);
     const { text } = await run($, "status");
     expect(text).toContain("Using a gateway key for gateway.example.test");
-    expect(text).toContain("Profile default: session claude-fable-5-2 → claude-opus-5-5 → deepseek/v4-flash");
+    expect(text).toContain("Fallbacks: session claude-fable-5-2 → claude-opus-5-5 → deepseek/v4-flash; subagents claude-sonnet-5-5 → kimi/k2; small/fast claude-haiku-5-5 → deepseek/v4-flash.");
     expect(text).toContain("lasso:deep (deepseek/v4-flash)");
     expect(text).toContain(PATH);
     expect(text).not.toContain("smk_test");
   });
 
-  test("profile <name> writes the file and the next step walks the new chain", async ($, on) => {
+  test("profile <name> writes the file's active profile, which this session then follows", async ($, on) => {
     const w = world(on);
     await start($);
     expect((await run($, "profile cheap")).text).toContain("Profile cheap is in force");
     expect(JSON.parse(w.files.get(PATH)!.text).active).toBe("cheap");
     expect(JSON.parse(w.files.get(PATH)!.text).agents).toEqual(FILE.agents);
-    await step($, { turnId: "t1", model: "claude-haiku-5-5" });
-    expect(w.steps).toEqual(["deepseek/v4-flash"]);
+    expect((await run($, "status")).text).toContain("This session follows profile cheap (the file's active one).");
     expect((await run($, "profile nope")).text).toContain("no profile named nope");
   });
 

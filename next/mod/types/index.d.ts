@@ -19,6 +19,8 @@ export type FileView = {
   path: string;
   error: string | null;
   active: string;
+  /** The profile this session follows and why, in words; differs from `active` under LASSO_MODEL_PROFILE. */
+  follows: string;
   profiles: Record<string, { session: string[]; subagent: string[]; fast: string[] }>;
   agents: { name: string; model: string; description: string }[];
 };

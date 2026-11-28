@@ -3,10 +3,11 @@
 //
 // ~/.config/lasso/models.json names the gateway, the profiles, the one in force and
 // the agents; the lasso server reads and writes the same file. A profile gives the
-// main loop, the subagents and the small/fast model each an ordered chain. A step
-// asks the chain's first model; when that request fails in a way another model
-// could survive, the same step is asked of the next (`turn.step`), and the next
-// turn starts from the first again.
+// main loop, the subagents and the small/fast model each an ordered chain of
+// fallbacks. A step asks the model the engine was about to ask, untouched; when
+// that request fails in a way another model could survive, the same step is asked
+// of the next in the chain (`turn.step`), and the next turn starts from the
+// session's own model again. LASSO_MODEL_PROFILE picks the profile per session.
 //
 // Every model request the engine sends passes `http.fetch`. One whose model is a
 // gateway id (deepseek/deepseek-v4-flash, ...) goes to the gateway instead of
@@ -15,9 +16,9 @@ import { atom, read, update } from "claude-code";
 import type { EngineInterface, Register } from "claude-code";
 import type { Auth, Edit, FileView, PaneState, Provider } from "../types";
 import { type Fetch, PRESETS, call, loadProviders, matching, modelKey, pollDevice, startDevice } from "./account";
-import { type Attempt, type Failure, chainFor, classify, sameModel, walk } from "./chain";
+import { type Attempt, type Failure, chainFor, classify, fallbackChain, sameModel, walk } from "./chain";
 import {
-  type Config, DEFAULT_FILE, EMPTY_CONFIG, HOSTED_GATEWAY, activeProfile, defaultDescription, namedModels, parseConfig,
+  type Config, type Followed, DEFAULT_FILE, EMPTY_CONFIG, EMPTY_PROFILE, HOSTED_GATEWAY, defaultDescription, followedProfile, namedModels, parseConfig,
   serialize, validModel, validName, withActive, withAgent, withoutAgent,
 } from "./config";
 import {
@@ -28,7 +29,7 @@ import {
 const PANE = "lasso";
 const COMMAND = "lasso";
 const TITLE = "Lasso models";
-const NO_FILE: FileView = { path: "", error: null, active: "", profiles: {}, agents: [] };
+const NO_FILE: FileView = { path: "", error: null, active: "", follows: "", profiles: {}, agents: [] };
 const INITIAL: PaneState = { auth: { kind: "signed-out", base: HOSTED_GATEWAY }, file: NO_FILE, providers: null, busy: null, error: null, notice: null, edit: null };
 const pane = atom({ plugin: "lasso", key: "pane" } as const, INITIAL);
 
@@ -59,7 +60,9 @@ let fastIds: string[] = [];
 
 /** Where each turn's chain stands: a step that fell back keeps the rest of its turn there. */
 const turns = new Map<string, { index: number }>();
-const agentTypes = new Map<string, string>();
+/** LASSO_MODEL_PROFILE as this session has it, and the profile that follows from it and the file. */
+let envProfile: string | undefined;
+let followed: Followed = { name: "", profile: EMPTY_PROFILE, source: "file", problem: null };
 /** Steps in flight per model id asked, and how many of them have a model left to fall to. */
 const inflight = new Map<string, { steps: number; canFall: number }>();
 const failures: (Failure & { model: string; at: number })[] = [];
@@ -105,6 +108,7 @@ function fileView(): FileView {
     path: configPath,
     error: configError,
     active: config.active,
+    follows: followsText(),
     profiles: config.profiles,
     agents: config.agents.map(a => ({ name: a.name, model: a.model, description: a.description })),
   };
@@ -118,6 +122,21 @@ function authNow(): Auth {
 /** The status line when no fallback note is up: how to sign in, when the file needs the gateway. */
 function restStatus(): string | undefined {
   return needsGateway() && !credentialed() ? `sign in with /${COMMAND} login` : undefined;
+}
+
+/** Which profile this session follows, and why, in words. */
+function followsText(): string {
+  if (followed.source === "environment") {
+    return followed.name ? `profile ${followed.name} (LASSO_MODEL_PROFILE)` : `no profile (LASSO_MODEL_PROFILE=${(envProfile ?? "").trim()})`;
+  }
+  return followed.name ? `profile ${followed.name} (the file's active one)` : "no profile (the file names none in force)";
+}
+
+/** Reads LASSO_MODEL_PROFILE and settles the profile this session follows; an unknown name is logged once. */
+async function followProfile($: EngineInterface) {
+  envProfile = await $.env.get("LASSO_MODEL_PROFILE").catch(() => undefined);
+  followed = followedProfile(config, envProfile);
+  if (followed.problem && !warned.has(followed.problem)) { warned.add(followed.problem); $.ui.log(followed.problem); }
 }
 
 // ---- models.json
@@ -188,6 +207,7 @@ async function loadConfig($: EngineInterface, force = false): Promise<boolean> {
   configError = null;
   config = p.config;
   named = namedModels(config);
+  await followProfile($);
   for (const w of p.warnings) if (!warned.has(w)) { warned.add(w); $.ui.log(`${configPath}: ${w}`); }
   await useGateway($);
   await registerAgents($);
@@ -365,25 +385,27 @@ async function switchProfile($: EngineInterface, name: string): Promise<string |
 
 // ---- describing where things stand, for the command's text
 
-const chainText = (c: readonly string[]) => (c.length ? c.join(" → ") : "as Claude Code has it");
+const chainText = (c: readonly string[]) => (c.length ? c.join(" → ") : "no fallbacks");
 
-function statusText(a: Auth): string {
+function statusText(a: Auth, model: string): string {
   const gateway =
     a.kind === "signed-out" ? `not signed in to ${host(a.base)}${needsGateway() ? ` (run /${COMMAND} login)` : ""}`
     : a.kind === "device" ? `waiting for you to approve code ${a.userCode} at ${a.url}`
     : a.kind === "signed-in" ? `signed in to ${host(a.base)}${a.email ? ` as ${a.email}` : ""}`
     : `using a gateway key for ${host(a.base)}`;
-  const p = activeProfile(config);
+  const p = followed.profile;
+  const order = model ? fallbackChain(model, p.session) : [];
   const lines = [
     `${gateway[0]!.toUpperCase()}${gateway.slice(1)}.`,
-    config.active
-      ? `Profile ${config.active}: session ${chainText(p.session)}; subagents ${chainText(p.subagent)}; small/fast ${chainText(p.fast)}.`
-      : "No profile is in force: models are as Claude Code has them.",
+    `This session follows ${followsText()}.`,
+    ...(followed.name ? [`Fallbacks: session ${chainText(p.session)}; subagents ${chainText(p.subagent)}; small/fast ${chainText(p.fast)}.`] : []),
+    model ? (order.length > 1 ? `On ${model}, a failed request falls back to ${order.slice(1).join(" → ")}.` : `On ${model}, a failed request has no fallback.`) : "",
     config.agents.length ? `Agents: ${config.agents.map(x => `lasso:${x.name} (${x.model})`).join(", ")}.` : "No agents.",
     `Configured in ${configPath}.`,
   ];
   if (configError) lines.push(`Problem: ${configError}`);
-  return lines.join("\n");
+  if (followed.problem) lines.push(`Problem: ${followed.problem}`);
+  return lines.filter(Boolean).join("\n");
 }
 
 // ---- the hooks
@@ -401,6 +423,7 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
     configPath = "";
     configStamp = "";
     await loadConfig($, true);
+    await followProfile($);
     await useGateway($, true);
     await registerAgents($);
     await setPane($, s => ({ ...s, file: fileView(), auth: authNow(), busy: null, error: null }));
@@ -426,10 +449,11 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
 async function onCommand($: EngineInterface, run: any) {
   await loadConfig($).catch(() => {});
   const s = await read($, pane);
+  const model = await $.session.model().catch(() => "");
   const [verb = "", arg = ""] = String(run.args ?? "").trim().split(/\s+/);
   switch (verb.toLowerCase()) {
     case "login": case "signin": case "sign-in": {
-      if (s.auth.kind === "key") return { text: statusText(s.auth) };
+      if (s.auth.kind === "key") return { text: statusText(s.auth, model) };
       const r = await signIn($);
       if ("error" in r) return { text: r.error };
       void $.ui.open({ id: PANE, title: TITLE }).catch(() => {});
@@ -439,16 +463,20 @@ async function onCommand($: EngineInterface, run: any) {
       await signOut($);
       return { text: "Signed out; this machine's gateway key is revoked." };
     case "status":
-      return { text: statusText(s.auth) };
+      return { text: statusText(s.auth, model) };
     case "profile": {
-      if (!arg) return { text: `Profile ${config.active || "(none)"} is in force. Profiles: ${Object.keys(config.profiles).join(", ") || "none"}.` };
+      const names = Object.keys(config.profiles).join(", ") || "none";
+      if (!arg) return { text: `This session follows ${followsText()}. The file's active profile is ${config.active || "(none)"}. Profiles: ${names}.` };
       const error = await switchProfile($, arg);
-      return { text: error ?? `Profile ${arg} is in force from the next turn.` };
+      if (error) return { text: error };
+      return { text: followed.source === "environment"
+        ? `Profile ${arg} is now the file's active one. This session does not follow it: LASSO_MODEL_PROFILE is set, and it follows ${followsText()}.`
+        : `Profile ${arg} is in force from the next turn.` };
     }
   }
   void reloadProviders($).catch(() => {});
   const { isPlaced } = await $.ui.open({ id: PANE, title: TITLE, focus: true }).catch(() => ({ isPlaced: false }));
-  return { text: isPlaced ? "" : `${statusText(s.auth)}\nRun /${COMMAND} status, login, logout or profile <name>.` };
+  return { text: isPlaced ? "" : `${statusText(s.auth, model)}\nRun /${COMMAND} status, login, logout or profile <name>.` };
 }
 
 /** A `lasso:` agent the file no longer lists stays registered until the mod reloads; the model is not offered it. */
@@ -472,9 +500,6 @@ async function onTurnStart($: EngineInterface, e: any, next: any) {
       // A fallback note lasts until the next turn, which starts from the first choice again.
       isNoteShown = false;
       $.ui.status(restStatus());
-    } else {
-      const agent = (await $.agent.list()).find(a => a.id === e.agentId);
-      if (agent) agentTypes.set(e.agentId, agent.type);
     }
   } catch (err) { $.ui.log(`${message(err)}`); }
   return next(e);
@@ -482,7 +507,6 @@ async function onTurnStart($: EngineInterface, e: any, next: any) {
 
 async function onTurnComplete($: EngineInterface, e: any, next: any) {
   turns.delete(e.turnId);
-  if (e.agentId !== undefined) agentTypes.delete(e.agentId);
   return next(e);
 }
 
@@ -507,8 +531,9 @@ async function* attempt(e: any, next: any, a: Attempt): AsyncGenerator<any, any>
 }
 
 async function* onTurnStep($: EngineInterface, e: any, next: any): AsyncGenerator<any, any> {
-  const chain = chainFor(config, e, e.agentId === undefined ? undefined : agentTypes.get(e.agentId), isRouted);
-  if (chain.length === 0) return yield* attempt(e, next, { model: e.model, canFall: false });
+  // The step's own model is asked first, as the engine made the request; the profile only says where it falls.
+  const chain = chainFor(followed.profile, e);
+  if (chain.length <= 1) return yield* attempt(e, next, { model: e.model, canFall: false });
   const turn = turns.get(e.turnId) ?? { index: 0 };
   turns.set(e.turnId, turn);
   let startedAt = Date.now();
@@ -552,8 +577,8 @@ async function onHttpFetch($: EngineInterface, e: any, next: any) {
   const isCount = path.startsWith("/v1/messages/count_tokens");
   const step = isCount ? null : stepFor(model);
   if (!step && !isCount && isFastModel(model)) {
-    const fast = activeProfile(config).fast;
-    if (fast.length) return fastFetch(e, fast, ctx, send, log);
+    const chain = fallbackChain(model, followed.profile.fast);
+    if (chain.length > 1) return fastFetch(e, chain, ctx, send, log);
   }
   let res: any;
   try {
@@ -706,11 +731,12 @@ async function onPane($: EngineInterface, e: any) {
       <Box flexDirection="column">
         <Text bold>Profile</Text>
         {names.length > 0
-          ? <Select key="profile" label="In force " value={f.active || names[0]} options={names.map(n => ({ value: n }))} onSelect={(v: string) => { void switchProfile($, v); }} />
-          : <Text dimColor>None yet. A profile gives the session, its subagents and the small/fast model each a chain of models to fall back along.</Text>}
-        {f.active !== "" && <Text dimColor>Session: {chainText(p.session)}</Text>}
-        {f.active !== "" && <Text dimColor>Subagents: {chainText(p.subagent)}</Text>}
-        {f.active !== "" && <Text dimColor>Small/fast: {chainText(p.fast)}</Text>}
+          ? <Select key="profile" label="Active in the file " value={f.active || names[0]} options={names.map(n => ({ value: n }))} onSelect={(v: string) => { void switchProfile($, v); }} />
+          : <Text dimColor>None yet. A profile gives the session, its subagents and the small/fast model each a chain of models to fall back to.</Text>}
+        {f.active !== "" && <Text dimColor>Session falls back to: {chainText(p.session)}</Text>}
+        {f.active !== "" && <Text dimColor>Subagents fall back to: {chainText(p.subagent)}</Text>}
+        {f.active !== "" && <Text dimColor>Small/fast falls back to: {chainText(p.fast)}</Text>}
+        <Text dimColor>This session follows {f.follows}.</Text>
       </Box>
       <Box flexDirection="column">
         <Text bold>Agents</Text>
