@@ -129,6 +129,12 @@ The work spans two repositories:
 - [x] Machines screen: list with state, add by ssh target, remove; sandboxes listed apart
 - [ ] Start agents on another machine
 
+### Notifications
+
+- [ ] Web Push for the admin on: an agent's question, an agent's permission request, a bot's ask, and (off by default) finished work; from herdr-core's status and parley's asks, so every Claude Code session counts, with or without the mod
+- [ ] Per device and per kind: each registered browser chooses which kinds it receives (Settings › Notifications); a client's devices only ever get their own bot's
+- [ ] The mod sends lasso a permission request's exact tool and input and a question's options, so a notification can say what is asked; through its tool events, never a `PermissionRequest` hook (one turns skip-permissions off)
+
 ### Bots
 
 - [ ] A bot's environment is its folder's fnox store, whatever provider it uses: lasso lists, sets (values on stdin), reveals for the admin and removes through the fnox CLI, and launches the bot under fnox. No op://, env: or fnox: references in a bot's spec
