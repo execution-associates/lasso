@@ -10,6 +10,7 @@ import { CheckoutError, checkoutName, createCheckout, removeCheckout } from "./c
 import { FleetWatch } from "./fleet.ts"
 import { refuse } from "./guard.ts"
 import { fromLoginShell } from "./launch.ts"
+import { ModelsError, readModels, validateModels, writeModels } from "./models.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { listProjects } from "./projects.ts"
 import { ensureSandbox } from "./sandboxes.ts"
@@ -491,6 +492,15 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
           }
           const live = new Set(fleet.snapshot().terminals.map((one) => one.address))
           return json({ seen: seen.mark(body.terminal, turn, live) })
+        }
+      }
+      if (url.pathname === "/api/models") {
+        try {
+          if (request.method === "GET") return json(validateModels(await readModels()))
+          if (request.method === "PUT") return json(await writeModels(await request.json()))
+        } catch (error) {
+          if (error instanceof ModelsError) return json({ error: error.message }, 400)
+          return json({ error: "could not read or write the model settings" }, 500)
         }
       }
       if (url.pathname === "/api/projects" && request.method === "GET") {
