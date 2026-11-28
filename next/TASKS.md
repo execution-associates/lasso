@@ -30,7 +30,7 @@ The work spans three repositories:
 - [x] Effect UI app with a fleet strip and a live xterm.js terminal
 - [x] Watch terminals lasso did not start, scaled to fit, until the person takes one over, so looking never resizes them (not yet seen in a browser)
 - [ ] Reconnect a terminal when its stream drops or the terminal restarts
-- [ ] Tests for the frame codec, the fleet's event handling and the guard
+- [x] Tests for the frame codec, the fleet's event handling and the guard (32 server tests in all)
 - [x] oxlint and oxfmt for lint and format
 - [x] mise tasks: install, check, test, format, build, deploy
 - [ ] Vite dev server with hot reload, proxied to the host server
@@ -70,7 +70,8 @@ The work spans three repositories:
 - [ ] jj workspace and ovnfs providers
 - [ ] Spike ovnfs with jj on the lasso repo; measure create time and what a dependency install does to open checkouts
 - [ ] Park, resume and close; restore a parked agent's conversation
-- [ ] Machines: add, list, and start agents on another machine
+- [x] Machines API: list, add an ssh machine, remove
+- [ ] Start agents on another machine; a Machines screen
 
 ### Bots
 

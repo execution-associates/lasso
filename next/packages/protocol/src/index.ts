@@ -156,3 +156,23 @@ export const Bot = Schema.Struct({
   status: Schema.NullOr(TerminalStatus),
 })
 export type Bot = typeof Bot.Type
+
+/** Another machine herdr-core reaches, over ssh or a command. */
+export const Machine = Schema.Struct({
+  name: Schema.String,
+  /** connected, connecting, or why it is not. */
+  state: Schema.String,
+  target: Schema.String,
+  /** Reached through a command instead of ssh, as a sandbox is. */
+  via: Schema.Boolean,
+  temporary: Schema.Boolean,
+})
+export type Machine = typeof Machine.Type
+
+/** The body of `POST /api/machines`: add a machine ssh reaches. */
+export const AddMachine = Schema.Struct({
+  /** How ssh reaches it: a Host from `~/.ssh/config`, or `user@host`. */
+  target: Schema.String,
+  name: Schema.optional(Schema.String),
+})
+export type AddMachine = typeof AddMachine.Type

@@ -72,7 +72,8 @@ export class FleetWatch {
     setTimeout(() => void this.start(), wait)
   }
 
-  private feed(text: string): void {
+  /** Takes event-stream text: JSON lines, split anywhere. */
+  feed(text: string): void {
     this.line += text
     for (;;) {
       const newline = this.line.indexOf("\n")
@@ -88,7 +89,8 @@ export class FleetWatch {
     }
   }
 
-  private replace(seq: number, terminals: Array<Raw>): void {
+  /** Starts over from a snapshot. */
+  replace(seq: number, terminals: Array<Raw>): void {
     this.seq = seq
     this.records.clear()
     for (const record of terminals) {
