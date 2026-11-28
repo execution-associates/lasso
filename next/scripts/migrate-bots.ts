@@ -117,7 +117,7 @@ async function plan(bot: OldBot) {
   }
 }
 
-const only = process.argv.slice(2)
+const only = process.argv.slice(2).filter((arg) => !arg.startsWith("--"))
 const listed = await get<Array<OldBot> | { bots: Array<OldBot> }>("/api/bots")
 const bots = (Array.isArray(listed) ? listed : listed.bots).filter(
   (bot) => only.length === 0 || only.includes(bot.name),
