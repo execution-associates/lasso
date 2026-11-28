@@ -145,7 +145,10 @@ export const TurnOnPush = Command.make(
                 : "Notifications were not allowed.",
           })
         }
-        const registration = await navigator.serviceWorker.register("/sw.js")
+        // A registration is not yet an active worker, and subscribing needs one:
+        // wait for the worker that controls this page to be ready.
+        await navigator.serviceWorker.register("/sw.js")
+        const registration = await navigator.serviceWorker.ready
         const subscription = await registration.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: base64url(key),

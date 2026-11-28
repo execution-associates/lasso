@@ -1,5 +1,10 @@
 // Lasso's service worker: it only shows what lasso pushes and opens it when
 // tapped. It caches nothing and has no fetch handler.
+// A new worker takes over at once, so turning notifications on works on
+// the first visit, with no reload.
+self.addEventListener("install", () => self.skipWaiting())
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()))
+
 self.addEventListener("push", (event) => {
   let data = {}
   try {
