@@ -437,6 +437,23 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: ({ agent }) => close(agent),
     }),
     action({
+      name: "rename_agent",
+      description:
+        "Give an agent or terminal the title lasso shows for it, over whatever its program sets. An empty title gives the program's back.",
+      method: "POST",
+      path: "terminals/rename",
+      input: S.Struct({ ...agentArg, title: S.String }),
+      aliases: { terminal: "agent" },
+      run: async ({ agent, title }) => {
+        const found = terminal(agent)
+        if (!found) throw new ActionError("no such terminal", 404)
+        const plain = title.replace(/\s+/g, " ").trim()
+        if (plain.length > 80) throw new ActionError("a title is at most 80 characters")
+        await call("terminal.label", { terminal: found.address, labels: { "lasso.title": plain } })
+        return { address: found.address, title: plain }
+      },
+    }),
+    action({
       name: "trust_folder",
       description:
         "Answer Claude Code's folder-trust dialog with Yes, only while an agent is blocked on it. Lasso does this itself in worktrees it made.",

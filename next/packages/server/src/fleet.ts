@@ -2,6 +2,7 @@
 // to every watcher whole on each change.
 import type { DialogQuestion, Fleet, Terminal } from "@lasso/protocol"
 import { HcClient } from "./hc.ts"
+import { GitProjects, projectFromPath } from "./project-of.ts"
 
 type Raw = Record<string, unknown>
 
@@ -20,6 +21,9 @@ export class FleetWatch {
     { msg: string; questions: ReadonlyArray<DialogQuestion> }
   >()
 
+  /** This machine's folders' repositories; another machine's are read from their paths alone. */
+  private readonly git = new GitProjects(() => this.changed())
+
   constructor(private readonly socketPath?: string) {}
 
   /** The current connection, for calls and attaches. */
@@ -29,7 +33,7 @@ export class FleetWatch {
 
   snapshot(): Fleet {
     const terminals = [...this.records.values()]
-      .map((raw) => toTerminal(raw, this.questions.get(String(raw.address))))
+      .map((raw) => toTerminal(raw, this.questions.get(String(raw.address)), this.git))
       .sort((a, b) => a.createdMs - b.createdMs)
     return { core: this.core, connected: this.hc !== undefined, terminals }
   }
@@ -193,6 +197,7 @@ export function parentAddress(address: string, parent: unknown): string | null {
 export function toTerminal(
   raw: Raw,
   dialog?: { msg: string; questions: ReadonlyArray<DialogQuestion> },
+  git?: GitProjects,
 ): Terminal {
   const status = raw.status as { state?: string; kind?: string | null; msg?: string } | null
   const foreground = raw.foreground as { name?: string; cwd?: string } | null
@@ -203,12 +208,18 @@ export function toTerminal(
     status?.state === "blocked" &&
     status.kind === "question" &&
     status.msg === dialog.msg
+  const cwd = foreground?.cwd ?? (typeof raw.cwd === "string" ? raw.cwd : null)
+  const local = !address.includes("/")
+  const project =
+    labels["lasso.project"] ||
+    (cwd === null ? null : (projectFromPath(cwd) ?? (local ? (git?.get(cwd) ?? null) : null)))
   return {
     address,
+    project,
     name: typeof raw.name === "string" ? raw.name : null,
     // The title lasso gave it wins over whatever the program sets.
     title: labels["lasso.title"] || (typeof raw.title === "string" ? raw.title : ""),
-    cwd: foreground?.cwd ?? (typeof raw.cwd === "string" ? raw.cwd : null),
+    cwd,
     program: foreground?.name ?? null,
     live: raw.state === "live",
     status: status?.state
