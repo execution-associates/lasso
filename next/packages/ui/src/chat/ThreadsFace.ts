@@ -355,7 +355,10 @@ export const ThreadsFace = Html.component({
                 props: {
                   thread: open.id,
                   bot,
-                  asks: asks.filter((ask) => ask.thread_id === open.id),
+                  // Filed here, or talked over here: an ask's own thread draws its live card.
+                  asks: asks.filter(
+                    (ask) => ask.thread_id === open.id || ask.discussion_thread_id === open.id,
+                  ),
                   running,
                 },
                 onEmit: { SettledAsk: ({ ask }) => ThreadsFaceMessage.SettledAskPane({ ask }) },
