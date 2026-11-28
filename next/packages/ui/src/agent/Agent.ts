@@ -229,8 +229,18 @@ export const AgentView = (
             "Split",
             kids > 0 ? h.span.class("toggle-count").children(String(kids)) : false,
           ),
-        MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) =>
-          AppMessage.OpenedMenu({ target: `agent:${id}`, x, y }),
+        // Two ⋯: the header's own width (a container query) shows the folded one, which also carries Changes.
+        MoreButton(
+          h,
+          `More for ${titleOf(terminal)}`,
+          (x, y) => AppMessage.OpenedMenu({ target: `agent:${id}`, x, y }),
+          "more-wide",
+        ),
+        MoreButton(
+          h,
+          `More for ${titleOf(terminal)}, with Changes`,
+          (x, y) => AppMessage.OpenedMenu({ target: `agentf:${id}`, x, y }),
+          "more-fold",
         ),
       ],
     }),

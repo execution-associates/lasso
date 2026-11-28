@@ -1,0 +1,61 @@
+// The kinds of notification lasso sends, as lasso's notifications.md keeps
+// them, by the ids the server stores: a closed catalog, chosen per device. A choice never hides anything
+// from Now; it only decides what interrupts that device.
+
+export type NotifyKind = "agent_question" | "agent_permission" | "bot_ask" | "agent_done"
+
+export interface KindDef {
+  readonly id: NotifyKind
+  readonly label: string
+  readonly blurb: string
+  /** On for a newly added device. */
+  readonly byDefault: boolean
+  /** What it looks like on the lock screen. */
+  readonly preview: { readonly title: string; readonly body: string }
+}
+
+export const notifyKinds: ReadonlyArray<KindDef> = [
+  {
+    id: "agent_question",
+    label: "Agent questions",
+    blurb: "An agent asks you something (AskUserQuestion).",
+    byDefault: true,
+    preview: {
+      title: "lasso · Per-tab host for the file viewer",
+      body: "Which host should a tab with none follow? · 2 questions",
+    },
+  },
+  {
+    id: "agent_permission",
+    label: "Permission requests",
+    blurb: "An agent asks to run a tool.",
+    byDefault: true,
+    preview: {
+      title: "gate · Coverage for the gate tests",
+      body: "Allow: bun test packages/gate --coverage && rm -rf .cache/gate-test?",
+    },
+  },
+  {
+    id: "bot_ask",
+    label: "Bot asks",
+    blurb: "A bot asks you in its inbox.",
+    byDefault: true,
+    preview: {
+      title: "jessica · Cloudflare invoice",
+      body: "Pay the $240 Cloudflare invoice from the business card?",
+    },
+  },
+  {
+    id: "agent_done",
+    label: "Finished work",
+    blurb: "An agent is done. Off by default: Now has it when you look.",
+    byDefault: false,
+    preview: { title: "exa-site · OG images", body: "Done in 34m · 6 files changed" },
+  },
+]
+
+export const defaultKinds = (): Record<NotifyKind, boolean> =>
+  Object.fromEntries(notifyKinds.map((kind) => [kind.id, kind.byDefault])) as Record<
+    NotifyKind,
+    boolean
+  >

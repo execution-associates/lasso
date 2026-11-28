@@ -85,33 +85,51 @@ export const fixAccessApp = (name: string) =>
 
 // -------------------------------------------------------------------- push
 
-/** One of the admin's devices that takes Web Push. */
+/** One of the admin's devices that takes Web Push, and the kinds that interrupt it. */
 export const PushDevice = Schema.Struct({
   id: Schema.String,
   /** What the browser said it is, such as "Safari on iPhone". */
   name: Schema.String,
   /** When it was added, in epoch milliseconds. */
   added_at: Schema.Number,
+  /** Per kind (domain/notify.ts: agent_question, agent_permission, bot_ask, agent_done), whether it pushes. */
+  kinds: Schema.Record(Schema.String, Schema.Boolean),
 })
 export type PushDevice = typeof PushDevice.Type
 
 export const PushState = Schema.Struct({
   /** Whether this lasso's VAPID key is set. It never changes once it is. */
   key: Schema.Boolean,
+  /** The VAPID public key a browser subscribes with (base64url), when there is one. */
+  public_key: Schema.optionalKey(Schema.NullOr(Schema.String)),
   devices: Schema.Array(PushDevice),
 })
 export type PushState = typeof PushState.Type
 
-/** OWED: `GET /api/push` answers a `PushState`. */
+/** OWED: `GET /api/push` answers a `PushState`: the key, and every device with its kinds. */
 export const loadPush = () => send(Schema.decodeUnknownSync(PushState))("GET", "/api/push")
+
+/**
+ * OWED: `POST /api/push/devices {endpoint, keys: {p256dh, auth}, name}` adds
+ * this browser's subscription with the default kinds (all but agent_done).
+ * Answers `{device: PushDevice}`; the endpoint is never sent back.
+ */
+export const addDevice = (subscription: unknown, name: string) =>
+  send((body) => Schema.decodeUnknownSync(Schema.Struct({ device: PushDevice }))(body).device)(
+    "POST",
+    "/api/push/devices",
+    { ...(subscription as object), name },
+  )
+
+/** OWED: `PUT /api/push/devices/:id {kinds}`: the whole map of kinds for that device. Answers anything. */
+export const saveKinds = (id: string, kinds: Readonly<Record<string, boolean>>) =>
+  ignored("PUT", `/api/push/devices/${segment(id)}`, { kinds })
 
 /** OWED: `DELETE /api/push/devices/:id` forgets a device. Answers anything. */
 export const removeDevice = (id: string) => ignored("DELETE", `/api/push/devices/${segment(id)}`)
 
-const sentOf = Schema.decodeUnknownSync(Schema.Struct({ sent: Schema.optionalKey(Schema.Number) }))
-
-/** OWED: `POST /api/push/test`, no body: a test to every device. Answers `{sent?: number}`, how many took it. */
-export const testPush = () => send((body) => sentOf(body).sent ?? null)("POST", "/api/push/test")
+/** OWED: `POST /api/push/devices/:id/test`, no body: a test notification to that device. Answers anything. */
+export const testDevice = (id: string) => ignored("POST", `/api/push/devices/${segment(id)}/test`)
 
 // ---------------------------------------------------------------- machines
 

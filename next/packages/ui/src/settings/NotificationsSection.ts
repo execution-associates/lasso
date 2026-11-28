@@ -1,30 +1,56 @@
 import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
-import { agoLong } from "../domain/time.ts"
+import { type KindDef, notifyKinds } from "../domain/notify.ts"
+import { remember, remembered } from "../storage.ts"
 import { Mark } from "../ui.ts"
-import { loadPush, PushState, removeDevice, testPush } from "./client.ts"
+import {
+  addDevice,
+  loadPush,
+  type PushDevice,
+  PushState,
+  removeDevice,
+  saveKinds,
+  testDevice,
+} from "./client.ts"
 import { SettingsSectionEvents } from "./events.ts"
 
 export const NotificationsSectionMessage = UiSchema.TaggedEnum({
-  SucceededLoadPush: { push: PushState },
+  SucceededLoadPush: { push: PushState, here: Schema.NullOr(Schema.String) },
   FailedLoadPush: { reason: Schema.String, absent: Schema.Boolean },
+  ToggledKind: { device: Schema.String, kind: Schema.String },
+  SavedKinds: { reason: Schema.NullOr(Schema.String) },
   ClickedRemoveDevice: { id: Schema.String },
   SucceededRemoveDevice: { id: Schema.String },
-  FailedRemoveDevice: { reason: Schema.String },
-  ClickedSendTest: {},
-  SucceededTestPush: { sent: Schema.NullOr(Schema.Number) },
-  FailedTestPush: { reason: Schema.String },
+  ClickedSendTest: { id: Schema.String },
+  CompletedTest: { name: Schema.String, reason: Schema.NullOr(Schema.String) },
+  ClickedTurnOn: {},
+  TurnedOn: { device: Schema.NullOr(Schema.Any), reason: Schema.NullOr(Schema.String) },
+  Failed: { reason: Schema.String },
 })
 export type NotificationsSectionMessage = typeof NotificationsSectionMessage.Type
+const M = NotificationsSectionMessage
+
+/** Which device this browser is: the id the server gave its subscription, kept per browser. */
+const hereKey = "lasso.push.device"
 
 export const LoadPush = Command.make("settings/LoadPush", {}, () =>
   Effect.promise(async () => {
     const answer = await loadPush()
     return answer.ok
-      ? NotificationsSectionMessage.SucceededLoadPush({ push: answer.value })
-      : NotificationsSectionMessage.FailedLoadPush({ reason: answer.reason, absent: answer.absent })
+      ? M.SucceededLoadPush({ push: answer.value, here: remembered(hereKey) })
+      : M.FailedLoadPush({ reason: answer.reason, absent: answer.absent })
   }),
+)
+
+export const SaveKinds = Command.make(
+  "settings/SaveKinds",
+  { args: { id: Schema.String, kinds: Schema.Record(Schema.String, Schema.Boolean) } },
+  ({ id, kinds }) =>
+    Effect.promise(async () => {
+      const answer = await saveKinds(id, kinds)
+      return M.SavedKinds({ reason: answer.ok ? null : answer.reason })
+    }),
 )
 
 export const RemoveDevice = Command.make(
@@ -33,36 +59,111 @@ export const RemoveDevice = Command.make(
   ({ id }) =>
     Effect.promise(async () => {
       const answer = await removeDevice(id)
-      return answer.ok
-        ? NotificationsSectionMessage.SucceededRemoveDevice({ id })
-        : NotificationsSectionMessage.FailedRemoveDevice({ reason: answer.reason })
+      return answer.ok ? M.SucceededRemoveDevice({ id }) : M.Failed({ reason: answer.reason })
     }),
 )
 
-export const TestPush = Command.make("settings/TestPush", {}, () =>
-  Effect.promise(async () => {
-    const answer = await testPush()
-    return answer.ok
-      ? NotificationsSectionMessage.SucceededTestPush({ sent: answer.value })
-      : NotificationsSectionMessage.FailedTestPush({ reason: answer.reason })
-  }),
+export const TestDevice = Command.make(
+  "settings/TestDevice",
+  { args: { id: Schema.String, name: Schema.String } },
+  ({ id, name }) =>
+    Effect.promise(async () => {
+      const answer = await testDevice(id)
+      return M.CompletedTest({ name, reason: answer.ok ? null : answer.reason })
+    }),
+)
+
+const base64url = (text: string): Uint8Array<ArrayBuffer> => {
+  const padded = text
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .padEnd(Math.ceil(text.length / 4) * 4, "=")
+  return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0)) as Uint8Array<ArrayBuffer>
+}
+
+/** What this browser is, in a few words, for the device's name. */
+const browserName = (): string => {
+  const agent = navigator.userAgent
+  const browser = /Firefox\//.test(agent)
+    ? "Firefox"
+    : /Edg\//.test(agent)
+      ? "Edge"
+      : /Chrome\//.test(agent)
+        ? "Chrome"
+        : /Safari\//.test(agent)
+          ? "Safari"
+          : "A browser"
+  const system = /iPhone|iPad/.test(agent)
+    ? "iPhone"
+    : /Android/.test(agent)
+      ? "Android"
+      : /Mac OS X/.test(agent)
+        ? "Mac"
+        : /Windows/.test(agent)
+          ? "Windows"
+          : "Linux"
+  return `${browser} on ${system}`
+}
+
+/**
+ * Turns on Web Push here: asks the person, registers lasso's service worker,
+ * subscribes with the server's key and gives the subscription to the server.
+ */
+export const TurnOnPush = Command.make(
+  "settings/TurnOnPush",
+  { args: { key: Schema.String } },
+  ({ key }) =>
+    Effect.promise(async () => {
+      try {
+        if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+          return M.TurnedOn({ device: null, reason: "this browser has no Web Push" })
+        }
+        if ((await Notification.requestPermission()) !== "granted") {
+          return M.TurnedOn({ device: null, reason: "notifications are blocked for this site" })
+        }
+        const registration = await navigator.serviceWorker.register("/sw.js")
+        const subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: base64url(key),
+        })
+        const answer = await addDevice(subscription.toJSON(), browserName())
+        if (!answer.ok) return M.TurnedOn({ device: null, reason: answer.reason })
+        remember(hereKey, answer.value.id)
+        return M.TurnedOn({ device: answer.value, reason: null })
+      } catch (error) {
+        return M.TurnedOn({
+          device: null,
+          reason: error instanceof Error ? error.message : "could not subscribe",
+        })
+      }
+    }),
 )
 
 const NotificationsSectionProps = Schema.Struct({
-  /** The clock "added … ago" reads. */
+  /** The clock "added …" reads. */
   now: Schema.Number,
 })
 
 const NotificationsSectionModel = Schema.Struct({
   /** Null until the server has answered. */
   push: Schema.NullOr(PushState),
+  /** The device this browser is, when it is one. */
+  here: Schema.NullOr(Schema.String),
   /** The server has no Web Push yet. */
   absent: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
-  testing: Schema.Boolean,
+  turningOn: Schema.Boolean,
 })
 
-/** Settings › Notifications: this lasso's Web Push key, the admin's devices, and a test. */
+const addedOn = (at: number) =>
+  new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" })
+
+/**
+ * Settings › Notifications: kinds by devices. Each browser registered for Web
+ * Push picks which kinds interrupt it; a table at desktop widths (rows are
+ * kinds, columns devices), one section per device on a phone. Now shows
+ * everything either way.
+ */
 export const NotificationsSection = Html.component({
   name: "NotificationsSection",
   props: NotificationsSectionProps,
@@ -72,109 +173,257 @@ export const NotificationsSection = Html.component({
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ push: null, absent: false, error: null, testing: false }).run(LoadPush.make()),
+    $.set({ push: null, here: null, absent: false, error: null, turningOn: false }).run(
+      LoadPush.make(),
+    ),
   update: {
-    SucceededLoadPush: ($, { push }) => $.evolve({ push, absent: false }),
+    SucceededLoadPush: ($, { push, here }) =>
+      $.evolve({
+        push,
+        here: here !== null && push.devices.some((one) => one.id === here) ? here : null,
+        absent: false,
+      }),
     FailedLoadPush: ($, { reason, absent }) => $.evolve({ absent, error: absent ? null : reason }),
+    // Shown at once, sent whole; a refusal reads the devices again.
+    ToggledKind: ($, { device, kind }) => {
+      const push = $.model.push
+      const one = push?.devices.find((each) => each.id === device)
+      if (!push || !one) return $.model
+      const kinds = { ...one.kinds, [kind]: one.kinds[kind] !== true }
+      return $.evolve({
+        error: null,
+        push: {
+          ...push,
+          devices: push.devices.map((each) => (each.id === device ? { ...each, kinds } : each)),
+        },
+      }).run(SaveKinds.make({ id: device, kinds }))
+    },
+    SavedKinds: ($, { reason }) =>
+      reason === null ? $.model : $.evolve({ error: reason }).run(LoadPush.make()),
     ClickedRemoveDevice: ($, { id }) => $.evolve({ error: null }).run(RemoveDevice.make({ id })),
     SucceededRemoveDevice: ($, { id }) => {
-      const name = $.model.push?.devices.find((device) => device.id === id)?.name ?? "the device"
-      return $.run(LoadPush.make()).emit(SettingsSectionEvents.Noticed({ text: `Removed ${name}` }))
-    },
-    FailedRemoveDevice: ($, { reason }) => $.evolve({ error: reason }),
-    ClickedSendTest: ($) =>
-      $.model.testing ? $.model : $.evolve({ testing: true, error: null }).run(TestPush.make()),
-    SucceededTestPush: ($, { sent }) =>
-      $.evolve({ testing: false }).emit(
+      const push = $.model.push
+      const gone = push?.devices.find((one) => one.id === id)
+      return $.evolve({
+        push: push && { ...push, devices: push.devices.filter((one) => one.id !== id) },
+        here: $.model.here === id ? null : $.model.here,
+      }).emit(
         SettingsSectionEvents.Noticed({
-          text:
-            sent === null
-              ? "Sent a test notification"
-              : sent === 1
-                ? "Sent a test to one device"
-                : `Sent a test to ${sent} devices`,
+          text: `Removed ${gone?.name ?? "the device"}. It gets no more notifications.`,
         }),
-      ),
-    FailedTestPush: ($, { reason }) => $.evolve({ testing: false, error: reason }),
+      )
+    },
+    ClickedSendTest: ($, { id }) => {
+      const device = $.model.push?.devices.find((one) => one.id === id)
+      return device
+        ? $.evolve({ error: null }).run(TestDevice.make({ id, name: device.name }))
+        : $.model
+    },
+    CompletedTest: ($, { name, reason }) =>
+      reason === null
+        ? $.emit(SettingsSectionEvents.Noticed({ text: `Sent a test notification to ${name}.` }))
+        : $.evolve({ error: reason }),
+    ClickedTurnOn: ($) => {
+      const key = $.model.push?.public_key
+      return key
+        ? $.evolve({ turningOn: true, error: null }).run(TurnOnPush.make({ key }))
+        : $.evolve({ error: "this lasso has no push key yet" })
+    },
+    TurnedOn: ($, { device, reason }) => {
+      if (reason !== null || device === null) return $.evolve({ turningOn: false, error: reason })
+      const added = device as PushDevice
+      const push = $.model.push
+      return $.evolve({
+        turningOn: false,
+        here: added.id,
+        push: push && {
+          ...push,
+          devices: [...push.devices.filter((one) => one.id !== added.id), added],
+        },
+      }).emit(SettingsSectionEvents.Noticed({ text: "Notifications are on for this browser." }))
+    },
+    Failed: ($, { reason }) => $.evolve({ error: reason }),
   },
   view: (h, model) => {
     const push = model.push
+    const head = h.div.class("section-head").children(
+      h.h2.class("section-label").children("Notifications"),
+      h.span
+        .class("muted small")
+        .children("What interrupts each device. Now shows everything either way."),
+      h.span.class("bar-spacer"),
+      push !== null &&
+        model.here === null &&
+        h.button
+          .class("button button-small button-primary")
+          .attr("type", "button")
+          .disabled(model.turningOn)
+          .on("click", M.ClickedTurnOn())
+          .children(model.turningOn ? "Turning on…" : "Turn on for this browser"),
+    )
+    const error =
+      model.error !== null &&
+      h.p.class("hint text-error").attr("role", "alert").children(model.error)
+    if (push === null) {
+      return h.div
+        .class("settings-body")
+        .children(
+          h.section
+            .class("setup-section")
+            .children(
+              head,
+              error,
+              model.absent
+                ? h.p
+                    .class("empty")
+                    .attr("role", "status")
+                    .children("Not available yet: this lasso does not send Web Push.")
+                : model.error === null && h.p.class("empty").children("Reading the devices…"),
+            ),
+        )
+    }
+    const devices = push.devices
+    const name = (device: PushDevice) =>
+      device.id === model.here ? `This browser · ${device.name}` : device.name
+    const preview = (kind: KindDef) =>
+      h.div
+        .class("notif-preview")
+        .attr("aria-label", `Looks like: ${kind.preview.title}. ${kind.preview.body}`)
+        .children(
+          h.span.class("notif-app").attr("aria-hidden", "true").children("L"),
+          h.span
+            .class("notif-text")
+            .attr("aria-hidden", "true")
+            .children(
+              h.span.class("notif-title").children(kind.preview.title),
+              h.span.class("notif-body").children(kind.preview.body),
+            ),
+        )
+    const kindSwitch = (device: PushDevice, kind: KindDef) =>
+      h.input
+        .attr("type", "checkbox")
+        .attr("role", "switch")
+        .class("check-box")
+        .attr("aria-label", `${kind.label} on ${name(device)}`)
+        .checked(device.kinds[kind.id] === true)
+        .on("change", M.ToggledKind({ device: device.id, kind: kind.id }))
+    const actions = (device: PushDevice) =>
+      h.span.class("device-actions").children(
+        h.button
+          .class("link-button")
+          .attr("type", "button")
+          .attr("aria-label", `Send a test to ${name(device)}`)
+          .on("click", M.ClickedSendTest({ id: device.id }))
+          .children("Send a test"),
+        h.button
+          .class("link-button")
+          .attr("type", "button")
+          .attr("aria-label", `Remove ${name(device)}`)
+          .on("click", M.ClickedRemoveDevice({ id: device.id }))
+          .children("Remove"),
+      )
     return h.div.class("settings-body").children(
       h.section.class("setup-section").children(
-        h.div.class("section-head").children(
-          h.h2.class("section-label").children("Web Push"),
-          push !== null &&
-            h.button
-              .class("button button-small")
-              .attr("type", "button")
-              .disabled(push.devices.length === 0 || model.testing)
-              .on("click", NotificationsSectionMessage.ClickedSendTest())
-              .children(model.testing ? "Sending…" : "Send a test"),
-        ),
-        model.error !== null &&
-          h.p.class("hint text-error").attr("role", "alert").children(model.error),
-        model.absent
+        head,
+        error,
+        devices.length === 0
           ? h.p
               .class("empty")
-              .attr("role", "status")
-              .children("Not available yet: this lasso does not send Web Push.")
-          : push === null
-            ? model.error === null && h.p.class("empty").children("Reading the devices…")
-            : [
-                h.dl
-                  .class("dl")
-                  .children(
-                    h.div
-                      .class("dl-row")
-                      .children(
-                        h.dt.children("Push key"),
-                        h.dd.children(
-                          h.span
-                            .class("state")
-                            .children(
-                              Mark(h, push.key ? "running" : "error"),
-                              push.key ? "this lasso's key is set; it never changes" : "missing",
-                            ),
+              .children(
+                "No devices yet. Turn it on here, or open lasso on a phone and allow notifications.",
+              )
+          : h.div.class("notif-grid-wrap table-wrap").children(
+              h.table.class("table notif-grid").children(
+                h.thead.children(
+                  h.tr.children(
+                    h.th.attr("scope", "col").children("Kind"),
+                    devices.map((device) =>
+                      h.th
+                        .key(device.id)
+                        .attr("scope", "col")
+                        .class("notif-device")
+                        .children(
+                          h.span.class("notif-device-name").children(name(device)),
+                          h.span.class("muted small").children(`added ${addedOn(device.added_at)}`),
+                          actions(device),
                         ),
+                    ),
+                  ),
+                ),
+                h.tbody.children(
+                  notifyKinds.map((kind) =>
+                    h.tr.key(kind.id).children(
+                      h.th
+                        .attr("scope", "row")
+                        .class("notif-kind")
+                        .children(
+                          h.span.class("notif-kind-label").children(kind.label),
+                          h.span.class("muted small").children(kind.blurb),
+                          preview(kind),
+                        ),
+                      devices.map((device) =>
+                        h.td.key(device.id).class("notif-cell").children(kindSwitch(device, kind)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        // On a phone: a section per device.
+        h.div.class("notif-phone").children(
+          devices.map((device) =>
+            h.section
+              .key(device.id)
+              .class("notif-phone-device")
+              .attr("aria-label", name(device))
+              .children(
+                h.div
+                  .class("notif-phone-head")
+                  .children(
+                    h.h3.class("notif-device-name").children(name(device)),
+                    h.span.class("muted small").children(`added ${addedOn(device.added_at)}`),
+                    actions(device),
+                  ),
+                h.ul.class("plain-list").children(
+                  notifyKinds.map((kind) =>
+                    h.li
+                      .key(kind.id)
+                      .class("notif-phone-kind")
+                      .children(
+                        h.label
+                          .class("notif-phone-label")
+                          .children(
+                            h.span.class("notif-kind-label").children(kind.label),
+                            h.span.class("muted small").children(kind.blurb),
+                            kindSwitch(device, kind),
+                          ),
+                        preview(kind),
                       ),
                   ),
-                h.p
-                  .class("section-intro")
-                  .children(
-                    "Your devices. A client's device gets push only for their bot, and is not listed here.",
-                  ),
-                push.devices.length === 0
-                  ? h.p
-                      .class("empty")
-                      .children("No devices yet. Open lasso on a phone and allow notifications.")
-                  : h.ul
-                      .class("plain-list")
-                      .attr("aria-label", "Devices")
-                      .children(
-                        push.devices.map((device) =>
-                          h.li
-                            .key(device.id)
-                            .class("plain-row")
-                            .children(
-                              h.span.children(device.name),
-                              h.span
-                                .class("muted small")
-                                .children(`added ${agoLong(h.props.now, device.added_at)}`),
-                              h.button
-                                .class("link-button")
-                                .attr("type", "button")
-                                .attr("aria-label", `Remove ${device.name}`)
-                                .on(
-                                  "click",
-                                  NotificationsSectionMessage.ClickedRemoveDevice({
-                                    id: device.id,
-                                  }),
-                                )
-                                .children("Remove"),
-                            ),
-                        ),
-                      ),
-              ],
+                ),
+              ),
+          ),
+        ),
+        h.dl
+          .class("dl")
+          .children(
+            h.div
+              .class("dl-row")
+              .children(
+                h.dt.children("Push key"),
+                h.dd.children(
+                  h.span
+                    .class("state")
+                    .children(
+                      Mark(h, push.key ? "running" : "error"),
+                      push.key ? "this lasso's key is set; it never changes" : "missing",
+                    ),
+                ),
+              ),
+          ),
+        h.p
+          .class("section-intro")
+          .children("A client's device gets push only for their bot, and is not listed here."),
       ),
     )
   },

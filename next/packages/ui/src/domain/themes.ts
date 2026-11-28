@@ -85,12 +85,12 @@ export const ThemeDef = Schema.Struct({
 })
 export type ThemeDef = typeof ThemeDef.Type
 
-/** The type lasso loads for every theme today (src/web/src/index.css's @fontsource imports). */
+/** The type lasso loads for every theme: Space Grotesk, Space Mono and JetBrains Mono. */
 const lassoFonts = {
   sans: '"Space Grotesk", "Geist", system-ui, sans-serif',
   mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
   label: '"Space Mono", "JetBrains Mono", ui-monospace, monospace',
-  display: '"Doto", "Space Grotesk", system-ui, sans-serif',
+  display: '"Space Grotesk", system-ui, sans-serif',
 }
 
 const wallpaper = (theme: string, file: string, label: string): Wallpaper => ({
@@ -143,7 +143,7 @@ export const executionAssociates: ThemeDef = {
     brightWhite: "#fdf6fa",
   },
   fonts: lassoFonts,
-  texture: "full",
+  texture: "subtle",
   backdrop: "01-golden-hour",
   dim: 0.7,
   wallpapers: [
@@ -201,7 +201,7 @@ export const orangeCountyAi: ThemeDef = {
     brightWhite: "#3d4f5c",
   },
   fonts: lassoFonts,
-  texture: "full",
+  texture: "subtle",
   backdrop: "06-laguna-cliffs",
   dim: 0.7,
   wallpapers: [
@@ -252,6 +252,25 @@ export const contrast = (a: string, b: string): number => {
 }
 
 /**
+ * The theme's muted text, moved toward its body text only as far as it takes
+ * to read at 4.5:1 (with a margin) on every surface it is drawn on, the
+ * selected row's tint included. Orange County AI's subtext0 needs a step on
+ * paper; Execution Associates' is left as it is.
+ */
+export const legibleMuted = (theme: ThemeDef): string => {
+  const u = theme.ui
+  const surfaces = [u.panelBg, u.surface0, u.surfaceDim].flatMap((one) => [
+    one,
+    mix(one, u.text, 0.1),
+  ])
+  for (let t = 0; t <= 1; t += 0.05) {
+    const muted = mix(u.subtext0, u.text, t)
+    if (surfaces.every((one) => contrast(muted, one) >= 4.75)) return muted
+  }
+  return u.text
+}
+
+/**
  * The custom properties the chrome paints from, as lasso maps a palette onto
  * its tokens (src/theme.go cssVars: bg, panel, border, fg, muted, accent,
  * good, warn, bad), plus the ANSI colours the terminals draw with.
@@ -268,7 +287,7 @@ export const themeVars = (theme: ThemeDef): Record<string, string> => {
     "--white": u.text,
     "--fg": u.text,
     "--text": mix(u.text, u.panelBg, 0.08),
-    "--muted": u.subtext0,
+    "--muted": legibleMuted(theme),
     "--peach": u.accent,
     "--magenta": a.magenta,
     "--coral": u.red,

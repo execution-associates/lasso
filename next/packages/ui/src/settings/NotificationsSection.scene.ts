@@ -1,6 +1,6 @@
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { PushState } from "./client.ts"
 import { SettingsSectionEvents } from "./events.ts"
@@ -9,68 +9,104 @@ import {
   NotificationsSection,
   NotificationsSectionMessage,
   RemoveDevice,
-  TestPush,
+  SaveKinds,
+  TestDevice,
+  TurnOnPush,
 } from "./NotificationsSection.ts"
 
 const now = Date.UTC(2026, 10, 28, 12)
+const kinds = { agent_question: true, agent_permission: true, bot_ask: true, agent_done: false }
 const push: PushState = {
   key: true,
+  public_key:
+    "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U",
   devices: [
-    { id: "d1", name: "Safari on iPhone", added_at: now - 2 * 86_400_000 },
-    { id: "d2", name: "Chrome on Mac", added_at: now - 5 * 60_000 },
+    { id: "d1", name: "Safari on iPhone", added_at: now - 2 * 86_400_000, kinds },
+    { id: "d2", name: "Chrome on Mac", added_at: now - 5 * 60_000, kinds },
   ],
 }
 
 const button = (name: string) => HtmlLocator.role("button", { name })
-const devices = HtmlLocator.role("list", { name: "Devices" })
+const gridButton = (name: string) => Locator.inside(grid, button(name))
+// The grid and the phone's sections are both on the page (CSS shows one): the grid's are asked for.
+const grid = HtmlLocator.role("table")
+const kindSwitch = (name: string) => Locator.inside(grid, HtmlLocator.role("switch", { name }))
+const loaded = NotificationsSectionMessage.SucceededLoadPush({ push, here: null })
 
 describe("NotificationsSection", () => {
-  it.effect("shows the push key and the devices, with when each was added", () =>
+  it.effect(
+    "is kinds by devices: each device's switch per kind, Finished work off by default",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(NotificationsSection, { now })
+        s.resolve(LoadPush, loaded)
+          .expect(HtmlLocator.role("columnheader", { name: /Safari on iPhone/ }))
+          .toExist()
+          .expect(kindSwitch("Agent questions on Chrome on Mac"))
+          .toBeChecked()
+          .expect(kindSwitch("Finished work on Chrome on Mac"))
+          .toBeChecked(false)
+          .expect(HtmlLocator.role("definition"))
+          .toHaveText(/key is set/)
+      }),
+  )
+
+  it.effect("a switch sends the device's whole map of kinds", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(NotificationsSection, { now })
-      s.expect(button("Send a test")).toBeAbsent()
-      s.resolve(LoadPush, NotificationsSectionMessage.SucceededLoadPush({ push }))
-        .expect(HtmlLocator.role("definition"))
-        .toHaveText(/key is set/)
-        .expect(devices)
-        .toHaveText(/Safari on iPhone.*added 2 days ago.*Chrome on Mac.*added 5 min ago/s)
+      s.resolve(LoadPush, loaded)
+        .click(kindSwitch("Finished work on Safari on iPhone"))
+        .expectExact(SaveKinds)
+      assert.deepStrictEqual(s.pending[0]!.command.args, {
+        id: "d1",
+        kinds: { ...kinds, agent_done: true },
+      })
+      s.resolve(SaveKinds, NotificationsSectionMessage.SavedKinds({ reason: null }))
+        .expect(kindSwitch("Finished work on Safari on iPhone"))
+        .toBeChecked()
     }),
   )
 
-  it.effect("sends a test, and removes a device", () =>
+  it.effect("sends a test to one device, and removes one", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(NotificationsSection, { now })
-      s.resolve(LoadPush, NotificationsSectionMessage.SucceededLoadPush({ push }))
-      s.click(button("Send a test")).expectExact(TestPush)
-      s.resolve(TestPush, NotificationsSectionMessage.SucceededTestPush({ sent: 2 })).emitted(
-        SettingsSectionEvents.Noticed({ text: "Sent a test to 2 devices" }),
+      s.resolve(LoadPush, loaded)
+        .click(gridButton("Send a test to Chrome on Mac"))
+        .expectExact(TestDevice)
+      s.resolve(
+        TestDevice,
+        NotificationsSectionMessage.CompletedTest({ name: "Chrome on Mac", reason: null }),
+      ).emitted(
+        SettingsSectionEvents.Noticed({ text: "Sent a test notification to Chrome on Mac." }),
       )
-      s.click(button("Remove Chrome on Mac")).expectExact(RemoveDevice)
+      s.click(gridButton("Remove Chrome on Mac")).expectExact(RemoveDevice)
       s.resolve(RemoveDevice, NotificationsSectionMessage.SucceededRemoveDevice({ id: "d2" }))
-        .emitted(SettingsSectionEvents.Noticed({ text: "Removed Chrome on Mac" }))
-        .resolve(
-          LoadPush,
-          NotificationsSectionMessage.SucceededLoadPush({
-            push: { ...push, devices: [push.devices[0]!] },
+        .emitted(
+          SettingsSectionEvents.Noticed({
+            text: "Removed Chrome on Mac. It gets no more notifications.",
           }),
         )
-        .expect(devices)
-        .toHaveText(/Safari on iPhone/)
         .expect(button("Remove Chrome on Mac"))
         .toBeAbsent()
     }),
   )
 
-  it.effect("with no devices, a test cannot be sent", () =>
+  it.effect("turns on for this browser with the server's key, and names it once it is one", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(NotificationsSection, { now })
+      s.resolve(LoadPush, loaded).click(button("Turn on for this browser")).expectExact(TurnOnPush)
+      assert.deepStrictEqual(s.pending[0]!.command.args, { key: push.public_key })
       s.resolve(
-        LoadPush,
-        NotificationsSectionMessage.SucceededLoadPush({ push: { key: true, devices: [] } }),
+        TurnOnPush,
+        NotificationsSectionMessage.TurnedOn({
+          device: { id: "d3", name: "Firefox on Linux", added_at: now, kinds },
+          reason: null,
+        }),
       )
-        .expect(button("Send a test"))
-        .toBeDisabled()
-        .expect(Locator.text("No devices yet. Open lasso on a phone and allow notifications."))
+        .emitted(SettingsSectionEvents.Noticed({ text: "Notifications are on for this browser." }))
+        .expect(button("Turn on for this browser"))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("columnheader", { name: /This browser · Firefox on Linux/ }))
         .toExist()
     }),
   )
@@ -84,8 +120,6 @@ describe("NotificationsSection", () => {
       )
         .expect(HtmlLocator.role("status"))
         .toHaveText(/Not available yet/)
-        .expect(devices)
-        .toBeAbsent()
     }),
   )
 })

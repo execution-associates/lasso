@@ -1,12 +1,19 @@
 import { Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand } from "@effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
+import { Icon, type IconName } from "../icons.ts"
 
 /** One item of a row's menu. `danger` items are set apart. */
 export const MenuItem = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
   danger: Schema.Boolean,
+  /** An icon before the label (one of icons.ts). */
+  icon: Schema.optional(Schema.Literals(["sun", "moon", "system", "check", "settings"])),
+  /** Set on a group of choices: the item is a radio, with a check when it is the current one. */
+  checked: Schema.optional(Schema.Boolean),
+  /** Set the item apart with a rule above it, without the danger colour. */
+  apart: Schema.optional(Schema.Boolean),
 })
 export type MenuItem = typeof MenuItem.Type
 
@@ -137,9 +144,18 @@ export const Menu = Html.component({
           h.div.class("menu-label").children(label),
           items.map((item, index) => {
             const button = h.button
-              .class("menu-item", item.danger && "menu-item-danger")
+              .class(
+                "menu-item",
+                item.danger && "menu-item-danger",
+                item.apart === true && "menu-item-apart",
+                item.icon !== undefined && "menu-item-icon",
+              )
               .attr("type", "button")
-              .attr("role", "menuitem")
+              .attr("role", item.checked !== undefined ? "menuitemradio" : "menuitem")
+              .attr(
+                "aria-checked",
+                item.checked === undefined ? undefined : item.checked ? "true" : "false",
+              )
               .on("click", MenuMessage.ClickedItem({ id: item.id }))
               .on(
                 "keydown",
@@ -149,7 +165,12 @@ export const Menu = Html.component({
                     : MenuMessage.PressedKey({ key, index }),
                 { preventDefault: true },
               )
-              .children(item.label)
+              .children(
+                item.icon !== undefined && Icon(h, item.icon as IconName),
+                h.span.class("menu-item-label").children(item.label),
+                item.checked !== undefined &&
+                  h.span.class("menu-check").children(item.checked && Icon(h, "check")),
+              )
             const ref = refs[index]
             return ref ? button.ref(ref) : button
           }),

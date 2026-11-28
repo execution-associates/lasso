@@ -41,7 +41,7 @@ import {
   StartTerminal,
   TrustFolder,
 } from "./commands.ts"
-import { STRENGTH } from "./domain/character.ts"
+import { PLATE, STRENGTH } from "./domain/character.ts"
 import {
   agentById,
   agents,
@@ -238,8 +238,35 @@ const menuItemsOf = (
   model: AppModel,
   target: string,
 ): { label: string; items: ReadonlyArray<MenuItem> } => {
-  const [kind, id = ""] = target.split(/:(.*)/s)
+  const [raw = "", id = ""] = target.split(/:(.*)/s)
+  // "agentf"/"botf": the ⋯ of a header too narrow for its toggles, which it then carries.
+  const folded = raw === "agentf" || raw === "botf"
+  const kind = folded ? raw.slice(0, -1) : raw
   const here = placeOf(model.route)
+  if (kind === "appearance") {
+    const mode = model.appearance.mode
+    return {
+      label: "Appearance",
+      items: [
+        {
+          id: "system",
+          label: "System",
+          danger: false,
+          icon: "system",
+          checked: mode === "system",
+        },
+        { id: "light", label: "Light", danger: false, icon: "sun", checked: mode === "light" },
+        { id: "dark", label: "Dark", danger: false, icon: "moon", checked: mode === "dark" },
+        {
+          id: "settings",
+          label: "Appearance settings…",
+          danger: false,
+          icon: "settings",
+          apart: true,
+        },
+      ],
+    }
+  }
   if (kind === "agent") {
     const terminal = agentById(model.world, id)
     if (!terminal) return { label: id, items: [] }
@@ -249,7 +276,7 @@ const menuItemsOf = (
       items: [
         ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
         // On a phone the header keeps its room for the title: Changes is here.
-        ...(onPage && model.narrow && (model.world.changes[terminal.address]?.files.length ?? 0) > 0
+        ...(onPage && folded && (model.world.changes[terminal.address]?.files.length ?? 0) > 0
           ? [
               {
                 id: "changes",
@@ -288,7 +315,7 @@ const menuItemsOf = (
     items: [
       ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
       // On a phone the header has no room for the toggle; its places are here.
-      ...(onPage && model.narrow
+      ...(onPage && folded
         ? [
             { id: "nav:threads", label: "Chat", danger: false },
             { id: "nav:jobs", label: "Jobs", danger: false },
@@ -773,7 +800,14 @@ export const App = Html.component({
       case "DismissedMenu":
         return model.menu?.n === message.n ? $.set({ ...model, menu: null }) : model
       case "ChoseMenu": {
-        const [kind, id = ""] = message.target.split(/:(.*)/s)
+        const [raw = "", id = ""] = message.target.split(/:(.*)/s)
+        const kind = raw === "agentf" || raw === "botf" ? raw.slice(0, -1) : raw
+        if (kind === "appearance") {
+          if (message.id === "settings") return $.set(model).run(go(settingsRoute("appearance")))
+          return message.id === "system" || message.id === "light" || message.id === "dark"
+            ? restyle({ ...model, appearance: { ...model.appearance, mode: message.id } })
+            : $.set(model)
+        }
         if (kind === "agent") {
           switch (message.id) {
             case "open":
@@ -1878,7 +1912,8 @@ export const App = Html.component({
               painting: xtermTheme(theme),
             },
             onEmit: {
-              OpenedMenu: ({ x, y }) => AppMessage.OpenedMenu({ target: `bot:${bot.name}`, x, y }),
+              OpenedMenu: ({ x, y, folded }) =>
+                AppMessage.OpenedMenu({ target: `${folded ? "botf" : "bot"}:${bot.name}`, x, y }),
               ToggledThreads: () => AppMessage.ToggledThreads(),
               SettledAsk: ({ ask }) => AppMessage.SettledAsk({ ask }),
               ChangedBot: () => AppMessage.ChangedBot(),
@@ -1912,6 +1947,7 @@ export const App = Html.component({
         colorScheme: theme.scheme,
         "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
         "--fx-glow": model.fx.glow ? `url("${model.fx.glow}")` : "none",
+        "--plate-a": `${Math.round(PLATE * 100)}%`,
         "--fx-k": String(STRENGTH[prefs.texture] * (theme.scheme === "light" ? 0.6 : 1)),
         backgroundImage: wallpaper
           ? `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.image}")`

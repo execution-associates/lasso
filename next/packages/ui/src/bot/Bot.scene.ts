@@ -87,7 +87,7 @@ describe("BotPage", () => {
         .expect(button("Start"))
         .toBeAbsent()
         .click(button("More for stub"))
-        .emitted(BotPageEvents.OpenedMenu({ x: 0, y: 0 }))
+        .emitted(BotPageEvents.OpenedMenu({ x: 0, y: 0, folded: false }))
     }),
   )
 
