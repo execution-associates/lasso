@@ -1,29 +1,6 @@
-import { Fleet, type Terminal } from "@lasso/protocol"
-import { Effect, Queue, Schema, Stream } from "effect"
+import { Fleet, kindLabel, parseQuestion, type Question, Terminal } from "@lasso/protocol"
 
-export { Fleet, type Terminal }
-
-const decodeFleet = Schema.decodeUnknownSync(Fleet)
-
-/** The server's fleet, whole on every change, for as long as it is read. */
-export const fleetChanges: Stream.Stream<Fleet> = Stream.callback<Fleet>(
-  Effect.fnUntraced(function* (queue) {
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        const source = new EventSource("/api/fleet")
-        source.onmessage = (event) => {
-          try {
-            Queue.offerUnsafe(queue, decodeFleet(JSON.parse(event.data)))
-          } catch {
-            // A frame that does not decode is skipped; the next one is whole.
-          }
-        }
-        return source
-      }),
-      (source) => Effect.sync(() => source.close()),
-    )
-  }),
-)
+export { Fleet, Terminal }
 
 /** What the dot beside a terminal says. */
 export type Attention = "needs-you" | "working" | "done" | "error" | "quiet"
@@ -70,4 +47,91 @@ export const byProject = (terminals: ReadonlyArray<Terminal>): ReadonlyArray<Pro
     else groups.set(name, [terminal])
   }
   return [...groups].map(([name, list]) => ({ name, terminals: list }))
+}
+
+/** The turn each finished terminal was at when the person last looked, by address. */
+export type Seen = Readonly<Record<string, number>>
+
+const oldestFirst = (a: Terminal, b: Terminal) => (a.statusMs ?? 0) - (b.statusMs ?? 0)
+
+/** Terminals blocked on the person, the longest wait first. */
+export const asking = (terminals: ReadonlyArray<Terminal>): ReadonlyArray<Terminal> =>
+  terminals
+    .filter((terminal) => terminal.live && attention(terminal) === "needs-you")
+    .sort(oldestFirst)
+
+/** Terminals that finished or failed a turn the person has not looked at. */
+export const finished = (terminals: ReadonlyArray<Terminal>, seen: Seen): ReadonlyArray<Terminal> =>
+  terminals
+    .filter(
+      (terminal) =>
+        terminal.live &&
+        (attention(terminal) === "done" || attention(terminal) === "error") &&
+        seen[terminal.address] !== terminal.turn,
+    )
+    .sort(oldestFirst)
+
+/** What needs the person, most urgent first: questions, then finished work. */
+export const queue = (terminals: ReadonlyArray<Terminal>, seen: Seen): ReadonlyArray<Terminal> => [
+  ...asking(terminals),
+  ...finished(terminals, seen),
+]
+
+export const working = (terminals: ReadonlyArray<Terminal>): ReadonlyArray<Terminal> =>
+  terminals.filter((terminal) => terminal.live && attention(terminal) === "working")
+
+/** Live terminals that neither need the person nor are working. */
+export const quiet = (terminals: ReadonlyArray<Terminal>, seen: Seen): ReadonlyArray<Terminal> => {
+  const busy = new Set([...queue(terminals, seen), ...working(terminals)])
+  return terminals.filter((terminal) => terminal.live && !busy.has(terminal))
+}
+
+/** The next terminal that needs the person, other than the one on stage. */
+export const nextNeedingYou = (
+  terminals: ReadonlyArray<Terminal>,
+  seen: Seen,
+  focused: string | null,
+): Terminal | undefined => queue(terminals, seen).find((terminal) => terminal.address !== focused)
+
+/** The terminals worth a miniature beside the stage, most urgent first. */
+export const peeks = (
+  terminals: ReadonlyArray<Terminal>,
+  seen: Seen,
+  focused: string | null,
+  limit = 4,
+): ReadonlyArray<Terminal> =>
+  [...queue(terminals, seen), ...working(terminals)]
+    .filter((terminal) => terminal.address !== focused)
+    .slice(0, limit)
+
+/** `seen` once the person has looked at a terminal. */
+export const look = (terminals: ReadonlyArray<Terminal>, seen: Seen, address: string): Seen => {
+  const terminal = terminals.find((one) => one.address === address)
+  return terminal ? { ...seen, [address]: terminal.turn } : seen
+}
+
+/** Whether lasso started the terminal, and so may close it. */
+export const startedByLasso = (terminal: Terminal): boolean => kindLabel in terminal.labels
+
+/** The question a terminal is blocked on, when its status carries one. */
+export const questionOf = (terminal: Terminal): Question | undefined =>
+  attention(terminal) === "needs-you" && terminal.status?.kind === "question"
+    ? parseQuestion(terminal.status.msg)
+    : undefined
+
+/** One line for a card: the program's own message, else what its state means. */
+export const summary = (terminal: Terminal): string => {
+  if (terminal.status?.msg) return terminal.status.msg
+  switch (attention(terminal)) {
+    case "needs-you":
+      return terminal.status?.kind === "permission"
+        ? "Waiting for permission."
+        : "Waiting for your answer."
+    case "done":
+      return "Finished."
+    case "error":
+      return "Stopped on an error."
+    default:
+      return ""
+  }
 }
