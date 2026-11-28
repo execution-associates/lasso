@@ -11,6 +11,8 @@ import { CheckoutError, checkoutName, createCheckout, removeCheckout } from "./c
 import { FleetWatch } from "./fleet.ts"
 import { refuse } from "./guard.ts"
 import { fromLoginShell } from "./launch.ts"
+import { serveLlm } from "./llm/gateway.ts"
+import { listProviders, saveProviders } from "./llm/providers.ts"
 import { agentTools, serveMcp } from "./mcp.ts"
 import { ModelsError, readModels, validateModels, writeModels } from "./models.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
@@ -581,6 +583,24 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       }
       if (url.pathname === "/api/agents" && request.method === "POST") {
         return startAgent(request)
+      }
+      // The model gateway: a session's requests for a model that is not
+      // Anthropic's. Local only, like every door that spends a provider's key.
+      if (url.pathname.startsWith("/llm/")) {
+        return role === "local"
+          ? serveLlm(request, url.pathname.slice(4), { db: store })
+          : new Response("not found", { status: 404 })
+      }
+      if (url.pathname === "/api/providers") {
+        try {
+          if (request.method === "GET") return json({ providers: listProviders(store) })
+          if (request.method === "PUT") {
+            const body = (await request.json()) as { providers?: unknown }
+            return json({ providers: saveProviders(store, body.providers ?? body) })
+          }
+        } catch (error) {
+          return json({ error: error instanceof Error ? error.message : "could not save" }, 400)
+        }
       }
       // For agents, on the local listener only: a bot reaches it through gate,
       // which decides which bot may use which tool.
