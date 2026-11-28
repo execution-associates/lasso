@@ -18,6 +18,7 @@ import {
   questionsOf,
   quiet,
   startedByLasso,
+  starterOf,
   statusLine,
   terminalOfBot,
   titleOf,
@@ -69,6 +70,33 @@ describe("what needs the person", () => {
 })
 
 describe("an agent's dialog", () => {
+  it("asks every question of a dialog when the server read them from the transcript", () => {
+    const questions = [
+      {
+        header: "Fallback",
+        text: "Keep POST /api/host?",
+        options: ["Keep", "Remove"],
+        multi: false,
+      },
+      {
+        header: "Handlers",
+        text: "Which handlers follow the tab?",
+        options: ["file-stat", "file-write"],
+        multi: true,
+      },
+    ]
+    const asking = terminal("t1", {
+      status: {
+        state: "blocked",
+        kind: "question",
+        msg: "answer: Keep POST /api/host? (Keep · Remove)",
+        questions,
+      },
+      statusMs: 1,
+    })
+    expect(questionsOf(asking)).toEqual(questions)
+  })
+
   it("reads a question from its status, as one question", () => {
     const asking = blocked("t1", 1, "answer: Keep it? (Keep · Drop · Ask me)")
     expect(questionOf(asking)).toEqual({ text: "Keep it?", options: ["Keep", "Drop", "Ask me"] })
@@ -131,6 +159,18 @@ describe("names and groups", () => {
 })
 
 describe("child terminals", () => {
+  it("nest by herdr-core's own parent too: an agent's hc run --bg child, started by the agent", () => {
+    const parent = terminal("t1", { labels: lassos })
+    const kid = terminal("t2", { program: "bash", parent: "t1" })
+    const fleet = world(parent, kid)
+    expect(addresses(agents(fleet))).toEqual(["t1"])
+    expect(addresses(childrenOf(fleet, "t1"))).toEqual(["t2"])
+    expect(starterOf(kid)).toBe("agent")
+    expect(starterOf(terminal("t3", { labels: { "lasso.parent": "t1", "lasso.by": "you" } }))).toBe(
+      "you",
+    )
+  })
+
   it("nest under their parent and leave the top level", () => {
     const parent = terminal("t1", { labels: lassos })
     const kid = terminal("t2", { program: "bash", labels: { "lasso.parent": "t1" }, createdMs: 2 })

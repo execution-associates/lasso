@@ -115,11 +115,32 @@ export const TurnOnPush = Command.make(
   ({ key }) =>
     Effect.promise(async () => {
       try {
-        if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-          return M.TurnedOn({ device: null, reason: "this browser has no Web Push" })
+        const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+        const standalone =
+          window.matchMedia?.("(display-mode: standalone)").matches === true ||
+          (navigator as { standalone?: boolean }).standalone === true
+        if (
+          !("serviceWorker" in navigator) ||
+          !("PushManager" in window) ||
+          !("Notification" in window)
+        ) {
+          return M.TurnedOn({
+            device: null,
+            reason:
+              ios && !standalone
+                ? "On iPhone and iPad, notifications work only from lasso added to the Home Screen: Share, then Add to Home Screen, and turn them on there."
+                : "This browser cannot take Web Push notifications.",
+          })
         }
-        if ((await Notification.requestPermission()) !== "granted") {
-          return M.TurnedOn({ device: null, reason: "notifications are blocked for this site" })
+        const permission = await Notification.requestPermission()
+        if (permission !== "granted") {
+          return M.TurnedOn({
+            device: null,
+            reason:
+              permission === "denied"
+                ? "Notifications are blocked for this site. Allow them in the browser's site settings, then turn them on again."
+                : "Notifications were not allowed.",
+          })
         }
         const registration = await navigator.serviceWorker.register("/sw.js")
         const subscription = await registration.pushManager.subscribe({

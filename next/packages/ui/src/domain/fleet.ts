@@ -93,15 +93,19 @@ export const isTerminal = (terminal: Terminal): boolean =>
   (terminal.program !== null && terminal.program !== "claude" && !isBot(terminal))
 
 /**
- * The terminal a child was started from, by address. Lasso labels the
- * splits it starts; one an agent starts itself (`hc run --bg`) needs
- * herdr-core to report its parent.
+ * The terminal a child was started from, by address: herdr-core's own
+ * parent (an agent's `hc run --bg`), else the label lasso puts on the
+ * splits it starts.
  */
-export const parentOf = (terminal: Terminal): string | undefined => terminal.labels["lasso.parent"]
+export const parentOf = (terminal: Terminal): string | undefined =>
+  terminal.parent ?? terminal.labels["lasso.parent"]
 
-/** Who started a child: the agent itself, or the person. */
-export const starterOf = (terminal: Terminal): "agent" | "you" =>
-  terminal.labels["lasso.by"] === "agent" ? "agent" : "you"
+/** Who started a child: the person (lasso's split), or the agent itself. */
+export const starterOf = (terminal: Terminal): "agent" | "you" => {
+  const by = terminal.labels["lasso.by"]
+  if (by === "agent" || by === "you") return by
+  return terminal.parent ? "agent" : "you"
+}
 
 /** The live children of a terminal, oldest first. */
 export const childrenOf = (world: Fleetish, address: string): ReadonlyArray<Terminal> =>
@@ -184,10 +188,13 @@ export const questionOf = (terminal: Terminal): Question | undefined =>
     : undefined
 
 /**
- * Every question an agent is blocked on. herdr-core's status carries the
- * first only, so until the server reports a dialog's full set this is one.
+ * Every question an agent is blocked on: the dialog's full set, which lasso
+ * reads from the session's transcript, else the one herdr-core's status carries.
  */
 export const questionsOf = (terminal: Terminal): ReadonlyArray<AskQuestion> => {
+  if (attention(terminal) !== "needs-you" || terminal.status?.kind !== "question") return []
+  const all = terminal.status.questions
+  if (all && all.length > 0) return all
   const question = questionOf(terminal)
   return question
     ? [{ header: "Question", text: question.text, options: question.options, multi: false }]
