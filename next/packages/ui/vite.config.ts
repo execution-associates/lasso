@@ -1,9 +1,59 @@
+import type { IncomingMessage } from "node:http"
 import tailwindcss from "@tailwindcss/vite"
 import { defineConfig } from "vitest/config"
+
+// `mise run dev` (scripts/dev.sh): Vite serves the UI with hot reload inside
+// the dev sandbox and passes everything the UI asks of its own origin (/api,
+// the terminal websockets under /ws) to a running lasso, by default the one
+// on this machine's local listener, reached through the sandbox's `backend`
+// device. LASSO_BACKEND overrides it.
+const backend = process.env.LASSO_BACKEND || "http://127.0.0.1:8390"
+
+/**
+ * lasso's local guard wants a Host that names its machine and an Origin equal
+ * to that Host. The browser is on the tailnet name, so the proxy speaks for
+ * it as the backend's own page (changeOrigin sets Host) — but only for a
+ * request that really came from this dev page: a foreign Origin is passed on
+ * as it is, and lasso refuses it as it would without the proxy.
+ */
+const sameOrigin = (request: IncomingMessage) => {
+  const origin = request.headers.origin
+  if (origin === undefined) return false
+  try {
+    return new URL(origin).host === request.headers.host
+  } catch {
+    return false
+  }
+}
+
+const route = (ws: boolean) => ({
+  target: backend,
+  changeOrigin: true,
+  ws,
+  configure: (proxy: { on: (event: string, handler: (...args: Array<never>) => void) => void }) => {
+    const speakFor = (
+      proxied: { setHeader: (k: string, v: string) => void },
+      request: IncomingMessage,
+    ) => {
+      if (sameOrigin(request)) proxied.setHeader("origin", new URL(backend).origin)
+    }
+    proxy.on("proxyReq", speakFor as (...args: Array<never>) => void)
+    proxy.on("proxyReqWs", speakFor as (...args: Array<never>) => void)
+  },
+})
 
 export default defineConfig({
   plugins: [tailwindcss()],
   build: { target: "es2023", outDir: "dist", emptyOutDir: true },
+  server: {
+    // Reached only through `tailscale serve`'s HTTPS listener on the tailnet
+    // name, which may change; Vite itself listens on the sandbox's loopback.
+    allowedHosts: true,
+    proxy: {
+      "/api": route(false),
+      "/ws": route(true),
+    },
+  },
   // Stories and scenes need a DOM, which `bun test` at the root has none of,
   // so only vitest picks them up; `*.test.ts` runs under both.
   test: {

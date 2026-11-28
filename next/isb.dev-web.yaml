@@ -1,0 +1,49 @@
+# `mise run dev` (scripts/dev.sh): the UI's Vite dev server, in a sandbox of
+# its own beside isb.yaml's, so ending it stops only this one and never the
+# sandbox the builds, tests and deploys run in. It mounts the same tree, so
+# it shares node_modules.
+name: lasso-next-dev
+
+services:
+  web:
+    container_name: "${LASSO_DEV_CONTAINER:?set by scripts/dev.sh}"
+    image: dev-base
+    cpus: 4
+    mem_limit: 4g
+    idmap: auto
+    labels:
+      owner: lasso-next
+    volumes:
+      - ".:/home/dev/next"
+    user: dev
+    working_dir: /home/dev/next/packages/ui
+    # Run by the foreground `isb up` in scripts/dev.sh; the sandbox stops when
+    # Vite exits, or when whoever started it goes away. Inside, Vite is always
+    # on 5173.
+    command:
+      - env
+      - LASSO_BACKEND=http://127.0.0.1:8390
+      - bunx
+      - vite
+      - --host
+      - 127.0.0.1
+      - --port
+      - "5173"
+      - --strictPort
+    exec:
+      env:
+        HOME: /home/dev
+        PATH: /home/dev/.local/share/mise/shims:/home/dev/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    ports:
+      # sandbox 127.0.0.1:8390 -> this machine's 127.0.0.1:<backend port>, a
+      # running lasso's local listener. Loopback on both sides.
+      - name: backend
+        bind: guest
+        listen: tcp:127.0.0.1:8390
+        connect: "tcp:127.0.0.1:${LASSO_DEV_BACKEND:?set by scripts/dev.sh}"
+      # this machine's 127.0.0.1:<first free of 5173-5223> -> Vite. The tailnet
+      # reaches it only through `tailscale serve` HTTPS on the same port.
+      - name: vite
+        host_ip: 127.0.0.1
+        published: 5173-5223
+        target: 5173

@@ -100,10 +100,22 @@ mise run check      # tsc, oxlint, oxfmt --check
 mise run test       # the server's, chat's (end-to-end through the relay), the relay's and the UI's
 mise run build      # the UI, then one binary with the UI inside: dist/lasso, and dist/lasso-chat-relay*
 LASSO_PORT=8290 bun run packages/server/src/main.ts   # a dev server on the host
+mise run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the lasso on 127.0.0.1:8390
 mise run plan       # what a deploy would change
 mise run deploy     # build a release; the host installs it and restarts lasso-next.service
 mise run deploy:yes # the same with the plan approved up front, where nobody can answer a prompt
 ```
+
+`mise run dev` (`scripts/dev.sh`) runs Vite in a sandbox of its own
+(`isb.dev-web.yaml`, so ending it never stops the build sandbox), published
+on the first free loopback port from 5173 and put on the tailnet over HTTPS
+by `tailscale serve` on the same port; it prints the URL. Vite passes `/api`
+and the `/ws` terminal sockets to a running lasso's local listener
+(`LASSO_DEV_BACKEND=<port>` for another than 8390), speaking for the page as
+the backend's own origin only when the request came from the dev page, so a
+foreign origin is still refused. The UI reloads as its files change; a server
+change still needs a deploy. One run per worktree; the sandbox stops when the
+run ends or whoever started it goes away.
 
 ## Deploying
 
