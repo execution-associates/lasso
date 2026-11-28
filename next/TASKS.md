@@ -93,6 +93,7 @@ The work spans three repositories:
 - [x] Keys on Now: `1`-`9` for the first question's options, `Enter` opens the first card, `d` dismisses the first finished one, `/` goes to the prompt
 - [ ] Multi-question dialogs
 - [ ] An agent's question answered in the person's own words: Claude Code's last choice, "Type something.", picked and then the text typed. `AnswerQuestion` carries only a choice today; bot asks already take free text
+- [ ] An agent opens on a chat view of its Claude Code session, rendered from the session's transcript JSONL (read on its machine), with Terminal one toggle away (⌘⇧J); sending types into the terminal. Fills in per message, not per token
 - [ ] Rebuild the UI from the prototype (`next/prototype/`, published as the "Lasso prototype" artifact): rail with Now, Bots, Agents, Parked and one Settings; Needs you above the composer; the usage footer
 - [x] Working and quiet lists
 - [x] Close on finished cards and quiet rows, only for terminals lasso started
