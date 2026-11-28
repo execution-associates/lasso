@@ -112,7 +112,7 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
       hasActions
         ? h.span
             .class(
-              "row-actions absolute right-2 top-px flex items-center gap-2 max-md:top-2 pointer-coarse:top-2",
+              "row-actions absolute right-2 top-1 flex items-center gap-2 max-md:top-3 pointer-coarse:top-3",
               "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100",
             )
             .children(o.actions)
