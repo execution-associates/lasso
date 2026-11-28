@@ -116,10 +116,6 @@ export const RowMenu = <Msg>(h: Html.H<Msg>, options: RowMenuOptions<Msg>) => {
           )
           .attr("aria-label", label)
           .children(
-            h.div
-              .class("menu-label truncate-1 max-w-menu px-4 py-2 text-12 text-muted")
-              .attr("aria-hidden", "true")
-              .children(label),
             runs(items).map((run) => {
               const draw = (item: MenuItem) => {
                 const radio = item.checked !== undefined
