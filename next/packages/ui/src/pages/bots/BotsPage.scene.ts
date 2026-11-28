@@ -6,8 +6,17 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { BotForm, BotFormEvents } from "../../bots/BotForm.ts"
 import { blocked, bot as botTerminal } from "../../domain/fleet.fixtures.ts"
+import { ask, at, epoch } from "../../domain/parley.fixtures.ts"
+import { ThreadsFace, ThreadsFaceEvents } from "../../parley/ThreadsFace.ts"
 import { AppRoute, botsRoute } from "../../routes.ts"
-import { BotPage, BotPageMessage, DeleteBot, LoadBot } from "./BotPage.ts"
+import {
+  BotPage,
+  BotPageEvents,
+  BotPageMessage,
+  DeleteBot,
+  LoadBot,
+  LoadParleyBot,
+} from "./BotPage.ts"
 import { BotsPage, BotsPageMessage, ListBots, StartBot, StopBot } from "./BotsPage.ts"
 
 const bot = (name: string, fields: Partial<Bot> = {}): Bot => ({
@@ -32,6 +41,7 @@ const bot = (name: string, fields: Partial<Bot> = {}): Bot => ({
 
 const button = (name: string) => HtmlLocator.role("button", { name })
 const rows = HtmlLocator.role("list", { name: "Bots" })
+const link = (name: string) => HtmlLocator.role("link", { name })
 
 describe("BotsPage", () => {
   it.effect("lists each bot with where it runs and how it is", () =>
@@ -126,11 +136,22 @@ describe("BotsPage", () => {
   )
 })
 
+const page = (name: string, face: "threads" | "terminal" | "setup" | null = null) =>
+  HtmlScene.make(BotPage, { name, terminals: [], face, thread: null, asks: [] })
+
+const noParley = BotPageMessage.FailedLoadParleyBot({ absent: true })
+const inbox = (connected: boolean, last_seen_at?: string) =>
+  BotPageMessage.SucceededLoadParleyBot({
+    bot: { name: "stub", connected, ...(last_seen_at === undefined ? {} : { last_seen_at }) },
+    now: epoch + 185_000,
+  })
+
 describe("BotPage", () => {
   it.effect("a held bot says it was stopped by you, and Delete asks once before it goes", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(BotPage, { name: "stub", terminals: [] })
+      const s = yield* page("stub")
       s.resolve(LoadBot, BotPageMessage.SucceededLoadBot({ bot: bot("stub", { held: true }) }))
+        .resolve(LoadParleyBot, noParley)
         .expect(HtmlLocator.role("status"))
         .toHaveText("Stopped by you")
         .expect(button("Start"))
@@ -151,10 +172,71 @@ describe("BotPage", () => {
 
   it.effect("a name no bot has says so", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(BotPage, { name: "ghost", terminals: [] })
+      const s = yield* page("ghost")
       s.resolve(LoadBot, BotPageMessage.SucceededLoadBot({ bot: null }))
+        .resolve(LoadParleyBot, noParley)
         .expect(HtmlLocator.role("link", { name: "All bots" }))
         .toHaveAttribute("href", "/bots")
+    }),
+  )
+
+  it.effect("a bot with an inbox opens on its threads, and says how long its channel is gone", () =>
+    Effect.gen(function* () {
+      const s = yield* page("stub")
+      s.resolve(LoadBot, BotPageMessage.SucceededLoadBot({ bot: bot("stub") }))
+      // Which face is first is parley's to say, so nothing is drawn before it has.
+      s.expect(link("Terminal"))
+        .toHaveAttribute("href", "/bots/stub/terminal")
+        .expect(Locator.text("Reading the bot…"))
+        .toExist()
+        .resolve(LoadParleyBot, inbox(false, at(0)))
+        .expect(link("Threads"))
+        .toHaveAttribute("aria-current", "page")
+        .expect(Locator.text("inbox last seen 3m ago"))
+        .toExist()
+      assert.include(s.subscriptions, 'presence:"stub"')
+      s.subscription(
+        'presence:"stub"',
+        BotPageMessage.ChangedPresence({
+          connected: true,
+          lastSeen: at(190),
+          now: epoch + 190_000,
+        }),
+      )
+        .expect(Locator.text("inbox connected"))
+        .toExist()
+      // What a thread settles about an ask goes up to whoever holds the asks.
+      const answered = ask("a1", 1, { state: "answered", revision: 2 })
+      s.childEmit(ThreadsFace, "stub", ThreadsFaceEvents.SettledAsk({ ask: answered })).emitted(
+        BotPageEvents.SettledAsk({ ask: answered }),
+      )
+    }),
+  )
+
+  it.effect("a bot with no inbox opens on its terminal and has no Threads face", () =>
+    Effect.gen(function* () {
+      const s = yield* page("stub")
+      s.resolve(LoadBot, BotPageMessage.SucceededLoadBot({ bot: bot("stub", { held: true }) }))
+        .resolve(LoadParleyBot, BotPageMessage.SucceededLoadParleyBot({ bot: null, now: epoch }))
+        .expect(link("Terminal"))
+        .toHaveAttribute("aria-current", "page")
+        .expect(link("Threads"))
+        .toBeAbsent()
+        .expect(Locator.text("Stopped by you. It stays stopped until you start it."))
+        .toExist()
+    }),
+  )
+
+  it.effect("the URL's face wins, and Setup is the bot's form", () =>
+    Effect.gen(function* () {
+      const s = yield* page("stub", "setup")
+      s.resolve(LoadBot, BotPageMessage.SucceededLoadBot({ bot: bot("stub") }))
+        .resolve(LoadParleyBot, inbox(true))
+        .expect(link("Setup"))
+        .toHaveAttribute("aria-current", "page")
+        .childEmit(BotForm, "stub:0", BotFormEvents.Saved({ name: "stub" }))
+        .expectExact(LoadBot)
+        .resolve(LoadBot, BotPageMessage.SucceededLoadBot({ bot: bot("stub") }))
     }),
   )
 })

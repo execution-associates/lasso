@@ -14,6 +14,12 @@ export const AppRoute = Route.union({
   BotThread: Route.make("/bots/:name/threads/:thread", {
     params: { name: Schema.String, thread: Schema.String },
   }),
+  BotFace: Route.make("/bots/:name/:face", {
+    params: {
+      name: Schema.String,
+      face: Schema.Literals(["threads", "terminal", "setup", "jobs"]),
+    },
+  }),
   Access: Route.make("/access"),
   Machines: Route.make("/machines"),
   Models: Route.make("/models"),
@@ -31,6 +37,12 @@ export const terminalRoute = (address: string): AppRoute =>
   AppRoute.Terminal({ params: { "*": address } })
 
 export const botRoute = (name: string): AppRoute => AppRoute.Bot({ params: { name } })
+
+/** What a bot's page shows: its threads, its terminal, its settings or its jobs. */
+export type BotFace = "threads" | "terminal" | "setup" | "jobs"
+
+export const botFaceRoute = (name: string, face: BotFace): AppRoute =>
+  AppRoute.BotFace({ params: { name, face } })
 
 /** One of a bot's threads, open on the bot's page. */
 export const botThreadRoute = (name: string, thread: string): AppRoute =>
