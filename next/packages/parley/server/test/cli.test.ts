@@ -27,6 +27,7 @@ async function cli(...args: string[]) {
 }
 
 describe("parley job", () => {
+  // A dozen CLI processes, each a cold start: more than five seconds on a busy machine.
   test("add, list, run and rm, against the database a server is running on", async () => {
     const bot = h.store.addBot("jess")
     const add = (...extra: string[]) =>
@@ -134,7 +135,7 @@ describe("parley job", () => {
     expect((await cli("job", "rm", "jess", "paused")).code).toBe(1)
     expect((await cli("job", "rm", "nobody", "x")).code).toBe(1)
     expect(h.store.jobs.list(bot.id).map((j) => j.name)).toEqual(["morning-brief"])
-  })
+  }, 30_000)
 })
 
 describe("parley admin-token and bot rm", () => {
