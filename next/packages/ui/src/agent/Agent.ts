@@ -7,7 +7,7 @@ import { type AppModel, viewOf } from "../model.ts"
 import { agentRoute, agentsRoute, type AgentTab, href } from "../routes.ts"
 import { Bar, MoreButton } from "../ui.ts"
 import { Tag } from "../ui/Badge.ts"
-import { Button, ButtonLink } from "../ui/Button.ts"
+import { Button, ButtonLink, RemoteLink } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { foldClass, unfoldClass } from "../ui/HeaderBar.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
@@ -196,6 +196,9 @@ export const AgentView = (
                 AppMessage.ToggledAgentView({ id, view: value === "chat" ? "chat" : "terminal" }),
             },
           }),
+        // Remote control on: the session's own page on claude.ai.
+        typeof model.remote[terminal.address] === "string" &&
+          RemoteLink(h, model.remote[terminal.address]!),
         (files > 0 || changes) &&
           ButtonLink(h, href(agentRoute(id, changes ? "terminal" : "changes")), {
             hook: cx("toggle changes-toggle", changes && "toggle-on", foldClass),

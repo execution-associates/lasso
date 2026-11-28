@@ -50,6 +50,7 @@ const props = (fields: Partial<Props> = {}): Props => ({
   state: "running",
   where: "devbox",
   narrow: false,
+  remote: null,
   threadsOpen: false,
   now: epoch,
   profiles: ["fast", "careful"],
@@ -273,6 +274,21 @@ describe("BotPage", () => {
         .emitted(BotPageEvents.Noticed({ text: "Removed TOKEN." }))
         .childEmit(BotEnv, "stub", BotEnvEvents.ChangedBot())
         .emitted(BotPageEvents.ChangedBot())
+    }),
+  )
+
+  it.effect("a session with remote control on links to its claude.ai page; off, nothing", () =>
+    Effect.gen(function* () {
+      const s = yield* page({ remote: "https://claude.ai/code/session_abc" })
+      s.expect(HtmlLocator.role("link", { name: "Open in claude.ai" }))
+        .toHaveAttribute("href", "https://claude.ai/code/session_abc")
+        .expect(HtmlLocator.role("link", { name: "Open in claude.ai" }))
+        .toHaveAttribute("target", "_blank")
+        .expect(HtmlLocator.role("link", { name: "Open in claude.ai" }))
+        .toHaveAttribute("rel", "noopener noreferrer")
+      s.props(props({ remote: null }))
+        .expect(HtmlLocator.role("link", { name: "Open in claude.ai" }))
+        .toBeAbsent()
     }),
   )
 })

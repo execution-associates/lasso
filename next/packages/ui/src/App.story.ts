@@ -29,6 +29,7 @@ import {
   TrustFolder,
   SaveAgentDefaults,
   SaveUiState,
+  LoadRemote,
 } from "./commands.ts"
 import { blocked, bot, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
 import { type Fleet, waiting } from "./domain/fleet.ts"
@@ -404,6 +405,24 @@ describe("the app", () => {
         assert.deepStrictEqual(s.model.folded, {})
         assert.strictEqual(s.model.agentOrder, "priority")
       }),
+  )
+
+  it.effect("an agent's page asks for its claude.ai link, and keeps what it hears", () =>
+    Effect.gen(function* () {
+      const s = yield* story(agentRoute("t1"))
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1", { program: "claude" })) }))
+      s.resolve(LoadChanges, Component.noop)
+      s.send(AppMessage.TickedRemote())
+      assert.deepStrictEqual(
+        s.pending.find((one) => one.command.name === LoadRemote.name)?.command.args,
+        { address: "t1" },
+      )
+      s.resolve(
+        LoadRemote,
+        AppMessage.LoadedRemote({ address: "t1", url: "https://claude.ai/code/session_x" }),
+      )
+      assert.strictEqual(s.model.remote.t1, "https://claude.ai/code/session_x")
+    }),
   )
 
   it.effect("the backdrop across the whole window is on until switched off, for every theme", () =>

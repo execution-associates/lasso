@@ -72,3 +72,17 @@ export const ButtonLink = <M>(h: Html.H<M>, href: string, options: ButtonOptions
       options.pressed === undefined ? undefined : options.pressed ? "true" : "false",
     )
     .children(...content(h, options))
+
+/**
+ * A Claude Code session's own page on claude.ai, for one with remote control
+ * on: a link out, in a new tab. On a phone the icon alone.
+ */
+export const RemoteLink = <M>(h: Html.H<M>, url: string) =>
+  h.a
+    .class("remote-link no-underline", buttonClass("secondary"))
+    .attr("href", url)
+    .attr("target", "_blank")
+    .attr("rel", "noopener noreferrer")
+    .attr("aria-label", "Open in claude.ai")
+    .attr("title", "Open this session in claude.ai")
+    .children(Icon(h, "external"), h.span.class("max-md:hidden").children("Open in claude.ai"))
