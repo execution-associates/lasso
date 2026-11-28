@@ -176,20 +176,18 @@ export const JobForm = Html.component({
                   .on("input", ({ value }) => JobFormMessage.Updated({ field: "command", value })),
               ),
           ),
-          h.div
-            .class("form-actions flex gap-2")
-            .children(
-              Button(h, {
-                kind: "primary",
-                type: "submit",
-                label: "Add job",
-                hook: "button button-primary",
-              }).disabled(!ready),
-              Button(h, { kind: "quiet", label: "Cancel", hook: "button" }).on(
-                "click",
-                JobFormMessage.Cancelled(),
-              ),
+          h.div.class("form-actions flex gap-2").children(
+            Button(h, {
+              kind: "primary",
+              type: "submit",
+              label: "Add job",
+              hook: "button button-primary",
+            }).disabled(!ready),
+            Button(h, { kind: "quiet", label: "Cancel", hook: "button" }).on(
+              "click",
+              JobFormMessage.Cancelled(),
             ),
+          ),
         ),
     )
   },

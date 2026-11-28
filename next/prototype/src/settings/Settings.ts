@@ -151,20 +151,18 @@ const Naming = (h: Html.H<AppMessage>, model: AppModel, known: ReadonlyArray<str
       FormRow(
         h,
         { label: "Name" },
-        h.div
-          .class("naming-what flex flex-col gap-2 py-1")
-          .children(
-            Switch(h, {
-              on: naming.agents,
-              label: "New agents, from their prompt",
-              message: AppMessage.ToggledNaming({ what: "agents" }),
-            }),
-            Switch(h, {
-              on: naming.terminals,
-              label: "Terminals, from their command and folder",
-              message: AppMessage.ToggledNaming({ what: "terminals" }),
-            }),
-          ),
+        h.div.class("naming-what flex flex-col gap-2 py-1").children(
+          Switch(h, {
+            on: naming.agents,
+            label: "New agents, from their prompt",
+            message: AppMessage.ToggledNaming({ what: "agents" }),
+          }),
+          Switch(h, {
+            on: naming.terminals,
+            label: "Terminals, from their command and folder",
+            message: AppMessage.ToggledNaming({ what: "terminals" }),
+          }),
+        ),
       ),
       FormRow(
         h,

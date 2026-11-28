@@ -504,21 +504,19 @@ const People = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
                       AppMessage.CancelledRemove(),
                     ),
                   )
-              : h.span
-                  .class(plainEnd)
-                  .children(
-                    h.span
-                      .class("text-12 text-muted")
-                      .children(`invited ${agoLong(model.now, person.invited)}`),
-                    Button(h, { kind: "link", label: "Remove" }).on(
-                      "click",
-                      AppMessage.AskedRemove({
-                        kind: "person",
-                        bot: bot.name,
-                        value: person.email,
-                      }),
-                    ),
+              : h.span.class(plainEnd).children(
+                  h.span
+                    .class("text-12 text-muted")
+                    .children(`invited ${agoLong(model.now, person.invited)}`),
+                  Button(h, { kind: "link", label: "Remove" }).on(
+                    "click",
+                    AppMessage.AskedRemove({
+                      kind: "person",
+                      bot: bot.name,
+                      value: person.email,
+                    }),
                   ),
+                ),
           ),
       ),
     ),
@@ -742,31 +740,24 @@ const Environment = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
             ),
           ),
         ),
-        h.div
-          .class("env-form-row env-form-foot flex flex-wrap items-center gap-2")
-          .children(
-            h.div
-              .class("mr-auto")
-              .children(
-                Switch(h, {
-                  on: f.secret,
-                  label: "Secret",
-                  message: AppMessage.ToggledEnvSecret(),
-                }),
-              ),
-            f.problem !== null
-              ? h.p.class("env-problem text-12 text-bad").attr("role", "alert").children(f.problem)
-              : false,
-            Button(h, { kind: "quiet", label: "Cancel" }).on(
-              "click",
-              AppMessage.CancelledEnvForm(),
-            ),
-            Button(h, {
-              kind: "primary",
-              type: "submit",
-              label: f.original === "" ? "Add" : "Save",
-            }).disabled(f.name.trim() === ""),
+        h.div.class("env-form-row env-form-foot flex flex-wrap items-center gap-2").children(
+          h.div.class("mr-auto").children(
+            Switch(h, {
+              on: f.secret,
+              label: "Secret",
+              message: AppMessage.ToggledEnvSecret(),
+            }),
           ),
+          f.problem !== null
+            ? h.p.class("env-problem text-12 text-bad").attr("role", "alert").children(f.problem)
+            : false,
+          Button(h, { kind: "quiet", label: "Cancel" }).on("click", AppMessage.CancelledEnvForm()),
+          Button(h, {
+            kind: "primary",
+            type: "submit",
+            label: f.original === "" ? "Add" : "Save",
+          }).disabled(f.name.trim() === ""),
+        ),
       )
   return Panel(
     h,
