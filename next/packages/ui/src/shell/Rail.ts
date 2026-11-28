@@ -16,6 +16,8 @@ import {
   needsCount,
   statusLine,
   rowTitleOf,
+  runningAgents,
+  shells,
   unreadOf,
 } from "../domain/fleet.ts"
 import { ago, elapsed } from "../domain/time.ts"
@@ -190,9 +192,12 @@ export const AgentGroups = (
   model: AppModel,
   place: Place,
   inset: Inset = "rail",
+  /** The agents, or the plain terminals: each is its own section, grouped the same way. */
+  which: "agents" | "terminals" = "agents",
 ) => {
   const asks = (t: Terminal) => attention(t) === "needs-you"
-  const groups = needsFirst(byProject(agents(model.world)), (group) => group.terminals.some(asks))
+  const listed = which === "agents" ? runningAgents(model.world) : shells(model.world)
+  const groups = needsFirst(byProject(listed), (group) => group.terminals.some(asks))
   return groups.map((group) => {
     const project = model.world.projects.find((one) => one.name === group.name.split(" · ")[0])
     return h.section
@@ -437,7 +442,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
               model,
               "agents",
               "Agents",
-              agents(model.world).length,
+              runningAgents(model.world).length,
               h.button
                 .class("rail-new", buttonClass("quiet"))
                 .attr("type", "button")
@@ -446,6 +451,14 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             ),
             h.div.class("flex flex-col gap-1").children(AgentGroups(h, model, place)),
           ),
+          shells(model.world).length > 0 &&
+            section(
+              "Terminals",
+              SectionHead(h, model, "terminals", "Terminals", shells(model.world).length),
+              h.div
+                .class("flex flex-col gap-1")
+                .children(AgentGroups(h, model, place, "rail", "terminals")),
+            ),
           model.world.parked.length > 0 &&
             section(
               "Parked",
