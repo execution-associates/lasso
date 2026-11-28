@@ -8,19 +8,6 @@ export const chainKinds = ["session", "subagent", "fast"] as const
 export const ChainKind = Schema.Literals(chainKinds)
 export type ChainKind = typeof ChainKind.Type
 
-export const chainLabel: Record<ChainKind, string> = {
-  session: "Session",
-  subagent: "Subagents",
-  fast: "Small and fast",
-}
-
-export const chainHint: Record<ChainKind, string> = {
-  session: "The main conversation.",
-  subagent:
-    "Every subagent that is not one of the types below, and the fallbacks of those that are.",
-  fast: "Quick errands, such as titles and summaries.",
-}
-
 export const ProfileDraft = Schema.Struct({
   name: Schema.String,
   session: Schema.Array(Schema.String),
