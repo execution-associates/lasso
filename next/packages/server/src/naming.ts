@@ -308,8 +308,44 @@ export function claudeAsker(
   }
 }
 
+/** Asks a pool model (`<provider>/<model>`); its text. */
+export type AskPool = (model: string, instruction: string) => Promise<string>
+
+/** Asks a pool model through lasso's own gateway, in process: its fallbacks apply. */
+export function gatewayAsker(store: Database, timeoutMs = modelTimeoutMs): AskPool {
+  return async (model, instruction) => {
+    const { serveLlm } = await import("./llm/gateway.ts")
+    const answered = await serveLlm(
+      new Request("http://127.0.0.1/llm/v1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model,
+          max_tokens: 60,
+          messages: [{ role: "user", content: instruction }],
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+      }),
+      "/v1/messages",
+      { db: store },
+    )
+    const body = (await answered.json().catch(() => ({}))) as {
+      content?: Array<{ type?: string; text?: string }>
+      error?: { message?: string }
+    }
+    if (!answered.ok)
+      throw new Error(body.error?.message ?? `the gateway answered ${answered.status}`)
+    return (body.content ?? [])
+      .filter((one) => one.type === "text")
+      .map((one) => one.text ?? "")
+      .join("")
+  }
+}
+
 export interface NamerDeps {
   readonly store: Database
+  /** A pool model through the gateway; `gatewayAsker(store)` when not given. */
+  readonly askPool?: AskPool
   /** The naming endpoint; `openAiAsker()` when not given. */
   readonly askModel?: AskModel
   /** `claude -p`; `claudeAsker()` when not given, none when null. */
@@ -331,11 +367,13 @@ export class NamingFailed extends NamingError {}
 
 export class Namer {
   private readonly askModel: AskModel
+  private readonly askPool: AskPool
   private readonly askClaude: AskClaude | null
   private readonly now: () => number
 
   constructor(private readonly deps: NamerDeps) {
     this.askModel = deps.askModel ?? openAiAsker()
+    this.askPool = deps.askPool ?? gatewayAsker(deps.store)
     this.askClaude = deps.askClaude === undefined ? claudeAsker() : deps.askClaude
     this.now = deps.now ?? Date.now
   }
@@ -360,7 +398,12 @@ export class Namer {
       }
       llm = { baseUrl, model, key }
     }
-    const saved: NamingSettings = { ...input, llm }
+    const model = (input.model ?? "").trim()
+    if (model !== "" && !/^[^\s/]+\/\S+$/.test(model)) {
+      throw new NamingError("the model is one from the pool: <provider>/<model>")
+    }
+    const { model: _model, ...rest } = input
+    const saved: NamingSettings = { ...rest, llm, ...(model === "" ? {} : { model }) }
     this.deps.store
       .query(
         "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -375,7 +418,10 @@ export class Namer {
     const started = this.now()
     const failures: Array<string> = []
     const sources: Array<["model" | "claude", () => Promise<string>]> = []
-    if (settings.llm !== null) {
+    const pool = settings.model ?? ""
+    if (pool !== "") {
+      sources.push(["model", () => this.askPool(pool, instruction)])
+    } else if (settings.llm !== null) {
       const llm = settings.llm
       sources.push(["model", () => this.askModel(llm, instruction)])
     }

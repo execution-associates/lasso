@@ -123,6 +123,23 @@ test("the endpoint names first, as an OpenAI-compatible chat completion", async 
   expect(asked[0]?.text).toContain("Do NOT attempt the task")
 })
 
+test("a pool model is asked through the gateway first, ahead of an endpoint, and refused when it is no model id", async () => {
+  const asked: Array<string> = []
+  const n = namer({
+    askPool: async (model) => {
+      asked.push(model)
+      return "Name from the pool"
+    },
+  })
+  n.save({ ...defaultNaming, model: "refuseless/glm-5.3", llm: kept() })
+  expect(await n.name("name this", 60)).toMatchObject({
+    title: "Name from the pool",
+    source: "model",
+  })
+  expect(asked).toEqual(["refuseless/glm-5.3"])
+  expect(() => n.save({ ...defaultNaming, model: "no slash" })).toThrow()
+})
+
 test("claude is asked when there is no model, with no tools, no MCP and the instruction on stdin", async () => {
   const named = await namer().nameAgent("make deploy fail when alchemy wants approval")
   expect(named).toMatchObject({ title: "Tidy the deploy task", source: "claude" })
