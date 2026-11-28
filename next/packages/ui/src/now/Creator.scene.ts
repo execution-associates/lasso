@@ -75,7 +75,6 @@ const settled = <
 }
 
 const field = (name: string) => HtmlLocator.role("textbox", { name })
-const choice = (name: string) => HtmlLocator.role("combobox", { name })
 
 describe("the new-agent dialog", () => {
   it.effect("starts on lasso's default project, with that project's own base", () =>
