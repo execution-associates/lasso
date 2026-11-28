@@ -407,7 +407,12 @@ export const NamingLlm = Schema.Struct({
 export type NamingLlm = typeof NamingLlm.Type
 
 export const NamingSettings = Schema.Struct({
-  /** Asked first; null for the fallback alone. */
+  /**
+   * A model from the pool (`<provider>/<model>`), asked through lasso's own
+   * gateway, so its fallbacks go with it. Asked first; empty for none.
+   */
+  model: Schema.optional(Schema.String),
+  /** An endpoint of its own, asked when no pool model is set; null for none. */
   llm: Schema.NullOr(NamingLlm),
   fallback: Schema.Literals(["claude", "none"]),
   agents: Schema.Boolean,
