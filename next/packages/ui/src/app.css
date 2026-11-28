@@ -267,6 +267,19 @@
 /* ------------------------------------------------------------- the tokens */
 
 @layer base {
+  /* The ui-kit's positioners are popovers in the top layer, and the browser
+     gives a popover a border, padding, a white background and overflow:auto.
+     Its gap to the trigger is inline padding (sideOffset), which this leaves
+     alone; the popup inside carries the look. */
+  [popover] {
+    margin: 0;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    overflow: visible;
+  }
+
   /* Execution Associates as the default; App.ts sets the active theme's own on .app. */
   :root {
     color-scheme: dark;
