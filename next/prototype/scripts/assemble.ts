@@ -6,8 +6,13 @@ const root = new URL("..", import.meta.url).pathname
 const js = readFileSync(`${root}build/app.js`, "utf8")
 const css = readFileSync(`${root}build/app.css`, "utf8")
 
-// A literal `</script` would end the inline script early.
-const safeJs = js.replace(/<\/script/gi, "<\\/script")
+// A literal `</script` would end the inline script early. Every non-ASCII
+// UTF-16 unit becomes a \u escape: the artifact host refuses U+FFFD, and
+// strings, templates, regexes and comments all read \uXXXX the same.
+const safeJs = js
+  .replace(/<\/script/gi, "<\\/script")
+  .replace(/[^\x00-\x7f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`)
+if (/\uFFFD/.test(css)) throw new Error("the stylesheet holds U+FFFD")
 if (/<\/style/i.test(css)) throw new Error("the stylesheet holds </style")
 
 const fonts =
@@ -27,3 +32,4 @@ writeFileSync(out, html)
 const size = statSync(out).size
 console.log(`${out}: ${(size / 1024).toFixed(0)} KB`)
 if (size > 2 * 1024 * 1024) throw new Error("over 2 MB")
+if (html.includes("\uFFFD")) throw new Error("the page holds U+FFFD")
