@@ -273,3 +273,30 @@ export const ModelSettings = Schema.Struct({
   ),
 })
 export type ModelSettings = typeof ModelSettings.Type
+
+/** One model a provider serves. Its id as the provider knows it. */
+export const ProviderModel = Schema.Struct({
+  id: Schema.String,
+  contextWindow: Schema.optional(Schema.Number),
+  maxOutputTokens: Schema.optional(Schema.Number),
+  /** It reasons before it answers, and wants its reasoning back between tool calls. */
+  reasoning: Schema.optional(Schema.Boolean),
+  /** The `reasoning_effort` values the provider takes for it; none means the field is never sent. */
+  reasoningEfforts: Schema.optional(Schema.Array(Schema.String)),
+})
+export type ProviderModel = typeof ProviderModel.Type
+
+/**
+ * A model provider behind lasso's model gateway (`/llm`). A session asks for
+ * `<name>/<model id>`. `key` is a secret reference (`op://vault/item/field` or
+ * `env:NAME`), never the key.
+ */
+export const Provider = Schema.Struct({
+  name: Schema.String,
+  baseUrl: Schema.String,
+  api: Schema.Literals(["openai-chat", "anthropic"]),
+  key: Schema.String,
+  headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  models: Schema.Array(ProviderModel),
+})
+export type Provider = typeof Provider.Type
