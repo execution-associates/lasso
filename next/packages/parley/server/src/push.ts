@@ -34,6 +34,11 @@ export interface PushOptions {
   vapidSubject?: string
   /** Tests stand in for the push service here. */
   pushFetch?: typeof fetch
+  /**
+   * Whether a device takes this notification: the host's own choice per
+   * device (lasso's admin devices choose by kind). Every device does when unset.
+   */
+  deviceAccepts?: (deviceId: string, payload: PushPayload) => boolean
 }
 
 const b64url = (bytes: ArrayBuffer | Uint8Array): string =>
@@ -259,6 +264,7 @@ const RETRY_MS = 30_000
 export class Notifier {
   readonly webpush: WebPush
   private readonly transports: Record<string, Transport>
+  private readonly accepts: PushOptions["deviceAccepts"]
   private running: Promise<number> | undefined
   private again = false
 
@@ -267,6 +273,7 @@ export class Notifier {
     options: PushOptions = {},
   ) {
     this.webpush = new WebPush(store, options)
+    this.accepts = options.deviceAccepts
     this.transports = { webpush: this.webpush }
   }
 
@@ -392,14 +399,16 @@ export class Notifier {
          JOIN parley_devices d ON d.id = s.device_id WHERE d.person_id = ? AND d.revoked_at IS NULL`,
       )
       .all(n.person_id)
-    if (subs.length === 0) return "skipped"
     const payload = JSON.parse(n.payload) as PushPayload
+    const accepts = this.accepts
+    const taking = accepts ? subs.filter((sub) => accepts(sub.device_id, payload)) : subs
+    if (taking.length === 0) return "skipped"
     const urgent = payload.type === "ask"
     // A relayed approval is worth nothing once its two minutes are up.
     const ttl = payload.category === "permission" ? 120 : 24 * 60 * 60
     let reached = false
     let retry = false
-    for (const sub of subs) {
+    for (const sub of taking) {
       const result =
         (await this.transports[sub.transport]?.send(sub, n.payload, {
           ttl,

@@ -2,12 +2,14 @@
 // Loopback only; other devices come in through a tunnel in front of it.
 import { existsSync } from "node:fs"
 import { join, normalize } from "node:path"
-import { cp, stat } from "node:fs/promises"
+import { cp, mkdir, stat } from "node:fs/promises"
 import { dirname } from "node:path"
 import type { BotSpec, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
 import { actionTools, parleyTools, serveAction } from "./actions.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
+import { dialogQuestions } from "./api-terminals.ts"
+import { Access, publicHostname } from "./cloudflare.ts"
 import { Bots } from "./bots.ts"
 import { FleetWatch } from "./fleet.ts"
 import { BotEnvironment, BotKeys, hostPlace } from "./fnox.ts"
@@ -17,12 +19,15 @@ import { serveLlm } from "./llm/gateway.ts"
 import { mcpAdmitted, serveMcp } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { Parley } from "./parley.ts"
-import { listProjects } from "./projects.ts"
+import { Projects } from "./projects.ts"
+import { AdminPush, AgentNotices } from "./push.ts"
 import { ProvisionError, type ProvisionSettings } from "./provision.ts"
-import { ensureSandbox, sandboxPlace } from "./sandboxes.ts"
+import { ensureSandbox, machineSandboxName, sandboxPlace } from "./sandboxes.ts"
 import { resolveRef } from "./secrets.ts"
 import { openStore, stateDir } from "./store.ts"
+import { Transcripts } from "./transcript.ts"
 import { embedded } from "./ui.generated.ts"
+import { Usage } from "./usage.ts"
 import { passThrough, upstreamsFromEnv } from "./upstream.ts"
 import type { HcClient } from "./hc.ts"
 
@@ -102,15 +107,18 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
 const store = openStore()
 // Parley lives in lasso's database. A deployed parley's file is imported once,
 // at the first start that names it.
-const parley = new Parley({
+const parley: Parley = new Parley({
   db: store,
   dataDir: stateDir(),
   importFrom: process.env.LASSO_IMPORT_PARLEY_DB || undefined,
   importData: process.env.LASSO_IMPORT_PARLEY_DATA || undefined,
   adminPerson: process.env.LASSO_ADMIN_PERSON || undefined,
   ...(process.env.LASSO_VAPID_SUBJECT ? { vapidSubject: process.env.LASSO_VAPID_SUBJECT } : {}),
+  // The admin's devices choose by kind; a bot's ask is `bot_ask`.
+  deviceAccepts: (deviceId, payload): boolean => adminPush.accepts(deviceId, payload),
   log: (line) => console.log(line),
 })
+const adminPush: AdminPush = new AdminPush(parley)
 const parkedAgents = new ParkedAgents(store)
 const seen = new Seen(store)
 
@@ -239,6 +247,24 @@ async function provisionSettings(): Promise<ProvisionSettings> {
   return settings
 }
 
+const transcripts = new Transcripts(call)
+const projectList = new Projects(store)
+const envAdmins = (process.env.LASSO_ACCESS_EMAILS ?? "")
+  .split(",")
+  .map((one) => one.trim())
+  .filter((one) => one !== "")
+// Lasso's Cloudflare Access applications, and its admins: the environment's and those added.
+const frontDoor = new Access(
+  store,
+  {
+    token: process.env.LASSO_CLOUDFLARE_API_TOKEN || undefined,
+    account: process.env.LASSO_CLOUDFLARE_ACCOUNT_ID || undefined,
+    hostname: publicHostname(process.env),
+    envAdmins,
+  },
+  () => bots.list().map((one) => one.name),
+)
+
 const deps: ApiDeps = {
   fleet: () => fleet.snapshot(),
   call,
@@ -248,7 +274,19 @@ const deps: ApiDeps = {
   seen,
   store,
   provision: provisionSettings,
-  projects: () => listProjects(),
+  projects: () => projectList.list(),
+  // A machine of the person's own: an isb sandbox holding only its folder.
+  addSandbox: async (name) => {
+    const folder = join(stateDir(), "machines", name)
+    await mkdir(folder, { recursive: true, mode: 0o700 })
+    await ensureSandbox({ name, folder, forwards: [], kind: "machine" })
+    return machineSandboxName(name)
+  },
+  terminals: {
+    transcripts,
+    annotate: (address, msg, questions) => fleet.annotate(address, msg, questions),
+  },
+  settings: { usage: new Usage(), projectList, push: adminPush, access: frontDoor },
 }
 const actions = lassoActions(deps)
 // One tool per action: lasso's, then parley's, served through /api/parley.
@@ -256,6 +294,32 @@ const mcpTools = [
   ...actionTools(actions),
   ...parleyTools((request, rest) => parley.serveAdmin(request, rest)),
 ]
+
+// A question dialog's questions, read from the session's transcript once
+// it is up (herdr-core's status carries the first only), a few times while
+// the transcript catches up with the screen.
+const questionTries = new Map<string, number>()
+fleet.watch((current) => {
+  for (const terminal of current.terminals) {
+    const status = terminal.status
+    if (!terminal.live || status?.state !== "blocked" || status.kind !== "question") continue
+    if (status.questions) continue
+    const key = `${terminal.address}|${status.msg}|${terminal.statusMs}`
+    const tries = questionTries.get(key) ?? 0
+    if (tries >= 3) continue
+    questionTries.set(key, tries + 1)
+    setTimeout(
+      () => void dialogQuestions(deps.terminals, terminal).catch(() => undefined),
+      400 + tries * 1500,
+    )
+  }
+  if (questionTries.size > 500) questionTries.clear()
+})
+
+// The admin's notifications from herdr-core's status: a question, a
+// permission request, finished work, each to the devices that chose it.
+const agentNotices = new AgentNotices((kind, notice) => adminPush.send(kind, notice))
+fleet.watch((current) => agentNotices.observe(current))
 
 // A worktree lasso made is a copy of a repository the person chose to start an
 // agent on, so lasso answers the trust dialog there itself, once per terminal.
@@ -314,13 +378,8 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
 // jobs' webhooks), so a sandboxed bot never reaches the rest of lasso.
 // The role comes from the socket a request arrived on, never from a header.
 type Role = "local" | "access" | "bots"
-const access = accessFromEnv(process.env)
+const access = accessFromEnv(process.env, () => frontDoor.admins())
 const doors = upstreamsFromEnv(process.env)
-// The admin: the people `/mcp` is served to on the Access listener.
-const adminEmails = (process.env.LASSO_ACCESS_EMAILS ?? "")
-  .split(",")
-  .map((one) => one.trim())
-  .filter((one) => one !== "")
 
 const listen = (role: Role, hostname: string, listenPort: number) =>
   Bun.serve<Viewer>({
@@ -383,7 +442,8 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       // bot reaches lasso's tools through gate, never with its own token here.
       if (url.pathname === "/mcp") {
         if (role === "local") return serveMcp(request, mcpTools)
-        return mcpAdmitted(caller, adminEmails, request.headers.get("authorization"))
+        // The admins: the people `/mcp` is served to on the Access listener.
+        return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
           ? serveMcp(request, mcpTools)
           : new Response("forbidden", { status: 403 })
       }

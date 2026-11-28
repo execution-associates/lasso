@@ -24,8 +24,11 @@ export interface AccessIdentity {
 export interface AccessOptions {
   readonly team: string
   readonly audiences: ReadonlyArray<string>
-  /** When set, only these people are admitted; a service token never is. */
-  readonly emails?: ReadonlyArray<string>
+  /**
+   * When set and not empty, only these people are admitted; a service token
+   * never is. A function is read on every request, so a change takes at once.
+   */
+  readonly emails?: ReadonlyArray<string> | (() => ReadonlyArray<string>)
   readonly fetchKeys?: (url: string) => Promise<unknown>
   readonly now?: () => number
 }
@@ -60,7 +63,7 @@ export class AccessVerifier {
   private readonly issuer: string
   private readonly certsUrl: string
   private readonly audiences: ReadonlySet<string>
-  private readonly emails: ReadonlySet<string> | undefined
+  private readonly emails: () => ReadonlySet<string> | undefined
   private readonly fetchKeys: (url: string) => Promise<unknown>
   private readonly now: () => number
   private keys = new Map<string, CryptoKey>()
@@ -71,10 +74,11 @@ export class AccessVerifier {
     this.issuer = `https://${options.team}.cloudflareaccess.com`
     this.certsUrl = `${this.issuer}/cdn-cgi/access/certs`
     this.audiences = new Set(options.audiences)
-    this.emails =
-      options.emails && options.emails.length > 0
-        ? new Set(options.emails.map((email) => email.toLowerCase()))
-        : undefined
+    const emails = options.emails
+    this.emails = () => {
+      const list = typeof emails === "function" ? emails() : emails
+      return list && list.length > 0 ? new Set(list.map((email) => email.toLowerCase())) : undefined
+    }
     this.fetchKeys =
       options.fetchKeys ??
       (async (url) => {
@@ -120,7 +124,8 @@ export class AccessVerifier {
     const email = typeof payload.email === "string" ? payload.email : ""
     const commonName = typeof payload.common_name === "string" ? payload.common_name : ""
     if (email === "" && commonName === "") return undefined
-    if (this.emails && !this.emails.has(email.toLowerCase())) return undefined
+    const admitted = this.emails()
+    if (admitted && !admitted.has(email.toLowerCase())) return undefined
     return { email, commonName }
   }
 
@@ -159,7 +164,10 @@ export class AccessVerifier {
 }
 
 /** The verifier the environment describes, or undefined when Access is not set up. */
-export function accessFromEnv(env: Record<string, string | undefined>): AccessVerifier | undefined {
+export function accessFromEnv(
+  env: Record<string, string | undefined>,
+  emails?: () => ReadonlyArray<string>,
+): AccessVerifier | undefined {
   const team = env.LASSO_ACCESS_TEAM?.trim()
   const list = (value: string | undefined) =>
     (value ?? "")
@@ -168,5 +176,5 @@ export function accessFromEnv(env: Record<string, string | undefined>): AccessVe
       .filter((one) => one !== "")
   const audiences = list(env.LASSO_ACCESS_AUD)
   if (!team || audiences.length === 0) return undefined
-  return new AccessVerifier({ team, audiences, emails: list(env.LASSO_ACCESS_EMAILS) })
+  return new AccessVerifier({ team, audiences, emails: emails ?? list(env.LASSO_ACCESS_EMAILS) })
 }

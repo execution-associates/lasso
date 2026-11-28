@@ -23,9 +23,18 @@ export interface SandboxSpec {
    * its store decrypts in there and nowhere else.
    */
   readonly ageIdentity?: string | undefined
+  /**
+   * A bot's sandbox (the default), or a machine of its own that the person
+   * added: `lasso-machine-<name>`, its folder at the same guest path.
+   */
+  readonly kind?: "bot" | "machine"
 }
 
 export const sandboxName = (bot: string): string => `lasso-bot-${bot}`
+/** A sandbox the person added as a machine. */
+export const machineSandboxName = (name: string): string => `lasso-machine-${name}`
+const containerOf = (spec: SandboxSpec): string =>
+  spec.kind === "machine" ? machineSandboxName(spec.name) : sandboxName(spec.name)
 /** The bot's folder as the sandbox sees it. */
 export const guestFolder = "/home/dev/bot"
 
@@ -35,10 +44,10 @@ const quote = (text: string): string => JSON.stringify(text)
 export function sandboxYaml(spec: SandboxSpec): string {
   const lines = [
     "# Written by lasso. A bot's sandbox: its folder, and nothing else of this machine.",
-    `name: ${sandboxName(spec.name)}`,
+    `name: ${containerOf(spec)}`,
     "services:",
     "  bot:",
-    `    container_name: ${sandboxName(spec.name)}`,
+    `    container_name: ${containerOf(spec)}`,
     "    image: dev-base",
     "    idmap: auto",
     "    expires: never",
@@ -65,8 +74,8 @@ export function sandboxYaml(spec: SandboxSpec): string {
 }
 
 /** How herdr-core reaches the sandbox: a command that runs a shell line in it. */
-export const sandboxVia = (bot: string): string =>
-  `isb exec -i -u dev -l ${sandboxName(bot)} -- sh -c`
+export const sandboxVia = (bot: string): string => viaContainer(sandboxName(bot))
+const viaContainer = (container: string): string => `isb exec -i -u dev -l ${container} -- sh -c`
 
 interface Ran {
   readonly code: number
@@ -110,13 +119,14 @@ const must = async (run: RunCommand, argv: ReadonlyArray<string>, cwd?: string) 
  * machine's name.
  */
 export async function ensureSandbox(spec: SandboxSpec, run: RunCommand = spawn): Promise<string> {
-  const dir = join(stateDir(), "sandboxes", spec.name)
+  const container = containerOf(spec)
+  const dir = join(stateDir(), "sandboxes", spec.kind === "machine" ? container : spec.name)
   await mkdir(dir, { recursive: true, mode: 0o700 })
   await writeFile(join(dir, "isb.yaml"), sandboxYaml(spec), { mode: 0o600 })
   await must(run, ["isb", "up", "-d"], dir)
 
   const inside = (line: string) =>
-    run(["isb", "exec", "-u", "dev", "-l", sandboxName(spec.name), "--", "sh", "-c", line])
+    run(["isb", "exec", "-u", "dev", "-l", container, "--", "sh", "-c", line])
   const has = await inside("command -v claude >/dev/null")
   if (has.code !== 0) {
     const installed = await inside("curl -fsSL https://claude.ai/install.sh | bash")
@@ -129,7 +139,8 @@ export async function ensureSandbox(spec: SandboxSpec, run: RunCommand = spawn):
 
   // fnox, which the bot is launched under and its store is driven with, at a
   // path that needs no login shell to find.
-  const hasFnox = await inside(`test -x ${guestFnox}`)
+  // A machine of the person's has no bot's store to drive.
+  const hasFnox = spec.kind === "machine" ? { code: 0 } : await inside(`test -x ${guestFnox}`)
   if (hasFnox.code !== 0) {
     const installed = await inside(
       `mise use -g fnox@latest && mkdir -p "$HOME/.local/bin" && install -m 755 "$(mise which fnox)" ${guestFnox}`,
@@ -147,7 +158,7 @@ export async function ensureSandbox(spec: SandboxSpec, run: RunCommand = spawn):
         "-T",
         "-u",
         "dev",
-        sandboxName(spec.name),
+        container,
         "--",
         "sh",
         "-c",
@@ -165,7 +176,7 @@ export async function ensureSandbox(spec: SandboxSpec, run: RunCommand = spawn):
     'test -e "$HOME/.claude.json" || { printf \'{"hasCompletedOnboarding":true}\\n\' > "$HOME/.claude.json" && chmod 600 "$HOME/.claude.json"; }',
   )
 
-  const machine = sandboxName(spec.name)
+  const machine = container
   const listed = await must(run, ["hc", "machine", "ls", "--json"])
   const known = (JSON.parse(listed) as { machines?: Array<{ name: string }> }).machines ?? []
   if (!known.some((one) => one.name === machine)) {
@@ -178,7 +189,7 @@ export async function ensureSandbox(spec: SandboxSpec, run: RunCommand = spawn):
       "--name",
       machine,
       "--via",
-      sandboxVia(spec.name),
+      viaContainer(container),
     ])
   }
   return machine

@@ -1,0 +1,434 @@
+// Lasso's front door in Cloudflare Access: each bot's application at
+// `<hostname>/b/<bot>`, with one policy admitting the bot's people and the
+// admins, made and kept in step through the Cloudflare API with lasso's own
+// token (`LASSO_CLOUDFLARE_API_TOKEN`, an account token limited to Access
+// apps and policies, for `LASSO_CLOUDFLARE_ACCOUNT_ID`). Without a token
+// lasso says so and changes nothing there. The token is sent to
+// api.cloudflare.com only and never logged.
+//
+// The admins (who reach everything) are `LASSO_ACCESS_EMAILS` plus those
+// added here; an admin from the environment is removed only there. A bot's
+// people are lasso's list (`bot_people`); Cloudflare's copy is compared with
+// it and reported as drift until it is fixed.
+import type { Database } from "bun:sqlite"
+
+const api = "https://api.cloudflare.com/client/v4"
+
+export interface CloudflareSettings {
+  readonly token: string | undefined
+  readonly account: string | undefined
+  /** The public hostname bots are served under: `<hostname>/b/<bot>/`. */
+  readonly hostname: string
+  /** Admins from the environment. */
+  readonly envAdmins: ReadonlyArray<string>
+  readonly fetch?: typeof fetch
+  readonly now?: () => number
+}
+
+export class AccessError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message)
+  }
+}
+
+export interface AccessApp {
+  readonly name: string
+  readonly app: string
+  readonly drifted: boolean
+  readonly clients: number
+}
+
+export interface AccessState {
+  readonly team: string
+  readonly account: string
+  readonly connected: boolean
+  readonly hostname: string
+  readonly admins: ReadonlyArray<string>
+  readonly sessionHours: number
+  readonly bots: ReadonlyArray<AccessApp>
+  /** Why it is not connected, when it is not. */
+  readonly reason?: string
+}
+
+export interface Person {
+  readonly email: string
+  readonly invited_at: string
+}
+
+interface CfApp {
+  readonly id: string
+  readonly name?: string
+  readonly domain?: string
+  readonly aud?: string
+  readonly session_duration?: string
+}
+
+interface CfPolicy {
+  readonly id: string
+  readonly name?: string
+  readonly decision?: string
+  readonly include?: ReadonlyArray<{ email?: { email?: string } }>
+}
+
+const emailPattern = /^[^\s@<>"'`\\]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,}$/
+
+export const cleanEmail = (email: string): string => {
+  const clean = email.trim().toLowerCase()
+  if (!emailPattern.test(clean)) throw new AccessError(`${email} is not an email address`)
+  return clean
+}
+
+/** The hostname lasso is reached at: `LASSO_PUBLIC_HOSTNAME`, else the first of `LASSO_HOSTNAMES`. */
+export function publicHostname(env: Record<string, string | undefined>): string {
+  const named = (env.LASSO_PUBLIC_HOSTNAME ?? env.LASSO_HOSTNAMES?.split(",")[0] ?? "")
+    .trim()
+    .toLowerCase()
+  return /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(named)
+    ? named
+    : ""
+}
+
+const botName = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+
+export class Access {
+  private team = ""
+  private reason: string | undefined
+  private checked = false
+
+  constructor(
+    private readonly db: Database,
+    private readonly settings: CloudflareSettings,
+    /** The bots lasso has, by name. */
+    private readonly bots: () => ReadonlyArray<string>,
+  ) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS bot_people (
+        bot        TEXT NOT NULL,
+        email      TEXT NOT NULL,
+        invited_at TEXT NOT NULL,
+        PRIMARY KEY (bot, email)
+      )
+    `)
+  }
+
+  // ---- lasso's own state --------------------------------------------------
+
+  private kv(key: string): string | undefined {
+    return this.db.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get(key)
+      ?.value
+  }
+
+  private putKv(key: string, value: string): void {
+    this.db
+      .query(
+        "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
+      .run(key, value)
+  }
+
+  private added(): Array<string> {
+    try {
+      const parsed: unknown = JSON.parse(this.kv("access_admins") ?? "[]")
+      return Array.isArray(parsed)
+        ? parsed.filter((one): one is string => typeof one === "string")
+        : []
+    } catch {
+      return []
+    }
+  }
+
+  /** Everyone who reaches everything: the environment's admins, then those added. */
+  admins(): ReadonlyArray<string> {
+    return [
+      ...new Set([...this.settings.envAdmins.map((one) => one.toLowerCase()), ...this.added()]),
+    ]
+  }
+
+  sessionHours(): number {
+    const hours = Number(this.kv("access_session_hours") ?? 24)
+    return Number.isFinite(hours) && hours > 0 ? hours : 24
+  }
+
+  people(bot: string): ReadonlyArray<Person> {
+    return this.db
+      .query<Person, [string]>(
+        "SELECT email, invited_at FROM bot_people WHERE bot = ? ORDER BY invited_at, email",
+      )
+      .all(bot)
+  }
+
+  private domainOf(bot: string): string {
+    return `${this.settings.hostname}/b/${bot}`
+  }
+
+  /** Where a bot's people open it. */
+  urlOf(bot: string): string {
+    return this.settings.hostname ? `https://${this.domainOf(bot)}/` : ""
+  }
+
+  // ---- Cloudflare -----------------------------------------------------------
+
+  get configured(): boolean {
+    return Boolean(this.settings.token && this.settings.account)
+  }
+
+  private async cf<T>(method: string, path: string, body?: unknown): Promise<T> {
+    if (!this.configured) {
+      throw new AccessError(
+        "lasso has no Cloudflare API token: set LASSO_CLOUDFLARE_API_TOKEN and LASSO_CLOUDFLARE_ACCOUNT_ID",
+        409,
+      )
+    }
+    let answer: Response
+    try {
+      answer = await (this.settings.fetch ?? fetch)(
+        `${api}/accounts/${encodeURIComponent(this.settings.account ?? "")}${path}`,
+        {
+          method,
+          headers: {
+            authorization: `Bearer ${this.settings.token}`,
+            ...(body === undefined ? {} : { "content-type": "application/json" }),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          redirect: "manual",
+          signal: AbortSignal.timeout(15_000),
+        },
+      )
+    } catch {
+      throw new AccessError("Cloudflare did not answer", 502)
+    }
+    const parsed = (await answer.json().catch(() => ({}))) as {
+      success?: boolean
+      result?: T
+      errors?: ReadonlyArray<{ message?: string }>
+    }
+    if (!answer.ok || parsed.success === false) {
+      const why = parsed.errors
+        ?.map((one) => one.message)
+        .filter(Boolean)
+        .join("; ")
+      throw new AccessError(`Cloudflare refused: ${why || `HTTP ${answer.status}`}`, 502)
+    }
+    return parsed.result as T
+  }
+
+  /** Checks the token again: it can read the account's Access organization and apps. */
+  async reconnect(): Promise<AccessState> {
+    this.checked = true
+    this.team = ""
+    this.reason = undefined
+    if (!this.configured) {
+      this.reason = "no API token"
+      return this.state()
+    }
+    try {
+      const org = await this.cf<{ auth_domain?: string }>("GET", "/access/organizations")
+      this.team = org?.auth_domain ?? ""
+      await this.cf("GET", "/access/apps?per_page=1")
+    } catch (error) {
+      this.team = ""
+      this.reason = error instanceof Error ? error.message : "could not reach Cloudflare"
+    }
+    return this.state()
+  }
+
+  private get connected(): boolean {
+    return this.configured && this.reason === undefined && this.team !== ""
+  }
+
+  private async apps(): Promise<Map<string, CfApp>> {
+    const out = new Map<string, CfApp>()
+    for (let page = 1; page <= 20; page++) {
+      const list = await this.cf<ReadonlyArray<CfApp>>(
+        "GET",
+        `/access/apps?per_page=100&page=${page}`,
+      )
+      for (const app of list ?? []) if (app.domain) out.set(app.domain.toLowerCase(), app)
+      if (!list || list.length < 100) break
+    }
+    return out
+  }
+
+  /** The emails a bot's application admits: its people and the admins. */
+  private wanted(bot: string): ReadonlyArray<string> {
+    return [...new Set([...this.people(bot).map((one) => one.email), ...this.admins()])].toSorted()
+  }
+
+  private async drifted(bot: string, app: CfApp | undefined): Promise<boolean> {
+    if (!app) return true
+    if (app.session_duration !== `${this.sessionHours()}h`) return true
+    const policies = await this.cf<ReadonlyArray<CfPolicy>>(
+      "GET",
+      `/access/apps/${app.id}/policies`,
+    )
+    if (!policies || policies.length !== 1) return true
+    const policy = policies[0] as CfPolicy
+    const has = (policy.include ?? [])
+      .map((rule) => rule.email?.email?.toLowerCase())
+      .filter((one): one is string => one !== undefined)
+      .toSorted()
+    return policy.decision !== "allow" || JSON.stringify(has) !== JSON.stringify(this.wanted(bot))
+  }
+
+  async state(): Promise<AccessState> {
+    if (!this.checked) return this.reconnect()
+    const names = this.bots().filter((one) => botName.test(one))
+    let apps = new Map<string, CfApp>()
+    let reason = this.reason
+    if (this.connected && this.settings.hostname) {
+      apps = await this.apps().catch((error: unknown) => {
+        reason = error instanceof Error ? error.message : "could not list Access applications"
+        return new Map<string, CfApp>()
+      })
+    }
+    const live = this.connected && reason === undefined && this.settings.hostname !== ""
+    const bots: Array<AccessApp> = []
+    for (const name of names) {
+      const app = apps.get(this.domainOf(name).toLowerCase())
+      bots.push({
+        name,
+        app: app?.name ?? "",
+        drifted: live ? await this.drifted(name, app).catch(() => true) : false,
+        clients: this.people(name).length,
+      })
+    }
+    return {
+      team: this.team,
+      account: this.settings.account ?? "",
+      connected: live,
+      hostname: this.settings.hostname,
+      admins: this.admins(),
+      sessionHours: this.sessionHours(),
+      bots,
+      ...(live
+        ? {}
+        : {
+            reason:
+              reason ??
+              (this.settings.hostname
+                ? "not connected"
+                : "no public hostname: set LASSO_PUBLIC_HOSTNAME"),
+          }),
+    }
+  }
+
+  /** Makes a bot's application, or sets it back in step: its domain, session and one policy. */
+  async fix(bot: string): Promise<{ app: string; drifted: boolean }> {
+    if (!botName.test(bot) || !this.bots().includes(bot)) throw new AccessError("no such bot", 404)
+    if (!this.settings.hostname) {
+      throw new AccessError("lasso has no public hostname: set LASSO_PUBLIC_HOSTNAME", 409)
+    }
+    if (!this.configured) {
+      throw new AccessError(
+        "lasso has no Cloudflare API token: set LASSO_CLOUDFLARE_API_TOKEN and LASSO_CLOUDFLARE_ACCOUNT_ID",
+        409,
+      )
+    }
+    const domain = this.domainOf(bot)
+    const body = {
+      name: `lasso · ${bot}`,
+      domain,
+      type: "self_hosted",
+      session_duration: `${this.sessionHours()}h`,
+      app_launcher_visible: false,
+    }
+    const found = (await this.apps()).get(domain.toLowerCase())
+    const app = found
+      ? await this.cf<CfApp>("PUT", `/access/apps/${found.id}`, body)
+      : await this.cf<CfApp>("POST", "/access/apps", body)
+    const policy = {
+      name: "lasso: the bot's people and the admins",
+      decision: "allow",
+      include: this.wanted(bot).map((email) => ({ email: { email } })),
+      precedence: 1,
+    }
+    const policies = await this.cf<ReadonlyArray<CfPolicy>>(
+      "GET",
+      `/access/apps/${app.id}/policies`,
+    )
+    const [first, ...rest] = policies ?? []
+    if (first) await this.cf("PUT", `/access/apps/${app.id}/policies/${first.id}`, policy)
+    else await this.cf("POST", `/access/apps/${app.id}/policies`, policy)
+    // One policy only: whatever else admits someone was not lasso's to keep.
+    for (const extra of rest) await this.cf("DELETE", `/access/apps/${app.id}/policies/${extra.id}`)
+    if (app.aud) this.putKv(`access_aud:${bot}`, app.aud)
+    return { app: app.name ?? body.name, drifted: false }
+  }
+
+  /** Sets every bot's application back in step, after a change that reaches them all. */
+  private async fixAll(): Promise<void> {
+    if (!this.checked) await this.reconnect()
+    if (!this.connected || !this.settings.hostname) return
+    for (const bot of this.bots().filter((one) => botName.test(one))) {
+      await this.fix(bot).catch(() => undefined)
+    }
+  }
+
+  async addAdmin(email: string): Promise<ReadonlyArray<string>> {
+    const clean = cleanEmail(email)
+    this.putKv("access_admins", JSON.stringify([...new Set([...this.added(), clean])]))
+    await this.fixAll()
+    return this.admins()
+  }
+
+  async removeAdmin(email: string): Promise<ReadonlyArray<string>> {
+    const clean = email.trim().toLowerCase()
+    if (this.settings.envAdmins.some((one) => one.toLowerCase() === clean)) {
+      throw new AccessError(`${clean} is an admin in LASSO_ACCESS_EMAILS; remove it there`, 409)
+    }
+    if (!this.added().includes(clean)) throw new AccessError("no such admin", 404)
+    if (this.admins().length <= 1) throw new AccessError("lasso keeps at least one admin", 409)
+    this.putKv("access_admins", JSON.stringify(this.added().filter((one) => one !== clean)))
+    await this.fixAll()
+    return this.admins()
+  }
+
+  async setSessionHours(hours: number): Promise<number> {
+    if (!Number.isInteger(hours) || hours < 1 || hours > 24 * 30) {
+      throw new AccessError("a session is 1 to 720 hours")
+    }
+    this.putKv("access_session_hours", String(hours))
+    await this.fixAll()
+    return hours
+  }
+
+  async invite(bot: string, email: string): Promise<ReadonlyArray<Person>> {
+    if (!this.bots().includes(bot)) throw new AccessError("no such bot", 404)
+    const clean = cleanEmail(email)
+    if (!this.connected) await this.reconnect()
+    if (!this.connected)
+      throw new AccessError(
+        this.reason ? `not connected to Cloudflare: ${this.reason}` : "not connected to Cloudflare",
+        409,
+      )
+    this.db
+      .query(
+        "INSERT INTO bot_people (bot, email, invited_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+      )
+      .run(bot, clean, new Date((this.settings.now ?? Date.now)()).toISOString())
+    await this.fix(bot)
+    return this.people(bot)
+  }
+
+  async uninvite(bot: string, email: string): Promise<ReadonlyArray<Person>> {
+    if (!this.bots().includes(bot)) throw new AccessError("no such bot", 404)
+    const clean = email.trim().toLowerCase()
+    if (!this.connected) await this.reconnect()
+    if (!this.connected) throw new AccessError("not connected to Cloudflare", 409)
+    const removed = this.db
+      .query("DELETE FROM bot_people WHERE bot = ? AND email = ?")
+      .run(bot, clean)
+    if (removed.changes === 0) throw new AccessError("no such person", 404)
+    await this.fix(bot)
+    return this.people(bot)
+  }
+
+  async botAccess(bot: string): Promise<{ app: string; drifted: boolean }> {
+    const state = await this.state()
+    const found = state.bots.find((one) => one.name === bot)
+    return { app: found?.app ?? "", drifted: found?.drifted ?? false }
+  }
+}
