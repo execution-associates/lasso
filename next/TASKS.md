@@ -33,11 +33,12 @@ The work spans three repositories:
 - [x] Watch terminals lasso did not start, scaled to fit, until the person takes one over, so looking never resizes them
 - [x] Reconnect a terminal when its stream drops or the terminal restarts, 0.5s to 5s apart; the fleet stream recovers and says when herdr-core is not connected
 - [x] UI split into `App`, `now/Now`, `deck/Deck`, `deck/Strip` and one file per route under `pages/`, the rules pure in `domain/` (109 UI tests: `bun run test` in `packages/ui`, vitest with happy-dom)
-- [x] URLs on Effect UI's router: `/` Now, `/t/<address>` a terminal, `/bots`, `/bots/<name>`, `/machines`, `/models`; reload, Back and Forward work
+- [x] URLs on Effect UI's router: `/` Now, `/t/<address>` a terminal, `/bots`, `/bots/<name>` and its faces, `/machines`, `/models`; reload, Back and Forward work
 - [x] Tests for the frame codec, the fleet's event handling and the guard (32 server tests in all)
 - [x] oxlint and oxfmt for lint and format
 - [x] mise tasks: install, check, test, format, build, deploy
 - [ ] Vite dev server with hot reload, proxied to the host server
+- [ ] The server cuts an idle event stream after about ten seconds (`/api/fleet` when the fleet is quiet, `/api/parley/stream` always): the browser reopens it three seconds later and nothing is lost, but each stream needs a heartbeat or no idle timeout. Until then the UI waits six seconds before it says herdr-core is not connected
 
 ### Mod (`lasso` Claude Code mod)
 
@@ -112,7 +113,9 @@ The work spans three repositories:
 - [ ] Relaunch after a reboot: `lasso-next.service` starts after the user session and the supervisor does the rest (not yet tried with a real reboot)
 - [x] Bots screen and bot page: state, where it runs, Start, Stop, Delete, a form for a new bot and for its settings, its terminal on stage
 - [x] Bot form: a machine picker (this machine or one herdr-core reaches, off while sandboxed), the shell sandbox and its hosts, and whether it loads only its own folder's MCP servers
-- [ ] Bot page: threads in front of the terminal
+- [x] Bot page: Threads, Terminal and Setup as faces in the URL (`/bots/<name>/threads/<id>`), threads first for a bot with a parley inbox: the list (main first, new, rename, archive), the open thread with earlier messages on scroll up, a composer whose draft is kept per thread, sends shown at once and reconciled by `client_id`, each message's state, the thread's asks as cards, and the inbox's presence in the head. Seen with a real session: a question sent, its ask answered from Now, the answer back in the thread
+- [ ] Threads list by last activity needs a `last_message_at` on parley's thread; until then the order is by what this page has seen arrive, else by creation
+- [ ] Render a bot's Markdown in a thread (shown as written today)
 - [ ] Liveness and alerts
 - [x] A bot can have several channels (`channels`), as the running bots do (mail, chat bridges, the hotline)
 - [ ] Migrate the running bots, one at a time with a way back: host bots first (jessica, stub, clem, ledger, exa), then the sandboxed ones. Each needs its parley bot and token, its gate agent and grants, its jobs moved to parley, and its secrets reachable at launch (today they are in each bot's fnox store)

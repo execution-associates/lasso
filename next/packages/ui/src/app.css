@@ -1456,6 +1456,297 @@ a.list-open:hover {
   color: var(--error);
 }
 
+/* A bot's page shows one face at a time; the links that pick it sit under its head. */
+.bot-faces {
+  display: flex;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.bot-faces .bar-faces {
+  margin: 0;
+}
+
+a.bar-face {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  text-decoration: none;
+}
+
+.bar-face[aria-current="page"] {
+  background: var(--line);
+  color: var(--ink);
+}
+
+.bot-presence {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.bot-presence-on {
+  color: var(--done);
+}
+
+.bot-stage > .bot-settings {
+  max-height: none;
+  height: 100%;
+  border-bottom: 0;
+  background: transparent;
+}
+
+/* Threads: the list, and beside it the open one. */
+.threads {
+  display: grid;
+  grid-template-columns: 264px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+
+.threads-list {
+  min-height: 0;
+  padding: 10px 8px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+
+.threads-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 6px 8px;
+}
+
+.threads-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.threads-row {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+
+.threads-row:hover {
+  background: var(--raised);
+}
+
+.threads-row-open,
+.threads-row-open:hover {
+  background: var(--line);
+}
+
+.threads-link {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 7px 6px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.threads-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.threads-count {
+  flex: none;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+/* Rename and Archive stay out of the way until the row is pointed at or reached by key. */
+.threads-row .row-close {
+  opacity: 0;
+}
+
+.threads-row:hover .row-close,
+.threads-row:focus-within .row-close {
+  opacity: 1;
+}
+
+.threads-edit {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 6px 8px;
+}
+
+.threads-edit .field-input {
+  flex: 1 1 100%;
+}
+
+.threads-row-asking {
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 6px;
+}
+
+.threads-confirm {
+  flex: 1 1 100%;
+}
+
+.thread {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.thread-head {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.thread-back {
+  display: none;
+  color: var(--muted);
+}
+
+.thread-title {
+  margin: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Laid out from the bottom up: the newest message is in view, and it stays put when older ones arrive above. */
+.thread-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column-reverse;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.thread-log {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+.thread-earlier {
+  align-self: center;
+  padding: 4px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.thread-earlier:hover:enabled {
+  color: var(--ink);
+}
+
+.thread-note {
+  margin: 0;
+  padding: 8px 6px;
+  color: var(--muted);
+}
+
+.thread-note a {
+  color: var(--muted);
+}
+
+.thread-error {
+  flex: none;
+  margin: 0;
+  padding: 6px 16px;
+  color: var(--error);
+}
+
+.msg {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: min(72ch, 100%);
+}
+
+.msg[data-role="person"] {
+  align-self: flex-end;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+}
+
+.msg-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.msg-interim .msg-text {
+  color: var(--muted);
+}
+
+.msg-pending {
+  opacity: 0.6;
+}
+
+.msg-meta {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.msg[data-role="person"] .msg-meta {
+  align-self: flex-end;
+}
+
+.msg-meta.msg-failed {
+  color: var(--error);
+}
+
+.msg-file {
+  color: var(--working);
+  font: 12px var(--font-mono);
+}
+
+.thread-log .card {
+  margin: 4px 0 0;
+}
+
+.composer {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px max(16px, calc((100% - 788px) / 2)) 14px;
+  border-top: 1px solid var(--line);
+}
+
+.composer-text {
+  flex: 1;
+  min-height: 34px;
+  max-height: 40vh;
+  resize: none;
+  field-sizing: content;
+}
+
 /* One thumb: full-width cards, 44px targets, a launcher that stacks. */
 @media (max-width: 640px) {
   body {
@@ -1837,5 +2128,68 @@ a.list-open:hover {
   .ask-undo {
     min-height: 44px;
     padding: 0 6px;
+  }
+
+  .bot-faces {
+    padding: 4px 12px;
+    overflow-x: auto;
+  }
+
+  a.bar-face {
+    min-height: 44px;
+  }
+
+  .bot-presence {
+    order: 5;
+  }
+
+  /* The list and the thread are two screens; the URL says which. */
+  .threads {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .threads-at-list > .thread,
+  .threads-at-thread > .threads-list {
+    display: none;
+  }
+
+  .threads-list {
+    border-right: 0;
+  }
+
+  .threads-link {
+    min-height: 44px;
+  }
+
+  .threads-row .row-close {
+    opacity: 1;
+  }
+
+  .thread-head {
+    align-items: center;
+    padding: 0 12px;
+  }
+
+  .thread-back {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .thread-log {
+    padding: 12px;
+  }
+
+  .thread-earlier {
+    min-height: 44px;
+  }
+
+  .composer {
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .composer-text {
+    min-height: 44px;
+    font-size: 16px;
   }
 }

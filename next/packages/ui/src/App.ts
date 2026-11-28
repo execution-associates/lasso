@@ -121,10 +121,15 @@ export const seenEvery = "15 seconds"
 
 const decodeFleet = Schema.decodeUnknownSync(Fleet)
 
+/** How long the fleet stream may be down before the page says so. */
+const fleetGrace = 6000
+
 /**
  * The server's fleet, whole on every change, for as long as it is read, and
- * null each time the stream drops. The browser reopens a dropped stream by
- * itself; one the server refused outright is opened again after a pause.
+ * null once the stream has been down for longer than a reconnect takes. The
+ * browser reopens a dropped stream by itself, within seconds, and that is
+ * not worth a word; one the server refused outright is opened again after a
+ * pause.
  */
 const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet | null>(
   Effect.fnUntraced(function* (changes) {
@@ -132,9 +137,12 @@ const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet | null>(
       Effect.sync(() => {
         let source: EventSource | undefined
         let again: ReturnType<typeof setTimeout> | undefined
+        let down: ReturnType<typeof setTimeout> | undefined
         const open = () => {
           const next = new EventSource("/api/fleet")
           next.onmessage = (event) => {
+            clearTimeout(down)
+            down = undefined
             try {
               Queue.offerUnsafe(changes, decodeFleet(JSON.parse(event.data)))
             } catch {
@@ -142,7 +150,7 @@ const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet | null>(
             }
           }
           next.onerror = () => {
-            Queue.offerUnsafe(changes, null)
+            down ??= setTimeout(() => Queue.offerUnsafe(changes, null), fleetGrace)
             if (next.readyState !== EventSource.CLOSED) return
             next.close()
             again = setTimeout(open, 2000)
@@ -152,6 +160,7 @@ const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet | null>(
         open()
         return () => {
           clearTimeout(again)
+          clearTimeout(down)
           source?.close()
         }
       }),
@@ -203,7 +212,7 @@ const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop
 export const stageOf = (route: AppRoute, terminals: ReadonlyArray<Terminal>): string | null =>
   route._tag === "Terminal"
     ? route.params["*"]
-    : route._tag === "Bot" || route._tag === "BotThread"
+    : route._tag === "Bot" || route._tag === "BotThread" || route._tag === "BotFace"
       ? (terminalOfBot(terminals, route.params.name)?.address ?? null)
       : null
 
@@ -393,7 +402,10 @@ export const App = Html.component({
         focused,
         here: onNow
           ? "now"
-          : route._tag === "Bots" || route._tag === "Bot" || route._tag === "BotThread"
+          : route._tag === "Bots" ||
+              route._tag === "Bot" ||
+              route._tag === "BotThread" ||
+              route._tag === "BotFace"
             ? "bots"
             : route._tag === "Access"
               ? "access"
@@ -437,10 +449,17 @@ export const App = Html.component({
           }),
         route._tag === "Bots" &&
           h.div.class("stage-page").children(BotsPage(h, { props: { terminals } })),
-        (route._tag === "Bot" || route._tag === "BotThread") &&
+        (route._tag === "Bot" || route._tag === "BotThread" || route._tag === "BotFace") &&
           BotPage(h, {
             key: route.params.name,
-            props: { name: route.params.name, terminals },
+            props: {
+              name: route.params.name,
+              terminals,
+              face: route._tag === "BotFace" ? route.params.face : null,
+              thread: route._tag === "BotThread" ? route.params.thread : null,
+              asks: model.asks,
+            },
+            onEmit: { SettledAsk: ({ ask }) => AppMessage.SettledAskBot({ ask }) },
           }),
         route._tag === "Machines" && h.div.class("stage-page").children(MachinesPage(h, {})),
         route._tag === "Models" && h.div.class("stage-page").children(ModelsPage(h, {})),
