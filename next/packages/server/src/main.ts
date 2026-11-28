@@ -6,6 +6,7 @@ import type { AnswerQuestion, StartAgent, TerminalControl, TerminalNotice } from
 import { accessFromEnv, accessHeader } from "./access.ts"
 import { FleetWatch } from "./fleet.ts"
 import { refuse } from "./guard.ts"
+import { listProjects } from "./projects.ts"
 import type { HcClient } from "./hc.ts"
 
 interface Viewer {
@@ -123,6 +124,28 @@ async function answerQuestion(request: Request): Promise<Response> {
   }
 }
 
+// Ends a terminal's program and removes its record. A terminal that has
+// already finished is only removed.
+async function closeTerminal(request: Request): Promise<Response> {
+  let body: { terminal?: unknown }
+  try {
+    body = await request.json()
+  } catch {
+    return json({ error: "expected JSON" }, 400)
+  }
+  const terminal = fleet.snapshot().terminals.find((one) => one.address === body.terminal)
+  if (!terminal) return json({ error: "no such terminal" }, 404)
+  const hc = fleet.client()
+  if (!hc) return json({ error: "herdr-core is not connected" }, 503)
+  try {
+    if (terminal.live) await hc.call("terminal.kill", { terminal: terminal.address })
+    await hc.call("terminal.rm", { terminal: terminal.address }).catch(() => undefined)
+    return json({ ok: true })
+  } catch (error) {
+    return json({ error: error instanceof Error ? error.message : "could not close" }, 502)
+  }
+}
+
 function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
   const { hc, channel } = viewer
   if (!hc || channel === undefined) {
@@ -185,6 +208,12 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       }
       if (url.pathname === "/api/agents" && request.method === "POST") {
         return startAgent(request)
+      }
+      if (url.pathname === "/api/projects" && request.method === "GET") {
+        return json({ projects: await listProjects() })
+      }
+      if (url.pathname === "/api/terminals/close" && request.method === "POST") {
+        return closeTerminal(request)
       }
       if (url.pathname === "/api/answer" && request.method === "POST") {
         return answerQuestion(request)
