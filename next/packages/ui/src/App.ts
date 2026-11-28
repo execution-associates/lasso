@@ -336,6 +336,21 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
   return items
 }
 
+/** A group menu's target, as `groupMenuTarget` wrote it: the group's name and its terminals' ids. */
+const groupOf = (json: string): { name: string; ids: ReadonlyArray<string> } => {
+  try {
+    const parsed = JSON.parse(json) as { name?: unknown; ids?: unknown }
+    return {
+      name: typeof parsed.name === "string" ? parsed.name : "",
+      ids: Array.isArray(parsed.ids)
+        ? parsed.ids.filter((one): one is string => typeof one === "string")
+        : [],
+    }
+  } catch {
+    return { name: "", ids: [] }
+  }
+}
+
 const menuItemsOf = (
   model: AppModel,
   target: string,
@@ -345,6 +360,20 @@ const menuItemsOf = (
   const folded = raw === "agentf" || raw === "botf"
   const kind = folded ? raw.slice(0, -1) : raw
   const here = placeOf(model.route)
+  if (kind === "group") {
+    const group = groupOf(id)
+    const n = group.ids.length
+    return {
+      label: group.name,
+      items: [
+        {
+          id: "close-all",
+          label: n === 1 ? "Close its terminal" : `Close all ${n} terminals`,
+          danger: true,
+        },
+      ],
+    }
+  }
   if (kind === "appearance") {
     const mode = model.appearance.mode
     return {
@@ -948,6 +977,22 @@ export const App = Html.component({
       case "ChoseMenu": {
         const [raw = "", id = ""] = message.target.split(/:(.*)/s)
         const kind = raw === "agentf" || raw === "botf" ? raw.slice(0, -1) : raw
+        if (kind === "group") {
+          if (message.id !== "close-all") return $.set(model)
+          const group = groupOf(id)
+          const closing = group.ids.flatMap((one) => {
+            const terminal = agentById(world, one)
+            return terminal ? [terminal] : []
+          })
+          if (closing.length === 0) return $.set({ ...model, menu: null })
+          return hold(
+            { ...model, menu: null },
+            closing.map((one) => ({ kind: "close", terminal: one.address, title: titleOf(one) })),
+            closing.length === 1
+              ? `Closed ${titleOf(closing[0]!)}.`
+              : `Closed ${closing.length} terminals in ${group.name}.`,
+          )
+        }
         if (kind === "appearance") {
           if (message.id === "settings") return $.set(model).run(go(settingsRoute("appearance")))
           return message.id === "system" || message.id === "light" || message.id === "dark"

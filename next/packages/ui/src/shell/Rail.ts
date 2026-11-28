@@ -191,8 +191,10 @@ const GroupHead = (
   name: string,
   inset: Inset,
   action?: View.Input<AppMessage, never>,
-) =>
-  h.div
+  /** The menu target a right click opens, if the group has one. */
+  menu?: string,
+) => {
+  const head = h.div
     .class(
       "group-head flex items-center gap-2",
       inset === "page" ? "min-h-row px-page pt-2" : "h-8 px-2",
@@ -202,6 +204,16 @@ const GroupHead = (
       h.span.class("min-w-0 flex-1").children(GroupName(h, name)),
       action ?? false,
     )
+  return menu === undefined
+    ? head
+    : head.on("contextmenu", ({ x, y }) => AppMessage.OpenedMenu({ target: menu, x, y }), {
+        preventDefault: true,
+      })
+}
+
+/** A group's menu target: the group's name and its terminals, for "Close all". */
+export const groupMenuTarget = (name: string, ids: ReadonlyArray<string>): string =>
+  `group:${JSON.stringify({ name, ids })}`
 
 /** The agents, grouped by project; groups and rows that need him come first. */
 export const AgentGroups = (
@@ -257,6 +269,14 @@ export const AgentGroups = (
               .attr("aria-label", `New agent in ${group.name}`)
               .on("click", AppMessage.ClickedNewAgent({ path: project.path }))
               .children("New"),
+          // Plain terminals close in a batch from their group; agents stay one at a time,
+          // since closing one can lose its uncommitted work and asks first.
+          which === "terminals"
+            ? groupMenuTarget(
+                group.name,
+                group.terminals.map((terminal) => idOf(terminal)),
+              )
+            : undefined,
         ),
         List(
           h,

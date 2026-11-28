@@ -36,6 +36,7 @@ import { type Fleet, waiting } from "./domain/fleet.ts"
 import { ask } from "./domain/chat.fixtures.ts"
 import { AppMessage } from "./messages.ts"
 import { shownWorld, viewOf } from "./model.ts"
+import { groupMenuTarget } from "./shell/Rail.ts"
 import { agentRoute, AppRoute, botRoute, nowRoute, settingsRoute, threadRoute } from "./routes.ts"
 
 const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
@@ -189,6 +190,30 @@ describe("the app", () => {
         s.expectHas(TrustFolder)
         s.resolve(TrustFolder, Component.noop)
       }),
+  )
+
+  it.effect("a terminal group's right click closes all its terminals, held for one Undo", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(
+        AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), terminal("t2"), terminal("t3")) }),
+      )
+      const target = groupMenuTarget("lasso · box", ["t1", "t2"])
+      s.send(AppMessage.OpenedMenu({ target, x: 10, y: 10 }))
+      s.send(AppMessage.ChoseMenu({ target, id: "close-all" })).keepPending(Hold)
+      assert.deepStrictEqual(
+        shownWorld(s.model).terminals.map((one) => one.address),
+        ["t3"],
+      )
+      assert.strictEqual(s.model.notice?.text, "Closed 2 terminals in lasso · box.")
+      assert.strictEqual(s.model.menu, null)
+      s.send(AppMessage.ClickedUndo())
+      assert.strictEqual(shownWorld(s.model).terminals.length, 3)
+      // The holds run out with nothing held: nothing is closed.
+      for (const run of s.pending.filter((one) => one.command.name === Hold.name))
+        s.resolve(Hold, AppMessage.ElapsedHold({ id: (run.command.args as { id: number }).id }))
+      s.expectNone()
+    }),
   )
 
   it.effect("holds a close for its Undo, and sends it only when the Undo runs out", () =>
