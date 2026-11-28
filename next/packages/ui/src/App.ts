@@ -44,6 +44,7 @@ import {
   StartTerminal,
   TrustFolder,
   agentOrderKey,
+  LoadRemote,
   LoadUiState,
   SaveUiState,
   SaveAgentDefaults,
@@ -190,6 +191,12 @@ const botSessionOnScreen = (model: AppModel): Terminal | undefined => {
   return place.kind === "bot" && place.tab === "threads" && place.thread === null
     ? terminalOfBot(model.world.terminals, place.name)
     : undefined
+}
+
+/** The bot whose page is on screen, any tab: its terminal. */
+const botTerminalOnScreen = (model: AppModel): Terminal | undefined => {
+  const place = placeOf(model.route)
+  return place.kind === "bot" ? terminalOfBot(model.world.terminals, place.name) : undefined
 }
 
 /** A bot's own Claude Code session as a chat, the same view an agent's Chat is. */
@@ -494,6 +501,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   help: false,
   agentOrder: "priority",
   uiStateRead: false,
+  remote: {},
   tip: null,
   inbox: false,
   splits: {},
@@ -1327,6 +1335,16 @@ export const App = Html.component({
       }
       case "TickedUiState":
         return $.run(LoadUiState.make())
+      // The session on screen: its claude.ai page, while its remote control is on.
+      case "TickedRemote": {
+        const terminal =
+          botSessionOnScreen(model) ?? agentOnScreen(model) ?? botTerminalOnScreen(model)
+        return terminal ? $.run(LoadRemote.make({ address: terminal.address })) : $.model
+      }
+      case "LoadedRemote":
+        return model.remote[message.address] === message.url
+          ? $.model
+          : $.set({ ...model, remote: { ...model.remote, [message.address]: message.url } })
       // Lasso's is the one state; the first read seeds an empty one from what this browser kept.
       case "LoadedUiState": {
         const empty = Object.keys(message.folded).length === 0 && message.agentOrder === null
@@ -2052,6 +2070,11 @@ export const App = Html.component({
         ),
       ),
     HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
+    // Remote control is toggled in the session (/rc): its link is read again every ten seconds.
+    (placeOf(model.route).kind === "agent" || placeOf(model.route).kind === "bot") &&
+      Subscription.make("remote", AppRoute.print(model.route), () =>
+        Stream.tick("10 seconds").pipe(Stream.map(() => AppMessage.TickedRemote())),
+      ),
     // Another tab's or device's change to the sidebar's state arrives within five seconds.
     model.visible &&
       Subscription.make("ui-state", "5 seconds", (every) =>
@@ -2291,6 +2314,10 @@ export const App = Html.component({
               where: whereOf(bot, world.core),
               reach: reachOf(bot.machine, world.machines),
               narrow: model.narrow,
+              remote: (() => {
+                const terminal = terminalOfBot(world.terminals, bot.name)
+                return terminal ? (model.remote[terminal.address] ?? null) : null
+              })(),
               threadsOpen: model.threadsOpen,
               now: model.now,
               profiles: Object.keys(world.models?.profiles ?? {}),

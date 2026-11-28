@@ -586,3 +586,19 @@ export const SaveAgentDefaults = Command.make(
         : AppMessage.Noticed({ text: `The dialog's defaults were not saved: ${saved.reason}` })
     }),
 )
+
+/** A session's claude.ai page, when its remote control is on: `GET /api/terminals/:address/remote`. */
+export const LoadRemote = Command.make(
+  "app/LoadRemote",
+  { args: { address: Schema.String } },
+  ({ address }) =>
+    Effect.promise(async () => {
+      const answer = await request("GET", `/api/terminals/${encodeURIComponent(address)}/remote`)
+      if (!answer.ok) return Component.noop
+      const url = (answer.body as { url?: unknown }).url
+      return AppMessage.LoadedRemote({
+        address,
+        url: typeof url === "string" && url.startsWith("https://claude.ai/") ? url : null,
+      })
+    }),
+)

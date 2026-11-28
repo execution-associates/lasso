@@ -9,7 +9,7 @@ import { ThreadsFace } from "../chat/ThreadsFace.ts"
 import { AppRoute, BotTab, botRoute, botsRoute, href } from "../routes.ts"
 import { TerminalPane } from "../terminal/TerminalPane.ts"
 import { connectBot, deleteBot, loadChatBots, saveBot, specOf, startBot } from "./client.ts"
-import { Button } from "../ui/Button.ts"
+import { Button, RemoteLink } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
@@ -136,6 +136,8 @@ const BotPageProps = Schema.Struct({
   reach: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** The phone layout: the tabs move into the ⋯ menu and the threads into a drawer. */
   narrow: Schema.Boolean,
+  /** Its session's claude.ai page, while remote control is on. */
+  remote: Schema.NullOr(Schema.String),
   threadsOpen: Schema.Boolean,
   now: Schema.Number,
   /** The model profiles the settings hold, by name. */
@@ -601,6 +603,7 @@ export const BotPage = Html.component({
                 },
               }),
             ),
+          h.props.remote !== null && RemoteLink(h, h.props.remote),
           // The threads sit beside the chat from 1200px; below it this opens their drawer.
           tab === "threads" &&
             hasInbox &&
