@@ -2,7 +2,6 @@
 // decoded at the boundary, and the rules over them. Parley is reached only
 // through lasso's own door, `/api/parley`, as the bots' owner.
 import { Schema } from "effect"
-import { asking, type Terminal } from "./fleet.ts"
 
 export const Thread = Schema.Struct({
   id: Schema.String,
@@ -161,6 +160,8 @@ const ms = (instant: string | undefined): number => {
 
 export const askMs = (ask: Ask): number => ms(ask.created_at)
 
+const minute = 60_000
+
 /** Asks about money, people and permissions go ahead of whatever else arrived that minute. */
 export const pressing = (ask: Ask): boolean =>
   ask.category === "money" || ask.category === "people" || ask.category === "permission"
@@ -198,36 +199,6 @@ export const withOpenAsks = (
 
 export const openAsks = (asks: ReadonlyArray<Ask>): ReadonlyArray<Ask> =>
   asks.filter((ask) => ask.state === "open")
-
-/** Something blocked on the person: an agent's terminal, or a bot's ask. */
-export type Waiting =
-  | { readonly kind: "terminal"; readonly terminal: Terminal; readonly ms: number }
-  | { readonly kind: "ask"; readonly ask: Ask; readonly ms: number }
-
-const minute = 60_000
-
-/**
- * Everything blocked on the person, the longest wait first. Within one
- * minute, an ask about money, people or a permission goes first.
- */
-export const waiting = (
-  terminals: ReadonlyArray<Terminal>,
-  asks: ReadonlyArray<Ask>,
-): ReadonlyArray<Waiting> => {
-  const all: Array<Waiting> = [
-    ...asking(terminals).map((terminal): Waiting => ({
-      kind: "terminal",
-      terminal,
-      ms: terminal.statusMs ?? 0,
-    })),
-    ...openAsks(asks).map((ask): Waiting => ({ kind: "ask", ask, ms: askMs(ask) })),
-  ]
-  const rank = (one: Waiting) => (one.kind === "ask" && pressing(one.ask) ? 0 : 1)
-  return all.sort(
-    (a, b) =>
-      Math.floor(a.ms / minute) - Math.floor(b.ms / minute) || rank(a) - rank(b) || a.ms - b.ms,
-  )
-}
 
 /** How long ago, as short as it reads: `3m ago`. */
 export const since = (now: number, then: number): string => {

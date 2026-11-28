@@ -1,0 +1,257 @@
+// A Claude Code session as the chat view draws it, read from the session's
+// transcript: the JSONL records Claude Code writes to
+// ~/.claude/projects/<encoded cwd>/<session>.jsonl, which the server pages
+// out as they are (`GET /api/terminals/<address>/transcript`, owed). Only
+// what the chat shows is read; any record or block it does not know is
+// skipped, so a newer Claude Code never breaks the view.
+import { Schema } from "effect"
+
+export const Todo = Schema.Struct({
+  text: Schema.String,
+  state: Schema.Literals(["done", "active", "pending"]),
+})
+export type Todo = typeof Todo.Type
+
+/** One event of a session: what the person wrote, a reply, thinking, a tool call, a subagent's task, the todos. */
+export const ChatEvent = Schema.Struct({
+  kind: Schema.Literals([
+    "user",
+    "text",
+    "thinking",
+    "tool",
+    "task",
+    "todos",
+    "spawn",
+    "turnEnd",
+    "interrupted",
+    "note",
+  ]),
+  text: Schema.optionalKey(Schema.String),
+  seconds: Schema.optionalKey(Schema.Number),
+  /** A tool's name (Read, Bash, Edit, Write, Grep, TodoWrite) and what it acted on. */
+  name: Schema.optionalKey(Schema.String),
+  target: Schema.optionalKey(Schema.String),
+  summary: Schema.optionalKey(Schema.String),
+  input: Schema.optionalKey(Schema.String),
+  output: Schema.optionalKey(Schema.String),
+  diff: Schema.optionalKey(Schema.String),
+  added: Schema.optionalKey(Schema.Number),
+  removed: Schema.optionalKey(Schema.Number),
+  todos: Schema.optionalKey(Schema.Array(Todo)),
+  tools: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ name: Schema.String, target: Schema.String, summary: Schema.String }),
+    ),
+  ),
+  address: Schema.optionalKey(Schema.String),
+  files: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ path: Schema.String, added: Schema.Number, removed: Schema.Number }),
+    ),
+  ),
+  /** The tool call a tool event answers to, while its result is awaited. */
+  id: Schema.optionalKey(Schema.String),
+})
+export type ChatEvent = typeof ChatEvent.Type
+
+/** The owed endpoint's answer: the records after `after`, and the cursor to ask from next. */
+export const TranscriptPage = Schema.Struct({
+  records: Schema.Array(Schema.Unknown),
+  cursor: Schema.String,
+})
+export type TranscriptPage = typeof TranscriptPage.Type
+
+type Json = Record<string, unknown>
+const isObject = (value: unknown): value is Json =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined)
+
+const firstLine = (text: string, max = 96): string => {
+  const line =
+    text
+      .split("\n")
+      .find((one) => one.trim() !== "")
+      ?.trim() ?? ""
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line
+}
+
+/** The text of a tool result or a message's content, whichever form it came in. */
+const textOf = (content: unknown): string => {
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return ""
+  return content
+    .map((block) => (isObject(block) && block.type === "text" ? (str(block.text) ?? "") : ""))
+    .filter((text) => text !== "")
+    .join("\n")
+}
+
+const shortPath = (path: string, cwd: string | null): string =>
+  cwd !== null && path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path
+
+/** What a tool acted on, as one short line. */
+const targetOf = (name: string, input: Json, cwd: string | null): string => {
+  const path = str(input.file_path) ?? str(input.notebook_path) ?? str(input.path)
+  if (path !== undefined && name !== "Grep" && name !== "Glob") return shortPath(path, cwd)
+  return (
+    str(input.command) ??
+    str(input.pattern) ??
+    str(input.url) ??
+    str(input.query) ??
+    str(input.description) ??
+    str(input.prompt) ??
+    ""
+  )
+}
+
+const todoState = (status: unknown): Todo["state"] =>
+  status === "completed" ? "done" : status === "in_progress" ? "active" : "pending"
+
+const lines = (text: string) => (text === "" ? [] : text.split("\n"))
+
+/** An Edit's or MultiEdit's change as a small unified diff, with its counts. */
+const editDiff = (input: Json): { diff: string; added: number; removed: number } | undefined => {
+  const edits: ReadonlyArray<Json> = Array.isArray(input.edits)
+    ? input.edits.filter(isObject)
+    : str(input.old_string) !== undefined || str(input.new_string) !== undefined
+      ? [input]
+      : []
+  if (edits.length === 0) return undefined
+  const out: Array<string> = []
+  let added = 0
+  let removed = 0
+  for (const edit of edits) {
+    const before = lines(str(edit.old_string) ?? "")
+    const after = lines(str(edit.new_string) ?? "")
+    out.push(`@@ -${before.length} +${after.length} @@`)
+    for (const line of before) out.push(`-${line}`)
+    for (const line of after) out.push(`+${line}`)
+    removed += before.length
+    added += after.length
+  }
+  return { diff: out.join("\n"), added, removed }
+}
+
+const interruptedText = /^\[Request interrupted by user/
+
+/** A slash command or its output, as Claude Code records them in the person's turn. */
+const commandNote = (text: string): string | undefined => {
+  const name = /<command-name>([\s\S]*?)<\/command-name>/.exec(text)?.[1]
+  if (name !== undefined) {
+    const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1]?.trim()
+    return args ? `${name.trim()} ${args}` : name.trim()
+  }
+  const output = /<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/.exec(text)?.[1]
+  return output !== undefined ? firstLine(output) || undefined : undefined
+}
+
+/**
+ * The chat a session's records make, oldest first. A tool's result is joined
+ * to its call; a subagent's own records (side chains) and Claude Code's meta
+ * turns are left out.
+ */
+export const chatOfRecords = (
+  records: ReadonlyArray<unknown>,
+  cwd: string | null = null,
+): ReadonlyArray<ChatEvent> => {
+  const events: Array<ChatEvent> = []
+  const calls = new Map<string, number>()
+  for (const record of records) {
+    if (!isObject(record) || record.isSidechain === true || record.isMeta === true) continue
+    const message = isObject(record.message) ? record.message : undefined
+    if (record.type === "user" && message) {
+      const content = message.content
+      if (typeof content === "string") {
+        if (interruptedText.test(content)) events.push({ kind: "interrupted" })
+        else {
+          const note = commandNote(content)
+          if (note !== undefined) events.push({ kind: "note", text: note })
+          else if (content.trim() !== "") events.push({ kind: "user", text: content })
+        }
+        continue
+      }
+      if (!Array.isArray(content)) continue
+      for (const block of content) {
+        if (!isObject(block)) continue
+        if (block.type === "tool_result") {
+          const at = calls.get(str(block.tool_use_id) ?? "")
+          if (at === undefined) continue
+          const call = events[at]!
+          const output = textOf(block.content)
+          const failed = block.is_error === true
+          events[at] =
+            call.kind === "task"
+              ? { ...call, summary: firstLine(output) || "done" }
+              : {
+                  ...call,
+                  output,
+                  summary: failed
+                    ? `failed: ${firstLine(output)}`
+                    : (call.summary ?? firstLine(output)),
+                }
+        } else if (block.type === "text") {
+          const text = str(block.text) ?? ""
+          if (interruptedText.test(text)) events.push({ kind: "interrupted" })
+          else if (text.trim() !== "" && commandNote(text) === undefined) {
+            events.push({ kind: "user", text })
+          }
+        }
+      }
+      continue
+    }
+    if (record.type === "assistant" && message && Array.isArray(message.content)) {
+      for (const block of message.content) {
+        if (!isObject(block)) continue
+        if (block.type === "text") {
+          const text = str(block.text) ?? ""
+          if (text.trim() !== "") events.push({ kind: "text", text })
+        } else if (block.type === "thinking") {
+          const text = str(block.thinking) ?? ""
+          if (text.trim() !== "") events.push({ kind: "thinking", text })
+        } else if (block.type === "tool_use") {
+          const name = str(block.name) ?? "Tool"
+          const input = isObject(block.input) ? block.input : {}
+          const id = str(block.id) ?? ""
+          if (name === "TodoWrite") {
+            const todos = (Array.isArray(input.todos) ? input.todos : [])
+              .filter(isObject)
+              .map((todo): Todo => ({
+                text: str(todo.content) ?? str(todo.activeForm) ?? "",
+                state: todoState(todo.status),
+              }))
+            events.push({ kind: "todos", todos })
+            continue
+          }
+          if (name === "Task" || name === "Agent") {
+            calls.set(id, events.length)
+            events.push({
+              kind: "task",
+              text: str(input.description) ?? "a subagent",
+              summary: "working",
+              id,
+            })
+            continue
+          }
+          const command = str(input.command) ?? ""
+          const spawned = /\bhc run --bg\b(?:\s+--)?\s+(.+)$/.exec(command)
+          if (name === "Bash" && spawned) {
+            events.push({ kind: "spawn", text: spawned[1]!.trim() })
+            continue
+          }
+          const edit = name === "Edit" || name === "MultiEdit" ? editDiff(input) : undefined
+          const written = name === "Write" ? lines(str(input.content) ?? "").length : undefined
+          calls.set(id, events.length)
+          events.push({
+            kind: "tool",
+            name,
+            target: targetOf(name, input, cwd),
+            input: JSON.stringify(input, null, 2),
+            id,
+            ...(edit ? { diff: edit.diff, added: edit.added, removed: edit.removed } : {}),
+            ...(written !== undefined ? { added: written } : {}),
+          })
+        }
+      }
+    }
+  }
+  return events
+}

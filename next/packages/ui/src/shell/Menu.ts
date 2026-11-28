@@ -1,0 +1,159 @@
+import { Component, Subscription, UiSchema } from "@effect/ui"
+import { Html, HtmlCommand } from "@effect/ui/html"
+import { Effect, Queue, Schema, Stream } from "effect"
+
+/** One item of a row's menu. `danger` items are set apart. */
+export const MenuItem = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  danger: Schema.Boolean,
+})
+export type MenuItem = typeof MenuItem.Type
+
+/**
+ * Where a menu is open: what it is for, and at which point of the viewport.
+ * `n` counts openings, so a menu opened again is a new instance.
+ */
+export const MenuAt = Schema.Struct({
+  target: Schema.String,
+  x: Schema.Number,
+  y: Schema.Number,
+  n: Schema.Number,
+})
+export type MenuAt = typeof MenuAt.Type
+
+const MenuMessage = UiSchema.TaggedEnum({
+  ClickedItem: { id: Schema.String },
+  PressedKey: { key: Schema.String, index: Schema.Number },
+  ClosedPopover: {},
+  Scrolled: {},
+})
+
+export const MenuEvents = UiSchema.TaggedEnum({
+  Chose: { id: Schema.String },
+  Dismissed: {},
+})
+
+const MenuProps = Schema.Struct({
+  x: Schema.Number,
+  y: Schema.Number,
+  label: Schema.String,
+  items: Schema.Array(MenuItem),
+})
+
+/** One ref per place in the menu, so the arrow keys can move focus. */
+const refs = Array.from({ length: 8 }, (_, index) => Html.ref(`Menu.item${index}`, "button"))
+
+const focusAt = (index: number) =>
+  HtmlCommand.focus(refs[index]!, () => Component.noop, { preventScroll: true })
+
+/** Any scroll or resize: the point the menu was opened at means nothing any more. */
+const scrolls: Stream.Stream<void> = Stream.callback<void>(
+  Effect.fnUntraced(function* (queue) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const moved = () => Queue.offerUnsafe(queue, undefined)
+        document.addEventListener("scroll", moved, { capture: true, passive: true })
+        window.addEventListener("resize", moved)
+        return () => {
+          document.removeEventListener("scroll", moved, { capture: true })
+          window.removeEventListener("resize", moved)
+        }
+      }),
+      (stop) => Effect.sync(stop),
+    )
+  }),
+)
+
+/**
+ * A small menu at the pointer, for a row's right click or its "⋯" button.
+ * Focus starts on the first item and the arrow keys move it; Escape, a
+ * click elsewhere or a scroll dismisses it. Ported from deck/TerminalMenu.ts,
+ * with its items as data so agents and bots share it.
+ */
+export const Menu = Html.component({
+  name: "Menu",
+  props: MenuProps,
+  model: Schema.Struct({}),
+  message: MenuMessage,
+  events: MenuEvents,
+  restore: false,
+}).make({
+  init: ($) => $.set({}).run(focusAt(0)),
+  update: {
+    ClickedItem: ($, { id }) => $.emit(MenuEvents.Chose({ id })),
+    PressedKey: ($, { key, index }) => {
+      const items = $.props.items
+      const count = Math.min(items.length, refs.length)
+      const move = (to: number) =>
+        count === 0 ? $.model : $.run(focusAt(((to % count) + count) % count))
+      switch (key) {
+        case "ArrowDown":
+          return move(index + 1)
+        case "ArrowUp":
+          return move(index - 1)
+        case "Home":
+          return move(0)
+        case "End":
+          return move(count - 1)
+        case "Enter":
+        case " ": {
+          const item = items[index]
+          return item ? $.emit(MenuEvents.Chose({ id: item.id })) : $.model
+        }
+        case "Escape":
+          return $.emit(MenuEvents.Dismissed())
+        default:
+          return $.model
+      }
+    },
+    ClosedPopover: ($) => $.emit(MenuEvents.Dismissed()),
+    Scrolled: ($) => $.emit(MenuEvents.Dismissed()),
+  },
+  subscriptions: () => [
+    Subscription.make("scroll", "page", () =>
+      scrolls.pipe(Stream.map(() => MenuMessage.Scrolled())),
+    ),
+  ],
+  view: (h) => {
+    const { x, y, label, items } = h.props
+    return (
+      h.div
+        .class("menu")
+        .attr("role", "menu")
+        .attr("aria-label", label)
+        // Opened from the keyboard there is no pointer: it hangs from the header's right end.
+        .style(
+          x === 0 && y === 0
+            ? { right: "16px", top: "52px" }
+            : {
+                left: `min(${x}px, calc(100vw - 13rem))`,
+                top: `min(${y}px, calc(100dvh - ${items.length * 2.25 + 3}rem))`,
+              },
+        )
+        .popover("auto", true)
+        .on("toggle", ({ open }) => (open ? undefined : MenuMessage.ClosedPopover()))
+        .children(
+          h.div.class("menu-label").children(label),
+          items.map((item, index) => {
+            const button = h.button
+              .class("menu-item", item.danger && "menu-item-danger")
+              .attr("type", "button")
+              .attr("role", "menuitem")
+              .on("click", MenuMessage.ClickedItem({ id: item.id }))
+              .on(
+                "keydown",
+                ({ key, alt, ctrl, meta }) =>
+                  key === "Tab" || alt || ctrl || meta
+                    ? undefined
+                    : MenuMessage.PressedKey({ key, index }),
+                { preventDefault: true },
+              )
+              .children(item.label)
+            const ref = refs[index]
+            return ref ? button.ref(ref) : button
+          }),
+        )
+    )
+  },
+})

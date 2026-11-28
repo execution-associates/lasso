@@ -1,214 +1,190 @@
 import { describe, expect, it } from "vitest"
-import { blocked, bot, done, lassos, terminal, working } from "./fleet.fixtures.ts"
+import { blocked, bot, done, lassos, terminal, working as busy } from "./fleet.fixtures.ts"
 import {
-  asking,
+  agentById,
+  agents,
   asksTrust,
-  botOf,
-  botsRunning,
+  botState,
   byProject,
+  childrenOf,
   finished,
-  look,
-  nextNeedingYou,
-  peeks,
-  questionOf,
-  queue,
-  quiet,
+  folderName,
+  idOf,
+  isTerminal,
+  parkable,
+  permissionOf,
   projectOf,
+  questionOf,
+  questionsOf,
+  quiet,
   startedByLasso,
+  statusLine,
   terminalOfBot,
-  working as workingOf,
+  titleOf,
+  unseen,
+  waiting,
+  working,
 } from "./fleet.ts"
-import { projectChoices, projectLabel } from "./projects.ts"
+import { ask, at } from "./parley.fixtures.ts"
 
-const addresses = (terminals: ReadonlyArray<{ readonly address: string }>) =>
-  terminals.map((one) => one.address)
+const world = (...terminals: Parameters<typeof agents>[0]["terminals"]) => ({ terminals, asks: [] })
+const addresses = (list: ReadonlyArray<{ readonly address: string }>) =>
+  list.map((one) => one.address)
 
-describe("the Now queue", () => {
-  it("puts questions before finished work, each oldest first", () => {
-    const fleet = [
-      done("d2", 40),
-      blocked("b2", 30),
-      working("w1"),
-      done("d1", 10),
-      blocked("b1", 20),
-    ]
-    expect(addresses(queue(fleet, {}))).toEqual(["b1", "b2", "d1", "d2"])
+describe("what needs the person", () => {
+  it("is every blocked agent, the longest wait first", () => {
+    const fleet = world(blocked("t1", 30, "answer: Go? (Yes · No)"), blocked("t2", 10), busy("t3"))
+    expect(
+      waiting(fleet).map((one) => (one.kind === "agent" ? one.terminal.address : one.ask.id)),
+    ).toEqual(["t2", "t1"])
   })
 
-  it("counts a blocked terminal, and a finished or failed one until it is seen", () => {
-    const failed = terminal("e1", { status: { state: "error", kind: null, msg: null }, turn: 3 })
-    const fleet = [blocked("b1", 1), done("d1", 2), failed, working("w1"), terminal("q1")]
-    expect(addresses(asking(fleet))).toEqual(["b1"])
-    expect(addresses(finished(fleet, {}))).toEqual(["e1", "d1"])
-    expect(addresses(finished(fleet, { d1: 1, e1: 3 }))).toEqual([])
-    expect(addresses(quiet(fleet, {}))).toEqual(["q1"])
-    expect(addresses(quiet(fleet, { d1: 1 }))).toEqual(["d1", "q1"])
+  it("orders a bot's ask with the agents by age, a money ask first within its minute", () => {
+    const fleet = {
+      terminals: [blocked("t1", Date.parse(at(10)))],
+      asks: [ask("a1", 40, { category: "money" })],
+    }
+    expect(waiting(fleet).map((one) => one.kind)).toEqual(["ask", "agent"])
   })
 
-  it("asks again when a seen terminal finishes another turn", () => {
-    const seen = look([done("d1", 2)], {}, "d1")
-    expect(seen).toEqual({ d1: 1 })
-    expect(addresses(finished([done("d1", 9, { turn: 2 })], seen))).toEqual(["d1"])
+  it("lists finished work until its turn is seen, and again after the next turn", () => {
+    const fleet = world(done("t1", 5), terminal("t2"))
+    expect(addresses(finished(fleet, {}))).toEqual(["t1"])
+    expect(addresses(finished(fleet, { t1: 1 }))).toEqual([])
+    expect(addresses(finished(world(done("t1", 5, { turn: 2 })), { t1: 1 }))).toEqual(["t1"])
   })
 
-  it("leaves out terminals that are not live", () => {
-    const gone = { ...blocked("b1", 1), live: false }
-    expect(queue([gone, { ...done("d1", 2), live: false }], {})).toEqual([])
+  it("splits the rest into working and quiet, and leaves ended terminals out", () => {
+    const fleet = world(busy("t1"), terminal("t2"), terminal("t3", { live: false }), done("t4", 1))
+    expect(addresses(working(fleet))).toEqual(["t1"])
+    expect(addresses(quiet(fleet, { t4: 1 }))).toEqual(["t2", "t4"])
   })
 
-  it("leaves `seen` alone for a terminal the fleet does not have", () => {
-    expect(look([], { a: 1 }, "b")).toEqual({ a: 1 })
-  })
-})
-
-describe("the next terminal that needs you", () => {
-  const fleet = [done("d1", 1), blocked("b1", 5), working("w1")]
-
-  it("is a blocked one first, then a finished one", () => {
-    expect(nextNeedingYou(fleet, {}, null)?.address).toBe("b1")
-    expect(nextNeedingYou(fleet, {}, "b1")?.address).toBe("d1")
-  })
-
-  it("is none when only the one on stage needs you", () => {
-    expect(nextNeedingYou(fleet, { d1: 1 }, "b1")).toBeUndefined()
+  it("says which turn looking at a terminal marks, and nothing once it is seen", () => {
+    const fleet = [done("t1", 5)]
+    expect(unseen(fleet, {}, "t1")).toEqual({ terminal: "t1", turn: 1 })
+    expect(unseen(fleet, { t1: 1 }, "t1")).toBeUndefined()
+    expect(unseen(fleet, {}, "nowhere")).toBeUndefined()
   })
 })
 
-describe("peeks", () => {
-  it("are the other terminals that need you or work, most urgent first, four at most", () => {
-    const fleet = [
-      working("w1"),
-      working("w2"),
-      working("w3"),
-      done("d1", 3),
-      blocked("b1", 2),
-      terminal("q1"),
-      working("stage"),
-    ]
-    expect(addresses(peeks(fleet, {}, "stage"))).toEqual(["b1", "d1", "w1", "w2"])
-  })
-})
-
-describe("a question", () => {
-  it("is read from a blocked terminal's status", () => {
-    expect(questionOf(blocked("b1", 1, "answer: Tea or coffee? (Tea · Coffee)"))).toEqual({
-      text: "Tea or coffee?",
-      options: ["Tea", "Coffee"],
-    })
-    expect(questionOf(blocked("b1", 1))).toBeUndefined()
-  })
-})
-
-describe("groups in the strip", () => {
-  it("are named by the project label, else by the folder", () => {
-    expect(projectOf(terminal("t1", { cwd: "/work/app/" }))).toBe("app")
-    expect(projectOf(terminal("t1", { labels: { "lasso.project": "demo" } }))).toBe("demo")
-  })
-
-  it("call a home folder ~, whoever's it is, and only the home folder itself", () => {
-    expect(projectOf(terminal("t1", { cwd: "/home/stephan" }))).toBe("~")
-    expect(projectOf(terminal("t1", { cwd: "/home/dev/" }))).toBe("~")
-    expect(projectOf(terminal("t1", { cwd: "/root" }))).toBe("~")
-    expect(projectOf(terminal("t1", { cwd: "/home/dev/next" }))).toBe("next")
-    expect(projectOf(terminal("t1", { cwd: "/" }))).toBe("/")
-  })
-
-  it("put another machine's name first, so its terminals never join this one's", () => {
-    const fleet = [
-      terminal("t1", { cwd: "/home/stephan" }),
-      terminal("box/t1", { cwd: "/home/dev" }),
-      terminal("box/t2", { cwd: "/home/dev/next" }),
-      terminal("t2", { cwd: "/p/next" }),
-      terminal("box/t3", { labels: { "lasso.project": "demo" } }),
-    ]
-    expect(fleet.map(projectOf)).toEqual(["~", "box · ~", "box · next", "next", "box · demo"])
-    expect(byProject(fleet).map((group) => group.name)).toEqual([
-      "~",
-      "box · ~",
-      "box · next",
-      "next",
-      "box · demo",
+describe("an agent's dialog", () => {
+  it("reads a question from its status, as one question", () => {
+    const asking = blocked("t1", 1, "answer: Keep it? (Keep · Drop · Ask me)")
+    expect(questionOf(asking)).toEqual({ text: "Keep it?", options: ["Keep", "Drop", "Ask me"] })
+    expect(questionsOf(asking)).toEqual([
+      { header: "Question", text: "Keep it?", options: ["Keep", "Drop", "Ask me"], multi: false },
     ])
+    expect(statusLine(asking)).toBe("Keep it?")
   })
 
-  it("keep bots together wherever they run", () => {
-    expect(projectOf(bot("stub", "box/t4"))).toBe("bots")
-  })
-})
-
-describe("closing", () => {
-  it("is for terminals lasso started", () => {
-    expect(startedByLasso(terminal("a", { labels: lassos }))).toBe(true)
-    expect(startedByLasso(terminal("a", { labels: { where: "stephan / foo" } }))).toBe(false)
-  })
-})
-
-describe("the project picker", () => {
-  const projects = [
-    { name: "exa/lasso", path: "/p/exa/lasso" },
-    { name: "lasso-browser", path: "/p/lasso-browser" },
-    { name: "parley", path: "/p/exa/parley" },
-  ]
-
-  it("filters by name or path, names that start with the text first", () => {
-    expect(projectChoices(projects, "LASSO").map((one) => one.name)).toEqual([
-      "lasso-browser",
-      "exa/lasso",
-    ])
-    expect(projectChoices(projects, "").length).toBe(3)
-  })
-
-  it("offers a typed absolute path that is not a project already", () => {
-    expect(projectChoices(projects, "/tmp/scratch/")[0]).toEqual({
-      name: "/tmp/scratch",
-      path: "/tmp/scratch",
+  it("tells the folder-trust dialog from a permission", () => {
+    const trust = terminal("t1", {
+      status: { state: "blocked", kind: "permission", msg: "trust this folder" },
     })
-    expect(projectChoices(projects, "/p/exa/parley").map((one) => one.name)).toEqual(["parley"])
+    const bash = terminal("t2", {
+      status: { state: "blocked", kind: "permission", msg: "Bash(rm -rf build)" },
+    })
+    expect(asksTrust(trust)).toBe(true)
+    expect(permissionOf(trust)).toBeUndefined()
+    expect(asksTrust(bash)).toBe(false)
+    expect(permissionOf(bash)).toBe("Bash(rm -rf build)")
+    expect(statusLine(bash)).toBe("Wants to run Bash(rm -rf build)")
+  })
+})
+
+describe("names and groups", () => {
+  it("groups by the project label, else the folder, ~ for a home", () => {
+    expect(projectOf(terminal("t1", { labels: { "lasso.project": "lasso" } }))).toBe("lasso")
+    expect(projectOf(terminal("t1", { cwd: "/home/stephan/projects/parley" }))).toBe("parley")
+    expect(folderName("/home/stephan")).toBe("~")
+    expect(folderName("/home/stephan/x")).toBe("x")
   })
 
-  it("names a chosen folder by its project", () => {
-    expect(projectLabel(projects, "/p/exa/parley")).toBe("parley")
-    expect(projectLabel(projects, "/elsewhere")).toBe("/elsewhere")
+  it("names another machine's group after the project, so it never joins this one's", () => {
+    expect(projectOf(terminal("minime/t2", { cwd: "/Users/s/app" }))).toBe("app · minime")
+    const groups = byProject([
+      terminal("t1", { cwd: "/home/s" }),
+      terminal("t2", { cwd: "/w/app" }),
+    ])
+    // Home shells belong to no project and go last.
+    expect(groups.map((group) => group.name)).toEqual(["app", "~"])
+  })
+
+  it("gives an agent an id that is one path segment", () => {
+    expect(idOf(terminal("t7", { name: "fix-login" }))).toBe("fix-login")
+    expect(idOf(terminal("minime/t7", { name: null }))).toBe("minime~t7")
+    const fleet = world(terminal("minime/t7", { name: null }))
+    expect(agentById(fleet, "minime~t7")?.address).toBe("minime/t7")
+  })
+
+  it("titles a terminal by its title, else its name or program", () => {
+    expect(titleOf(terminal("t1", { title: "Per-tab host" }))).toBe("Per-tab host")
+    expect(titleOf(terminal("t1", { title: "", name: "shell-1" }))).toBe("shell-1")
+  })
+
+  it("tells a plain terminal from an agent", () => {
+    expect(isTerminal(terminal("t1", { labels: { "lasso.kind": "terminal" } }))).toBe(true)
+    expect(isTerminal(terminal("t1", { program: "bash" }))).toBe(true)
+    expect(isTerminal(terminal("t1"))).toBe(false)
+  })
+})
+
+describe("child terminals", () => {
+  it("nest under their parent and leave the top level", () => {
+    const parent = terminal("t1", { labels: lassos })
+    const kid = terminal("t2", { program: "bash", labels: { "lasso.parent": "t1" }, createdMs: 2 })
+    const older = terminal("t3", {
+      program: "bash",
+      labels: { "lasso.parent": "t1" },
+      createdMs: 1,
+    })
+    const fleet = world(parent, kid, older)
+    expect(addresses(agents(fleet))).toEqual(["t1"])
+    expect(addresses(childrenOf(fleet, "t1"))).toEqual(["t3", "t2"])
+  })
+})
+
+describe("parking and closing", () => {
+  it("parks only lasso's own agents between turns", () => {
+    expect(parkable(terminal("t1", { labels: lassos }))).toBe(true)
+    expect(parkable(busy("t1"))).toBe(false)
+    expect(parkable(terminal("t1"))).toBe(false)
+    expect(startedByLasso(terminal("t1", { labels: lassos }))).toBe(true)
+    expect(startedByLasso(terminal("t1"))).toBe(false)
   })
 })
 
 describe("bots in the fleet", () => {
-  const fleet = [
-    bot("asker", "b1", blocked("b1", 5, "answer: Ship it? (Yes · No)")),
-    bot("busy", "b2", working("b2")),
-    bot("idle", "b3"),
-    bot("ended", "b4", done("b4", 9)),
-    working("w1"),
-    terminal("q1"),
-  ]
+  const spec = {
+    name: "stub",
+    folder: "/home/s/bots/stub",
+    machine: null,
+    model: null,
+    channel: "parley",
+    args: [],
+    ownMcpOnly: true,
+    shellSandbox: false,
+    shellHosts: [],
+    autostart: true,
+    sandbox: false,
+    forwards: [],
+    env: {},
+    held: false,
+    terminal: "t9",
+    status: null,
+  }
 
-  it("a bot that asks is in the queue; one that only finished a turn is not", () => {
-    expect(addresses(queue(fleet, {}))).toEqual(["b1"])
-    expect(addresses(finished(fleet, {}))).toEqual([])
-    expect(nextNeedingYou(fleet, {}, null)?.address).toBe("b1")
+  it("keeps bots out of the agents", () => {
+    const fleet = world(bot("stub", "t9"), terminal("t1"))
+    expect(addresses(agents(fleet))).toEqual(["t1"])
+    expect(terminalOfBot(fleet.terminals, "stub")?.address).toBe("t9")
   })
 
-  it("bots stay out of the working and quiet lists and have their own", () => {
-    expect(addresses(workingOf(fleet))).toEqual(["w1"])
-    expect(addresses(quiet(fleet, {}))).toEqual(["q1"])
-    expect(addresses(botsRunning(fleet))).toEqual(["b2", "b3", "b4"])
-    expect(addresses(peeks(fleet, {}, null))).toEqual(["b1", "w1"])
-  })
-
-  it("a bot is named by its label, and found by it", () => {
-    expect(botOf(fleet[0]!)).toBe("asker")
-    expect(botOf(terminal("t1"))).toBeNull()
-    expect(terminalOfBot(fleet, "busy")?.address).toBe("b2")
-    expect(terminalOfBot(fleet, "nobody")).toBeUndefined()
-    expect(projectOf(fleet[0]!)).toBe("bots")
-  })
-
-  it("only the folder-trust dialog asks for trust", () => {
-    const trust = terminal("t1", {
-      status: { state: "blocked", kind: "permission", msg: "trust this folder" },
-    })
-    expect(asksTrust(trust)).toBe(true)
-    expect(asksTrust(blocked("t2", 1))).toBe(false)
-    expect(asksTrust(blocked("t3", 1, "trust this folder"))).toBe(false)
+  it("says a bot needs you while it asks, is stopped while held, and runs otherwise", () => {
+    const fleet = world(bot("stub", "t9"))
+    expect(botState(fleet, spec)).toBe("running")
+    expect(botState({ ...fleet, asks: [ask("a1", 0, { bot: "stub" })] }, spec)).toBe("needs-you")
+    expect(botState(world(), { ...spec, held: true, terminal: null })).toBe("stopped")
   })
 })

@@ -1,8 +1,20 @@
-import { Fleet, kindLabel, parseQuestion, type Question, Terminal } from "@lasso/protocol"
+// The rules over terminals and bots that every view shares: what needs the
+// person, what works, what is quiet, how a terminal is named and grouped.
+import { type Bot, Fleet, kindLabel, parseQuestion, type Question, Terminal } from "@lasso/protocol"
+import { type Ask, askMs, openAsks, pressing } from "./parley.ts"
+import type { AskQuestion } from "./world.ts"
 
 export { Fleet, Terminal }
 
-/** What the dot beside a terminal says. */
+/** The part of the world these rules read: terminals, and for bots the asks. */
+export interface Fleetish {
+  readonly terminals: ReadonlyArray<Terminal>
+}
+export interface Asking extends Fleetish {
+  readonly asks: ReadonlyArray<Ask>
+}
+
+/** What the mark beside a terminal says. */
 export type Attention = "needs-you" | "working" | "done" | "error" | "quiet"
 
 export const attention = (terminal: Terminal): Attention => {
@@ -20,49 +32,12 @@ export const attention = (terminal: Terminal): Attention => {
   }
 }
 
-/** The machine a terminal is on, from its address (`machine/t7`), or null for this one. */
+/** The machine a terminal is on, from its address (`minime/t7`), or null for this one. */
 export const machineOf = (address: string): string | null => {
   const slash = address.lastIndexOf("/")
   return slash > 0 ? address.slice(0, slash) : null
 }
 
-/** A home folder, whoever's it is: its name would only be a user's. */
-const homeFolder = /^(\/home\/[^/]+|\/Users\/[^/]+|\/root)\/?$/
-
-/** A folder as a group's name: `~` for a home folder (or one not known), else its last part. */
-export const folderName = (cwd: string | null): string => {
-  if (cwd === null || homeFolder.test(cwd)) return "~"
-  return (
-    cwd
-      .split("/")
-      .filter((part) => part !== "")
-      .at(-1) ?? "/"
-  )
-}
-
-/**
- * A group's name: the project label, else the folder's. On another machine
- * the machine's name comes first, so its terminals never join this one's.
- */
-export const groupName = (
-  machine: string | null,
-  label: string | undefined,
-  cwd: string | null,
-): string => {
-  const here = label ?? folderName(cwd)
-  return machine === null ? here : `${machine} · ${here}`
-}
-
-/** The project a terminal belongs to: its label, else its folder's name. Bots are a group of their own. */
-export const projectOf = (terminal: Terminal): string =>
-  terminal.labels[kindLabel] === "bot"
-    ? "bots"
-    : groupName(machineOf(terminal.address), terminal.labels["lasso.project"], terminal.cwd)
-
-export const titleOf = (terminal: Terminal): string =>
-  terminal.name ?? (terminal.title !== "" ? terminal.title : (terminal.program ?? terminal.address))
-
-/** Whether the terminal is a bot's: a long-lived session lasso keeps running. */
 export const isBot = (terminal: Terminal): boolean => terminal.labels[kindLabel] === "bot"
 
 /** The bot a terminal belongs to, by name. */
@@ -75,108 +50,165 @@ export const terminalOfBot = (
   name: string,
 ): Terminal | undefined => terminals.find((terminal) => terminal.live && botOf(terminal) === name)
 
-export interface Project {
-  readonly name: string
-  readonly terminals: ReadonlyArray<Terminal>
+/** A home folder's name would only be a user's, so it is `~`. */
+const homeFolder = /^(\/home\/[^/]+|\/Users\/[^/]+|\/root)\/?$/
+
+export const folderName = (cwd: string | null): string => {
+  if (cwd === null || homeFolder.test(cwd)) return "~"
+  return (
+    cwd
+      .split("/")
+      .filter((part) => part !== "")
+      .at(-1) ?? "/"
+  )
 }
 
-export const byProject = (terminals: ReadonlyArray<Terminal>): ReadonlyArray<Project> => {
-  const groups = new Map<string, Array<Terminal>>()
-  for (const terminal of terminals) {
-    if (!terminal.live) continue
-    const name = projectOf(terminal)
-    const group = groups.get(name)
-    if (group) group.push(terminal)
-    else groups.set(name, [terminal])
-  }
-  return [...groups].map(([name, list]) => ({ name, terminals: list }))
+/** A group's name: the project label, else the folder's, then the machine when it is not this one. */
+export const groupName = (
+  machine: string | null,
+  label: string | undefined,
+  cwd: string | null,
+): string => {
+  const here = label ?? folderName(cwd)
+  return machine === null ? here : `${here} · ${machine}`
 }
+
+/** A group's name: the project, and the machine when it is not this one. */
+export const projectOf = (terminal: Terminal): string =>
+  groupName(machineOf(terminal.address), terminal.labels["lasso.project"], terminal.cwd)
+
+/**
+ * The agent's id in URLs: its herdr name, else its address with the
+ * machine's slash made a tilde, so it stays one path segment that needs no escaping.
+ */
+export const idOf = (terminal: Terminal): string =>
+  terminal.name ?? terminal.address.replaceAll("/", "~")
+
+export const titleOf = (terminal: Terminal): string =>
+  terminal.title !== "" ? terminal.title : (terminal.name ?? terminal.program ?? terminal.address)
+
+/** A plain terminal: a command or a shell, no agent in it. */
+export const isTerminal = (terminal: Terminal): boolean =>
+  terminal.labels[kindLabel] === "terminal" ||
+  (terminal.program !== null && terminal.program !== "claude" && !isBot(terminal))
+
+/**
+ * The terminal a child was started from, by address. Lasso labels the
+ * splits it starts; one an agent starts itself (`hc run --bg`) needs
+ * herdr-core to report its parent.
+ */
+export const parentOf = (terminal: Terminal): string | undefined => terminal.labels["lasso.parent"]
+
+/** Who started a child: the agent itself, or the person. */
+export const starterOf = (terminal: Terminal): "agent" | "you" =>
+  terminal.labels["lasso.by"] === "agent" ? "agent" : "you"
+
+/** The live children of a terminal, oldest first. */
+export const childrenOf = (world: Fleetish, address: string): ReadonlyArray<Terminal> =>
+  world.terminals
+    .filter((terminal) => terminal.live && parentOf(terminal) === address)
+    .toSorted((a, b) => a.createdMs - b.createdMs)
+
+/** Agents and plain terminals at the top level: what the rail and Now list. Children go with their parent. */
+export const agents = (world: Fleetish): ReadonlyArray<Terminal> =>
+  world.terminals.filter(
+    (terminal) => terminal.live && !isBot(terminal) && parentOf(terminal) === undefined,
+  )
+
+/** Any live terminal that is not a bot's, children included, by its id. */
+export const agentById = (world: Fleetish, id: string): Terminal | undefined =>
+  world.terminals.find((terminal) => terminal.live && !isBot(terminal) && idOf(terminal) === id)
+
+const oldestFirst = (a: Terminal, b: Terminal) => (a.statusMs ?? 0) - (b.statusMs ?? 0)
+
+/** Agents blocked on the person, the longest wait first. */
+export const asking = (world: Fleetish): ReadonlyArray<Terminal> =>
+  agents(world)
+    .filter((terminal) => attention(terminal) === "needs-you")
+    .toSorted(oldestFirst)
 
 /** The turn each finished terminal was at when the person last looked, by address. */
 export type Seen = Readonly<Record<string, number>>
 
-const oldestFirst = (a: Terminal, b: Terminal) => (a.statusMs ?? 0) - (b.statusMs ?? 0)
-
-/** Terminals blocked on the person, the longest wait first. */
-export const asking = (terminals: ReadonlyArray<Terminal>): ReadonlyArray<Terminal> =>
-  terminals
-    .filter((terminal) => terminal.live && attention(terminal) === "needs-you")
-    .sort(oldestFirst)
-
-/**
- * Terminals that finished or failed a turn the person has not looked at. A
- * bot ends turns all day, which is only an FYI, so it is never one of them.
- */
-export const finished = (terminals: ReadonlyArray<Terminal>, seen: Seen): ReadonlyArray<Terminal> =>
-  terminals
+/** Agents that ended a turn the person has not looked at. */
+export const finished = (world: Fleetish, seen: Seen): ReadonlyArray<Terminal> =>
+  agents(world)
     .filter(
       (terminal) =>
-        terminal.live &&
-        !isBot(terminal) &&
         (attention(terminal) === "done" || attention(terminal) === "error") &&
         seen[terminal.address] !== terminal.turn,
     )
-    .sort(oldestFirst)
+    .toSorted(oldestFirst)
 
-/** What needs the person, most urgent first: questions, then finished work. */
-export const queue = (terminals: ReadonlyArray<Terminal>, seen: Seen): ReadonlyArray<Terminal> => [
-  ...asking(terminals),
-  ...finished(terminals, seen),
-]
+export const working = (world: Fleetish): ReadonlyArray<Terminal> =>
+  agents(world).filter((terminal) => attention(terminal) === "working")
 
-/** Agents at work. Bots have a list of their own. */
-export const working = (terminals: ReadonlyArray<Terminal>): ReadonlyArray<Terminal> =>
-  terminals.filter(
-    (terminal) => terminal.live && !isBot(terminal) && attention(terminal) === "working",
-  )
-
-/** Live terminals that neither need the person nor are working, bots aside. */
-export const quiet = (terminals: ReadonlyArray<Terminal>, seen: Seen): ReadonlyArray<Terminal> => {
-  const busy = new Set([...queue(terminals, seen), ...working(terminals)])
-  return terminals.filter((terminal) => terminal.live && !isBot(terminal) && !busy.has(terminal))
+export const quiet = (world: Fleetish, seen: Seen): ReadonlyArray<Terminal> => {
+  const busy = new Set([...asking(world), ...finished(world, seen), ...working(world)])
+  return agents(world).filter((terminal) => !busy.has(terminal))
 }
 
-/** The running bots' terminals that raise no card: whatever they do, short of asking. */
-export const botsRunning = (terminals: ReadonlyArray<Terminal>): ReadonlyArray<Terminal> =>
-  terminals.filter(
-    (terminal) => terminal.live && isBot(terminal) && attention(terminal) !== "needs-you",
+/** One thing that needs the person: an agent's dialog or a bot's ask. */
+export type Waiting =
+  | { readonly kind: "agent"; readonly terminal: Terminal; readonly at: number }
+  | { readonly kind: "ask"; readonly ask: Ask; readonly at: number }
+
+const minute = 60_000
+
+/**
+ * Everything that needs the person, the longest wait first. Within one
+ * minute, a bot's ask about money, people or a permission goes first.
+ */
+export const waiting = (world: Asking): ReadonlyArray<Waiting> => {
+  const all: Array<Waiting> = [
+    ...asking(world).map((terminal): Waiting => ({
+      kind: "agent",
+      terminal,
+      at: terminal.statusMs ?? 0,
+    })),
+    ...openAsks(world.asks).map((ask): Waiting => ({ kind: "ask", ask, at: askMs(ask) })),
+  ]
+  const rank = (one: Waiting) => (one.kind === "ask" && pressing(one.ask) ? 0 : 1)
+  return all.toSorted(
+    (a, b) =>
+      Math.floor(a.at / minute) - Math.floor(b.at / minute) || rank(a) - rank(b) || a.at - b.at,
   )
-
-/** The next terminal that needs the person, other than the one on stage. */
-export const nextNeedingYou = (
-  terminals: ReadonlyArray<Terminal>,
-  seen: Seen,
-  focused: string | null,
-): Terminal | undefined => queue(terminals, seen).find((terminal) => terminal.address !== focused)
-
-/** The terminals worth a miniature beside the stage, most urgent first. */
-export const peeks = (
-  terminals: ReadonlyArray<Terminal>,
-  seen: Seen,
-  focused: string | null,
-  limit = 4,
-): ReadonlyArray<Terminal> =>
-  [...queue(terminals, seen), ...working(terminals)]
-    .filter((terminal) => terminal.address !== focused)
-    .slice(0, limit)
-
-/** `seen` once the person has looked at a terminal. */
-export const look = (terminals: ReadonlyArray<Terminal>, seen: Seen, address: string): Seen => {
-  const terminal = terminals.find((one) => one.address === address)
-  return terminal ? { ...seen, [address]: terminal.turn } : seen
 }
 
-/** The mark that looking at a terminal makes, or undefined when its turn is seen already. */
-export const unseen = (
-  terminals: ReadonlyArray<Terminal>,
-  seen: Seen,
-  address: string,
-): { readonly terminal: string; readonly turn: number } | undefined => {
-  const terminal = terminals.find((one) => one.address === address)
-  return terminal && seen[address] !== terminal.turn
-    ? { terminal: address, turn: terminal.turn }
+/** How many things need the person: open dialogs and open asks. */
+export const needsCount = (world: Asking): number => waiting(world).length
+
+export const questionOf = (terminal: Terminal): Question | undefined =>
+  attention(terminal) === "needs-you" && terminal.status?.kind === "question"
+    ? parseQuestion(terminal.status.msg)
     : undefined
+
+/**
+ * Every question an agent is blocked on. herdr-core's status carries the
+ * first only, so until the server reports a dialog's full set this is one.
+ */
+export const questionsOf = (terminal: Terminal): ReadonlyArray<AskQuestion> => {
+  const question = questionOf(terminal)
+  return question
+    ? [{ header: "Question", text: question.text, options: question.options, multi: false }]
+    : []
 }
+
+/** What Claude Code's status says while its "trust this folder" dialog is up. */
+export const trustMessage = "trust this folder"
+
+export const asksTrust = (terminal: Terminal): boolean =>
+  attention(terminal) === "needs-you" &&
+  terminal.status?.kind === "permission" &&
+  terminal.status.msg === trustMessage
+
+/** The tool call a permission dialog is about: `Bash(rm -rf build)`. */
+export const permissionOf = (terminal: Terminal): string | undefined =>
+  attention(terminal) === "needs-you" &&
+  terminal.status?.kind === "permission" &&
+  terminal.status.msg !== trustMessage
+    ? (terminal.status.msg ?? "a tool")
+    : undefined
 
 /**
  * Whether the terminal can be parked: an agent lasso started, and not in the
@@ -188,34 +220,87 @@ export const parkable = (terminal: Terminal): boolean =>
 /** Whether lasso started the terminal, and so may close it. */
 export const startedByLasso = (terminal: Terminal): boolean => kindLabel in terminal.labels
 
-/** The question a terminal is blocked on, when its status carries one. */
-export const questionOf = (terminal: Terminal): Question | undefined =>
-  attention(terminal) === "needs-you" && terminal.status?.kind === "question"
-    ? parseQuestion(terminal.status.msg)
-    : undefined
-
-/** What Claude Code's status says while its "trust this folder" dialog is up. */
-export const trustMessage = "trust this folder"
-
-/** Whether the terminal waits on that dialog: a decision about its folder. */
-export const asksTrust = (terminal: Terminal): boolean =>
-  attention(terminal) === "needs-you" &&
-  terminal.status?.kind === "permission" &&
-  terminal.status.msg === trustMessage
-
-/** One line for a card: the program's own message, else what its state means. */
-export const summary = (terminal: Terminal): string => {
-  if (terminal.status?.msg) return terminal.status.msg
-  switch (attention(terminal)) {
-    case "needs-you":
-      return terminal.status?.kind === "permission"
-        ? "Waiting for permission."
-        : "Waiting for your answer."
-    case "done":
-      return "Finished."
-    case "error":
-      return "Stopped on an error."
-    default:
-      return ""
+/** The status line under an agent's title. */
+export const statusLine = (terminal: Terminal): string => {
+  const question = questionOf(terminal)
+  if (question) return question.text
+  if (asksTrust(terminal)) return "Asks to trust its folder"
+  const permission = permissionOf(terminal)
+  if (permission) return `Wants to run ${permission}`
+  if (attention(terminal) === "needs-you") return terminal.status?.msg ?? "Waiting for you"
+  if (isTerminal(terminal) && attention(terminal) === "quiet") {
+    return terminal.labels["lasso.command"] || terminal.program || "Shell"
   }
+  switch (attention(terminal)) {
+    case "working":
+      return terminal.status?.msg ?? "Working"
+    case "done":
+      return terminal.status?.msg ?? "Finished"
+    case "error":
+      return terminal.status?.msg ?? "Stopped on an error"
+    default:
+      return terminal.program === "claude" ? "Idle, waiting for a prompt" : "Shell"
+  }
+}
+
+/** Agents by project, in the order their projects first appear; home shells last. */
+export const byProject = (
+  terminals: ReadonlyArray<Terminal>,
+): ReadonlyArray<{ readonly name: string; readonly terminals: ReadonlyArray<Terminal> }> => {
+  const groups = new Map<string, Array<Terminal>>()
+  for (const terminal of terminals) {
+    const name = projectOf(terminal)
+    const group = groups.get(name)
+    if (group) group.push(terminal)
+    else groups.set(name, [terminal])
+  }
+  return [...groups]
+    .map(([name, list]) => ({ name, terminals: list }))
+    .toSorted((a, b) => Number(a.name === "~") - Number(b.name === "~"))
+}
+
+export type BotState = "running" | "stopped" | "needs-you" | "starting"
+
+export const botState = (world: Asking, bot: Bot): BotState => {
+  if (openAsks(world.asks).some((ask) => ask.bot === bot.name)) return "needs-you"
+  const terminal = terminalOfBot(world.terminals, bot.name)
+  if (terminal && attention(terminal) === "needs-you") return "needs-you"
+  if (bot.held || (bot.terminal === null && terminal === undefined)) {
+    return bot.held ? "stopped" : bot.autostart ? "starting" : "stopped"
+  }
+  if (bot.status?.state === "starting") return "starting"
+  return "running"
+}
+
+export const unreadOf = (
+  world: {
+    readonly threads: ReadonlyArray<{
+      readonly id: string
+      readonly bot: string
+      readonly archived: boolean
+    }>
+    readonly unread: Readonly<Record<string, number>>
+  },
+  bot: string,
+): number =>
+  world.threads
+    .filter((thread) => thread.bot === bot && !thread.archived)
+    .reduce((sum, thread) => sum + (world.unread[thread.id] ?? 0), 0)
+
+/** Where a bot runs, as a person says it. */
+export const whereOf = (bot: Bot, core: string): string =>
+  bot.sandbox
+    ? `sandbox ${bot.machine ?? `lasso-bot-${bot.name}`}`
+    : (bot.machine ?? (core || "this machine"))
+
+/** The mark that looking at a terminal makes, or undefined when its turn is seen already. */
+export const unseen = (
+  terminals: ReadonlyArray<Terminal>,
+  seen: Seen,
+  address: string,
+): { readonly terminal: string; readonly turn: number } | undefined => {
+  const terminal = terminals.find((one) => one.address === address)
+  return terminal && seen[address] !== terminal.turn
+    ? { terminal: address, turn: terminal.turn }
+    : undefined
 }

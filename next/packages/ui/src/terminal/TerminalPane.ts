@@ -5,8 +5,45 @@ import { FitAddon } from "@xterm/addon-fit"
 import { Terminal as Xterm } from "@xterm/xterm"
 import { Effect, Queue, Schema, Stream } from "effect"
 
-const css = (name: string, fallback: string) =>
-  getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
+/**
+ * How a terminal is painted: the theme's colours and type, as JSON so a
+ * change is one comparison. `xtermTheme` in domain/themes.ts makes it.
+ */
+export interface Painting {
+  readonly font: string
+  readonly background: string
+  readonly foreground: string
+  readonly cursor: string
+  readonly selection: string
+  readonly ansi: Readonly<Record<string, string>>
+}
+
+const fallbackPainting: Painting = {
+  font: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+  background: "#1b0a2c",
+  foreground: "#ede4eb",
+  cursor: "#febe75",
+  selection: "#febe7555",
+  ansi: {},
+}
+
+const paintingOf = (json: string | undefined): Painting => {
+  try {
+    return json ? (JSON.parse(json) as Painting) : fallbackPainting
+  } catch {
+    return fallbackPainting
+  }
+}
+
+// The background is see-through, so the page's own ground (and its backdrop) shows behind the text.
+const xtermColours = (painting: Painting) => ({
+  background: "#00000000",
+  foreground: painting.foreground,
+  cursor: painting.cursor,
+  cursorAccent: painting.background,
+  selectionBackground: painting.selection,
+  ...painting.ansi,
+})
 
 /** What an attach stream reports: it is flowing, it dropped and is being rejoined, or it is over. */
 export type StreamReport =
@@ -52,6 +89,7 @@ export const AttachTerminal = Mount.makeStream(
       watching: Schema.Boolean,
       cols: Schema.Number,
       rows: Schema.Number,
+      painting: Schema.optional(Schema.String),
     },
   },
   (node: HTMLElement, _args, changes) =>
@@ -59,24 +97,29 @@ export const AttachTerminal = Mount.makeStream(
       Effect.fnUntraced(function* (queue) {
         const view = yield* Effect.acquireRelease(
           Effect.sync(() => {
+            const first = paintingOf(undefined)
             const term = new Xterm({
-              fontFamily: css("--font-mono", "ui-monospace, monospace"),
+              fontFamily: first.font,
+              // Terminals keep 14px text, whatever the chrome's scale.
               fontSize: 14,
               cursorBlink: true,
               scrollback: 5000,
               allowProposedApi: true,
-              theme: {
-                background: css("--surface", "#0b0d10"),
-                foreground: css("--ink", "#e6e8eb"),
-                cursor: css("--accent", "#f0b35a"),
-              },
+              allowTransparency: true,
+              theme: xtermColours(first),
             })
             const fit = new FitAddon()
             term.loadAddon(fit)
             term.open(node)
             term.attachCustomKeyEventHandler((event) => !isLassoKey(event))
 
-            type Args = { address: string; watching: boolean; cols: number; rows: number }
+            type Args = {
+              address: string
+              watching: boolean
+              cols: number
+              rows: number
+              painting?: string | undefined
+            }
             let current: Args | undefined
             let socket: WebSocket | undefined
             let watching = true
@@ -180,8 +223,30 @@ export const AttachTerminal = Mount.makeStream(
               socket = next
             }
 
+            let painted: string | undefined = ""
+            const paint = (json: string | undefined) => {
+              if (json === painted) return
+              painted = json
+              const painting = paintingOf(json)
+              term.options.theme = xtermColours(painting)
+              if (term.options.fontFamily !== painting.font) {
+                term.options.fontFamily = painting.font
+                layout()
+              }
+            }
+            // A web font that arrives after the terminal opened changes the cell size.
+            void document.fonts?.ready.then(() => layout())
+
             const connect = (args: Args) => {
+              paint(args.painting)
+              const same =
+                current !== undefined &&
+                current.address === args.address &&
+                current.watching === args.watching &&
+                current.cols === args.cols &&
+                current.rows === args.rows
               current = args
+              if (same) return
               watching = args.watching
               tries = 0
               term.options.disableStdin = watching
@@ -251,6 +316,8 @@ const TerminalPaneProps = Schema.Struct({
   watching: Schema.Boolean,
   cols: Schema.Number,
   rows: Schema.Number,
+  /** The theme's colours and font as JSON (`xtermTheme`); the default palette without it. */
+  painting: Schema.optional(Schema.String),
 })
 
 const TerminalPaneModel = Schema.Struct({
@@ -276,13 +343,14 @@ export const TerminalPane = Html.component({
     EndedStream: ($, { reason }) => $.evolve({ stream: "ended", reason }),
   },
   view: (h, model) =>
-    h.div.class(h.props.watching ? "pane pane-watching" : "pane").children(
-      h.div.class("pane-term").onMount(
+    h.div.class("xterm-pane", h.props.watching && "xterm-pane-watching").children(
+      h.div.class("xterm-host").onMount(
         AttachTerminal({
           address: h.props.address,
           watching: h.props.watching,
           cols: h.props.cols,
           rows: h.props.rows,
+          painting: h.props.painting,
         }).pipe(
           Mount.map((report) =>
             report.state === "live"
@@ -294,8 +362,8 @@ export const TerminalPane = Html.component({
         ),
       ),
       model.stream === "reconnecting" &&
-        h.div.class("pane-note").attr("role", "status").children("Reconnecting…"),
+        h.div.class("xterm-note").attr("role", "status").children("Reconnecting…"),
       model.stream === "ended" &&
-        h.div.class("pane-note").attr("role", "status").children(`Ended: ${model.reason}`),
+        h.div.class("xterm-note").attr("role", "status").children(`Ended: ${model.reason}`),
     ),
 })

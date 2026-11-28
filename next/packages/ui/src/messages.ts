@@ -1,0 +1,218 @@
+import { UiSchema } from "@effect/ui"
+import {
+  Bot,
+  Changes,
+  Fleet,
+  Machine,
+  ModelSettings,
+  Parked,
+  Project,
+  Provider,
+} from "@lasso/protocol"
+import { Schema } from "effect"
+import { Ask, Thread } from "./domain/parley.ts"
+import { ThemeDef } from "./domain/themes.ts"
+import { UsageProvider } from "./domain/world.ts"
+import { Appearance } from "./model.ts"
+import { AppRoute } from "./routes.ts"
+
+const SeenMarks = Schema.Record(Schema.String, Schema.Number)
+const Kind = Schema.Literals(["git", "scratch", "terminal"])
+
+/**
+ * Everything that can happen in the app. Named for what happened, past
+ * tense: a person's action, or the server's answer (`Loaded…`, `Succeeded…`,
+ * `Failed…`).
+ */
+export const AppMessage = UiSchema.TaggedEnum({
+  // Where the person is.
+  ChangedRoute: { route: AppRoute },
+  ClickedGo: { route: AppRoute },
+  Ticked: { now: Schema.Number },
+  ChangedNarrow: { narrow: Schema.Boolean },
+  ChangedWide: { at: Schema.Literals(["1440", "1248"]), on: Schema.Boolean },
+  ChangedVisibility: { visible: Schema.Boolean },
+  ToggledRail: {},
+  OpenedPalette: {},
+  DismissedPalette: {},
+  ChosePalette: { id: Schema.String },
+  PressedNext: {},
+  OpenedMenu: { target: Schema.String, x: Schema.Number, y: Schema.Number },
+  ChoseMenu: { target: Schema.String, id: Schema.String },
+  DismissedMenu: { n: Schema.Number },
+  ConfirmedClose: { id: Schema.String },
+  ConfirmedCloseOnly: { id: Schema.String },
+  CancelledConfirm: {},
+  TickedNotice: { n: Schema.Number },
+  ClickedUndo: {},
+  /** A line for the notice from a part of the screen that keeps its own state. */
+  Noticed: { text: Schema.String },
+  /** Settings changed a part of the world: read it again. */
+  SettingsChanged: {
+    what: Schema.Literals(["models", "providers", "machines", "projects", "usage"]),
+  },
+
+  // The server, read.
+  ChangedFleet: { fleet: Fleet },
+  LostFleet: {},
+  TickedReads: {},
+  LoadedSeen: { marks: Schema.Number, seen: SeenMarks },
+  MarkedSeen: { terminal: Schema.String, turn: Schema.Number, seen: SeenMarks },
+  FailedMarkSeen: { terminal: Schema.String, turn: Schema.Number },
+  LoadedBots: { bots: Schema.Array(Bot) },
+  LoadedParked: { parked: Schema.Array(Parked) },
+  LoadedProjects: { projects: Schema.Array(Project) },
+  LoadedModels: { models: ModelSettings },
+  LoadedProviders: { providers: Schema.Array(Provider) },
+  LoadedMachines: { machines: Schema.Array(Machine) },
+  LoadedChanges: { address: Schema.String, changes: Changes },
+  LoadedUsage: { usage: Schema.Array(UsageProvider) },
+  LostUsage: { absent: Schema.Boolean },
+  LoadedAsks: { asks: Schema.Array(Ask), now: Schema.Number },
+  LostAsks: { absent: Schema.Boolean },
+  LoadedThreads: { threads: Schema.Array(Thread) },
+  OpenedParleyStream: {},
+  ChangedAsk: { ask: Ask, now: Schema.Number },
+  ChangedThread: { thread: Thread },
+  LoadedAppearance: { appearance: Appearance, themes: Schema.Array(ThemeDef) },
+  LostAppearance: { absent: Schema.Boolean },
+  /** The server's word after an action: a line, and whether it was a refusal. */
+  Answered: { text: Schema.String, error: Schema.Boolean },
+
+  // Keys on Now, and the shortcuts overlay.
+  MovedCardFocus: { by: Schema.Number },
+  PickedFocused: { n: Schema.Number },
+  PressedYes: {},
+  PressedNo: {},
+  PressedOpenFocused: {},
+  OpenedHelp: {},
+  ClosedHelp: {},
+  ToggledExpand: { key: Schema.String },
+  ToggledThreads: {},
+  ToggledRailSection: { section: Schema.String },
+  /** In a multi-question card: the person's own words become that question's answer. */
+  CommittedAnswerText: { id: Schema.String, q: Schema.Number },
+  /** Takes back an answer to one question of several, to answer it again. */
+  ClearedPick: { id: Schema.String, q: Schema.Number },
+
+  // Agents.
+  AnsweredQuestion: { id: Schema.String, choice: Schema.Number },
+  PickedOption: { id: Schema.String, q: Schema.Number, option: Schema.String },
+  SubmittedAnswers: { id: Schema.String },
+  SentQuestionText: { id: Schema.String },
+  AllowedPermission: { id: Schema.String },
+  DeniedPermission: { id: Schema.String },
+  TrustedFolder: { id: Schema.String },
+  DeclinedTrust: { id: Schema.String },
+  /** An answer the server refused: the card comes back. */
+  FailedAnswer: { terminal: Schema.String, reason: Schema.String },
+  ClickedPark: { id: Schema.String },
+  ClickedClose: { id: Schema.String },
+  ClickedParkAllDone: {},
+  ClickedParkAllQuiet: {},
+  /** A held action's Undo ran out: send it. */
+  ElapsedHold: { id: Schema.Number },
+  ClosedTerminal: { title: Schema.String, kept: Schema.NullOr(Schema.String) },
+  ParkedTerminal: {},
+  FailedHeld: { id: Schema.Number, reason: Schema.String },
+  ClickedResume: { id: Schema.Number },
+  Resumed: { address: Schema.NullOr(Schema.String), title: Schema.String },
+  ClickedForget: { id: Schema.Number },
+  /** "+ New agent": on that project when one is named. */
+  ClickedNewAgent: { path: Schema.String },
+  /** "New agent", ⌘O (Git), ⌘⇧O (Scratch), ⌘I (Terminal) or n on Now; `last` keeps the kind this browser last used. */
+  OpenedCreator: {
+    kind: Schema.Literals(["git", "scratch", "terminal", "last"]),
+    path: Schema.String,
+  },
+  ChoseCreatorKind: { kind: Kind },
+  ClosedCreator: {},
+  CreatedAgent: {
+    kind: Kind,
+    title: Schema.String,
+    prompt: Schema.String,
+    project: Schema.String,
+    cwd: Schema.String,
+    branch: Schema.NullOr(Schema.String),
+    base: Schema.String,
+    worktree: Schema.Boolean,
+    machine: Schema.String,
+    profile: Schema.String,
+    command: Schema.String,
+  },
+  Started: { address: Schema.NullOr(Schema.String), title: Schema.String, open: Schema.Boolean },
+  FailedStart: { reason: Schema.String },
+
+  // An agent as a chat of its session.
+  ToggledAgentView: { id: Schema.String, view: Schema.Literals(["chat", "terminal"]) },
+  PressedAgentView: {},
+  ToggledChatItem: { key: Schema.String },
+  SentChat: { id: Schema.String },
+  InterruptedAgent: { id: Schema.String },
+  AttachedPath: { id: Schema.String },
+  TickedTranscript: {},
+  LoadedTranscript: {
+    address: Schema.String,
+    records: Schema.Array(Schema.Unknown),
+    cursor: Schema.String,
+    from: Schema.String,
+  },
+  LostTranscript: { address: Schema.String, absent: Schema.Boolean },
+
+  // Splits: an agent's child terminals beside it.
+  ClickedSplit: { id: Schema.String },
+  PressedSplit: {},
+  ClosedChild: { address: Schema.String },
+  StartedDrag: { id: Schema.String, horizontal: Schema.Boolean },
+  MeasuredSplit: {
+    id: Schema.String,
+    horizontal: Schema.Boolean,
+    left: Schema.Number,
+    top: Schema.Number,
+    width: Schema.Number,
+    height: Schema.Number,
+  },
+  DraggedSplit: { x: Schema.Number, y: Schema.Number },
+  EndedDrag: {},
+  NudgedSplit: { id: Schema.String, by: Schema.Number },
+  PickedSplitTab: { id: Schema.String, tab: Schema.Number },
+  /** On a phone one pane shows at a time: 0 is the agent, then its children. */
+  PickedPane: { id: Schema.String, pane: Schema.Number },
+  ToggledPaneExpand: { id: Schema.String, address: Schema.String },
+  RestoredSplit: { id: Schema.String },
+  FocusedPane: { address: Schema.String },
+  PressedExpand: {},
+  UpdatedDraft: { key: Schema.String, value: Schema.String },
+  PickedFile: { id: Schema.String, path: Schema.String },
+  ToggledQuiet: {},
+
+  // Bots and parley.
+  AnsweredAsk: { ask: Schema.String, option: Schema.String },
+  SentAskReply: { ask: Schema.String },
+  SettledAsk: { ask: Ask },
+  FailedAsk: { ask: Schema.String, reason: Schema.String },
+  ClickedStartBot: { name: Schema.String },
+  ClickedStopBot: { name: Schema.String },
+  ClickedRestartBot: { name: Schema.String },
+  ChangedBot: {},
+
+  // Appearance and themes.
+  PickedMode: { mode: Schema.Literals(["system", "light", "dark"]) },
+  CycledMode: {},
+  PickedSchemeTheme: { scheme: Schema.Literals(["light", "dark"]), id: Schema.String },
+  ChangedSystemDark: { dark: Schema.Boolean },
+  PickedTexture: { id: Schema.String, texture: Schema.Literals(["off", "subtle", "full"]) },
+  PickedBackdrop: { id: Schema.String, backdrop: Schema.String },
+  ChangedDim: { id: Schema.String, dim: Schema.Number },
+  SelectedThemeCard: { id: Schema.String },
+  DuplicatedTheme: { id: Schema.String },
+  EditedRole: { id: Schema.String, role: Schema.String, value: Schema.String },
+  RenamedTheme: { id: Schema.String, name: Schema.String },
+  DeletedTheme: { id: Schema.String },
+  ClosedThemeEditor: {},
+  ImportedTheme: {},
+  PickedThemeFile: { file: Schema.instanceOf(File) },
+  LaterThemeFileRead: { text: Schema.String },
+  TexturesDrawn: { key: Schema.String, glow: Schema.String, grain: Schema.String },
+})
+export type AppMessage = typeof AppMessage.Type

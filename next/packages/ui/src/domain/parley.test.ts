@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { blocked } from "./fleet.fixtures.ts"
+import { type Terminal, waiting } from "./fleet.ts"
 import { ask, at, epoch, message, thread } from "./parley.fixtures.ts"
 import {
   presenceOf,
@@ -7,15 +8,16 @@ import {
   streamEventOf,
   threadsOf,
   undoable,
-  waiting,
   withAsk,
   withMessage,
   withOpenAsks,
   withoutPending,
 } from "./parley.ts"
 
-const names = (terminals: Parameters<typeof waiting>[0], asks: Parameters<typeof waiting>[1]) =>
-  waiting(terminals, asks).map((one) => (one.kind === "ask" ? one.ask.id : one.terminal.address))
+const names = (terminals: ReadonlyArray<Terminal>, asks: Parameters<typeof waiting>[0]["asks"]) =>
+  waiting({ terminals, asks }).map((one) =>
+    one.kind === "ask" ? one.ask.id : one.terminal.address,
+  )
 
 describe("the Needs you queue", () => {
   it("orders asks and agent questions together, the longest wait first", () => {
