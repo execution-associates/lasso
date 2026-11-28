@@ -130,6 +130,8 @@ The work spans three repositories:
 
 ### Bots
 
+- [ ] A bot's environment is its folder's fnox store, whatever provider it uses: lasso lists, sets (values on stdin), reveals for the admin and removes through the fnox CLI, and launches the bot under fnox. No op://, env: or fnox: references in a bot's spec
+- [ ] Drop `shellSandbox` (Claude Code's own sandbox) and its allowed hosts: isolation is the bot's isb sandbox; Setup says where it runs and can move a host bot into a sandbox
 - [x] A bot is a row (folder, machine, model, channel, extra arguments) and, while it runs, a terminal labelled with its name; `GET/POST /api/bots`, start, stop (held), delete (8 tests)
 - [x] The supervisor starts bots every five seconds, resumes the conversation after a crash, starts fresh when a resume dies at once, backs off 2s to 60s, and confirms the development-channel warning. Seen with a real session: killed, back in about ten seconds with `--continue`
 - [x] Connecting a bot (`POST /api/bots/<name>/connect`): lasso makes its parley inbox and its gate agent, grants it to the owner, and writes both entries into the folder's `.mcp.json` (mode 600), where the tokens live and nowhere else. Seen on the deployed service with a real session: created, connected, started with the mod and only its own MCP servers, and a message sent as the owner through lasso came back answered in the thread
