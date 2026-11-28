@@ -579,9 +579,9 @@ export const App = Html.component({
       .run(LoadProjects.make())
       .run(LoadUiState.make())
       .run(LoadModels.make())
+      .run(LoadProviders.make())
       .run(LoadMachines.make())
       .run(LoadUsage.make())
-      .run(LoadProviders.make())
       .run(LoadAppearance.make())
     const draw = retexture(initial)
     const drawn = draw ? start.run(draw) : start
