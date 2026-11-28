@@ -84,6 +84,8 @@ The work spans three repositories:
 - [x] Answer a question from its card: one button per option, refused when the question is no longer on screen
 - [x] Keys on Now: `1`-`9` for the first question's options, `Enter` opens the first card, `d` dismisses the first finished one, `/` goes to the prompt
 - [ ] Multi-question dialogs
+- [ ] An agent's question answered in the person's own words: Claude Code's last choice, "Type something.", picked and then the text typed. `AnswerQuestion` carries only a choice today; bot asks already take free text
+- [ ] Rebuild the UI from the prototype (`next/prototype/`, published as the "Lasso prototype" artifact): rail with Now, Bots, Agents, Parked and one Settings; Needs you above the composer; the usage footer
 - [x] Working and quiet lists
 - [x] Close on finished cards and quiet rows, only for terminals lasso started
 - [x] Seen marks kept on the server: loaded at start, marked when a terminal goes on stage or a card is dismissed (the card goes at once and comes back if the mark fails), read again every 15 s while the page is in view
