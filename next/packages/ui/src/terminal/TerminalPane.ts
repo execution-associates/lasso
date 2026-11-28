@@ -4,6 +4,13 @@ import type { TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal as Xterm } from "@xterm/xterm"
 import { Effect, Queue, Schema, Stream } from "effect"
+import {
+  machineOfAddress,
+  osc52Text,
+  pastedFile,
+  uploadPaste,
+  writeClipboard,
+} from "./clipboard.ts"
 
 /**
  * How a terminal is painted: the theme's colours and type, as JSON so a
@@ -112,6 +119,56 @@ export const AttachTerminal = Mount.makeStream(
             term.loadAddon(fit)
             term.open(node)
             term.attachCustomKeyEventHandler((event) => !isLassoKey(event))
+            // The clipboard as today's lasso has it: a program's OSC 52 write
+            // (Claude Code copying its own selection) and xterm's own selection
+            // (Shift-drag over a program that takes the mouse) are copied.
+            const osc = term.parser.registerOscHandler(52, (data) => {
+              const text = osc52Text(data)
+              if (text !== null) writeClipboard(text)
+              return true
+            })
+            let copying: ReturnType<typeof setTimeout> | undefined
+            const selected = term.onSelectionChange(() => {
+              clearTimeout(copying)
+              copying = setTimeout(() => {
+                const text = term.getSelection()
+                if (text !== "") writeClipboard(text)
+              }, 120)
+            })
+            // A file pasted or dropped goes to the terminal's machine; its path
+            // is pasted where the cursor is. Pasted text stays xterm's.
+            const sendFiles = (files: ReadonlyArray<File>) => {
+              const address = current?.address
+              if (watching || !address || files.length === 0) return
+              void Promise.all(
+                files.map((file) => uploadPaste(file, machineOfAddress(address)).catch(() => null)),
+              ).then((paths) => {
+                const landed = paths.filter((one): one is string => one !== null)
+                if (landed.length > 0 && current?.address === address) {
+                  term.paste(`${landed.join(" ")} `)
+                }
+              })
+            }
+            const onPaste = (event: ClipboardEvent) => {
+              const file = pastedFile(event.clipboardData)
+              if (!file) return
+              event.preventDefault()
+              event.stopPropagation()
+              sendFiles([file])
+            }
+            const onDragOver = (event: DragEvent) => {
+              if (event.dataTransfer?.types.includes("Files")) event.preventDefault()
+            }
+            const onDrop = (event: DragEvent) => {
+              const files = Array.from(event.dataTransfer?.files ?? [])
+              if (files.length === 0) return
+              event.preventDefault()
+              event.stopPropagation()
+              sendFiles(files)
+            }
+            node.addEventListener("paste", onPaste, true)
+            node.addEventListener("dragover", onDragOver)
+            node.addEventListener("drop", onDrop)
 
             type Args = {
               address: string
@@ -281,6 +338,12 @@ export const AttachTerminal = Mount.makeStream(
                 observer.disconnect()
                 if (frame !== undefined) cancelAnimationFrame(frame)
                 follow.dispose()
+                osc.dispose()
+                selected.dispose()
+                clearTimeout(copying)
+                node.removeEventListener("paste", onPaste, true)
+                node.removeEventListener("dragover", onDragOver)
+                node.removeEventListener("drop", onDrop)
                 typed.dispose()
                 binary.dispose()
                 resized.dispose()

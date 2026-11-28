@@ -1,0 +1,81 @@
+// The clipboard, both ways, as today's lasso has it in its terminal
+// (src/web/src/lib/terminal.ts): what is selected is copied, a program's OSC 52
+// write is copied, and a file pasted or dropped goes to the agent's machine,
+// leaving its path where it landed.
+
+/** Writes text to the clipboard; without the async clipboard, through a throwaway field. */
+export const writeClipboard = (text: string): void => {
+  const fallback = () => {
+    try {
+      const field = document.createElement("textarea")
+      field.value = text
+      field.setAttribute("readonly", "")
+      field.style.position = "fixed"
+      field.style.opacity = "0"
+      const focused = document.activeElement as HTMLElement | null
+      document.body.append(field)
+      field.select()
+      document.execCommand("copy")
+      field.remove()
+      focused?.focus()
+    } catch {
+      // A locked-down page: nothing to copy with.
+    }
+  }
+  try {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch(fallback)
+      return
+    }
+  } catch {
+    // Clipboard access can throw where it is not allowed.
+  }
+  fallback()
+}
+
+/** The text an OSC 52 write carries (`<selection>;<base64>`), or null for a read or garbage. */
+export const osc52Text = (data: string): string | null => {
+  const semi = data.indexOf(";")
+  const encoded = semi === -1 ? data : data.slice(semi + 1)
+  if (encoded === "" || encoded === "?") return null
+  try {
+    const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
+    return new TextDecoder().decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+/** The machine a terminal's address names (`box/t7`), or "" for this one. */
+export const machineOfAddress = (address: string): string => {
+  const slash = address.indexOf("/")
+  return slash === -1 ? "" : address.slice(0, slash)
+}
+
+/** Sends a file to `machine` (this one when ""), answering the absolute path it was written to there. */
+export const uploadPaste = async (file: Blob, machine: string, name?: string): Promise<string> => {
+  const query = new URLSearchParams()
+  const filename = name ?? (file instanceof File ? file.name : "")
+  if (filename) query.set("name", filename)
+  if (machine) query.set("machine", machine)
+  const answer = await fetch(`/api/paste-file?${query}`, {
+    method: "POST",
+    body: file,
+    headers: { "content-type": file.type || "application/octet-stream" },
+  })
+  const body = (await answer.json().catch(() => ({}))) as { path?: string; error?: string }
+  if (!answer.ok || typeof body.path !== "string") {
+    throw new Error(body.error ?? `upload failed (${answer.status})`)
+  }
+  return body.path
+}
+
+/** The file a paste carries, unless it carries text too (text wins, as in today's lasso). */
+export const pastedFile = (data: DataTransfer | null): File | undefined => {
+  if (!data || data.getData("text/plain")) return undefined
+  return (
+    Array.from(data.items)
+      .find((item) => item.kind === "file")
+      ?.getAsFile() ?? undefined
+  )
+}

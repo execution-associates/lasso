@@ -11,6 +11,7 @@ import {
   LoadAgentDefaults,
   LoadBranches,
   LoadBrowsers,
+  PromptPaste,
 } from "./Creator.ts"
 
 const projects = [
@@ -61,7 +62,19 @@ const settled = <
         one.command.name === LoadBranches.name ||
         one.command.name === LoadBrowsers.name,
     )
-    if (run === undefined) return s
+    if (run === undefined) {
+      // The prompt's paste handler runs while the prompt is shown: acknowledge it.
+      for (const machine of ["", "laptop"]) {
+        try {
+          ;(s as unknown as { expectMount: (mount: unknown) => void }).expectMount(
+            PromptPaste({ machine }),
+          )
+        } catch {
+          // Not on screen, or on the other machine.
+        }
+      }
+      return s
+    }
     if (run.command.name === HtmlCommand.Focus.name) s.resolve(HtmlCommand.Focus, { found: true })
     else if (run.command.name === LoadBrowsers.name)
       s.resolve(LoadBrowsers, CreatorMessage.LoadedBrowsers({ browsers: [] }))
@@ -162,6 +175,32 @@ describe("the new-agent dialog", () => {
       s.expect(HtmlLocator.role("option", { name: "None" })).toExist()
       s.expect(Locator.text("Runs on your Claude Code subscription.")).toExist()
       s.expect(HtmlLocator.role("option", { name: /default/i })).toBeAbsent()
+    }),
+  )
+})
+
+describe("the prompt's paste", () => {
+  it.effect("a pasted file's path goes on its own line where the paste landed", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      s.type(HtmlLocator.role("textbox", { name: "Prompt (optional)" }), "look at this please")
+      s.mounted(PromptPaste, { state: "sending", text: "", start: 8, end: 8 })
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Sending the file…")
+      s.mounted(PromptPaste, {
+        state: "landed",
+        text: "/home/you/.lasso/uploads/dropped-files/clipboard-x.png",
+        start: 8,
+        end: 8,
+      })
+        .expect(HtmlLocator.role("textbox", { name: "Prompt (optional)" }))
+        .toHaveValue(
+          "look at \n/home/you/.lasso/uploads/dropped-files/clipboard-x.png\nthis please",
+        )
+      s.mounted(PromptPaste, { state: "failed", text: "file too large", start: 0, end: 0 })
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Could not paste it: file too large")
     }),
   )
 })
