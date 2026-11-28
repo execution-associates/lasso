@@ -432,6 +432,20 @@ export const seed = (now: number): World => {
       ],
       files: hostFiles,
       dirty: true,
+      questions: [
+        {
+          header: "Fallback",
+          text: "Keep POST /api/host as a fallback for tabs opened before this change?",
+          options: ["Keep it for one release", "Remove it now", "Show me both diffs"],
+          multi: false,
+        },
+        {
+          header: "Handlers",
+          text: "Which handlers should follow the tab's host in this change?",
+          options: ["file-stat", "file-write", "the upload trio", "file-delete"],
+          multi: true,
+        },
+      ],
       finish: "File endpoints follow the tab's host; the global is gone. 9 tests pass.",
     }),
     t11: detail({
@@ -1001,6 +1015,16 @@ export const seed = (now: number): World => {
     grant("fitty", "calendar", named("scheduling")),
   ]
 
+  /** A quota window `gone` into a window of `length`, reset when it ends. */
+  const limit = (label: string, percent: number, length: number, gone: number, countdown = false) => ({
+    label,
+    percent,
+    resetsAt: iso(now + length - gone),
+    ...(countdown ? { countdown: true } : {}),
+    elapsedPct: Math.round((gone / length) * 100),
+    windowMs: length,
+  })
+
   return {
     connected: true,
     terminals,
@@ -1118,6 +1142,25 @@ export const seed = (now: number): World => {
     ],
     upstreams,
     grants,
+    usage: [
+      {
+        name: "Claude Code",
+        plan: "Max 20x",
+        limits: [
+          limit("5-Hour Block", 42, 5 * 60 * min, (5 * 60 - 112) * min, true),
+          limit("Weekly", 61, 7 * 24 * 60 * min, 0.48 * 7 * 24 * 60 * min),
+          limit("Opus Weekly", 78, 7 * 24 * 60 * min, 0.48 * 7 * 24 * 60 * min),
+        ],
+      },
+      {
+        name: "Codex",
+        plan: "Pro",
+        limits: [
+          limit("5h Limit", 12, 5 * 60 * min, 0.3 * 5 * 60 * min, true),
+          limit("Weekly Limit", 30, 7 * 24 * 60 * min, 0.48 * 7 * 24 * 60 * min),
+        ],
+      },
+    ],
     projects: [
       { name: "lasso", path: `${home}/projects/lasso` },
       { name: "parley", path: `${home}/projects/parley` },

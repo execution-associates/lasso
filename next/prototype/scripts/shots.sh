@@ -35,3 +35,5 @@ shot settings-machines-wide /settings/machines 1440 900
 shot agents-narrow /agents 400 860
 shot bot-list-narrow /bot/jessica/threads 400 860
 shot shell-wide /agent/shell-1 1440 900
+shot now-1100 /now 1100 800
+shot agent-question-wide /agent/lasso-7 1440 900

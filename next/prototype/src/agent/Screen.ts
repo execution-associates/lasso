@@ -1,10 +1,11 @@
-import type { Html } from "@effect/ui/html"
+import { Html } from "@effect/ui/html"
 import type { Terminal } from "../protocol.ts"
-import { asksTrust, attention, idOf, permissionOf, questionOf } from "../domain/fleet.ts"
+import { asksTrust, attention, idOf, permissionOf, questionOf, questionsOf } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
 import type { AgentDetail, Line } from "../domain/world.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
+import { allAnswered } from "../now/Cards.ts"
 
 const marks: Record<Line["kind"], string> = {
   prompt: ">",
@@ -51,6 +52,78 @@ const Dialog = (
     ),
   )
 
+/** The input bar of an agent's terminal, which "Type something." focuses. */
+export const TermInput = Html.ref("Screen.input", "input")
+
+/**
+ * AskUserQuestion as Claude Code draws it: each question's numbered options,
+ * then "Type something." for an answer in words. One question answers on the
+ * first pick; several are picked and sent with "Submit answers".
+ */
+const QuestionDialog = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
+  const id = idOf(terminal)
+  const questions = questionsOf(model.world, terminal)
+  const single = questions.length === 1 && !questions[0]!.multi
+  const ready = allAnswered(model, id, questions.length)
+  return h.div.class("td").attr("role", "group").attr("aria-label", questions[0]?.text ?? "Question").children(
+    questions.length > 1 &&
+      h.div.class("td-tabs").children(
+        questions.map((question, q) =>
+          h.span.class("td-tab", (model.picks[`${id}:${q}`]?.length ?? 0) > 0 && "td-tab-done").children(
+            `${(model.picks[`${id}:${q}`]?.length ?? 0) > 0 || draftOf(model, `answer:${id}:${q}`).trim() !== "" ? "[x]" : "[ ]"} ${question.header}`,
+          ),
+        ),
+        h.span.class("td-tab").children("Submit"),
+      ),
+    questions.map((question, q) => {
+      const picked = model.picks[`${id}:${q}`] ?? []
+      const words = draftOf(model, `answer:${id}:${q}`).trim()
+      return h.div.key(String(q)).class("td-question").children(
+        h.div.class("td-title").children(question.text),
+        question.multi ? h.div.class("td-body td-note").children("Pick any, then submit.") : false,
+        h.ol.class("td-options").children(
+          question.options.map((label, index) => {
+            const on = picked.includes(label)
+            return h.li.key(label).children(
+              h.button
+                .class("td-option", (single ? index === 0 : on) && "td-option-first")
+                .attr("type", "button")
+                .attr("aria-pressed", single ? undefined : on ? "true" : "false")
+                .on(
+                  "click",
+                  single
+                    ? AppMessage.AnsweredQuestion({ id, choice: index + 1 })
+                    : AppMessage.PickedOption({ id, q, option: label }),
+                )
+                .children(
+                  h.span.class("td-cursor").attr("aria-hidden", "true").children(single ? (index === 0 ? "❯" : " ") : on ? "❯" : " "),
+                  `${index + 1}. ${question.multi ? (on ? "[x] " : "[ ] ") : ""}${label}`,
+                ),
+            )
+          }),
+          h.li.children(
+            h.button
+              .class("td-option", words !== "" && "td-option-first")
+              .attr("type", "button")
+              .on("click", AppMessage.ChoseTypeSomething({ id, q }))
+              .children(
+                h.span.class("td-cursor").attr("aria-hidden", "true").children(words !== "" ? "❯" : " "),
+                `${question.options.length + 1}. ${words !== "" ? `Type something: ${words}` : "Type something."}`,
+              ),
+          ),
+        ),
+      )
+    }),
+    !single &&
+      h.button
+        .class("td-option td-submit")
+        .attr("type", "button")
+        .disabled(!ready)
+        .on("click", AppMessage.SubmittedAnswers({ id }))
+        .children(ready ? "Submit answers" : "Submit answers (answer each question first)"),
+  )
+}
+
 const verbs = ["Percolating", "Reticulating", "Considering", "Brewing", "Pondering"]
 
 /**
@@ -73,6 +146,9 @@ export const Screen = (
   const shell = terminal.program !== "claude"
   const since = terminal.statusMs ?? model.now
   const draftKey = `agent:${id}`
+  const asked = model.answering?.id === id ? questionsOf(model.world, terminal)[model.answering.q] : undefined
+  /** The question the input bar answers after "Type something.", if any. */
+  const answering = asked?.text
   const draft = draftOf(model, draftKey)
   const branch = terminal.labels["lasso.branch"]
   const verb = verbs[Math.floor((model.now - since) / 11000) % verbs.length] ?? "Working"
@@ -104,18 +180,7 @@ export const Screen = (
                 h.div.class("tb-line").children(`cwd: ${terminal.cwd ?? "~"}`),
               ),
               ...(detail?.screen ?? []).map((line, index) => LineView(h, line, index)),
-              question &&
-                Dialog(
-                  h,
-                  question.text,
-                  [],
-                  [
-                    ...question.options.map((label, index) => ({
-                      label,
-                      message: AppMessage.AnsweredQuestion({ id, choice: index + 1 }),
-                    })),
-                  ],
-                ),
+              question && QuestionDialog(h, model, terminal),
               permission &&
                 Dialog(
                   h,
@@ -160,6 +225,11 @@ export const Screen = (
             ],
         ),
       ),
+    answering &&
+      h.div.class("term-answering").children(
+        h.span.class("label").children("Answering"),
+        h.span.children(answering),
+      ),
     h.form
       .class("term-input")
       .on("submit", AppMessage.SentToAgent({ id }), { preventDefault: true })
@@ -168,7 +238,8 @@ export const Screen = (
           .class("term-field")
           .attr("type", "text")
           .attr("aria-label", `Type to ${terminal.title}`)
-          .attr("placeholder", shell ? "Type a command…" : "Type to the agent…")
+          .ref(TermInput)
+          .attr("placeholder", shell ? "Type a command…" : answering ? `Answering: ${answering}` : "Type to the agent…")
           .attr("autocomplete", "off")
           .attr("spellcheck", "false")
           .value(draft)

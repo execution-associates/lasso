@@ -7,6 +7,7 @@ import {
   permissionOf,
   projectOf,
   questionOf,
+  questionsOf,
   titleOf,
 } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
@@ -14,6 +15,101 @@ import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
 import { agentRoute, botRoute, href, threadRoute } from "../routes.ts"
 import { Mark } from "../ui.ts"
+
+/** Whether every question of an agent's dialog has a pick or words. */
+export const allAnswered = (model: AppModel, id: string, count: number): boolean =>
+  Array.from({ length: count }, (_, q) => q).every(
+    (q) => (model.picks[`${id}:${q}`]?.length ?? 0) > 0 || draftOf(model, `answer:${id}:${q}`).trim() !== "",
+  )
+
+/** A field for an answer in the person's own words: AskUserQuestion always takes one. */
+const OwnAnswer = (h: Html.H<AppMessage>, key: string, label: string, send: AppMessage | null, value: string) =>
+  h.div.class("own").children(
+    h.input
+      .class("field own-field")
+      .attr("type", "text")
+      .attr("aria-label", label)
+      .attr("placeholder", "Your own answer…")
+      .value(value)
+      .on("input", ({ value }) => AppMessage.UpdatedDraft({ key, value })),
+    send !== null &&
+      h.button.class("button button-small").attr("type", "submit").disabled(value.trim() === "").children("Send"),
+  )
+
+/**
+ * An agent's questions. One question answers on the first click, or in
+ * words; several are picked one by one, each with its own field, and sent
+ * together with Submit.
+ */
+const Questions = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
+  const id = idOf(terminal)
+  const questions = questionsOf(model.world, terminal)
+  const single = questions.length === 1 && !questions[0]!.multi
+  if (single) {
+    const question = questions[0]!
+    const key = `answer:${id}:0`
+    return h.div.class("questions").children(
+      h.p.class("card-text").children(question.text),
+      h.div.class("card-options").children(
+        question.options.map((option, index) =>
+          h.button
+            .class("option")
+            .attr("type", "button")
+            .on("click", AppMessage.AnsweredQuestion({ id, choice: index + 1 }))
+            .children(h.span.class("option-n").children(String(index + 1)), option),
+        ),
+      ),
+      h.form
+        .class("card-reply")
+        .on("submit", AppMessage.SentQuestionText({ id }), { preventDefault: true })
+        .children(OwnAnswer(h, key, `Answer ${titleOf(terminal)} in your own words`, AppMessage.SentQuestionText({ id }), draftOf(model, key))),
+    )
+  }
+  return h.form
+    .class("questions questions-many")
+    .on("submit", AppMessage.SubmittedAnswers({ id }), { preventDefault: true })
+    .children(
+      questions.map((question, q) => {
+        const picked = model.picks[`${id}:${q}`] ?? []
+        const key = `answer:${id}:${q}`
+        return h.fieldset.key(String(q)).class("question").children(
+          h.legend.class("question-head").children(
+            h.span.class("label").children(`${q + 1} of ${questions.length} · ${question.header}`),
+            h.span.class("question-kind").children(question.multi ? "Pick any" : "Pick one"),
+          ),
+          h.p.class("card-text").children(question.text),
+          h.div.class("card-options").children(
+            question.options.map((option, index) =>
+              question.multi
+                ? h.label.class("option option-check", picked.includes(option) && "option-on").children(
+                    h.input
+                      .attr("type", "checkbox")
+                      .class("check-box")
+                      .checked(picked.includes(option))
+                      .on("change", AppMessage.PickedOption({ id, q, option })),
+                    h.span.children(option),
+                  )
+                : h.button
+                    .class("option", picked.includes(option) && "option-on")
+                    .attr("type", "button")
+                    .attr("aria-pressed", picked.includes(option) ? "true" : "false")
+                    .on("click", AppMessage.PickedOption({ id, q, option }))
+                    .children(h.span.class("option-n").children(String(index + 1)), option),
+            ),
+          ),
+          OwnAnswer(h, key, `Answer "${question.header}" in your own words`, null, draftOf(model, key)),
+        )
+      }),
+      h.div.class("card-actions").children(
+        h.button
+          .class("button button-primary")
+          .attr("type", "submit")
+          .disabled(!allAnswered(model, id, questions.length))
+          .children("Submit answers"),
+        h.span.class("hint").children(allAnswered(model, id, questions.length) ? "" : "Answer each question to submit"),
+      ),
+    )
+}
 
 /** An agent blocked on the person: a question, a permission, or its folder's trust. */
 export const AgentCard = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
@@ -42,21 +138,9 @@ export const AgentCard = (h: Html.H<AppMessage>, model: AppModel, terminal: Term
           .attr("title", "Waiting for")
           .children(elapsed(model.now - (terminal.statusMs ?? model.now))),
       ),
+      question ? Questions(h, model, terminal) : false,
       question
-        ? [
-            h.p.class("card-text").children(question.text),
-            h.div
-              .class("card-options")
-              .children(
-                question.options.map((option, index) =>
-                  h.button
-                    .class("option")
-                    .attr("type", "button")
-                    .on("click", AppMessage.AnsweredQuestion({ id, choice: index + 1 }))
-                    .children(h.span.class("option-n").children(String(index + 1)), option),
-                ),
-              ),
-          ]
+        ? false
         : trust
           ? [
               h.p.class("card-text").children("Trust this folder?"),
@@ -113,7 +197,6 @@ export const AskCard = (
   linked: boolean,
 ) => {
   const thread = model.world.threads.find((one) => one.id === ask.thread_id)
-  const replying = model.replying[ask.id] === true
   const draft = draftOf(model, `ask:${ask.id}`)
   return h.article
     .key(ask.id)
@@ -149,31 +232,11 @@ export const AskCard = (
             .on("click", AppMessage.AnsweredAsk({ ask: ask.id, option: option.id }))
             .children(option.label),
         ),
-        ask.allow_other &&
-          !replying &&
-          h.button
-            .class("button button-quiet")
-            .attr("type", "button")
-            .on("click", AppMessage.ClickedReplyAsk({ ask: ask.id }))
-            .children("Reply…"),
       ),
-      replying &&
+      ask.allow_other &&
         h.form
           .class("card-reply")
           .on("submit", AppMessage.SentAskReply({ ask: ask.id }), { preventDefault: true })
-          .children(
-            h.input
-              .class("field")
-              .attr("type", "text")
-              .attr("aria-label", `Answer ${ask.bot} in your own words`)
-              .attr("placeholder", "Pay it, but move EXA to annual billing")
-              .value(draft)
-              .on("input", ({ value }) => AppMessage.UpdatedDraft({ key: `ask:${ask.id}`, value })),
-            h.button
-              .class("button button-primary")
-              .attr("type", "submit")
-              .disabled(draft.trim() === "")
-              .children("Send"),
-          ),
+          .children(OwnAnswer(h, `ask:${ask.id}`, `Answer ${ask.bot} in your own words`, AppMessage.SentAskReply({ ask: ask.id }), draft)),
     )
 }
