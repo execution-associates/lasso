@@ -1,0 +1,166 @@
+/* The bot page's rules that app.css (the prototype's sheet) lacks: what the
+   real data adds to the prototype's chat, jobs and setup. */
+
+/* The conversation below the thread's head: messages, then the composer. */
+.chat-thread {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-head-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  font-size: 12px;
+}
+
+.chat-head-edit {
+  gap: 8px;
+}
+
+.chat-head-edit .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-error,
+.compose-error,
+.bot-error {
+  flex: none;
+  padding: 6px var(--pad);
+  font-size: 13px;
+}
+
+.msgs-earlier {
+  align-self: center;
+  font-size: 12px;
+}
+
+.msg-state {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.msg-interim .msg-body {
+  color: var(--muted);
+}
+
+.msg-pending {
+  opacity: 0.7;
+}
+
+.msg-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.msg-file {
+  font-family: var(--mono);
+  font-size: 12px;
+  border: 1px solid var(--rule);
+  padding: 2px 8px;
+}
+
+.compose-send {
+  flex: none;
+}
+
+/* A dropped ask: one quiet line with Undo. */
+.ask-dropped {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ask-dropped-what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ask-drop {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.card-pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 12em;
+  overflow: auto;
+}
+
+/* The Terminal tab: the xterm fills what the page leaves it, never more. */
+.bot-terminal {
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bot-terminal > .term {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.bot-terminal .xterm-pane {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.bot-terminal .pane-term {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* A chat or jobs with no parley inbox to stand on. */
+.no-inbox {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 60ch;
+}
+
+.setup-section + .setup-section {
+  margin-top: 28px;
+}
+
+.not-yet {
+  font-style: italic;
+}
+
+.setup-danger .inline-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cell-action {
+  white-space: nowrap;
+}
+
+.job-delete {
+  margin-left: 8px;
+  font-size: 12px;
+}
