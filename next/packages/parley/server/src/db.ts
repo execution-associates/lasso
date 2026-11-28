@@ -4,7 +4,9 @@ import { dirname } from "node:path"
 
 /**
  * The schema, as ordered steps. A step is applied once and recorded in
- * `schema_migrations`; a new step is appended, never edited.
+ * `parley_schema_migrations`; a new step is appended, never edited. Every
+ * table and index is named `parley_…`, since parley's tables live in lasso's
+ * database beside lasso's own.
  */
 const migrations: readonly string[] = [
   `
@@ -328,22 +330,33 @@ export function openDatabase(path: string): Database {
   return db
 }
 
-/** Applies the steps not yet applied. `upTo` stops early: tests build an older database with it. */
-export function migrate(db: Database, upTo = migrations.length): void {
+/** How many steps the schema has: the version of a database that is up to date. */
+export const SCHEMA_VERSION = migrations.length
+
+/**
+ * Applies the steps not yet applied. `upTo` stops early: tests build an older
+ * database with it. `prefix` replaces `parley_` in every name: `""` is the
+ * schema of a standalone parley database, which only the import reads.
+ */
+export function migrate(db: Database, upTo = migrations.length, prefix = "parley_"): void {
+  const name = (sql: string) => sql.replaceAll("parley_", prefix)
   db.exec(
-    "CREATE TABLE IF NOT EXISTS parley_schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+    name(
+      "CREATE TABLE IF NOT EXISTS parley_schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+    ),
   )
   const apply = db.transaction(() => {
     const row = db
-      .query<{ v: number | null }, []>("SELECT MAX(version) AS v FROM parley_schema_migrations")
+      .query<{ v: number | null }, []>(
+        name("SELECT MAX(version) AS v FROM parley_schema_migrations"),
+      )
       .get()
     const current = row?.v ?? 0
     for (let v = current; v < upTo; v++) {
-      db.exec(migrations[v] as string)
-      db.query("INSERT INTO parley_schema_migrations (version, applied_at) VALUES (?, ?)").run(
-        v + 1,
-        new Date().toISOString(),
-      )
+      db.exec(name(migrations[v] as string))
+      db.query(
+        name("INSERT INTO parley_schema_migrations (version, applied_at) VALUES (?, ?)"),
+      ).run(v + 1, new Date().toISOString())
     }
   })
   apply.immediate()
