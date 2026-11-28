@@ -601,7 +601,8 @@
   --color-surface-deep: var(--plate-deep);
 }
 
-.app[data-backdrop="whole"] :is(.modal-popup, .menu, .tip-popup, .composer-list, .slash-list, .notice) {
+.app[data-backdrop="whole"]
+  :is(.modal-popup, .menu, .tip-popup, .composer-list, .slash-list, .notice) {
   --color-surface-deep: var(--ink-deep);
 }
 

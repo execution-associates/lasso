@@ -77,7 +77,7 @@ describe("the Inbox", () => {
           'fleet:"live"',
           AppMessage.ChangedFleet({
             fleet: {
-              core: "titan",
+              core: "devbox",
               connected: true,
               terminals: [
                 blocked(

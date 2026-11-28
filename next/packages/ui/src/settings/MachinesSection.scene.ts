@@ -22,8 +22,8 @@ const machine = (name: string, fields: Partial<Machine> = {}): Machine => ({
 })
 
 const props = {
-  core: "titan",
-  runs: { titan: ["Rotate the tunnel"], "lasso-bot-stub": ["bot stub"] },
+  core: "devbox",
+  runs: { devbox: ["Rotate the tunnel"], "lasso-bot-stub": ["bot stub"] },
 }
 
 const button = (name: string) => HtmlLocator.role("button", { name })
@@ -41,19 +41,19 @@ describe("MachinesSection", () => {
         s.resolve(
           ListMachines,
           listed([
-            machine("citadel"),
-            machine("minime", { state: "ssh: connection refused", target: "stephan@minime" }),
+            machine("server"),
+            machine("laptop", { state: "ssh: connection refused", target: "you@laptop" }),
             machine("lasso-bot-stub", { via: true, target: "isb exec -i lasso-bot-stub -- sh -c" }),
           ]),
         )
           .expect(table)
           .toHaveText(
-            /titan.*This machine.*Rotate the tunnel.*citadel.*Connected.*ssh.*Nothing.*minime.*stephan@minime.*ssh: connection refused.*lasso-bot-stub.*through a command.*ssh.*bot stub/s,
+            /devbox.*This machine.*Rotate the tunnel.*server.*Connected.*ssh.*Nothing.*laptop.*you@laptop.*ssh: connection refused.*lasso-bot-stub.*through a command.*ssh.*bot stub/s,
           )
-          .expect(button("Remove citadel"))
+          .expect(button("Remove server"))
           .toExist()
           // This machine, and one that runs something, cannot be removed.
-          .expect(button("Remove titan"))
+          .expect(button("Remove devbox"))
           .toBeAbsent()
           .expect(button("Remove lasso-bot-stub"))
           .toBeAbsent()
@@ -63,18 +63,18 @@ describe("MachinesSection", () => {
   it.effect("Remove asks once, inline, before it removes, and the shell hears of it", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(MachinesSection, props)
-      s.resolve(ListMachines, listed([machine("citadel"), machine("minime")]))
-      s.click(button("Remove citadel")).expectNone()
+      s.resolve(ListMachines, listed([machine("server"), machine("laptop")]))
+      s.click(button("Remove server")).expectNone()
       s.click(button("Keep")).expectNone()
-      s.click(button("Remove citadel")).click(button("Remove")).expectExact(RemoveMachine)
-      assert.deepStrictEqual(s.pending[0]?.command.args, { name: "citadel" })
-      s.resolve(RemoveMachine, MachinesSectionMessage.SucceededRemoveMachine({ name: "citadel" }))
+      s.click(button("Remove server")).click(button("Remove")).expectExact(RemoveMachine)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { name: "server" })
+      s.resolve(RemoveMachine, MachinesSectionMessage.SucceededRemoveMachine({ name: "server" }))
         .emitted(
           SettingsSectionEvents.Changed({ what: "machines" }),
-          SettingsSectionEvents.Noticed({ text: "Removed citadel" }),
+          SettingsSectionEvents.Noticed({ text: "Removed server" }),
         )
-        .resolve(ListMachines, listed([machine("minime")]))
-        .expect(button("Remove citadel"))
+        .resolve(ListMachines, listed([machine("laptop")]))
+        .expect(button("Remove server"))
         .toBeAbsent()
     }),
   )
@@ -86,8 +86,8 @@ describe("MachinesSection", () => {
       const s = yield* HtmlScene.make(MachinesSection, props)
       s.resolve(ListMachines, listed([]))
       s.click(button("Add machine")).expectNone()
-      s.type(target, " stephan@gigachad ").submit(target).expectExact(AddMachine)
-      assert.deepStrictEqual(s.pending[0]?.command.args, { target: "stephan@gigachad" })
+      s.type(target, " you@buildbox ").submit(target).expectExact(AddMachine)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { target: "you@buildbox" })
       s.resolve(
         AddMachine,
         MachinesSectionMessage.FailedAddMachine({ reason: "ssh could not reach it" }),
@@ -95,10 +95,10 @@ describe("MachinesSection", () => {
         .expect(HtmlLocator.role("alert"))
         .toHaveText("ssh could not reach it")
         .expect(target)
-        .toHaveValue(" stephan@gigachad ")
+        .toHaveValue(" you@buildbox ")
       s.type(name, "giga").submit(target)
       assert.deepStrictEqual(s.pending[0]?.command.args, {
-        target: "stephan@gigachad",
+        target: "you@buildbox",
         name: "giga",
       })
       s.resolve(AddMachine, MachinesSectionMessage.SucceededAddMachine({ name: "giga" }))
@@ -106,7 +106,7 @@ describe("MachinesSection", () => {
           SettingsSectionEvents.Changed({ what: "machines" }),
           SettingsSectionEvents.Noticed({ text: "Added giga" }),
         )
-        .resolve(ListMachines, listed([machine("giga", { target: "stephan@gigachad" })]))
+        .resolve(ListMachines, listed([machine("giga", { target: "you@buildbox" })]))
         .expect(target)
         .toHaveValue("")
         .expect(button("Remove giga"))

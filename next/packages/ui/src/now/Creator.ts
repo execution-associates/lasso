@@ -591,7 +591,7 @@ export const Creator = Html.component({
               .class(fieldClass("mono font-mono"))
               .attr("spellcheck", "false")
               .attr("autocomplete", "off")
-              .attr("placeholder", "bun test --watch, htop, ssh minime; empty for the login shell")
+              .attr("placeholder", "bun test --watch, htop, ssh laptop; empty for the login shell")
               .value(model.command)
               .on("input", ({ value }) => CreatorMessage.UpdatedCommand({ value })),
           ),

@@ -15,8 +15,8 @@ const props = {
   lastKind: true,
   projects,
   machines: [
-    { name: "titan", label: "titan (this machine)", ready: true },
-    { name: "minime", label: "minime", ready: true },
+    { name: "devbox", label: "devbox (this machine)", ready: true },
+    { name: "laptop", label: "laptop", ready: true },
   ],
   profiles: ["default", "cyber"],
   defaultProfile: "default",
@@ -27,10 +27,10 @@ const props = {
 const defaults = {
   kind: "git" as const,
   project: "/w/lasso",
-  machine: "minime",
+  machine: "laptop",
   profile: "cyber",
   projects: {
-    "/w/lasso": { base: "origin/main", prefix: "stephan" },
+    "/w/lasso": { base: "origin/main", prefix: "you" },
     "/w/api": { prefix: "api" },
   },
 }
@@ -81,7 +81,7 @@ describe("the new-agent dialog", () => {
         const s = yield* open()
         settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
         s.click(HtmlLocator.role("button", { name: "Advanced" }))
-        s.expect(field("Branch prefix")).toHaveValue("stephan")
+        s.expect(field("Branch prefix")).toHaveValue("you")
         s.focus(choice("Project"))
         s.fire(HtmlLocator.role("option", { name: /api/ }), "mousedown")
         settled(s)
@@ -99,7 +99,7 @@ describe("the new-agent dialog", () => {
             branch: "api/fix-login-0001",
             base: "",
             worktree: true,
-            machine: "minime",
+            machine: "laptop",
             profile: "cyber",
             command: "",
             prefix: "api",

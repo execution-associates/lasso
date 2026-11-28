@@ -47,7 +47,7 @@ const props = (fields: Partial<Props> = {}): Props => ({
   terminal: terminal("t5"),
   asks: [],
   state: "running",
-  where: "titan",
+  where: "devbox",
   narrow: false,
   threadsOpen: false,
   now: epoch,
@@ -75,7 +75,7 @@ describe("BotPage", () => {
       const s = yield* page()
       s.expect(HtmlLocator.role("heading", { name: "stub" }))
         .toExist()
-        .expect(Locator.text("Bot · titan"))
+        .expect(Locator.text("Bot · devbox"))
         .toExist()
         .expect(link("Chat"))
         .toHaveAttribute("aria-current", "page")
@@ -133,7 +133,7 @@ describe("BotPage", () => {
         terminal: null,
         bot: bot("stub", { terminal: null, held: true }),
       })
-      s.expect(Locator.text("Bot · titan · stopped"))
+      s.expect(Locator.text("Bot · devbox · stopped"))
         .toExist()
         .click(button("Start"))
         .expectExact(StartBot)
@@ -179,7 +179,7 @@ describe("BotPage", () => {
       const s = yield* page({ tab: "setup", bot: bot("stub", { error: null }) })
       s.expect(HtmlLocator.role("region", { name: "Where it runs" }))
         .toHaveText(
-          /Folder.*\/home\/you\/bots\/stub.*Runs on.*this machine.*Runs as you here, on titan/s,
+          /Folder.*\/home\/you\/bots\/stub.*Runs on.*this machine.*Runs as you here, on devbox/s,
         )
         .expect(button("Move into a sandbox"))
         .toBeAbsent()

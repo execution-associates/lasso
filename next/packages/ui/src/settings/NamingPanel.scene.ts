@@ -59,14 +59,14 @@ describe("NamingPanel", () => {
     Effect.gen(function* () {
       const s = yield* loaded(none)
       s.type(field("Endpoint"), "https://api.openai.com/v1")
-        .type(field("API key"), "op://titan/openai/key")
+        .type(field("API key"), "op://vault/openai/key")
         .type(combo("Model"), "gpt-5-mini")
         .click(button("Save endpoint"))
         .expectExact(SaveNaming)
       const saved = {
         ...none,
         baseUrl: "https://api.openai.com/v1",
-        key: "op://titan/openai/key",
+        key: "op://vault/openai/key",
         model: "gpt-5-mini",
       }
       assert.deepStrictEqual(s.pending[0]?.command.args, { naming: saved })
