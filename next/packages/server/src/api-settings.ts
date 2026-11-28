@@ -8,7 +8,11 @@ import { action, ActionError, type LassoAction } from "./actions.ts"
 import { type Access, AccessError } from "./cloudflare.ts"
 import { ProjectError, type Projects } from "./projects.ts"
 import { type AdminPush, PushError } from "./push.ts"
-import type { Usage } from "./usage.ts"
+import type { Usage, UsageProvider } from "./usage.ts"
+import { keyReference } from "./naming.ts"
+import { resolveRef } from "./secrets.ts"
+import { type Credits, readCredits } from "./sdk/credits.ts"
+import { readClaudeApi, writeClaudeApi } from "./sdk/settings.ts"
 
 export interface SettingsDeps {
   readonly store: Database
@@ -83,6 +87,35 @@ const themesLimit = 64
 const storedLimit = 512 * 1024
 
 /** Turns a module's own refusal into the action's. */
+let cachedCredits: { readonly at: number; readonly credits: Credits } | undefined
+
+/** As a usage entry: the share of the grant spent, with the dollars beside it. */
+const creditsProvider = (credits: Credits): UsageProvider => {
+  const since = Date.parse(credits.since)
+  const renews = Date.parse(credits.renews)
+  const windowMs = renews - since
+  return {
+    name: "API",
+    plan: "credits",
+    limits: [
+      {
+        label: "credits",
+        percent:
+          credits.grantUsd > 0 ? Math.min(100, (credits.spentUsd / credits.grantUsd) * 100) : 0,
+        resetsAt: credits.renews,
+        elapsedPct: Math.min(100, Math.max(0, ((Date.now() - since) / windowMs) * 100)),
+        windowMs,
+        amount: {
+          remainingUsd: credits.remainingUsd,
+          grantUsd: credits.grantUsd,
+          source: credits.source,
+          ...(credits.error ? { error: credits.error } : {}),
+        },
+      },
+    ],
+  }
+}
+
 const refusing = async <A>(run: () => A | Promise<A>): Promise<A> => {
   try {
     return await run()
@@ -97,6 +130,15 @@ const refusing = async <A>(run: () => A | Promise<A>): Promise<A> => {
 
 export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> {
   const { store, access } = deps
+  /** The credits, when the Claude API is set up at all; read at most every five minutes. */
+  const creditsNow = async (): Promise<Credits | undefined> => {
+    const settings = readClaudeApi(deps.store)
+    if (!settings.key && !settings.adminKey) return undefined
+    if (cachedCredits && Date.now() - cachedCredits.at < 5 * 60_000) return cachedCredits.credits
+    const credits = await readCredits(settings, resolveRef)
+    cachedCredits = { at: Date.now(), credits }
+    return credits
+  }
   const push = (): AdminPush => {
     if (!deps.push) throw new ActionError("Web Push needs chat, which is not running", 503)
     return deps.push
@@ -162,7 +204,11 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
         "Claude Code's usage windows on this machine's sign-in: the 5-hour block, the 7-day window and a model's weekly limit, each with its percent used, when it resets and how far through it is.",
       method: "GET",
       path: "usage",
-      run: async () => ({ providers: await deps.usage.read() }),
+      run: async () => {
+        const providers = await deps.usage.read()
+        const credits = await creditsNow()
+        return { providers: credits ? [...providers, creditsProvider(credits)] : providers }
+      },
     }),
 
     // ---- projects ------------------------------------------------------------------
@@ -182,6 +228,62 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       path: "projects/roots",
       input: S.Struct({ roots: S.Array(S.String) }),
       run: ({ roots }) => refusing(() => ({ roots: deps.projectList.setRoots(roots) })),
+    }),
+
+    // ---- the Claude API: agents on its monthly credits --------------------------------
+    action({
+      name: "get_claude_api",
+      description:
+        "The Claude API settings for agents on the Agent SDK (billed to the plan's monthly API credits): the API key's reference, the Admin API key's reference (reads the organization's spend for the credits shown in the footer), the monthly grant in dollars and the day it renews. References only: never a key.",
+      method: "GET",
+      path: "claude-api",
+      run: () => readClaudeApi(deps.store),
+    }),
+    action({
+      name: "set_claude_api",
+      description:
+        'Change the Claude API settings; what is not given stays. key and adminKey are references (op://vault/item/field or env:NAME) to keys of the Console organization linked to the plan; "" clears one. grantUsd is the monthly grant (Ultra 200, Max 100); cycleDay the day of the month it renews (1 to 28).',
+      method: "PUT",
+      path: "claude-api",
+      input: S.Struct({
+        key: optional(S.String),
+        adminKey: optional(S.String),
+        grantUsd: optional(S.Number),
+        cycleDay: optional(S.Number),
+      }),
+      run: ({ key, adminKey, grantUsd, cycleDay }) => {
+        const current = readClaudeApi(deps.store)
+        const ref = (value: string | undefined, kept: string, what: string) => {
+          if (value === undefined) return kept
+          if (value.trim() === "") return ""
+          const made = keyReference(value)
+          if (!made)
+            throw new ActionError(`${what} is a reference: op://vault/item/field or env:NAME`)
+          return made
+        }
+        if (grantUsd !== undefined && !(grantUsd >= 0 && grantUsd <= 100_000))
+          throw new ActionError("grantUsd is a dollar amount")
+        if (
+          cycleDay !== undefined &&
+          !(Number.isInteger(cycleDay) && cycleDay >= 1 && cycleDay <= 28)
+        )
+          throw new ActionError("cycleDay is a day of the month, 1 to 28")
+        cachedCredits = undefined
+        return writeClaudeApi(deps.store, {
+          key: ref(key, current.key, "key"),
+          adminKey: ref(adminKey, current.adminKey, "adminKey"),
+          grantUsd: grantUsd ?? current.grantUsd,
+          cycleDay: cycleDay ?? current.cycleDay,
+        })
+      },
+    }),
+    action({
+      name: "get_credits",
+      description:
+        "The plan's monthly API credits this cycle: the grant, what was spent, what remains (computed: no Anthropic API gives the balance), when it renews, and whose spend it is (the organization's through the Admin API, or lasso's own agents only).",
+      method: "GET",
+      path: "credits",
+      run: async () => ({ credits: (await creditsNow()) ?? null }),
     }),
 
     // ---- the UI's own state ---------------------------------------------------------

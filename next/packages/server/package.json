@@ -6,6 +6,7 @@
     "check": "tsc -p ."
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.332",
     "@lasso/chat-server": "workspace:*",
     "@lasso/protocol": "workspace:*",
     "effect": "^4.1.7"

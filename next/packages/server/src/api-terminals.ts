@@ -15,7 +15,10 @@ import {
   type DialogDeps,
 } from "./dialogs.ts"
 import { nameable, trivialCommand } from "./naming.ts"
-import { machineOf, type Transcripts } from "./transcript.ts"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { readSdkEvents, sdkSpec, SdkUnreachable, sdkState, sendSdk } from "./sdk/agents.ts"
+import { machineOf, projectSlug, type Transcripts } from "./transcript.ts"
 
 export interface TerminalDeps {
   readonly fleet: () => Fleet
@@ -76,6 +79,35 @@ export async function dialogQuestions(
 export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> {
   const { call, fleet } = deps
   const find = (address: string) => fleet().terminals.find((one) => one.address === address)
+
+  /** An SDK agent's session is the runner's (its terminal's foreground is the runner, not claude). */
+  const sessionOf = async (terminal: Terminal) => {
+    const sdkId = terminal.labels["lasso.sdk"]
+    if (!sdkId) return deps.transcripts.session(terminal.address)
+    const state = await sdkState(sdkId)
+    const spec = await sdkSpec(sdkId)
+    if (!state?.sessionId || !spec) return undefined
+    return {
+      id: state.sessionId,
+      path: join(
+        homedir(),
+        ".claude",
+        "projects",
+        projectSlug(spec.cwd),
+        `${state.sessionId}.jsonl`,
+      ),
+      machine: null,
+    }
+  }
+
+  const reachSdk = async (send: () => Promise<void>) => {
+    try {
+      await send()
+    } catch (error) {
+      if (error instanceof SdkUnreachable) throw new ActionError(error.message, 409)
+      throw error
+    }
+  }
 
   const keysOf = (address: string): DialogDeps => ({
     keys: async (key) => {
@@ -189,8 +221,9 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       path: "terminals/:address/transcript",
       input: S.Struct({ address: S.String, after: optional(S.String) }),
       run: async ({ address, after }) => {
-        if (!find(address)) throw new ActionError("no such terminal", 404)
-        const session = await deps.transcripts.session(address)
+        const found = find(address)
+        if (!found) throw new ActionError("no such terminal", 404)
+        const session = await sessionOf(found)
         if (!session) throw new ActionError("no Claude Code session runs in that terminal", 409)
         return deps.transcripts.page(session, after ?? "")
       },
@@ -219,6 +252,12 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         if (text.trim() === "") throw new ActionError("text is required")
         const found = find(address)
         if (!found?.live) throw new ActionError("no such terminal", 404)
+        // An Agent SDK agent takes a follow-up on its runner's socket, even mid-turn.
+        const sdkId = found.labels["lasso.sdk"]
+        if (sdkId) {
+          await reachSdk(() => sendSdk(sdkId, { type: "user", text }))
+          return { ok: true, status: "working", started: true }
+        }
         if (found.status?.state === "blocked") {
           throw new ActionError("it is waiting on a dialog; answer that first", 409)
         }
@@ -227,6 +266,28 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
           { terminal: address, text },
         )
         return { ok: true, status: sent.status ?? null, started: sent.started ?? null }
+      },
+    }),
+    action({
+      name: "read_sdk_stream",
+      description:
+        "An Agent SDK agent's messages as they stream, partial ones included (text and thinking deltas, tool calls building up), after a byte offset; with whether a turn is running and the session it is in. The finished conversation is read_transcript's.",
+      method: "GET",
+      path: "terminals/:address/stream",
+      input: S.Struct({ address: S.String, after: optional(S.String) }),
+      run: async ({ address, after }) => {
+        const found = find(address)
+        const sdkId = found?.labels["lasso.sdk"]
+        if (!found || !sdkId) throw new ActionError("no Agent SDK agent there", 404)
+        const offset = Number(after ?? "0")
+        const read = await readSdkEvents(sdkId, Number.isFinite(offset) && offset >= 0 ? offset : 0)
+        const state = await sdkState(sdkId)
+        return {
+          ...read,
+          busy: state?.busy ?? false,
+          session: state?.sessionId ?? null,
+          error: state?.error ?? null,
+        }
       },
     }),
     action({
@@ -239,6 +300,11 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       run: async ({ address }) => {
         const found = find(address)
         if (!found?.live) throw new ActionError("no such terminal", 404)
+        const sdkId = found.labels["lasso.sdk"]
+        if (sdkId) {
+          await reachSdk(() => sendSdk(sdkId, { type: "interrupt" }))
+          return { ok: true, outcome: "stopped" }
+        }
         if (found.status?.state !== "working") throw new ActionError("it is not working", 409)
         const done = await call<{ outcome?: string }>("terminal.interrupt", {
           terminal: address,

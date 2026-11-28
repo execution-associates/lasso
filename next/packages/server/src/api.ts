@@ -50,6 +50,8 @@ import { Namer, namingActions } from "./naming.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
 import { ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { resolveRef } from "./secrets.ts"
+import { newSdkId, prepareSdkAgent } from "./sdk/agents.ts"
+import { claudeApiKey } from "./sdk/settings.ts"
 import { chatServer, connectBot, type ProvisionSettings } from "./provision.ts"
 import { listSkills } from "./skills.ts"
 
@@ -76,6 +78,8 @@ export interface ApiDeps {
   readonly gatewayUrl?: string
   /** Reads a profile's auth token reference; `resolveRef` when not given. */
   readonly resolve?: (reference: string) => Promise<string>
+  /** How to start an SDK agent's runner: lasso's own binary and `sdk-run`, its folder after. */
+  readonly sdkRunner?: ReadonlyArray<string>
 }
 
 const S = Schema
@@ -330,18 +334,22 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ),
         ),
         harness: optional(
-          S.Literals(["claude", "omp"]).annotate({
+          S.Literals(["claude", "omp", "claude-sdk"]).annotate({
             description:
-              "What it runs: claude (Claude Code, the default) or omp (Oh My Pi, with its own providers; list_harnesses has its models and thinking levels).",
+              "What it runs: claude (Claude Code, the default), omp (Oh My Pi, with its own providers; list_harnesses has its models and thinking levels), or claude-sdk (Claude Code through the Agent SDK on the Claude API key set in Settings, billed to the plan's monthly API credits; this machine only).",
           }),
         ),
         model: optional(
           S.String.annotate({
-            description: "omp only: its --model, a provider/id selector or a role alias (@slow).",
+            description:
+              "omp: its --model, a provider/id selector or a role alias (@slow). claude-sdk: a Claude model (opus, sonnet, or a full id).",
           }),
         ),
         effort: optional(
-          S.String.annotate({ description: "omp only: its --thinking level (list_harnesses)." }),
+          S.String.annotate({
+            description:
+              "omp: its --thinking level (list_harnesses). claude-sdk: low, medium, high or max.",
+          }),
         ),
         planMode: optional(
           S.Boolean.annotate({ description: "omp only: start in plan mode (this machine only)." }),
@@ -352,10 +360,42 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const prompt = args.prompt.trim()
         const harness = args.harness ?? "claude"
         const omp = harness === "omp"
-        if (!omp && (args.model || args.effort || args.planMode || args.advisor)) {
+        const sdk = harness === "claude-sdk"
+        if (!omp && !sdk && (args.model || args.effort || args.planMode || args.advisor)) {
           throw new ActionError(
             "model, effort, planMode and advisor are omp's; claude takes a profile",
           )
+        }
+        if (sdk && (args.planMode || args.advisor)) {
+          throw new ActionError("planMode and advisor are omp's")
+        }
+        if (sdk && args.profile) {
+          throw new ActionError(
+            "an API-credits agent bills the Claude API key, not a profile's endpoint",
+          )
+        }
+        if (sdk && (args.machine ?? null) !== null) {
+          throw new ActionError("an API-credits agent runs on this machine only")
+        }
+        if (sdk && args.effort && !["low", "medium", "high", "max"].includes(args.effort)) {
+          throw new ActionError("claude-sdk's effort: low, medium, high or max")
+        }
+        // Its key, resolved now and handed over in a file only it reads.
+        let sdkKey = ""
+        if (sdk) {
+          const reference = claudeApiKey(deps.store)
+          if (!reference) {
+            throw new ActionError(
+              "set the Claude API key first (Settings › Models: Claude API, monthly credits)",
+            )
+          }
+          try {
+            sdkKey = await (deps.resolve ?? resolveRef)(reference)
+          } catch (error) {
+            throw new ActionError(
+              error instanceof Error ? error.message : "the key did not resolve",
+            )
+          }
         }
         if (omp && args.profile) {
           throw new ActionError(
@@ -372,6 +412,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         }
         const labels: Record<string, string> = { "lasso.kind": "agent" }
         if (omp) labels["lasso.harness"] = "omp"
+        const sdkId = sdk ? newSdkId() : ""
+        if (sdk) {
+          labels["lasso.harness"] = "claude-sdk"
+          labels["lasso.sdk"] = sdkId
+        }
         if (title !== "") labels["lasso.title"] = title
         const env: Record<string, string> = {}
         if (args.profile) {
@@ -419,7 +464,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           const token = browsers.tokens.token(browser.id, BrowserTokens.agentHolder())
           env.LASSO_BROWSER_URL = cdpAddress(browsers.localBase(), browser.id, token)
           // omp reads the address from its environment; the note is Claude Code's flag.
-          if (!omp) claude.push("--append-system-prompt", browserNote)
+          if (!omp && !sdk) claude.push("--append-system-prompt", browserNote)
           labels["lasso.browser"] = browser.id
         }
         // omp's plan mode rides on a config overlay merged for this run alone.
@@ -440,8 +485,23 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               ? claude
               : [...claude, prompt]
         const launch = async (cwd: string) => {
+          const argv = sdk
+            ? [
+                ...(deps.sdkRunner ?? [process.execPath, "sdk-run"]),
+                await prepareSdkAgent(
+                  sdkId,
+                  {
+                    cwd,
+                    prompt,
+                    ...(args.model ? { model: args.model } : {}),
+                    ...(args.effort ? { effort: args.effort } : {}),
+                  },
+                  sdkKey,
+                ),
+              ]
+            : argvFor()
           const ran = await deps.runProgram({
-            argv: argvFor(),
+            argv,
             cwd,
             labels,
             // Its terminal outlives the agent: ctrl+c leaves a prompt for `claude -c` or `omp -c`.

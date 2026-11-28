@@ -16,6 +16,13 @@ export interface UsageLimit {
   /** How far through the window it is, 0-100, or -1 when that is not known. */
   readonly elapsedPct: number
   readonly windowMs?: number
+  /** A dollar grant (the monthly API credits): what remains of it, and whose spend it counts. */
+  readonly amount?: {
+    readonly remainingUsd: number
+    readonly grantUsd: number
+    readonly source: "organization" | "lasso"
+    readonly error?: string
+  }
 }
 
 export interface UsageProvider {
