@@ -146,9 +146,9 @@ The work spans three repositories:
 - [x] Slice 2 (31 tests): an admin token on every admin request; pinned tools (`anthropic/alwaysLoad`); the Skills extension over a local library and upstreams, granted per agent; code mode (`search` and `execute`) in QuickJS-in-WASM in a process of its own per call; a stdio upstream stopped as a process group
 - [x] Verified with Claude Code as the client: a granted call, a grant change reaching a live session with no restart, and code mode returning results from one `execute`
 - [x] Upstream skill URIs as `skill://<upstream>/<name>/…`; a behavioural test of the code sandbox's empty environment; an opt-in request log; a systemd unit (34 tests; one test failed twice in full runs and was not identified)
-- [x] Known from the request log: Claude Code 2.1.332 never asks for `skills/list`. It lists and reads skill resources only when told to
+- [~] Claude Code consumes MCP skills natively (public beta, 2.1.331 or later) when the server speaks MCP revision 2026-07-28 and declares the extension in `server/discover`. Gate does not yet, which is why Claude Code never asked it for `skills/list`. Being fixed against isb's working implementation
 - [x] An export of an agent's granted skills as files, with a digest so an unchanged sync costs one request
-- [x] Lasso writes a bot's granted skills into its folder before each launch and once a minute while it runs, removes only what it wrote, and leaves the person's own skills alone. Seen against the running gate: granted, written; revoked, removed
+- [ ] Retire lasso's host-side copy of granted skills into a bot's folder once Gate serves them natively: skills are to reach a bot over its MCP connection only
 - [ ] `op://` secret references exercised; a real third-party upstream
 - [ ] An OS-level jail around the code sandbox; per-agent rate limits; OAuth to upstreams
 - [ ] Browser and computer use as upstream servers, split out of lasso
@@ -161,4 +161,5 @@ The work spans three repositories:
 - Custom channels need `--dangerously-load-development-channels` while channels are a research preview.
 - Anthropic's docs say routing Claude Code to non-Claude models through a gateway is unsupported. Fallback chains that leave Claude rest on that.
 - Whether a bot behind a gateway keeps channels, which need claude.ai or Console sign-in.
+- MCP skills are not supported with a custom `ANTHROPIC_BASE_URL`, `apiKeyHelper` or `ANTHROPIC_AUTH_TOKEN`, nor in `claude -p`. A bot pointed at an LLM gateway by base URL would lose its skills; the mod routes per request instead, which should not count, but that is untested.
 - Effect UI is installed from a pinned snapshot commit; it is not on npm.

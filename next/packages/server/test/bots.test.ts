@@ -47,6 +47,7 @@ function world() {
     read: async () => "",
     keys: async () => {},
     sandbox: async (bot) => `lasso-bot-${bot.name}`,
+    mod: async (bot) => (bot.name === "modded" ? "/opt/mod" : null),
     syncSkills: async (bot) => {
       synced.push(bot.name)
     },
@@ -256,4 +257,11 @@ test("skills are synced before a launch, and for a running bot at most once a mi
   advance(61_000)
   await bots.tick()
   expect(synced.length).toBe(afterLaunch + 1)
+})
+
+test("a bot is launched with the lasso mod when it is installed", async () => {
+  const { bots, runs } = world()
+  bots.save({ name: "modded", folder: "/bots/modded" })
+  await bots.tick()
+  expect(runs[0]?.argv).toEqual(["claude", "--plugin-dir", "/opt/mod", ...mine.slice(1)])
 })
