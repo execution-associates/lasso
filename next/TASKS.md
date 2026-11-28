@@ -125,7 +125,7 @@ The work spans three repositories:
 - [x] Lasso is an MCP server for agents (`/mcp` on the local listener only): list_agents, list_projects, create_agent, send_agent, read_agent, wait_agent, close_agent. Driven for real: an agent started in a worktree, waited on and closed
 - [x] Gate upstreams registered: `lasso` (the agent tools) and `browser` (the current lasso's `/mcp`, of which a bot is granted the `browser_*` tools). The current lasso stays up as the browser service until that is split out
 - [x] A migration dry-run (`bun scripts/migrate-bots.ts`): for each of the 12 running bots, where it would run, its channels, the servers it keeps, its env names, its jobs, and what needs attention. It changes nothing
-- [ ] Watch jobs (a command on a schedule; 8 bots have them): being built in parley, run by the channel inside the bot's own environment
+- [x] Watch jobs in parley (206 tests), deployed: parley schedules, the bot's channel runs the command in the bot's own environment with a minimal environment and a timeout, silence delivers nothing, output of several runs is appended to one event, failures are damped. Not yet seen with a real session
 - [ ] Migrate the running bots, one at a time with a way back: host bots first (jessica, stub, clem, ledger, exa), then the sandboxed ones. Each needs its parley bot and token, its gate agent and grants, its jobs moved to parley, and its secrets reachable at launch (today they are in each bot's fnox store)
 
 ### Access
