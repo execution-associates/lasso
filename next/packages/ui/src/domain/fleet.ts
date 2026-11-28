@@ -132,6 +132,15 @@ export const questionOf = (terminal: Terminal): Question | undefined =>
     ? parseQuestion(terminal.status.msg)
     : undefined
 
+/** What Claude Code's status says while its "trust this folder" dialog is up. */
+export const trustMessage = "trust this folder"
+
+/** Whether the terminal waits on that dialog: a decision about its folder. */
+export const asksTrust = (terminal: Terminal): boolean =>
+  attention(terminal) === "needs-you" &&
+  terminal.status?.kind === "permission" &&
+  terminal.status.msg === trustMessage
+
 /** One line for a card: the program's own message, else what its state means. */
 export const summary = (terminal: Terminal): string => {
   if (terminal.status?.msg) return terminal.status.msg

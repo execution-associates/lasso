@@ -14,6 +14,7 @@ import {
   NowMessage,
   RememberProject,
   StartAgent,
+  TrustFolder,
 } from "./Now.ts"
 
 const question = "answer: Tea or coffee? (Tea · Coffee · Water)"
@@ -114,6 +115,47 @@ describe("Now", () => {
       s.resolve(CloseTerminal, NowMessage.FailedCloseTerminal({ reason: "could not close" }))
         .expect(HtmlLocator.role("alert"))
         .toHaveText("could not close")
+    }),
+  )
+
+  it.effect("a folder-trust dialog is a card of its own, and Trust answers it", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([
+        terminal("t1", {
+          cwd: "/work/unknown",
+          status: { state: "blocked", kind: "permission", msg: "trust this folder" },
+          statusMs: 1,
+        }),
+      ])
+      const card = HtmlLocator.role("article")
+      s.expect(card)
+        .toHaveText(/Trust this folder\?/)
+        .expect(card)
+        .toHaveText(/\/work\/unknown/)
+      s.click(button("Trust")).expectExact(TrustFolder)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { terminal: "t1" })
+      s.resolve(TrustFolder, NowMessage.FailedTrustFolder({ reason: "the dialog is gone" }))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("the dialog is gone")
+        .click(button(/Open/))
+        .emitted(NowEvents.RequestedOpen({ address: "t1" }))
+    }),
+  )
+
+  it.effect("any other permission prompt shows its message and opens the terminal", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([
+        terminal("t1", {
+          status: { state: "blocked", kind: "permission", msg: "Run rm -rf build?" },
+          statusMs: 1,
+        }),
+      ])
+      s.expect(HtmlLocator.role("article"))
+        .toHaveText(/Run rm -rf build\?/)
+        .expect(button("Trust"))
+        .toBeAbsent()
+        .click(button(/Open/))
+        .emitted(NowEvents.RequestedOpen({ address: "t1" }))
     }),
   )
 
