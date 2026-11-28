@@ -10,6 +10,7 @@ import { Switch } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { Modal } from "../ui/Modal.ts"
+import { Picker as PickerField } from "../ui/Picker.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { fuzzy } from "../shell/Palette.ts"
 
@@ -293,9 +294,7 @@ export const Creator = Html.component({
       .run(
         $.props.kind === "terminal"
           ? HtmlCommand.focus(CommandField, () => Component.noop)
-          : $.props.kind === "git" && project === ""
-            ? HtmlCommand.focus(Picker, () => Component.noop)
-            : HtmlCommand.focus(Prompt, () => Component.noop),
+          : HtmlCommand.focus(Prompt, () => Component.noop),
       )
       .run(LoadAgentDefaults.make())
     return project === "" ? focused : focused.run(LoadBranches.make({ project }))
@@ -643,23 +642,49 @@ export const Creator = Html.component({
             : "Runs with that profile's models.",
         ),
     )
+    const repositoryRow = row(
+      "project",
+      "Repository",
+      PickerField(h, {
+        key: "repository",
+        props: {
+          label: "Repository",
+          id: h.id("project"),
+          value: model.project,
+          placeholder: "Select a repository…",
+          items: projects
+            .filter((project) => project.name !== "~")
+            .map((project) => ({ value: project.path, label: project.name })),
+          custom: false,
+          disabled: false,
+        },
+        onEmit: { Chose: ({ value }) => CreatorMessage.PickedProject({ path: value }) },
+      }),
+      model.problem !== null &&
+        h.p.class("creator-problem text-12 text-bad").attr("role", "alert").children(model.problem),
+    )
+    // What the worktree starts from: the project's branches, the one it is on marked;
+    // any ref may be typed (a remote branch is fetched first). Empty is the repository's HEAD.
     const baseRow = row(
       "base",
       "Base branch",
-      // What the worktree starts from: empty is the repository's HEAD; a remote branch is fetched first.
-      h.input
-        .id(h.id("base"))
-        .class(fieldClass("mono font-mono"))
-        .attr("list", h.id("branches"))
-        .attr("placeholder", model.current || "HEAD")
-        .attr("spellcheck", "false")
-        .attr("autocomplete", "off")
-        .disabled(model.project === "")
-        .value(model.base)
-        .on("input", ({ value }) => CreatorMessage.PickedBase({ value })),
-      h.datalist
-        .id(h.id("branches"))
-        .children(model.branches.map((name) => h.option.key(name).attr("value", name))),
+      PickerField(h, {
+        key: "base",
+        props: {
+          label: "Base branch",
+          id: h.id("base"),
+          value: model.base,
+          placeholder: model.current || "HEAD",
+          items: model.branches.map((name) => ({
+            value: name,
+            label: name,
+            ...(name === model.current ? { note: "current" } : {}),
+          })),
+          custom: true,
+          disabled: model.project === "",
+        },
+        onEmit: { Chose: ({ value }) => CreatorMessage.PickedBase({ value }) },
+      }),
     )
     const advanced =
       git &&
@@ -751,7 +776,7 @@ export const Creator = Html.component({
               .value(model.prompt)
               .on("input", ({ value }) => CreatorMessage.UpdatedPrompt({ value })),
           ),
-          git ? grid(picker("Repository"), baseRow) : false,
+          git ? grid(repositoryRow, baseRow) : false,
           !git &&
             model.problem !== null &&
             h.p
