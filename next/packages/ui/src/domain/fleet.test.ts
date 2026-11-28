@@ -265,3 +265,25 @@ describe("agents by priority", () => {
     ])
   })
 })
+
+describe("groups by machine", () => {
+  it("lists this machine's first, named by its hostname, then each other machine's by name", () => {
+    const groups = byProject(
+      [
+        terminal("sandbox/t1", { cwd: "/home/dev" }),
+        terminal("sandbox/t2", { cwd: "/w/lasso", labels: { "lasso.project": "lasso" } }),
+        terminal("box/t3", { cwd: "/w/api", labels: { "lasso.project": "api" } }),
+        terminal("t4", { cwd: "/home/you" }),
+        terminal("t5", { cwd: "/w/app", labels: { "lasso.project": "app" } }),
+      ],
+      "devbox",
+    ).map((group) => group.name)
+    expect(groups).toEqual([
+      "app · devbox",
+      "~ · devbox",
+      "api · box",
+      "lasso · sandbox",
+      "~ · sandbox",
+    ])
+  })
+})

@@ -16,6 +16,7 @@ import {
   needsCount,
   statusLine,
   rowTitleOf,
+  byMachine,
   byPriority,
   projectOf,
   runningAgents,
@@ -230,7 +231,10 @@ export const AgentGroups = (
           ),
         ),
     ]
-  const groups = needsFirst(byProject(listed), (group) => group.terminals.some(asks))
+  // This machine's groups first, named by its hostname; what asks first within each machine.
+  const groups = byMachine(
+    needsFirst(byProject(listed, model.world.core), (group) => group.terminals.some(asks)),
+  )
   return groups.map((group) => {
     const project = model.world.projects.find((one) => one.name === group.name.split(" · ")[0])
     return h.section

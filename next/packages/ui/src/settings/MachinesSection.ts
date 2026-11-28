@@ -336,7 +336,7 @@ export const MachinesSection = Html.component({
               "A Host from ~/.ssh/config, or user@host. Its terminals join the fleet, and bots can run on it. A bot there reaches lasso through a RemoteForward of lasso's bots listener in that Host's block.",
             ),
           },
-          quietInput(h.id("target"))
+          quietInput(h.id("target"), "min-w-0 w-full flex-1")
             .attr("placeholder", "Host or user@host")
             .value(model.target)
             .on("input", ({ value }) => MachinesSectionMessage.UpdatedTarget({ value })),

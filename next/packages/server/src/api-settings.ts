@@ -52,6 +52,33 @@ const Appearance = S.Struct({
 const Theme = S.Record(S.String, S.Unknown)
 
 const appearanceKey = "appearance"
+
+/** What the UI keeps of its own across restarts, tabs and devices. */
+export interface UiState {
+  /** Folded sidebar sections and groups, by their key: only the folded are kept. */
+  readonly folded: Readonly<Record<string, boolean>>
+  readonly agentOrder?: "priority" | "grouped"
+}
+
+const uiStateKey = "ui_state"
+
+const readUiState = (store: Database): UiState => {
+  const row = store
+    .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
+    .get(uiStateKey)
+  if (!row) return { folded: {} }
+  try {
+    const parsed = JSON.parse(row.value) as Partial<UiState>
+    return {
+      folded: typeof parsed.folded === "object" && parsed.folded !== null ? parsed.folded : {},
+      ...(parsed.agentOrder === "priority" || parsed.agentOrder === "grouped"
+        ? { agentOrder: parsed.agentOrder }
+        : {}),
+    }
+  } catch {
+    return { folded: {} }
+  }
+}
 const themesLimit = 64
 const storedLimit = 512 * 1024
 
@@ -155,6 +182,44 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       path: "projects/roots",
       input: S.Struct({ roots: S.Array(S.String) }),
       run: ({ roots }) => refusing(() => ({ roots: deps.projectList.setRoots(roots) })),
+    }),
+
+    // ---- the UI's own state ---------------------------------------------------------
+    action({
+      name: "get_ui_state",
+      description:
+        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section) and how the agents are listed (agentOrder: priority or grouped).",
+      method: "GET",
+      path: "ui-state",
+      run: () => readUiState(store),
+    }),
+    action({
+      name: "update_ui_state",
+      description:
+        "Change the UI's kept state: each folded entry replaces that section's (false unfolds it), agentOrder replaces the order; what is not given stays. Returns the whole state.",
+      method: "PATCH",
+      path: "ui-state",
+      input: S.Struct({
+        folded: optional(S.Record(S.String, S.Boolean)),
+        agentOrder: optional(S.Literals(["priority", "grouped"])),
+      }),
+      run: ({ folded, agentOrder }) => {
+        const now = readUiState(store)
+        const next: UiState = {
+          folded: Object.fromEntries(
+            Object.entries({ ...now.folded, ...folded }).filter(([, on]) => on),
+          ),
+          ...((agentOrder ?? now.agentOrder) ? { agentOrder: agentOrder ?? now.agentOrder } : {}),
+        }
+        const value = JSON.stringify(next)
+        if (value.length > 64 * 1024) throw new ActionError("the UI's state is too large to keep")
+        store
+          .query(
+            "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          )
+          .run(uiStateKey, value)
+        return next
+      },
     }),
 
     // ---- notifications ------------------------------------------------------------

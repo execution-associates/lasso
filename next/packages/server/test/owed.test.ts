@@ -531,3 +531,19 @@ test("a bot's skills from its folder's SKILL.md frontmatter", async () => {
   expect((await w.http("GET", "bots/jess/skills")).json.skills.length).toBe(3)
   expect((await w.http("GET", "bots/nobody/skills")).status).toBe(404)
 })
+
+test("the UI's state is kept per field: folded sections merge, the order replaces", async () => {
+  const w = world()
+  expect((await w.http("GET", "ui-state")).json).toEqual({ folded: {} })
+  await w.http("PATCH", "ui-state", { folded: { bots: true, agents: true } })
+  const after = await w.http("PATCH", "ui-state", {
+    folded: { agents: false },
+    agentOrder: "grouped",
+  })
+  expect(after.json).toEqual({ folded: { bots: true }, agentOrder: "grouped" })
+  expect((await w.http("GET", "ui-state")).json).toEqual({
+    folded: { bots: true },
+    agentOrder: "grouped",
+  })
+  expect((await w.http("PATCH", "ui-state", { agentOrder: "sideways" })).status).toBe(400)
+})
