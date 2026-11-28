@@ -179,6 +179,30 @@ describe("ThreadPane", () => {
   )
 
   it.effect(
+    "an ask's own thread starts with its live card, in its message's place, offering no way there",
+    () =>
+      Effect.gen(function* () {
+        const live = ask("a1", 5, { thread_id: "t_main", discussion_thread_id: "t_ask" })
+        const quoted = live.question.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        const s = yield* HtmlScene.make(ThreadPane, { ...props, thread: "t_ask", asks: [live] })
+        s.resolve(
+          LoadMessages,
+          loaded([
+            message("m1", 1, { thread_id: "t_ask", text: live.question, ask_id: "a1" }),
+            message("m2", 2, { thread_id: "t_ask", role: "person", text: "Why now?" }),
+          ]),
+        )
+          .expect(Locator.attr("data-ask", "a1"))
+          .toExist()
+          .expect(HtmlLocator.role("button", { name: /Open the thread/ }))
+          .toBeAbsent()
+          // The card takes the ask's message's place: its question is not also a plain message.
+          .expect(HtmlLocator.role("log"))
+          .toHaveText(new RegExp(`^(?!.*${quoted}).*Why now\\?`, "s"))
+      }),
+  )
+
+  it.effect(
     "Enter sends and Shift+Enter is a new line; the bot writes Markdown, the person plain text",
     () =>
       Effect.gen(function* () {

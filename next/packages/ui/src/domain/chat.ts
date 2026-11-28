@@ -36,6 +36,8 @@ export const Message = Schema.Struct({
   client_id: Schema.optionalKey(Schema.String),
   in_reply_to: Schema.optionalKey(Schema.String),
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
+  /** The ask this message carries: an ask's own thread starts with it. */
+  ask_id: Schema.optionalKey(Schema.String),
 })
 export type Message = typeof Message.Type
 

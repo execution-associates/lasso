@@ -425,6 +425,28 @@ export const ThreadPane = Html.component({
   view: (h, model) => {
     const { bot, asks, running } = h.props
     const messages = model.messages
+    // A message that carries a live ask is drawn as that ask's card, in its place.
+    const carried = new Map(
+      messages.flatMap((message) => {
+        const ask = message.ask_id && asks.find((one) => one.id === message.ask_id)
+        return ask ? [[message.id, ask] as const] : []
+      }),
+    )
+    const placed = new Set([...carried.values()].map((ask) => ask.id))
+    const askItem = (ask: (typeof asks)[number]) =>
+      h.li
+        .key(`ask-${ask.id}`)
+        .class("msg msg-ask flex max-w-dialog flex-col")
+        .attr("data-ask", ask.id)
+        .children(
+          AskCard(h, {
+            key: ask.id,
+            props: { ask, first: false, keyed: false, linked: false, here: h.props.thread },
+            onEmit: {
+              Settled: ({ ask: settled }) => ThreadPaneMessage.SettledAskCard({ ask: settled }),
+            },
+          }),
+        )
     const who = (mine: boolean) =>
       h.span
         .class("msg-who text-12 font-medium", mine ? "text-muted" : "text-strong")
@@ -459,6 +481,8 @@ export const ThreadPane = Html.component({
               model.pending.length === 0 &&
               h.li.key("none").class("empty text-13 text-muted").children(`Write to ${bot} below.`),
             messages.map((message) => {
+              const live = carried.get(message.id)
+              if (live) return askItem(live)
               const state = stateOfMessage(message, messages)
               const mine = message.role === "person"
               return h.li
@@ -512,22 +536,7 @@ export const ThreadPane = Html.component({
                     .children(h.p.class("whitespace-pre-wrap").children(one.text)),
                 ),
             ),
-            asks.map((ask) =>
-              h.li
-                .key(`ask-${ask.id}`)
-                .class("msg msg-ask flex max-w-dialog flex-col")
-                .attr("data-ask", ask.id)
-                .children(
-                  AskCard(h, {
-                    key: ask.id,
-                    props: { ask, first: false, keyed: false, linked: false, here: h.props.thread },
-                    onEmit: {
-                      Settled: ({ ask: settled }) =>
-                        ThreadPaneMessage.SettledAskCard({ ask: settled }),
-                    },
-                  }),
-                ),
-            ),
+            asks.filter((ask) => !placed.has(ask.id)).map(askItem),
             running &&
               writing(messages) &&
               model.pending.length === 0 &&
