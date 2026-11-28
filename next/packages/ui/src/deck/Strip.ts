@@ -1,6 +1,6 @@
 import type { Html } from "@effect/ui/html"
 import { attention, botOf, byProject, type Terminal, titleOf } from "../domain/fleet.ts"
-import { AppRoute, botsRoute, machinesRoute } from "../routes.ts"
+import { AppRoute, botsRoute, machinesRoute, modelsRoute } from "../routes.ts"
 
 /**
  * The bar across the top: Now, then every live terminal by project, then
@@ -12,7 +12,7 @@ export const Strip = <M>(
     readonly terminals: ReadonlyArray<Terminal>
     readonly focused: string | null
     /** The screen the person is on, when it is one the strip links to. */
-    readonly here: "now" | "bots" | "machines" | null
+    readonly here: "now" | "bots" | "machines" | "models" | null
     /** How many things wait in the Now queue. */
     readonly waiting: number
     readonly core: string
@@ -48,6 +48,10 @@ export const Strip = <M>(
         .class(options.here === "machines" ? "strip-link strip-link-here" : "strip-link")
         .attr("href", AppRoute.print(machinesRoute))
         .children("Machines"),
+      h.a
+        .class(options.here === "models" ? "strip-link strip-link-here" : "strip-link")
+        .attr("href", AppRoute.print(modelsRoute))
+        .children("Models"),
       h.span
         .class(options.connected ? "strip-core" : "strip-core strip-core-down")
         .attr("role", "status")

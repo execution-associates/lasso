@@ -17,6 +17,7 @@ import { Now } from "./now/Now.ts"
 import { BotPage } from "./pages/bots/BotPage.ts"
 import { BotsPage } from "./pages/bots/BotsPage.ts"
 import { MachinesPage } from "./pages/machines/MachinesPage.ts"
+import { ModelsPage } from "./pages/models/ModelsPage.ts"
 import { AppRoute, nowRoute, routeOf, terminalRoute } from "./routes.ts"
 
 /** Where an address is shown; one the fleet does not list goes on the stage. */
@@ -324,7 +325,9 @@ export const App = Html.component({
             ? "bots"
             : route._tag === "Machines"
               ? "machines"
-              : null,
+              : route._tag === "Models"
+                ? "models"
+                : null,
         waiting: queue(terminals, seen).length,
         core: model.fleet.core,
         connected: model.fleet.connected,
@@ -363,6 +366,7 @@ export const App = Html.component({
             props: { name: route.params.name, terminals },
           }),
         route._tag === "Machines" && h.div.class("stage-page").children(MachinesPage(h, {})),
+        route._tag === "Models" && h.div.class("stage-page").children(ModelsPage(h, {})),
       ),
     )
   },

@@ -5,7 +5,15 @@ import { Effect, Option } from "effect"
 import { App, AppMessage, LoadSeen, MarkSeen, seenOf, stageOf } from "./App.ts"
 import { blocked, bot, done, terminal } from "./domain/fleet.fixtures.ts"
 import { type Fleet, queue } from "./domain/fleet.ts"
-import { AppRoute, botRoute, botsRoute, machinesRoute, nowRoute, terminalRoute } from "./routes.ts"
+import {
+  AppRoute,
+  botRoute,
+  botsRoute,
+  machinesRoute,
+  modelsRoute,
+  nowRoute,
+  terminalRoute,
+} from "./routes.ts"
 
 const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
   core: "titan",
@@ -72,6 +80,7 @@ describe("App", () => {
         [botsRoute, "/bots"],
         [botRoute("stub"), "/bots/stub"],
         [machinesRoute, "/machines"],
+        [modelsRoute, "/models"],
       ] as const
       for (const [route, url] of urls) {
         assert.strictEqual(AppRoute.print(route), url)
