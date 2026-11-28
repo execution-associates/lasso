@@ -41,6 +41,7 @@ export function openStore(path?: string): Database {
     "shell_sandbox INTEGER NOT NULL DEFAULT 0",
     "own_mcp_only INTEGER NOT NULL DEFAULT 1",
     "profile TEXT",
+    "channels TEXT NOT NULL DEFAULT '[]'",
     "shell_hosts TEXT NOT NULL DEFAULT '[]'",
   ]) {
     try {

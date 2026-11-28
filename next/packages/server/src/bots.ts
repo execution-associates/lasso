@@ -34,6 +34,7 @@ interface Row {
   shell_hosts: string
   own_mcp_only: number
   profile: string | null
+  channels: string
 }
 
 /** What the supervisor needs from herdr-core, so tests can stand in for it. */
@@ -77,6 +78,7 @@ const specOf = (row: Row): BotSpec => ({
   model: row.model,
   profile: row.profile,
   channel: row.channel,
+  channels: JSON.parse(row.channels) as ReadonlyArray<string>,
   args: JSON.parse(row.args) as ReadonlyArray<string>,
   autostart: row.autostart === 1,
   sandbox: row.sandbox === 1,
@@ -128,6 +130,11 @@ export function shellSandboxSettings(spec: BotSpec): Record<string, unknown> {
   }
 }
 
+/** Every channel of a bot, its main one first, each once. */
+export const channelsOf = (spec: BotSpec): ReadonlyArray<string> => [
+  ...new Set([...(spec.channel ? [spec.channel] : []), ...(spec.channels ?? [])]),
+]
+
 /** How a bot is launched. A bot that has run before resumes its conversation. */
 export function botArgv(
   spec: BotSpec,
@@ -139,7 +146,12 @@ export function botArgv(
     ...(resume ? ["--continue"] : []),
     ...(mod ? ["--plugin-dir", mod] : []),
     ...(spec.model ? ["--model", spec.model] : []),
-    ...(spec.channel ? ["--dangerously-load-development-channels", `server:${spec.channel}`] : []),
+    ...(channelsOf(spec).length > 0
+      ? [
+          "--dangerously-load-development-channels",
+          ...channelsOf(spec).map((name) => `server:${name}`),
+        ]
+      : []),
     // The bot's folder is its working directory, on this machine or in its sandbox.
     ...(spec.ownMcpOnly ? ["--strict-mcp-config", "--mcp-config", ".mcp.json"] : []),
     ...(spec.shellSandbox ? ["--settings", JSON.stringify(shellSandboxSettings(spec))] : []),
@@ -190,6 +202,10 @@ export class Bots {
     if (channel !== null && !channelRule.test(channel)) {
       throw new BotError("the channel is the name of a server in the bot's .mcp.json", 400)
     }
+    const channels = (Array.isArray(input.channels) ? input.channels : []).map(String)
+    if (channels.some((one) => !channelRule.test(one))) {
+      throw new BotError("a channel is the name of a server in the bot's .mcp.json", 400)
+    }
     const args = Array.isArray(input.args) ? input.args.map(String) : []
     const sandbox = input.sandbox === true
     const forwards = (Array.isArray(input.forwards) ? input.forwards : []).map(Number)
@@ -215,13 +231,13 @@ export class Bots {
     this.db
       .query(
         `INSERT INTO bots (name, folder, machine, model, channel, args, autostart, sandbox,
-           forwards, env, shell_sandbox, shell_hosts, own_mcp_only, profile, created_ms)
+           forwards, env, shell_sandbox, shell_hosts, own_mcp_only, profile, channels, created_ms)
          VALUES ($name, $folder, $machine, $model, $channel, $args, $autostart, $sandbox,
-           $forwards, $env, $shellSandbox, $shellHosts, $ownMcpOnly, $profile, $now)
+           $forwards, $env, $shellSandbox, $shellHosts, $ownMcpOnly, $profile, $channels, $now)
          ON CONFLICT (name) DO UPDATE SET folder = $folder, machine = $machine, model = $model,
            channel = $channel, args = $args, autostart = $autostart, sandbox = $sandbox,
            forwards = $forwards, env = $env, shell_sandbox = $shellSandbox,
-           shell_hosts = $shellHosts, own_mcp_only = $ownMcpOnly, profile = $profile`,
+           shell_hosts = $shellHosts, own_mcp_only = $ownMcpOnly, profile = $profile, channels = $channels`,
       )
       .run({
         name,
@@ -239,6 +255,7 @@ export class Bots {
         shellHosts: JSON.stringify(shellHosts),
         ownMcpOnly: input.ownMcpOnly === false ? 0 : 1,
         profile,
+        channels: JSON.stringify(channels),
         now: this.now(),
       })
     return specOf(this.row(name))
@@ -347,7 +364,7 @@ export class Bots {
     if (Object.keys(env).length > 0) params.env = env
     const ran = await this.core.run(params)
     this.db.query("UPDATE bots SET started = 1 WHERE name = $name").run({ name: row.name })
-    if (ran.address && spec.channel) void this.confirmChannel(ran.address)
+    if (ran.address && channelsOf(spec).length > 0) void this.confirmChannel(ran.address)
     return ran.address ?? null
   }
 
