@@ -139,8 +139,9 @@ export const BotSpec = Schema.Struct({
   forwards: Schema.Array(Schema.Number),
   /**
    * Environment for the bot's process. A value is a reference, never a secret:
-   * `op://vault/item/field` is read from 1Password at each launch, `env:NAME`
-   * comes from lasso's own environment, and anything else is taken as written.
+   * `op://vault/item/field` is read from 1Password at each launch,
+   * `fnox:NAME` from the fnox store in the bot's folder, `env:NAME` from
+   * lasso's own environment, and anything else is taken as written.
    */
   env: Schema.Record(Schema.String, Schema.String),
 })

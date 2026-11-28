@@ -43,7 +43,10 @@ export interface Core {
   /** Brings a bot's sandbox up and answers the machine it is. */
   readonly sandbox: (spec: BotSpec) => Promise<string>
   /** Turns a bot's env references into values, at launch and nowhere else. */
-  readonly resolve: (env: Readonly<Record<string, string>>) => Promise<Record<string, string>>
+  readonly resolve: (
+    env: Readonly<Record<string, string>>,
+    folder: string,
+  ) => Promise<Record<string, string>>
 }
 
 /** The bot's folder as its sandbox sees it. */
@@ -250,7 +253,7 @@ export class Bots {
       labels: { "lasso.kind": "bot", [botLabel]: row.name },
     }
     if (machine) params.on = machine
-    if (Object.keys(spec.env).length > 0) params.env = await this.core.resolve(spec.env)
+    if (Object.keys(spec.env).length > 0) params.env = await this.core.resolve(spec.env, row.folder)
     const ran = await this.core.run(params)
     this.db.query("UPDATE bots SET started = 1 WHERE name = $name").run({ name: row.name })
     if (ran.address && spec.channel) void this.confirmChannel(ran.address)
