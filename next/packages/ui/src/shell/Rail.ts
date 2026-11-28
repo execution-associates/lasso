@@ -476,7 +476,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             ),
         ),
       h.div
-        .class("rail-foot flex flex-none items-center gap-2 border-t border-line bg-plate-deep p-2")
+        .class("rail-foot flex h-footer flex-none items-center gap-2 border-t border-line bg-plate-deep px-2")
         .children(
           h.a
             .class(

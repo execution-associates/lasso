@@ -297,7 +297,8 @@
     --label: "Space Mono", "JetBrains Mono", ui-monospace, monospace;
     --rail: 240px;
     --bar: 46px;
-    --footer: 32px;
+    /* The rail's foot and the main view's, one height so what is in them lines up. */
+    --footer: 44px;
     --tabbar: 56px;
     --pad: 16px;
     --panel-pad: 16px;
