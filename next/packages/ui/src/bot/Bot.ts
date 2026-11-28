@@ -362,7 +362,9 @@ export const BotPage = Html.component({
       ),
   ],
   view: (h, model) => {
-    const { tab, state, where, narrow, threadsOpen, now, asks, folded } = h.props
+    const { state, where, narrow, threadsOpen, now, asks, folded } = h.props
+    // A phone shows a bot as its chat only: a terminal does not work well there.
+    const tab = narrow && h.props.tab === "terminal" ? "threads" : h.props.tab
     const reach = h.props.reach ?? null
     const bot: Bot = model.saving === null ? h.props.bot : { ...h.props.bot, ...model.saving }
     const name = bot.name
@@ -477,8 +479,11 @@ export const BotPage = Html.component({
 
     return h.div.class("view view-work view-bot flex h-full min-h-0 flex-col").children(
       HeaderBar(h, {
-        title: h.span
-          .class("flex min-w-0 items-center gap-2")
+        // The bot itself, picture and name, opens its session from anywhere on its page.
+        title: h.a
+          .class("bot-home flex min-w-0 items-center gap-2 no-underline hover:text-accent")
+          .attr("href", href(botRoute(name)))
+          .attr("title", `${name}'s session`)
           .children(
             BotPicture(h, name, { rev: h.props.pictureRev, size: "head" }),
             h.span.class("min-w-0 truncate-1").children(name),
@@ -494,17 +499,18 @@ export const BotPage = Html.component({
         controls: [
           // One group: the views (Chat or Terminal, and the gear for Settings) never fold;
           // the actions fold into the ⋯ at its end, least used first, when they do not fit.
-          ModeMenu(h, {
-            key: "mode",
-            props: {
-              label: name,
-              current: tab === "terminal" ? "terminal" : "threads",
-              items: tabs.map((one) => ({ value: one, label: tabNames[one] })),
-            },
-            onEmit: {
-              Chose: ({ value }) => BotPageMessage.ChoseTab({ tab: value }),
-            },
-          }),
+          !narrow &&
+            ModeMenu(h, {
+              key: "mode",
+              props: {
+                label: name,
+                current: tab === "terminal" ? "terminal" : "threads",
+                items: tabs.map((one) => ({ value: one, label: tabNames[one] })),
+              },
+              onEmit: {
+                Chose: ({ value }) => BotPageMessage.ChoseTab({ tab: value }),
+              },
+            }),
           // The threads sit beside the chat from 1200px; below it this opens their drawer.
           tab === "threads" &&
             hasInbox &&

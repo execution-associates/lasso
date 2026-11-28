@@ -627,6 +627,30 @@
   backdrop-filter: blur(4px);
 }
 
+/* A bot's threads are their own solid surface, over the chat or beside it,
+   never the see-through plate: the chat must not show through them. */
+.threads {
+  background-color: var(--ink-deep);
+}
+
+/* A bot's session is one scrolling column (ThreadsFace): its chat is not a
+   scroller of its own there, and the composer stays docked at the foot. */
+.chat-session .chat-view,
+.chat-session .chat-scroll {
+  flex: none;
+  min-height: auto;
+  overflow: visible;
+}
+.chat-session .chat-view {
+  flex: 1 0 auto;
+}
+.chat-session .chat-compose {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  background-color: var(--ink-deep);
+}
+
 /* The rail is one surface: its bands are not surfaces over it again. */
 .app[data-backdrop="whole"] .rail :is(.bg-plate-deep, .bg-plate) {
   background-color: transparent;

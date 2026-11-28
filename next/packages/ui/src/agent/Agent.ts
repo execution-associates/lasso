@@ -182,7 +182,9 @@ export const AgentView = (
       meta,
       back: model.narrow ? { href: href(agentsRoute), label: "Agents" } : null,
       controls: [
-        hasClaudeSession(terminal) &&
+        // A phone has the Chat only, so nothing to choose.
+        !model.narrow &&
+          hasClaudeSession(terminal) &&
           ModeMenu(h, {
             key: `mode-${id}`,
             props: {
@@ -210,7 +212,8 @@ export const AgentView = (
             badge: { text: String(files) },
             pressed: changes,
           }).attr("role", "button"),
-        !folded.includes("split") &&
+        !model.narrow &&
+          !folded.includes("split") &&
           Button(h, {
             hook: "toggle split-toggle",
             label: "Split",
