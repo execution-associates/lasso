@@ -5,6 +5,7 @@ import { basename, isAbsolute } from "node:path"
 import type { AnswerQuestion, StartAgent, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { accessFromEnv, accessHeader } from "./access.ts"
 import { BotError, Bots } from "./bots.ts"
+import { readChanges } from "./changes.ts"
 import { CheckoutError, checkoutName, createCheckout, removeCheckout } from "./checkouts.ts"
 import { FleetWatch } from "./fleet.ts"
 import { refuse } from "./guard.ts"
@@ -382,6 +383,22 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       }
       if (url.pathname === "/api/machines" || url.pathname.startsWith("/api/machines/")) {
         return machineRoutes(request, url.pathname.slice("/api/machines".length))
+      }
+      if (url.pathname === "/api/changes" && request.method === "GET") {
+        const address = url.searchParams.get("t") ?? ""
+        const terminal = fleet.snapshot().terminals.find((one) => one.address === address)
+        if (!terminal?.cwd) return json({ error: "no such terminal" }, 404)
+        try {
+          return json(
+            await readChanges(
+              (params) => call("machine.exec", { ...params, timeout: 20 }),
+              terminal.address,
+              terminal.cwd,
+            ),
+          )
+        } catch (error) {
+          return json({ error: error instanceof Error ? error.message : "failed" }, 502)
+        }
       }
       if (url.pathname === "/api/projects" && request.method === "GET") {
         return json({ projects: await listProjects() })

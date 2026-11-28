@@ -176,3 +176,21 @@ export const AddMachine = Schema.Struct({
   name: Schema.optional(Schema.String),
 })
 export type AddMachine = typeof AddMachine.Type
+
+export const ChangedFile = Schema.Struct({
+  path: Schema.String,
+  status: Schema.Literals(["modified", "added", "deleted", "renamed", "untracked"]),
+})
+export type ChangedFile = typeof ChangedFile.Type
+
+/** `GET /api/changes?t=<address>`: what a terminal's folder has changed. */
+export const Changes = Schema.Struct({
+  /** False when the folder is not in a git repository. */
+  repository: Schema.Boolean,
+  branch: Schema.NullOr(Schema.String),
+  files: Schema.Array(ChangedFile),
+  /** Tracked changes against the last commit, as a unified diff. */
+  diff: Schema.String,
+  truncated: Schema.Boolean,
+})
+export type Changes = typeof Changes.Type

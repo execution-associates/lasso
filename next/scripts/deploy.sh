@@ -13,6 +13,7 @@ isb exec dev -- bash -lc '
   (cd packages/server && bunx tsc -p .)
   (cd packages/ui && bunx tsc -p . && bunx vite build >/dev/null)
   bun test packages/server >/dev/null
+  (cd packages/ui && bun run test >/dev/null)
   mkdir -p dist
   bun build --compile --minify packages/server/src/main.ts --outfile dist/lasso >/dev/null
 '

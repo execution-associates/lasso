@@ -11,7 +11,7 @@ run = "isb up -d && isb exec dev -- bash -lc '(cd packages/server && bunx tsc -p
 
 [tasks.test]
 description = "Run the tests"
-run = "isb up -d && isb exec dev -- bun test packages/server"
+run = "isb up -d && isb exec dev -- bash -lc 'bun test packages/server && cd packages/ui && bun run test'"
 
 [tasks.format]
 description = "Apply formatting"
