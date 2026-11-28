@@ -1404,7 +1404,18 @@ export const App = Html.component({
           }),
         )
       }
+      // No session in the terminal yet (or none at all): an empty chat, read again on the next tick.
       case "LostTranscript":
+        if (!message.absent && world.transcripts[message.address] === undefined) {
+          return $.set(
+            withWorld({
+              transcripts: {
+                ...world.transcripts,
+                [message.address]: { state: "present", records: [], events: [], cursor: "" },
+              },
+            }),
+          )
+        }
         return message.absent
           ? $.set(
               withWorld({
