@@ -1,0 +1,115 @@
+# Tasks
+
+What the next major version of lasso needs, and where each piece stands.
+Status: `[x]` done and verified, `[~]` in progress, `[ ]` not started.
+
+The work spans three repositories:
+
+- **lasso** (this directory, `next/`): the single-user cockpit over herdr-core.
+- **parley** (`~/projects/exa/parley`, private): the bot inbox. People, threads, asks, and the Claude Code channel.
+- **gate** (`~/projects/exa/gate`, private): the MCP gateway. Which bot sees which servers, tools and skills.
+
+## Decisions
+
+- Built on herdr-core's socket API. Lasso draws its own layout; herdr's mobile app covers terminals on a phone.
+- Claude Code only for integrations (channels and mods). Any program still runs in a terminal.
+- TypeScript on Bun with Effect 4 end to end. Wire types are Effect Schemas shared by server and UI.
+- UI on Effect UI, web first, desktop and phone as webview shells. Nothing bends for native; state and update logic stay host-neutral so a React Native phone app can come later.
+- A mod's hooks module reaches the session's terminal through `$.process.run` and `/dev/tty` (verified), should lasso ever need to write to it.
+- Lasso is single-user. Everything multi-user lives in parley.
+- The server runs on the host with no runtime dependencies. Installs and builds run in the isb sandbox.
+
+## Lasso
+
+### Spine
+
+- [x] herdr-core client in framed mode: calls, attach streams, events (`packages/server/src/hc.ts`)
+- [x] Live fleet from the event stream, pushed whole over SSE (`fleet.ts`)
+- [x] Terminal over a websocket: output, keys, resize, focus (`main.ts`)
+- [x] Local guard: unknown host 421, cross-site 403, a link from another site still opens the page (`guard.ts`)
+- [x] Effect UI app with a fleet strip and a live xterm.js terminal
+- [ ] Observe terminals lasso did not start until clicked into, so watching never resizes them
+- [ ] Reconnect a terminal when its stream drops or the terminal restarts
+- [ ] Tests for the frame codec, the fleet's event handling and the guard
+- [ ] mise tasks for check, build, dev and test
+- [ ] Vite dev server with hot reload, proxied to the host server
+
+### Mod (`lasso` Claude Code mod)
+
+- [x] Status needs no mod: Claude Code reports idle, working, blocked and done to herdr-core by itself, with the question or a one-line summary as the message (verified with a real session; permission prompts not yet seen)
+- [ ] Model profiles with fallbacks for the session and for subagents, replacing the subagent-models mod
+- [ ] Send questions and permission prompts to the Now queue and type the answer back
+- [ ] Checkouts through the mod's `vcs.isolate` and `vcs.release` hooks
+
+### Now (home screen)
+
+- [ ] One queue for everything that needs you: agent questions, permission prompts, finished work, bot asks
+- [ ] One decision per card, answerable by key or tap
+- [ ] Working and idle lists, with park and close for idle agents
+- [ ] Command line to start an agent in a project
+
+### Deck (terminals)
+
+- [x] Fleet strip grouped by project with status dots
+- [x] One focused terminal, full size
+- [ ] Live peeks of the other terminals that are moving
+- [ ] Jump to the next terminal that needs you
+- [ ] Changes, Files and Browser faces beside Terminal
+- [ ] Layouts beyond focus and peek (tiles), kept per project
+
+### Agents and checkouts
+
+- [ ] Start an agent: project, checkout, prompt, model profile, labels
+- [ ] Checkout providers behind one interface: git worktree, jj workspace, ovnfs
+- [ ] Spike ovnfs with jj on the lasso repo; measure create time and what a dependency install does to open checkouts
+- [ ] Park, resume and close; restore a parked agent's conversation
+- [ ] Machines: add, list, and start agents on another machine
+
+### Bots
+
+- [ ] A bot is a folder and a manifest: sandbox, model profile, gate token, parley channel
+- [ ] Run a bot in an isb sandbox with its own herdr-core, added as a machine
+- [ ] Relaunch after a reboot (herdr-core never reruns a command; the sandbox's start command does)
+- [ ] Bot page: threads in front, terminal behind, setup
+- [ ] Liveness and alerts
+- [ ] Migrate the running bots (jessica, exa, flaco, ragnar and the rest)
+
+### Access
+
+- [ ] Bots by servers matrix backed by gate's admin API, applied live
+
+### Shells and release
+
+- [ ] Desktop shell (webview)
+- [ ] Phone shell (webview) for Now and threads, handing terminals to herdr's app
+- [ ] Single-binary build, systemd unit, self-update
+- [ ] Cut over from the current release as the next major version
+
+## Parley
+
+- [~] Slice 1: schema, people and bot APIs, the channel (reply, ask, ask_withdraw, ask_resolve, thread_read), admin CLI, end-to-end test
+- [ ] Verify the channel against a real Claude Code session
+- [ ] Scheduled jobs and webhooks as channel events
+- [ ] Permission relay for the owner only
+- [ ] Push notifications, quiet hours, only decisions interrupt
+- [ ] Attachments
+- [ ] Bridges into the same thread model: Mattermost, the hotline, SMS
+- [ ] Phone client for other people (the existing app's replacement)
+- [ ] Deploy with isb; migrate people, grants and threads from the current lasso
+
+## Gate
+
+- [~] Slice 1: agents, upstreams, grants, per-token tool lists, live `list_changed`, secret references, admin API and CLI
+- [ ] MCP Skills extension: each agent sees only its granted skills
+- [ ] Code mode: `search` and `execute`, so tool lists stay small and large results are filtered before they reach the model
+- [ ] OAuth to upstreams
+- [ ] Browser and computer use as upstream servers, split out of lasso
+- [ ] Deploy with isb
+
+## Open questions
+
+- Custom channels need `--dangerously-load-development-channels` while channels are a research preview.
+- Anthropic's docs say routing Claude Code to non-Claude models through a gateway is unsupported. Fallback chains that leave Claude rest on that.
+- Whether a bot behind a gateway keeps channels, which need claude.ai or Console sign-in.
+- Whether herdr-core's custom machine transport works through `isb exec`.
+- Effect UI is installed from a pinned snapshot commit; it is not on npm.
