@@ -78,8 +78,9 @@ The work spans three repositories:
 - [ ] Start an agent: project, checkout, prompt, model profile, labels
 - [x] Checkouts behind one interface, with git worktrees: an agent starts on a new branch in its own folder, and closing it removes the worktree only when it holds no uncommitted change and no unmerged commit (10 server tests)
 - [x] Lasso answers Claude Code's folder-trust dialog in worktrees it made; elsewhere `POST /api/trust` is the person's action
-- [ ] jj workspace and ovnfs providers
-- [ ] Spike ovnfs with jj on the lasso repo; measure create time and what a dependency install does to open checkouts
+- [ ] A jj workspace provider, for repositories that are on jj
+- [ ] ovnfs as an opt-in for short, disposable work, with its rules enforced: the folder frozen while a checkout is open, the daemon supervised, work brought back with `apply --branch`
+- [x] ovnfs and jj measured in a VM (`docs/spikes/ovnfs-jj.md`). Git worktrees stay the default: 0.7 s to create, a crash loses nothing. ovnfs creates a checkout in 60 ms with dependencies shared, but killing its daemon lost the last second of writes and left every process in a checkout dead, and a dependency reinstall in the main folder emptied `node_modules` in every open checkout. jj workspaces cost the same as worktrees
 - [x] Park and resume on the server: a parked agent's terminal ends and it comes back with `claude --continue` in its folder, on its machine (`/api/terminals/park`, `/api/parked`); seen marks shared by every browser (`/api/seen`). 42 server tests
 - [ ] Park, resume and shared seen marks in the UI
 - [x] Machines API: list, add an ssh machine, remove
