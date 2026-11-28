@@ -124,6 +124,11 @@ export const BotSpec = Schema.Struct({
   /** A machine's name in herdr-core, or null for this one. */
   machine: Schema.NullOr(Schema.String),
   model: Schema.NullOr(Schema.String),
+  /**
+   * The model profile whose chains are this bot's fallbacks: a profile's
+   * name, `none` for no fallbacks, or null to follow the active profile.
+   */
+  profile: Schema.optional(Schema.NullOr(Schema.String)),
   /** The server in the bot's `.mcp.json` that is its channel, such as `parley`. */
   channel: Schema.NullOr(Schema.String),
   /** Extra arguments for `claude`. */

@@ -77,6 +77,7 @@ test("the launch resumes only a bot that has run, and carries model, channel and
     folder: "/b",
     machine: null,
     model: "opus",
+    profile: null,
     channel: "parley",
     args: ["--verbose"],
     autostart: true,
@@ -264,4 +265,16 @@ test("a bot is launched with the lasso mod when it is installed", async () => {
   bots.save({ name: "modded", folder: "/bots/modded" })
   await bots.tick()
   expect(runs[0]?.argv).toEqual(["claude", "--plugin-dir", "/opt/mod", ...mine.slice(1)])
+})
+
+test("a bot's profile reaches its session's environment", async () => {
+  const { bots, runs } = world()
+  bots.save({ name: "cheap", folder: "/bots/cheap", profile: "economy" })
+  bots.save({ name: "plain", folder: "/bots/plain" })
+  await bots.tick()
+  const env = (name: string) =>
+    runs.find((run) => (run.labels as Record<string, string>)["lasso.bot"] === name)?.env
+  expect(env("cheap")).toEqual({ LASSO_MODEL_PROFILE: "economy" })
+  expect(env("plain")).toBeUndefined()
+  expect(() => bots.save({ name: "x", folder: "/b", profile: "Bad Name" })).toThrow()
 })
