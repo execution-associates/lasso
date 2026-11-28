@@ -197,3 +197,24 @@ test("the fleet reports a terminal's parent, lasso's title, and a dialog's quest
   fleet.annotate("t5", "answer: Q? (A · B)", questions)
   expect(fleet.snapshot().terminals[0]?.status?.questions).toEqual(questions)
 })
+
+test("a bot's claude under a wrapper (fnox) is found through its claude child", async () => {
+  const files = new Map([
+    ["/home/u/.claude/sessions/77.json", JSON.stringify({ sessionId: "s-bot", cwd: "/b/eba" })],
+  ])
+  const base = core(files).call
+  const asked: Array<unknown> = []
+  const call = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+    if (method === "terminal.get") {
+      return { foreground: { pid: 42, name: "fnox", cwd: "/b/eba" }, cwd: "/b/eba" } as T
+    }
+    if (method === "machine.exec") {
+      asked.push(params.argv)
+      return { code: 0, stdout: Buffer.from("77\n").toString("base64") } as T
+    }
+    return base<T>(method, params)
+  }
+  const session = await new Transcripts(call, home).session("t1")
+  expect(asked).toEqual([["pgrep", "-P", "42", "-x", "claude"]])
+  expect(session?.id).toBe("s-bot")
+})
