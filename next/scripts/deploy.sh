@@ -15,13 +15,15 @@ isb exec dev -- bash -lc '
   bun test packages/server >/dev/null
   (cd packages/ui && bun run test >/dev/null)
   mkdir -p dist
+  cp packages/server/src/ui.generated.ts dist/ui.generated.ts.dev
+  bun scripts/embed-ui.ts >/dev/null
   bun build --compile --minify packages/server/src/main.ts --outfile dist/lasso >/dev/null
+  cp dist/ui.generated.ts.dev packages/server/src/ui.generated.ts
 '
 
-mkdir -p "$dest/ui"
+mkdir -p "$dest"
 install -m 755 dist/lasso "$dest/lasso.new"
 mv "$dest/lasso.new" "$dest/lasso"
-rsync -a --delete packages/ui/dist/ "$dest/ui/"
 sudo systemctl restart lasso-next
 sleep 1
 systemctl is-active lasso-next

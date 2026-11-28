@@ -13,6 +13,7 @@ import { listProjects } from "./projects.ts"
 import { ensureSandbox } from "./sandboxes.ts"
 import { resolveEnv } from "./secrets.ts"
 import { openStore } from "./store.ts"
+import { embedded } from "./ui.generated.ts"
 import { passThrough, upstreamsFromEnv } from "./upstream.ts"
 import type { HcClient } from "./hc.ts"
 
@@ -63,6 +64,11 @@ function fleetStream(request: Request): Response {
 }
 
 async function staticFile(pathname: string): Promise<Response> {
+  // A release binary carries the UI inside it.
+  if (Object.keys(embedded).length > 0) {
+    const file = embedded[pathname === "/" ? "/index.html" : pathname] ?? embedded["/index.html"]
+    return file ? new Response(Bun.file(file)) : new Response("not found", { status: 404 })
+  }
   const clean = normalize(pathname).replace(/^(\.\.[/\\])+/, "")
   const file = Bun.file(join(uiDir, clean === "/" ? "index.html" : clean))
   if (await file.exists()) return new Response(file)
