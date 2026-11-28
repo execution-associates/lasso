@@ -33,7 +33,6 @@ import {
   SendToTerminal,
   MarkSeen,
   RenameParked,
-  swipeSteps,
   RenameTerminal,
   ParkTerminal,
   ReadThemeFile,
@@ -116,7 +115,8 @@ import { Menu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
 import { Rail, RailStrip, TabBar } from "./shell/Rail.ts"
 import { UsageFooter } from "./shell/Usage.ts"
-import { Inbox, swipeOf } from "./shell/Inbox.ts"
+import { Inbox } from "./shell/Inbox.ts"
+import { Modal } from "./ui/Modal.ts"
 import { buttonClass, ButtonLink } from "./ui/Button.ts"
 
 const here = (model: AppModel) => placeOf(model.route)
@@ -447,7 +447,6 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   folded: {},
   help: false,
   inbox: false,
-  inboxPress: null,
   splits: {},
   focusedPane: null,
   drag: null,
@@ -1236,33 +1235,19 @@ export const App = Html.component({
         return $.set({
           ...model,
           inbox: true,
-          inboxPress: null,
           focusCard: 0,
           help: false,
           palette: false,
           menu: null,
         })
       case "ClosedInbox":
-        return $.set({ ...model, inbox: false, inboxPress: null })
+        return $.set({ ...model, inbox: false })
       case "MovedInbox":
       case "WentInbox": {
         const count = waiting(shownWorld(model)).length
         const from = Math.min(model.focusCard, Math.max(0, count - 1))
         const to = message._tag === "WentInbox" ? message.to : from + message.by
         return $.set({ ...model, focusCard: Math.max(0, Math.min(count - 1, to)) })
-      }
-      case "PressedInbox":
-        return $.set({ ...model, inboxPress: { x: message.x, y: message.y } })
-      case "ReleasedInbox": {
-        const press = model.inboxPress
-        const by = press === null ? 0 : swipeOf(press, message)
-        const count = waiting(shownWorld(model)).length
-        const from = Math.min(model.focusCard, Math.max(0, count - 1))
-        return $.set({
-          ...model,
-          inboxPress: null,
-          focusCard: Math.max(0, Math.min(count - 1, from + by)),
-        })
       }
       case "ClosedHelp":
         return $.set({ ...model, help: false })
@@ -1945,11 +1930,6 @@ export const App = Html.component({
           Stream.filter((one) => one !== null),
         ),
       ),
-    // A trackpad's sideways swipe pages the inbox, as a touch swipe does.
-    model.inbox &&
-      Subscription.make("inbox-swipe", "open", () =>
-        swipeSteps.pipe(Stream.map((by) => AppMessage.MovedInbox({ by }))),
-      ),
     HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
     HtmlSubscription.onMediaQuery("(max-width: 859.98px)", (narrow) =>
       AppMessage.ChangedNarrow({ narrow }),
@@ -2278,8 +2258,8 @@ export const App = Html.component({
               Dismissed: () => AppMessage.DismissedMenu({ n: menu.n }),
             },
           }),
-        model.help && Help(h),
-        model.inbox && Inbox(h, model),
+        Help(h, model.help),
+        Inbox(h, model),
         model.creator.n > 0 &&
           Creator(h, {
             key: `creator-${model.creator.n}`,
@@ -2321,104 +2301,100 @@ export const App = Html.component({
               Dismissed: () => AppMessage.DismissedPalette(),
             },
           }),
-        renaming !== undefined &&
-          h.dialog
-            .class(
-              "rename dialog m-auto w-field border border-faint bg-surface-deep p-6 text-ink shadow-float backdrop:bg-surface-deep/70",
-            )
-            .attr("aria-labelledby", "rename-title")
-            .modal(true)
-            .on("cancel", AppMessage.CancelledRename())
-            .children(
-              h.form
-                .class("flex flex-col gap-4")
-                .on("submit", AppMessage.SubmittedRename(), { preventDefault: true })
-                .children(
-                  h.h2
-                    .id("rename-title")
-                    .class("text-18 font-medium text-strong wrap-anywhere")
-                    .children(`Rename ${titleOf(renaming)}`),
-                  h.input
-                    .class(
+        Modal(h, {
+          key: "rename",
+          open: renaming !== undefined,
+          onClose: AppMessage.CancelledRename(),
+          popupClass: "rename w-field p-6",
+          content: (dialog) =>
+            h.form
+              .class("flex flex-col gap-4")
+              .on("submit", AppMessage.SubmittedRename(), { preventDefault: true })
+              .children(
+                dialog
+                  .title(h.h2.class("text-18 font-medium text-strong wrap-anywhere"))
+                  .children(`Rename ${renaming === undefined ? "" : titleOf(renaming)}`),
+                dialog
+                  .initialFocus(
+                    h.input.class(
                       "rename-input h-control w-full rounded-input border border-input bg-fill px-3 text-14 text-strong hover:border-input-hover",
+                    ),
+                  )
+                  .attr("type", "text")
+                  .attr("aria-label", "Title")
+                  .attr("maxlength", "80")
+                  .attr("value", model.renaming?.draft ?? "")
+                  .on("input", ({ value }) => AppMessage.TypedRename({ text: value })),
+                h.p
+                  .class("text-12 text-muted")
+                  .children("Leave it empty to show the title its program sets."),
+                h.div
+                  .class("flex flex-wrap gap-2")
+                  .children(
+                    h.button
+                      .class("button button-primary", buttonClass("primary"))
+                      .attr("type", "submit")
+                      .children("Rename"),
+                    dialog
+                      .close(h.button.class("button", buttonClass("secondary")))
+                      .children("Cancel"),
+                  ),
+              ),
+        }),
+        Modal(h, {
+          key: "confirm",
+          open: confirming !== undefined,
+          onClose: AppMessage.CancelledConfirm(),
+          popupClass: "confirm w-field p-6",
+          content: (dialog) =>
+            confirming === undefined
+              ? []
+              : [
+                  dialog
+                    .title(
+                      h.h2.class("confirm-title text-18 font-medium text-strong wrap-anywhere"),
                     )
-                    .attr("type", "text")
-                    .attr("aria-label", "Title")
-                    .attr("maxlength", "80")
-                    .attr("autofocus", "")
-                    .attr("value", model.renaming?.draft ?? "")
-                    .on("input", ({ value }) => AppMessage.TypedRename({ text: value })),
-                  h.p
-                    .class("text-12 text-muted")
-                    .children("Leave it empty to show the title its program sets."),
-                  h.div
-                    .class("flex flex-wrap gap-2")
-                    .children(
-                      h.button
-                        .class("button button-primary", buttonClass("primary"))
-                        .attr("type", "submit")
-                        .children("Rename"),
+                    .children(`Close ${titleOf(confirming)}?`),
+                  confirmChanges > 0 &&
+                    h.p
+                      .class("confirm-text mt-2 text-13 wrap-anywhere")
+                      .children(
+                        `Its worktree has uncommitted changes in ${confirmChanges} ${confirmChanges === 1 ? "file" : "files"}. Closing ends the agent; a worktree that still holds work stays at `,
+                        h.span
+                          .class("mono font-mono text-12")
+                          .children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
+                        " so nothing is lost.",
+                      ),
+                  confirmKids.length > 0 &&
+                    h.p
+                      .class("confirm-text mt-2 text-13 wrap-anywhere")
+                      .children(
+                        `It has ${confirmKids.length === 1 ? "a terminal" : `${confirmKids.length} terminals`} running beside it: `,
+                        h.span
+                          .class("mono font-mono text-12")
+                          .children(confirmKids.map(titleOf).join(", ")),
+                        ". Close them too?",
+                      ),
+                  h.div.class("confirm-actions mt-4 flex flex-wrap gap-2").children(
+                    h.button
+                      .class("button button-primary", buttonClass("primary"))
+                      .attr("type", "button")
+                      .on("click", AppMessage.ConfirmedClose({ id: idOf(confirming) }))
+                      .children(confirmKids.length > 0 ? "Close all" : "Close, keep the worktree"),
+                    confirmKids.length > 0 &&
                       h.button
                         .class("button", buttonClass("secondary"))
                         .attr("type", "button")
-                        .on("click", AppMessage.CancelledRename())
-                        .children("Cancel"),
-                    ),
-                ),
-            ),
-        confirming !== undefined &&
-          h.dialog
-            .class(
-              "confirm dialog m-auto w-field border border-faint bg-surface-deep p-6 text-ink shadow-float backdrop:bg-surface-deep/70",
-            )
-            .attr("aria-labelledby", "confirm-title")
-            .modal(true)
-            .on("cancel", AppMessage.CancelledConfirm())
-            .children(
-              h.h2
-                .id("confirm-title")
-                .class("confirm-title text-18 font-medium text-strong wrap-anywhere")
-                .children(`Close ${titleOf(confirming)}?`),
-              confirmChanges > 0 &&
-                h.p
-                  .class("confirm-text mt-2 text-13 wrap-anywhere")
-                  .children(
-                    `Its worktree has uncommitted changes in ${confirmChanges} ${confirmChanges === 1 ? "file" : "files"}. Closing ends the agent; a worktree that still holds work stays at `,
-                    h.span
-                      .class("mono font-mono text-12")
-                      .children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
-                    " so nothing is lost.",
+                        .on("click", AppMessage.ConfirmedCloseOnly({ id: idOf(confirming) }))
+                        .children("Close the agent only"),
+                    dialog
+                      .initialFocus(
+                        dialog.close(h.button.class("button", buttonClass("secondary"))),
+                      )
+                      .children("Cancel"),
                   ),
-              confirmKids.length > 0 &&
-                h.p
-                  .class("confirm-text mt-2 text-13 wrap-anywhere")
-                  .children(
-                    `It has ${confirmKids.length === 1 ? "a terminal" : `${confirmKids.length} terminals`} running beside it: `,
-                    h.span
-                      .class("mono font-mono text-12")
-                      .children(confirmKids.map(titleOf).join(", ")),
-                    ". Close them too?",
-                  ),
-              h.div.class("confirm-actions mt-4 flex flex-wrap gap-2").children(
-                h.button
-                  .class("button button-primary", buttonClass("primary"))
-                  .attr("type", "button")
-                  .on("click", AppMessage.ConfirmedClose({ id: idOf(confirming) }))
-                  .children(confirmKids.length > 0 ? "Close all" : "Close, keep the worktree"),
-                confirmKids.length > 0 &&
-                  h.button
-                    .class("button", buttonClass("secondary"))
-                    .attr("type", "button")
-                    .on("click", AppMessage.ConfirmedCloseOnly({ id: idOf(confirming) }))
-                    .children("Close the agent only"),
-                h.button
-                  .class("button", buttonClass("secondary"))
-                  .attr("type", "button")
-                  .attr("autofocus", "")
-                  .on("click", AppMessage.CancelledConfirm())
-                  .children("Cancel"),
-              ),
-            ),
+                ],
+        }),
       )
   },
 })

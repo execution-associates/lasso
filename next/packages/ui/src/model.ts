@@ -116,8 +116,6 @@ export const AppModel = Schema.Struct({
   help: Schema.Boolean,
   /** The Inbox carousel, opened from the footer: one waiting thing at a time, at `focusCard`. */
   inbox: Schema.Boolean,
-  /** Where a swipe on the Inbox's card started, while a finger or the mouse is down. */
-  inboxPress: Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number })),
   /**
    * How each agent's splits are arranged, by agent id: the agent's share of
    * the width or height, the child tab on top of a stack, and on a phone

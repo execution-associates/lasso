@@ -20,5 +20,8 @@
     "oxfmt": "latest",
     "oxlint": "latest",
     "typescript": "^5.9.0"
+  },
+  "overrides": {
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0"
   }
 }

@@ -4,7 +4,9 @@ import { Effect, Schema } from "effect"
 import { Icon } from "../icons.ts"
 import { Project } from "@lasso/protocol"
 import { Switch } from "../ui.ts"
-import { Button } from "../ui/Button.ts"
+import { Button, buttonClass } from "../ui/Button.ts"
+import { cx } from "../ui/cx.ts"
+import { Modal } from "../ui/Modal.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
 import { fuzzy } from "../shell/Palette.ts"
@@ -650,18 +652,17 @@ export const Creator = Html.component({
                 .children(git ? preview : `~/scratch/${preview}`),
             ),
         ]
-    return h.dialog
-      .class(
-        "creator dialog @container/panel w-full max-w-dialog border border-faint bg-surface-deep p-0 text-ink shadow-float",
-        // Centred across, 32px from the top so Advanced grows it downwards; the project list may hang below it.
-        "m-auto open:flex open:flex-col md:mt-8 md:overflow-visible backdrop:bg-surface-deep/60",
+    return Modal(h, {
+      key: "creator",
+      open: h.props.open,
+      onClose: CreatorMessage.Cancelled(),
+      place: "sheet",
+      popupClass: cx(
+        "creator @container/panel flex w-full max-w-dialog flex-col p-0 md:overflow-visible",
         // A full-screen sheet on a phone.
-        "max-md:m-0 max-md:h-dvh max-md:max-h-dvh max-md:w-screen max-md:max-w-none max-md:border-0",
-      )
-      .attr("aria-labelledby", h.id("title"))
-      .modal(h.props.open)
-      .on("cancel", CreatorMessage.Cancelled())
-      .children(
+        "max-md:h-dvh max-md:max-h-dvh max-md:w-screen max-md:max-w-none max-md:border-0",
+      ),
+      content: (dialog) =>
         h.form
           .class("creator-form flex min-h-0 flex-1 flex-col")
           .on("submit", CreatorMessage.Submitted(), { preventDefault: true })
@@ -679,14 +680,10 @@ export const Creator = Html.component({
                 "creator-head flex h-bar flex-none items-center justify-between gap-3 border-b border-line pr-3 pl-4",
               )
               .children(
-                h.h2
-                  .id(h.id("title"))
-                  .class("creator-title text-16 font-medium text-strong")
+                dialog
+                  .title(h.h2.class("creator-title text-16 font-medium text-strong"))
                   .children(terminal ? "New terminal" : "New agent"),
-                Button(h, { kind: "quiet", label: "Close" }).on(
-                  "click",
-                  CreatorMessage.Cancelled(),
-                ),
+                dialog.close(h.button.class(buttonClass("quiet"))).children("Close"),
               ),
             h.div
               .class(
@@ -735,6 +732,6 @@ export const Creator = Html.component({
                 ),
               ),
           ),
-      )
+    })
   },
 })
