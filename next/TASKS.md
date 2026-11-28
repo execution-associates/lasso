@@ -145,7 +145,8 @@ The work spans three repositories:
 
 ### Access
 
-- [ ] Bots by servers matrix backed by gate's admin API, applied live
+- [x] Access screen (`/access`) over gate's admin API: bots by servers with each server's status, all / n of m / none in each cell, and a panel per cell for all, named or no tools (searched by name or description), which are always loaded, and the server's skills; a last column for gate's own skills and the agent's mode. Every change is sent at once; a cell says saving, saved or gate's refusal, and a refused change is put back. Servers are added (a command or a URL, with references for secrets), connected again and deleted after asking once. Seen against the deployed gate: a grant made and removed, a mode changed, a server that does not answer shown as down
+- [ ] Change an existing server's command, URL or default pins from the Access screen
 
 ### Shells and release
 
@@ -185,7 +186,7 @@ The work spans three repositories:
 - [ ] An OS-level jail around the code sandbox; per-agent rate limits; OAuth to upstreams
 - [ ] Browser and computer use as upstream servers, split out of lasso
 - [x] Deployed on titan: `gate.service` as its own user, data in `/var/lib/gate`, `/mcp` on loopback 8730 and the admin API on 8731, reached from lasso through `/api/gate`
-- [ ] Lasso's Access screen over the admin API
+- [x] Lasso's Access screen over the admin API
 - [ ] `/mcp` reachable by sandboxed bots (a forward) and by bots elsewhere (a tunnel)
 
 ### Retiring what this replaces

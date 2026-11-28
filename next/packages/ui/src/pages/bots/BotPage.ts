@@ -9,7 +9,7 @@ import { Ask, BotInfo, BotsAnswer, presenceOf } from "../../domain/parley.ts"
 import { JobsFace } from "../../parley/JobsFace.ts"
 import { parleyEvents } from "../../parley/stream.ts"
 import { ThreadsFace } from "../../parley/ThreadsFace.ts"
-import { AppRoute, type BotFace, botFaceRoute, botsRoute } from "../../routes.ts"
+import { accessRoute, AppRoute, type BotFace, botFaceRoute, botsRoute } from "../../routes.ts"
 import { TerminalPane } from "../../terminal/TerminalPane.ts"
 import { refreshEvery } from "./BotsPage.ts"
 
@@ -524,7 +524,9 @@ export const BotPage = Html.component({
                                 : model.agent
                                   ? [
                                       "It is one: which servers and tools it sees is chosen on ",
-                                      h.a.attr("href", "/access").children("Access"),
+                                      h.a
+                                        .attr("href", AppRoute.print(accessRoute))
+                                        .children("Access"),
                                       ".",
                                     ]
                                   : "None yet.",
