@@ -42,7 +42,10 @@ import {
   StartAgent,
   StartTerminal,
   TrustFolder,
+  agentOrderKey,
+  RememberAgentOrder,
 } from "./commands.ts"
+import { remembered } from "./storage.ts"
 import { PLATE, STRENGTH } from "./domain/character.ts"
 import {
   agentById,
@@ -446,6 +449,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   threadsOpen: false,
   folded: {},
   help: false,
+  agentOrder: remembered(agentOrderKey) === "grouped" ? "grouped" : "priority",
   tip: null,
   inbox: false,
   splits: {},
@@ -1249,6 +1253,10 @@ export const App = Html.component({
         const from = Math.min(model.focusCard, Math.max(0, count - 1))
         const to = message._tag === "WentInbox" ? message.to : from + message.by
         return $.set({ ...model, focusCard: Math.max(0, Math.min(count - 1, to)) })
+      }
+      case "ToggledAgentOrder": {
+        const order = model.agentOrder === "priority" ? "grouped" : "priority"
+        return $.set({ ...model, agentOrder: order }).run(RememberAgentOrder.make({ order }))
       }
       case "OpenedTip":
         return $.set({ ...model, tip: message.id })

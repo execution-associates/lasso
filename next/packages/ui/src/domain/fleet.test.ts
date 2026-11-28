@@ -5,6 +5,7 @@ import {
   agents,
   asksTrust,
   botState,
+  byPriority,
   byProject,
   childrenOf,
   finished,
@@ -238,5 +239,29 @@ describe("bots in the fleet", () => {
     expect(botState(fleet, spec)).toBe("running")
     expect(botState({ ...fleet, asks: [ask("a1", 0, { bot: "stub" })] }, spec)).toBe("needs-you")
     expect(botState(world(), { ...spec, held: true, terminal: null })).toBe("stopped")
+  })
+})
+
+describe("agents by priority", () => {
+  it("puts what needs you first, then working, then unseen finished, then idle; newest first within each", () => {
+    const idle = terminal("idle", { createdMs: 900 })
+    const seenDone = done("seen-done", 800)
+    const unseenOld = done("unseen-old", 100)
+    const unseenNew = done("unseen-new", 700)
+    const busyOne = { ...busy("busy"), statusMs: 50 }
+    const askOld = blocked("ask-old", 10)
+    const askNew = blocked("ask-new", 20)
+    const order = byPriority([idle, seenDone, unseenOld, unseenNew, busyOne, askOld, askNew], {
+      "seen-done": 1,
+    }).map((one) => one.address)
+    expect(order).toEqual([
+      "ask-new",
+      "ask-old",
+      "busy",
+      "unseen-new",
+      "unseen-old",
+      "idle",
+      "seen-done",
+    ])
   })
 })
