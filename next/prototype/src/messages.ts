@@ -32,6 +32,14 @@ export const AppMessage = UiSchema.TaggedEnum({
 
   // Agents.
   AnsweredQuestion: { id: Schema.String, choice: Schema.Number },
+  /** A pick in a dialog of several questions: one for a single-select question, a toggle for a multi-select one. */
+  PickedOption: { id: Schema.String, q: Schema.Number, option: Schema.String },
+  /** Every question of a dialog answered at once. */
+  SubmittedAnswers: { id: Schema.String },
+  /** A one-question dialog answered in the person's own words. */
+  SentQuestionText: { id: Schema.String },
+  /** "Type something." in the terminal's dialog: the input bar takes the answer. */
+  ChoseTypeSomething: { id: Schema.String, q: Schema.Number },
   AllowedPermission: { id: Schema.String },
   DeniedPermission: { id: Schema.String },
   TrustedFolder: { id: Schema.String },

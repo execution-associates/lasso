@@ -1,8 +1,9 @@
-import { Command, Router, Subscription } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { Command, Component, Router, Subscription } from "@effect/ui"
+import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import type { Terminal } from "./protocol.ts"
 import { AgentView } from "./agent/Agent.ts"
+import { TermInput } from "./agent/Screen.ts"
 import { BotView } from "./bot/Bot.ts"
 import {
   agentById,
@@ -13,6 +14,7 @@ import {
   parkable,
   projectOf,
   questionOf,
+  questionsOf,
   quiet,
   statusLine,
   titleOf,
@@ -40,6 +42,7 @@ import { AgentsList, BotsList } from "./shell/Lists.ts"
 import { Menu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
 import { Rail, RailStrip, TabBar } from "./shell/Rail.ts"
+import { UsageFooter } from "./shell/Usage.ts"
 
 /** Sends `message` back after `ms`: the mock's stand-in for a server answering later. */
 export const Later = Command.make(
@@ -230,6 +233,8 @@ export const App = Html.component({
       files: {},
       typing: {},
       replying: {},
+      picks: {},
+      answering: null,
       revealed: {},
       quietOpen: true,
       parkedOpen: false,
@@ -304,6 +309,14 @@ export const App = Html.component({
       if (!terminal) return model
       const next = withLines(withTerminal(world, terminal.address, working(now)), terminal.address, lines)
       return $.set({ ...model, world: next }).run(finishLater(terminal.address, ms))
+    }
+
+    /** `resume`, on a model the caller has already changed. */
+    const resumeFrom = (base: AppModel, id: string, lines: ReadonlyArray<Line>, ms: number) => {
+      const terminal = agentById(world, id)
+      if (!terminal) return $.set(base)
+      const next = withLines(withTerminal(world, terminal.address, working(now)), terminal.address, lines)
+      return $.set({ ...base, world: next }).run(finishLater(terminal.address, ms))
     }
 
     const startBot = (name: string) => {
@@ -477,6 +490,57 @@ export const App = Html.component({
         return model.notice?.undo ? $.set({ ...model, world: model.notice.undo, notice: null }) : model
 
       // Agents.
+      case "PickedOption": {
+        const terminal = agentById(world, message.id)
+        const question = terminal ? questionsOf(world, terminal)[message.q] : undefined
+        if (!question) return model
+        const key = `${message.id}:${message.q}`
+        const held = model.picks[key] ?? []
+        const picked = question.multi
+          ? held.includes(message.option)
+            ? held.filter((one) => one !== message.option)
+            : question.options.filter((one) => one === message.option || held.includes(one))
+          : held.includes(message.option)
+            ? []
+            : [message.option]
+        return $.set({ ...model, picks: { ...model.picks, [key]: picked } })
+      }
+      case "SubmittedAnswers": {
+        const terminal = agentById(world, message.id)
+        if (!terminal) return model
+        const questions = questionsOf(world, terminal)
+        const answers = questions.map((question, q) => {
+          const words = draftOf(model, `answer:${message.id}:${q}`).trim()
+          const picked = model.picks[`${message.id}:${q}`] ?? []
+          return { header: question.header, text: [...picked, ...(words === "" ? [] : [words])].join(", ") }
+        })
+        if (answers.some((one) => one.text === "")) return model
+        const clear = <A>(record: Readonly<Record<string, A>>, prefix: string) =>
+          Object.fromEntries(Object.entries(record).filter(([key]) => !key.startsWith(prefix)))
+        const cleared = {
+          ...model,
+          picks: clear(model.picks, `${message.id}:`),
+          drafts: clear(model.drafts, `answer:${message.id}:`),
+          answering: null,
+        }
+        return resumeFrom(cleared, message.id, [
+          { kind: "prompt", text: answers.map((one) => `${one.header}: ${one.text}`).join(" · ") },
+          { kind: "say", text: "Thanks. Going with those answers." },
+        ], 9000)
+      }
+      case "SentQuestionText": {
+        const key = `answer:${message.id}:0`
+        const text = draftOf(model, key).trim()
+        if (text === "") return model
+        return resumeFrom({ ...model, drafts: { ...model.drafts, [key]: "" }, answering: null }, message.id, [
+          { kind: "prompt", text },
+          { kind: "say", text: "Understood. I'll do it that way." },
+        ], 9000)
+      }
+      case "ChoseTypeSomething":
+        return $.set({ ...model, answering: { id: message.id, q: message.q } }).run(
+          HtmlCommand.focus(TermInput, () => Component.noop),
+        )
       case "AnsweredQuestion": {
         const terminal = agentById(world, message.id)
         const option = terminal ? questionOf(terminal)?.options[message.choice - 1] : undefined
@@ -619,6 +683,18 @@ export const App = Html.component({
         const text = draftOf(model, key).trim()
         if (!terminal || text === "") return model
         const drafts = { ...model.drafts, [key]: "" }
+        // After "Type something.", the bar's text is that question's answer.
+        if (model.answering?.id === message.id) {
+          const { q } = model.answering
+          const questions = questionsOf(world, terminal)
+          if (questions.length === 1 && !questions[0]!.multi) {
+            return resumeFrom({ ...model, drafts, answering: null }, message.id, [
+              { kind: "prompt", text },
+              { kind: "say", text: "Understood. I'll do it that way." },
+            ], 9000)
+          }
+          return $.set({ ...model, answering: null, drafts: { ...drafts, [`answer:${message.id}:${q}`]: text } })
+        }
         if (terminal.program !== "claude") {
           const next = withLines(world, terminal.address, [
             { kind: "dim", text: `stephan@titan:~$ ${text}` },
@@ -948,7 +1024,10 @@ export const App = Html.component({
     })()
     return h.div.class("app", !model.railOpen && "app-rail-closed").children(
       model.railOpen ? Rail(h, model, place) : RailStrip(h, model),
-      h.main.class("main").attr("id", "main").children(screen),
+      h.main.class("main").attr("id", "main").children(
+        h.div.class("main-body").children(screen),
+        UsageFooter(h, model),
+      ),
       TabBar(h, model, place),
       menu !== null &&
         menuFor !== null &&

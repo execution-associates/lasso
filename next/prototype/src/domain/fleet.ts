@@ -2,7 +2,7 @@
 // packages/ui/src/domain/fleet.ts; the names match so the port is direct.
 import { kindLabel, parseQuestion, type Question, type Terminal, type Bot } from "../protocol.ts"
 import type { Ask } from "./parley.ts"
-import type { World } from "./world.ts"
+import type { AskQuestion, World } from "./world.ts"
 
 /** What the mark beside a terminal says. */
 export type Attention = "needs-you" | "working" | "done" | "error" | "quiet"
@@ -113,6 +113,19 @@ export const questionOf = (terminal: Terminal): Question | undefined =>
   attention(terminal) === "needs-you" && terminal.status?.kind === "question"
     ? parseQuestion(terminal.status.msg)
     : undefined
+
+/**
+ * Every question an agent is blocked on: the dialog's full set when the mock
+ * holds one, else the single question its status carries.
+ */
+export const questionsOf = (world: World, terminal: Terminal): ReadonlyArray<AskQuestion> => {
+  const question = questionOf(terminal)
+  if (!question) return []
+  const held = world.details[terminal.address]?.questions
+  return held && held.length > 0
+    ? held
+    : [{ header: "Question", text: question.text, options: question.options, multi: false }]
+}
 
 export const trustMessage = "trust this folder"
 

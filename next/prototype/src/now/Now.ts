@@ -121,6 +121,20 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
         `${idle.length} quiet`,
       ),
     ),
+    count > 0 && h.section.class("now-section").attr("aria-label", "Needs you").children(
+      SectionHead(h, "Needs you", count),
+      count === 0
+        ? h.p.class("empty").children("Nothing is waiting on you.")
+        : h.div
+            .class("cards")
+            .children(
+              blocked.map((one) =>
+                one.kind === "agent"
+                  ? AgentCard(h, model, one.terminal)
+                  : AskCard(h, model, one.ask, true),
+              ),
+            ),
+    ),
     Composer(h, {
       key: `composer-${model.presets}`,
       props: {
@@ -135,20 +149,6 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
           AppMessage.StartedAgent({ cwd, project, prompt, worktree, profile }),
       },
     }),
-    h.section.class("now-section").attr("aria-label", "Needs you").children(
-      SectionHead(h, "Needs you", count),
-      count === 0
-        ? h.p.class("empty").children("Nothing is waiting on you.")
-        : h.div
-            .class("cards")
-            .children(
-              blocked.map((one) =>
-                one.kind === "agent"
-                  ? AgentCard(h, model, one.terminal)
-                  : AskCard(h, model, one.ask, true),
-              ),
-            ),
-    ),
     h.section.class("now-section").attr("aria-label", "Done since you looked").children(
       SectionHead(
         h,

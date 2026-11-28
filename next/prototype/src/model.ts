@@ -33,6 +33,10 @@ export const AppModel = Schema.Struct({
   files: Schema.Record(Schema.String, Schema.String),
   /** Threads whose bot is writing a reply. */
   typing: Schema.Record(Schema.String, Schema.Boolean),
+  /** Picks in a dialog of several questions, by `<agent>:<question>`. */
+  picks: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  /** The question the agent's input bar is answering, after "Type something.". */
+  answering: Schema.NullOr(Schema.Struct({ id: Schema.String, q: Schema.Number })),
   /** Asks whose "Reply…" field is open. */
   replying: Schema.Record(Schema.String, Schema.Boolean),
   /** Env values shown in full, by `<bot>.<key>`. */

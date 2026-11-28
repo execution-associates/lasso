@@ -32,6 +32,40 @@ export const FileChange = Schema.Struct({
 })
 export type FileChange = typeof FileChange.Type
 
+/**
+ * One question of Claude Code's AskUserQuestion, which carries up to four,
+ * each single or multi-select. The status message holds only the first; the
+ * full set is what the dialog shows.
+ */
+export const AskQuestion = Schema.Struct({
+  /** A short tag for the question, as the dialog's tab shows it. */
+  header: Schema.String,
+  text: Schema.String,
+  options: Schema.Array(Schema.String),
+  multi: Schema.Boolean,
+})
+export type AskQuestion = typeof AskQuestion.Type
+
+/** One quota window, as `GET /api/usage` reports it (src/usage.go). */
+export const UsageLimit = Schema.Struct({
+  label: Schema.String,
+  percent: Schema.Number,
+  resetsAt: Schema.optionalKey(Schema.String),
+  countdown: Schema.optionalKey(Schema.Boolean),
+  elapsedPct: Schema.Number,
+  /** The mock's own: how long the window is, so elapsed and the countdown tick live. */
+  windowMs: Schema.Number,
+})
+export type UsageLimit = typeof UsageLimit.Type
+
+export const UsageProvider = Schema.Struct({
+  name: Schema.String,
+  plan: Schema.optionalKey(Schema.String),
+  limits: Schema.Array(UsageLimit),
+  err: Schema.optionalKey(Schema.String),
+})
+export type UsageProvider = typeof UsageProvider.Type
+
 /** What the agent's page shows beyond its terminal record. */
 export const AgentDetail = Schema.Struct({
   model: Schema.String,
@@ -44,6 +78,8 @@ export const AgentDetail = Schema.Struct({
   steps: Schema.Array(Schema.String),
   /** Its one-line summary once its turn ends. */
   finish: Schema.String,
+  /** The questions of its open AskUserQuestion, when it asks more than one. */
+  questions: Schema.optionalKey(Schema.Array(AskQuestion)),
 })
 export type AgentDetail = typeof AgentDetail.Type
 
@@ -74,5 +110,6 @@ export const World = Schema.Struct({
   upstreams: Schema.Array(Upstream),
   grants: Schema.Array(Grant),
   projects: Schema.Array(Project),
+  usage: Schema.Array(UsageProvider),
 })
 export type World = typeof World.Type

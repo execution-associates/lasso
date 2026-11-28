@@ -236,6 +236,10 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
                   .children(String(needs))
               : false,
           ),
+        h.section.class("rail-section").attr("aria-label", "Bots").children(
+          h.div.class("rail-head").children(h.span.class("label").children("Bots")),
+          BotRows(h, model, place),
+        ),
         h.section.class("rail-section").attr("aria-label", "Agents").children(
           h.div.class("rail-head").children(
             h.a.class("label rail-head-link").attr("href", href(agentsRoute)).children("Agents"),
@@ -247,10 +251,6 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           ),
           AgentGroups(h, model, place),
         ),
-        h.section.class("rail-section").attr("aria-label", "Bots").children(
-          h.div.class("rail-head").children(h.span.class("label").children("Bots")),
-          BotRows(h, model, place),
-        ),
         ParkedList(h, model),
       ),
       h.div.class("rail-foot").children(
@@ -259,9 +259,6 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           .attr("href", href(settingsRoute()))
           .attr("aria-current", place.kind === "settings" ? "page" : undefined)
           .children("Settings"),
-        h.p.class("rail-note").children("Prototype with sample data"),
-        !model.world.connected &&
-          h.p.class("rail-down").attr("role", "status").children("herdr-core is not connected"),
       ),
     )
 }
@@ -312,8 +309,8 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
     .attr("aria-label", "Sections")
     .children(
       tab(href(nowRoute), "Now", place.kind === "now", needs),
-      tab(href(agentsRoute), "Agents", place.kind === "agents" || place.kind === "agent", 0),
       tab(href(botsRoute), "Bots", place.kind === "bots" || place.kind === "bot", unread),
+      tab(href(agentsRoute), "Agents", place.kind === "agents" || place.kind === "agent", 0),
       tab(href(settingsRoute()), "Settings", place.kind === "settings", 0),
     )
 }
