@@ -73,7 +73,8 @@ The work spans three repositories:
 ### Bots
 
 - [ ] A bot is a folder and a manifest: sandbox, model profile, gate token, parley channel
-- [ ] Run a bot in an isb sandbox with its own herdr-core, added as a machine
+- [x] Spike: an isb sandbox is a herdr-core machine (`hc machine add --via 'isb exec -i -u dev -l <sandbox> -- sh -c' --install`); its terminals appear in the fleet and take typing through lasso with no lasso changes
+- [ ] Run a bot in an isb sandbox with its own herdr-core, added as a machine: Claude Code signed in inside it, the channel binary, the gate token
 - [ ] Relaunch after a reboot (herdr-core never reruns a command; the sandbox's start command does)
 - [ ] Bot page: threads in front, terminal behind, setup
 - [ ] Liveness and alerts
@@ -120,5 +121,4 @@ The work spans three repositories:
 - Custom channels need `--dangerously-load-development-channels` while channels are a research preview.
 - Anthropic's docs say routing Claude Code to non-Claude models through a gateway is unsupported. Fallback chains that leave Claude rest on that.
 - Whether a bot behind a gateway keeps channels, which need claude.ai or Console sign-in.
-- Whether herdr-core's custom machine transport works through `isb exec`.
 - Effect UI is installed from a pinned snapshot commit; it is not on npm.
