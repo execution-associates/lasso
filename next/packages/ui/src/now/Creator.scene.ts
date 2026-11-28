@@ -3,6 +3,7 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Picker as PickerField, PickerEvents } from "../ui/Picker.ts"
 import {
   Creator,
   CreatorEvents,
@@ -81,8 +82,25 @@ describe("the new-agent dialog", () => {
     Effect.gen(function* () {
       const s = yield* open()
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
-      s.expect(choice("Repository")).toHaveValue("lasso")
-      s.expect(choice("Base branch")).toHaveValue("origin/main")
+      s.type(field("Prompt (optional)"), "Fix login")
+      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "git",
+          title: "Fix login",
+          prompt: "Fix login",
+          project: "lasso",
+          cwd: "/w/lasso",
+          branch: "you/fix-login-0001",
+          base: "origin/main",
+          worktree: true,
+          machine: "laptop",
+          profile: "cyber",
+          command: "",
+          prefix: "you",
+          pickedProfile: "cyber",
+        }),
+      )
     }),
   )
 
@@ -99,39 +117,35 @@ describe("the new-agent dialog", () => {
       }),
   )
 
-  it.effect(
-    "picking another project brings its own base and prefix; Create carries them with the default machine and profile",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* open()
-        settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
-        s.click(HtmlLocator.role("button", { name: "Advanced" }))
-        s.expect(field("Branch prefix")).toHaveValue("you")
-        s.focus(choice("Repository"))
-        s.fire(HtmlLocator.role("option", { name: /api/ }), "mousedown")
-        settled(s)
-        s.expect(choice("Base branch")).toHaveValue("")
-        s.expect(field("Branch prefix")).toHaveValue("api")
-        s.type(field("Prompt (optional)"), "Fix login")
-        s.click(HtmlLocator.role("button", { name: "Create agent" }))
-        s.emitted(
-          CreatorEvents.Created({
-            kind: "git",
-            title: "Fix login",
-            prompt: "Fix login",
-            project: "api",
-            cwd: "/w/api",
-            branch: "api/fix-login-0001",
-            base: "",
-            worktree: true,
-            machine: "laptop",
-            profile: "cyber",
-            command: "",
-            prefix: "api",
-            pickedProfile: "cyber",
-          }),
-        )
-      }),
+  it.effect("picking another repository brings its own base and prefix; Create carries them", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      s.childEmit(PickerField, "repository", PickerEvents.Chose({ value: "/w/api" }))
+      settled(s)
+      s.click(HtmlLocator.role("button", { name: "Advanced" }))
+      s.expect(field("Branch prefix")).toHaveValue("api")
+      s.childEmit(PickerField, "base", PickerEvents.Chose({ value: "origin/release-2" }))
+      s.type(field("Prompt (optional)"), "Fix login")
+      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "git",
+          title: "Fix login",
+          prompt: "Fix login",
+          project: "api",
+          cwd: "/w/api",
+          branch: "api/fix-login-0001",
+          base: "origin/release-2",
+          worktree: true,
+          machine: "laptop",
+          profile: "cyber",
+          command: "",
+          prefix: "api",
+          pickedProfile: "cyber",
+        }),
+      )
+    }),
   )
 
   it.effect("the model profile is None unless one was picked: the person's own Claude Code", () =>
