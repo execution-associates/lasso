@@ -1,15 +1,11 @@
 import { Parked, projectLabel } from "@lasso/protocol"
+import { groupName } from "./fleet.ts"
 
 export { Parked }
 
-/** The project a parked agent belongs to: its label, else its folder's name. */
+/** The project a parked agent belongs to, named as a live terminal's group is. */
 export const projectOfParked = (parked: Parked): string =>
-  parked.labels[projectLabel] ??
-  parked.cwd
-    .split("/")
-    .filter((part) => part !== "")
-    .at(-1) ??
-  "home"
+  groupName(parked.machine, parked.labels[projectLabel], parked.cwd)
 
 /** How long ago something happened, in a few words. */
 export const ago = (nowMs: number, thenMs: number): string => {

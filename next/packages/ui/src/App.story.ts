@@ -2,8 +2,19 @@ import { Router } from "@effect/ui"
 import { Story } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
-import { App, AppMessage, LoadAsks, LoadSeen, MarkSeen, seenOf, stageOf, waitingOf } from "./App.ts"
-import { blocked, bot, done, terminal } from "./domain/fleet.fixtures.ts"
+import {
+  App,
+  AppMessage,
+  CloseFromStrip,
+  LoadAsks,
+  LoadSeen,
+  MarkSeen,
+  ParkFromStrip,
+  seenOf,
+  stageOf,
+  waitingOf,
+} from "./App.ts"
+import { blocked, bot, done, lassos, terminal } from "./domain/fleet.fixtures.ts"
 import { type Fleet, queue } from "./domain/fleet.ts"
 import { ask, at, epoch } from "./domain/parley.fixtures.ts"
 import {
@@ -385,6 +396,50 @@ describe("App", () => {
       s.send(AppMessage.RequestedOpenThreadNow({ bot: "stub", thread: "t_9" }))
       assert.strictEqual(follow(s), "/bots/stub/threads/t_9")
       assert.strictEqual(stageOf(s.model.route, [bot("stub", "t3")]), "t3")
+    }),
+  )
+
+  it.effect("a chip's menu parks or closes, and says only what is worth a line", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(
+            terminal("t1", { labels: lassos }),
+            terminal("box/t2", { labels: lassos }),
+          ),
+        }),
+      )
+      s.send(AppMessage.OpenedStripMenu({ address: "t1", x: 10, y: 20 }))
+      assert.deepStrictEqual(s.model.menu, { address: "t1", x: 10, y: 20, n: 1 })
+      // A word from a menu that is no longer open changes nothing.
+      s.send(AppMessage.DismissedStripMenu({ n: 0 }))
+      assert.isNotNull(s.model.menu)
+      s.send(AppMessage.ChoseStripMenu({ address: "t1", item: "park", n: 1 })).expectExact(
+        ParkFromStrip,
+      )
+      assert.deepStrictEqual(s.pending[0]?.command.args, { terminal: "t1", n: 1 })
+      assert.isNull(s.model.menu)
+      s.resolve(ParkFromStrip, AppMessage.FailedStripAction({ n: 1, reason: "it is working" }))
+      assert.deepStrictEqual(s.model.stripNotice, { text: "it is working", error: true, n: 1 })
+      // The line goes by itself after a while.
+      s.subscription("strip-notice:1", AppMessage.TickedStripNotice({ n: 1 }))
+      assert.isNull(s.model.stripNotice)
+      s.send(AppMessage.OpenedStripMenu({ address: "box/t2", x: 0, y: 0 }))
+      s.send(AppMessage.ChoseStripMenu({ address: "box/t2", item: "close", n: 2 })).expectExact(
+        CloseFromStrip,
+      )
+      s.resolve(CloseFromStrip, AppMessage.SucceededCloseStrip({ n: 2, kept: "it has changes" }))
+      assert.deepStrictEqual(s.model.stripNotice, {
+        text: "Worktree kept: it has changes",
+        error: false,
+        n: 2,
+      })
+      // Escape or a click elsewhere closes a menu with nothing done.
+      s.send(AppMessage.OpenedStripMenu({ address: "t1", x: 0, y: 0 }))
+      assert.isNull(s.model.stripNotice)
+      s.send(AppMessage.DismissedStripMenu({ n: 3 })).expectNone()
+      assert.isNull(s.model.menu)
     }),
   )
 })
