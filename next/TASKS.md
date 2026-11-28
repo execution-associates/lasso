@@ -16,6 +16,7 @@ The work spans three repositories:
 - TypeScript on Bun with Effect 4 end to end. Wire types are Effect Schemas shared by server and UI.
 - UI on Effect UI, web first, desktop and phone as webview shells. Nothing bends for native; state and update logic stay host-neutral so a React Native phone app can come later.
 - A mod's hooks module reaches the session's terminal through `$.process.run` and `/dev/tty` (verified), should lasso ever need to write to it.
+- Splits are herdr-core child terminals (`hc run --bg` from inside a terminal), which lasso lays out beside their parent. Not tmux: it would hide each pane's status from herdr-core and pin the layout to one terminal's grid.
 - Lasso is single-user. Everything multi-user lives in parley.
 - Every bot is Claude Code. A bot on a non-Claude model names it as its model (`refuseless/deepseek-v4.1-flash-fast`) and the lasso mod sends its requests to lasso's own model gateway, which holds the provider's key and translates. Nothing here depends on the older subagent-models project or its gateway; this work replaces both.
 - Bots on the host: jessica, stub, clem, ledger and exa. Every other bot (fitty, flaco, homebody, luna, mdm, norm, olivia, ragnar) runs in its own sandbox.
@@ -48,6 +49,8 @@ The work spans three repositories:
 - [x] `lasso:<name>` agents on gateway models; `<provider>/<model>` requests go to lasso's own model gateway in plain Anthropic Messages; the pane and `/lasso` (`status`, `profile <name>`)
 - [x] Channel tools (`mcp__parley__*`) described not deferred
 - [x] On a gateway model, one system-prompt line: load the skills that cover a task before the first reply
+- [x] On a gateway model, a conversation's first `parley reply` is refused once unless a skill was loaded first; the retry goes through (3 of 3 fresh trials loaded the skill first, against 1 of 3 with instructions alone)
+- [ ] Teach sessions to split with `hc run --bg` (a child terminal) instead of `herdr pane split` or tmux, and check whether a session lasso starts already knows
 - [x] A session or `lasso:` agent on a gateway model compacts at the model's `context_window` from the gateway's `/v1/models`
 - [x] Models screen (`/models`) over `GET/PUT /api/models`: the profile in force, each profile's three chains (add, remove, reorder by button or Alt+Up/Alt+Down), new and delete profile, the subagent types, the gateway URL; Save sends all of it and shows the server's refusal in its own words
 - [ ] `PUT /api/models` keeps only a profile's three chains, so any other key a profile holds in `models.json` is dropped by a save
