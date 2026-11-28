@@ -542,3 +542,16 @@ export const RememberAgentOrder = Command.make(
       return Component.noop
     }),
 )
+
+/** Saves what a Create picked as lasso's defaults, for every browser's next dialog. */
+export const SaveAgentDefaults = Command.make(
+  "app/SaveAgentDefaults",
+  { args: { change: client.AgentDefaultsChange } },
+  ({ change }) =>
+    Effect.promise(async () => {
+      const saved = await client.saveAgentDefaults(change)
+      return saved.ok || saved.absent
+        ? Component.noop
+        : AppMessage.Noticed({ text: `The dialog's defaults were not saved: ${saved.reason}` })
+    }),
+)
