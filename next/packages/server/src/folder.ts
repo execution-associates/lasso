@@ -61,6 +61,9 @@ const run = (
         stderr: Buffer.concat(err).toString("utf8"),
       }),
     )
+    // A program that exits without reading its input closes the pipe first
+    // (EPIPE): its exit code is the answer, not the failed write.
+    child.stdin.on("error", () => undefined)
     child.stdin.end(options.stdin ? Buffer.from(options.stdin) : undefined)
   })
 

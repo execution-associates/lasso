@@ -172,9 +172,11 @@ export const Palette = Html.component({
   view: (h, model) => {
     const shown = matches(h.props.items, model.query)
     let group = ""
+    // The dialog fills the screen and is transparent; a click on its empty
+    // part (anything but the panel) closes it, as a click outside a popover does.
     return h.dialog
       .class(
-        "palette dialog bottom-auto top-1/8 mx-auto mb-auto mt-0 max-h-3/4 w-dialog max-w-full flex-col overflow-hidden border border-faint bg-surface-deep p-0 text-ink shadow-float open:flex max-md:top-3",
+        "palette dialog m-0 h-full max-h-none w-full max-w-none bg-transparent p-0 open:block",
         "backdrop:bg-surface-deep/70",
       )
       .attr("aria-label", "Search")
@@ -182,103 +184,118 @@ export const Palette = Html.component({
       .on("cancel", PaletteMessage.Cancelled())
       .children(
         h.div
-          .class("palette-field flex flex-none items-center gap-3 border-b border-line px-4")
-          .children(
-            h.span.class("flex-none text-muted").children(Icon(h, "search")),
-            h.input
-              .ref(Field)
-              .class(
-                "palette-input min-w-0 flex-1 bg-transparent py-4 text-16 text-strong placeholder:text-muted focus:outline-none",
-              )
-              .attr("type", "search")
-              .attr("role", "combobox")
-              .attr("aria-label", "Search")
-              .attr("aria-expanded", "true")
-              .attr("aria-controls", h.id("results"))
-              .attr("aria-activedescendant", shown.length > 0 ? h.id(`r${model.index}`) : undefined)
-              .attr("autocomplete", "off")
-              .attr("spellcheck", "false")
-              .attr("placeholder", "Agents, terminals, bots, settings…")
-              .value(model.query)
-              .on("input", ({ value }) => PaletteMessage.UpdatedQuery({ value }))
-              .on(
-                "keydown",
-                ({ key }) =>
-                  key === "ArrowDown" || key === "ArrowUp" || key === "Enter" || key === "Escape"
-                    ? PaletteMessage.PressedKey({ key })
-                    : undefined,
-                { preventDefault: true },
-              ),
-            h.kbd.class("palette-esc max-md:hidden").children("esc"),
-          ),
-        h.ul
-          .class("palette-list min-h-0 flex-1 overflow-y-auto pb-2")
-          .id(h.id("results"))
-          .attr("role", "listbox")
-          .attr("aria-label", "Results")
-          .children(
-            shown.length === 0
-              ? h.li
-                  .class("palette-none px-4 py-6 text-14 text-muted")
-                  .children(
-                    model.query.trim() === ""
-                      ? "Nothing is running."
-                      : `Nothing matches “${model.query.trim()}”.`,
-                  )
-              : shown.flatMap((item, index) => {
-                  const head =
-                    item.group !== group
-                      ? [
-                          h.li
-                            .class("palette-group px-4 pb-1 pt-4", kickerClass)
-                            .attr("role", "presentation")
-                            .children(item.group),
-                        ]
-                      : []
-                  group = item.group
-                  const on = index === model.index
-                  return [
-                    ...head,
-                    h.li
-                      .id(h.id(`r${index}`))
-                      .class(
-                        "palette-item grid min-w-0 cursor-pointer grid-row-bare items-center gap-x-3 px-4 py-2",
-                        on && "palette-item-on bg-accent-tint",
-                      )
-                      .attr("role", "option")
-                      .attr("aria-selected", on ? "true" : "false")
-                      .on("pointermove", PaletteMessage.HoveredItem({ index }))
-                      .on("click", PaletteMessage.ClickedItem({ id: item.id }))
-                      .children(
-                        item.mark !== undefined
-                          ? Mark(h, item.mark as MarkKind)
-                          : h.span.attr("aria-hidden", "true"),
-                        h.span
-                          .class("palette-label truncate-1 text-14 font-medium text-strong")
-                          .children(Highlighted(h, item.label, model.query)),
-                        h.span
-                          .class(
-                            "palette-meta justify-self-end font-mono text-11 text-muted whitespace-nowrap",
-                          )
-                          .children(item.meta ?? ""),
-                        item.hint !== "" &&
-                          h.span
-                            .class(
-                              "palette-hint col-start-2 col-span-2 truncate-1 text-12 text-muted",
-                            )
-                            .children(item.hint),
-                      ),
-                  ]
-                }),
-          ),
+          .class("palette-outside absolute inset-0")
+          .attr("aria-hidden", "true")
+          .on("click", PaletteMessage.Cancelled()),
         h.div
           .class(
-            "palette-foot flex flex-none flex-wrap gap-4 border-t border-line px-4 py-2 text-12 text-muted max-md:hidden",
+            "palette-panel absolute inset-x-0 top-1/8 mx-auto flex max-h-3/4 w-dialog max-w-full flex-col overflow-hidden border border-faint bg-surface-deep text-ink shadow-float max-md:top-3",
           )
           .children(
-            h.span.children(h.kbd.children("↑↓"), " move"),
-            h.span.children(h.kbd.children("↵"), " open"),
-            h.span.children(h.kbd.children("⌥J"), " next that needs you"),
+            h.div
+              .class("palette-field flex flex-none items-center gap-3 border-b border-line px-4")
+              .children(
+                h.span.class("flex-none text-muted").children(Icon(h, "search")),
+                h.input
+                  .ref(Field)
+                  .class(
+                    "palette-input min-w-0 flex-1 bg-transparent py-4 text-16 text-strong caret-accent placeholder:text-muted focus:outline-none",
+                  )
+                  .attr("autofocus", "")
+                  .attr("type", "search")
+                  .attr("role", "combobox")
+                  .attr("aria-label", "Search")
+                  .attr("aria-expanded", "true")
+                  .attr("aria-controls", h.id("results"))
+                  .attr(
+                    "aria-activedescendant",
+                    shown.length > 0 ? h.id(`r${model.index}`) : undefined,
+                  )
+                  .attr("autocomplete", "off")
+                  .attr("spellcheck", "false")
+                  .attr("placeholder", "Agents, terminals, bots, settings…")
+                  .value(model.query)
+                  .on("input", ({ value }) => PaletteMessage.UpdatedQuery({ value }))
+                  .on(
+                    "keydown",
+                    ({ key }) =>
+                      key === "ArrowDown" ||
+                      key === "ArrowUp" ||
+                      key === "Enter" ||
+                      key === "Escape"
+                        ? PaletteMessage.PressedKey({ key })
+                        : undefined,
+                    { preventDefault: true },
+                  ),
+                h.button
+                  .class(
+                    "palette-esc flex-none cursor-pointer border border-faint px-2 font-mono text-11 text-muted hover:text-strong max-md:hidden",
+                  )
+                  .attr("type", "button")
+                  .attr("aria-label", "Close")
+                  .on("click", PaletteMessage.Cancelled())
+                  .children("esc"),
+              ),
+            h.ul
+              .class("palette-list min-h-0 flex-1 overflow-y-auto pb-2")
+              .id(h.id("results"))
+              .attr("role", "listbox")
+              .attr("aria-label", "Results")
+              .children(
+                shown.length === 0
+                  ? h.li
+                      .class("palette-none px-4 py-6 text-14 text-muted")
+                      .children(
+                        model.query.trim() === ""
+                          ? "Nothing is running."
+                          : `Nothing matches “${model.query.trim()}”.`,
+                      )
+                  : shown.flatMap((item, index) => {
+                      const head =
+                        item.group !== group
+                          ? [
+                              h.li
+                                .class("palette-group px-4 pb-1 pt-4", kickerClass)
+                                .attr("role", "presentation")
+                                .children(item.group),
+                            ]
+                          : []
+                      group = item.group
+                      const on = index === model.index
+                      return [
+                        ...head,
+                        h.li
+                          .id(h.id(`r${index}`))
+                          .class(
+                            "palette-item grid min-w-0 cursor-pointer grid-row-bare items-center gap-x-3 px-4 py-2",
+                            on && "palette-item-on bg-accent-tint",
+                          )
+                          .attr("role", "option")
+                          .attr("aria-selected", on ? "true" : "false")
+                          .on("pointermove", PaletteMessage.HoveredItem({ index }))
+                          .on("click", PaletteMessage.ClickedItem({ id: item.id }))
+                          .children(
+                            item.mark !== undefined
+                              ? Mark(h, item.mark as MarkKind)
+                              : h.span.attr("aria-hidden", "true"),
+                            h.span
+                              .class("palette-label truncate-1 text-14 font-medium text-strong")
+                              .children(Highlighted(h, item.label, model.query)),
+                            h.span
+                              .class(
+                                "palette-meta justify-self-end font-mono text-11 text-muted whitespace-nowrap",
+                              )
+                              .children(item.meta ?? ""),
+                            item.hint !== "" &&
+                              h.span
+                                .class(
+                                  "palette-hint col-start-2 col-span-2 truncate-1 text-12 text-muted",
+                                )
+                                .children(item.hint),
+                          ),
+                      ]
+                    }),
+              ),
           ),
       )
   },

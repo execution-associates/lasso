@@ -2064,7 +2064,12 @@ export const App = Html.component({
     HtmlSubscription.onDocument(
       "keydown",
       ({ alt, code, ctrl, meta, repeat }) =>
-        alt && !ctrl && !meta && !repeat && code === "KeyJ" ? AppMessage.PressedNext() : undefined,
+        // ⌥J is the inbox: it opens on what needs you, and steps through it while open.
+        alt && !ctrl && !meta && !repeat && code === "KeyJ"
+          ? model.inbox
+            ? AppMessage.MovedInbox({ by: 1 })
+            : AppMessage.OpenedInbox()
+          : undefined,
       { capture: true, preventDefault: true },
     ),
     // The session on screen, read again every two seconds while its chat shows.

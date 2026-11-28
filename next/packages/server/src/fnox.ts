@@ -294,9 +294,20 @@ export class BotEnvironment {
   > {
     if (!(await this.exists())) return undefined
     await this.place.prepare?.()
+    // fnox's settings go on the command line through `env`, not as the
+    // terminal's environment: a bot starts from the person's login shell,
+    // whose profile may set them too (FNOX_AGE_KEY_FILE) and would win.
+    const settings = Object.entries(this.place.env).map(([key, value]) => `${key}=${value}`)
     return {
-      argv: [...this.place.fnox, "-c", this.place.config, "exec", "--"],
-      env: { ...this.place.env },
+      argv: [
+        ...(settings.length > 0 ? ["env", ...settings] : []),
+        ...this.place.fnox,
+        "-c",
+        this.place.config,
+        "exec",
+        "--",
+      ],
+      env: {},
     }
   }
 }
