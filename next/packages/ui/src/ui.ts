@@ -78,7 +78,14 @@ export const MoreButton = <M>(
   extra?: string,
 ) =>
   h.button
-    .class("more", extra ?? false, buttonClass("icon"))
+    // Lighter than the boxed icon buttons: a row's ⋯ is 24px in a 30px row, with
+    // no border, and only a soft fill on hover, so it never reads as a box
+    // the height of its row.
+    .class(
+      "more inline-grid h-6 w-8 flex-none cursor-pointer place-items-center rounded-input text-muted",
+      "hover:bg-hover hover:text-strong focus-visible:text-strong",
+      extra ?? false,
+    )
     .attr("type", "button")
     .attr("aria-label", label)
     .attr("aria-haspopup", "menu")
