@@ -141,7 +141,9 @@ export const AgentView = (h: Html.H<AppMessage>, model: AppModel, terminal: Term
           .attr("title", "Open a shell beside this terminal (⌘D)")
           .on("click", AppMessage.ClickedSplit({ id }))
           .children("Split", kids > 0 ? h.span.class("toggle-count").children(String(kids)) : false),
-        MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) => AppMessage.OpenedMenu({ target: `agent:${id}`, x, y })),
+        // As the bot's: the folded ⋯ also carries Changes, for a header too narrow to show it.
+        MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) => AppMessage.OpenedMenu({ target: `agent:${id}`, x, y }), "more-wide"),
+        MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) => AppMessage.OpenedMenu({ target: `agentf:${id}`, x, y }), "more-fold"),
       ],
     }),
     AgentWork(

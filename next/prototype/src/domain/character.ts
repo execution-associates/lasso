@@ -5,7 +5,11 @@
 // once per change into images handed to CSS, never animated.
 import type { Texture } from "./themes.ts"
 
-export const STRENGTH: Record<Texture, number> = { off: 0, subtle: 0.55, full: 1 }
+/** How strong each texture setting draws: Subtle is quiet, Full is lasso's own. */
+export const STRENGTH: Record<Texture, number> = { off: 0, subtle: 0.3, full: 0.8 }
+
+/** How opaque a reading surface's plate is over the texture and the backdrop. */
+export const PLATE = 0.95
 
 const rgb = (hex: string): [number, number, number] | null => {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) return null
@@ -90,7 +94,7 @@ export const drawGrain = async (light: boolean, k: number): Promise<string> => {
   const ctx = canvas.getContext("2d")
   if (!ctx) return ""
   const img = ctx.createImageData(size, size)
-  const amount = (light ? 0.05 : 0.075) * Math.max(k, 0.6)
+  const amount = (light ? 0.05 : 0.075) * Math.max(k, 0.4)
   for (let i = 0; i < size * size; i++) {
     const g = (Math.random() - 0.5) * amount
     const v = light ? 0 : g > 0 ? 255 : 0

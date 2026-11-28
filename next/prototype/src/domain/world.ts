@@ -183,13 +183,20 @@ export const World = Schema.Struct({
     admins: Schema.Array(Schema.String),
     sessionHours: Schema.Number,
   }),
-  /** Web Push: this lasso's key, and the admin's devices. */
+  /** Web Push: this lasso's key, and the admin's devices, each with the kinds that interrupt it. */
   push: Schema.Struct({
     key: Schema.Boolean,
-    devices: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String, added: Schema.Number })),
+    devices: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        added: Schema.Number,
+        /** The browser this page runs in. */
+        here: Schema.Boolean,
+        kinds: Schema.Record(Schema.String, Schema.Boolean),
+      }),
+    ),
   }),
-  /** Which providers' quotas the footer shows. */
-  usageShown: Schema.Record(Schema.String, Schema.Boolean),
   projects: Schema.Array(Project),
   usage: Schema.Array(UsageProvider),
 })

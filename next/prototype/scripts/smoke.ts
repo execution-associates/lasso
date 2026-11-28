@@ -236,9 +236,22 @@ async function run() {
   location.hash = "#/settings/access"; await wait(300)
   log($("#app").textContent.includes("connected · can manage Access apps") && !$("#app").textContent.includes("skills"), "Settings › Access is the front door, no grants")
   log($$(".plain-row").some((r) => r.textContent.includes("The last admin cannot be removed")), "the last admin cannot be removed")
-  location.hash = "#/settings/usage"; await wait(300)
-  $$(".switches .check-box")[1].click(); await wait(150)
-  log(!$(".usage").textContent.includes("Codex") || getComputedStyle($(".usage")).display === "none", "unticking Codex takes it out of the footer")
+  log(!$$(".subnav-item").some((a) => a.textContent.includes("Usage")), "Settings has no Usage section")
+  location.hash = "#/settings/notifications"; await wait(300)
+  const cells = () => $$(wide ? ".notif-grid .check-box" : ".notif-phone .check-box")
+  log(cells().length === 8, "notifications: 4 kinds by 2 devices: " + cells().length)
+  log(cells().filter((c) => c.getAttribute("aria-label").startsWith("Finished work")).every((c) => !c.checked), "Finished work is off by default")
+  const cell = cells().find((c) => c.getAttribute("aria-label") === "Permission requests on This browser · Chrome on Mac")
+  cell.click(); await wait(150)
+  log(cells().find((c) => c.getAttribute("aria-label") === "Permission requests on This browser · Chrome on Mac").checked, "a kind turns on for one device")
+  log($$(".notif-preview").length >= 4 && $("#app").textContent.includes("Allow: bun test packages/gate"), "each kind shows its preview")
+  const removes = $$(wide ? ".notif-grid .device-actions button" : ".notif-phone .device-actions button").filter((b) => b.textContent === "Remove")
+  removes[1].click(); await wait(200)
+  const turnOn = $$("button").find((b) => b.textContent === "Turn on for this browser")
+  log(!!turnOn, "removing this browser offers Turn on for this browser")
+  turnOn.click(); await wait(200)
+  log(cells().length === 8, "and turning it on adds it back")
+  log(getComputedStyle($(".usage")).display === "none" || (!$(".usage").textContent.includes("CODEX") && $(".usage").textContent.includes("5H")), "the footer shows Claude Code only")
   // Appearance: System follows the device; ⌘⇧L cycles; textures, backdrops and custom themes.
   location.hash = "#/settings/appearance"; await wait(400)
   const app = () => $(".app")
@@ -250,6 +263,17 @@ async function run() {
   press("L", { ctrlKey: true, shiftKey: true }); await wait(150)
   log(app().getAttribute("data-theme") === "execution-associates" && app().getAttribute("data-scheme") === "dark", "then Dark, Execution Associates")
   log(getComputedStyle(app()).getPropertyValue("--ink").trim() === "#1b0a2c", "the chrome reads the theme's tokens")
+  if ($(".mode-toggle") && $(".mode-toggle").offsetParent) {
+    log(!!$(".mode-toggle svg.glyph-moon") && $(".mode-toggle").getAttribute("aria-label") === "Appearance: Dark · ⌘⇧L", "the rail's appearance shows a moon for Dark")
+    $(".mode-toggle").click(); await wait(200)
+    const modes = $$(".menu-item")
+    log(modes.length === 4 && modes[2].getAttribute("aria-checked") === "true" && modes[3].textContent.includes("Appearance settings"), "its menu: System, Light, Dark (checked), Appearance settings…")
+    modes.find((b) => b.textContent === "Light").click(); await wait(300)
+    log(app().getAttribute("data-theme") === "ocai" && !!$(".mode-toggle svg.glyph-sun"), "Light from the menu: a sun")
+    $(".mode-toggle").click(); await wait(200)
+    $$(".menu-item").find((b) => b.textContent === "Dark").click(); await wait(300)
+    log(app().getAttribute("data-theme") === "execution-associates", "and back to Dark")
+  }
   $$(".seg button").find((b) => b.textContent === "Off").click(); await wait(200)
   log(!app().getAttribute("data-fx"), "Texture Off takes the grain and light away")
   $$(".seg button").find((b) => b.textContent === "Full").click(); await wait(400)
@@ -289,6 +313,20 @@ async function run() {
     location.hash = "#/agent/lasso-7"; await wait(300)
     log(getComputedStyle($(".tabbar")).display === "none", "the tab bar hides inside an agent")
   }
+  // A header folds its toggles into its ⋯ by its own width, not the viewport's.
+  location.hash = "#/bot/jessica/threads"; await wait(300)
+  const barWidth = $(".bar").getBoundingClientRect().width
+  const shown = (el) => !!el && getComputedStyle(el).display !== "none"
+  if (barWidth > 520) {
+    log(shown($(".bar .seg")) && !shown($(".bar .more-fold")), "a wide bot header shows Chat/Jobs/Terminal/Setup (" + Math.round(barWidth) + "px)")
+  } else {
+    log(!shown($(".bar .seg")) && shown($(".bar .more-fold")), "a narrow bot header folds them (" + Math.round(barWidth) + "px)")
+    $(".bar .more-fold").dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 300, clientY: 40 })); await wait(200)
+    log($$(".menu-item").some((b) => b.textContent === "Jobs"), "and its ⋯ carries them")
+    press("Escape", {}, document.activeElement); await wait(150)
+  }
+  location.hash = "#/agent/lasso-7"; await wait(300)
+  log(barWidth > 520 ? shown($(".bar .split-toggle")) && shown($(".bar .changes-toggle")) : !shown($(".bar .split-toggle")), "the agent header follows the same rule")
   for (const route of ["#/now", "#/agents", "#/bots", "#/agent/lasso-7", "#/agent/lasso-7/changes", "#/agent/shell-1", "#/bot/jessica/threads", "#/bot/jessica/threads/j-week", "#/bot/jessica/jobs", "#/bot/jessica/terminal", "#/bot/olivia/setup", "#/bot/ledger/threads", "#/settings/models", "#/settings/machines", "#/settings/access", "#/settings/projects"]) {
     location.hash = route; await wait(250)
     const w = document.documentElement.scrollWidth

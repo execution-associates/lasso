@@ -2,6 +2,7 @@ import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { agents, isBot, machineOf } from "../domain/fleet.ts"
 import { agoLong } from "../domain/time.ts"
+import { type KindDef, notifyKinds } from "../domain/notify.ts"
 import { AppMessage, type Chain } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
 import { botRoute, href, type SettingsSection, settingsRoute } from "../routes.ts"
@@ -15,7 +16,6 @@ const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: st
   { id: "projects", label: "Projects", blurb: "Folders agents start in" },
   { id: "access", label: "Access", blurb: "Lasso's front door" },
   { id: "notifications", label: "Notifications", blurb: "Web Push to your devices" },
-  { id: "usage", label: "Usage", blurb: "Quotas in the footer" },
 ]
 
 const chains: ReadonlyArray<{ readonly id: Chain; readonly label: string; readonly hint: string }> = [
@@ -386,18 +386,106 @@ const Access = (h: Html.H<AppMessage>, model: AppModel) => {
 }
 
 /** Web Push: this lasso's key, and the admin's devices. */
+const addedOn = (at: number) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" })
+
+/** What a kind looks like when it arrives: the app, the title, the body. */
+const Preview = (h: Html.H<AppMessage>, kind: KindDef) =>
+  h.div.class("notif-preview").attr("aria-label", `Looks like: ${kind.preview.title}. ${kind.preview.body}`).children(
+    h.span.class("notif-app").attr("aria-hidden", "true").children("L"),
+    h.span.class("notif-text").attr("aria-hidden", "true").children(
+      h.span.class("notif-title").children(kind.preview.title),
+      h.span.class("notif-body").children(kind.preview.body),
+    ),
+  )
+
+type Device = AppModel["world"]["push"]["devices"][number]
+
+const KindSwitch = (h: Html.H<AppMessage>, device: Device, kind: KindDef) =>
+  h.input
+    .attr("type", "checkbox")
+    .attr("role", "switch")
+    .class("check-box")
+    .attr("aria-label", `${kind.label} on ${device.name}`)
+    .checked(device.kinds[kind.id] === true)
+    .on("change", AppMessage.ToggledPushKind({ device: device.id, kind: kind.id }))
+
+const DeviceActions = (h: Html.H<AppMessage>, device: Device) =>
+  h.span.class("device-actions").children(
+    h.button.class("link-button").attr("type", "button").on("click", AppMessage.SentTestPush({ id: device.id })).children("Send a test"),
+    h.button.class("link-button").attr("type", "button").on("click", AppMessage.RemovedDevice({ id: device.id })).children("Remove"),
+  )
+
+/**
+ * Notifications are kinds by devices: each browser registered for Web Push
+ * picks which kinds interrupt it. A table at desktop widths (rows are kinds,
+ * columns devices); on a phone, one section per device.
+ */
 const Notifications = (h: Html.H<AppMessage>, model: AppModel) => {
   const push = model.world.push
+  const devices = push.devices
+  const here = devices.some((one) => one.here)
   return h.div.class("settings-body").children(
     h.section.class("setup-section").children(
       h.div.class("section-head").children(
-        h.h2.class("section-label").children("Web Push"),
-        h.button
-          .class("button button-small")
-          .attr("type", "button")
-          .disabled(push.devices.length === 0)
-          .on("click", AppMessage.SentTestPush())
-          .children("Send a test"),
+        h.h2.class("section-label").children("Notifications"),
+        h.span.class("muted small").children("What interrupts each device. Now shows everything either way."),
+        h.span.class("bar-spacer"),
+        !here &&
+          h.button.class("button button-small button-primary").attr("type", "button").on("click", AppMessage.TurnedOnPush()).children("Turn on for this browser"),
+      ),
+      devices.length === 0
+        ? h.p.class("empty").children("No devices yet. Turn it on here, or open lasso on a phone and allow notifications.")
+        : h.div.class("notif-grid-wrap table-wrap").children(
+            h.table.class("table notif-grid").children(
+              h.thead.children(
+                h.tr.children(
+                  h.th.attr("scope", "col").children("Kind"),
+                  devices.map((device) =>
+                    h.th.key(device.id).attr("scope", "col").class("notif-device").children(
+                      h.span.class("notif-device-name").children(device.name),
+                      h.span.class("muted small").children(`added ${addedOn(device.added)}`),
+                      DeviceActions(h, device),
+                    ),
+                  ),
+                ),
+              ),
+              h.tbody.children(
+                notifyKinds.map((kind) =>
+                  h.tr.key(kind.id).children(
+                    h.th.attr("scope", "row").class("notif-kind").children(
+                      h.span.class("notif-kind-label").children(kind.label),
+                      h.span.class("muted small").children(kind.blurb),
+                      Preview(h, kind),
+                    ),
+                    devices.map((device) => h.td.key(device.id).class("notif-cell").children(KindSwitch(h, device, kind))),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      // On a phone: a section per device.
+      h.div.class("notif-phone").children(
+        devices.map((device) =>
+          h.section.key(device.id).class("notif-phone-device").attr("aria-label", device.name).children(
+            h.div.class("notif-phone-head").children(
+              h.h3.class("notif-device-name").children(device.name),
+              h.span.class("muted small").children(`added ${addedOn(device.added)}`),
+              DeviceActions(h, device),
+            ),
+            h.ul.class("plain-list").children(
+              notifyKinds.map((kind) =>
+                h.li.key(kind.id).class("notif-phone-kind").children(
+                  h.label.class("notif-phone-label").children(
+                    h.span.class("notif-kind-label").children(kind.label),
+                    h.span.class("muted small").children(kind.blurb),
+                    KindSwitch(h, device, kind),
+                  ),
+                  Preview(h, kind),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
       h.dl.class("dl").children(
         h.div.class("dl-row").children(
@@ -405,47 +493,10 @@ const Notifications = (h: Html.H<AppMessage>, model: AppModel) => {
           h.dd.children(h.span.class("state").children(Mark(h, push.key ? "running" : "error"), push.key ? "this lasso's key is set; it never changes" : "missing")),
         ),
       ),
-      h.p.class("section-intro").children("Your devices. A client's device gets push only for their bot, and is not listed here."),
-      push.devices.length === 0
-        ? h.p.class("empty").children("No devices yet. Open lasso on a phone and allow notifications.")
-        : h.ul.class("plain-list").children(
-            push.devices.map((device) =>
-              h.li.key(device.id).class("plain-row").children(
-                h.span.children(device.name),
-                h.span.class("muted small").children(`added ${agoLong(model.now, device.added)}`),
-                h.button.class("link-button").attr("type", "button").on("click", AppMessage.RemovedDevice({ id: device.id })).children("Remove"),
-              ),
-            ),
-          ),
+      h.p.class("section-intro").children("A client's device gets push only for their bot, and is not listed here."),
     ),
   )
 }
-
-const usageProviders = ["Claude Code", "Codex", "Kimi Code", "Z.ai"] as const
-
-/** Which providers' quotas the footer shows. */
-const Usage = (h: Html.H<AppMessage>, model: AppModel) =>
-  h.div.class("settings-body").children(
-    h.section.class("setup-section").children(
-      h.div.class("section-head").children(
-        h.h2.class("section-label").children("Usage footer"),
-        h.span.class("muted small").children("Which quotas the line along the foot shows."),
-      ),
-      h.div.class("switches").children(
-        usageProviders.map((name) => {
-          const configured = model.world.usage.some((provider) => provider.name === name)
-          return h.label.key(name).class("check").children(
-            h.input
-              .attr("type", "checkbox")
-              .class("check-box")
-              .checked(model.world.usageShown[name] === true)
-              .on("change", AppMessage.ToggledUsageShown({ name })),
-            h.span.children(name, configured ? "" : h.span.class("muted small").children(" · not signed in on titan")),
-          )
-        }),
-      ),
-    ),
-  )
 
 const Projects = (h: Html.H<AppMessage>, model: AppModel) => {
   const name = draftOf(model, "project")
@@ -535,8 +586,6 @@ export const SettingsView = (h: Html.H<AppMessage>, model: AppModel, section: Se
             ? Access(h, model)
             : section === "notifications"
               ? Notifications(h, model)
-              : section === "usage"
-                ? Usage(h, model)
-                : Projects(h, model),
+              : Projects(h, model),
     ),
   )

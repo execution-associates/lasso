@@ -1,4 +1,5 @@
 import { Command, Component, Router, Subscription } from "@effect/ui"
+import { defaultKinds } from "./domain/notify.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import type { Terminal } from "./protocol.ts"
@@ -31,7 +32,7 @@ import { cannedReply, seed } from "./domain/seed.ts"
 import type { AgentDetail, ChatEvent, Line, World } from "./domain/world.ts"
 import { AppMessage } from "./messages.ts"
 import { activeTheme, allThemes, AppModel, draftOf, prefsOf, themeById, viewOf } from "./model.ts"
-import { drawGlow, drawGrain, STRENGTH } from "./domain/character.ts"
+import { drawGlow, drawGrain, PLATE, STRENGTH } from "./domain/character.ts"
 import { builtInThemes, parseTheme, themeVars, type ThemeDef } from "./domain/themes.ts"
 import { cardRefs, currentQuestion } from "./now/Cards.ts"
 import { Creator, remembered as rememberedCreator } from "./now/Creator.ts"
@@ -300,7 +301,6 @@ const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     ["appearance", "Appearance: themes and texture"],
     ["access", "Access: the front door"],
     ["notifications", "Notifications"],
-    ["usage", "Usage footer"],
     ["projects", "Projects"],
   ]
   for (const [section, label] of sections) {
@@ -317,7 +317,22 @@ const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
 }
 
 const menuItemsOf = (model: AppModel, target: string): { label: string; items: ReadonlyArray<MenuItem> } => {
-  const [kind, id = ""] = target.split(/:(.*)/s)
+  const [raw = "", id = ""] = target.split(/:(.*)/s)
+  // "agentf"/"botf": the ⋯ of a header too narrow for its toggles, which it then carries.
+  const folded = raw === "agentf" || raw === "botf"
+  const kind = folded ? raw.slice(0, -1) : raw
+  if (kind === "appearance") {
+    const mode = model.appearance.mode
+    return {
+      label: "Appearance",
+      items: [
+        { id: "system", label: "System", danger: false, icon: "system", checked: mode === "system" },
+        { id: "light", label: "Light", danger: false, icon: "sun", checked: mode === "light" },
+        { id: "dark", label: "Dark", danger: false, icon: "moon", checked: mode === "dark" },
+        { id: "settings", label: "Appearance settings…", danger: false, icon: "settings", apart: true },
+      ],
+    }
+  }
   if (kind === "agent") {
     const terminal = agentById(model.world, id)
     if (!terminal) return { label: id, items: [] }
@@ -329,7 +344,7 @@ const menuItemsOf = (model: AppModel, target: string): { label: string; items: R
         ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
         ...(parentOf(terminal) === undefined ? [{ id: "split", label: "Split", danger: false }] : []),
         // On a phone the header keeps its room for the title: Changes is here.
-        ...(onPage && model.narrow && (model.world.details[terminal.address]?.files.length ?? 0) > 0
+        ...(onPage && folded && (model.world.details[terminal.address]?.files.length ?? 0) > 0
           ? [{ id: "changes", label: here.kind === "agent" && here.tab === "changes" ? "Hide changes" : "Changes", danger: false }]
           : []),
         ...(parkable(terminal) ? [{ id: "park", label: "Park", danger: false }] : []),
@@ -347,7 +362,7 @@ const menuItemsOf = (model: AppModel, target: string): { label: string; items: R
     items: [
       ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
       // On a phone the header has no room for the toggle; its places are here.
-      ...(onPage && model.narrow
+      ...(onPage && folded
         ? [
             { id: "nav:threads", label: "Chat", danger: false },
             { id: "nav:jobs", label: "Jobs", danger: false },
@@ -729,8 +744,16 @@ export const App = Html.component({
       case "DismissedMenu":
         return model.menu?.n === message.n ? $.set({ ...model, menu: null }) : model
       case "ChoseMenu": {
-        const [kind, id = ""] = message.target.split(/:(.*)/s)
+        const [raw = "", id = ""] = message.target.split(/:(.*)/s)
+        const kind = raw === "agentf" || raw === "botf" ? raw.slice(0, -1) : raw
         const closed = { ...model, menu: null }
+        if (kind === "appearance") {
+          return message.id === "settings"
+            ? $.set(closed).run(go(settingsRoute("appearance")))
+            : message.id === "system" || message.id === "light" || message.id === "dark"
+              ? $.set(closed).run(Later.make({ ms: 0, message: AppMessage.PickedMode({ mode: message.id }) }))
+              : $.set(closed)
+        }
         if (kind === "agent") {
           switch (message.id) {
             case "open":
@@ -1632,13 +1655,30 @@ export const App = Html.component({
             world,
           ),
         )
-      case "SentTestPush":
-        return $.set(notice(model, `Sent a test notification to ${world.push.devices.length} devices.`))
-      case "ToggledUsageShown":
+      case "SentTestPush": {
+        const device = world.push.devices.find((one) => one.id === message.id)
+        return device ? $.set(notice(model, `Sent a test notification to ${device.name}.`)) : model
+      }
+      case "ToggledPushKind":
         return $.set({
           ...model,
-          world: { ...world, usageShown: { ...world.usageShown, [message.name]: !world.usageShown[message.name] } },
+          world: {
+            ...world,
+            push: {
+              ...world.push,
+              devices: world.push.devices.map((one) =>
+                one.id === message.device ? { ...one, kinds: { ...one.kinds, [message.kind]: one.kinds[message.kind] !== true } } : one,
+              ),
+            },
+          },
         })
+      case "TurnedOnPush": {
+        if (world.push.devices.some((one) => one.here)) return model
+        const device = { id: `d${model.made + 10}`, name: "This browser · Chrome on Mac", added: now, here: true, kinds: defaultKinds() }
+        return $.set(
+          notice({ ...model, world: { ...world, push: { ...world.push, devices: [...world.push.devices, device] } } }, "Notifications are on for this browser."),
+        )
+      }
       case "ToggledOwnMcp":
       case "ToggledShellSandbox":
       case "ToggledAutostart": {
@@ -1914,6 +1954,7 @@ export const App = Html.component({
         "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
         "--fx-glow": model.fx.glow ? `url("${model.fx.glow}")` : "none",
         "--fx-k": String(STRENGTH[prefs.texture] * (theme.scheme === "light" ? 0.6 : 1)),
+        "--plate-a": `${Math.round(PLATE * 100)}%`,
         backgroundImage: wallpaper ? `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.image}")` : undefined,
       })
       .children(
