@@ -26,6 +26,7 @@ function world() {
   let next = 1
   const terminals: Array<Terminal> = []
   const runs: Array<Record<string, unknown>> = []
+  const synced: Array<string> = []
   const core: Core = {
     connected: () => connected,
     fleet: (): Fleet => ({ core: "test", connected, terminals }),
@@ -46,6 +47,9 @@ function world() {
     read: async () => "",
     keys: async () => {},
     sandbox: async (bot) => `lasso-bot-${bot.name}`,
+    syncSkills: async (bot) => {
+      synced.push(bot.name)
+    },
     resolve: async (env) =>
       Object.fromEntries(Object.entries(env).map(([key, value]) => [key, `resolved(${value})`])),
   }
@@ -53,6 +57,7 @@ function world() {
   return {
     bots,
     runs,
+    synced,
     terminals,
     advance: (ms: number) => (clock += ms),
     setConnected: (value: boolean) => (connected = value),
@@ -238,4 +243,17 @@ test("a bot inherits the person's connectors only when that is turned off on pur
   expect(botArgv(bots.save({ name: "a", folder: "/b", ownMcpOnly: false }), false)).toEqual([
     "claude",
   ])
+})
+
+test("skills are synced before a launch, and for a running bot at most once a minute", async () => {
+  const { bots, synced, advance } = world()
+  bots.save(spec)
+  await bots.tick()
+  const afterLaunch = synced.length
+  expect(afterLaunch).toBeGreaterThan(0)
+  for (let pass = 0; pass < 5; pass++) await bots.tick()
+  expect(synced.length).toBe(afterLaunch)
+  advance(61_000)
+  await bots.tick()
+  expect(synced.length).toBe(afterLaunch + 1)
 })

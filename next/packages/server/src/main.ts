@@ -14,7 +14,8 @@ import { ModelsError, readModels, validateModels, writeModels } from "./models.t
 import { ParkedAgents, Seen } from "./parked.ts"
 import { listProjects } from "./projects.ts"
 import { ensureSandbox } from "./sandboxes.ts"
-import { resolveEnv } from "./secrets.ts"
+import { resolveEnv, resolveRef } from "./secrets.ts"
+import { syncSkills } from "./skillsync.ts"
 import { openStore } from "./store.ts"
 import { embedded } from "./ui.generated.ts"
 import { passThrough, upstreamsFromEnv } from "./upstream.ts"
@@ -157,6 +158,21 @@ const bots = new Bots(store, {
     await call("terminal.keys", { terminal, keys })
   },
   sandbox: (bot) => ensureSandbox({ name: bot.name, folder: bot.folder, forwards: bot.forwards }),
+  syncSkills: async (bot) => {
+    // The gateway knows a bot as an agent of the same name. A bot on another
+    // machine keeps its folder there, out of this process's reach.
+    const gate = doors.find((door) => door.prefix === "/api/gate")
+    if (!gate || (bot.machine !== null && !bot.sandbox)) return
+    const token = await resolveRef(gate.token)
+    await syncSkills(bot.folder, bot.name, async (agent, ifNoneMatch) => {
+      const query = ifNoneMatch ? `?if_none_match=${encodeURIComponent(ifNoneMatch)}` : ""
+      const answer = await fetch(
+        `${gate.base}/agents/${encodeURIComponent(agent)}/skills/export${query}`,
+        { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) },
+      )
+      return answer.ok ? ((await answer.json()) as never) : undefined
+    })
+  },
   resolve: resolveEnv,
 })
 // The supervisor: every five seconds, start whatever should be running.
