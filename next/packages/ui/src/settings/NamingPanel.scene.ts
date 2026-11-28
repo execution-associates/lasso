@@ -15,7 +15,7 @@ import {
 
 const naming: NamingSettings = {
   model: "deepseek/v4-flash",
-  fallback: "clis",
+  fallback: "claude",
   agents: true,
   terminals: false,
 }
@@ -42,7 +42,7 @@ describe("NamingPanel", () => {
         .expect(combo("Ask first"))
         .toHaveText(/No model: the CLIs only.*deepseek\/v4.*glm\/5/s)
         .expect(combo("Then"))
-        .toHaveValue("clis")
+        .toHaveValue("claude")
         .expect(toggle("New agents, from their prompt"))
         .toBeChecked()
         .expect(toggle("Terminals, from their command and folder"))
