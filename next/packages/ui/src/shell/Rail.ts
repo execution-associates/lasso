@@ -40,6 +40,7 @@ import {
 import { Mark, MoreButton, NewAgentButton } from "../ui.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
+import { BotPicture } from "../ui/BotPicture.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { List, Row, rowFoldClass } from "../ui/Row.ts"
@@ -330,7 +331,12 @@ export const BotRows = (
           key: bot.name,
           href: href(botRoute(bot.name)),
           mark: Mark(h, state),
-          title: bot.name,
+          title: h.span
+            .class("flex min-w-0 items-center gap-2")
+            .children(
+              BotPicture(h, bot.name, { rev: model.pictureRev[bot.name] ?? 0 }),
+              h.span.class("min-w-0 truncate-1").children(bot.name),
+            ),
           titleText: bot.name,
           titleTone: ask !== undefined ? "strong" : "ink",
           second: ask === undefined ? undefined : `Asks: ${ask}`,

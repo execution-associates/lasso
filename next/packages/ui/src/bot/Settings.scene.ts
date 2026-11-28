@@ -8,6 +8,8 @@ import {
   BotSettingsMessage,
   draftOf,
   LoadBotBrowsers,
+  PicturePicker,
+  RemovePicture,
   RemoveBot,
   SaveSettings,
   specWith,
@@ -39,6 +41,7 @@ const props = {
   now: epoch,
   chat: "present" as const,
   connected: true,
+  pictureRev: 0,
 }
 
 const tab = (name: string) => HtmlLocator.role("tab", { name })
@@ -46,7 +49,9 @@ const button = (name: string) => HtmlLocator.role("button", { name })
 
 const opened = (from = props) =>
   Effect.map(HtmlScene.make(BotSettings, from), (s) =>
-    s.resolve(LoadBotBrowsers, BotSettingsMessage.SucceededBrowsers({ names: ["laptop"] })),
+    s
+      .resolve(LoadBotBrowsers, BotSettingsMessage.SucceededBrowsers({ names: ["laptop"] }))
+      .expectMount(PicturePicker({ name: "eba" })),
   )
 
 describe("a bot's settings", () => {
@@ -132,5 +137,24 @@ describe("a bot's settings", () => {
         "--x",
       ])
     }),
+  )
+
+  it.effect(
+    "General's picture: a chosen file is set, the ✕ removes it, and the shell hears both",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* opened()
+        s.mounted(PicturePicker, null).emitted(
+          BotSettingsEvents.ChangedPicture(),
+          BotSettingsEvents.Noticed({ text: "eba's picture is set" }),
+        )
+        s.mounted(PicturePicker, "the image must be a PNG, JPEG, WebP or GIF")
+        s.expect(HtmlLocator.role("alert")).toHaveText("the image must be a PNG, JPEG, WebP or GIF")
+        s.click(button("Remove the picture")).expectExact(RemovePicture)
+        s.resolve(RemovePicture, BotSettingsMessage.RemovedPicture({ reason: null })).emitted(
+          BotSettingsEvents.ChangedPicture(),
+          BotSettingsEvents.Noticed({ text: "eba's picture is removed" }),
+        )
+      }),
   )
 })

@@ -541,6 +541,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   agentOrder: "priority",
   uiStateRead: false,
   remote: {},
+  pictureRev: {},
   tip: null,
   inbox: false,
   splits: {},
@@ -1399,6 +1400,14 @@ export const App = Html.component({
           botSessionOnScreen(model) ?? agentOnScreen(model) ?? botTerminalOnScreen(model)
         return terminal ? $.run(LoadRemote.make({ address: terminal.address })) : $.model
       }
+      case "ChangedPicture":
+        return $.set({
+          ...model,
+          pictureRev: {
+            ...model.pictureRev,
+            [message.bot]: (model.pictureRev[message.bot] ?? 0) + 1,
+          },
+        })
       case "OpenedAskThread":
         return $.run(OpenAskThread.make({ ask: message.ask }))
       case "GotAskThread":
@@ -2403,6 +2412,7 @@ export const App = Html.component({
               reach: reachOf(bot.machine, world.machines),
               narrow: model.narrow,
               folded: botOverflow(model, bot.name),
+              pictureRev: model.pictureRev[bot.name] ?? 0,
               remote: (() => {
                 const terminal = terminalOfBot(world.terminals, bot.name)
                 return terminal ? (model.remote[terminal.address] ?? null) : null
@@ -2420,6 +2430,7 @@ export const App = Html.component({
               SettledAsk: ({ ask }) => AppMessage.SettledAsk({ ask }),
               ChangedBot: () => AppMessage.ChangedBot(),
               Noticed: ({ text }) => AppMessage.Noticed({ text }),
+              ChangedPicture: () => AppMessage.ChangedPicture({ bot: bot.name }),
             },
           })
         }

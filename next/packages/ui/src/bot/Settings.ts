@@ -6,10 +6,10 @@
 // Delete bot…, Save & restart and Save, its fields a draft until saved.
 // Today's Talk, Instructions and avatar have nothing behind them here yet,
 // so they are not drawn.
-import { Command, Router, UiSchema, type View } from "@effect/ui"
+import { Command, Mount, Router, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Bot, BotSpec } from "@lasso/protocol"
-import { Effect, Schema } from "effect"
+import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { JobsFace } from "../chat/JobsFace.ts"
 import { AppRoute, botRoute, botsRoute, href, settingsRoute } from "../routes.ts"
@@ -19,6 +19,7 @@ import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Hint } from "../ui/FormRow.ts"
 import { deleteBot, restartBot, saveBot, specOf, startBot, stopBot } from "./client.ts"
 import { Mark } from "./parts.ts"
+import { BotPicture } from "../ui/BotPicture.ts"
 import { BotEnv, BotMcp, BotPeople, BotSkills } from "./Sections.ts"
 
 export const SettingsTab = Schema.Literals([
@@ -129,12 +130,16 @@ export const BotSettingsMessage = UiSchema.TaggedEnum({
   ClickedConnect: {},
   SucceededBrowsers: { names: Schema.Array(Schema.String) },
   NoticedChild: { text: Schema.String },
+  UploadedPicture: { reason: Schema.NullOr(Schema.String) },
+  ClickedRemovePicture: {},
+  RemovedPicture: { reason: Schema.NullOr(Schema.String) },
   ChangedChild: {},
 })
 const M = BotSettingsMessage
 
 export const BotSettingsEvents = UiSchema.TaggedEnum({
   Noticed: { text: Schema.String },
+  ChangedPicture: {},
   ChangedBot: {},
   RequestedConnect: {},
 })
@@ -178,6 +183,56 @@ export const RemoveBot = Command.make(
     }),
 )
 
+/**
+ * The picture picker's file field: each file chosen is sent as it is (PUT
+ * /api/bots/<name>/avatar, whose server tells its type by its bytes), and what
+ * came of it reported.
+ */
+export const PicturePicker = Mount.makeStream(
+  "BotPicturePicker",
+  { args: { name: Schema.String } },
+  (node: HTMLInputElement, { name }) =>
+    Stream.callback<string | null>(
+      Effect.fnUntraced(function* (done) {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const chose = async () => {
+              const file = node.files?.[0]
+              node.value = ""
+              if (!file) return
+              if (file.size > 2 << 20) return Queue.offerUnsafe(done, "The image is over 2 MB.")
+              const answer = await fetch(`/api/bots/${encodeURIComponent(name)}/avatar`, {
+                method: "PUT",
+                body: file,
+              }).catch(() => undefined)
+              Queue.offerUnsafe(
+                done,
+                answer === undefined
+                  ? "lasso did not answer."
+                  : answer.ok
+                    ? null
+                    : await answer.text(),
+              )
+            }
+            node.addEventListener("change", chose)
+            return () => node.removeEventListener("change", chose)
+          }),
+          (stop) => Effect.sync(stop),
+        )
+      }),
+    ),
+)
+
+export const RemovePicture = Command.make(
+  "bot/RemovePicture",
+  { args: { name: Schema.String } },
+  ({ name }) =>
+    Effect.promise(async () => {
+      const answer = await request("DELETE", `/api/bots/${encodeURIComponent(name)}/avatar`)
+      return M.RemovedPicture({ reason: answer.ok ? null : answer.reason })
+    }),
+)
+
 /** The browsers given to this bot, by name. */
 export const LoadBotBrowsers = Command.make(
   "bot/LoadBotBrowsers",
@@ -210,6 +265,8 @@ const BotSettingsProps = Schema.Struct({
   /** Its link to lasso's chat: whether lasso has a chat, and the bot an inbox in it. */
   chat: Schema.Literals(["unknown", "absent", "present"]),
   connected: Schema.Boolean,
+  /** Bumped when its picture changes, so the image is read again. */
+  pictureRev: Schema.Number,
 })
 
 const BotSettingsModel = Schema.Struct({
@@ -297,6 +354,21 @@ export const BotSettings = Html.component({
     ClickedConnect: ($) => $.emit(BotSettingsEvents.RequestedConnect()),
     SucceededBrowsers: ($, { names }) => $.evolve({ browsers: [...names] }),
     NoticedChild: ($, { text }) => $.emit(BotSettingsEvents.Noticed({ text })),
+    UploadedPicture: ($, { reason }) =>
+      reason !== null
+        ? $.evolve({ error: reason })
+        : $.evolve({ error: null }).emit(
+            BotSettingsEvents.ChangedPicture(),
+            BotSettingsEvents.Noticed({ text: `${$.props.bot.name}'s picture is set` }),
+          ),
+    ClickedRemovePicture: ($) => $.run(RemovePicture.make({ name: $.props.bot.name })),
+    RemovedPicture: ($, { reason }) =>
+      reason !== null
+        ? $.evolve({ error: reason })
+        : $.emit(
+            BotSettingsEvents.ChangedPicture(),
+            BotSettingsEvents.Noticed({ text: `${$.props.bot.name}'s picture is removed` }),
+          ),
     ChangedChild: ($) => $.emit(BotSettingsEvents.ChangedBot()),
   },
   view: (h, model) => {
@@ -358,8 +430,36 @@ export const BotSettings = Html.component({
         .attr("aria-label", title)
         .children(h.h3.class("text-13 font-medium text-strong").children(title), ...body)
 
+    const picture = field(
+      "picture",
+      "Picture",
+      h.div.class("flex items-center gap-3").children(
+        h.label
+          .class("cursor-pointer")
+          .attr("title", "Choose a picture")
+          .children(
+            BotPicture(h, name, { rev: h.props.pictureRev, size: "large" }),
+            h.input
+              .id(h.id("picture"))
+              .class("sr-only")
+              .attr("type", "file")
+              .attr("accept", "image/png,image/jpeg,image/webp,image/gif")
+              .attr("aria-label", "Choose a picture")
+              .onMount(
+                PicturePicker({ name }).pipe(Mount.map((reason) => M.UploadedPicture({ reason }))),
+              ),
+          ),
+        Button(h, { kind: "icon", icon: "close", ariaLabel: "Remove the picture" }).on(
+          "click",
+          M.ClickedRemovePicture(),
+        ),
+        Hint(h, "Click it to choose a picture: PNG, JPEG, WebP or GIF, up to 2 MB."),
+      ),
+    )
+
     const general = () =>
       h.div.class("flex flex-col gap-4").children(
+        picture,
         grid(
           field("folder", "Folder", text("folder", "folder", "~/bots/name")),
           field("model", "Model", text("model", "model", "Claude Code's default")),
@@ -541,12 +641,7 @@ export const BotSettings = Html.component({
           "bot-settings-head flex h-bar flex-none items-center gap-2 border-b border-line px-3",
         )
         .children(
-          h.span
-            .class(
-              "grid size-6 flex-none place-items-center bg-accent font-label text-12 font-bold text-surface uppercase",
-            )
-            .attr("aria-hidden", "true")
-            .children(name.slice(0, 1)),
+          BotPicture(h, name, { rev: h.props.pictureRev, size: "head" }),
           h.h2
             .class("min-w-0 truncate-1 text-13 font-medium text-strong")
             .children(`${name} settings`),

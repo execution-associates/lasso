@@ -48,6 +48,7 @@ const props = (fields: Partial<Props> = {}): Props => ({
   narrow: false,
   remote: null,
   folded: [],
+  pictureRev: 0,
   threadsOpen: false,
   now: epoch,
   profiles: ["fast", "careful"],

@@ -20,6 +20,7 @@ import {
 import { Button, ButtonLink, RemoteLink } from "../ui/Button.ts"
 import { HeaderBar } from "../ui/HeaderBar.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
+import { BotPicture } from "../ui/BotPicture.ts"
 import { emptyClass, errorClass, MoreButton } from "./parts.ts"
 import { BotSettings } from "./Settings.ts"
 
@@ -48,6 +49,7 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   SettledAskThreads: { ask: Ask },
   ToggledThreadsChat: {},
   ChoseTab: { tab: Schema.String },
+  ChangedPictureChild: {},
   ClickedRun: { run: Schema.Literals(["stop", "restart"]) },
   CompletedRun: { text: Schema.String, reason: Schema.NullOr(Schema.String) },
   NoticedJobs: { text: Schema.String },
@@ -69,6 +71,8 @@ export const BotPageEvents = UiSchema.TaggedEnum({
   ChangedBot: {},
   /** A line for the shell's notice at the foot. */
   Noticed: { text: Schema.String },
+  /** Its picture was set or removed: the shell reads it again everywhere. */
+  ChangedPicture: {},
 })
 
 /** Reads which bots have an inbox in chat. A lasso with no chat answers 404. */
@@ -156,6 +160,8 @@ const BotPageProps = Schema.Struct({
   narrow: Schema.Boolean,
   /** Its session's claude.ai page, while remote control is on. */
   remote: Schema.NullOr(Schema.String),
+  /** Bumped when its picture changes, so the image is read again. */
+  pictureRev: Schema.Number,
   /** The header's buttons that fold into its ⋯ at this width (header.ts botOverflow). */
   folded: Schema.Array(Schema.String),
   threadsOpen: Schema.Boolean,
@@ -328,6 +334,7 @@ export const BotPage = Html.component({
       reason !== null
         ? $.evolve({ error: reason })
         : $.emit(BotPageEvents.ChangedBot(), BotPageEvents.Noticed({ text })),
+    ChangedPictureChild: ($) => $.emit(BotPageEvents.ChangedPicture()),
     ChoseTab: ($, { tab }) =>
       (tabs as ReadonlyArray<string>).includes(tab)
         ? $.run(
@@ -450,11 +457,13 @@ export const BotPage = Html.component({
           now,
           chat: model.chat,
           connected: hasInbox,
+          pictureRev: h.props.pictureRev,
         },
         onEmit: {
           Noticed: ({ text }) => BotPageMessage.NoticedJobs({ text }),
           ChangedBot: () => BotPageMessage.ChangedBotEnv(),
           RequestedConnect: () => BotPageMessage.ClickedConnect(),
+          ChangedPicture: () => BotPageMessage.ChangedPictureChild(),
         },
       })
     }
@@ -468,7 +477,13 @@ export const BotPage = Html.component({
 
     return h.div.class("view view-work view-bot flex h-full min-h-0 flex-col").children(
       HeaderBar(h, {
-        title: name,
+        title: h.span
+          .class("flex min-w-0 items-center gap-2")
+          .children(
+            BotPicture(h, name, { rev: h.props.pictureRev, size: "head" }),
+            h.span.class("min-w-0 truncate-1").children(name),
+          ),
+        titleText: name,
         meta: [
           "Bot",
           where,
