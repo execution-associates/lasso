@@ -10,6 +10,7 @@ import { Tag } from "../ui/Badge.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { foldClass, unfoldClass } from "../ui/HeaderBar.ts"
+import { ModeMenu } from "../ui/ModeMenu.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { Counts, DiffTable } from "./Chat.ts"
 import { AgentWork, mainIsWide } from "./Splits.ts"
@@ -181,16 +182,21 @@ export const AgentView = (
       back: model.narrow ? { href: href(agentsRoute), label: "Agents" } : null,
       controls: [
         terminal.program === "claude" &&
-          Segmented(h, {
-            label: "Show",
-            hook: "view-toggle",
-            items: (["chat", "terminal"] as const).map((view) => ({
-              label: view === "chat" ? "Chat" : "Terminal",
-              on: viewOf(model, terminal) === view,
-              message: AppMessage.ToggledAgentView({ id, view }),
-              key: view,
-            })),
-          }).attr("title", "Chat or Terminal (⌘⇧J)"),
+          ModeMenu(h, {
+            key: `mode-${id}`,
+            props: {
+              label: "Show",
+              current: viewOf(model, terminal),
+              items: [
+                { value: "chat", label: "Chat", keys: "⌘⇧J" },
+                { value: "terminal", label: "Terminal", keys: "⌘⇧J" },
+              ],
+            },
+            onEmit: {
+              Chose: ({ value }) =>
+                AppMessage.ToggledAgentView({ id, view: value === "chat" ? "chat" : "terminal" }),
+            },
+          }),
         (files > 0 || changes) &&
           ButtonLink(h, href(agentRoute(id, changes ? "terminal" : "changes")), {
             hook: cx("toggle changes-toggle", changes && "toggle-on", foldClass),

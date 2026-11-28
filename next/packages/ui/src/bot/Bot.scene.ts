@@ -8,6 +8,7 @@ import { terminal } from "../domain/fleet.fixtures.ts"
 import { ask, epoch } from "../domain/chat.fixtures.ts"
 import { JobsFace, JobsFaceEvents } from "../chat/JobsFace.ts"
 import { ThreadsFace, ThreadsFaceEvents } from "../chat/ThreadsFace.ts"
+import { ModeMenu, ModeMenuEvents } from "../ui/ModeMenu.ts"
 import { AppRoute, botsRoute } from "../routes.ts"
 import {
   BotPage,
@@ -77,10 +78,6 @@ describe("BotPage", () => {
         .toExist()
         .expect(Locator.text("Bot · devbox"))
         .toExist()
-        .expect(link("Chat"))
-        .toHaveAttribute("aria-current", "page")
-        .expect(link("Jobs"))
-        .toHaveAttribute("href", "/bot/stub/jobs")
         .expect(button("Start"))
         .toBeAbsent()
         .click(button("More for stub"))
@@ -102,9 +99,12 @@ describe("BotPage", () => {
         .toHaveText("Threads")
         .click(button(/Threads/))
         .emitted(BotPageEvents.ToggledThreads())
+      // The views are one dropdown: a pick goes to that tab's page.
+      s.childEmit(ModeMenu, "mode", ModeMenuEvents.Chose({ value: "jobs" })).expectExact(
+        Router.Push,
+      )
+      s.resolve(Router.Push, "navigated" as never)
       s.props(props({ tab: "jobs" }))
-        .expect(link("Jobs"))
-        .toHaveAttribute("aria-current", "page")
         .childEmit(JobsFace, "stub", JobsFaceEvents.Noticed({ text: "Added job brief." }))
         .emitted(BotPageEvents.Noticed({ text: "Added job brief." }))
         .expect(button(/Threads/))
