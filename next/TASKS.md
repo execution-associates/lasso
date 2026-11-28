@@ -25,6 +25,8 @@ Everything the owner has asked for that is not finished, with where it stands. A
 - [x] Phone: agents and bots show Chat only, no Terminal (it doesn't work well there yet): no view menu, no Split
 - [x] The Threads panel is opaque (never see-through over the chat), a whole sheet on a phone with Back to chat; a bot's session is one scrolling column (asks, conversation, composer docked at the foot) opening on the newest message, on every size; a bot's chat finds its session under fnox
 - [x] A bot's picture and name in its header open its session from anywhere on its page, and a thread has a way back to the session on a phone
+- [ ] Agent and bot chat content stays within its container's width on every size: long lines wrap, code and tool output scroll inside their own block, the page never scrolls sideways
+- [ ] Phone: a thin usage bar under a chat's header showing the usage limits (as the footer does on desktop)
 - [x] A bot's Threads list holds only threads: no Session row (the bot's row in the rail already opens its session)
 - [x] Every ask card has "Open thread": the ask's own discussion thread, made with the ask as its start the first time (current lasso's `POST /asks/{id}/thread`, `discussion_thread_id`), then opened; inside it the ask is its live card
 - [x] Bot pictures: a bot's row in the rail, its header and its settings show its picture as the current lasso does (jessica's), picked in bot settings › General (raster only, sniffed by content)
