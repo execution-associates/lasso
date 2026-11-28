@@ -48,11 +48,6 @@ export interface Core {
   /** Brings a bot's sandbox up and answers the machine it is. */
   readonly sandbox: (spec: BotSpec) => Promise<string>
   /**
-   * Makes the bot folder's granted skills match the gateway. It must never
-   * fail a launch: a gateway that is away leaves the folder as it was.
-   */
-  readonly syncSkills: (spec: BotSpec) => Promise<void>
-  /**
    * Where the bot's session finds the lasso mod, as a path the bot itself
    * sees, or null when the mod is not installed. The mod is what makes the
    * gateway's skills native to Claude Code and what follows model profiles.
@@ -168,7 +163,6 @@ interface Attempt {
 export class Bots {
   private readonly attempts = new Map<string, Attempt>()
   private ticking = false
-  private lastSkillSync = 0
 
   constructor(
     private readonly db: Database,
@@ -296,13 +290,9 @@ export class Bots {
       const rows = this.db
         .query<Row, []>("SELECT * FROM bots WHERE autostart = 1 AND held = 0")
         .all()
-      // A grant changed in the gateway reaches a running bot's folder within a minute.
-      const syncNow = this.now() - this.lastSkillSync >= 60_000
-      if (syncNow) this.lastSkillSync = this.now()
       for (const row of rows) {
         const attempt = this.attempts.get(row.name)
         if (this.terminalOf(row.name, row.machine, fleet)) {
-          if (syncNow) await this.core.syncSkills(specOf(row)).catch(() => undefined)
           // Up for a minute means the last start took.
           if (attempt && this.now() - attempt.at > 60_000) attempt.failures = 0
           continue
@@ -350,7 +340,6 @@ export class Bots {
     }
     this.attempts.set(row.name, attempt)
     const spec = specOf(row)
-    await this.core.syncSkills(spec).catch(() => undefined)
     const machine = spec.sandbox ? await this.core.sandbox(spec) : row.machine
     const params: Record<string, unknown> = {
       argv: botArgv(spec, resume, await this.core.mod(spec).catch(() => null)),

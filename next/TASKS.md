@@ -150,9 +150,10 @@ The work spans three repositories:
 - [x] Slice 2 (31 tests): an admin token on every admin request; pinned tools (`anthropic/alwaysLoad`); the Skills extension over a local library and upstreams, granted per agent; code mode (`search` and `execute`) in QuickJS-in-WASM in a process of its own per call; a stdio upstream stopped as a process group
 - [x] Verified with Claude Code as the client: a granted call, a grant change reaching a live session with no restart, and code mode returning results from one `execute`
 - [x] Upstream skill URIs as `skill://<upstream>/<name>/…`; a behavioural test of the code sandbox's empty environment; an opt-in request log; a systemd unit (34 tests; one test failed twice in full runs and was not identified)
-- [~] Claude Code consumes MCP skills natively (public beta, 2.1.331 or later) when the server speaks MCP revision 2026-07-28 and declares the extension in `server/discover`. Gate does not yet, which is why Claude Code never asked it for `skills/list`. Being fixed against isb's working implementation
+- [x] Skills reach Claude Code over MCP, natively. Gate speaks MCP revision 2026-07-28 (`server/discover`), which is where Claude Code looks for the Skills extension; answering it with an error was why Claude Code never asked. Seen in a real session against Gate: `/skills` listed `gate:house-greeting`, the model used it unprompted, and a revoke or a grant reached the session in half a second with no reconnect. A skill already loaded stays in that conversation (40 tests)
+- [ ] An upstream's renamed skill, and tool calls and code mode over the stateless revision, seen in Claude Code (tests only so far); the 100-skills-per-server limit
 - [x] An export of an agent's granted skills as files, with a digest so an unchanged sync costs one request
-- [ ] Retire lasso's host-side copy of granted skills into a bot's folder once Gate serves them natively: skills are to reach a bot over its MCP connection only
+- [x] Skills reach a bot over its MCP connection only; lasso copies nothing into a bot's folder
 - [ ] `op://` secret references exercised; a real third-party upstream
 - [ ] An OS-level jail around the code sandbox; per-agent rate limits; OAuth to upstreams
 - [ ] Browser and computer use as upstream servers, split out of lasso
