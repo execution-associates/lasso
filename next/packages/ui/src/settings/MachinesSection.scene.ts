@@ -10,8 +10,6 @@ import {
   MachinesSection,
   MachinesSectionMessage,
   RemoveMachine,
-  LoadRoots,
-  SaveRoots,
 } from "./MachinesSection.ts"
 
 const machine = (name: string, fields: Partial<Machine> = {}): Machine => ({
@@ -33,14 +31,7 @@ const table = HtmlLocator.role("table", { name: "Machines" })
 const listed = (machines: ReadonlyArray<Machine>) =>
   MachinesSectionMessage.SucceededListMachines({ machines })
 
-/** The section, its folders read: ~/projects. */
-const opened = () =>
-  Effect.map(HtmlScene.make(MachinesSection, props), (s) =>
-    s.resolve(
-      LoadRoots,
-      MachinesSectionMessage.SucceededLoadRoots({ roots: ["/home/you/projects"] }),
-    ),
-  )
+const opened = () => HtmlScene.make(MachinesSection, props)
 
 describe("MachinesSection", () => {
   it.effect(
@@ -122,31 +113,6 @@ describe("MachinesSection", () => {
         .toHaveValue("")
         .expect(button("Remove giga"))
         .toExist()
-    }),
-  )
-
-  it.effect("the folders to look in are one field, a folder a line, saved when it is left", () =>
-    Effect.gen(function* () {
-      const s = yield* opened()
-      s.resolve(ListMachines, listed([]))
-      const roots = HtmlLocator.role("textbox", { name: "Git repos directories" })
-      s.expect(roots).toHaveValue("/home/you/projects")
-      s.type(roots, "/home/you/projects\n~/code\n")
-      s.blur(roots).expectExact(SaveRoots)
-      assert.deepStrictEqual(s.pending[0]?.command.args, {
-        roots: ["/home/you/projects", "~/code"],
-      })
-      s.resolve(
-        SaveRoots,
-        MachinesSectionMessage.SucceededSaveRoots({
-          roots: ["/home/you/projects", "/home/you/code"],
-        }),
-      ).emitted(
-        SettingsSectionEvents.Changed({ what: "projects" }),
-        SettingsSectionEvents.Noticed({ text: "Saved the folders to look in" }),
-      )
-      // Left again unchanged, nothing is saved.
-      s.blur(roots).expectNone()
     }),
   )
 })

@@ -6,7 +6,7 @@ import { request } from "../api.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
-import { Panel, PanelStack } from "../ui/Panel.ts"
+import { Panel } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { Table, Trunc } from "../ui/Table.ts"
 import { SettingsSectionEvents } from "./events.ts"
@@ -379,63 +379,74 @@ export const ProfilesSection = Html.component({
           ),
         )
     const profiles = model.profiles ?? []
-    return PanelStack(
+    return Panel(
       h,
-      Panel(
-        h,
-        {
-          title: "Profiles",
-          description:
-            "A profile is a set of environment variables for agents or bots that shouldn't use your Claude Code subscription. None runs plain claude.",
-        },
-        model.error !== null && ErrorLine(h, model.error),
-        model.profiles === null && model.error === null
-          ? Empty(h, "Reading the profiles…")
-          : profiles.length === 0
-            ? Empty(h, "No profiles yet: every agent and bot runs plain claude.")
-            : Table(h, {
-                hook: "profiles",
-                label: "Profiles",
-                rowHeader: true,
-                columns: [
-                  { label: "Name" },
-                  { label: "Endpoint" },
-                  { label: "Main model" },
-                  { label: "Actions", hidden: true },
+      {
+        title: "Profiles",
+        hook: "profiles",
+        description:
+          "A profile is a set of environment variables for agents or bots that shouldn't use your Claude Code subscription. None runs plain claude.",
+        actions:
+          model.editing === null
+            ? [Button(h, { label: "Add a profile" }).on("click", M.ClickedAdd())]
+            : [],
+      },
+      model.error !== null && ErrorLine(h, model.error),
+      model.profiles === null && model.error === null
+        ? Empty(h, "Reading the profiles…")
+        : Table(h, {
+            hook: "profiles",
+            label: "Profiles",
+            rowHeader: true,
+            columns: [
+              { label: "Name" },
+              { label: "Endpoint" },
+              { label: "Main model" },
+              { label: "Actions", hidden: true },
+            ],
+            rows: [
+              {
+                key: "none",
+                cells: [
+                  h.span.class("text-13 font-medium text-strong").children("None"),
+                  Trunc(h, "Your Claude Code subscription", "text-13"),
+                  Trunc(h, "Claude Code's own", "text-13 text-muted"),
+                  h.span
+                    .class("text-12 text-muted")
+                    .children("Every agent and bot, unless it names one"),
                 ],
-                rows: profiles.map((profile) => ({
-                  key: profile.name,
-                  cells: [
-                    h.span.class("font-mono text-13 text-strong").children(profile.name),
-                    Trunc(h, endpointText(profile.baseUrl), "text-13"),
-                    Trunc(h, profile.model || "as Claude Code has it", "font-mono text-12"),
-                    model.confirming === profile.name
-                      ? Confirm(h, {
-                          question: `Remove ${profile.name}? Bots that name it run plain claude.`,
-                          yes: "Remove",
-                          confirm: M.ClickedConfirmDelete({ name: profile.name }),
-                          no: "Keep",
-                          cancel: M.ClickedKeep(),
-                        })
-                      : h.span.class("flex items-center gap-3").children(
-                          Button(h, {
-                            kind: "link",
-                            label: "Edit",
-                            ariaLabel: `Edit ${profile.name}`,
-                          }).on("click", M.ClickedEdit({ name: profile.name })),
-                          Button(h, {
-                            kind: "link",
-                            label: "Remove",
-                            ariaLabel: `Remove ${profile.name}`,
-                          }).on("click", M.ClickedDelete({ name: profile.name })),
-                        ),
-                  ],
-                })),
-              }),
-        form,
-        model.editing === null &&
-          h.div.children(Button(h, { label: "Add a profile" }).on("click", M.ClickedAdd())),
-      ),
+              },
+              ...profiles.map((profile) => ({
+                key: profile.name,
+                cells: [
+                  h.span.class("font-mono text-13 text-strong").children(profile.name),
+                  Trunc(h, endpointText(profile.baseUrl), "text-13"),
+                  Trunc(h, profile.model || "as Claude Code has it", "font-mono text-12"),
+                  model.confirming === profile.name
+                    ? Confirm(h, {
+                        question: `Remove ${profile.name}? Bots that name it run plain claude.`,
+                        yes: "Remove",
+                        confirm: M.ClickedConfirmDelete({ name: profile.name }),
+                        no: "Keep",
+                        cancel: M.ClickedKeep(),
+                      })
+                    : h.span.class("flex items-center gap-3").children(
+                        Button(h, {
+                          kind: "link",
+                          label: "Edit",
+                          ariaLabel: `Edit ${profile.name}`,
+                        }).on("click", M.ClickedEdit({ name: profile.name })),
+                        Button(h, {
+                          kind: "link",
+                          label: "Remove",
+                          ariaLabel: `Remove ${profile.name}`,
+                        }).on("click", M.ClickedDelete({ name: profile.name })),
+                      ),
+                ],
+              })),
+            ],
+          }),
+      form,
     )
   },
 })

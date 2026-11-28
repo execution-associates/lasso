@@ -1,493 +1,102 @@
-import { Command, Component, UiSchema } from "@effect/ui"
+import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Provider } from "@lasso/protocol"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
-import {
-  added,
-  ChainKind,
-  draftOf,
-  knownModels,
-  ModelsDraft,
-  moved,
-  profileNameProblem,
-  settingsOf,
-} from "../domain/models.ts"
-import { Tag } from "../ui/Badge.ts"
-import { Button } from "../ui/Button.ts"
-import { fieldClass } from "../ui/Field.ts"
-import { Form, FormRow } from "../ui/FormRow.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
-import { List } from "../ui/Row.ts"
-import { Table } from "../ui/Table.ts"
-import { SettingsSectionEvents } from "./events.ts"
-import { NamingPanel } from "./NamingPanel.ts"
+import { SettingsPart, SettingsSectionEvents } from "./events.ts"
+import { Fallbacks, FallbacksPanel } from "./FallbacksPanel.ts"
+import { Empty, ErrorLine } from "./parts.ts"
+import { ProfilesSection } from "./ProfilesSection.ts"
+import { ProvidersPanel } from "./ProvidersPanel.ts"
+import { SubagentsPanel } from "./SubagentsPanel.ts"
 
-const AgentField = Schema.Literals(["name", "model", "description"])
-
-/** Which chain of which profile, and for a row, which place in it. */
-const chainFields = { profile: Schema.String, chain: ChainKind }
-const rowFields = { ...chainFields, index: Schema.Number }
+/** Every model in the pool that is switched on, as `<provider>/<model>`. */
+export const poolOf = (providers: ReadonlyArray<Provider>): ReadonlyArray<string> =>
+  providers.flatMap((provider) =>
+    provider.models
+      .filter((model) => model.available !== false)
+      .map((model) => `${provider.name}/${model.id}`),
+  )
 
 export const ModelsSectionMessage = UiSchema.TaggedEnum({
-  SucceededLoadModels: { draft: ModelsDraft },
-  FailedLoadModels: { reason: Schema.String },
-  ClickedMakeDefault: { profile: Schema.String },
-  ClickedUnsetDefault: {},
-  UpdatedModelToAdd: { ...chainFields, value: Schema.String },
-  SubmittedModel: chainFields,
-  ClickedMoveUp: rowFields,
-  ClickedMoveDown: rowFields,
-  PressedMoveKey: { ...rowFields, key: Schema.Literals(["ArrowUp", "ArrowDown"]) },
-  ClickedRemoveModel: rowFields,
-  UpdatedProfileName: { value: Schema.String },
-  SubmittedProfile: {},
-  ClickedDeleteProfile: { name: Schema.String },
-  ClickedKeepProfile: {},
-  ClickedConfirmDeleteProfile: { name: Schema.String },
-  ClickedAddAgent: {},
-  ClickedRemoveAgent: { index: Schema.Number },
-  UpdatedAgent: { index: Schema.Number, field: AgentField, value: Schema.String },
-  ChangedAgent: {},
-  SucceededSaveModels: { draft: ModelsDraft },
-  FailedSaveModels: { reason: Schema.String },
-  NoticedNaming: { text: Schema.String },
+  SucceededLoadFallbacks: { fallbacks: Fallbacks },
+  FailedLoadFallbacks: { reason: Schema.String },
+  SavedFallbacks: { fallbacks: Fallbacks },
+  Noticed: { text: Schema.String },
+  Changed: { what: SettingsPart },
 })
-export type ModelsSectionMessage = typeof ModelsSectionMessage.Type
+const M = ModelsSectionMessage
 
-export const LoadModels = Command.make("settings/LoadModels", {}, () =>
+const decode = Schema.decodeUnknownSync(Fallbacks)
+
+export const LoadFallbacks = Command.make("settings/LoadFallbacks", {}, () =>
   Effect.promise(async () => {
-    const answer = await request("GET", "/api/models")
-    if (!answer.ok) return ModelsSectionMessage.FailedLoadModels({ reason: answer.reason })
+    const answer = await request("GET", "/api/fallbacks")
+    if (!answer.ok) return M.FailedLoadFallbacks({ reason: answer.reason })
     try {
-      return ModelsSectionMessage.SucceededLoadModels({ draft: draftOf(answer.body) })
+      return M.SucceededLoadFallbacks({ fallbacks: decode(answer.body) })
     } catch {
-      return ModelsSectionMessage.FailedLoadModels({ reason: "lasso's answer made no sense" })
+      return M.FailedLoadFallbacks({ reason: "lasso's answer made no sense" })
     }
   }),
 )
 
-/**
- * Sends the whole of the settings; the server's answer is what it kept.
- * Saves run one after another, so the last one sent is the one that stays.
- */
-export const SaveModels = Command.make(
-  "settings/SaveModels",
-  { args: { draft: ModelsDraft }, mode: "queue" },
-  ({ draft }) =>
-    Effect.promise(async () => {
-      const answer = await request("PUT", "/api/models", settingsOf(draft))
-      if (!answer.ok) return ModelsSectionMessage.FailedSaveModels({ reason: answer.reason })
-      try {
-        return ModelsSectionMessage.SucceededSaveModels({ draft: draftOf(answer.body) })
-      } catch {
-        return ModelsSectionMessage.FailedSaveModels({ reason: "lasso's answer made no sense" })
-      }
-    }),
-)
-
-const chainKey = (profile: string, chain: ChainKind) => `${profile}/${chain}`
+const relay = {
+  Noticed: ({ text }: { readonly text: string }) => M.Noticed({ text }),
+  Changed: ({ what }: { readonly what: SettingsPart }) => M.Changed({ what }),
+}
 
 /**
- * Puts the keyboard back on a chain's row once it has moved, so Alt+Up can be
- * pressed again. Rows come and go with the list, so no ref can name one.
- */
-export const FocusChainRow = Command.make(
-  "settings/FocusChainRow",
-  { args: rowFields },
-  ({ profile, chain, index }) =>
-    Effect.sync(() => {
-      requestAnimationFrame(() => {
-        document
-          .querySelector<HTMLElement>(
-            `[data-chain="${chainKey(profile, chain)}"][data-index="${index}"]`,
-          )
-          ?.focus()
-      })
-      return Component.noop
-    }),
-)
-
-const ModelsSectionProps = Schema.Struct({
-  providers: Schema.Array(Provider),
-  /** The bots and the profile each names: null follows the default, `none` is no fallbacks. */
-  bots: Schema.Array(Schema.Struct({ name: Schema.String, profile: Schema.NullOr(Schema.String) })),
-})
-
-const ModelsSectionModel = Schema.Struct({
-  /** Null until the settings have been read. */
-  draft: Schema.NullOr(ModelsDraft),
-  loadError: Schema.NullOr(Schema.String),
-  /** What is typed in each chain's "add" box, by profile and chain. */
-  adding: Schema.Record(Schema.String, Schema.String),
-  newProfile: Schema.String,
-  /** Why the new profile's name was refused. */
-  profileProblem: Schema.NullOr(Schema.String),
-  /** The profile whose deletion waits for a second press. */
-  deleting: Schema.NullOr(Schema.String),
-  /** Saves sent and not yet answered. */
-  saves: Schema.Number,
-  /** The server's refusal of the last save, in its own words. */
-  error: Schema.NullOr(Schema.String),
-})
-
-type Draft = typeof ModelsDraft.Type
-
-const withChain = (
-  draft: Draft,
-  name: string,
-  chain: ChainKind,
-  change: (models: ReadonlyArray<string>) => ReadonlyArray<string>,
-): Draft => ({
-  ...draft,
-  profiles: draft.profiles.map((profile) =>
-    profile.name === name ? { ...profile, [chain]: change(profile[chain]) } : profile,
-  ),
-})
-
-const chainOf = (draft: Draft | null, name: string, chain: ChainKind): ReadonlyArray<string> =>
-  draft?.profiles.find((profile) => profile.name === name)?.[chain] ?? []
-
-const tokens = (n: number | undefined) =>
-  n === undefined ? "" : n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n / 1024)}K`
-
-/**
- * Settings › Models: the profiles the lasso Claude Code mod follows, each
- * with its three chains, which one is the default, the subagent types, and
- * the providers lasso's own gateway serves. Every change is saved as it is
- * made; a text field is saved when it is left.
+ * Settings › Models: where models come from (Providers), the environments
+ * agents and bots run with off the subscription (Profiles), the subagent
+ * types any session with the lasso mod launches (Subagents), and each
+ * model's fallbacks, which go wherever the model is used (Fallbacks).
  */
 export const ModelsSection = Html.component({
   name: "ModelsSection",
-  props: ModelsSectionProps,
-  model: ModelsSectionModel,
+  props: Schema.Struct({ providers: Schema.Array(Provider), now: Schema.Number }),
+  model: Schema.Struct({
+    fallbacks: Schema.NullOr(Fallbacks),
+    error: Schema.NullOr(Schema.String),
+  }),
   message: ModelsSectionMessage,
   events: SettingsSectionEvents,
   restore: false,
 }).make({
-  init: ($) =>
-    $.set({
-      draft: null,
-      loadError: null,
-      adding: {},
-      newProfile: "",
-      profileProblem: null,
-      deleting: null,
-      saves: 0,
-      error: null,
-    }).run(LoadModels.make()),
+  init: ($) => $.set({ fallbacks: null, error: null }).run(LoadFallbacks.make()),
   update: {
-    SucceededLoadModels: ($, { draft }) => $.evolve({ draft, loadError: null }),
-    FailedLoadModels: ($, { reason }) => $.evolve({ loadError: reason }),
-    ClickedMakeDefault: ($, { profile }) => {
-      const draft = $.model.draft
-      if (draft === null || draft.active === profile) return $.model
-      const next = { ...draft, active: profile }
-      return $.evolve({ draft: next, saves: (n) => n + 1 }).run(SaveModels.make({ draft: next }))
-    },
-    ClickedUnsetDefault: ($) => {
-      const draft = $.model.draft
-      if (draft === null || draft.active === null) return $.model
-      const next = { ...draft, active: null }
-      return $.evolve({ draft: next, saves: (n) => n + 1 }).run(SaveModels.make({ draft: next }))
-    },
-    UpdatedModelToAdd: ($, { profile, chain, value }) =>
-      $.evolve({ adding: (all) => ({ ...all, [chainKey(profile, chain)]: value }) }),
-    SubmittedModel: ($, { profile, chain }) => {
-      const key = chainKey(profile, chain)
-      const id = ($.model.adding[key] ?? "").trim()
-      const draft = $.model.draft
-      if (draft === null || id === "") return $.model
-      const next = withChain(draft, profile, chain, (models) => added(models, id))
-      return $.evolve({
-        draft: next,
-        adding: (all) => ({ ...all, [key]: "" }),
-        saves: (n) => n + 1,
-      }).run(SaveModels.make({ draft: next }))
-    },
-    ClickedMoveUp: ($, { profile, chain, index }) => {
-      const draft = $.model.draft
-      if (draft === null) return $.model
-      const next = withChain(draft, profile, chain, (models) => moved(models, index, -1))
-      return $.evolve({ draft: next, saves: (n) => n + 1 }).run(SaveModels.make({ draft: next }))
-    },
-    ClickedMoveDown: ($, { profile, chain, index }) => {
-      const draft = $.model.draft
-      if (draft === null) return $.model
-      const next = withChain(draft, profile, chain, (models) => moved(models, index, 1))
-      return $.evolve({ draft: next, saves: (n) => n + 1 }).run(SaveModels.make({ draft: next }))
-    },
-    PressedMoveKey: ($, { profile, chain, index, key }) => {
-      const draft = $.model.draft
-      const by = key === "ArrowUp" ? -1 : 1
-      const to = index + by
-      // At either end there is nowhere to go, and the row keeps the keyboard.
-      if (draft === null || to < 0 || to >= chainOf(draft, profile, chain).length) return $.model
-      const next = withChain(draft, profile, chain, (models) => moved(models, index, by))
-      return $.evolve({ draft: next, saves: (n) => n + 1 })
-        .run(SaveModels.make({ draft: next }))
-        .run(FocusChainRow.make({ profile, chain, index: to }))
-    },
-    ClickedRemoveModel: ($, { profile, chain, index }) => {
-      const draft = $.model.draft
-      if (draft === null) return $.model
-      const next = withChain(draft, profile, chain, (models) =>
-        models.filter((_, at) => at !== index),
-      )
-      return $.evolve({ draft: next, saves: (n) => n + 1 }).run(SaveModels.make({ draft: next }))
-    },
-    UpdatedProfileName: ($, { value }) => $.evolve({ newProfile: value, profileProblem: null }),
-    SubmittedProfile: ($) => {
-      const draft = $.model.draft
-      const name = $.model.newProfile.trim()
-      if (draft === null) return $.model
-      const problem = profileNameProblem(draft, name)
-      if (problem !== null) return $.evolve({ profileProblem: problem })
-      const next = {
-        ...draft,
-        profiles: [...draft.profiles, { name, session: [], subagent: [], fast: [] }],
-      }
-      return $.evolve({ draft: next, newProfile: "", saves: (n) => n + 1 }).run(
-        SaveModels.make({ draft: next }),
-      )
-    },
-    ClickedDeleteProfile: ($, { name }) =>
-      $.model.draft?.active === name ? $.model : $.evolve({ deleting: name }),
-    ClickedKeepProfile: ($) => $.evolve({ deleting: null }),
-    // The default profile stays: sessions are following it.
-    ClickedConfirmDeleteProfile: ($, { name }) => {
-      const draft = $.model.draft
-      if (draft === null || draft.active === name) return $.evolve({ deleting: null })
-      const next = {
-        ...draft,
-        profiles: draft.profiles.filter((profile) => profile.name !== name),
-      }
-      return $.evolve({ draft: next, deleting: null, saves: (n) => n + 1 }).run(
-        SaveModels.make({ draft: next }),
-      )
-    },
-    // An empty row is no agent, so adding one saves nothing yet.
-    ClickedAddAgent: ($) =>
-      $.evolve({
-        draft: (draft) =>
-          draft && {
-            ...draft,
-            agents: [...draft.agents, { name: "", model: "", description: "", rest: {} }],
-          },
-      }),
-    ClickedRemoveAgent: ($, { index }) => {
-      const draft = $.model.draft
-      if (draft === null) return $.model
-      const next = { ...draft, agents: draft.agents.filter((_, at) => at !== index) }
-      return $.evolve({ draft: next, saves: (n) => n + 1 }).run(SaveModels.make({ draft: next }))
-    },
-    UpdatedAgent: ($, { index, field, value }) =>
-      $.evolve({
-        draft: (draft) =>
-          draft && {
-            ...draft,
-            agents: draft.agents.map((agent, at) =>
-              at === index ? { ...agent, [field]: value } : agent,
-            ),
-          },
-      }),
-    ChangedAgent: ($) =>
-      $.model.draft === null
-        ? $.model
-        : $.evolve({ saves: (n) => n + 1 }).run(SaveModels.make({ draft: $.model.draft })),
-    // While later saves are on their way, the screen keeps what the person made.
-    SucceededSaveModels: ($, { draft }) =>
-      $.model.saves > 1
-        ? $.evolve({ saves: (n) => n - 1 })
-        : $.evolve({ draft, saves: 0, error: null }).emit(
-            SettingsSectionEvents.Changed({ what: "models" }),
-            SettingsSectionEvents.Noticed({
-              text: "Saved the models. Sessions pick this up at their next turn.",
-            }),
-          ),
-    // The draft stays as the person left it, with the server's own words.
-    FailedSaveModels: ($, { reason }) =>
-      $.evolve({ saves: (n) => Math.max(0, n - 1), error: reason }),
-    NoticedNaming: ($, { text }) => $.emit(SettingsSectionEvents.Noticed({ text })),
+    SucceededLoadFallbacks: ($, { fallbacks }) => $.evolve({ fallbacks, error: null }),
+    FailedLoadFallbacks: ($, { reason }) => $.evolve({ error: reason }),
+    SavedFallbacks: ($, { fallbacks }) =>
+      $.evolve({ fallbacks }).emit(SettingsSectionEvents.Changed({ what: "models" })),
+    Noticed: ($, { text }) => $.emit(SettingsSectionEvents.Noticed({ text })),
+    // A change of providers can change every picker: the fallbacks are read again too.
+    Changed: ($, { what }) =>
+      $.run(LoadFallbacks.make()).emit(SettingsSectionEvents.Changed({ what })),
   },
   view: (h, model) => {
-    const props = h.props
-    const draft = model.draft
-    if (draft === null) {
-      return PanelStack(
-        h,
-        Panel(
-          h,
-          { title: "Models" },
-          model.loadError !== null
-            ? h.p.class("empty text-13 text-bad").attr("role", "alert").children(model.loadError)
-            : h.p.class("empty text-13 text-muted").children("Reading the model settings…"),
-        ),
-      )
-    }
-    const suggestions = h.id("known-models")
-    const known = [
-      ...new Set([
-        ...props.providers.flatMap((provider) =>
-          provider.models.map((one) => `${provider.name}/${one.id}`),
-        ),
-        ...knownModels(draft),
-      ]),
-    ]
-
-    const agentField = (
-      index: number,
-      field: "name" | "model" | "description",
-      current: string,
-      options: {
-        readonly label: string
-        readonly placeholder: string
-        readonly mono: boolean
-        readonly list?: boolean
-      },
-    ) =>
-      h.input
-        .class(fieldClass(options.mono ? "flex-1 font-mono" : "flex-1"))
-        .attr("aria-label", `Subagent ${index + 1} ${options.label}`)
-        .attr("list", options.list ? suggestions : undefined)
-        .attr("autocomplete", "off")
-        .attr("autocapitalize", options.mono ? "none" : undefined)
-        .attr("spellcheck", options.mono ? "false" : undefined)
-        .attr("placeholder", options.placeholder)
-        .value(current)
-        .on("input", ({ value }) => ModelsSectionMessage.UpdatedAgent({ index, field, value }))
-        .on("change", ModelsSectionMessage.ChangedAgent())
-
+    const { providers, now } = h.props
+    const models = poolOf(providers)
+    const chains = model.fallbacks?.chains ?? {}
     return PanelStack(
       h,
-      model.error !== null &&
-        h.p.class("text-13 text-bad").attr("role", "alert").children(model.error),
-      Panel(
-        h,
-        {
-          title: "Subagent types",
-          description: "Offered to a session as lasso:<name>, on the model it names.",
-          actions: [
-            Button(h, { label: "Add a subagent type" }).on(
-              "click",
-              ModelsSectionMessage.ClickedAddAgent(),
-            ),
-          ],
-        },
-        draft.agents.length === 0
-          ? h.p.class("empty text-13 text-muted").children("None yet.")
-          : List(
-              h,
-              { hook: "plain-list", divided: true, label: "Subagent types" },
-              ...draft.agents.map((agent, index) =>
-                h.li
-                  .key(String(index))
-                  .class(
-                    "plain-row flex min-w-0 flex-wrap items-center gap-2 py-2 first:pt-0 last:pb-0",
-                  )
-                  .children(
-                    agentField(index, "name", agent.name, {
-                      label: "name",
-                      placeholder: "name",
-                      mono: true,
-                    }),
-                    agentField(index, "model", agent.model, {
-                      label: "model",
-                      placeholder: "Model id",
-                      mono: true,
-                      list: true,
-                    }),
-                    agentField(index, "description", agent.description, {
-                      label: "description",
-                      placeholder: "When to hand work to it",
-                      mono: false,
-                    }),
-                    Button(h, {
-                      kind: "link",
-                      label: "Remove",
-                      ariaLabel: `Remove subagent ${index + 1}`,
-                    }).on("click", ModelsSectionMessage.ClickedRemoveAgent({ index })),
-                  ),
-              ),
-            ),
-      ),
-      NamingPanel(h, {
-        props: {},
-        onEmit: { Noticed: ({ text }) => ModelsSectionMessage.NoticedNaming({ text }) },
-      }),
-      Panel(
-        h,
-        {
-          title: "Providers",
-          label: "Providers",
-          description: "Served to sessions by lasso's own model gateway.",
-        },
-        props.providers.length === 0
-          ? h.p.class("empty text-13 text-muted").children("No providers yet.")
-          : h.div.class("providers flex flex-col divide-y divide-line").children(
-              props.providers.map((provider) =>
-                h.article
-                  .key(provider.name)
-                  .class("provider flex flex-col gap-3 py-4 last:pb-0")
-                  .children(
-                    h.header
-                      .class("provider-head flex flex-wrap items-center gap-2")
-                      .children(
-                        h.h3
-                          .class("provider-name font-mono text-13 font-medium text-strong")
-                          .children(provider.name),
-                        Tag(
-                          h,
-                          provider.api === "codex"
-                            ? "ChatGPT login · found on this machine"
-                            : provider.api === "anthropic"
-                              ? "Anthropic API"
-                              : "OpenAI chat",
-                        ),
-                      ),
-                    Form(
-                      h,
-                      FormRow(
-                        h,
-                        { label: "Base URL" },
-                        h.span
-                          .class("min-w-0 truncate-1 font-mono text-12")
-                          .attr("title", provider.baseUrl)
-                          .children(provider.baseUrl),
-                      ),
-                      FormRow(
-                        h,
-                        { label: "Key" },
-                        h.span.class("min-w-0 truncate-1 font-mono text-12").children(provider.key),
-                      ),
-                    ),
-                    Table(h, {
-                      label: `${provider.name} models`,
-                      columns: [
-                        { label: "Model" },
-                        { label: "Context", num: true },
-                        { label: "Output", num: true },
-                        { label: "Reasoning" },
-                      ],
-                      rows: provider.models.map((one) => ({
-                        key: one.id,
-                        cells: [
-                          h.span.class("font-mono text-12").children(one.id),
-                          tokens(one.contextWindow),
-                          tokens(one.maxOutputTokens),
-                          one.reasoning
-                            ? one.reasoningEfforts && one.reasoningEfforts.length > 0
-                              ? one.reasoningEfforts.join(", ")
-                              : "Yes"
-                            : h.span.class("text-muted").children("No"),
-                        ],
-                      })),
-                    }),
-                  ),
-              ),
-            ),
-      ),
-      h.datalist.id(suggestions).children(known.map((id) => h.option.key(id).attr("value", id))),
+      ProvidersPanel(h, { props: { providers }, onEmit: relay }),
+      ProfilesSection(h, { props: { providers }, onEmit: relay }),
+      SubagentsPanel(h, { props: { models, chains }, onEmit: relay }),
+      model.fallbacks === null
+        ? Panel(
+            h,
+            { title: "Fallbacks", hook: "fallbacks" },
+            model.error !== null ? ErrorLine(h, model.error) : Empty(h, "Reading the fallbacks…"),
+          )
+        : FallbacksPanel(h, {
+            props: { fallbacks: model.fallbacks, models, now },
+            onEmit: {
+              Noticed: relay.Noticed,
+              Saved: ({ fallbacks }) => M.SavedFallbacks({ fallbacks }),
+            },
+          }),
     )
   },
 })

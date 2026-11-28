@@ -15,6 +15,7 @@ import {
 } from "./NamingPanel.ts"
 
 const naming: NamingSettings = {
+  pool: "",
   baseUrl: "https://api.deepseek.com/v1",
   model: "deepseek-chat",
   key: "DEEPSEEK_API_KEY",
@@ -30,21 +31,21 @@ const combo = (name: string) => HtmlLocator.role("combobox", { name })
 const toggle = (name: string) => HtmlLocator.role("switch", { name })
 
 const loaded = (from: NamingSettings = naming) =>
-  Effect.map(HtmlScene.make(NamingPanel, {}), (s) =>
+  Effect.map(HtmlScene.make(NamingPanel, { models: [], chains: {} }), (s) =>
     s.resolve(LoadNaming, NamingPanelMessage.SucceededLoadNaming({ naming: from })),
   )
 
 describe("NamingPanel", () => {
   it.effect("reads the settings: the endpoint, its key's reference, its model, the fallback", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(NamingPanel, {})
+      const s = yield* HtmlScene.make(NamingPanel, { models: [], chains: {} })
       s.expect(Locator.text("Reading the naming settings…")).toExist()
       s.resolve(LoadNaming, NamingPanelMessage.SucceededLoadNaming({ naming }))
         .expect(field("Endpoint"))
         .toHaveValue("https://api.deepseek.com/v1")
         .expect(field("API key"))
         .toHaveValue("DEEPSEEK_API_KEY")
-        .expect(combo("Model"))
+        .expect(combo("Endpoint model"))
         .toHaveValue("deepseek-chat")
         .expect(combo("Then"))
         .toHaveValue("claude")
@@ -60,7 +61,7 @@ describe("NamingPanel", () => {
       const s = yield* loaded(none)
       s.type(field("Endpoint"), "https://api.openai.com/v1")
         .type(field("API key"), "op://vault/openai/key")
-        .type(combo("Model"), "gpt-5-mini")
+        .type(combo("Endpoint model"), "gpt-5-mini")
         .click(button("Save endpoint"))
         .expectExact(SaveNaming)
       const saved = {
@@ -144,5 +145,33 @@ describe("NamingPanel", () => {
         .expect(HtmlLocator.role("status"))
         .toHaveText("Nothing to ask: agents keep their default names.")
     }),
+  )
+
+  it.effect(
+    "a pool model is picked over the endpoint, which then hides, and its fallbacks are named",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(NamingPanel, {
+          models: ["refuseless/glm-5.3", "codex/gpt-6.2-sol"],
+          chains: { "refuseless/glm-5.3": ["codex/gpt-6.2-sol"] },
+        })
+        s.resolve(LoadNaming, NamingPanelMessage.SucceededLoadNaming({ naming }))
+        s.change(combo("Model"), "refuseless/glm-5.3").expectExact(SaveNaming)
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          naming: { ...naming, pool: "refuseless/glm-5.3" },
+        })
+        s.resolve(
+          SaveNaming,
+          NamingPanelMessage.SucceededSaveNaming({
+            naming: { ...naming, pool: "refuseless/glm-5.3" },
+          }),
+        ).emitted(NamingPanelEvents.Noticed({ text: "Saved naming." }))
+        s.expect(field("Endpoint")).toBeAbsent()
+        s.expect(
+          Locator.text(
+            "Asked through lasso's gateway; its fallbacks: codex/gpt-6.2-sol, then claude -p.",
+          ),
+        ).toExist()
+      }),
   )
 })
