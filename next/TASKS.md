@@ -40,7 +40,11 @@ The work spans three repositories:
 ### Mod (`lasso` Claude Code mod)
 
 - [x] Status needs no mod: Claude Code reports idle, working, blocked and done to herdr-core by itself, with the question or a one-line summary as the message (verified with a real session; permission prompts not yet seen)
-- [ ] Model profiles with fallbacks for the session and for subagents, replacing the subagent-models mod
+- [x] Model profiles with fallbacks for the session, subagents and the small/fast model, replacing the subagent-models mod (`next/mod`, configured in `~/.config/lasso/models.json`)
+- [x] `lasso:<name>` agents on gateway models, the gateway sign-in pane and `/lasso` (`login`, `logout`, `status`, `profile <name>`)
+- [x] Channel tools (`mcp__parley__*`) described not deferred
+- [ ] Settings screen for `models.json` (schema: `next/mod/models.schema.json`)
+- [ ] Try the mod against the hosted gateway and real Anthropic failures (verified against a fake gateway only)
 - [ ] Send questions and permission prompts to the Now queue and type the answer back
 - [ ] Checkouts through the mod's `vcs.isolate` and `vcs.release` hooks
 
