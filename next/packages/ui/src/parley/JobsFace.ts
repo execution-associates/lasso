@@ -5,6 +5,12 @@ import { request } from "../api.ts"
 import { JobForm, JobRow } from "../bot/JobForm.ts"
 import { clockIn } from "../domain/parley.ts"
 import { agoLong, describeCron } from "../domain/time.ts"
+import { Badge, Tag } from "../ui/Badge.ts"
+import { Button } from "../ui/Button.ts"
+import { cx } from "../ui/cx.ts"
+import { Panel, PanelStack } from "../ui/Panel.ts"
+import { SwitchBare } from "../ui/Switch.ts"
+import { Table, type TableRow } from "../ui/Table.ts"
 
 export const JobsFaceMessage = UiSchema.TaggedEnum({
   Ticked: {},
@@ -21,6 +27,8 @@ export const JobsFaceMessage = UiSchema.TaggedEnum({
   FailedJob: { reason: Schema.String },
   CreatedJobForm: { job: JobRow },
 })
+
+type JobsFaceMessage = typeof JobsFaceMessage.Type
 
 export const JobsFaceEvents = UiSchema.TaggedEnum({
   /** A line for the shell's notice: a job added, handed over or deleted. */
@@ -186,139 +194,135 @@ export const JobsFace = Html.component({
   view: (h, model) => {
     const { bot, running, now } = h.props
     const jobs = model.jobs
-    const row = (job: JobRow) => {
+    const sep = () => h.span.class("sep mx-2").attr("aria-hidden", "true").children("·")
+    const row = (job: JobRow): TableRow<JobsFaceMessage> => {
       const failed = failedStatus(job.last_status)
       const watch = job.command !== undefined && job.command !== ""
-      return h.tr
-        .key(job.id)
-        .class(!job.enabled && "row-off")
-        .children(
-          h.td.children(
-            h.label.class("switch switch-bare").children(
-              h.input
-                .attr("type", "checkbox")
-                .attr("role", "switch")
-                .attr("aria-label", `${job.name} on`)
-                .class("switch-input")
-                .checked(job.enabled)
-                .on("change", ({ checked }) =>
-                  JobsFaceMessage.ToggledEnabled({ id: job.id, enabled: checked }),
-                ),
-              h.span.class("switch-track").attr("aria-hidden", "true"),
-            ),
-          ),
-          h.td.children(
-            h.div
-              .class("job-name")
-              .children(job.name, watch && h.span.class("tag").children("Watch")),
-            h.div
-              .class("job-message")
-              .children(watch ? h.span.class("mono").children(job.command ?? "") : job.message),
-          ),
-          h.td.children(
-            h.div.children(describeCron(job.cron)),
-            h.div.class("mono muted small").children(`${job.cron} · ${job.time_zone}`),
-          ),
-          h.td
-            .class("nowrap")
-            .children(
-              !job.enabled
-                ? h.span.class("muted").children("Off")
-                : !running
-                  ? h.span.class("muted").children("Bot stopped")
-                  : job.next_run === undefined
-                    ? h.span.class("muted").children("No next run")
-                    : clockIn(job.next_run, job.time_zone),
-            ),
-          h.td.children(
-            h.div.class("job-result", failed && "text-error").children(
-              resultOf(job.last_status),
-              failed &&
-                h.button
-                  .class("link-button job-retry")
-                  .attr("type", "button")
-                  .disabled(!running)
-                  .on("click", JobsFaceMessage.ClickedRun({ id: job.id }))
-                  .children("Retry"),
-            ),
-            job.last_run !== undefined &&
-              h.div.class("muted small").children(agoLong(now, Date.parse(job.last_run))),
-          ),
-          h.td.class("cell-action").children(
-            model.deleting === job.id
-              ? h.span.class("inline-confirm").children(
-                  `Delete ${job.name}?`,
-                  h.button
-                    .class("button button-small button-primary")
-                    .attr("type", "button")
-                    .on("click", JobsFaceMessage.ClickedConfirmDelete({ id: job.id }))
-                    .children("Delete"),
-                  h.button
-                    .class("button button-small button-quiet")
-                    .attr("type", "button")
-                    .on("click", JobsFaceMessage.ClickedKeep())
-                    .children("Keep"),
-                )
-              : [
-                  h.button
-                    .class("button button-small button-quiet job-run")
-                    .attr("type", "button")
-                    .attr("aria-label", `Run ${job.name} now`)
-                    .disabled(!running || job.last_status === "running")
-                    .on("click", JobsFaceMessage.ClickedRun({ id: job.id }))
-                    .children(job.last_status === "running" ? "Running…" : "Run now"),
-                  h.button
-                    .class("link-button job-delete")
-                    .attr("type", "button")
-                    .attr("aria-label", `Delete ${job.name}`)
-                    .on("click", JobsFaceMessage.ClickedDelete({ id: job.id }))
-                    .children("Delete"),
-                ],
-          ),
+      const next = !job.enabled
+        ? h.span.class("text-muted").children("Off")
+        : !running
+          ? h.span.class("text-muted").children("Bot stopped")
+          : job.next_run === undefined
+            ? h.span.class("text-muted").children("No next run")
+            : h.span.children(`next ${clockIn(job.next_run, job.time_zone)}`)
+      const result = () =>
+        h.div.class("job-result flex flex-wrap items-center gap-2", failed && "text-bad").children(
+          resultOf(job.last_status),
+          failed &&
+            Button(h, { kind: "link", label: "Retry", hook: "job-retry" })
+              .disabled(!running)
+              .on("click", JobsFaceMessage.ClickedRun({ id: job.id })),
         )
-    }
-    return h.div.class("jobs").children(
-      h.div
-        .class("list-head")
-        .children(
-          h.h2
-            .class("list-title")
-            .children(
-              "Jobs",
-              jobs !== null && h.span.class("list-count").children(String(jobs.length)),
-            ),
-        ),
-      model.error !== null && h.p.class("text-error").attr("role", "alert").children(model.error),
-      jobs === null
-        ? h.p.class("empty").children("Reading the jobs…")
-        : jobs.length === 0
-          ? h.p
-              .class("empty")
-              .children(
-                `No jobs yet. A job hands ${bot} a prompt on a schedule, on the clock of the zone you name.`,
+      const ran = () =>
+        job.last_run !== undefined &&
+        h.span.class("text-12 text-muted").children(agoLong(now, Date.parse(job.last_run)))
+      return {
+        key: job.id,
+        hook: cx(!job.enabled && "row-off"),
+        muted: !job.enabled,
+        cells: [
+          SwitchBare(h, {
+            on: job.enabled,
+            label: `${job.name} on`,
+            message: JobsFaceMessage.ToggledEnabled({ id: job.id, enabled: !job.enabled }),
+          }),
+          h.div.class("flex min-w-0 flex-col gap-1").children(
+            h.div
+              .class(
+                "job-name flex items-center gap-2 font-medium",
+                job.enabled ? "text-strong" : "text-muted",
               )
-          : h.div.class("table-wrap").children(
-              h.table
-                .class("table jobs-table")
-                .attr("aria-label", "Jobs")
+              .children(job.name, watch && Tag(h, "Watch")),
+            h.div
+              .class("job-message max-w-prose text-12 text-muted")
+              .children(
+                watch ? h.span.class("font-mono").children(job.command ?? "") : job.message,
+              ),
+            h.div
+              .class("job-when text-12 text-ink")
+              .children(
+                describeCron(job.cron),
+                sep(),
+                h.span.class("font-mono whitespace-nowrap text-muted").children(job.cron),
+                sep(),
+                h.span.class("font-mono whitespace-nowrap text-muted").children(job.time_zone),
+                sep(),
+                next,
+              ),
+            // The Last result column, where the panel is too narrow for it.
+            h.div
+              .class("hidden flex-col gap-1 text-12 @max-narrow/panel:flex")
+              .children(result(), ran()),
+          ),
+          h.div.class("flex flex-col gap-1").children(result(), ran()),
+          model.deleting === job.id
+            ? h.span
+                .class("inline-confirm flex flex-wrap items-center justify-end gap-2")
                 .children(
-                  h.thead.children(
-                    h.tr.children(
-                      h.th
-                        .attr("scope", "col")
-                        .children(h.span.class("visually-hidden").children("On")),
-                      h.th.attr("scope", "col").children("Job"),
-                      h.th.attr("scope", "col").children("When"),
-                      h.th.attr("scope", "col").children("Next run"),
-                      h.th.attr("scope", "col").children("Last result"),
-                      h.th
-                        .attr("scope", "col")
-                        .children(h.span.class("visually-hidden").children("Run")),
-                    ),
+                  h.span.class("text-13 text-ink").children(`Delete ${job.name}?`),
+                  Button(h, { kind: "primary", label: "Delete" }).on(
+                    "click",
+                    JobsFaceMessage.ClickedConfirmDelete({ id: job.id }),
                   ),
-                  h.tbody.children(jobs.map(row)),
-                ),
+                  Button(h, { kind: "quiet", label: "Keep" }).on(
+                    "click",
+                    JobsFaceMessage.ClickedKeep(),
+                  ),
+                )
+            : h.span.class("cell-action flex items-center justify-end gap-3").children(
+                Button(h, {
+                  label: job.last_status === "running" ? "Running…" : "Run now",
+                  hook: "job-run",
+                  ariaLabel: `Run ${job.name} now`,
+                })
+                  .disabled(!running || job.last_status === "running")
+                  .on("click", JobsFaceMessage.ClickedRun({ id: job.id })),
+                Button(h, {
+                  kind: "link",
+                  label: "Delete",
+                  hook: "job-delete",
+                  ariaLabel: `Delete ${job.name}`,
+                }).on("click", JobsFaceMessage.ClickedDelete({ id: job.id })),
+              ),
+        ],
+      }
+    }
+    return PanelStack(
+      h,
+      Panel(
+        h,
+        {
+          title: h.span
+            .class("flex items-center gap-2")
+            .children(
+              h.span.children("Jobs"),
+              jobs !== null && Badge(h, String(jobs.length), "neutral", "list-count"),
             ),
+          label: "Jobs",
+          hook: "jobs",
+        },
+        model.error !== null &&
+          h.p.class("text-13 text-bad").attr("role", "alert").children(model.error),
+        jobs === null
+          ? h.p.class("empty text-13 text-muted").children("Reading the jobs…")
+          : jobs.length === 0
+            ? h.p
+                .class("empty text-13 text-muted")
+                .children(
+                  `No jobs yet. A job hands ${bot} a prompt on a schedule, on the clock of the zone you name.`,
+                )
+            : Table(h, {
+                hook: "jobs-table",
+                label: "Jobs",
+                columns: [
+                  { label: "On", hidden: true },
+                  { label: "Job", wrap: true },
+                  { label: "Last result", narrow: false },
+                  { label: "Run", hidden: true, num: true },
+                ],
+                rows: jobs.map(row),
+              }),
+      ),
       JobForm(h, {
         key: bot,
         props: { bot },

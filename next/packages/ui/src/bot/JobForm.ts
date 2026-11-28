@@ -5,6 +5,11 @@ import { request } from "../api.ts"
 import { clockIn, PreviewAnswer } from "../domain/parley.ts"
 import { browserZone, zoneKnown } from "../domain/schedule.ts"
 import { cronOfWords, describeCron } from "../domain/time.ts"
+import { Button } from "../ui/Button.ts"
+import { areaClass, fieldClass } from "../ui/Field.ts"
+import { Form, FormRow } from "../ui/FormRow.ts"
+import { Panel } from "../ui/Panel.ts"
+import { Switch } from "../ui/Switch.ts"
 
 /** A job as parley lists it, with the command a watch runs when parley keeps one. */
 export const JobRow = Schema.Struct({
@@ -208,11 +213,10 @@ export const JobForm = Html.component({
       return h.div
         .class("jobform-closed")
         .children(
-          h.button
-            .class("button")
-            .attr("type", "button")
-            .on("click", JobFormMessage.ClickedOpen())
-            .children("Add a job"),
+          Button(h, { label: "Add a job", hook: "bg-plate" }).on(
+            "click",
+            JobFormMessage.ClickedOpen(),
+          ),
         )
     }
     const cron = cronOfWords(model.schedule)
@@ -220,119 +224,137 @@ export const JobForm = Html.component({
     const preview =
       ask !== null && model.preview?.key === previewKey(ask.cron, ask.zone) ? model.preview : null
     const zoneBad = model.zone.trim() !== "" && !zoneKnown(model.zone.trim())
-    return h.form
-      .class("panel jobform")
-      .attr("aria-label", "Add a job")
-      .attr("novalidate", "")
-      .on("submit", JobFormMessage.SubmittedForm(), { preventDefault: true })
-      .children(
-        h.div.class("jobform-grid").children(
-          h.div.class("fieldset").children(
-            h.label.class("field-label").attr("for", h.id("name")).children("Name"),
-            h.input
-              .id(h.id("name"))
-              .class("field")
-              .attr("autocomplete", "off")
-              .attr("placeholder", "Morning brief")
-              .value(model.name)
-              .on("input", ({ value }) => JobFormMessage.UpdatedField({ field: "name", value })),
-          ),
-          h.div.class("fieldset").children(
-            h.label.class("field-label").attr("for", h.id("schedule")).children("When"),
-            h.input
-              .id(h.id("schedule"))
-              .class("field mono")
-              .attr("autocomplete", "off")
-              .attr("placeholder", "every weekday at 8:30, or 30 8 * * 1-5")
-              .attr("aria-describedby", h.id("preview"))
-              .attr("aria-invalid", cron === null ? "true" : undefined)
-              .value(model.schedule)
-              .on("input", ({ value }) =>
-                JobFormMessage.UpdatedField({ field: "schedule", value }),
+    const bad = cron === null || (preview?.reason ?? null) !== null
+    return Panel(
+      h,
+      { title: "Add a job", hook: "jobform-panel" },
+      h.form
+        .class("jobform flex flex-col gap-3")
+        .attr("aria-label", "Add a job")
+        .attr("novalidate", "")
+        .on("submit", JobFormMessage.SubmittedForm(), { preventDefault: true })
+        .children(
+          Form(
+            h,
+            FormRow(
+              h,
+              { label: "Name", for: h.id("name"), key: "name" },
+              h.input
+                .id(h.id("name"))
+                .class(fieldClass("max-w-field"))
+                .attr("autocomplete", "off")
+                .attr("placeholder", "Morning brief")
+                .value(model.name)
+                .on("input", ({ value }) => JobFormMessage.UpdatedField({ field: "name", value })),
+            ),
+            FormRow(
+              h,
+              { label: "When", for: h.id("schedule"), key: "schedule" },
+              h.input
+                .id(h.id("schedule"))
+                .class(fieldClass("max-w-field font-mono"))
+                .attr("autocomplete", "off")
+                .attr("placeholder", "every weekday at 8:30, or 30 8 * * 1-5")
+                .attr("aria-describedby", h.id("preview"))
+                .attr("aria-invalid", cron === null ? "true" : undefined)
+                .value(model.schedule)
+                .on("input", ({ value }) =>
+                  JobFormMessage.UpdatedField({ field: "schedule", value }),
+                ),
+              h.p
+                .id(h.id("preview"))
+                .class(
+                  "jobform-preview basis-full text-12",
+                  bad ? "jobform-preview-bad text-muted" : "text-ink",
+                )
+                .attr("role", "status")
+                .children(
+                  cron === null
+                    ? "Try “every 15 minutes”, “fridays at 4pm”, or five cron fields."
+                    : [
+                        h.span.class("font-mono text-accent").children(cron),
+                        h.span
+                          .class("sep mx-2 text-muted")
+                          .attr("aria-hidden", "true")
+                          .children("·"),
+                        describeCron(cron),
+                        ask === null
+                          ? ", once the time zone is one this browser knows"
+                          : preview === null
+                            ? ", asking parley…"
+                            : preview.reason !== null
+                              ? `: ${preview.reason}`
+                              : preview.times[0] === undefined
+                                ? ", never fires"
+                                : `, next ${clockIn(preview.times[0], ask.zone)}`,
+                      ],
+                ),
+            ),
+            FormRow(
+              h,
+              { label: "Time zone", for: h.id("zone"), key: "zone" },
+              h.input
+                .id(h.id("zone"))
+                .class(fieldClass("max-w-field font-mono"))
+                .attr("autocomplete", "off")
+                .attr("spellcheck", "false")
+                .attr("placeholder", "America/Los_Angeles")
+                .attr("aria-invalid", zoneBad || model.zone.trim() === "" ? "true" : undefined)
+                .value(model.zone)
+                .on("input", ({ value }) => JobFormMessage.UpdatedField({ field: "zone", value })),
+            ),
+            FormRow(
+              h,
+              { label: "Tell the bot", for: h.id("message"), key: "message" },
+              h.textarea
+                .id(h.id("message"))
+                .class(areaClass())
+                .attr("rows", "2")
+                .attr("placeholder", "Read my inboxes and send me a brief in Week of.")
+                .value(model.message)
+                .on("input", ({ value }) =>
+                  JobFormMessage.UpdatedField({ field: "message", value }),
+                ),
+            ),
+            FormRow(
+              h,
+              { label: "Watch", key: "watch" },
+              Switch(h, {
+                on: model.watch,
+                label:
+                  "A watch: run a command first, and tell the bot only when it prints something",
+                message: JobFormMessage.ToggledWatch({ on: !model.watch }),
+              }),
+            ),
+            model.watch &&
+              FormRow(
+                h,
+                { label: "Command, in the bot's folder", for: h.id("command"), key: "command" },
+                h.input
+                  .id(h.id("command"))
+                  .class(fieldClass("max-w-field font-mono"))
+                  .attr("autocomplete", "off")
+                  .attr("placeholder", "bin/invoices --new --since 1h")
+                  .value(model.command)
+                  .on("input", ({ value }) =>
+                    JobFormMessage.UpdatedField({ field: "command", value }),
+                  ),
               ),
-            h.p
-              .id(h.id("preview"))
-              .class("jobform-preview", (cron === null || preview?.reason) && "jobform-preview-bad")
-              .attr("role", "status")
-              .children(
-                cron === null
-                  ? "Try “every 15 minutes”, “fridays at 4pm”, or five cron fields."
-                  : [
-                      h.span.class("mono").children(cron),
-                      h.span.class("sep").attr("aria-hidden", "true").children("·"),
-                      describeCron(cron),
-                      ask === null
-                        ? ", once the time zone is one this browser knows"
-                        : preview === null
-                          ? ", asking parley…"
-                          : preview.reason !== null
-                            ? `: ${preview.reason}`
-                            : preview.times[0] === undefined
-                              ? ", never fires"
-                              : `, next ${clockIn(preview.times[0], ask.zone)}`,
-                    ],
-              ),
           ),
-          h.div.class("fieldset").children(
-            h.label.class("field-label").attr("for", h.id("zone")).children("Time zone"),
-            h.input
-              .id(h.id("zone"))
-              .class("field mono")
-              .attr("autocomplete", "off")
-              .attr("spellcheck", "false")
-              .attr("placeholder", "America/Los_Angeles")
-              .attr("aria-invalid", zoneBad || model.zone.trim() === "" ? "true" : undefined)
-              .value(model.zone)
-              .on("input", ({ value }) => JobFormMessage.UpdatedField({ field: "zone", value })),
+          model.error !== null &&
+            h.p.class("text-13 text-bad").attr("role", "alert").children(model.error),
+          h.div.class("form-actions flex gap-2").children(
+            Button(h, {
+              kind: "primary",
+              type: "submit",
+              label: model.saving ? "Adding…" : "Add job",
+            }).disabled(!ready(model) || model.saving),
+            Button(h, { kind: "quiet", label: "Cancel" }).on(
+              "click",
+              JobFormMessage.ClickedCancel(),
+            ),
           ),
         ),
-        h.div.class("fieldset").children(
-          h.label.class("field-label").attr("for", h.id("message")).children("Tell the bot"),
-          h.textarea
-            .id(h.id("message"))
-            .class("field")
-            .attr("rows", "2")
-            .attr("placeholder", "Read my inboxes and send me a brief in Week of.")
-            .value(model.message)
-            .on("input", ({ value }) => JobFormMessage.UpdatedField({ field: "message", value })),
-        ),
-        h.label.class("check").children(
-          h.input
-            .attr("type", "checkbox")
-            .class("check-box")
-            .checked(model.watch)
-            .on("change", ({ checked }) => JobFormMessage.ToggledWatch({ on: checked })),
-          h.span.children(
-            "A watch: run a command first, and tell the bot only when it prints something",
-          ),
-        ),
-        model.watch &&
-          h.div.class("fieldset").children(
-            h.label
-              .class("field-label")
-              .attr("for", h.id("command"))
-              .children("Command, in the bot's folder"),
-            h.input
-              .id(h.id("command"))
-              .class("field mono")
-              .attr("autocomplete", "off")
-              .attr("placeholder", "bin/invoices --new --since 1h")
-              .value(model.command)
-              .on("input", ({ value }) => JobFormMessage.UpdatedField({ field: "command", value })),
-          ),
-        model.error !== null && h.p.class("text-error").attr("role", "alert").children(model.error),
-        h.div.class("form-actions").children(
-          h.button
-            .class("button button-primary")
-            .attr("type", "submit")
-            .disabled(!ready(model) || model.saving)
-            .children(model.saving ? "Adding…" : "Add job"),
-          h.button
-            .class("button button-quiet")
-            .attr("type", "button")
-            .on("click", JobFormMessage.ClickedCancel())
-            .children("Cancel"),
-        ),
-      )
+    )
   },
 })

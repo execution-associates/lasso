@@ -1,4 +1,4 @@
-import { Command, Router, Subscription, UiSchema } from "@effect/ui"
+import { Command, Router, Subscription, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Bot, BotSpec, Terminal } from "@lasso/protocol"
 import { Effect, Schema, Stream } from "effect"
@@ -17,9 +17,16 @@ import {
   specOf,
   startBot,
 } from "./client.ts"
-import { Bar, MoreButton, Seg, Switch } from "./parts.ts"
+import { Button } from "../ui/Button.ts"
+import { cx } from "../ui/cx.ts"
+import { fieldClass } from "../ui/Field.ts"
+import { Form, FormRow } from "../ui/FormRow.ts"
+import { foldClass, HeaderBar, unfoldClass } from "../ui/HeaderBar.ts"
+import { Panel, PanelStack } from "../ui/Panel.ts"
+import { Segmented } from "../ui/Segmented.ts"
+import { Switch } from "../ui/Switch.ts"
+import { emptyClass, errorClass, MoreButton } from "./parts.ts"
 import { BotEnv, BotMcp, BotPeople, BotSkills } from "./Sections.ts"
-import "./bot.css"
 
 export const BotState = Schema.Literals(["running", "stopped", "needs-you", "starting"])
 export type BotState = typeof BotState.Type
@@ -355,23 +362,33 @@ export const BotPage = Html.component({
     const hasInbox = model.inbox !== null
 
     const NoInbox = (what: string) =>
-      h.div.class("empty work-empty no-inbox").children(
-        model.parley === "unknown"
-          ? h.p.children("Reading…")
-          : model.parley === "absent"
-            ? h.p.children(`This lasso has no parley, so ${name} has no ${what}.`)
-            : [
-                h.p.children(
-                  `${name} has no inbox in parley yet, so it has no ${what}. Connect gives it one and writes it into its folder's .mcp.json; it loads it at its next start.`,
-                ),
-                h.button
-                  .class("button button-primary")
-                  .attr("type", "button")
-                  .disabled(model.connecting)
-                  .on("click", BotPageMessage.ClickedConnect())
-                  .children(model.connecting ? "Connecting…" : "Connect"),
-              ],
-      )
+      h.div
+        .class(
+          "empty work-empty no-inbox flex max-w-prose flex-col items-start gap-3 text-13 text-muted",
+        )
+        .children(
+          model.parley === "unknown"
+            ? h.p.children("Reading…")
+            : model.parley === "absent"
+              ? h.p.children(`This lasso has no parley, so ${name} has no ${what}.`)
+              : [
+                  h.p.children(
+                    `${name} has no inbox in parley yet, so it has no ${what}. Connect gives it one and writes it into its folder's .mcp.json; it loads it at its next start.`,
+                  ),
+                  Button(h, {
+                    kind: "primary",
+                    label: model.connecting ? "Connecting…" : "Connect",
+                  })
+                    .disabled(model.connecting)
+                    .on("click", BotPageMessage.ClickedConnect()),
+                ],
+        )
+
+    // Jobs and Setup: a ground that scrolls, its panels 16px in from the sides.
+    const work = (body: View.Input<BotPageMessage, never>) =>
+      h.div
+        .class("work work-scroll ground min-h-0 flex-1 overflow-auto px-page pt-4 pb-8")
+        .children(h.div.class("max-w-page").children(body))
 
     const body =
       tab === "threads"
@@ -384,124 +401,130 @@ export const BotPage = Html.component({
                 ToggledThreads: () => BotPageMessage.ToggledThreadsChat(),
               },
             })
-          : h.div.class("work").children(NoInbox("chat"))
+          : h.div
+              .class("work chat relative flex min-h-0 flex-1 bg-plate px-page py-6")
+              .children(NoInbox("chat"))
         : tab === "jobs"
-          ? h.div.class("work work-scroll").children(
+          ? work(
               hasInbox
                 ? JobsFace(h, {
                     key: name,
                     props: { bot: name, running, now },
                     onEmit: { Noticed: ({ text }) => BotPageMessage.NoticedJobs({ text }) },
                   })
-                : NoInbox("jobs"),
+                : Panel(h, { title: "Jobs", hook: "jobs" }, NoInbox("jobs")),
             )
           : tab === "terminal"
-            ? h.div.class("work bot-terminal").children(
-                h.props.terminal !== null && running
-                  ? h.div.class("term").children(
-                      TerminalPane(h, {
-                        key: h.props.terminal.address,
-                        props: {
-                          address: h.props.terminal.address,
-                          watching: false,
-                          cols: 0,
-                          rows: 0,
-                          ...(h.props.painting === undefined ? {} : { painting: h.props.painting }),
-                        },
-                      }),
-                    )
-                  : h.p
-                      .class("empty work-empty")
-                      .children(
-                        state === "starting"
-                          ? `${name} is starting. Its terminal shows here once it is up.`
-                          : `${name} is stopped. Start it to see its terminal.`,
-                      ),
-              )
-            : h.div.class("work work-scroll").children(Setup())
+            ? h.div
+                .class("work bot-terminal relative flex min-h-0 min-w-0 flex-1 bg-plate")
+                .children(
+                  h.props.terminal !== null && running
+                    ? // The xterm fills what the page leaves it, never more: a flex child with no minimum.
+                      h.div
+                        .class("term flex min-h-0 min-w-0 flex-1 cursor-text flex-col bg-stage")
+                        .children(
+                          TerminalPane(h, {
+                            key: h.props.terminal.address,
+                            props: {
+                              address: h.props.terminal.address,
+                              watching: false,
+                              cols: 0,
+                              rows: 0,
+                              ...(h.props.painting === undefined
+                                ? {}
+                                : { painting: h.props.painting }),
+                            },
+                          }),
+                        )
+                    : h.p
+                        .class(emptyClass, "work-empty px-page py-6")
+                        .children(
+                          state === "starting"
+                            ? `${name} is starting. Its terminal shows here once it is up.`
+                            : `${name} is stopped. Start it to see its terminal.`,
+                        ),
+                )
+            : work(Setup())
 
     function Setup() {
-      const row = <
-        C extends ReadonlyArray<
-          string | false | Html.Element<BotPageMessage, never, any, any, any>
-        >,
-      >(
-        term: string,
-        ...value: C
-      ) => h.div.class("dl-row").children(h.dt.children(term), h.dd.children(value))
       const profile = bot.profile ?? ""
       const known = h.props.profiles.filter((one) => one !== noFallbacks)
       const channels = [bot.channel, ...(bot.channels ?? [])].filter((one) => one !== null)
       const busy = model.saving !== null
-      return h.div.class("setup page").children(
-        h.section
-          .class("setup-section")
-          .attr("aria-label", "Where it runs")
-          .children(
-            h.h2.class("section-label").children("Where it runs"),
-            h.dl.class("dl").children(
-              row("Folder", h.span.class("mono").children(bot.folder)),
-              row(
-                "Runs on",
+      const mono = (text: string) =>
+        h.span.class("min-w-0 font-mono text-13 break-all").children(text)
+      const why = "runs-on-why text-12 text-muted"
+      return h.div.class("setup page min-w-0").children(
+        PanelStack(
+          h,
+          Panel(
+            h,
+            { title: "Where it runs" },
+            Form(
+              h,
+              FormRow(h, { label: "Folder", key: "folder" }, mono(bot.folder)),
+              FormRow(
+                h,
+                { label: "Runs on", key: "runs" },
                 bot.sandbox
                   ? h.div
-                      .class("runs-on")
+                      .class("runs-on flex min-w-0 flex-1 flex-col gap-1")
                       .children(
                         h.span.children(
                           "its own sandbox ",
-                          h.span.class("mono").children(sandboxOf(bot)),
+                          h.span.class("font-mono").children(sandboxOf(bot)),
                         ),
                         h.span
-                          .class("runs-on-why")
+                          .class(why)
                           .children(
                             "An isb sandbox that holds only its folder. Its network and its secrets go through isb, never your home or your keys.",
                           ),
                       )
-                  : h.div.class("runs-on").children(
+                  : h.div.class("runs-on flex min-w-0 flex-1 flex-col items-start gap-1").children(
                       h.span.children(
-                        h.span.class("mono").children(where),
+                        h.span.class("font-mono").children(where),
                         bot.machine === null ? " (host)" : "",
                       ),
                       h.span
-                        .class("runs-on-why")
+                        .class(why)
                         .children(
                           `Runs as you on ${where}: it can read your files and reach your network.`,
                         ),
                       model.confirming === "move"
                         ? h.div
-                            .class("runs-on-confirm")
+                            .class("runs-on-confirm mt-1 flex flex-wrap items-center gap-2")
                             .attr("role", "group")
                             .attr("aria-label", "Move into a sandbox")
                             .children(
-                              h.span.children(
-                                `Restart ${name} in a new isb sandbox, `,
-                                h.span.class("mono").children(`lasso-bot-${name}`),
-                                ", with its folder?",
-                              ),
-                              h.button
-                                .class("button button-small button-primary")
-                                .attr("type", "button")
+                              h.span
+                                .class("text-13")
+                                .children(
+                                  `Restart ${name} in a new isb sandbox, `,
+                                  h.span.class("font-mono").children(`lasso-bot-${name}`),
+                                  ", with its folder?",
+                                ),
+                              Button(h, { kind: "primary", label: "Move and restart" })
                                 .disabled(busy)
-                                .on("click", BotPageMessage.ClickedConfirmMove())
-                                .children("Move and restart"),
-                              h.button
-                                .class("button button-small button-quiet")
-                                .attr("type", "button")
-                                .on("click", BotPageMessage.ClickedCancelMove())
-                                .children("Cancel"),
+                                .on("click", BotPageMessage.ClickedConfirmMove()),
+                              Button(h, { kind: "quiet", label: "Cancel" }).on(
+                                "click",
+                                BotPageMessage.ClickedCancelMove(),
+                              ),
                             )
-                        : h.button
-                            .class("link-button runs-on-move")
-                            .attr("type", "button")
+                        : Button(h, {
+                            kind: "link",
+                            label: "Move into a sandbox",
+                            hook: "runs-on-move",
+                          })
                             .disabled(busy)
-                            .on("click", BotPageMessage.ClickedMove())
-                            .children("Move into a sandbox"),
+                            .on("click", BotPageMessage.ClickedMove()),
                     ),
               ),
-              row(
-                "Model profile",
+              FormRow(
+                h,
+                { label: "Model profile", key: "profile" },
                 h.select
-                  .class("field field-inline")
+                  .class(fieldClass("max-w-field"))
                   .attr("aria-label", "Model profile")
                   .disabled(busy)
                   .on("change", ({ value }) => BotPageMessage.PickedProfile({ value }))
@@ -533,95 +556,98 @@ export const BotPage = Html.component({
                       .children("No fallbacks"),
                   ),
               ),
-              row(
-                "Channels",
-                h.span.class("mono").children(channels.length === 0 ? "none" : channels.join(", ")),
+              FormRow(
+                h,
+                { label: "Channels", key: "channels" },
+                mono(channels.length === 0 ? "none" : channels.join(", ")),
                 model.parley === "present" &&
                   !hasInbox &&
-                  h.button
-                    .class("link-button")
-                    .attr("type", "button")
+                  Button(h, {
+                    kind: "link",
+                    label: model.connecting ? "Connecting…" : "Connect to parley",
+                  })
                     .disabled(model.connecting)
-                    .on("click", BotPageMessage.ClickedConnect())
-                    .children(model.connecting ? " Connecting…" : " Connect to parley"),
+                    .on("click", BotPageMessage.ClickedConnect()),
               ),
               bot.forwards.length > 0 &&
-                row(
-                  "Forwards",
-                  h.span
-                    .class("mono")
-                    .children(
-                      bot.forwards
-                        .map((one) => (typeof one === "number" ? `127.0.0.1:${one}` : one))
-                        .join(", "),
-                    ),
+                FormRow(
+                  h,
+                  { label: "Forwards", key: "forwards" },
+                  mono(
+                    bot.forwards
+                      .map((one) => (typeof one === "number" ? `127.0.0.1:${one}` : one))
+                      .join(", "),
+                  ),
                 ),
             ),
-            h.div.class("switches").children(
+            h.div.class("switches flex flex-col gap-3 border-t border-line pt-3").children(
               Switch(h, {
                 on: bot.ownMcpOnly,
                 label: "Own MCP servers only",
                 hint: "Load only the servers in its folder's .mcp.json, not every connector you have.",
                 disabled: busy,
-                message: (on) => BotPageMessage.ToggledOwnMcp({ on }),
+                message: BotPageMessage.ToggledOwnMcp({ on: !bot.ownMcpOnly }),
               }),
               Switch(h, {
                 on: bot.autostart,
                 label: "Keep it running",
                 hint: `Lasso starts it with ${where} and brings it back when it stops.`,
                 disabled: busy,
-                message: (on) => BotPageMessage.ToggledAutostart({ on }),
+                message: BotPageMessage.ToggledAutostart({ on: !bot.autostart }),
               }),
             ),
           ),
-        BotPeople(h, { key: name, props: { bot: name, now } }),
-        BotMcp(h, { key: name, props: { bot: name } }),
-        BotSkills(h, { key: name, props: { bot: name } }),
-        BotEnv(h, {
-          key: name,
-          props: { bot: name, running, now },
-          onEmit: {
-            Noticed: ({ text }) => BotPageMessage.NoticedEnv({ text }),
-            ChangedBot: () => BotPageMessage.ChangedBotEnv(),
-          },
-        }),
-        h.section
-          .class("setup-section setup-danger")
-          .attr("aria-label", "Delete")
-          .children(
-            h.h2.class("section-label").children("Delete"),
+          BotPeople(h, { key: name, props: { bot: name, now } }),
+          BotMcp(h, { key: name, props: { bot: name } }),
+          BotSkills(h, { key: name, props: { bot: name } }),
+          BotEnv(h, {
+            key: name,
+            props: { bot: name, running, now },
+            onEmit: {
+              Noticed: ({ text }) => BotPageMessage.NoticedEnv({ text }),
+              ChangedBot: () => BotPageMessage.ChangedBotEnv(),
+            },
+          }),
+          Panel(
+            h,
+            { title: "Delete", hook: "setup-section setup-danger" },
             model.confirming === "delete"
               ? h.p
-                  .class("inline-confirm")
+                  .class("inline-confirm flex flex-wrap items-center gap-2 text-13 text-ink")
                   .children(
                     `Delete ${name}? Its folder stays.`,
-                    h.button
-                      .class("button button-small button-primary")
-                      .attr("type", "button")
-                      .on("click", BotPageMessage.ClickedConfirmDelete())
-                      .children("Delete"),
-                    h.button
-                      .class("button button-small button-quiet")
-                      .attr("type", "button")
-                      .on("click", BotPageMessage.ClickedKeep())
-                      .children("Keep"),
+                    Button(h, { kind: "primary", label: "Delete" }).on(
+                      "click",
+                      BotPageMessage.ClickedConfirmDelete(),
+                    ),
+                    Button(h, { kind: "quiet", label: "Keep" }).on(
+                      "click",
+                      BotPageMessage.ClickedKeep(),
+                    ),
                   )
               : h.p
-                  .class("hint")
+                  .class("hint flex flex-wrap items-center gap-2 text-13 text-muted")
                   .children(
-                    "Lasso forgets the bot; its folder, its store and its threads stay. ",
-                    h.button
-                      .class("link-button")
-                      .attr("type", "button")
-                      .on("click", BotPageMessage.ClickedDelete())
-                      .children(`Delete ${name}…`),
+                    "Lasso forgets the bot; its folder, its store and its threads stay.",
+                    Button(h, { kind: "link", label: `Delete ${name}…` }).on(
+                      "click",
+                      BotPageMessage.ClickedDelete(),
+                    ),
                   ),
           ),
+        ),
       )
     }
 
-    return h.div.class("view view-work view-bot").children(
-      Bar(h, {
+    // A line under the header, on a plate of its own: why something failed.
+    const notice = (role: "alert" | "status", text: string) =>
+      h.p
+        .class("bot-error flex-none border-b border-line bg-plate px-page py-2", errorClass)
+        .attr("role", role)
+        .children(text)
+
+    return h.div.class("view view-work view-bot flex h-full min-h-0 flex-col").children(
+      HeaderBar(h, {
         title: name,
         meta: [
           "Bot",
@@ -631,56 +657,59 @@ export const BotPage = Html.component({
         ],
         back: narrow ? { href: href(botsRoute), label: "Bots" } : null,
         controls: [
+          // On a phone the views are in the ⋯ menu; elsewhere they fold into it below 520px of header.
           !narrow &&
-            Seg(
-              h,
-              name,
-              tabs.map((one) => ({
+            Segmented(h, {
+              label: name,
+              hook: foldClass,
+              items: tabs.map((one) => ({
                 href: href(botRoute(name, one)),
                 label: tabNames[one],
                 on: tab === one,
               })),
-            ),
+            }),
+          // The threads sit beside the chat from 1200px; below it this opens their drawer.
           tab === "threads" &&
             hasInbox &&
-            h.button
-              .class("toggle threads-toggle", threadsOpen && "toggle-on")
-              .attr("type", "button")
+            Button(h, {
+              icon: "threads",
+              label: "Threads",
+              badge: waiting > 0 ? { text: String(waiting), tone: "accent" } : undefined,
+              pressed: threadsOpen,
+              hook: "toggle threads-toggle lg:hidden",
+            })
               .attr("aria-expanded", threadsOpen ? "true" : "false")
-              .on("click", BotPageMessage.ClickedToggleThreads())
-              .children(
-                "Threads",
-                waiting > 0 &&
-                  h.span.class("toggle-count toggle-count-unread").children(String(waiting)),
-              ),
+              .on("click", BotPageMessage.ClickedToggleThreads()),
           stopped &&
-            h.button
-              .class("button button-primary button-small")
-              .attr("type", "button")
+            Button(h, {
+              kind: "primary",
+              label: state === "starting" || model.starting ? "Starting" : "Start",
+            })
               .disabled(state === "starting" || model.starting)
-              .on("click", BotPageMessage.ClickedStart())
-              .children(state === "starting" || model.starting ? "Starting" : "Start"),
-          // Two ⋯: the header's own width (a container query) shows the folded one only when the toggle does not fit.
-          MoreButton(
-            h,
-            `More for ${name}`,
-            (x, y) => BotPageMessage.ClickedMore({ x, y, folded: false }),
-            "more-wide",
-          ),
+              .on("click", BotPageMessage.ClickedStart()),
+          // Two ⋯: the header's own width (a container query) shows the folded one, which
+          // also carries Chat, Jobs, Terminal and Setup, only when the toggle does not fit.
+          // On a phone, where the toggle is never drawn, the folded one is the only one.
+          !narrow &&
+            MoreButton(
+              h,
+              `More for ${name}`,
+              (x, y) => BotPageMessage.ClickedMore({ x, y, folded: false }),
+              cx("more-wide", foldClass),
+            ),
           MoreButton(
             h,
             `More for ${name}, with its views`,
             (x, y) => BotPageMessage.ClickedMore({ x, y, folded: true }),
-            "more-fold",
+            cx("more-fold", !narrow && unfoldClass),
           ),
         ],
       }),
-      model.error !== null &&
-        h.p.class("bot-error text-error").attr("role", "alert").children(model.error),
+      model.error !== null && notice("alert", model.error),
       model.error === null &&
         typeof bot.error === "string" &&
         bot.error !== "" &&
-        h.p.class("bot-error text-error").attr("role", "status").children(bot.error),
+        notice("status", bot.error),
       body,
     )
   },
