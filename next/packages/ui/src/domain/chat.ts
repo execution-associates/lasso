@@ -64,6 +64,8 @@ export const Ask = Schema.Struct({
     }),
   ),
   created_at: Schema.String,
+  /** The ask's own thread, once someone opened it. */
+  discussion_thread_id: Schema.optionalKey(Schema.String),
 })
 export type Ask = typeof Ask.Type
 

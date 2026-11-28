@@ -426,6 +426,14 @@ export const personActions: readonly Action<PersonContext>[] = [
     run: ({ store, auth }, call) => ({ ask: store.dropAsk(auth, p(call, "ask")) }),
   }),
   person({
+    name: "ask_thread",
+    description:
+      "The ask's own thread to talk it over in: made the first time, titled from the question and started with the ask, the same one after.",
+    method: "POST",
+    path: "asks/:ask/thread",
+    run: ({ store, auth }, call) => ({ thread: store.askThread(auth.personId, p(call, "ask")) }),
+  }),
+  person({
     name: "ask_reopen",
     description: "Undo a drop while its undo window is open.",
     method: "POST",

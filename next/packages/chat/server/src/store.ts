@@ -94,6 +94,7 @@ export interface ThreadRow {
   created_at: string
 }
 interface AskRow {
+  discussion_thread_id: string | null
   id: string
   person_id: string
   bot_id: string
@@ -143,7 +144,7 @@ export interface StreamEventRow {
 const MESSAGE_COLS =
   "seq, id, thread_id, role, text, done, state, client_id, in_reply_to, ask_id, job_id, created_at"
 const ASK_COLS =
-  "a.id, a.person_id, a.bot_id, b.name AS bot, a.thread_id, a.question, a.why, a.category, a.options, a.allow_other, a.dedupe_key, a.state, a.revision, a.answer, a.resolved_at, a.resolution, a.deadline_at, a.drop_tell_at, a.permission_request_id, a.permission, a.created_at, a.updated_at, a.closed_at"
+  "a.id, a.person_id, a.bot_id, b.name AS bot, a.thread_id, a.question, a.why, a.category, a.options, a.allow_other, a.dedupe_key, a.state, a.revision, a.answer, a.resolved_at, a.resolution, a.deadline_at, a.drop_tell_at, a.permission_request_id, a.permission, a.created_at, a.updated_at, a.closed_at, a.discussion_thread_id"
 /** A relayed approval is its owner's alone: no other grant sees or answers it. */
 const ASK_VISIBLE = "(a.category <> 'permission' OR g.owner = 1)"
 
@@ -208,6 +209,7 @@ function toAsk(r: AskRow): Ask {
     created_at: r.created_at,
     updated_at: r.updated_at,
     ...(r.closed_at ? { closed_at: r.closed_at } : {}),
+    ...(r.discussion_thread_id ? { discussion_thread_id: r.discussion_thread_id } : {}),
   }
 }
 
@@ -1972,6 +1974,50 @@ export class Store {
       .get(askId, personId)
     if (!row) throw notFound()
     return row
+  }
+
+  /**
+   * The ask's own discussion thread, made the first time it is asked for:
+   * titled from the question and started with the ask as its card shows it,
+   * so the main thread it was filed on is left alone. The same thread every
+   * time after, while it is not deleted; the person must still hold the bot.
+   */
+  askThread(personId: string, askId: string): Thread {
+    const out = this.tx(() => {
+      const row = this.personAsk(personId, askId)
+      if (row.discussion_thread_id) {
+        const kept = this.db
+          .query<{ id: string }, [string, string]>(
+            "SELECT id FROM chat_threads WHERE id = ? AND person_id = ?",
+          )
+          .get(row.discussion_thread_id, personId)
+        if (kept) return { thread: this.threadView(kept.id), made: false, botId: row.bot_id }
+      }
+      const now = this.iso()
+      const threadId = newId("t")
+      const title = oneLine(row.question).slice(0, 80)
+      this.db
+        .query(
+          "INSERT INTO chat_threads (id, person_id, bot_id, kind, title, created_at) VALUES (?, ?, ?, 'thread', ?, ?)",
+        )
+        .run(threadId, personId, row.bot_id, title, now)
+      const text = row.why ? `${row.question}\n\n${row.why}` : row.question
+      this.db
+        .query(
+          `INSERT INTO chat_messages (id, thread_id, role, text, done, ask_id, created_at)
+           VALUES (?, ?, 'bot', ?, 1, ?, ?)`,
+        )
+        .run(newId("m"), threadId, text, row.id, now)
+      this.db
+        .query("UPDATE chat_asks SET discussion_thread_id = ?, updated_at = ? WHERE id = ?")
+        .run(threadId, now, row.id)
+      return { thread: this.threadView(threadId), made: true, botId: row.bot_id }
+    })
+    if (out.made) {
+      this.emit(personId, out.botId, "thread", { thread: out.thread })
+      this.wake("person", personId)
+    }
+    return out.thread
   }
 
   getAsk(personId: string, askId: string): Ask {

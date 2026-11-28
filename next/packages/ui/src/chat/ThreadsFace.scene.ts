@@ -38,7 +38,7 @@ const list = HtmlLocator.role("complementary", { name: "stub's threads" })
 
 describe("ThreadsFace", () => {
   it.effect(
-    "opens on the bot's session, its asks pinned above it; the list is Session, then real threads",
+    "opens on the bot's session, its asks pinned above it; the list holds only threads",
     () =>
       Effect.gen(function* () {
         const asking = ask("a1", 5, { thread_id: "t_main", question: "Pay the $42.18 invoice?" })
@@ -53,11 +53,10 @@ describe("ThreadsFace", () => {
           .expect(HtmlLocator.role("region", { name: "stub's session" }))
           .toHaveText(/The session transcript/)
           .expect(list)
-          .toHaveText(/Session.*stub's own conversation.*Cloudflare invoice/s)
-          .expect(HtmlLocator.role("link", { name: /Main/ }))
+          .toHaveText(/Cloudflare invoice/)
+          // A session is not a thread: the list holds only threads.
+          .expect(HtmlLocator.role("link", { name: /Main|Session/ }))
           .toBeAbsent()
-          .expect(HtmlLocator.role("link", { name: /Session/ }))
-          .toHaveAttribute("aria-current", "page")
         // An ask settled from the session goes up as one settled in a thread does.
         s.childEmit(AskCard, "a1", AskCardEvents.Settled({ ask: asking })).emitted(
           ThreadsFaceEvents.SettledAsk({ ask: asking }),

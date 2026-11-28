@@ -5,7 +5,16 @@ import { Effect } from "effect"
 import { ask, at } from "../domain/chat.fixtures.ts"
 import { askRoute, href } from "../routes.ts"
 import type { Ask } from "../domain/chat.ts"
-import { AnswerAsk, AskCard, AskCardEvents, AskCardMessage, DropAsk, ReopenAsk } from "./AskCard.ts"
+import { Router } from "@effect/ui"
+import {
+  AnswerAsk,
+  AskCard,
+  AskCardEvents,
+  AskCardMessage,
+  DropAsk,
+  OpenAskThread,
+  ReopenAsk,
+} from "./AskCard.ts"
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 
@@ -150,5 +159,29 @@ describe("AskCard", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, { id: "p1", choice: "deny", other: null })
       s.resolve(AnswerAsk, AskCardMessage.FailedAnswerAsk({ reason: "refused" }))
     }),
+  )
+
+  it.effect(
+    "Open thread makes the ask's own thread and goes there; inside it, the card offers none",
+    () =>
+      Effect.gen(function* () {
+        const shown = ask("a1", 1)
+        const s = yield* scene(shown)
+        s.click(button("Open the thread for stub's question")).expectExact(OpenAskThread)
+        assert.deepStrictEqual(s.pending[0]?.command.args, { id: "a1" })
+        s.resolve(
+          OpenAskThread,
+          AskCardMessage.SucceededOpenThread({ bot: "stub", thread: "t_a1" }),
+        ).expectExact(Router.Push)
+        s.resolve(Router.Push, "navigated" as never)
+        const inside = yield* HtmlScene.make(AskCard, {
+          ask: { ...shown, discussion_thread_id: "t_a1" },
+          first: true,
+          keyed: false,
+          linked: false,
+          here: "t_a1",
+        })
+        inside.expect(button("Open the thread for stub's question")).toBeAbsent()
+      }),
   )
 })

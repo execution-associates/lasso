@@ -1,10 +1,10 @@
-import { Command, Subscription, UiSchema } from "@effect/ui"
+import { Command, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { Mark } from "../bot/parts.ts"
 import { Ask, AskAnswer, timeOf, undoable } from "../domain/chat.ts"
-import { askRoute, href } from "../routes.ts"
+import { AppRoute, askRoute, href, threadRoute } from "../routes.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Button } from "../ui/Button.ts"
 import { CardActions, CardDetail, CardTitle, cardClass, chipClass } from "../ui/Card.ts"
@@ -16,6 +16,9 @@ export const AskCardMessage = UiSchema.TaggedEnum({
   UpdatedOther: { value: Schema.String },
   SubmittedOther: {},
   ClickedDrop: {},
+  ClickedOpenThread: {},
+  SucceededOpenThread: { bot: Schema.String, thread: Schema.String },
+  FailedOpenThread: { reason: Schema.String },
   ClickedUndo: {},
   SucceededAnswerAsk: { ask: Ask },
   FailedAnswerAsk: { reason: Schema.String },
@@ -86,6 +89,21 @@ export const ReopenAsk = Command.make("asks/ReopenAsk", { args: { id: Schema.Str
   }),
 )
 
+/** The ask's own thread, made the first time (`POST asks/:ask/thread`). */
+export const OpenAskThread = Command.make(
+  "asks/OpenAskThread",
+  { args: { id: Schema.String } },
+  ({ id }) =>
+    Effect.promise(async () => {
+      const answer = await request("POST", `/api/chat/asks/${encodeURIComponent(id)}/thread`)
+      if (!answer.ok) return AskCardMessage.FailedOpenThread({ reason: answer.reason })
+      const thread = (answer.body as { thread?: { id?: unknown; bot?: unknown } }).thread
+      return typeof thread?.id === "string" && typeof thread.bot === "string"
+        ? AskCardMessage.SucceededOpenThread({ bot: thread.bot, thread: thread.id })
+        : AskCardMessage.FailedOpenThread({ reason: "lasso's answer made no sense" })
+    }),
+)
+
 const AskCardProps = Schema.Struct({
   ask: Ask,
   /** The first card of its queue. */
@@ -94,6 +112,8 @@ const AskCardProps = Schema.Struct({
   keyed: Schema.Boolean,
   /** Whether the card links to its thread; off inside that thread, where it sits inline. */
   linked: Schema.Boolean,
+  /** The thread the card is drawn in, if any: in the ask's own thread it offers no way there. */
+  here: Schema.optionalKey(Schema.String),
 })
 
 const AskCardModel = Schema.Struct({
@@ -157,6 +177,15 @@ export const AskCard = Html.component({
       $.model.busy
         ? $.model
         : $.evolve({ busy: true, error: null }).run(DropAsk.make({ id: $.props.ask.id })),
+    ClickedOpenThread: ($) =>
+      $.model.busy
+        ? $.model
+        : $.evolve({ busy: true, error: null }).run(OpenAskThread.make({ id: $.props.ask.id })),
+    SucceededOpenThread: ($, { bot, thread }) =>
+      $.evolve({ busy: false }).run(
+        Router.push(AppRoute, threadRoute(bot, thread)).pipe(Command.asNoop),
+      ),
+    FailedOpenThread: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     ClickedUndo: ($) =>
       $.model.busy
         ? $.model
@@ -299,6 +328,16 @@ export const AskCard = Html.component({
           })
             .disabled(model.busy)
             .on("click", AskCardMessage.ClickedDrop()),
+          // Talk it over in its own thread, made the first time; not from inside that thread.
+          (h.props.here === undefined || h.props.here !== ask.discussion_thread_id) &&
+            Button(h, {
+              kind: "link",
+              label: "Open thread",
+              hook: "ask-thread",
+              ariaLabel: `Open the thread for ${ask.bot}'s question`,
+            })
+              .disabled(model.busy)
+              .on("click", AskCardMessage.ClickedOpenThread()),
         ),
       )
   },

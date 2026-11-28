@@ -317,6 +317,11 @@ const migrations: readonly string[] = [
   ALTER TABLE chat_jobs ADD COLUMN run_trigger TEXT;
   CREATE INDEX chat_jobs_run ON chat_jobs(bot_id, run_state) WHERE run_state IS NOT NULL;
   `,
+  // An ask's own discussion: a thread made the first time someone opens it,
+  // started with the ask, so talking it over leaves the main thread alone.
+  `
+  ALTER TABLE chat_asks ADD COLUMN discussion_thread_id TEXT;
+  `,
 ]
 
 /** Opens the database and brings its schema up to date. Safe on every start. */

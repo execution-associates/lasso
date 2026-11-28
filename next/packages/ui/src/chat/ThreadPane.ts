@@ -520,7 +520,7 @@ export const ThreadPane = Html.component({
                 .children(
                   AskCard(h, {
                     key: ask.id,
-                    props: { ask, first: false, keyed: false, linked: false },
+                    props: { ask, first: false, keyed: false, linked: false, here: h.props.thread },
                     onEmit: {
                       Settled: ({ ask: settled }) =>
                         ThreadPaneMessage.SettledAskCard({ ask: settled }),

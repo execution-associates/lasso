@@ -294,3 +294,33 @@ describe("ask_resolve", () => {
     expect((await act(id, "reopen")).status).toBe(409)
   })
 })
+
+describe("an ask's own thread", () => {
+  test("is made the first time, titled from the question and started with the ask, and the same after", async () => {
+    const id = (await ask({ why: "Curtis is waiting" })).json.ask_id
+    const first = await h.call(w.annToken, "POST", `/v1/asks/${id}/thread`)
+    expect(first.status).toBe(200)
+    const thread = first.json.thread
+    expect(thread).toMatchObject({ bot: "jess", kind: "thread", title: "Send the reply?" })
+    expect(thread.id).not.toBe((await get(id)).thread_id)
+    expect((await get(id)).discussion_thread_id).toBe(thread.id)
+    const again = await h.call(w.annToken, "POST", `/v1/asks/${id}/thread`)
+    expect(again.json.thread.id).toBe(thread.id)
+    const messages = (await h.call(w.annToken, "GET", `/v1/threads/${thread.id}/messages`)).json
+      .messages
+    expect(messages.length).toBe(1)
+    expect(messages[0]).toMatchObject({
+      role: "bot",
+      text: "Send the reply?\n\nCurtis is waiting",
+      ask_id: id,
+    })
+    // The ask is still answerable from its card.
+    expect((await act(id, "answer", { choice: "send" })).json.ask.state).toBe("answered")
+  })
+
+  test("someone else's ask is the one 404", async () => {
+    const id = (await ask()).json.ask_id
+    expect((await h.call(w.bobToken, "POST", `/v1/asks/${id}/thread`)).status).toBe(404)
+    expect((await h.call(w.annToken, "POST", `/v1/asks/nope/thread`)).status).toBe(404)
+  })
+})

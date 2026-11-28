@@ -354,6 +354,13 @@ export const AskCard = (
             send: AppMessage.SentAskReply({ ask: ask.id }),
             value: draftOf(model, `ask:${ask.id}`),
           }),
+        // Talk it over in its own thread, made the first time.
+        Button(h, {
+          kind: "link",
+          label: "Open thread",
+          hook: "ask-thread",
+          ariaLabel: `Open the thread for ${ask.bot}'s question`,
+        }).on("click", AppMessage.OpenedAskThread({ ask: ask.id })),
       ),
     )
 }
