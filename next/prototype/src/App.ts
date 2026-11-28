@@ -307,6 +307,8 @@ export const App = Html.component({
       picks: {},
       answering: null,
       revealed: {},
+      envForm: null,
+      moving: null,
       quietOpen: true,
       parkedOpen: false,
       notice: null,
@@ -1149,8 +1151,10 @@ export const App = Html.component({
       case "LaterBotUp": {
         const bot = world.bots.find((one) => one.name === message.name)
         if (!bot) return model
-        const existing = world.terminals.find((t) => isBot(t) && t.labels["lasso.bot"] === bot.name)
-        const address = existing?.address ?? `t${model.made + 1}`
+        // Its terminal on the machine it runs on now: a bot moved into a sandbox starts there afresh.
+        const onMachine = (t: Terminal) => (bot.machine === null ? !t.address.includes("/") : t.address.startsWith(`${bot.machine}/`))
+        const existing = world.terminals.find((t) => isBot(t) && t.labels["lasso.bot"] === bot.name && onMachine(t))
+        const address = existing?.address ?? (bot.machine === null ? `t${model.made + 1}` : `${bot.machine}/t1`)
         const terminals = existing
           ? world.terminals.map((t) => (t.address === address ? { ...t, live: true, statusMs: now } : t))
           : [
@@ -1264,8 +1268,99 @@ export const App = Html.component({
           world: { ...world, bots: world.bots.map((bot) => (bot.name === message.name ? { ...bot, [field]: !bot[field] } : bot)) },
         })
       }
-      case "ToggledReveal":
-        return $.set({ ...model, revealed: { ...model.revealed, [message.key]: !model.revealed[message.key] } })
+      // Shown for ten seconds, then masked again as the clock ticks past.
+      case "ToggledReveal": {
+        const until = model.revealed[message.key] ?? 0
+        return $.set({ ...model, revealed: { ...model.revealed, [message.key]: until > now ? 0 : now + 10_000 } })
+      }
+      case "OpenedEnvForm": {
+        const bot = world.bots.find((one) => one.name === message.bot)
+        if (!bot) return model
+        const value = message.key === "" ? "" : (bot.env[message.key] ?? "")
+        const secret = message.key === "" ? true : world.fnox[bot.name]?.secret[message.key] === true
+        return $.set({
+          ...model,
+          envForm: { bot: bot.name, original: message.key, name: message.key, value, secret, show: false, problem: null },
+        })
+      }
+      case "UpdatedEnvForm":
+        return model.envForm === null
+          ? model
+          : $.set({
+              ...model,
+              envForm: {
+                ...model.envForm,
+                problem: null,
+                ...(message.field === "name" ? { name: message.value.toUpperCase() } : { value: message.value }),
+              },
+            })
+      case "ToggledEnvSecret":
+        return model.envForm === null ? model : $.set({ ...model, envForm: { ...model.envForm, secret: !model.envForm.secret } })
+      case "ToggledEnvShow":
+        return model.envForm === null ? model : $.set({ ...model, envForm: { ...model.envForm, show: !model.envForm.show } })
+      case "CancelledEnvForm":
+        return $.set({ ...model, envForm: null })
+      case "SavedEnvForm": {
+        const form = model.envForm
+        const bot = form && world.bots.find((one) => one.name === form.bot)
+        if (!form || !bot) return model
+        const name = form.name.trim()
+        const problem = !/^[A-Z_][A-Z0-9_]*$/.test(name)
+          ? "A name is letters A to Z, digits and _, and does not start with a digit."
+          : name !== form.original && name in bot.env
+            ? `${bot.name} already has ${name}. Edit that one instead.`
+            : null
+        if (problem !== null) return $.set({ ...model, envForm: { ...form, problem } })
+        const env = Object.fromEntries(Object.entries(bot.env).filter(([key]) => key !== form.original))
+        const store = world.fnox[bot.name] ?? { provider: "age", secret: {} }
+        const secrets = Object.fromEntries(Object.entries(store.secret).filter(([key]) => key !== form.original))
+        const next: World = {
+          ...world,
+          bots: world.bots.map((one) => (one.name === bot.name ? { ...one, env: { ...env, [name]: form.value } } : one)),
+          fnox: { ...world.fnox, [bot.name]: { ...store, secret: form.secret ? { ...secrets, [name]: true } : secrets } },
+        }
+        return $.set(
+          notice(
+            { ...model, world: next, envForm: null },
+            `${form.original === "" ? "Added" : "Saved"} ${name} in ${bot.name}'s fnox store.`,
+          ),
+        )
+      }
+      case "RemovedEnv": {
+        const bot = world.bots.find((one) => one.name === message.bot)
+        if (!bot) return model
+        const next: World = {
+          ...world,
+          bots: world.bots.map((one) =>
+            one.name === bot.name ? { ...one, env: Object.fromEntries(Object.entries(one.env).filter(([key]) => key !== message.key)) } : one,
+          ),
+        }
+        return $.set(notice({ ...model, world: next }, `Removed ${message.key} from ${bot.name}.`, world))
+      }
+      case "AskedMove":
+        return $.set({ ...model, moving: message.bot })
+      case "CancelledMove":
+        return $.set({ ...model, moving: null })
+      case "ConfirmedMove": {
+        const bot = world.bots.find((one) => one.name === message.bot)
+        if (!bot) return model
+        const sandbox = `lasso-bot-${bot.name}`
+        const next: World = {
+          ...world,
+          bots: world.bots.map((one) =>
+            one.name === bot.name
+              ? { ...one, sandbox: true, machine: sandbox, held: false, terminal: null, status: { state: "starting", kind: null, msg: null } }
+              : one,
+          ),
+          terminals: world.terminals.map((t) => (t.address === bot.terminal ? { ...t, live: false } : t)),
+          machines: world.machines.some((m) => m.name === sandbox)
+            ? world.machines
+            : [...world.machines, { name: sandbox, state: "connecting", target: `isb exec ${sandbox}`, via: true, temporary: false }],
+        }
+        return $.set(notice({ ...model, world: next, moving: null }, `Moving ${bot.name} into ${sandbox}. It restarts there with its folder.`))
+          .run(Later.make({ ms: 2800, message: AppMessage.LaterMachineUp({ name: sandbox }) }))
+          .run(Later.make({ ms: 3200, message: AppMessage.LaterBotUp({ name: bot.name }) }))
+      }
       case "PickedBotProfile":
         return $.set({
           ...model,

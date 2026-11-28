@@ -92,8 +92,19 @@ export const JobRow = Schema.Struct({
 })
 export type JobRow = typeof JobRow.Type
 
+/**
+ * A bot's fnox store (`fnox.toml` in its folder): which provider holds its
+ * values, and which of its variables are secrets. The values are the bot's env.
+ */
+export const FnoxStore = Schema.Struct({
+  provider: Schema.String,
+  secret: Schema.Record(Schema.String, Schema.Boolean),
+})
+export type FnoxStore = typeof FnoxStore.Type
+
 export const World = Schema.Struct({
   connected: Schema.Boolean,
+  fnox: Schema.Record(Schema.String, FnoxStore),
   terminals: Schema.Array(Terminal),
   details: Schema.Record(Schema.String, AgentDetail),
   bots: Schema.Array(Bot),

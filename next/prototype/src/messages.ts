@@ -148,6 +148,16 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledShellSandbox: { name: Schema.String },
   ToggledAutostart: { name: Schema.String },
   ToggledReveal: { key: Schema.String },
+  OpenedEnvForm: { bot: Schema.String, key: Schema.String },
+  UpdatedEnvForm: { field: Schema.Literals(["name", "value"]), value: Schema.String },
+  ToggledEnvSecret: {},
+  ToggledEnvShow: {},
+  CancelledEnvForm: {},
+  SavedEnvForm: {},
+  RemovedEnv: { bot: Schema.String, key: Schema.String },
+  AskedMove: { bot: Schema.String },
+  CancelledMove: {},
+  ConfirmedMove: { bot: Schema.String },
   PickedBotProfile: { name: Schema.String, profile: Schema.String },
 
   // Settings.

@@ -725,10 +725,10 @@ export const seed = (now: number): World => {
       terminal: "t20",
       channels: ["gmail-push"],
       env: {
-        GMAIL_TOKEN: "op://titan/jessica-gmail/token",
-        TODOIST_API_TOKEN: "fnox:TODOIST_API_TOKEN",
-        ODOO_API_KEY: "op://titan/odoo-jessica/credential",
-        LASSO_URL: "env:LASSO_URL",
+        GMAIL_TOKEN: "ya29.a0AfB_byC4kq7vN2mTz8Lx1pQeR",
+        TODOIST_API_TOKEN: "0f3c9a7e51d24b8c96e0a4f2d7b1c853",
+        ODOO_API_KEY: "odoo_8Kd2nQ7vXw4LmZp9R3tY",
+        LASSO_URL: "http://127.0.0.1:8090",
         TZ: "America/Los_Angeles",
       },
     }),
@@ -736,7 +736,7 @@ export const seed = (now: number): World => {
       name: "stub",
       terminal: "t21",
       profile: "frugal",
-      env: { GH_TOKEN: "op://titan/github-stub/token", LINEAR_API_KEY: "fnox:LINEAR_API_KEY" },
+      env: { GH_TOKEN: "github_pat_11AB4Q7ZI0kV2mXr8Np3", LINEAR_API_KEY: "lin_api_Hq7m2Kx9Vt4Wp8Lz3Rb6" },
     }),
     bot({ name: "clem", terminal: "t22", env: { TZ: "America/Los_Angeles" } }),
     bot({
@@ -744,15 +744,15 @@ export const seed = (now: number): World => {
       held: true,
       terminal: null,
       status: null,
-      env: { ODOO_API_KEY: "op://titan/odoo-ledger/credential" },
+      env: { ODOO_API_KEY: "odoo_3Rt9Mv2Xq7Lp4Kz8Wn6B" },
     }),
     bot({
       name: "exa",
       terminal: "t23",
       channels: ["mattermost"],
       env: {
-        MATTERMOST_TOKEN: "op://exa/mattermost-exa-bot/token",
-        KANEO_TOKEN: "fnox:KANEO_TOKEN",
+        MATTERMOST_TOKEN: "mm8x3kq7p2vz9t4wn6rb5yc1hd",
+        KANEO_TOKEN: "kaneo_Vx7p2Qm9Lt4Rz8Wk3N",
       },
     }),
     bot({
@@ -766,7 +766,7 @@ export const seed = (now: number): World => {
       forwards: [8090],
       shellSandbox: true,
       shellHosts: ["arxiv.org", "*.semanticscholar.org"],
-      env: { SEMANTIC_SCHOLAR_KEY: "op://titan/semantic-scholar/key" },
+      env: { SEMANTIC_SCHOLAR_KEY: "s2k_Pq7Zm2Xv9Lt4Rw8Kd3N" },
     }),
     bot({
       name: "fitty",
@@ -778,7 +778,7 @@ export const seed = (now: number): World => {
       forwards: [8090],
       shellSandbox: true,
       shellHosts: ["www.strava.com"],
-      env: { STRAVA_TOKEN: "op://titan/strava/token" },
+      env: { STRAVA_TOKEN: "2f9c71a4e8b05d36c1a9f7e42b8d0c5a" },
     }),
   ]
 
@@ -1130,8 +1130,18 @@ export const seed = (now: number): World => {
     windowMs: length,
   })
 
+  const secret = (...names: Array<string>) => Object.fromEntries(names.map((name) => [name, true]))
   return {
     connected: true,
+    fnox: {
+      jessica: { provider: "age", secret: secret("GMAIL_TOKEN", "TODOIST_API_TOKEN", "ODOO_API_KEY") },
+      stub: { provider: "1password", secret: secret("GH_TOKEN", "LINEAR_API_KEY") },
+      clem: { provider: "age", secret: {} },
+      ledger: { provider: "age", secret: secret("ODOO_API_KEY") },
+      exa: { provider: "age", secret: secret("MATTERMOST_TOKEN", "KANEO_TOKEN") },
+      olivia: { provider: "age", secret: secret("SEMANTIC_SCHOLAR_KEY") },
+      fitty: { provider: "age", secret: secret("STRAVA_TOKEN") },
+    },
     terminals,
     details,
     bots,

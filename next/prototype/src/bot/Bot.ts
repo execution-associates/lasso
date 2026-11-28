@@ -265,15 +265,6 @@ const Jobs = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
   )
 }
 
-/** A secret reference with its last part hidden: `op://titan/jessica-gmail/••••`. */
-const masked = (value: string): string => {
-  const scheme = /^(op:\/\/|fnox:|env:)/.exec(value)?.[1]
-  if (!scheme) return "••••••••"
-  const rest = value.slice(scheme.length)
-  const cut = rest.lastIndexOf("/")
-  return cut > 0 ? `${scheme}${rest.slice(0, cut + 1)}••••` : `${scheme}••••`
-}
-
 /** Which Gate upstreams the bot may use, and which of their skills. */
 const AccessList = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) =>
   h.div.class("access").children(
@@ -323,21 +314,194 @@ const AccessList = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) =>
     }),
   )
 
+/**
+ * The bot's env, as its fnox store holds it, whatever provider that is.
+ * Values show masked; Reveal shows one for ten seconds. Add, Edit and
+ * Remove write straight into the store, and apply at the next restart.
+ */
+const Environment = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
+  const store = model.world.fnox[bot.name] ?? { provider: "age", secret: {} }
+  const form = model.envForm?.bot === bot.name ? model.envForm : null
+  const entries = Object.entries(bot.env)
+  const Form = (f: NonNullable<typeof form>) =>
+    h.form
+      .key(`form-${f.original}`)
+      .class("env-form")
+      .attr("aria-label", f.original === "" ? "Add a variable" : `Edit ${f.original}`)
+      .on("submit", AppMessage.SavedEnvForm(), { preventDefault: true })
+      .on("keydown", ({ key }) => (key === "Escape" ? AppMessage.CancelledEnvForm() : undefined))
+      .children(
+        h.div.class("env-form-row").children(
+          h.div.class("env-form-field").children(
+            h.label.class("field-label").attr("for", `env-name-${bot.name}`).children("Name"),
+            h.input
+              .id(`env-name-${bot.name}`)
+              .class("field mono")
+              .attr("autocomplete", "off")
+              .attr("spellcheck", "false")
+              .attr("placeholder", "GITHUB_TOKEN")
+              .attr("aria-invalid", f.problem !== null ? "true" : undefined)
+              .value(f.name)
+              .on("input", ({ value }) => AppMessage.UpdatedEnvForm({ field: "name", value })),
+          ),
+          h.div.class("env-form-field env-form-value").children(
+            h.label.class("field-label").attr("for", `env-value-${bot.name}`).children("Value"),
+            h.div.class("env-secret-box").children(
+              h.input
+                .id(`env-value-${bot.name}`)
+                .class("field mono")
+                .attr("type", f.show ? "text" : "password")
+                .attr("autocomplete", "off")
+                .attr("spellcheck", "false")
+                .value(f.value)
+                .on("input", ({ value }) => AppMessage.UpdatedEnvForm({ field: "value", value })),
+              h.button
+                .class("button button-small button-quiet")
+                .attr("type", "button")
+                .attr("aria-pressed", f.show ? "true" : "false")
+                .on("click", AppMessage.ToggledEnvShow())
+                .children(f.show ? "Hide" : "Show"),
+            ),
+          ),
+        ),
+        h.div.class("env-form-row env-form-foot").children(
+          h.label.class("check").children(
+            h.input
+              .attr("type", "checkbox")
+              .class("check-box")
+              .checked(f.secret)
+              .on("change", AppMessage.ToggledEnvSecret()),
+            h.span.children("Secret"),
+          ),
+          f.problem !== null ? h.p.class("env-problem").attr("role", "alert").children(f.problem) : h.span.class("bar-spacer"),
+          h.button
+            .class("button button-small button-quiet")
+            .attr("type", "button")
+            .on("click", AppMessage.CancelledEnvForm())
+            .children("Cancel"),
+          h.button
+            .class("button button-small button-primary")
+            .attr("type", "submit")
+            .disabled(f.name.trim() === "")
+            .children(f.original === "" ? "Add" : "Save"),
+        ),
+      )
+  return h.section.class("setup-section").attr("aria-label", "Environment").children(
+    h.div.class("section-head").children(
+      h.h2.class("section-label").children("Environment"),
+      form === null || form.original !== ""
+        ? h.button
+            .class("button button-small")
+            .attr("type", "button")
+            .on("click", AppMessage.OpenedEnvForm({ bot: bot.name, key: "" }))
+            .children("Add variable")
+        : false,
+    ),
+    h.p.class("section-intro").children(
+      "Stored with fnox in the bot's folder",
+      h.span.class("sep").attr("aria-hidden", "true").children("·"),
+      `provider: ${store.provider}`,
+    ),
+    form !== null && form.original === "" ? Form(form) : false,
+    entries.length === 0
+      ? h.p.class("empty").children("No variables yet.")
+      : h.ul.class("env-list").children(
+          entries.map(([key, value]) => {
+            if (form !== null && form.original === key) return h.li.key(key).children(Form(form))
+            const until = model.revealed[`${bot.name}.${key}`] ?? 0
+            const shown = until > model.now
+            const secret = store.secret[key] === true
+            return h.li.key(key).class("env-row").children(
+              h.span.class("env-name mono").children(key),
+              h.span.class("env-value mono", shown && "env-shown").children(shown ? value : "••••••"),
+              h.span.class("tag", secret && "tag-secret").children(secret ? "secret" : "plain"),
+              h.span.class("env-actions").children(
+                h.button
+                  .class("link-button")
+                  .attr("type", "button")
+                  .attr("aria-label", `${shown ? "Hide" : "Reveal"} ${key}`)
+                  .attr("title", shown ? undefined : "Shows the value for ten seconds")
+                  .on("click", AppMessage.ToggledReveal({ key: `${bot.name}.${key}` }))
+                  .children(shown ? `Hide (${Math.ceil((until - model.now) / 1000)}s)` : "Reveal"),
+                h.button
+                  .class("link-button")
+                  .attr("type", "button")
+                  .attr("aria-label", `Edit ${key}`)
+                  .on("click", AppMessage.OpenedEnvForm({ bot: bot.name, key }))
+                  .children("Edit"),
+                h.button
+                  .class("link-button")
+                  .attr("type", "button")
+                  .attr("aria-label", `Remove ${key}`)
+                  .on("click", AppMessage.RemovedEnv({ bot: bot.name, key }))
+                  .children("Remove"),
+              ),
+            )
+          }),
+        ),
+    h.p.class("env-note").children(
+      "Changes apply when the bot restarts. ",
+      bot.terminal !== null && !bot.held
+        ? h.button
+            .class("link-button")
+            .attr("type", "button")
+            .on("click", AppMessage.ClickedRestartBot({ name: bot.name }))
+            .children("Restart now")
+        : false,
+    ),
+  )
+}
+
+/** Where the bot runs: on titan as you, or in its own isb sandbox; a host bot can move into one. */
+const RunsOn = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
+  const sandbox = bot.machine ?? `lasso-bot-${bot.name}`
+  if (bot.sandbox) {
+    return h.div.class("runs-on").children(
+      h.span.children("its own sandbox ", h.span.class("mono").children(sandbox)),
+      h.span.class("runs-on-why").children(
+        "An isb sandbox that holds only its folder. Its network and its secrets go through isb, never your home or your keys.",
+      ),
+    )
+  }
+  return h.div.class("runs-on").children(
+    h.span.children(h.span.class("mono").children("titan"), " (host)"),
+    h.span.class("runs-on-why").children("Runs as you on titan: it can read your files and reach your network."),
+    model.moving === bot.name
+      ? h.div.class("runs-on-confirm").attr("role", "group").attr("aria-label", "Move into a sandbox").children(
+          h.span.children(
+            `Restart ${bot.name} in a new isb sandbox, `,
+            h.span.class("mono").children(sandbox),
+            ", with its folder?",
+          ),
+          h.button
+            .class("button button-small button-primary")
+            .attr("type", "button")
+            .on("click", AppMessage.ConfirmedMove({ bot: bot.name }))
+            .children("Move and restart"),
+          h.button
+            .class("button button-small button-quiet")
+            .attr("type", "button")
+            .on("click", AppMessage.CancelledMove())
+            .children("Cancel"),
+        )
+      : h.button
+          .class("link-button runs-on-move")
+          .attr("type", "button")
+          .on("click", AppMessage.AskedMove({ bot: bot.name }))
+          .children("Move into a sandbox"),
+  )
+}
+
 const Setup = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
   const profiles = Object.keys(model.world.models.profiles)
-  const row = (term: string, value: Html.Element<AppMessage, never, any, any, any> | string) =>
+  const row = (term: string, value: View.Input<AppMessage>) =>
     h.div.class("dl-row").children(h.dt.children(term), h.dd.children(value))
   return h.div.class("setup page").children(
     h.section.class("setup-section").children(
       h.h2.class("section-label").children("Where it runs"),
       h.dl.class("dl").children(
         row("Folder", h.span.class("mono").children(bot.folder)),
-        row(
-          "Machine",
-          bot.sandbox
-            ? h.span.children(h.span.class("mono").children(bot.machine ?? `lasso-bot-${bot.name}`), h.span.class("muted").children(" · its own isb sandbox, holding only its folder"))
-            : h.span.children(h.span.class("mono").children("titan"), h.span.class("muted").children(" · this machine")),
-        ),
+        row("Runs on", RunsOn(h, model, bot)),
         row(
           "Model profile",
           h.select
@@ -352,7 +516,6 @@ const Setup = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
         ),
         row("Channels", h.span.class("mono").children([bot.channel, ...(bot.channels ?? [])].filter((c) => c !== null).join(", "))),
         bot.forwards.length > 0 ? row("Forwards", h.span.class("mono").children(bot.forwards.map((port) => `127.0.0.1:${port}`).join(", "))) : false,
-        bot.shellHosts.length > 0 ? row("Shell may reach", h.span.class("mono").children(bot.shellHosts.join(", "))) : false,
       ),
       h.div.class("switches").children(
         Switch(h, {
@@ -360,12 +523,6 @@ const Setup = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
           label: "Own MCP servers only",
           hint: "Load only the servers in its folder's .mcp.json, not every connector you have.",
           message: AppMessage.ToggledOwnMcp({ name: bot.name }),
-        }),
-        Switch(h, {
-          on: bot.shellSandbox,
-          label: "Sandbox its shell",
-          hint: "Shell commands run in Claude Code's sandbox, reaching only the hosts above.",
-          message: AppMessage.ToggledShellSandbox({ name: bot.name }),
         }),
         Switch(h, {
           on: bot.autostart,
@@ -383,31 +540,7 @@ const Setup = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
       h.p.class("section-intro").children("Which Gate upstreams this bot reaches, and which of their skills it may load."),
       AccessList(h, model, bot),
     ),
-    h.section.class("setup-section").children(
-      h.h2.class("section-label").children("Environment"),
-      h.p.class("section-intro").children("Values are references, read at each launch: op:// from 1Password, fnox: from the bot's folder, env: from lasso's environment."),
-      h.div.class("table-wrap").children(
-        h.table.class("table env").children(
-          h.tbody.children(
-            Object.entries(bot.env).map(([key, value]) => {
-              const shown = model.revealed[`${bot.name}.${key}`] === true
-              return h.tr.key(key).children(
-                h.th.attr("scope", "row").class("mono").children(key),
-                h.td.class("mono env-value").children(shown ? value : masked(value)),
-                h.td.class("cell-action").children(
-                  h.button
-                    .class("link-button")
-                    .attr("type", "button")
-                    .attr("aria-label", `${shown ? "Hide" : "Show"} ${key}`)
-                    .on("click", AppMessage.ToggledReveal({ key: `${bot.name}.${key}` }))
-                    .children(shown ? "Hide" : "Show"),
-                ),
-              )
-            }),
-          ),
-        ),
-      ),
-    ),
+    Environment(h, model, bot),
   )
 }
 
