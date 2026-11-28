@@ -153,6 +153,7 @@ The work spans three repositories:
 
 - [ ] Desktop shell (webview)
 - [ ] Phone shell (webview) for Now and threads, handing terminals to herdr's app
+- [ ] After web and desktop: spike ns-effect-ui (a NativeScript host for Effect UI, one day old at the time of writing, no WebView) by running the Now screen under its HTML mode on an iOS simulator, to see how much of the view code survives
 - [x] Cloudflare Access verified on a listener of its own, fail closed, people named in `/etc/lasso-next.env` (6 tests)
 - [x] Deployed: `lasso-next.service` on titan (local 8390, access 8396), `lasso.knowsuchagency.ai` through the titan tunnel behind the existing "Lasso" Access app. `mise run deploy` rebuilds and restarts
 - [ ] Signed-in path checked in a browser (the edge shows the Access sign-in; nobody has signed in yet)
@@ -167,6 +168,7 @@ The work spans three repositories:
 - [x] Slice 2 (165 tests): the owner's API; asks with categories, deadlines, drop with undo; jobs with a required time zone, cron with DST tests, webhooks and the bot's own job tools; permission relay for the owner only, off unless turned on from the CLI; attachments confined to the bot's folder; Web Push with quiet hours; one compiled channel binary
 - [x] Deployed on titan: `parley.service` as its own user, data in `/var/lib/parley`, loopback 8787, reached from lasso through `/api/parley` as the owner
 - [x] An admin API on a listener of its own (185 tests), bot presence for the owner, pruning after 30 days, job commands in the CLI; deployed
+- [~] A thin relay in place of the channel binary (measured: 82 MB on disk, 64 MB of memory per bot): a small native program beside the bot that passes messages to the server, where the logic lives, and runs only watch commands and attachment file moves locally
 - [ ] Web Push against a real push service; jobs and attachments with a real session
 - [ ] Reachable by other people's devices (a tunnel in front of the people API) and by sandboxed bots (a forward)
 - [ ] Bridges into the same thread model: Mattermost, the hotline, SMS
