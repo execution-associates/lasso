@@ -22,7 +22,7 @@ export interface AgentDefaults {
   readonly machine?: string
   readonly profile?: string
   /** What the agent runs: claude (absent) or omp. */
-  readonly harness?: "claude" | "omp"
+  readonly harness?: "claude" | "omp" | "claude-sdk"
   /** omp's model and thinking level picked last (Claude Code takes a profile instead). */
   readonly ompModel?: string
   readonly ompEffort?: string
@@ -35,7 +35,7 @@ export interface DefaultsChange {
   readonly project?: string | null
   readonly machine?: string | null
   readonly profile?: string | null
-  readonly harness?: "claude" | "omp" | null
+  readonly harness?: "claude" | "omp" | "claude-sdk" | null
   readonly ompModel?: string | null
   readonly ompEffort?: string | null
 }
@@ -99,7 +99,8 @@ export class AgentDefaultsStore {
       project: text(raw.project),
       machine: text(raw.machine),
       profile: text(raw.profile),
-      harness: harness === "claude" || harness === "omp" ? harness : undefined,
+      harness:
+        harness === "claude" || harness === "omp" || harness === "claude-sdk" ? harness : undefined,
       ompModel: text(raw.ompModel),
       ompEffort: text(raw.ompEffort),
       projects,

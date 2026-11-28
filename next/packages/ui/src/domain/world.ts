@@ -26,6 +26,15 @@ export const UsageLimit = Schema.Struct({
   elapsedPct: Schema.Number,
   /** How long the window is, so elapsed and the countdown tick live between readings. */
   windowMs: Schema.optionalKey(Schema.Number),
+  /** A dollar grant (the plan's monthly API credits): what remains, and whose spend it counts. */
+  amount: Schema.optionalKey(
+    Schema.Struct({
+      remainingUsd: Schema.Number,
+      grantUsd: Schema.Number,
+      source: Schema.Literals(["organization", "lasso"]),
+      error: Schema.optionalKey(Schema.String),
+    }),
+  ),
 })
 export type UsageLimit = typeof UsageLimit.Type
 

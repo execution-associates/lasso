@@ -75,6 +75,10 @@ const levelTone = { bad: "text-bad", warn: "text-warn", ok: "text-ink" } as cons
 const wideOnly = "max-lg:hidden"
 const narrowOnly = "hidden max-lg:inline"
 
+/** Dollars, whole in the footer, to the cent in its tip. */
+const dollars = (usd: number, cents = false) =>
+  `$${cents ? usd.toFixed(2) : Math.round(usd).toString()}`
+
 const Metric = (h: Html.H<AppMessage>, limit: UsageLimit, now: number, tip: string | null) => {
   const elapsed = elapsedOf(limit, now)
   const p = Math.max(0, Math.min(100, limit.percent))
@@ -124,13 +128,41 @@ const Metric = (h: Html.H<AppMessage>, limit: UsageLimit, now: number, tip: stri
           h.span
             .class("metric-pct", levelTone[tone])
             .attr("data-level", tone)
-            .children(`${limit.percent}%`),
+            .children(
+              limit.amount
+                ? `${dollars(limit.amount.remainingUsd)} / ${dollars(limit.amount.grantUsd)}`
+                : `${limit.percent}%`,
+            ),
         ),
-    content: [
-      h.span.class("tip-title font-medium text-strong").children(limit.label),
-      reset !== "" ? h.span.children(reset) : false,
-      pace !== "" ? h.span.children(pace) : false,
-    ],
+    content: limit.amount
+      ? [
+          h.span
+            .class("tip-title font-medium text-strong")
+            .children(`API credits: ${dollars(limit.amount.remainingUsd, true)} left`),
+          h.span.children(`of ${dollars(limit.amount.grantUsd, true)} this month`),
+          limit.resetsAt
+            ? h.span.children(
+                `Renews ${new Date(limit.resetsAt).toLocaleString("en-US", {
+                  month: "short",
+                  day: "numeric",
+                  hour: "numeric",
+                  minute: "2-digit",
+                })}; what is left then expires`,
+              )
+            : false,
+          h.span.children("For the API, the Agent SDK, Batch and Managed Agents"),
+          h.span.children(
+            limit.amount.source === "lasso"
+              ? "Computed from lasso's own SDK agents: other use of the key is not seen"
+              : "Computed from the organization's spend (Admin API)",
+          ),
+          limit.amount.error ? h.span.class("text-bad").children(limit.amount.error) : false,
+        ]
+      : [
+          h.span.class("tip-title font-medium text-strong").children(limit.label),
+          reset !== "" ? h.span.children(reset) : false,
+          pace !== "" ? h.span.children(pace) : false,
+        ],
   })
 }
 
@@ -183,6 +215,10 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
           model.now,
           model.tip,
         ),
+        // The plan's monthly API credits, once the Claude API is set up.
+        ...model.world.usage
+          .filter((one) => one.name === "API")
+          .map((api) => Provider(h, api, model.now, model.tip)),
       ),
       h.div
         .class("usage-end flex flex-none items-center gap-4")

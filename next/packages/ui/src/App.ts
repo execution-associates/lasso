@@ -46,6 +46,7 @@ import {
   TrustFolder,
   agentOrderKey,
   LoadRemote,
+  LoadSdkStream,
   LoadUiState,
   OpenAskThread,
   OpenTab,
@@ -107,9 +108,12 @@ import {
   seenOf,
   shownWorld,
   statusKey,
+  hasClaudeSession,
+  isSdkAgent,
   themeById,
   viewOf,
 } from "./model.ts"
+import { emptyLive, foldSdkEvents } from "./domain/sdk.ts"
 import { chatOfRecords } from "./domain/transcript.ts"
 import { ChatView, chatInput } from "./agent/Chat.ts"
 import { currentQuestion, cardRefs } from "./now/Cards.ts"
@@ -545,6 +549,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   agentOrder: "priority",
   uiStateRead: false,
   remote: {},
+  sdkLive: {},
   pictureRev: {},
   tip: null,
   inbox: false,
@@ -894,7 +899,7 @@ export const App = Html.component({
               LoadChanges.make({ address: terminal.address }),
             )
             const transcript = world.transcripts[terminal.address]
-            return terminal.program === "claude" && transcript?.state !== "absent"
+            return hasClaudeSession(terminal) && transcript?.state !== "absent"
               ? opened.run(
                   LoadTranscript.make({
                     address: terminal.address,
@@ -1399,6 +1404,24 @@ export const App = Html.component({
       case "TickedUiState":
         return $.run(LoadUiState.make())
       // The session on screen: its claude.ai page, while its remote control is on.
+      case "TickedSdkStream": {
+        const terminal = agentOnScreen(model)
+        if (!terminal || !isSdkAgent(terminal)) return model
+        return $.run(
+          LoadSdkStream.make({
+            address: terminal.address,
+            after: model.sdkLive[terminal.address]?.next ?? 0,
+          }),
+        )
+      }
+      case "LoadedSdkStream": {
+        const held = model.sdkLive[message.address] ?? emptyLive
+        // A read from an offset that has moved on since is a repeat.
+        if (held.next !== message.from) return model
+        const blocks = foldSdkEvents(held.blocks, message.events)
+        const next = { next: message.next, busy: message.busy, error: message.error, blocks }
+        return $.set({ ...model, sdkLive: { ...model.sdkLive, [message.address]: next } })
+      }
       case "TickedRemote": {
         const terminal =
           botSessionOnScreen(model) ?? agentOnScreen(model) ?? botTerminalOnScreen(model)
@@ -1639,7 +1662,7 @@ export const App = Html.component({
             : {
                 profile: message.pickedProfile === "" ? null : message.pickedProfile,
                 harness: message.harness,
-                ...(message.harness === "omp"
+                ...(message.harness !== "claude"
                   ? {
                       ompModel: message.model === "" ? null : message.model,
                       ompEffort: message.effort === "" ? null : message.effort,
@@ -1726,7 +1749,7 @@ export const App = Html.component({
         return $.set({ ...model, agentView: { ...model.agentView, [message.id]: message.view } })
       case "PressedAgentView": {
         const terminal = agentOnScreen(model)
-        if (!terminal || terminal.program !== "claude") return model
+        if (!terminal || !hasClaudeSession(terminal)) return model
         const id = idOf(terminal)
         return $.set({
           ...model,
@@ -1778,7 +1801,13 @@ export const App = Html.component({
       }
       case "InterruptedAgent": {
         const terminal = chatTerminal(world, message.id)
-        if (!terminal || terminal.status?.state !== "working") return model
+        // An SDK agent's runner says when it works; herdr-core sees only the runner.
+        const working =
+          terminal !== undefined &&
+          (isSdkAgent(terminal)
+            ? model.sdkLive[terminal.address]?.busy === true
+            : terminal.status?.state === "working")
+        if (!terminal || !working) return model
         return $.run(InterruptTerminal.make({ terminal: terminal.address }))
       }
       case "TickedTranscript": {
@@ -1794,7 +1823,7 @@ export const App = Html.component({
         if (
           !terminal ||
           (session === undefined &&
-            (terminal.program !== "claude" || viewOf(model, terminal) !== "chat"))
+            (!hasClaudeSession(terminal) || viewOf(model, terminal) !== "chat"))
         )
           return model
         const transcript = world.transcripts[terminal.address]
@@ -2191,6 +2220,18 @@ export const App = Html.component({
           Stream.tick("5 seconds"),
         ).pipe(Stream.map(() => AppMessage.TickedRemote())),
       ),
+    // An Agent SDK agent's reply streams in while its chat shows: read twice a second.
+    (() => {
+      const terminal = agentOnScreen(model)
+      return terminal !== undefined &&
+        isSdkAgent(terminal) &&
+        viewOf(model, terminal) === "chat" &&
+        model.visible
+        ? Subscription.make("sdk-stream", terminal.address, () =>
+            Stream.tick("500 millis").pipe(Stream.map(() => AppMessage.TickedSdkStream())),
+          )
+        : false
+    })(),
     // Another tab's or device's change to the sidebar's state arrives within five seconds.
     model.visible &&
       Subscription.make("ui-state", "5 seconds", (every) =>

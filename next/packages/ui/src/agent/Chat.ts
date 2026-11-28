@@ -459,6 +459,49 @@ const Stream = (
  * the same card Now shows, a live working line while it works, the todo list
  * docked above the composer, and the composer, which types into the terminal.
  */
+/**
+ * An Agent SDK agent's reply as it streams: text in as it is written, its
+ * thinking folded under a line, a tool call with its input building up. The
+ * transcript takes over once each message is whole.
+ */
+const LiveTurn = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
+  const live = model.sdkLive[terminal.address]
+  if (!live) return false
+  return h.div.class("chat-live flex flex-col gap-2").children(
+    live.blocks.map((block, index) =>
+      block.kind === "text"
+        ? h.div.key(`live-${index}`).class("chat-live-text text-ink").children(Rich(h, block.text))
+        : block.kind === "thinking"
+          ? h.details
+              .key(`live-${index}`)
+              .class("chat-live-thinking text-13 text-muted")
+              .children(h.summary.class("cursor-pointer italic").children("Thinking…"), block.text)
+          : h.div
+              .key(`live-${index}`)
+              .class("chat-live-tool flex min-w-0 flex-col gap-1 border-l border-line pl-3 text-13")
+              .children(
+                h.span.class("font-medium text-strong").children(block.name ?? "tool"),
+                block.text !== "" &&
+                  h.code.class("mono truncate-1 font-mono text-12 text-muted").children(block.text),
+              ),
+    ),
+    live.busy &&
+      live.blocks.length === 0 &&
+      h.p
+        .class("chat-live-waiting flex items-center gap-2 text-13 text-muted")
+        .attr("role", "status")
+        .children(
+          h.span
+            .class("typing-dots inline-flex gap-1")
+            .attr("aria-hidden", "true")
+            .children(h.span.class(dotClass), h.span.class(dotClass), h.span.class(dotClass)),
+          "Working",
+        ),
+    live.error !== null &&
+      h.p.class("chat-live-error text-13 text-bad").attr("role", "alert").children(live.error),
+  )
+}
+
 export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
   const id = idOf(terminal)
   const transcript = model.world.transcripts[terminal.address]
@@ -506,6 +549,7 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
                   ? h.p.class("empty text-13 text-muted").children("Nothing said yet.")
                   : false,
             Stream(h, model, terminal, events),
+            LiveTurn(h, model, terminal),
             blocked
               ? h.div
                   .class("chat-card mt-2 max-w-dialog")

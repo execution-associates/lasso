@@ -362,7 +362,7 @@ export const StartAgent = Command.make(
       scratch: Schema.Boolean,
       browser: Schema.NullOr(Schema.String),
       /** What it runs; omp takes its model and thinking level (empty: omp's own). */
-      harness: Schema.Literals(["claude", "omp"]),
+      harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
       model: Schema.String,
       effort: Schema.String,
     },
@@ -372,7 +372,7 @@ export const StartAgent = Command.make(
       const read = await client.startAgent({
         ...args,
         checkout: args.worktree ? "worktree" : "none",
-        ...(harness === "omp"
+        ...(harness !== "claude"
           ? {
               harness,
               ...(model.trim() === "" ? {} : { model: model.trim() }),
@@ -622,6 +622,34 @@ export const LoadRemote = Command.make(
       return AppMessage.LoadedRemote({
         address,
         url: typeof url === "string" && url.startsWith("https://claude.ai/") ? url : null,
+      })
+    }),
+)
+
+/** An Agent SDK agent's messages since `after`, partial ones included (read_sdk_stream). */
+export const LoadSdkStream = Command.make(
+  "app/LoadSdkStream",
+  { args: { address: Schema.String, after: Schema.Number } },
+  ({ address, after }) =>
+    Effect.promise(async () => {
+      const answer = await request(
+        "GET",
+        `/api/terminals/${encodeURIComponent(address)}/stream?after=${after}`,
+      )
+      if (!answer.ok) return Component.noop
+      const body = answer.body as {
+        events?: ReadonlyArray<unknown>
+        next?: number
+        busy?: boolean
+        error?: string | null
+      }
+      return AppMessage.LoadedSdkStream({
+        address,
+        from: after,
+        next: typeof body.next === "number" ? body.next : after,
+        events: body.events ?? [],
+        busy: body.busy === true,
+        error: typeof body.error === "string" ? body.error : null,
       })
     }),
 )

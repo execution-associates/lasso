@@ -8,6 +8,7 @@ import { SettingsPart, SettingsSectionEvents } from "./events.ts"
 import { Fallbacks, FallbacksPanel } from "./FallbacksPanel.ts"
 import { Empty, ErrorLine } from "./parts.ts"
 import { ProfilesSection } from "./ProfilesSection.ts"
+import { ClaudeApiPanel } from "./ClaudeApiPanel.ts"
 import { ProvidersPanel } from "./ProvidersPanel.ts"
 import { SubagentsPanel } from "./SubagentsPanel.ts"
 
@@ -82,6 +83,7 @@ export const ModelsSection = Html.component({
     return PanelStack(
       h,
       ProvidersPanel(h, { props: { providers }, onEmit: relay }),
+      ClaudeApiPanel(h, { props: {}, onEmit: { Noticed: relay.Noticed } }),
       ProfilesSection(h, { props: { providers }, onEmit: relay }),
       SubagentsPanel(h, { props: { models, chains }, onEmit: relay }),
       model.fallbacks === null

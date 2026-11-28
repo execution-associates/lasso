@@ -672,7 +672,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ),
         machine: optional(S.NullOr(S.String)),
         profile: optional(S.NullOr(S.String)),
-        harness: optional(S.NullOr(S.Literals(["claude", "omp"]))),
+        harness: optional(S.NullOr(S.Literals(["claude", "omp", "claude-sdk"]))),
         ompModel: optional(S.NullOr(S.String)),
         ompEffort: optional(S.NullOr(S.String)),
         for_project: optional(S.String),

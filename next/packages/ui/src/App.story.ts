@@ -30,6 +30,7 @@ import {
   TrustFolder,
   SaveAgentDefaults,
   SaveUiState,
+  LoadSdkStream,
   LoadRemote,
 } from "./commands.ts"
 import { blocked, bot, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
@@ -191,6 +192,80 @@ describe("the app", () => {
         s.send(AppMessage.PressedYes())
         s.expectHas(TrustFolder)
         s.resolve(TrustFolder, Component.noop)
+      }),
+  )
+
+  it.effect(
+    "an API-credits agent's reply streams in while its chat shows, then gives way to the transcript",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story(agentRoute("t5"))
+        s.send(
+          AppMessage.ChangedFleet({
+            fleet: fleetOf(
+              terminal("t5", {
+                labels: {
+                  "lasso.kind": "agent",
+                  "lasso.harness": "claude-sdk",
+                  "lasso.sdk": "abc123def",
+                },
+              }),
+            ),
+          }),
+        )
+        while (s.pending.some((run) => run.command.name === LoadChanges.name))
+          s.resolve(LoadChanges, Component.noop)
+        s.send(AppMessage.TickedSdkStream())
+        const load = s.pending.find((run) => run.command.name === LoadSdkStream.name)!
+        assert.deepStrictEqual(load.command.args, { address: "t5", after: 0 })
+        s.resolve(
+          LoadSdkStream,
+          AppMessage.LoadedSdkStream({
+            address: "t5",
+            from: 0,
+            next: 120,
+            busy: true,
+            error: null,
+            events: [
+              {
+                type: "stream_event",
+                parent_tool_use_id: null,
+                event: { type: "content_block_start", content_block: { type: "text", text: "" } },
+              },
+              {
+                type: "stream_event",
+                parent_tool_use_id: null,
+                event: { type: "content_block_delta", delta: { type: "text_delta", text: "Hi" } },
+              },
+            ],
+          }),
+        )
+        assert.deepStrictEqual(s.model.sdkLive["t5"]?.blocks, [{ kind: "text", text: "Hi" }])
+        // A read from an offset that moved on is a repeat.
+        s.send(
+          AppMessage.LoadedSdkStream({
+            address: "t5",
+            from: 0,
+            next: 120,
+            busy: true,
+            error: null,
+            events: [],
+          }),
+        )
+        assert.strictEqual(s.model.sdkLive["t5"]?.next, 120)
+        s.send(
+          AppMessage.LoadedSdkStream({
+            address: "t5",
+            from: 120,
+            next: 160,
+            busy: false,
+            error: null,
+            events: [{ type: "assistant", parent_tool_use_id: null }],
+          }),
+        )
+        assert.deepStrictEqual(s.model.sdkLive["t5"]?.blocks, [])
+        while (s.pending.some((run) => run.command.name === LoadChanges.name))
+          s.resolve(LoadChanges, Component.noop)
       }),
   )
 
