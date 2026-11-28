@@ -14,7 +14,8 @@ a door on lasso's server so its token never reaches a browser.
 ## Layout
 
 - `packages/protocol`: the wire types the server and the UI share, as Effect Schemas.
-- `packages/server`: a Bun server with no runtime dependencies. It runs on the
+- `packages/server`: a Bun server whose one runtime dependency is the Claude
+  Agent SDK (pinned exactly), for agents on the API credits. It runs on the
   host, where herdr-core's socket is.
   - `hc.ts`, `fleet.ts`: herdr-core's framed protocol and the live list of terminals.
   - `main.ts`: the listeners and routes. `guard.ts` refuses unknown hosts and
@@ -32,6 +33,19 @@ a door on lasso's server so its token never reaches a browser.
   - `fnox.ts`, `botmcp.ts`: a bot's environment, its folder's fnox store (its
     own age key, values on stdin, the session under `fnox exec`); its MCP
     servers, its `.mcp.json`, where a credential is a `${NAME}` of its store.
+  - `sdk/`: agents on the Claude Agent SDK, billed to the plan's monthly API
+    credits through the Claude API key (Settings › Models › Claude API, a
+    reference resolved at launch and handed to the runner in a 0600 file it
+    reads once; the plan's login is never offered, and a session reporting any
+    key source but `ANTHROPIC_API_KEY` stops). `runner.ts` is `lasso sdk-run
+    <dir>`, run in the agent's own terminal: it writes every SDK message,
+    partial ones included, to `events.jsonl` (`read_sdk_stream`, which the
+    Chat view polls to draw the reply as it is written), takes follow-ups and
+    interrupts on `control.sock`, and keeps each turn's cost in `spend.jsonl`.
+    `credits.ts` computes what remains of the month's grant for the footer:
+    no Anthropic API gives the balance, so it is the grant less lasso's own
+    agents' spend this cycle (or the organization's, from the Admin API's
+    cost report, where an Admin key may read it).
   - `profiles.ts`: model profiles, each a named set of environment variables
     an agent or bot that names it starts with (`ANTHROPIC_BASE_URL` from its
     endpoint: lasso's model gateway, Claude Code's own, or a URL;
@@ -194,6 +208,7 @@ All from the environment.
 | `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD`  | the Access team and application audiences that are accepted                                                                                            |
 | `LASSO_ACCESS_EMAILS`                    | the admins: only they are admitted, and no service token; `/mcp` there is served to them only. Settings › Access adds more                             |
 | `LASSO_STATE_DIR`                        | lasso's own state (default `~/.lasso/next`)                                                                                                            |
+| `LASSO_SDK_DIR`                          | where agents on the API credits keep their spec, events, socket and spend (default `~/.lasso/sdk`)                                                     |
 | `LASSO_CHECKOUTS_DIR`                    | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                              |
 | `LASSO_PROJECT_ROOTS`                    | folders searched for repositories, colon-separated (default `~/projects`)                                                                              |
 | `LASSO_MODELS_FILE`                      | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                       |
