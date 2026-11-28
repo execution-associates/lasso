@@ -193,13 +193,6 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
                     " quiet",
                   ),
               ),
-            h.button
-              .class("now-keys", buttonClass("icon"), "border-transparent max-md:hidden")
-              .attr("type", "button")
-              .attr("aria-label", "Keyboard shortcuts")
-              .attr("title", "Keyboard shortcuts (?)")
-              .on("click", AppMessage.OpenedHelp())
-              .children(Icon(h, "keys")),
           ),
       ),
     h.div.class("now flex w-full max-w-page min-w-0 flex-col gap-4 px-page pt-4 pb-6").children(
