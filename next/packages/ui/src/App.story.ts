@@ -28,7 +28,7 @@ import {
   TrustFolder,
   SaveAgentDefaults,
 } from "./commands.ts"
-import { blocked, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
+import { blocked, bot, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
 import { type Fleet, waiting } from "./domain/fleet.ts"
 import { ask } from "./domain/chat.fixtures.ts"
 import { AppMessage } from "./messages.ts"
@@ -354,6 +354,25 @@ describe("the app", () => {
       s.resolve(SaveAgentDefaults, Component.noop)
       assert.strictEqual(s.model.lastKind, "git")
     }),
+  )
+
+  it.effect(
+    "a bot's Chat with no thread picked reads its own session, as an agent's Chat does",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story(botRoute("stub"))
+        s.send(
+          AppMessage.ChangedFleet({
+            fleet: fleetOf(bot("stub", "t5", terminal("t5", { program: "claude" }))),
+          }),
+        )
+        s.send(AppMessage.TickedTranscript())
+        assert.deepInclude(
+          s.pending.find((one) => one.command.name === LoadTranscript.name)?.command.args as object,
+          { address: "t5" },
+        )
+        s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t5", absent: true }))
+      }),
   )
 
   it.effect("the backdrop across the whole window is on until switched off, for every theme", () =>

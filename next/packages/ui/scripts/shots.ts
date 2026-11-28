@@ -120,6 +120,18 @@ for (const [width, height] of sizes) {
       } else if (verb === "probe") {
         const result = await send("Runtime.evaluate", { expression: rest, returnByValue: true })
         console.log(`${name}@${width} probe ${rest} →`, JSON.stringify(result.result?.value))
+      } else if (verb === "wheel") {
+        // wheel:x,y,dx: a trackpad's sideways swipe, as a run of wheel events.
+        const [x, y, dx] = rest.split(",").map(Number) as [number, number, number]
+        for (let i = 0; i < 8; i++)
+          await send("Input.dispatchMouseEvent", {
+            type: "mouseWheel",
+            x,
+            y,
+            deltaX: dx / 8,
+            deltaY: 0,
+          })
+        await Bun.sleep(900)
       } else if (verb === "key") {
         // "Escape", "?", or with modifiers: "Alt+j", "Meta+k".
         const parts = rest.split("+")
@@ -144,13 +156,18 @@ for (const [width, height] of sizes) {
             ...(key.length === 1 && type === "keyDown" && modifiers === 0 ? { text: key } : {}),
           })
         await Bun.sleep(600)
-      } else if (verb === "click" || verb === "at") {
+      } else if (verb === "click" || verb === "at" || verb === "clicktext") {
         let x = 0
         let y = 0
         if (verb === "at") [x, y] = rest.split(",").map(Number) as [number, number]
         else {
+          // clicktext:<text> clicks the last menu item, option or button whose text holds it.
+          const find =
+            verb === "clicktext"
+              ? `[...document.querySelectorAll('[role=menuitem],[role=menuitemradio],[role=option],button,a')].filter((e) => e.textContent.includes(${JSON.stringify(rest)})).at(-1)`
+              : `document.querySelector(${JSON.stringify(rest)})`
           const box = await send("Runtime.evaluate", {
-            expression: `(() => { const r = document.querySelector(${JSON.stringify(rest)})?.getBoundingClientRect(); return r ? [r.x + r.width / 2, r.y + r.height / 2] : null })()`,
+            expression: `(() => { const r = ${find}?.getBoundingClientRect(); return r ? [r.x + r.width / 2, r.y + r.height / 2] : null })()`,
             returnByValue: true,
           })
           const at = box.result?.value as [number, number] | null

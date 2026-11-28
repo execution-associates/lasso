@@ -108,7 +108,7 @@ describe("the stream", () => {
 })
 
 describe("threads and messages", () => {
-  it("lists a bot's main thread first, then the one last written in", () => {
+  it("lists a bot's threads, the one last written in first; its main thread is its session, not one of them", () => {
     const threads = [
       thread("old", { created_at: at(10) }),
       thread("new", { created_at: at(20) }),
@@ -116,9 +116,8 @@ describe("threads and messages", () => {
       thread("other-bot", { bot: "clem" }),
       thread("archived", { archived: true }),
     ]
-    expect(threadsOf(threads, "stub", {}).map((one) => one.id)).toEqual(["main", "new", "old"])
+    expect(threadsOf(threads, "stub", {}).map((one) => one.id)).toEqual(["new", "old"])
     expect(threadsOf(threads, "stub", { old: epoch + 99_000 }).map((one) => one.id)).toEqual([
-      "main",
       "old",
       "new",
     ])

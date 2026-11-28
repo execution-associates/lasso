@@ -1,5 +1,6 @@
 import { Command, Component, Router, Subscription } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
+import type { View } from "@effect/ui"
 import type { Terminal } from "@lasso/protocol"
 import { Schema, Stream } from "effect"
 import { AgentView } from "./agent/Agent.ts"
@@ -67,6 +68,7 @@ import {
   questionsOf,
   quiet,
   statusLine,
+  botOf,
   terminalOfBot,
   titleOf,
   unseen,
@@ -102,7 +104,7 @@ import {
   viewOf,
 } from "./model.ts"
 import { chatOfRecords } from "./domain/transcript.ts"
-import { chatInput } from "./agent/Chat.ts"
+import { ChatView, chatInput } from "./agent/Chat.ts"
 import { currentQuestion, cardRefs } from "./now/Cards.ts"
 import { Creator } from "./now/Creator.ts"
 import { NowView } from "./now/NowView.ts"
@@ -176,6 +178,37 @@ const retexture = (model: AppModel) => {
 }
 
 /** The agent on screen, when the route names one the fleet has. */
+/** A terminal the chat can talk to: an agent's, or a bot's own session. */
+const chatTerminal = (world: AppModel["world"], id: string): Terminal | undefined =>
+  agentById(world, id) ??
+  world.terminals.find((one) => one.live && botOf(one) !== null && idOf(one) === id)
+
+/** The bot whose session is on screen: its Chat tab with no thread picked. */
+const botSessionOnScreen = (model: AppModel): Terminal | undefined => {
+  const place = placeOf(model.route)
+  return place.kind === "bot" && place.tab === "threads" && place.thread === null
+    ? terminalOfBot(model.world.terminals, place.name)
+    : undefined
+}
+
+/** A bot's own Claude Code session as a chat, the same view an agent's Chat is. */
+const BotSession = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  name: string,
+): View.Content<AppMessage, never> => {
+  const terminal = terminalOfBot(model.world.terminals, name)
+  return terminal !== undefined && terminal.program === "claude"
+    ? (ChatView(h, model, terminal) as View.Content<AppMessage, never>)
+    : h.p
+        .class("empty px-4 py-6 text-13 text-muted")
+        .children(
+          terminal === undefined
+            ? `${name} is not running, so it has no session to show. Start it from the bar.`
+            : `${name} runs ${terminal.program ?? "a program"}, not Claude Code: see it under Terminal.`,
+        )
+}
+
 const agentOnScreen = (model: AppModel): Terminal | undefined => {
   const place = placeOf(model.route)
   return place.kind === "agent" ? agentById(model.world, place.id) : undefined
@@ -1292,7 +1325,7 @@ export const App = Html.component({
       case "CommittedAnswerText": {
         const key = `answer:${message.id}:${message.q}`
         const text = draftOf(model, key).trim()
-        const terminal = agentById(world, message.id)
+        const terminal = chatTerminal(world, message.id)
         const question = terminal ? questionsOf(terminal)[message.q] : undefined
         if (text === "" || !question) return model
         const held = model.picks[`${message.id}:${message.q}`] ?? []
@@ -1318,7 +1351,7 @@ export const App = Html.component({
         const text = draftOf(model, key).trim()
         if (text === "") return model
         const cleared = { ...model, drafts: { ...model.drafts, [key]: "" } }
-        const terminal = agentById(world, message.id)
+        const terminal = chatTerminal(world, message.id)
         if (!terminal || terminal.status?.state !== "blocked") return $.set(cleared)
         return $.set(
           notice(
@@ -1337,7 +1370,7 @@ export const App = Html.component({
         )
       }
       case "SubmittedAnswers": {
-        const terminal = agentById(world, message.id)
+        const terminal = chatTerminal(world, message.id)
         if (!terminal) return model
         const questions = questionsOf(terminal)
         const answers = questions.map((_, q) => {
@@ -1583,7 +1616,7 @@ export const App = Html.component({
             ResumeParked.make({ id: parked.id, title: parked.title, message: text }),
           )
         }
-        const terminal = agentById(world, message.id)
+        const terminal = chatTerminal(world, message.id)
         const key = `chat:${message.id}`
         const text = draftOf(model, key).trim()
         if (!terminal || text === "") return model
@@ -1592,7 +1625,7 @@ export const App = Html.component({
         )
       }
       case "InterruptedAgent": {
-        const terminal = agentById(world, message.id)
+        const terminal = chatTerminal(world, message.id)
         if (!terminal || terminal.status?.state !== "working") return model
         return $.run(InterruptTerminal.make({ terminal: terminal.address }))
       }
@@ -1604,8 +1637,13 @@ export const App = Html.component({
           if (transcript?.state === "absent") return model
           return $.run(LoadTranscript.make({ address, after: transcript?.cursor ?? "" }))
         }
-        const terminal = agentOnScreen(model)
-        if (!terminal || terminal.program !== "claude" || viewOf(model, terminal) !== "chat")
+        const session = botSessionOnScreen(model)
+        const terminal = session ?? agentOnScreen(model)
+        if (
+          !terminal ||
+          terminal.program !== "claude" ||
+          (session === undefined && viewOf(model, terminal) !== "chat")
+        )
           return model
         const transcript = world.transcripts[terminal.address]
         if (transcript?.state === "absent") return model
@@ -2106,7 +2144,7 @@ export const App = Html.component({
       { capture: true, preventDefault: true },
     ),
     // The session on screen, read again every two seconds while its chat shows.
-    placeOf(model.route).kind === "agent" &&
+    (placeOf(model.route).kind === "agent" || botSessionOnScreen(model) !== undefined) &&
       Subscription.make("transcript", "2 seconds", (every) =>
         Stream.tick(every).pipe(
           Stream.drop(1),
@@ -2190,6 +2228,10 @@ export const App = Html.component({
               : h.div
                   .class("view ground flex min-h-full flex-col p-6")
                   .children(h.p.class("empty text-13 text-muted").children("Loading…"))
+          const session: View.Input<AppMessage, never> = BotSession(h, model, bot.name)
+          // Inferring a slotted child's options against the App's whole message type
+          // runs past TypeScript's instantiation depth (TS2589); the call itself is sound.
+          // @ts-expect-error TS2589
           return BotPage(h, {
             key: bot.name,
             props: {
@@ -2207,6 +2249,7 @@ export const App = Html.component({
               profiles: Object.keys(world.models?.profiles ?? {}),
               painting: xtermTheme(theme),
             },
+            slots: { session },
             onEmit: {
               OpenedMenu: ({ x, y, folded }) =>
                 AppMessage.OpenedMenu({ target: `${folded ? "botf" : "bot"}:${bot.name}`, x, y }),

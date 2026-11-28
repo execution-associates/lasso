@@ -228,18 +228,17 @@ export const threadsOf = (
   activity: Activity,
 ): ReadonlyArray<Thread> => {
   const at = (thread: Thread) => activity[thread.id] ?? ms(thread.created_at)
-  return threads
-    .filter((thread) => thread.bot === bot && !thread.archived)
-    .sort(
-      (a, b) =>
-        (a.kind === "main" ? 0 : 1) - (b.kind === "main" ? 0 : 1) ||
-        at(b) - at(a) ||
-        a.id.localeCompare(b.id),
-    )
+  return (
+    threads
+      // A bot's own conversation is its session, not a thread: the chat's per-person
+      // main thread (where asks are filed) is never listed as one.
+      .filter((thread) => thread.bot === bot && !thread.archived && thread.kind !== "main")
+      .sort((a, b) => at(b) - at(a) || a.id.localeCompare(b.id))
+  )
 }
 
 export const titleOfThread = (thread: Thread): string =>
-  thread.title !== "" ? thread.title : thread.kind === "main" ? "Main" : "Untitled"
+  thread.title !== "" ? thread.title : "Untitled"
 
 /** A message the person sent that the server has not answered for yet. */
 export interface Pending {

@@ -18,6 +18,7 @@ import { cx } from "../ui/cx.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { List, Row } from "../ui/Row.ts"
 import { chatEvents } from "./stream.ts"
+import { AskCard } from "./AskCard.ts"
 import { ThreadPane } from "./ThreadPane.ts"
 
 export const ThreadsFaceMessage = UiSchema.TaggedEnum({
@@ -162,19 +163,11 @@ const plain = (text: string) =>
     .replace(/\s+/g, " ")
     .trim()
 
-/**
- * The thread a chat opens on: the one the URL names, else one with an open
- * ask, else the first: the main thread, then the one last written in.
- */
+/** The thread the URL names; none is the bot's own session. */
 export const openThreadOf = (
   threads: ReadonlyArray<Thread>,
-  asks: ReadonlyArray<Ask>,
   named: string | null,
-): Thread | undefined => {
-  if (named !== null) return threads.find((one) => one.id === named)
-  const asked = asks.find((ask) => ask.state === "open")
-  return threads.find((one) => one.id === asked?.thread_id) ?? threads[0]
-}
+): Thread | undefined => (named === null ? undefined : threads.find((one) => one.id === named))
 
 /**
  * A bot's chat: the open thread fills the area, and its threads sit beside
@@ -187,6 +180,8 @@ export const ThreadsFace = Html.component({
   message: ThreadsFaceMessage,
   events: ThreadsFaceEvents,
   restore: false,
+  // The bot's own Claude Code session, as an agent's Chat shows it: the App's to draw.
+  slots: ["session"],
 }).make({
   init: ($) =>
     $.set({
@@ -214,11 +209,7 @@ export const ThreadsFace = Html.component({
     },
     FailedCreateThread: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     ClickedRename: ($) => {
-      const open = openThreadOf(
-        threadsOf($.model.threads ?? [], $.props.bot, {}),
-        $.props.asks.filter((ask) => ask.bot === $.props.bot),
-        $.props.thread,
-      )
+      const open = openThreadOf(threadsOf($.model.threads ?? [], $.props.bot, {}), $.props.thread)
       return open
         ? $.evolve({ renaming: { id: open.id, title: open.title }, archiving: null, error: null })
         : $.model
@@ -238,11 +229,7 @@ export const ThreadsFace = Html.component({
       $.evolve({ busy: false, renaming: null, threads: (threads) => upsert(threads, thread) }),
     FailedRenameThread: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     ClickedArchive: ($) => {
-      const open = openThreadOf(
-        threadsOf($.model.threads ?? [], $.props.bot, {}),
-        $.props.asks.filter((ask) => ask.bot === $.props.bot),
-        $.props.thread,
-      )
+      const open = openThreadOf(threadsOf($.model.threads ?? [], $.props.bot, {}), $.props.thread)
       return open ? $.evolve({ archiving: open.id, renaming: null }) : $.model
     },
     ClickedKeep: ($) => $.evolve({ archiving: null }),
@@ -250,7 +237,7 @@ export const ThreadsFace = Html.component({
       $.model.busy
         ? $.model
         : $.evolve({ busy: true, archiving: null, error: null }).run(ArchiveThread.make({ id })),
-    // An archived thread leaves the list, and the chat goes back to the bot's first thread.
+    // An archived thread leaves the list, and the chat goes back to the bot's session.
     SucceededArchiveThread: ($, { thread }) =>
       $.evolve({ busy: false, threads: (threads) => upsert(threads, thread) }).run(
         go(botRoute($.props.bot)),
@@ -288,7 +275,8 @@ export const ThreadsFace = Html.component({
     const asks = h.props.asks.filter((ask) => ask.bot === bot)
     const at = Object.fromEntries(Object.entries(model.activity).map(([id, seen]) => [id, seen.at]))
     const threads = model.threads === null ? [] : threadsOf(model.threads, bot, at)
-    const open = openThreadOf(threads, asks, h.props.thread)
+    const open = openThreadOf(threads, h.props.thread)
+    const openAsks = asks.filter((ask) => ask.state === "open")
     const asking = (thread: Thread) =>
       asks.find((ask) => ask.state === "open" && ask.thread_id === thread.id)
     const error =
@@ -322,33 +310,32 @@ export const ThreadsFace = Html.component({
           .class("chat-title min-w-0 truncate-1 text-13 font-medium text-ink")
           .attr("title", titleOfThread(thread))
           .children(titleOfThread(thread)),
-        thread.kind !== "main" &&
-          (model.archiving === thread.id
-            ? h.span
-                .class("inline-confirm chat-head-actions ml-auto flex flex-none items-center gap-2")
-                .children(
-                  h.span.class("text-12 text-ink").children(`Archive ${titleOfThread(thread)}?`),
-                  Button(h, { kind: "primary", label: "Archive" }).on(
-                    "click",
-                    ThreadsFaceMessage.ClickedConfirmArchive({ id: thread.id }),
-                  ),
-                  Button(h, { kind: "quiet", label: "Keep" }).on(
-                    "click",
-                    ThreadsFaceMessage.ClickedKeep(),
-                  ),
-                )
-            : h.span.class("chat-head-actions ml-auto flex flex-none items-center gap-3").children(
-                Button(h, {
-                  kind: "link",
-                  label: "Rename",
-                  ariaLabel: `Rename ${titleOfThread(thread)}`,
-                }).on("click", ThreadsFaceMessage.ClickedRename()),
-                Button(h, {
-                  kind: "link",
-                  label: "Archive",
-                  ariaLabel: `Archive ${titleOfThread(thread)}`,
-                }).on("click", ThreadsFaceMessage.ClickedArchive()),
-              )),
+        model.archiving === thread.id
+          ? h.span
+              .class("inline-confirm chat-head-actions ml-auto flex flex-none items-center gap-2")
+              .children(
+                h.span.class("text-12 text-ink").children(`Archive ${titleOfThread(thread)}?`),
+                Button(h, { kind: "primary", label: "Archive" }).on(
+                  "click",
+                  ThreadsFaceMessage.ClickedConfirmArchive({ id: thread.id }),
+                ),
+                Button(h, { kind: "quiet", label: "Keep" }).on(
+                  "click",
+                  ThreadsFaceMessage.ClickedKeep(),
+                ),
+              )
+          : h.span.class("chat-head-actions ml-auto flex flex-none items-center gap-3").children(
+              Button(h, {
+                kind: "link",
+                label: "Rename",
+                ariaLabel: `Rename ${titleOfThread(thread)}`,
+              }).on("click", ThreadsFaceMessage.ClickedRename()),
+              Button(h, {
+                kind: "link",
+                label: "Archive",
+                ariaLabel: `Archive ${titleOfThread(thread)}`,
+              }).on("click", ThreadsFaceMessage.ClickedArchive()),
+            ),
       )
     }
 
@@ -371,22 +358,52 @@ export const ThreadsFace = Html.component({
                 onEmit: { SettledAsk: ({ ask }) => ThreadsFaceMessage.SettledAskPane({ ask }) },
               }),
             )
-        : h.div.class("chat-main flex min-w-0 flex-1 flex-col").children(
-            error,
-            h.p.class("empty chat-empty px-4 py-6 text-13 text-muted").children(
-              model.threads === null
-                ? "Reading the threads…"
-                : h.props.thread !== null
-                  ? [
+        : h.props.thread === null
+          ? // The session: what the bot asks pinned above its conversation, answerable here.
+            h.section
+              .class("chat-main chat-session flex min-h-0 min-w-0 flex-1 flex-col")
+              .attr("aria-label", `${bot}'s session`)
+              .children(
+                error,
+                openAsks.length > 0 &&
+                  h.div
+                    .class(
+                      "session-asks flex max-h-1/2 flex-none flex-col gap-3 overflow-y-auto border-b border-line p-4",
+                    )
+                    .attr(
+                      "aria-label",
+                      `${openAsks.length} ${openAsks.length === 1 ? "ask" : "asks"}`,
+                    )
+                    .children(
+                      openAsks.map((ask) =>
+                        AskCard(h, {
+                          key: ask.id,
+                          props: { ask, first: false, keyed: false, linked: false },
+                          onEmit: {
+                            Settled: ({ ask: settled }) =>
+                              ThreadsFaceMessage.SettledAskPane({ ask: settled }),
+                          },
+                        }),
+                      ),
+                    ),
+                h.div
+                  .class("session-chat flex min-h-0 min-w-0 flex-1 flex-col")
+                  .children(h.slots.session),
+              )
+          : h.div.class("chat-main flex min-w-0 flex-1 flex-col").children(
+              error,
+              h.p.class("empty chat-empty px-4 py-6 text-13 text-muted").children(
+                model.threads === null
+                  ? "Reading the threads…"
+                  : [
                       "That thread is not here: archived, or another bot's. ",
                       h.a
                         .class("underline decoration-faint underline-offset-4 hover:text-accent")
                         .attr("href", href(botRoute(bot)))
-                        .children("Back to the chat"),
-                    ]
-                  : "No threads yet. Start one from Threads.",
+                        .children(`Back to ${bot}'s session`),
+                    ],
+              ),
             ),
-          ),
       // The threads: a sidebar from 1200px, a drawer below it.
       h.aside
         .class(
@@ -413,6 +430,27 @@ export const ThreadsFace = Html.component({
           List(
             h,
             { divided: true, hook: "threads-list min-h-0 flex-1 overflow-y-auto" },
+            Row(h, {
+              key: "session",
+              href: href(botRoute(bot)),
+              inset: "page",
+              here: h.props.thread === null,
+              hook: cx("thread thread-session", h.props.thread === null && "thread-on"),
+              ...(openAsks.length > 0 ? { mark: Mark(h, "needs-you") } : {}),
+              title: "Session",
+              titleText: "Session",
+              titleTone: h.props.thread === null ? "strong" : "ink",
+              second: h.span
+                .class("thread-last")
+                .children(
+                  openAsks.length > 0
+                    ? h.span
+                        .class("thread-asks text-accent")
+                        .children(`${openAsks.length} ${openAsks.length === 1 ? "ask" : "asks"}`)
+                    : `${bot}'s own conversation`,
+                ),
+              secondTone: "muted",
+            }),
             ...threads.map((thread) => {
               const asked = asking(thread)
               const seen = model.activity[thread.id]
@@ -437,9 +475,7 @@ export const ThreadsFace = Html.component({
                         ]
                       : seen !== undefined
                         ? plain(seen.text)
-                        : thread.kind === "main"
-                          ? "The main thread"
-                          : "",
+                        : "",
                   ),
                 secondTone: "muted",
                 meta: h.span
