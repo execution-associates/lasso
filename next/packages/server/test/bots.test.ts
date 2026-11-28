@@ -24,6 +24,7 @@ function world() {
   let connected = true
   let fail = false
   let next = 1
+  let gate: Promise<void> | null = null
   const terminals: Array<Terminal> = []
   const runs: Array<Record<string, unknown>> = []
   const core: Core = {
@@ -31,6 +32,7 @@ function world() {
     fleet: (): Fleet => ({ core: "test", connected, terminals }),
     run: async (params) => {
       runs.push(params)
+      if (gate) await gate
       if (fail) throw new Error("cannot start")
       const machine = typeof params.on === "string" ? `${params.on}/` : ""
       const address = `${machine}t${next++}`
@@ -59,6 +61,15 @@ function world() {
     setConnected: (value: boolean) => (connected = value),
     setFail: (value: boolean) => (fail = value),
     crash: () => terminals.splice(0),
+    // Holds every launch at herdr-core until the returned function is called.
+    hold: () => {
+      let open = () => {}
+      gate = new Promise((resolve) => (open = resolve))
+      return () => {
+        gate = null
+        open()
+      }
+    },
   }
 }
 
@@ -302,4 +313,61 @@ test("a start by hand that takes is left alone", async () => {
   await w.bots.start("jess")
   await new Promise((resolve) => setTimeout(resolve, 30))
   expect(w.runs.length).toBe(2)
+})
+
+const resumes = (run: Record<string, unknown> | undefined) =>
+  ((run?.argv ?? []) as ReadonlyArray<string>).includes("--continue")
+
+test("a resume that dies at once starts fresh even once the backoff is past the window", async () => {
+  const w = world()
+  w.bots.save(spec)
+  await w.bots.tick()
+  w.advance(120_000)
+  await w.bots.tick()
+  // herdr-core refuses a few starts, so the backoff grows past 20 s.
+  w.setFail(true)
+  w.crash()
+  for (let pass = 0; pass < 6; pass++) {
+    await w.bots.tick()
+    w.advance(64_000)
+  }
+  w.setFail(false)
+  // Now every resume dies at once, seen gone on the next pass five seconds later.
+  for (let pass = 0; pass < 6; pass++) {
+    await w.bots.tick()
+    w.crash()
+    w.advance(5_000)
+    await w.bots.tick()
+    w.advance(64_000)
+  }
+  const after = w.runs.slice(7)
+  expect(after.length).toBeGreaterThan(2)
+  expect(after.some((run) => !resumes(run))).toBe(true)
+})
+
+test("a bot stopped while its launch is on its way does not stay up", async () => {
+  const w = world()
+  w.bots.save(spec)
+  const open = w.hold()
+  const pass = w.bots.tick()
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  await w.bots.stop("jess")
+  open()
+  await pass
+  await w.bots.tick()
+  expect(w.terminals.length).toBe(0)
+})
+
+test("a start by hand while the supervisor is launching starts the bot once", async () => {
+  const w = world()
+  w.bots.save(spec)
+  const open = w.hold()
+  const pass = w.bots.tick()
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  const started = w.bots.start("jess")
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  open()
+  await Promise.all([pass, started])
+  expect(w.terminals.length).toBe(1)
+  expect(w.runs.length).toBe(1)
 })
