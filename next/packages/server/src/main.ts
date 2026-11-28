@@ -3,6 +3,7 @@
 import { join, normalize } from "node:path"
 import { isAbsolute } from "node:path"
 import type { AnswerQuestion, StartAgent, TerminalControl, TerminalNotice } from "@lasso/protocol"
+import { accessFromEnv, accessHeader } from "./access.ts"
 import { FleetWatch } from "./fleet.ts"
 import { refuse } from "./guard.ts"
 import type { HcClient } from "./hc.ts"
@@ -143,90 +144,123 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
   else if (control.type === "focus") hc.focus(channel, control.focused)
 }
 
-const server = Bun.serve<Viewer>({
-  hostname: "127.0.0.1",
-  port,
-  async fetch(request, bunServer) {
-    const refusal = refuse(request)
-    if (refusal) return refusal
-    const url = new URL(request.url)
+// A listener's role decides whom it trusts. `local` trusts whoever can reach
+// loopback, as a terminal multiplexer does. `access` is what a tunnel points
+// at: every request there must carry an assertion Cloudflare Access signed.
+// The role comes from the socket a request arrived on, never from a header.
+type Role = "local" | "access"
+const access = accessFromEnv(process.env)
 
-    if (url.pathname === "/ws/term") {
-      const terminal = url.searchParams.get("t")
-      if (!terminal) return new Response("no terminal", { status: 400 })
-      const data: Viewer = {
-        terminal,
-        cols: Number(url.searchParams.get("cols") ?? 80),
-        rows: Number(url.searchParams.get("rows") ?? 24),
-        observe: url.searchParams.get("observe") === "1",
-        early: [],
+const listen = (role: Role, hostname: string, listenPort: number) =>
+  Bun.serve<Viewer>({
+    hostname,
+    port: listenPort,
+    async fetch(request, bunServer) {
+      const refusal = refuse(request, role === "local")
+      if (refusal) return refusal
+      if (role === "access") {
+        const caller = await access?.verify(request.headers.get(accessHeader))
+        if (!caller) return new Response("forbidden", { status: 403 })
       }
-      if (bunServer.upgrade(request, { data })) return undefined as unknown as Response
-      return new Response("expected a websocket", { status: 400 })
-    }
-    if (url.pathname === "/api/fleet") {
-      if (request.headers.get("accept")?.includes("text/event-stream")) {
-        return fleetStream(request)
-      }
-      return json(fleet.snapshot())
-    }
-    if (url.pathname === "/api/agents" && request.method === "POST") {
-      return startAgent(request)
-    }
-    if (url.pathname === "/api/answer" && request.method === "POST") {
-      return answerQuestion(request)
-    }
-    if (url.pathname.startsWith("/api/")) return json({ error: "not found" }, 404)
-    return staticFile(url.pathname)
-  },
-  websocket: {
-    async open(ws) {
-      const viewer = ws.data
-      const hc = fleet.client()
-      const closed = (reason: string) => {
-        const notice: TerminalNotice = { type: "closed", reason }
-        ws.send(JSON.stringify(notice))
-        ws.close()
-      }
-      if (!hc) return closed("herdr-core is not connected")
-      try {
-        const attached = await hc.call<{ channel: number }>("terminal.attach", {
-          terminal: viewer.terminal,
-          cols: viewer.cols,
-          rows: viewer.rows,
-          observe: viewer.observe,
-          history: 2000,
-        })
-        if (ws.readyState !== 1) {
-          hc.close(attached.channel)
-          return
+      const url = new URL(request.url)
+
+      if (url.pathname === "/ws/term") {
+        const terminal = url.searchParams.get("t")
+        if (!terminal) return new Response("no terminal", { status: 400 })
+        const data: Viewer = {
+          terminal,
+          cols: Number(url.searchParams.get("cols") ?? 80),
+          rows: Number(url.searchParams.get("rows") ?? 24),
+          observe: url.searchParams.get("observe") === "1",
+          early: [],
         }
-        viewer.hc = hc
-        viewer.channel = attached.channel
-        hc.open(attached.channel, {
-          onData: (bytes) => {
-            ws.send(bytes)
-            hc.credit(attached.channel, bytes.byteLength)
-          },
-          onClose: (reason) => {
-            viewer.channel = undefined
-            const why = (reason as { reason?: string } | undefined)?.reason ?? "closed"
-            if (ws.readyState === 1) closed(why)
-          },
-        })
-        for (const message of viewer.early.splice(0)) onViewerMessage(viewer, message)
-      } catch (error) {
-        closed(error instanceof Error ? error.message : "attach failed")
+        if (bunServer.upgrade(request, { data })) return undefined as unknown as Response
+        return new Response("expected a websocket", { status: 400 })
       }
+      if (url.pathname === "/api/fleet") {
+        if (request.headers.get("accept")?.includes("text/event-stream")) {
+          return fleetStream(request)
+        }
+        return json(fleet.snapshot())
+      }
+      if (url.pathname === "/api/agents" && request.method === "POST") {
+        return startAgent(request)
+      }
+      if (url.pathname === "/api/answer" && request.method === "POST") {
+        return answerQuestion(request)
+      }
+      if (url.pathname.startsWith("/api/")) return json({ error: "not found" }, 404)
+      return staticFile(url.pathname)
     },
-    message(ws, message) {
-      onViewerMessage(ws.data, message)
+    websocket: {
+      async open(ws) {
+        const viewer = ws.data
+        const hc = fleet.client()
+        const closed = (reason: string) => {
+          const notice: TerminalNotice = { type: "closed", reason }
+          ws.send(JSON.stringify(notice))
+          ws.close()
+        }
+        if (!hc) return closed("herdr-core is not connected")
+        try {
+          const attached = await hc.call<{ channel: number }>("terminal.attach", {
+            terminal: viewer.terminal,
+            cols: viewer.cols,
+            rows: viewer.rows,
+            observe: viewer.observe,
+            history: 2000,
+          })
+          if (ws.readyState !== 1) {
+            hc.close(attached.channel)
+            return
+          }
+          viewer.hc = hc
+          viewer.channel = attached.channel
+          hc.open(attached.channel, {
+            onData: (bytes) => {
+              ws.send(bytes)
+              hc.credit(attached.channel, bytes.byteLength)
+            },
+            onClose: (reason) => {
+              viewer.channel = undefined
+              const why = (reason as { reason?: string } | undefined)?.reason ?? "closed"
+              if (ws.readyState === 1) closed(why)
+            },
+          })
+          for (const message of viewer.early.splice(0)) onViewerMessage(viewer, message)
+        } catch (error) {
+          closed(error instanceof Error ? error.message : "attach failed")
+        }
+      },
+      message(ws, message) {
+        onViewerMessage(ws.data, message)
+      },
+      close(ws) {
+        const { hc, channel } = ws.data
+        if (hc && channel !== undefined) hc.close(channel)
+      },
     },
-    close(ws) {
-      const { hc, channel } = ws.data
-      if (hc && channel !== undefined) hc.close(channel)
-    },
-  },
-})
+  })
 
+const loopback = (address: string): { hostname: string; port: number } => {
+  const [hostname, portText] = address.includes(":") ? address.split(":") : ["127.0.0.1", address]
+  if (hostname !== "127.0.0.1" && hostname !== "localhost") {
+    throw new Error(`lasso listens on loopback only, not ${hostname}`)
+  }
+  return { hostname: "127.0.0.1", port: Number(portText) }
+}
+
+const server = listen("local", "127.0.0.1", port)
 console.log(`lasso listening on http://${server.hostname}:${server.port}`)
+
+const accessAddress = process.env.LASSO_LISTEN_ACCESS
+if (accessAddress) {
+  if (!access) {
+    throw new Error("LASSO_LISTEN_ACCESS needs LASSO_ACCESS_TEAM and LASSO_ACCESS_AUD")
+  }
+  const at = loopback(accessAddress)
+  const behindAccess = listen("access", at.hostname, at.port)
+  console.log(
+    `lasso listening for Cloudflare Access on http://${behindAccess.hostname}:${behindAccess.port}`,
+  )
+}

@@ -15,10 +15,13 @@ const names = new Set(
 
 const bare = (host: string) => host.toLowerCase().replace(/:\d+$/, "")
 
-/** A refusal, or undefined when the request may go on. */
-export function refuse(request: Request): Response | undefined {
+/**
+ * A refusal, or undefined when the request may go on. `knownHost` is false on
+ * the Access listener, where the verified assertion already proves the path.
+ */
+export function refuse(request: Request, knownHost = true): Response | undefined {
   const host = request.headers.get("host")
-  if (!host || !names.has(bare(host))) {
+  if (!host || (knownHost && !names.has(bare(host)))) {
     return new Response("unknown host", { status: 421 })
   }
   const origin = request.headers.get("origin")
