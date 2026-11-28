@@ -1,0 +1,268 @@
+// Lasso's tools for a bot: the MCP server a bot's session reaches at
+// `/bot-mcp`, on this machine's listeners and the bots listener (which a bot
+// on another machine reaches through its ssh forward). A bot proves itself
+// with a token lasso gave it when it was connected, kept in its `.mcp.json`
+// like its chat token; lasso stores only the token's hash. What a bot may do
+// is `botAccess`, one entry per action: a bot works with agents, reads itself
+// and reaches the browsers it is granted, and never touches settings, other
+// bots or their secrets. An action missing from the table is refused, and a
+// test fails on it, so a new action is never a bot's by accident.
+import type { Database } from "bun:sqlite"
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
+import { actionTools, inputSchema, type LassoAction, runAction } from "./actions.ts"
+import { admits, type BrowserStore, type BrowserTokens } from "./browsers.ts"
+import { cdpAddress } from "./cdp.ts"
+import { serveMcp, type Tool } from "./mcp.ts"
+
+/**
+ * - `open`: as the admin's tool, the same arguments.
+ * - `self`: about the bot itself; its `name` is the bot's, never an argument.
+ * - `browsers`: the bot's own version, over the browsers granted to it.
+ * - `admin`: not a bot's.
+ */
+export type BotAccess = "open" | "self" | "browsers" | "admin"
+
+export const botAccess: Readonly<Record<string, BotAccess>> = {
+  // Agents: what a bot does for its person.
+  list_agents: "open",
+  create_agent: "open",
+  send_agent: "open",
+  read_agent: "open",
+  wait_agent: "open",
+  close_agent: "open",
+  list_projects: "open",
+  list_branches: "open",
+  // Itself, read only: changing a bot is the admin's.
+  get_bot: "self",
+  list_bot_env: "self",
+  list_bot_skills: "self",
+  list_bot_mcp_servers: "self",
+  // Browsers granted to it.
+  list_browsers: "browsers",
+  browser_address: "browsers",
+  // The rest is the admin's.
+  add_machine: "admin",
+  add_project_root: "admin",
+  add_push_device: "admin",
+  answer_permission: "admin",
+  answer_question: "admin",
+  answer_questions: "admin",
+  connect_bot: "admin",
+  create_bot: "admin",
+  create_browser: "admin",
+  delete_bot: "admin",
+  delete_browser: "admin",
+  delete_profile: "admin",
+  fix_bot_access: "admin",
+  fix_bot_people: "admin",
+  forget_parked: "admin",
+  get_access: "admin",
+  get_agent_defaults: "admin",
+  get_appearance: "admin",
+  get_changes: "admin",
+  get_fleet: "admin",
+  get_models: "admin",
+  get_naming: "admin",
+  get_project_roots: "admin",
+  get_push: "admin",
+  get_usage: "admin",
+  interrupt_terminal: "admin",
+  invite_bot_person: "admin",
+  list_bot_people: "admin",
+  list_bots: "admin",
+  list_machines: "admin",
+  list_naming_models: "admin",
+  list_parked: "admin",
+  list_profiles: "admin",
+  list_providers: "admin",
+  list_seen: "admin",
+  mark_seen: "admin",
+  park_agent: "admin",
+  read_parked_transcript: "admin",
+  read_transcript: "admin",
+  reconnect_access: "admin",
+  remove_bot_env: "admin",
+  remove_bot_mcp_server: "admin",
+  remove_bot_person: "admin",
+  remove_machine: "admin",
+  remove_project_root: "admin",
+  remove_push_device: "admin",
+  rename_agent: "admin",
+  rename_parked: "admin",
+  restart_bot: "admin",
+  resume_parked: "admin",
+  reveal_bot_env: "admin",
+  send_terminal: "admin",
+  set_agent_defaults: "admin",
+  set_bot_env: "admin",
+  set_bot_mcp_server: "admin",
+  set_profile: "admin",
+  set_push_kinds: "admin",
+  start_bot: "admin",
+  start_browser: "admin",
+  start_terminal: "admin",
+  stop_bot: "admin",
+  stop_browser: "admin",
+  test_naming: "admin",
+  test_push_device: "admin",
+  trust_folder: "admin",
+  update_access: "admin",
+  update_appearance: "admin",
+  update_bot: "admin",
+  update_browser: "admin",
+  update_models: "admin",
+  update_naming: "admin",
+  update_providers: "admin",
+}
+
+// ---- tokens -------------------------------------------------------------------------
+
+const key = "bot_tool_tokens"
+const hash = (token: string): string => createHash("sha256").update(token).digest("hex")
+
+/** Each bot's token for its tools, kept as a hash in lasso.db. */
+export class BotToolTokens {
+  constructor(private readonly db: Database) {}
+
+  private all(): Record<string, string> {
+    const row = this.db
+      .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
+      .get(key)
+    try {
+      const value: unknown = row ? JSON.parse(row.value) : {}
+      return value && typeof value === "object" ? (value as Record<string, string>) : {}
+    } catch {
+      return {}
+    }
+  }
+
+  private put(all: Record<string, string>): void {
+    this.db
+      .query(
+        "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
+      .run(key, JSON.stringify(all))
+  }
+
+  /** The bot's token: `held` while it is still the bot's, else a new one. */
+  keep(bot: string, held?: string): string {
+    const all = this.all()
+    if (held !== undefined && all[bot] === hash(held)) return held
+    const token = `lbt_${randomBytes(32).toString("base64url")}`
+    this.put({ ...all, [bot]: hash(token) })
+    return token
+  }
+
+  /** The bot a token is, or undefined. */
+  botOf(token: string): string | undefined {
+    const given = Buffer.from(hash(token))
+    for (const [bot, stored] of Object.entries(this.all())) {
+      const expected = Buffer.from(stored)
+      if (expected.length === given.length && timingSafeEqual(expected, given)) return bot
+    }
+    return undefined
+  }
+
+  forget(bot: string): void {
+    const { [bot]: _gone, ...rest } = this.all()
+    this.put(rest)
+  }
+}
+
+// ---- tools --------------------------------------------------------------------------
+
+export interface BotBrowsers {
+  readonly store: BrowserStore
+  readonly tokens: BrowserTokens
+  /** Where this bot reaches lasso: this machine's listener, or the bots listener. */
+  readonly baseFor: (bot: string) => string | undefined
+}
+
+const textOf = (out: unknown): string => JSON.stringify(out ?? { ok: true }, null, 2)
+
+/** An action's input schema without `name`, which is the bot's own. */
+const withoutName = (schema: Record<string, unknown>): Record<string, unknown> => {
+  const properties = { ...(schema.properties as Record<string, unknown> | undefined) }
+  delete properties.name
+  const required = Array.isArray(schema.required)
+    ? schema.required.filter((one) => one !== "name")
+    : undefined
+  return { ...schema, properties, ...(required ? { required } : {}) }
+}
+
+/** The tools one bot gets: `botAccess` over lasso's actions. */
+export function botTools(
+  actions: ReadonlyArray<LassoAction>,
+  bot: string,
+  browsers?: BotBrowsers,
+): ReadonlyArray<Tool> {
+  const tools: Array<Tool> = []
+  for (const one of actions) {
+    const access = botAccess[one.name] ?? "admin"
+    if (access === "open") tools.push(...actionTools([one]))
+    if (access === "self") {
+      tools.push({
+        name: one.name,
+        description: `${one.description} Always about you, the bot ${bot}.`,
+        inputSchema: withoutName(inputSchema(one.input)),
+        run: async (args) => textOf(await runAction(one, { ...args, name: bot })),
+      })
+    }
+  }
+  if (browsers) {
+    const holder = `bot-${bot}` as const
+    const granted = () => browsers.store.list().filter((spec) => admits(spec, holder))
+    tools.push(
+      {
+        name: "list_browsers",
+        description:
+          "The browsers you may use: each one's id and name. browser_address gives the address a CDP client (chrome-devtools-mcp --browserUrl, a script, Playwright's connectOverCDP) connects to.",
+        inputSchema: inputSchema(undefined),
+        run: async () =>
+          textOf({ browsers: granted().map((spec) => ({ id: spec.id, name: spec.name })) }),
+      },
+      {
+        name: "browser_address",
+        description:
+          "Your address for one of your browsers. It is a credential: keep it out of logs and messages. Open your own page and close it when you are done.",
+        inputSchema: {
+          type: "object",
+          properties: { id: { type: "string" } },
+          required: ["id"],
+          additionalProperties: false,
+        },
+        run: async (args) => {
+          const id = String(args.id ?? "")
+          const spec = granted().find((one) => one.id === id)
+          if (!spec) throw new Error(`no browser ${id} of yours`)
+          const base = browsers.baseFor(bot)
+          if (!base) throw new Error("lasso has no address this bot reaches it at")
+          return textOf({ url: cdpAddress(base, id, browsers.tokens.token(id, holder)) })
+        },
+      },
+    )
+  }
+  return tools
+}
+
+/**
+ * `/bot-mcp`: the token says which bot is asking; a missing or unknown one
+ * (or a bot that no longer exists) is 401, never a hint of which.
+ */
+export async function serveBotTools(
+  request: Request,
+  tokens: BotToolTokens,
+  exists: (bot: string) => boolean,
+  toolsFor: (bot: string) => ReadonlyArray<Tool>,
+): Promise<Response> {
+  const header = request.headers.get("authorization") ?? ""
+  const token = /^Bearer\s+(\S+)$/i.exec(header)?.[1]
+  const bot = token ? tokens.botOf(token) : undefined
+  if (!bot || !exists(bot)) {
+    return new Response("unauthorized", {
+      status: 401,
+      headers: { "www-authenticate": "Bearer" },
+    })
+  }
+  return serveMcp(request, toolsFor(bot))
+}

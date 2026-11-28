@@ -7,6 +7,7 @@ import { dirname } from "node:path"
 import type { BotSpec, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
 import { actionTools, chatTools, serveAction } from "./actions.ts"
+import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions } from "./api-terminals.ts"
 import { Access, publicHostname } from "./cloudflare.ts"
@@ -25,7 +26,7 @@ import { ParkedAgents, Seen } from "./parked.ts"
 import { Chat } from "./chat.ts"
 import { Projects } from "./projects.ts"
 import { AdminPush, AgentNotices } from "./push.ts"
-import { ProvisionError, type ProvisionSettings } from "./provision.ts"
+import { ProvisionError, type ProvisionSettings, toolsPath } from "./provision.ts"
 import { localFolder, packFolder, remoteFolder } from "./folder.ts"
 import { readModels, writeAgents } from "./models.ts"
 import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
@@ -34,7 +35,6 @@ import { openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
 import { embedded } from "./ui.generated.ts"
 import { Usage } from "./usage.ts"
-import { passThrough, upstreamsFromEnv } from "./upstream.ts"
 import type { HcClient } from "./hc.ts"
 import type { ServerWebSocket } from "bun"
 
@@ -272,17 +272,16 @@ const relayPath = (): string => {
 }
 
 // What connecting a bot needs, read when it is asked for: chat's inbox,
-// made here, and where the bot's relay reaches this lasso; gate's admin API
-// and token, and where a bot's own session reaches gate.
+// made here, and where the bot's relay reaches this lasso; its token for
+// lasso's tools, and where its session reaches them.
 async function provisionSettings(): Promise<ProvisionSettings> {
-  const env = process.env
   const relay = relayPath()
   if (!existsSync(relay)) {
     throw new ProvisionError(
       `no lasso-chat-relay at ${relay}: build it (mise run build) or set LASSO_RELAY`,
     )
   }
-  const settings: { chat: ProvisionSettings["chat"]; gate?: ProvisionSettings["gate"] } = {
+  return {
     chat: {
       inbox: (name, keep) => chat.inbox(name, keep),
       url: `http://127.0.0.1:${server.port}`,
@@ -290,16 +289,12 @@ async function provisionSettings(): Promise<ProvisionSettings> {
       remoteUrl: botsServer ? `http://127.0.0.1:${botsServer.port}` : undefined,
       relay,
     },
+    tools: {
+      token: (name, keep) => botToolTokens.keep(name, keep),
+      url: `http://127.0.0.1:${server.port}${toolsPath}`,
+      remoteUrl: botsServer ? `http://127.0.0.1:${botsServer.port}${toolsPath}` : undefined,
+    },
   }
-  const gate = doors.find((door) => door.prefix === "/api/gate")
-  if (gate && env.LASSO_GATE_MCP_URL) {
-    settings.gate = {
-      admin: gate.base,
-      token: await resolveRef(gate.token),
-      url: env.LASSO_GATE_MCP_URL,
-    }
-  }
-  return settings
 }
 
 const transcripts = new Transcripts(call)
@@ -341,6 +336,19 @@ const deps: ApiDeps = {
   gatewayUrl,
 }
 const actions = lassoActions(deps)
+// A bot's own tools at /bot-mcp: botAccess over the same actions.
+const botToolTokens = new BotToolTokens(store)
+const botBase = (name: string): string | undefined => {
+  const spec = bots.list().find((one) => one.name === name)
+  if (!spec) return undefined
+  return spec.machine === null
+    ? `http://127.0.0.1:${server.port}`
+    : botsServer
+      ? `http://127.0.0.1:${botsServer.port}`
+      : undefined
+}
+const botToolsFor = (name: string) =>
+  botTools(actions, name, { store: browserStore, tokens: browserTokens, baseFor: botBase })
 // One tool per action: lasso's, then chat's, served through /api/chat.
 const mcpTools = [
   ...actionTools(actions),
@@ -432,7 +440,6 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
 // The role comes from the socket a request arrived on, never from a header.
 type Role = "local" | "access" | "bots"
 const access = accessFromEnv(process.env, () => frontDoor.admins())
-const doors = upstreamsFromEnv(process.env)
 
 const listen = (role: Role, hostname: string, listenPort: number) =>
   Bun.serve<Socket>({
@@ -460,6 +467,14 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       }
       // What a bot reaches with its own token, on this machine's listeners.
       if (role !== "access") {
+        if (url.pathname === toolsPath) {
+          return serveBotTools(
+            request,
+            botToolTokens,
+            (name) => bots.list().some((one) => one.name === name),
+            botToolsFor,
+          )
+        }
         const forBot = chat.serveBot(request, url)
         if (forBot) return forBot
       }
@@ -497,7 +512,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       }
       // Every action as a tool, for the admin: on the local listener, and
       // behind Access to the people LASSO_ACCESS_EMAILS names, verified. A
-      // bot reaches lasso's tools through gate, never with its own token here.
+      // bot reaches its own tools at /bot-mcp, never with its token here.
       if (url.pathname === "/mcp") {
         if (role === "local") return serveMcp(request, mcpTools)
         // The admins: the people `/mcp` is served to on the Access listener.
@@ -505,8 +520,6 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
           ? serveMcp(request, mcpTools)
           : new Response("forbidden", { status: 403 })
       }
-      const passed = await passThrough(request, doors)
-      if (passed) return passed
       if (url.pathname.startsWith("/api/")) {
         const segments = url.pathname
           .slice("/api/".length)

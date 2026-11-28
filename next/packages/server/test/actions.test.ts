@@ -14,6 +14,7 @@ import {
   serveAction,
 } from "../src/actions.ts"
 import { type ApiDeps, lassoActions } from "../src/api.ts"
+import { botAccess, BotToolTokens, botTools, serveBotTools } from "../src/bot-tools.ts"
 import { Bots, type Core, type Environment } from "../src/bots.ts"
 import { BrowserManager, BrowserStore, BrowserTokens } from "../src/browsers.ts"
 import { handleRpc } from "../src/mcp.ts"
@@ -172,6 +173,132 @@ test("every action is a tool, and every name is one tool", () => {
   }
 })
 
+// ---- a bot's own tools ----------------------------------------------------------
+
+test("every action is classified for bots, so none becomes a bot's by accident", () => {
+  const { actions } = world()
+  const missing = actions.map((one) => one.name).filter((name) => botAccess[name] === undefined)
+  expect(missing).toEqual([])
+  // Nothing that changes settings, other bots or secrets is a bot's.
+  for (const name of [
+    "set_bot_env",
+    "reveal_bot_env",
+    "update_bot",
+    "delete_bot",
+    "set_profile",
+    "update_access",
+    "update_providers",
+    "update_naming",
+    "create_browser",
+  ]) {
+    expect(botAccess[name]).toBe("admin")
+  }
+})
+
+test("a bot's tools are the agent tools, itself, and only its granted browsers", async () => {
+  const { actions, tool, deps } = world()
+  const folder = await mkdtemp(join(tmpdir(), "lasso-bot-tools-"))
+  await tool("create_bot", { name: "jess", folder, autostart: false })
+  await tool("create_bot", { name: "other", folder, autostart: false })
+  await tool("create_browser", {
+    id: "mine",
+    name: "mine",
+    kind: "remote",
+    cdpUrl: "http://127.0.0.1:9",
+    grants: ["jess"],
+  })
+  await tool("create_browser", {
+    id: "theirs",
+    name: "theirs",
+    kind: "remote",
+    cdpUrl: "http://127.0.0.1:9",
+    grants: ["other"],
+  })
+  const browsers = deps.browsers
+  if (!browsers) throw new Error("no browsers")
+  const tools = botTools(actions, "jess", {
+    store: browsers.store,
+    tokens: browsers.tokens,
+    baseFor: () => "http://127.0.0.1:8397",
+  })
+  expect(tools.map((one) => one.name).toSorted()).toEqual(
+    [
+      "browser_address",
+      "close_agent",
+      "create_agent",
+      "get_bot",
+      "list_agents",
+      "list_bot_env",
+      "list_bot_mcp_servers",
+      "list_bot_skills",
+      "list_branches",
+      "list_browsers",
+      "list_projects",
+      "read_agent",
+      "send_agent",
+      "wait_agent",
+    ].toSorted(),
+  )
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const answer = (await handleRpc(
+      { id: 1, method: "tools/call", params: { name, arguments: args } },
+      tools,
+    )) as { result: { content: Array<{ text: string }>; isError?: boolean } }
+    return { text: answer.result.content[0]?.text ?? "", error: answer.result.isError === true }
+  }
+  // Itself, whatever name it passes.
+  const self = JSON.parse((await call("get_bot", { name: "other" })).text)
+  expect(self.name ?? self.bot?.name).toBe("jess")
+  const schema = tools.find((one) => one.name === "get_bot")?.inputSchema as {
+    properties: object
+  }
+  expect(Object.keys(schema.properties)).not.toContain("name")
+  // Its browsers only, by id and name; another bot's is refused.
+  expect(JSON.parse((await call("list_browsers")).text)).toEqual({
+    browsers: [{ id: "mine", name: "mine" }],
+  })
+  const address = JSON.parse((await call("browser_address", { id: "mine" })).text).url as string
+  expect(address.startsWith("http://127.0.0.1:8397/cdp/b/mine/bot-jess.")).toBe(true)
+  expect((await call("browser_address", { id: "theirs" })).error).toBe(true)
+})
+
+test("/bot-mcp answers only a token lasso gave, as that token's bot", async () => {
+  const { actions } = world()
+  const db = openStore(":memory:")
+  const tokens = new BotToolTokens(db)
+  const jess = tokens.keep("jess")
+  expect(tokens.keep("jess", jess)).toBe(jess)
+  const other = tokens.keep("other")
+  const seen: Array<string> = []
+  const ask = (authorization?: string) =>
+    serveBotTools(
+      new Request("http://127.0.0.1:8397/bot-mcp", {
+        method: "POST",
+        headers: authorization ? { authorization } : {},
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      }),
+      tokens,
+      (name) => name !== "gone",
+      (bot) => {
+        seen.push(bot)
+        return botTools(actions, bot)
+      },
+    )
+  expect((await ask()).status).toBe(401)
+  expect((await ask("Bearer lbt_wrong")).status).toBe(401)
+  expect((await ask(`Bearer ${jess.slice(0, -2)}xx`)).status).toBe(401)
+  expect((await ask(`Bearer ${jess}`)).status).toBe(200)
+  expect((await ask(`Bearer ${other}`)).status).toBe(200)
+  // Each token acts as its own bot only.
+  expect(seen).toEqual(["jess", "other"])
+  // A new token replaces the old; a deleted bot's token answers nothing.
+  const fresh = tokens.keep("jess", "lbt_not-held")
+  expect((await ask(`Bearer ${jess}`)).status).toBe(401)
+  expect((await ask(`Bearer ${fresh}`)).status).toBe(200)
+  const gone = tokens.keep("gone")
+  expect((await ask(`Bearer ${gone}`)).status).toBe(401)
+})
+
 test("each route is one action, and its path parameters are its arguments", () => {
   const { actions } = world()
   const routes = actions.map((one) => `${one.method} ${one.path.replace(/:[a-z]+/g, ":")}`)
@@ -186,7 +313,7 @@ test("each route is one action, and its path parameters are its arguments", () =
 
 test("no /api route is served by hand: each is an action, chat's, or named in notActions", async () => {
   const exempt = new Set(notActions.map((one) => one.path))
-  const sources = ["main.ts", "upstream.ts", "api.ts"].map((file) =>
+  const sources = ["main.ts", "api.ts"].map((file) =>
     readFile(join(import.meta.dir, "../src", file), "utf8"),
   )
   for (const source of await Promise.all(sources)) {
