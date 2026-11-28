@@ -28,6 +28,11 @@ export const BotPageMessage = UiSchema.TaggedEnum({
     now: Schema.Number,
   },
   SettledAskThreads: { ask: Ask },
+  SucceededLoadGateAgent: { present: Schema.Boolean },
+  FailedLoadGateAgent: { absent: Schema.Boolean },
+  ClickedConnect: {},
+  SucceededConnectBot: { parley: Schema.Boolean, gate: Schema.Boolean },
+  FailedConnectBot: { reason: Schema.String },
   SavedSettings: {},
   RequestedCloseSettings: {},
   ClickedDelete: {},
@@ -71,6 +76,53 @@ export const LoadParleyBot = Command.make(
         })
       } catch {
         return BotPageMessage.FailedLoadParleyBot({ absent: false })
+      }
+    }),
+)
+
+const decodeAgents = Schema.decodeUnknownSync(
+  Schema.Struct({ agents: Schema.Array(Schema.Struct({ name: Schema.String })) }),
+)
+
+/** Reads whether gate knows the bot as an agent. A lasso with no gate answers 404. */
+export const LoadGateAgent = Command.make(
+  "bot/LoadGateAgent",
+  { args: { name: Schema.String } },
+  ({ name }) =>
+    Effect.promise(async () => {
+      const answer = await request("GET", "/api/gate/agents")
+      if (!answer.ok) return BotPageMessage.FailedLoadGateAgent({ absent: absent(answer) })
+      try {
+        return BotPageMessage.SucceededLoadGateAgent({
+          present: decodeAgents(answer.body).agents.some((agent) => agent.name === name),
+        })
+      } catch {
+        return BotPageMessage.FailedLoadGateAgent({ absent: false })
+      }
+    }),
+)
+
+const decodeConnected = Schema.decodeUnknownSync(
+  Schema.Struct({
+    connected: Schema.Struct({ parley: Schema.Boolean, gate: Schema.Boolean }),
+  }),
+)
+
+/**
+ * Has lasso make the bot's parley inbox and gate agent and write both into
+ * its folder's `.mcp.json`. The answer says which of the two it now has.
+ */
+export const ConnectBot = Command.make(
+  "bot/ConnectBot",
+  { args: { name: Schema.String } },
+  ({ name }) =>
+    Effect.promise(async () => {
+      const answer = await request("POST", `/api/bots/${encodeURIComponent(name)}/connect`)
+      if (!answer.ok) return BotPageMessage.FailedConnectBot({ reason: answer.reason })
+      try {
+        return BotPageMessage.SucceededConnectBot(decodeConnected(answer.body).connected)
+      } catch {
+        return BotPageMessage.FailedConnectBot({ reason: "lasso's answer made no sense" })
       }
     }),
 )
@@ -134,7 +186,28 @@ const BotPageModel = Schema.Struct({
   inbox: Schema.NullOr(BotInfo),
   /** When the inbox was last read, to say how long the bot has been away. */
   now: Schema.Number,
+  /** Whether lasso has a gate, and whether the bot is an agent there. */
+  gate: Schema.Literals(["unknown", "absent", "present"]),
+  agent: Schema.Boolean,
+  connecting: Schema.Boolean,
+  /** What the last Connect left the bot with, to say so once. */
+  connected: Schema.NullOr(Schema.Struct({ parley: Schema.Boolean, gate: Schema.Boolean })),
 })
+
+/** What a Connect left the bot with, in one sentence. */
+export const connectedText = (
+  connected: { readonly parley: boolean; readonly gate: boolean },
+  running: boolean,
+): string => {
+  const made = [
+    ...(connected.parley ? ["a parley inbox"] : []),
+    ...(connected.gate ? ["a gate agent"] : []),
+  ]
+  if (made.length === 0) return "Nothing was connected: this lasso has neither parley nor gate."
+  return `Connected: it has ${made.join(" and ")}. ${
+    running ? "It loads them at its next start." : "It loads them when it starts."
+  }`
+}
 
 const faceNames: Readonly<Record<BotFace, string>> = {
   threads: "Threads",
@@ -166,9 +239,14 @@ export const BotPage = Html.component({
       parley: "unknown",
       inbox: null,
       now: 0,
+      gate: "unknown",
+      agent: false,
+      connecting: false,
+      connected: null,
     })
       .run(LoadBot.make({ name: $.props.name }))
-      .run(LoadParleyBot.make({ name: $.props.name })),
+      .run(LoadParleyBot.make({ name: $.props.name }))
+      .run(LoadGateAgent.make({ name: $.props.name })),
   update: {
     Ticked: ($) => {
       const read = $.run(LoadBot.make({ name: $.props.name }))
@@ -199,6 +277,25 @@ export const BotPage = Html.component({
               },
       }),
     SettledAskThreads: ($, { ask }) => $.emit(BotPageEvents.SettledAsk({ ask })),
+    SucceededLoadGateAgent: ($, { present }) => $.evolve({ gate: "present", agent: present }),
+    FailedLoadGateAgent: ($, { absent: gone }) =>
+      $.model.gate === "unknown" ? $.evolve({ gate: gone ? "absent" : "present" }) : $.model,
+    ClickedConnect: ($) =>
+      $.model.connecting
+        ? $.model
+        : $.evolve({ connecting: true, connected: null, error: null }).run(
+            ConnectBot.make({ name: $.props.name }),
+          ),
+    // Its channel changed with the connection, so the bot itself is read again too.
+    SucceededConnectBot: ($, connected) =>
+      $.evolve({
+        connecting: false,
+        connected: { parley: connected.parley, gate: connected.gate },
+      })
+        .run(LoadBot.make({ name: $.props.name }))
+        .run(LoadParleyBot.make({ name: $.props.name }))
+        .run(LoadGateAgent.make({ name: $.props.name })),
+    FailedConnectBot: ($, { reason }) => $.evolve({ connecting: false, error: reason }),
     ClickedStart: ($) => $.evolve({ error: null }).run(StartBot.make({ name: $.props.name })),
     ClickedStop: ($) => $.evolve({ error: null }).run(StopBot.make({ name: $.props.name })),
     CompletedStartBot: ($, { reason }) =>
@@ -375,8 +472,73 @@ export const BotPage = Html.component({
             .class("bot-settings")
             .attr("aria-label", "Setup")
             .children(
+              h.section.class("connect").children(
+                h.h3.class("panel-title").children("Connections"),
+                h.ul
+                  .class("connect-list")
+                  .children(
+                    h.li
+                      .attr("data-on", inbox !== null ? "true" : "false")
+                      .children(
+                        h.span.class("dot"),
+                        h.span.class("connect-what").children("Parley inbox"),
+                        h.span
+                          .class("connect-how")
+                          .children(
+                            model.parley === "absent"
+                              ? "This lasso has no parley."
+                              : model.parley === "unknown"
+                                ? "Reading…"
+                                : inbox !== null
+                                  ? "It has one: people write to it in threads, and its asks reach Now."
+                                  : "None yet.",
+                          ),
+                      ),
+                    h.li
+                      .attr("data-on", model.agent ? "true" : "false")
+                      .children(
+                        h.span.class("dot"),
+                        h.span.class("connect-what").children("Gate agent"),
+                        h.span
+                          .class("connect-how")
+                          .children(
+                            model.gate === "absent"
+                              ? "This lasso has no gate."
+                              : model.gate === "unknown"
+                                ? "Reading…"
+                                : model.agent
+                                  ? [
+                                      "It is one: which servers and tools it sees is chosen on ",
+                                      h.a.attr("href", "/access").children("Access"),
+                                      ".",
+                                    ]
+                                  : "None yet.",
+                          ),
+                      ),
+                  ),
+                ((model.parley === "present" && inbox === null) ||
+                  (model.gate === "present" && !model.agent)) &&
+                  h.div.class("connect-act").children(
+                    h.button
+                      .class("action action-primary")
+                      .disabled(model.connecting)
+                      .on("click", BotPageMessage.ClickedConnect())
+                      .children(model.connecting ? "Connecting…" : "Connect"),
+                    h.span
+                      .class("field-hint")
+                      .children(
+                        "Makes what is missing and writes it into the folder's .mcp.json, where its tokens stay.",
+                      ),
+                  ),
+                model.connected !== null &&
+                  h.p
+                    .class("connect-done")
+                    .attr("role", "status")
+                    .children(connectedText(model.connected, state.running)),
+              ),
               BotForm(h, {
-                key: `${bot.name}:${model.saves}`,
+                // A connection changes the bot's channel under the form, which then starts over.
+                key: `${bot.name}:${model.saves}:${bot.channel ?? ""}`,
                 props: { initial: bot },
                 onEmit: {
                   Saved: () => BotPageMessage.SavedSettings(),

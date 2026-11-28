@@ -31,6 +31,8 @@ export interface BotDraft {
   /** The machine it runs on, by its herdr-core name; empty for this one. */
   readonly machine: string
   readonly model: string
+  /** The model profile its fallbacks come from: a name, `none`, or empty to follow the active one. */
+  readonly profile: string
   readonly channel: string
   readonly sandbox: boolean
   /** Load only the MCP servers in its folder's own `.mcp.json`. */
@@ -52,6 +54,7 @@ export const emptyDraft: BotDraft = {
   folder: "",
   machine: "",
   model: "",
+  profile: "",
   channel: "",
   sandbox: false,
   ownMcpOnly: true,
@@ -69,6 +72,7 @@ export const draftOf = (bot: BotSpec): BotDraft => ({
   // A sandbox's machine is lasso's to name, so it is not a choice to keep.
   machine: bot.sandbox ? "" : (bot.machine ?? ""),
   model: bot.model ?? "",
+  profile: bot.profile ?? "",
   channel: bot.channel ?? "",
   sandbox: bot.sandbox,
   ownMcpOnly: bot.ownMcpOnly,
@@ -133,6 +137,7 @@ export const checkDraft = (draft: BotDraft): Checked => {
       folder: folder.length > 1 ? folder.replace(/\/+$/, "") : folder,
       machine: draft.sandbox || draft.machine.trim() === "" ? null : draft.machine.trim(),
       model: draft.model.trim() === "" ? null : draft.model.trim(),
+      profile: draft.profile === "" ? null : draft.profile,
       channel: channel === "" ? null : channel,
       args: draft.args
         .split("\n")
@@ -229,3 +234,29 @@ export const stateOf = (bot: Bot, terminals: ReadonlyArray<Terminal>): BotState 
             : "Running"),
   }
 }
+
+/** What a bot's fallbacks can follow: no profile of its own, none at all, or one by name. */
+export const noFallbacks = "none"
+
+export interface ProfileChoice {
+  /** Empty to follow the active profile, `none` for no fallbacks, else a profile's name. */
+  readonly value: string
+  readonly label: string
+}
+
+/**
+ * The profiles a bot can be given: the active one, whichever that is, none,
+ * then each by name. The bot's own is always there, listed or not.
+ */
+export const profileChoices = (
+  names: ReadonlyArray<string>,
+  active: string | null,
+  current: string,
+): ReadonlyArray<ProfileChoice> => [
+  { value: "", label: active === null ? "Active profile" : `Active profile (${active} now)` },
+  { value: noFallbacks, label: "No fallbacks" },
+  ...names.filter((name) => name !== noFallbacks).map((name) => ({ value: name, label: name })),
+  ...(current !== "" && current !== noFallbacks && !names.includes(current)
+    ? [{ value: current, label: `${current} (not in the settings)` }]
+    : []),
+]
