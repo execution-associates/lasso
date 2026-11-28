@@ -353,6 +353,9 @@ describe("the app", () => {
       )
       s.resolve(SaveAgentDefaults, Component.noop)
       assert.strictEqual(s.model.lastKind, "git")
+      // It goes to the agent it made, as a new history entry, which shows Starting until listed.
+      assert.strictEqual(follow(s), "/agent/t9")
+      assert.strictEqual(s.model.awaiting, "t9")
     }),
   )
 

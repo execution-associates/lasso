@@ -164,8 +164,14 @@ export const runningAgents = (world: Fleetish): ReadonlyArray<Terminal> =>
 export const shells = (world: Fleetish): ReadonlyArray<Terminal> => agents(world).filter(isTerminal)
 
 /** Any live terminal that is not a bot's, children included, by its id. */
+/** By its id in URLs, or by its address in that form, the one a just-created agent is known by. */
 export const agentById = (world: Fleetish, id: string): Terminal | undefined =>
-  world.terminals.find((terminal) => terminal.live && !isBot(terminal) && idOf(terminal) === id)
+  world.terminals.find(
+    (terminal) =>
+      terminal.live &&
+      !isBot(terminal) &&
+      (idOf(terminal) === id || terminal.address.replaceAll("/", "~") === id),
+  )
 
 const oldestFirst = (a: Terminal, b: Terminal) => (a.statusMs ?? 0) - (b.statusMs ?? 0)
 

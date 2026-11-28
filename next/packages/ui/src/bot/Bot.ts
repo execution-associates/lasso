@@ -464,10 +464,10 @@ export const BotPage = Html.component({
                   .on("change", ({ value }) => BotPageMessage.PickedProfile({ value }))
                   .children(
                     h.option
-                      .key("default")
+                      .key("none")
                       .attr("value", "")
                       .selected(profile === "")
-                      .children("Follow lasso's default"),
+                      .children("None"),
                     known.map((one) =>
                       h.option
                         .key(one)

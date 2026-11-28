@@ -3,7 +3,9 @@ import { Html, HtmlCommand } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { Icon } from "../icons.ts"
 import { Project } from "@lasso/protocol"
+import { request } from "../api.ts"
 import * as client from "../client.ts"
+import { ToggleGroup } from "@effect/ui-kit"
 import { Switch } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
@@ -44,6 +46,31 @@ const ProjectDefaults = Schema.Record(
     base: Schema.optionalKey(Schema.String),
     prefix: Schema.optionalKey(Schema.String),
   }),
+)
+
+const BranchesAnswer = Schema.Struct({
+  current: Schema.String,
+  branches: Schema.Array(Schema.String),
+})
+
+/** A project's branches, for Base branch: what it is on, then the rest, newest first. */
+export const LoadBranches = Command.make(
+  "creator/LoadBranches",
+  { args: { project: Schema.String } },
+  ({ project }) =>
+    Effect.promise(async () => {
+      const answer = await request(
+        "GET",
+        `/api/projects/branches?project=${encodeURIComponent(project)}`,
+      )
+      if (!answer.ok) return Component.noop
+      try {
+        const { current, branches } = Schema.decodeUnknownSync(BranchesAnswer)(answer.body)
+        return CreatorMessage.LoadedBranches({ project, current, branches })
+      } catch {
+        return Component.noop
+      }
+    }),
 )
 
 /** Reads lasso's defaults as the dialog opens, so one set over MCP shows here too. */
@@ -89,8 +116,8 @@ const CreatorProps = Schema.Struct({
   lastKind: Schema.Boolean,
   projects: Schema.Array(Project),
   machines: Schema.Array(Machine),
+  /** The named profiles; none picked is None, the person's own Claude Code. */
   profiles: Schema.Array(Schema.String),
-  defaultProfile: Schema.String,
   /** When it opened: picks the placeholder and the names' suffix. */
   opened: Schema.Number,
   /** What the server said when it refused the last Create. */
@@ -119,6 +146,9 @@ const CreatorModel = Schema.Struct({
   problem: Schema.NullOr(Schema.String),
   /** Each project's saved base and prefix, by repository path, from lasso's defaults. */
   projectDefaults: ProjectDefaults,
+  /** The picked project's branches, newest first, and the one it is on. */
+  branches: Schema.Array(Schema.String),
+  current: Schema.String,
   /** What the person set by hand before the defaults came: those stay. */
   touched: Schema.Array(Schema.String),
 })
@@ -145,6 +175,11 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   UpdatedName: { value: Schema.String },
   Submitted: {},
   LoadedDefaults: { defaults: client.AgentDefaults },
+  LoadedBranches: {
+    project: Schema.String,
+    current: Schema.String,
+    branches: Schema.Array(Schema.String),
+  },
 })
 
 export const CreatorEvents = UiSchema.TaggedEnum({
@@ -207,6 +242,9 @@ const withProject = (model: CreatorModel, path: string) => ({
   prefix: model.projectDefaults[path]?.prefix ?? "",
 })
 
+/** The two-way choices in the head: Agent or Terminal, Git or Scratch. */
+const KindToggle = ToggleGroup
+
 const touch = (model: CreatorModel, ...fields: ReadonlyArray<string>) => [
   ...model.touched,
   ...fields.filter((field) => !model.touched.includes(field)),
@@ -248,9 +286,11 @@ export const Creator = Html.component({
       problem: null,
       projectDefaults: {},
       touched: [],
+      branches: [],
+      current: "",
     })
     // As today: a Git agent with no project yet starts on the picker; a terminal on its command; else the prompt.
-    return start
+    const focused = start
       .run(
         $.props.kind === "terminal"
           ? HtmlCommand.focus(CommandField, () => Component.noop)
@@ -259,6 +299,7 @@ export const Creator = Html.component({
             : HtmlCommand.focus(Prompt, () => Component.noop),
       )
       .run(LoadAgentDefaults.make())
+    return project === "" ? focused : focused.run(LoadBranches.make({ project }))
   },
   update: {
     Cancelled: ($) => $.emit(CreatorEvents.Closed()),
@@ -266,6 +307,8 @@ export const Creator = Html.component({
       $.evolve({ problem: null, touched: touch($.model, "kind") }).emit(
         CreatorEvents.ChoseKind({ kind }),
       ),
+    LoadedBranches: ($, { project, current, branches }) =>
+      project !== $.model.project ? $.model : $.evolve({ current, branches: [...branches] }),
     LoadedDefaults: ($, { defaults }) => {
       const model = $.model
       const { props } = $
@@ -304,7 +347,11 @@ export const Creator = Html.component({
         !model.touched.includes("kind") &&
         defaults.kind !== undefined &&
         defaults.kind !== props.kind
-      const moved = follow ? next.emit(CreatorEvents.ChoseKind({ kind: defaults.kind! })) : next
+      const told = follow ? next.emit(CreatorEvents.ChoseKind({ kind: defaults.kind! })) : next
+      const moved =
+        project !== "" && project !== model.project
+          ? told.run(LoadBranches.make({ project }))
+          : told
       return project !== model.project && !typing && props.kind !== "terminal"
         ? moved.run(HtmlCommand.focus(Prompt, () => Component.noop))
         : moved
@@ -329,7 +376,7 @@ export const Creator = Html.component({
             filter: "",
             problem: null,
             touched: touch($.model, "project"),
-          })
+          }).run(LoadBranches.make({ project: typed }))
         : $.evolve({ picking: false, filter: "" })
     },
     UpdatedFilter: ($, { value }) => $.evolve({ picking: true, filter: value, highlighted: 0 }),
@@ -351,7 +398,9 @@ export const Creator = Html.component({
                 filter: "",
                 problem: null,
                 touched: touch($.model, "project"),
-              }).run(HtmlCommand.focus(Prompt, () => Component.noop))
+              })
+                .run(LoadBranches.make({ project: choice.path }))
+                .run(HtmlCommand.focus(Prompt, () => Component.noop))
             : $.model
         }
         default:
@@ -366,7 +415,9 @@ export const Creator = Html.component({
         filter: "",
         problem: null,
         touched: touch($.model, "project"),
-      }).run(HtmlCommand.focus(Prompt, () => Component.noop)),
+      })
+        .run(LoadBranches.make({ project: path }))
+        .run(HtmlCommand.focus(Prompt, () => Component.noop)),
     PickedBase: ($, { value }) => $.evolve({ base: value }),
     ToggledWorktree: ($, { on }) => $.evolve({ worktree: on }),
     PickedMachine: ($, { value }) =>
@@ -380,7 +431,7 @@ export const Creator = Html.component({
     UpdatedName: ($, { value }) => $.evolve({ name: value }),
     Submitted: ($) => {
       if ($.props.busy) return $.model
-      const { kind, projects, opened, defaultProfile } = $.props
+      const { kind, projects, opened } = $.props
       const model = $.model
       if (kind === "terminal") {
         const command = model.command.trim()
@@ -427,7 +478,7 @@ export const Creator = Html.component({
           base: git ? model.base.trim() : "",
           worktree: git && model.worktree,
           machine: model.machine,
-          profile: model.profile === "" ? defaultProfile : model.profile,
+          profile: model.profile,
           command: "",
           prefix: git ? model.prefix.trim() : "",
           pickedProfile: model.profile,
@@ -436,7 +487,7 @@ export const Creator = Html.component({
     },
   },
   view: (h, model) => {
-    const { kind, projects, machines, profiles, defaultProfile, opened } = h.props
+    const { kind, projects, machines, profiles, opened } = h.props
     const git = kind === "git"
     const terminal = kind === "terminal"
     const choices = choicesOf(projects, model.filter)
@@ -448,31 +499,15 @@ export const Creator = Html.component({
       : terminal
         ? ""
         : generateName(title || "agent", suffixOf(opened))
-    const kindTab = (value: typeof kind, label: string, keys: string, ref: typeof GitTab) =>
-      h.button
-        .ref(ref)
-        .class(
-          "creator-kind inline-flex min-w-0 cursor-pointer items-center justify-center gap-2 text-12 font-medium not-first:border-l not-first:border-faint",
-          kind === value ? "creator-kind-on bg-here text-strong" : "text-muted hover:text-strong",
-        )
-        .attr("type", "button")
-        .attr("role", "tab")
-        .attr("aria-selected", kind === value ? "true" : "false")
-        .attr("tabindex", kind === value ? "0" : "-1")
-        .on("click", CreatorMessage.ClickedKind({ kind: value }))
-        .on(
-          "keydown",
-          ({ key }) =>
-            key === "ArrowLeft" || key === "ArrowRight"
-              ? CreatorMessage.PressedKindKey({ key })
-              : undefined,
-          {
-            preventDefault: true,
-          },
-        )
-        .children(label, h.kbd.class("max-md:hidden").children(keys))
+    // A field: its label above it, as today's dialog lays them out.
     const row = (id: string, label: string, ...control: View.Children<any, never>) =>
-      FormRow(h, { label, for: h.id(id), key: id, hook: "creator-field" }, ...control)
+      h.div
+        .key(id)
+        .class("creator-field flex min-w-0 flex-col gap-1")
+        .children(
+          h.label.class("text-12 text-muted").attr("for", h.id(id)).children(label),
+          ...control,
+        )
     const machineRow = row(
       "machine",
       "Machine",
@@ -580,7 +615,101 @@ export const Creator = Html.component({
             .attr("role", "alert")
             .children(model.problem),
       )
-    const rows = terminal
+    const profileRow = row(
+      "profile",
+      "Model profile",
+      h.select
+        .id(h.id("profile"))
+        .class(fieldClass())
+        .on("change", ({ value }) => CreatorMessage.PickedProfile({ value }))
+        .children(
+          h.option
+            .key("")
+            .attr("value", "")
+            .selected(model.profile === "")
+            .children("None"),
+          profiles.map((name) =>
+            h.option
+              .key(name)
+              .attr("value", name)
+              .selected(model.profile === name)
+              .children(name),
+          ),
+        ),
+      h.span
+        .class("creator-hint text-12 text-muted")
+        .children(
+          model.profile === ""
+            ? "Runs on your Claude Code subscription."
+            : "Runs with that profile's models.",
+        ),
+    )
+    const baseRow = row(
+      "base",
+      "Base branch",
+      // What the worktree starts from: empty is the repository's HEAD; a remote branch is fetched first.
+      h.input
+        .id(h.id("base"))
+        .class(fieldClass("mono font-mono"))
+        .attr("list", h.id("branches"))
+        .attr("placeholder", model.current || "HEAD")
+        .attr("spellcheck", "false")
+        .attr("autocomplete", "off")
+        .disabled(model.project === "")
+        .value(model.base)
+        .on("input", ({ value }) => CreatorMessage.PickedBase({ value })),
+      h.datalist
+        .id(h.id("branches"))
+        .children(model.branches.map((name) => h.option.key(name).attr("value", name))),
+    )
+    const advanced =
+      git &&
+      model.advanced &&
+      h.div.class("creator-advanced grid grid-cols-2 gap-3 max-md:grid-cols-1").children(
+        h.div.class("col-span-2 max-md:col-span-1").children(
+          Switch(h, {
+            on: model.worktree,
+            label: "In a new worktree, on a new branch",
+            message: CreatorMessage.ToggledWorktree({ on: !model.worktree }),
+          }),
+        ),
+        model.worktree &&
+          row(
+            "prefix",
+            "Branch prefix",
+            h.input
+              .id(h.id("prefix"))
+              .class(fieldClass("mono font-mono"))
+              .attr("placeholder", "feat/")
+              .attr("spellcheck", "false")
+              .value(model.prefix)
+              .on("input", ({ value }) => CreatorMessage.UpdatedPrefix({ value })),
+          ),
+        model.worktree &&
+          row(
+            "branch",
+            "Branch name",
+            h.input
+              .id(h.id("branch"))
+              .class(fieldClass("mono font-mono"))
+              .attr("placeholder", generateName(title || "agent", suffixOf(opened)))
+              .attr("spellcheck", "false")
+              .value(model.branch)
+              .on("input", ({ value }) => CreatorMessage.UpdatedBranch({ value })),
+          ),
+        preview !== "" &&
+          h.p
+            .class("creator-preview col-span-2 text-12 text-muted max-md:col-span-1")
+            .children(
+              "Branch ",
+              h.span.class("mono font-mono text-strong wrap-anywhere").children(preview),
+            ),
+      )
+    const grid = (...cells: View.Children<any, never>) =>
+      h.div
+        .class("creator-grid grid grid-cols-2 gap-x-4 gap-y-3 max-md:grid-cols-1")
+        .children(...cells)
+    const body: ReadonlyArray<View.Input<any, never>> = terminal
       ? [
           row(
             "command",
@@ -595,17 +724,19 @@ export const Creator = Html.component({
               .value(model.command)
               .on("input", ({ value }) => CreatorMessage.UpdatedCommand({ value })),
           ),
-          picker("Folder"),
-          machineRow,
-          row(
-            "name",
-            "Name (optional)",
-            h.input
-              .id(h.id("name"))
-              .class(fieldClass())
-              .attr("placeholder", model.command.trim() || "shell")
-              .value(model.name)
-              .on("input", ({ value }) => CreatorMessage.UpdatedName({ value })),
+          grid(
+            picker("Folder"),
+            machineRow,
+            row(
+              "name",
+              "Name (optional)",
+              h.input
+                .id(h.id("name"))
+                .class(fieldClass())
+                .attr("placeholder", model.command.trim() || "shell")
+                .value(model.name)
+                .on("input", ({ value }) => CreatorMessage.UpdatedName({ value })),
+            ),
           ),
         ]
       : [
@@ -616,108 +747,34 @@ export const Creator = Html.component({
               .id(h.id("prompt"))
               .ref(Prompt)
               .class(areaClass("creator-prompt resize-y"))
-              .attr("rows", "4")
+              .attr("rows", "5")
               .attr("placeholder", PROMPT_PLACEHOLDERS[opened % PROMPT_PLACEHOLDERS.length] ?? "")
               .value(model.prompt)
               .on("input", ({ value }) => CreatorMessage.UpdatedPrompt({ value })),
           ),
-          git && picker("Project"),
-          git &&
-            row(
-              "base",
-              "Base branch",
-              // What the worktree starts from: empty is the repository's HEAD; a remote branch is fetched first.
-              h.input
-                .id(h.id("base"))
-                .class(fieldClass("mono font-mono"))
-                .attr("placeholder", "HEAD (the repository's own)")
-                .attr("spellcheck", "false")
-                .attr("autocomplete", "off")
-                .disabled(model.project === "")
-                .value(model.base)
-                .on("input", ({ value }) => CreatorMessage.PickedBase({ value })),
-            ),
-          git &&
-            FormRow(
-              h,
-              { label: "Worktree", key: "worktree" },
-              Switch(h, {
-                on: model.worktree,
-                label: "In a new worktree, on a new branch",
-                message: CreatorMessage.ToggledWorktree({ on: !model.worktree }),
-              }),
-            ),
-          // Outside a Git agent the problem has no picker to sit under.
+          git ? grid(picker("Repository"), baseRow) : false,
           !git &&
             model.problem !== null &&
             h.p
               .class("creator-problem text-12 text-bad")
               .attr("role", "alert")
               .children(model.problem),
-          machineRow,
-          row(
-            "profile",
-            "Model profile",
-            h.select
-              .id(h.id("profile"))
-              .class(fieldClass())
-              .on("change", ({ value }) => CreatorMessage.PickedProfile({ value }))
-              .children(
-                profiles.map((name) =>
-                  h.option
-                    .key(name)
-                    .attr("value", name)
-                    .selected((model.profile === "" ? defaultProfile : model.profile) === name)
-                    .children(
-                      name === defaultProfile && name !== "default" ? `${name} (default)` : name,
-                    ),
-                ),
-              ),
-          ),
-          git &&
-            model.worktree &&
-            model.advanced &&
-            row(
-              "prefix",
-              "Branch prefix",
-              h.input
-                .id(h.id("prefix"))
-                .class(fieldClass("mono font-mono"))
-                .attr("placeholder", "feat/")
-                .attr("spellcheck", "false")
-                .value(model.prefix)
-                .on("input", ({ value }) => CreatorMessage.UpdatedPrefix({ value })),
-            ),
-          git &&
-            model.worktree &&
-            model.advanced &&
-            row(
-              "branch",
-              "Branch name",
-              h.input
-                .id(h.id("branch"))
-                .class(fieldClass("mono font-mono"))
-                .attr("placeholder", generateName(title, suffixOf(opened)) || "auto-generated")
-                .attr("spellcheck", "false")
-                .value(model.branch)
-                .on("input", ({ value }) => CreatorMessage.UpdatedBranch({ value })),
-            ),
-          preview !== "" &&
-            FormRow(
-              h,
-              { label: git ? "Branch" : "Folder", key: "preview", hook: "creator-preview" },
-              h.span
-                .class("mono min-w-0 font-mono text-12 text-strong wrap-anywhere")
-                .children(git ? preview : `~/scratch/${preview}`),
-            ),
+          grid(machineRow, profileRow),
+          advanced,
         ]
+    const segment = (selected: boolean) =>
+      cx(
+        "creator-kind inline-flex min-w-0 cursor-pointer items-center gap-2 px-3 text-12 font-medium not-first:border-l not-first:border-faint",
+        selected ? "creator-kind-on bg-here text-strong" : "text-muted hover:text-strong",
+      )
+    const agentKind = terminal ? "agent" : "agent"
     return Modal(h, {
       key: "creator",
       open: h.props.open,
       onClose: CreatorMessage.Cancelled(),
       place: "sheet",
       popupClass: cx(
-        "creator @container/panel flex w-full max-w-dialog flex-col p-0 md:overflow-visible",
+        "creator @container/panel flex w-full max-w-narrow flex-col p-0 md:overflow-visible",
         // A full-screen sheet on a phone.
         "max-md:h-dvh max-md:max-h-dvh max-md:w-screen max-md:max-w-none max-md:border-0",
       ),
@@ -729,44 +786,81 @@ export const Creator = Html.component({
             "keydown",
             ({ key, meta, ctrl }) =>
               key === "Enter" && (meta || ctrl) ? CreatorMessage.Submitted() : undefined,
-            {
-              preventDefault: true,
-            },
+            { preventDefault: true },
           )
           .children(
             h.header
               .class(
-                "creator-head flex h-bar flex-none items-center justify-between gap-3 border-b border-line pr-3 pl-4",
+                "creator-head flex flex-none flex-wrap items-center gap-3 border-b border-line py-3 pr-3 pl-4",
               )
               .children(
                 dialog
                   .title(h.h2.class("creator-title text-16 font-medium text-strong"))
-                  .children(terminal ? "New terminal" : "New agent"),
-                dialog.close(h.button.class(buttonClass("quiet"))).children("Close"),
+                  .children("New"),
+                KindToggle(h, {
+                  props: {
+                    value: [terminal ? "terminal" : agentKind],
+                    items: [{ value: "agent" }, { value: "terminal" }],
+                  },
+                  onEmit: ({ value }) =>
+                    value[0] === undefined
+                      ? undefined
+                      : CreatorMessage.ClickedKind({
+                          kind: value[0] === "terminal" ? "terminal" : terminal ? "git" : kind,
+                        }),
+                  view: (toggle) =>
+                    toggle
+                      .root(h.div.class("creator-kinds flex h-control border border-faint"))
+                      .attr("aria-label", "What to start")
+                      .children(
+                        toggle
+                          .item({ element: h.button.class(segment(!terminal)), value: "agent" })
+                          .children("Agent", h.kbd.class("max-md:hidden").children("⌘O")),
+                        toggle
+                          .item({ element: h.button.class(segment(terminal)), value: "terminal" })
+                          .children("Terminal", h.kbd.class("max-md:hidden").children("⌘I")),
+                      ),
+                }),
+                !terminal &&
+                  KindToggle(h, {
+                    key: "agent-kind",
+                    props: {
+                      value: [kind],
+                      items: [{ value: "git" }, { value: "scratch" }],
+                    },
+                    onEmit: ({ value }) =>
+                      value[0] === "git" || value[0] === "scratch"
+                        ? CreatorMessage.ClickedKind({ kind: value[0] })
+                        : undefined,
+                    view: (toggle) =>
+                      toggle
+                        .root(h.div.class("creator-agent-kinds flex h-control border border-faint"))
+                        .attr("aria-label", "Where it works")
+                        .children(
+                          toggle
+                            .item({ element: h.button.class(segment(git)), value: "git" })
+                            .children("Git", h.kbd.class("max-md:hidden").children("⌘O")),
+                          toggle
+                            .item({ element: h.button.class(segment(!git)), value: "scratch" })
+                            .children("Scratch", h.kbd.class("max-md:hidden").children("⌘⇧O")),
+                        ),
+                  }),
+                dialog
+                  .close(h.button.class("ml-auto", buttonClass("icon")))
+                  .attr("aria-label", "Close")
+                  .children(Icon(h, "close")),
               ),
             h.div
               .class(
                 "creator-body flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:overflow-visible",
               )
-              .children(
-                h.div
-                  .class("creator-kinds grid h-control flex-none grid-cols-3 border border-faint")
-                  .attr("role", "tablist")
-                  .attr("aria-label", "What to start")
-                  .children(
-                    kindTab("git", "Git", "⌘O", GitTab),
-                    kindTab("scratch", "Scratch", "⌘⇧O", ScratchTab),
-                    kindTab("terminal", "Terminal", "⌘I", TerminalTab),
-                  ),
-                Form(h, ...rows),
-              ),
+              .children(...(body as ReadonlyArray<View.Input<typeof CreatorMessage.Type, never>>)),
             h.footer
               .class(
                 "creator-foot flex flex-none items-center gap-3 border-t border-line px-4 py-3",
               )
               .children(
                 git &&
-                  model.worktree &&
                   Button(h, {
                     kind: "quiet",
                     label: [
@@ -782,7 +876,7 @@ export const Creator = Html.component({
                 h.div.class("ml-auto flex items-center gap-3").children(
                   h.span
                     .class("creator-hint text-12 text-muted max-md:hidden")
-                    .children(h.kbd.children("⌘ Enter"), terminal ? " opens it" : " creates"),
+                    .children(h.kbd.children("⌘ Enter")),
                   Button(h, {
                     kind: "primary",
                     label: terminal ? "Open terminal" : "Create agent",
@@ -790,7 +884,7 @@ export const Creator = Html.component({
                   }),
                 ),
               ),
-          ),
+          ) as unknown as View.Content<typeof CreatorMessage.Type, never>,
     })
   },
 })

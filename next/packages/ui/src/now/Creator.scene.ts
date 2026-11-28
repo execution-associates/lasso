@@ -1,8 +1,15 @@
 import { HtmlCommand } from "@effect/ui/html"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
+import { Locator } from "@effect/ui/testing"
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Creator, CreatorEvents, CreatorMessage, LoadAgentDefaults } from "./Creator.ts"
+import {
+  Creator,
+  CreatorEvents,
+  CreatorMessage,
+  LoadAgentDefaults,
+  LoadBranches,
+} from "./Creator.ts"
 
 const projects = [
   { name: "lasso", path: "/w/lasso" },
@@ -18,8 +25,7 @@ const props = {
     { name: "devbox", label: "devbox (this machine)", ready: true },
     { name: "laptop", label: "laptop", ready: true },
   ],
-  profiles: ["default", "cyber"],
-  defaultProfile: "default",
+  profiles: ["cyber"],
   opened: 1,
   refused: null,
   busy: false,
@@ -37,15 +43,34 @@ const defaults = {
 
 const open = () => HtmlScene.make(Creator, props)
 
-/** Settles each focus move the dialog makes, as the browser would. */
+/** Settles each focus move the dialog makes, as the browser would, and answers its branch reads. */
 const settled = <
-  S extends { pending: ReadonlyArray<{ command: { name: string } }>; resolve: Function },
+  S extends {
+    pending: ReadonlyArray<{ command: { name: string; args?: unknown } }>
+    resolve: Function
+  },
 >(
   s: S,
 ) => {
-  while (s.pending.some((run) => run.command.name === HtmlCommand.Focus.name))
-    s.resolve(HtmlCommand.Focus, { found: true })
-  return s
+  for (;;) {
+    const run = s.pending.find(
+      (one) =>
+        one.command.name === HtmlCommand.Focus.name || one.command.name === LoadBranches.name,
+    )
+    if (run === undefined) return s
+    if (run.command.name === HtmlCommand.Focus.name) s.resolve(HtmlCommand.Focus, { found: true })
+    else {
+      const { project } = run.command.args as { project: string }
+      s.resolve(
+        LoadBranches,
+        CreatorMessage.LoadedBranches({
+          project,
+          current: "main",
+          branches: ["main", "origin/main"],
+        }),
+      )
+    }
+  }
 }
 
 const field = (name: string) => HtmlLocator.role("textbox", { name })
@@ -56,8 +81,8 @@ describe("the new-agent dialog", () => {
     Effect.gen(function* () {
       const s = yield* open()
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
-      s.expect(choice("Project")).toHaveValue("lasso")
-      s.expect(field("Base branch")).toHaveValue("origin/main")
+      s.expect(choice("Repository")).toHaveValue("lasso")
+      s.expect(choice("Base branch")).toHaveValue("origin/main")
     }),
   )
 
@@ -82,10 +107,10 @@ describe("the new-agent dialog", () => {
         settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
         s.click(HtmlLocator.role("button", { name: "Advanced" }))
         s.expect(field("Branch prefix")).toHaveValue("you")
-        s.focus(choice("Project"))
+        s.focus(choice("Repository"))
         s.fire(HtmlLocator.role("option", { name: /api/ }), "mousedown")
         settled(s)
-        s.expect(field("Base branch")).toHaveValue("")
+        s.expect(choice("Base branch")).toHaveValue("")
         s.expect(field("Branch prefix")).toHaveValue("api")
         s.type(field("Prompt (optional)"), "Fix login")
         s.click(HtmlLocator.role("button", { name: "Create agent" }))
@@ -107,5 +132,16 @@ describe("the new-agent dialog", () => {
           }),
         )
       }),
+  )
+
+  it.effect("the model profile is None unless one was picked: the person's own Claude Code", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      const { profile: _, ...noProfile } = defaults
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults: noProfile })))
+      s.expect(HtmlLocator.role("option", { name: "None" })).toExist()
+      s.expect(Locator.text("Runs on your Claude Code subscription.")).toExist()
+      s.expect(HtmlLocator.role("option", { name: /default/i })).toBeAbsent()
+    }),
   )
 })
