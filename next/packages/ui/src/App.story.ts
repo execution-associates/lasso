@@ -358,8 +358,10 @@ describe("the app", () => {
           fleet: fleetOf(question("t1"), terminal("t2", { title: "Docs" })),
         }),
       )
-      const labels = paletteItems(s.model).map((item) => item.label)
-      assert.include(labels, "Answer t1")
+      const items = paletteItems(s.model)
+      const labels = items.map((item) => item.label)
+      // What needs you leads, under its own group, with its mark.
+      assert.deepInclude(items[0], { label: "t1", group: "Needs you", mark: "needs-you" })
       assert.include(labels, "Docs")
       assert.include(labels, "Appearance: themes and texture")
       assert.include(labels, "Park all quiet")

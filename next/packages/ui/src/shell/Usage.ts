@@ -9,8 +9,9 @@ import { InboxButton } from "./Inbox.ts"
 // app's components/UsageFooter.tsx: per provider, each quota window as
 // `LABEL [pace bar] nn%`. The bar's fill is usage and its notch how far
 // through the window the clock is; fill past the notch is burning faster
-// than the clock. Where the footer is tight (a container query) the bars go
-// and the metrics join with slashes; each keeps its tooltip either way.
+// than the clock. The bar shows at every width, since the percentage alone
+// says nothing of where the limit is; where the footer is tight only the
+// provider's name shortens.
 
 /** "5-Hour Block" is 5H, "Opus Weekly" is OPUS, "Weekly Limit" is WK: as UsageFooter.tsx shortens them. */
 export const shortLabel = (label: string): string => {
@@ -73,7 +74,7 @@ const levelTone = { bad: "text-bad", warn: "text-warn", ok: "text-ink" } as cons
 const wideOnly = "max-lg:hidden"
 const narrowOnly = "hidden max-lg:inline"
 
-const Metric = (h: Html.H<AppMessage>, limit: UsageLimit, now: number, first: boolean) => {
+const Metric = (h: Html.H<AppMessage>, limit: UsageLimit, now: number, _first: boolean) => {
   const elapsed = elapsedOf(limit, now)
   const p = Math.max(0, Math.min(100, limit.percent))
   const onPace = Math.min(p, elapsed)
@@ -90,10 +91,9 @@ const Metric = (h: Html.H<AppMessage>, limit: UsageLimit, now: number, first: bo
       [limit.label, `${limit.percent}%`, reset, pace].filter((one) => one !== "").join(". "),
     )
     .children(
-      !first && h.span.class("metric-slash", narrowOnly).attr("aria-hidden", "true").children("/"),
       h.span.class("metric-label").children(shortLabel(limit.label)),
       h.span
-        .class("pace relative inline-block h-1 w-8 overflow-hidden bg-badge", wideOnly)
+        .class("pace relative inline-block h-2 w-8 flex-none overflow-hidden bg-badge")
         .attr("aria-hidden", "true")
         .children(
           h.span.class("pace-fill absolute inset-y-0 left-0 bg-ink").style({ width: `${onPace}%` }),

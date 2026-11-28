@@ -14,6 +14,7 @@ import {
   working,
 } from "../domain/fleet.ts"
 import { ago, elapsed } from "../domain/time.ts"
+import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { agentRoute, href } from "../routes.ts"
@@ -193,14 +194,12 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
                   ),
               ),
             h.button
-              .class(
-                "link-button now-keys",
-                buttonClass("link"),
-                "gap-1 no-underline max-md:hidden",
-              )
+              .class("now-keys", buttonClass("icon"), "border-transparent max-md:hidden")
               .attr("type", "button")
+              .attr("aria-label", "Keyboard shortcuts")
+              .attr("title", "Keyboard shortcuts (?)")
               .on("click", AppMessage.OpenedHelp())
-              .children("Keys ", h.kbd.children("?")),
+              .children(Icon(h, "keys")),
           ),
       ),
     h.div.class("now flex w-full max-w-page min-w-0 flex-col gap-4 px-page pt-4 pb-6").children(
