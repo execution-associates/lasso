@@ -1,8 +1,16 @@
 import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
+import { Machine } from "@lasso/protocol"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
-import { type BotDraft, BotSpec, checkDraft, draftOf, emptyDraft } from "../domain/bots.ts"
+import {
+  type BotDraft,
+  BotSpec,
+  checkDraft,
+  draftOf,
+  emptyDraft,
+  machineChoices,
+} from "../domain/bots.ts"
 
 const TextField = Schema.Literals([
   "name",
@@ -16,7 +24,11 @@ const TextField = Schema.Literals([
 
 export const BotFormMessage = UiSchema.TaggedEnum({
   UpdatedText: { field: TextField, value: Schema.String },
+  PickedMachine: { value: Schema.String },
+  SucceededListMachines: { machines: Schema.Array(Machine) },
+  FailedListMachines: {},
   ToggledSandbox: { checked: Schema.Boolean },
+  ToggledOwnMcpOnly: { checked: Schema.Boolean },
   ToggledShellSandbox: { checked: Schema.Boolean },
   ToggledAutostart: { checked: Schema.Boolean },
   ClickedAddEnv: {},
@@ -45,6 +57,21 @@ export const SaveBot = Command.make("bots/SaveBot", { args: { spec: BotSpec } },
   }),
 )
 
+const decodeMachines = Schema.decodeUnknownSync(Schema.Struct({ machines: Schema.Array(Machine) }))
+
+/** Reads the machines a bot could run on, for the picker. */
+export const ListMachines = Command.make("bots/ListMachines", {}, () =>
+  Effect.promise(async () => {
+    const answer = await request("GET", "/api/machines")
+    if (!answer.ok) return BotFormMessage.FailedListMachines()
+    try {
+      return BotFormMessage.SucceededListMachines(decodeMachines(answer.body))
+    } catch {
+      return BotFormMessage.FailedListMachines()
+    }
+  }),
+)
+
 const BotFormProps = Schema.Struct({
   /** The bot whose settings are changed, or null for a new one. Read once. */
   initial: Schema.NullOr(BotSpec),
@@ -53,9 +80,13 @@ const BotFormProps = Schema.Struct({
 const BotFormModel = Schema.Struct({
   name: Schema.String,
   folder: Schema.String,
+  machine: Schema.String,
+  /** The machines herdr-core reaches; empty until the list answers. */
+  machines: Schema.Array(Machine),
   model: Schema.String,
   channel: Schema.String,
   sandbox: Schema.Boolean,
+  ownMcpOnly: Schema.Boolean,
   shellSandbox: Schema.Boolean,
   shellHosts: Schema.String,
   autostart: Schema.Boolean,
@@ -82,9 +113,10 @@ export const BotForm = Html.component({
   init: ($) =>
     $.set({
       ...($.props.initial ? draftOf($.props.initial) : emptyDraft),
+      machines: [],
       saving: false,
       wrong: null,
-    }),
+    }).run(ListMachines.make()),
   update: {
     UpdatedText: ($, { field, value }) =>
       $.set({
@@ -92,7 +124,12 @@ export const BotForm = Html.component({
         [field]: value,
         wrong: $.model.wrong?.field === field ? null : $.model.wrong,
       }),
+    PickedMachine: ($, { value }) => ($.model.sandbox ? $.model : $.evolve({ machine: value })),
+    SucceededListMachines: ($, { machines }) => $.evolve({ machines }),
+    // The picker keeps what it has: this machine, and the bot's own.
+    FailedListMachines: ($) => $.model,
     ToggledSandbox: ($, { checked }) => $.evolve({ sandbox: checked }),
+    ToggledOwnMcpOnly: ($, { checked }) => $.evolve({ ownMcpOnly: checked }),
     ToggledShellSandbox: ($, { checked }) => $.evolve({ shellSandbox: checked }),
     ToggledAutostart: ($, { checked }) => $.evolve({ autostart: checked }),
     ClickedAddEnv: ($) => $.evolve({ env: (rows) => [...rows, { name: "", reference: "" }] }),
@@ -108,11 +145,7 @@ export const BotForm = Html.component({
       }),
     SubmittedForm: ($) => {
       if ($.model.saving) return $.model
-      const initial = $.props.initial
-      const checked = checkDraft(
-        $.model satisfies BotDraft,
-        initial && !initial.sandbox ? initial.machine : null,
-      )
+      const checked = checkDraft($.model satisfies BotDraft)
       return checked.ok
         ? $.evolve({ saving: true, wrong: null }).run(SaveBot.make({ spec: checked.spec }))
         : $.evolve({ wrong: { field: checked.field, reason: checked.reason } })
@@ -184,6 +217,30 @@ export const BotForm = Html.component({
           ...(editing ? { hint: "A bot keeps its name." } : {}),
         }),
         text("folder", "Folder", { placeholder: "/home/you/bots/stub", mono: true }),
+        h.div.class("field").children(
+          h.label.class("field-label").attr("for", h.id("machine")).children("Machine"),
+          h.select
+            .class("field-input")
+            .id(h.id("machine"))
+            .attr("name", "machine")
+            .attr("aria-describedby", h.id("machine-hint"))
+            .disabled(model.sandbox)
+            .value(model.sandbox ? "" : model.machine)
+            .on("change", ({ value }) => BotFormMessage.PickedMachine({ value }))
+            .children(
+              machineChoices(model.machines, model.sandbox ? "" : model.machine).map((choice) =>
+                h.option.key(choice.value).attr("value", choice.value).children(choice.label),
+              ),
+            ),
+          h.span
+            .class("field-hint")
+            .id(h.id("machine-hint"))
+            .children(
+              model.sandbox
+                ? "A sandboxed bot runs in a container of its own, on this machine."
+                : "Where its session runs: here, or on a machine from the Machines screen.",
+            ),
+        ),
         text("model", "Model", { placeholder: "Claude Code's own choice" }),
         text("channel", "Channel", {
           placeholder: "none",
@@ -205,7 +262,7 @@ export const BotForm = Html.component({
         check(
           "shellSandbox",
           "Sandbox its shell commands",
-          "Claude Code's own sandbox: no credential folders, no network beyond the hosts you name. It wraps shell commands only.",
+          "Runs the bot's shell commands in Claude Code's own sandbox: no credential folders, no network beyond the hosts you name. It wraps shell commands only; file tools and MCP servers are outside it.",
           model.shellSandbox,
           (checked) => BotFormMessage.ToggledShellSandbox({ checked }),
         ),
@@ -213,7 +270,15 @@ export const BotForm = Html.component({
           text("shellHosts", "Hosts its shell may reach", {
             placeholder: "github.com, *.npmjs.org",
             mono: true,
+            hint: "Separated by commas or spaces. With none, its shell commands reach no host.",
           }),
+        check(
+          "ownMcpOnly",
+          "Only its own MCP servers",
+          "Loads the servers in the folder's .mcp.json and no others. Off, the bot gets every connector of the person who runs lasso.",
+          model.ownMcpOnly,
+          (checked) => BotFormMessage.ToggledOwnMcpOnly({ checked }),
+        ),
         check(
           "autostart",
           "Keep it running",

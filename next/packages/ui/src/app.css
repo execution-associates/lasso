@@ -1071,7 +1071,8 @@ a.list-open:hover {
   outline: none;
 }
 
-.field-input[readonly] {
+.field-input[readonly],
+.field-input:disabled {
   color: var(--muted);
 }
 

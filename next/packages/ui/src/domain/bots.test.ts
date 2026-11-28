@@ -1,6 +1,14 @@
-import type { Bot } from "@lasso/protocol"
+import type { Bot, Machine } from "@lasso/protocol"
 import { describe, expect, it } from "vitest"
-import { botsOf, checkDraft, draftOf, emptyDraft, stateOf, whereOf } from "./bots.ts"
+import {
+  botsOf,
+  checkDraft,
+  draftOf,
+  emptyDraft,
+  machineChoices,
+  stateOf,
+  whereOf,
+} from "./bots.ts"
 import { blocked, bot as botTerminal, working } from "./fleet.fixtures.ts"
 
 const draft = { ...emptyDraft, name: "stub", folder: "/home/me/bots/stub/" }
@@ -12,6 +20,7 @@ const bot = (fields: Partial<Bot> = {}): Bot => ({
   model: null,
   channel: null,
   args: [],
+  ownMcpOnly: true,
   shellSandbox: false,
   shellHosts: [],
   autostart: true,
@@ -45,6 +54,7 @@ describe("checkDraft", () => {
         model: "opus",
         channel: "parley",
         args: ["--verbose", "--add-dir /tmp/a b"],
+        ownMcpOnly: true,
         shellSandbox: false,
         shellHosts: [],
         autostart: true,
@@ -75,14 +85,16 @@ describe("checkDraft", () => {
   })
 
   it("reads forwards only for a sandbox, which names its own machine", () => {
-    expect(checkDraft({ ...draft, forwards: "nope" }, "box").ok).toBe(true)
-    const sandboxed = { ...draft, sandbox: true }
-    expect(checkDraft({ ...sandboxed, forwards: "8390, 8391 9000" }, "box")).toMatchObject({
+    const onBox = { ...draft, machine: "box" }
+    expect(checkDraft({ ...onBox, forwards: "nope" }).ok).toBe(true)
+    const sandboxed = { ...onBox, sandbox: true }
+    expect(checkDraft({ ...sandboxed, forwards: "8390, 8391 9000" })).toMatchObject({
       ok: true,
       spec: { forwards: [8390, 8391, 9000], machine: null },
     })
     expect(checkDraft({ ...sandboxed, forwards: "70000" })).toMatchObject({ field: "forwards" })
-    expect(checkDraft(draft, "box")).toMatchObject({ spec: { machine: "box" } })
+    expect(checkDraft(onBox)).toMatchObject({ spec: { machine: "box" } })
+    expect(checkDraft(draft)).toMatchObject({ spec: { machine: null } })
   })
 
   it("reads the shell's hosts only while its sandbox is on", () => {
@@ -102,6 +114,7 @@ describe("checkDraft", () => {
       model: "opus",
       channel: "parley",
       args: ["--a", "--b c"],
+      ownMcpOnly: false,
       shellSandbox: true,
       shellHosts: ["github.com", "*.npmjs.org"],
       autostart: false,
@@ -109,13 +122,52 @@ describe("checkDraft", () => {
       forwards: [],
       env: { A: "env:A" },
     }
-    expect(checkDraft(draftOf(spec), spec.machine)).toEqual({ ok: true, spec })
+    expect(checkDraft(draftOf(spec))).toEqual({ ok: true, spec })
+  })
+
+  it("a sandboxed bot's machine is lasso's, so the form does not keep it", () => {
+    const sandboxed = { ...bot(), sandbox: true, machine: "lasso-bot-stub" }
+    expect(draftOf(sandboxed).machine).toBe("")
+    // Out of its sandbox, it runs on this machine until another is picked.
+    expect(checkDraft({ ...draftOf(sandboxed), sandbox: false })).toMatchObject({
+      spec: { machine: null, sandbox: false },
+    })
+  })
+})
+
+describe("machineChoices", () => {
+  const machine = (name: string, fields: Partial<Machine> = {}): Machine => ({
+    name,
+    state: "connected",
+    target: name,
+    via: false,
+    temporary: false,
+    ...fields,
+  })
+
+  it("offers this machine, then each one reached, and says when one is not connected", () => {
+    expect(
+      machineChoices([machine("citadel"), machine("minime", { state: "connecting" })], ""),
+    ).toEqual([
+      { value: "", label: "This machine" },
+      { value: "citadel", label: "citadel" },
+      { value: "minime", label: "minime (connecting)" },
+    ])
+  })
+
+  it("leaves out another bot's sandbox, and keeps the bot's own machine whatever the list says", () => {
+    const machines = [machine("lasso-bot-stub", { via: true }), machine("devbox", { via: true })]
+    expect(machineChoices(machines, "").map((choice) => choice.value)).toEqual(["", "devbox"])
+    expect(machineChoices(machines, "gone")).toContainEqual({
+      value: "gone",
+      label: "gone (not listed)",
+    })
   })
 })
 
 describe("botsOf", () => {
   it("reads a list, and one from a server that does not know the newest settings", () => {
-    const { shellSandbox: _a, shellHosts: _b, ...older } = bot()
+    const { shellSandbox: _a, shellHosts: _b, ownMcpOnly: _c, ...older } = bot()
     expect(botsOf({ bots: [older, bot({ name: "new", shellSandbox: true })] })).toEqual([
       bot(),
       bot({ name: "new", shellSandbox: true }),
