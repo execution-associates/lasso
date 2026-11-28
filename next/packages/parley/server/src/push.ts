@@ -208,7 +208,7 @@ export class WebPush implements Transport {
           TTL: String(options.ttl),
           Urgency: options.urgent ? "high" : "normal",
         },
-        body,
+        body: body as Uint8Array<ArrayBuffer>,
         // A push service does not redirect; following one could reach anywhere.
         redirect: "manual",
         signal: AbortSignal.timeout(10_000),

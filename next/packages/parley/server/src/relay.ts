@@ -178,10 +178,16 @@ async function bytesOf(req: Request, max: number): Promise<Uint8Array> {
   const chunks: Uint8Array[] = []
   let size = 0
   if (req.body) {
-    for await (const chunk of req.body) {
+    // A reader, not `for await`: lasso typechecks this with the DOM's stream types too.
+    const reader = req.body.getReader()
+    for (;;) {
+      const { done, value: chunk } = await reader.read()
+      if (done) break
       size += chunk.byteLength
-      if (size > max)
+      if (size > max) {
+        void reader.cancel()
         throw new ApiError(413, "too_large", `That is over the limit of ${max} bytes.`)
+      }
       chunks.push(chunk)
     }
   }

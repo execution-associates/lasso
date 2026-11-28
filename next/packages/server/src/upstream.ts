@@ -1,13 +1,13 @@
-// Lasso's doors to its two companions. The browser talks to lasso only;
-// lasso adds the credential and passes the request on, so a token never
-// reaches a page. Each door is a fixed base URL on loopback and a bearer
-// token named by a secret reference.
+// Lasso's door to gate. The browser talks to lasso only; lasso adds the
+// credential and passes the request on, so a token never reaches a page. A
+// door is a fixed base URL on loopback and a bearer token named by a secret
+// reference. (Parley is not behind a door: it runs inside lasso.)
 import { resolveRef } from "./secrets.ts"
 
 export interface Upstream {
-  /** The path prefix on lasso, such as `/api/parley`. */
+  /** The path prefix on lasso, such as `/api/gate`. */
   readonly prefix: string
-  /** Where requests go, such as `http://127.0.0.1:8787/v1`. */
+  /** Where requests go, such as `http://127.0.0.1:8731/admin/v1`. */
   readonly base: string
   /** A secret reference for the bearer token. */
   readonly token: string
@@ -27,7 +27,6 @@ export function upstreamsFromEnv(env: Record<string, string | undefined>): Array
     }
     doors.push({ prefix, base: base.replace(/\/+$/, ""), token })
   }
-  add("/api/parley", env.LASSO_PARLEY_URL, env.LASSO_PARLEY_TOKEN)
   add("/api/gate", env.LASSO_GATE_URL, env.LASSO_GATE_TOKEN)
   return doors
 }

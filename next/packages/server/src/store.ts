@@ -1,5 +1,6 @@
 // Lasso's own state: one SQLite file. The schema is additive and its
-// migrations are idempotent, run at every start.
+// migrations are idempotent, run at every start. Parley's tables are in the
+// same file, named parley_…, with migrations of their own (parley.ts).
 import { Database } from "bun:sqlite"
 import { mkdirSync } from "node:fs"
 import { homedir } from "node:os"
@@ -14,6 +15,8 @@ export function openStore(path?: string): Database {
   const db = new Database(file, { create: true, strict: true })
   db.exec("PRAGMA journal_mode = WAL")
   db.exec("PRAGMA busy_timeout = 5000")
+  // Parley's tables, in this file too, delete what was a bot's by cascade.
+  db.exec("PRAGMA foreign_keys = ON")
   db.exec(`
     CREATE TABLE IF NOT EXISTS bots (
       name       TEXT PRIMARY KEY,

@@ -13,17 +13,22 @@ isb exec dev -- bash -lc '
   (cd packages/server && bunx tsc -p .)
   (cd packages/ui && bunx tsc -p . && bunx vite build >/dev/null)
   bun test packages/server >/dev/null
+  bun test packages/parley >/dev/null
   (cd packages/ui && bun run test >/dev/null)
   mkdir -p dist
   cp packages/server/src/ui.generated.ts dist/ui.generated.ts.dev
   bun scripts/embed-ui.ts >/dev/null
   bun build --compile --minify packages/server/src/main.ts --outfile dist/lasso >/dev/null
   cp dist/ui.generated.ts.dev packages/server/src/ui.generated.ts
+  (cd relay && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/parley-relay .)
 '
 
 mkdir -p "$dest"
 install -m 755 dist/lasso "$dest/lasso.new"
 mv "$dest/lasso.new" "$dest/lasso"
+# The relay a bot's .mcp.json runs; lasso finds it beside its binary.
+install -m 755 dist/parley-relay "$dest/parley-relay.new"
+mv "$dest/parley-relay.new" "$dest/parley-relay"
 # The mod bots are launched with. LASSO_MOD_DIR in the unit's environment names it.
 rsync -a --delete --exclude .claude-plugin/types mod/ "$dest/mod/"
 sudo systemctl restart lasso-next

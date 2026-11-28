@@ -1,8 +1,9 @@
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
+import { existsSync } from "node:fs"
 import { join, normalize } from "node:path"
 import { cp, stat } from "node:fs/promises"
-import { basename, isAbsolute } from "node:path"
+import { basename, dirname, isAbsolute } from "node:path"
 import type { AnswerQuestion, StartAgent, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { accessFromEnv, accessHeader } from "./access.ts"
 import { BotError, Bots } from "./bots.ts"
@@ -16,11 +17,12 @@ import { listProviders, saveProviders } from "./llm/providers.ts"
 import { agentTools, serveMcp } from "./mcp.ts"
 import { ModelsError, readModels, validateModels, writeModels } from "./models.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
+import { Parley } from "./parley.ts"
 import { listProjects } from "./projects.ts"
 import { connectBot, ProvisionError, type ProvisionSettings } from "./provision.ts"
 import { ensureSandbox } from "./sandboxes.ts"
 import { resolveEnv, resolveRef } from "./secrets.ts"
-import { openStore } from "./store.ts"
+import { openStore, stateDir } from "./store.ts"
 import { embedded } from "./ui.generated.ts"
 import { passThrough, upstreamsFromEnv } from "./upstream.ts"
 import type { HcClient } from "./hc.ts"
@@ -99,6 +101,17 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
   })
 
 const store = openStore()
+// Parley lives in lasso's database. A deployed parley's file is imported once,
+// at the first start that names it.
+const parley = new Parley({
+  db: store,
+  dataDir: stateDir(),
+  importFrom: process.env.LASSO_IMPORT_PARLEY_DB || undefined,
+  importData: process.env.LASSO_IMPORT_PARLEY_DATA || undefined,
+  adminPerson: process.env.LASSO_ADMIN_PERSON || undefined,
+  ...(process.env.LASSO_VAPID_SUBJECT ? { vapidSubject: process.env.LASSO_VAPID_SUBJECT } : {}),
+  log: (line) => console.log(line),
+})
 const parkedAgents = new ParkedAgents(store)
 const seen = new Seen(store)
 
@@ -189,27 +202,34 @@ const bots = new Bots(store, {
 // The supervisor: every five seconds, start whatever should be running.
 setInterval(() => void bots.tick(), 5000)
 
-// What connecting a bot needs, read when it is asked for: each service's admin
-// API and token, and where a bot's own session reaches the service.
+/**
+ * `parley-relay`, which a bot's `.mcp.json` runs: `LASSO_RELAY`, else beside a
+ * release binary, else what `mise run build` left in this checkout's `dist/`.
+ */
+const relayPath = (): string => {
+  if (process.env.LASSO_RELAY) return process.env.LASSO_RELAY
+  const beside = join(dirname(process.execPath), "parley-relay")
+  return existsSync(beside) ? beside : join(import.meta.dir, "../../../dist/parley-relay")
+}
+
+// What connecting a bot needs, read when it is asked for: parley's inbox,
+// made here, and where the bot's relay reaches this lasso; gate's admin API
+// and token, and where a bot's own session reaches gate.
 async function provisionSettings(): Promise<ProvisionSettings> {
   const env = process.env
-  const settings: { parley?: ProvisionSettings["parley"]; gate?: ProvisionSettings["gate"] } = {}
-  if (env.LASSO_PARLEY_ADMIN_URL && env.LASSO_PARLEY_ADMIN_TOKEN) {
-    const parley = doors.find((door) => door.prefix === "/api/parley")
-    if (!parley) throw new ProvisionError("parley's people API is not configured")
-    // The owner of every bot lasso connects is the person lasso itself is.
-    const me = await fetch(`${parley.base}/me`, {
-      headers: { authorization: `Bearer ${await resolveRef(parley.token)}` },
-    })
-    const person = ((await me.json()) as { person?: { id?: string } }).person?.id
-    if (!me.ok || !person) throw new ProvisionError("parley does not know who lasso is")
-    settings.parley = {
-      admin: env.LASSO_PARLEY_ADMIN_URL.replace(/\/+$/, ""),
-      token: await resolveRef(env.LASSO_PARLEY_ADMIN_TOKEN),
-      url: env.LASSO_PARLEY_BOT_URL ?? new URL(parley.base).origin,
-      channel: env.LASSO_PARLEY_CHANNEL ?? "/usr/local/bin/parley-channel",
-      owner: person,
-    }
+  const relay = relayPath()
+  if (!existsSync(relay)) {
+    throw new ProvisionError(
+      `no parley-relay at ${relay}: build it (mise run build) or set LASSO_RELAY`,
+    )
+  }
+  const settings: { parley: ProvisionSettings["parley"]; gate?: ProvisionSettings["gate"] } = {
+    parley: {
+      inbox: (name, keep) => parley.inbox(name, keep),
+      url: `http://127.0.0.1:${server.port}`,
+      sandboxUrl: botsServer ? `http://127.0.0.1:${botsServer.port}` : undefined,
+      relay,
+    },
   }
   const gate = doors.find((door) => door.prefix === "/api/gate")
   if (gate && env.LASSO_GATE_MCP_URL) {
@@ -544,8 +564,11 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
 // A listener's role decides whom it trusts. `local` trusts whoever can reach
 // loopback, as a terminal multiplexer does. `access` is what a tunnel points
 // at: every request there must carry an assertion Cloudflare Access signed.
+// `bots` is the one port forwarded into bots' sandboxes: it serves only what
+// a bot reaches with its own token (parley's relay wire, its MCP, its API and
+// jobs' webhooks), so a sandboxed bot never reaches the rest of lasso.
 // The role comes from the socket a request arrived on, never from a header.
-type Role = "local" | "access"
+type Role = "local" | "access" | "bots"
 const access = accessFromEnv(process.env)
 const doors = upstreamsFromEnv(process.env)
 
@@ -567,6 +590,16 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         if (!caller) return new Response("forbidden", { status: 403 })
       }
       const url = new URL(request.url)
+      // What a bot reaches with its own token, on this machine's listeners.
+      if (role !== "access") {
+        const forBot = parley.serveBot(request, url)
+        if (forBot) return forBot
+      }
+      if (role === "bots") return new Response("not found", { status: 404 })
+      // Parley's People API, as lasso's administrator: whoever this listener admits.
+      if (url.pathname === "/api/parley" || url.pathname.startsWith("/api/parley/")) {
+        return parley.serveAdmin(request, url.pathname.slice("/api/parley".length))
+      }
 
       if (url.pathname === "/ws/term") {
         const terminal = url.searchParams.get("t")
@@ -754,6 +787,14 @@ const loopback = (address: string): { hostname: string; port: number } => {
 
 const server = listen("local", "127.0.0.1", port)
 console.log(`lasso listening on http://${server.hostname}:${server.port}`)
+
+const botsAddress = process.env.LASSO_LISTEN_BOTS
+const botsServer = botsAddress
+  ? listen("bots", loopback(botsAddress).hostname, loopback(botsAddress).port)
+  : undefined
+if (botsServer) {
+  console.log(`lasso listening for bots on http://${botsServer.hostname}:${botsServer.port}`)
+}
 
 const accessAddress = process.env.LASSO_LISTEN_ACCESS
 if (accessAddress) {
