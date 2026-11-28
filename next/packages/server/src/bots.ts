@@ -30,6 +30,8 @@ interface Row {
   sandbox: number
   forwards: string
   env: string
+  shell_sandbox: number
+  shell_hosts: string
 }
 
 /** What the supervisor needs from herdr-core, so tests can stand in for it. */
@@ -66,7 +68,50 @@ const specOf = (row: Row): BotSpec => ({
   sandbox: row.sandbox === 1,
   forwards: JSON.parse(row.forwards) as ReadonlyArray<number>,
   env: JSON.parse(row.env) as Record<string, string>,
+  shellSandbox: row.shell_sandbox === 1,
+  shellHosts: JSON.parse(row.shell_hosts) as ReadonlyArray<string>,
 })
+
+// Where credentials live in a home directory. A sandboxed shell command may
+// not read these, whatever else of the machine it can.
+const credentialPaths = [
+  "~/.ssh",
+  "~/.aws",
+  "~/.gnupg",
+  "~/.kube",
+  "~/.netrc",
+  "~/.docker",
+  "~/.cloudflared",
+  "~/.config/op",
+  "~/.config/gh",
+  "~/.config/gcloud",
+  "~/.config/fnox",
+  "~/.config/rclone",
+  "~/.claude/.credentials.json",
+  "~/.lasso",
+]
+
+/**
+ * Claude Code's settings for a bot whose shell commands are sandboxed. The
+ * sandbox must start or the command fails, a command cannot be retried
+ * outside it, and only the named hosts are reachable: in bypass mode an
+ * unlisted host would otherwise be allowed without anyone being asked.
+ */
+export function shellSandboxSettings(spec: BotSpec): Record<string, unknown> {
+  return {
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      allowUnsandboxedCommands: false,
+      autoAllowBashIfSandboxed: true,
+      network: { strictAllowlist: true, allowedDomains: [...spec.shellHosts] },
+      filesystem: { denyRead: credentialPaths },
+      credentials: {
+        envVars: Object.keys(spec.env).map((name) => ({ name, mode: "deny" })),
+      },
+    },
+  }
+}
 
 /** How a bot is launched. A bot that has run before resumes its conversation. */
 export function botArgv(spec: BotSpec, resume: boolean): ReadonlyArray<string> {
@@ -75,6 +120,7 @@ export function botArgv(spec: BotSpec, resume: boolean): ReadonlyArray<string> {
     ...(resume ? ["--continue"] : []),
     ...(spec.model ? ["--model", spec.model] : []),
     ...(spec.channel ? ["--dangerously-load-development-channels", `server:${spec.channel}`] : []),
+    ...(spec.shellSandbox ? ["--settings", JSON.stringify(shellSandboxSettings(spec))] : []),
     ...spec.args,
   ]
 }
@@ -127,6 +173,11 @@ export class Bots {
     if (forwards.some((port) => !Number.isInteger(port) || port < 1 || port > 65535)) {
       throw new BotError("a forward is a port number", 400)
     }
+    const shellHosts = (Array.isArray(input.shellHosts) ? input.shellHosts : []).map(String)
+    // A bare `*` would allow every host, which is the opposite of the point.
+    if (shellHosts.some((host) => !/^(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d+)?$/i.test(host))) {
+      throw new BotError("a shell host is a name such as github.com or *.npmjs.org", 400)
+    }
     const env: Record<string, string> = {}
     for (const [key, value] of Object.entries(input.env ?? {})) {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
@@ -137,12 +188,13 @@ export class Bots {
     this.db
       .query(
         `INSERT INTO bots (name, folder, machine, model, channel, args, autostart, sandbox,
-           forwards, env, created_ms)
+           forwards, env, shell_sandbox, shell_hosts, created_ms)
          VALUES ($name, $folder, $machine, $model, $channel, $args, $autostart, $sandbox,
-           $forwards, $env, $now)
+           $forwards, $env, $shellSandbox, $shellHosts, $now)
          ON CONFLICT (name) DO UPDATE SET folder = $folder, machine = $machine, model = $model,
            channel = $channel, args = $args, autostart = $autostart, sandbox = $sandbox,
-           forwards = $forwards, env = $env`,
+           forwards = $forwards, env = $env, shell_sandbox = $shellSandbox,
+           shell_hosts = $shellHosts`,
       )
       .run({
         name,
@@ -156,6 +208,8 @@ export class Bots {
         sandbox: sandbox ? 1 : 0,
         forwards: JSON.stringify(forwards),
         env: JSON.stringify(env),
+        shellSandbox: input.shellSandbox === true ? 1 : 0,
+        shellHosts: JSON.stringify(shellHosts),
         now: this.now(),
       })
     return specOf(this.row(name))

@@ -128,6 +128,15 @@ export const BotSpec = Schema.Struct({
   channel: Schema.NullOr(Schema.String),
   /** Extra arguments for `claude`. */
   args: Schema.Array(Schema.String),
+  /**
+   * Run the bot's shell commands in Claude Code's own sandbox: no reading of
+   * credential folders, no network beyond `shellHosts`, and no retry outside
+   * it. It wraps shell commands only; the file tools, MCP servers and the
+   * process itself are outside it, which is what a `sandbox` container is for.
+   */
+  shellSandbox: Schema.Boolean,
+  /** Hosts the bot's shell commands may reach, such as `github.com` or `*.npmjs.org`. */
+  shellHosts: Schema.Array(Schema.String),
   /** Whether lasso starts it and brings it back when it is gone. */
   autostart: Schema.Boolean,
   /**

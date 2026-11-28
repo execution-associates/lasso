@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { Fleet, Terminal } from "@lasso/protocol"
-import { BotError, Bots, botArgv, type Core } from "../src/bots.ts"
+import { BotError, Bots, botArgv, type Core, shellSandboxSettings } from "../src/bots.ts"
 import { openStore } from "../src/store.ts"
 
 const terminal = (address: string, bot: string): Terminal => ({
@@ -75,6 +75,8 @@ test("the launch resumes only a bot that has run, and carries model, channel and
     sandbox: false,
     forwards: [],
     env: {},
+    shellSandbox: false,
+    shellHosts: [],
   }
   expect(botArgv(full, false)).toEqual([
     "claude",
@@ -200,4 +202,29 @@ test("a sandboxed bot runs in its sandbox's folder with its env resolved at laun
   expect(JSON.stringify(bots.list())).not.toContain("resolved(")
   expect(() => bots.save({ name: "x", folder: "/b", env: { "BAD NAME": "v" } })).toThrow()
   expect(() => bots.save({ name: "x", folder: "/b", forwards: [0] })).toThrow()
+})
+
+test("a shell-sandboxed bot is launched with settings that cannot be talked out of", () => {
+  const { bots } = world()
+  const saved = bots.save({
+    name: "guarded",
+    folder: "/bots/guarded",
+    shellSandbox: true,
+    shellHosts: ["github.com", "*.npmjs.org"],
+    env: { GH_TOKEN: "fnox:GH_TOKEN" },
+  })
+  const argv = botArgv(saved, false)
+  const settings = JSON.parse(argv[argv.indexOf("--settings") + 1] ?? "{}")
+  expect(settings).toEqual(shellSandboxSettings(saved))
+  expect(settings.sandbox).toMatchObject({
+    enabled: true,
+    failIfUnavailable: true,
+    allowUnsandboxedCommands: false,
+    network: { strictAllowlist: true, allowedDomains: ["github.com", "*.npmjs.org"] },
+    credentials: { envVars: [{ name: "GH_TOKEN", mode: "deny" }] },
+  })
+  expect(settings.sandbox.filesystem.denyRead).toContain("~/.ssh")
+  expect(botArgv({ ...saved, shellSandbox: false }, false)).not.toContain("--settings")
+  expect(() => bots.save({ name: "x", folder: "/b", shellHosts: ["*"] })).toThrow()
+  expect(() => bots.save({ name: "x", folder: "/b", shellHosts: ["evil.com/path"] })).toThrow()
 })
