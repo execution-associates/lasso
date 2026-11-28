@@ -156,10 +156,11 @@ for (const [width, height] of sizes) {
             ...(key.length === 1 && type === "keyDown" && modifiers === 0 ? { text: key } : {}),
           })
         await Bun.sleep(600)
-      } else if (verb === "click" || verb === "at" || verb === "clicktext") {
+      } else if (verb === "click" || verb === "at" || verb === "clicktext" || verb === "hover") {
         let x = 0
         let y = 0
-        if (verb === "at") [x, y] = rest.split(",").map(Number) as [number, number]
+        if (verb === "at" || (verb === "hover" && /^\d/.test(rest)))
+          [x, y] = rest.split(",").map(Number) as [number, number]
         else {
           // clicktext:<text> clicks the last menu item, option or button whose text holds it.
           const find =
@@ -177,9 +178,11 @@ for (const [width, height] of sizes) {
           }
           ;[x, y] = at
         }
-        for (const type of ["mousePressed", "mouseReleased"])
-          await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 })
-        await Bun.sleep(700)
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y })
+        if (verb !== "hover")
+          for (const type of ["mousePressed", "mouseReleased"])
+            await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 })
+        await Bun.sleep(verb === "hover" ? 1000 : 700)
       }
     }
     if (click !== "") {

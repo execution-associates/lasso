@@ -97,9 +97,9 @@ describe("BotPage", () => {
         .emitted(BotPageEvents.SettledAsk({ ask: answered }))
         .childEmit(ThreadsFace, "stub", ThreadsFaceEvents.ToggledThreads())
         .emitted(BotPageEvents.ToggledThreads())
-        // One open ask is counted on the Threads toggle.
+        // Asks are pinned in the session, never counted as threads on the toggle.
         .expect(button(/Threads/))
-        .toHaveText("Threads1")
+        .toHaveText("Threads")
         .click(button(/Threads/))
         .emitted(BotPageEvents.ToggledThreads())
       s.props(props({ tab: "jobs" }))

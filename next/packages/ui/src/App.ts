@@ -198,15 +198,12 @@ const BotSession = (
   name: string,
 ): View.Content<AppMessage, never> => {
   const terminal = terminalOfBot(model.world.terminals, name)
-  return terminal !== undefined && terminal.program === "claude"
+  // A bot is a Claude Code session whatever its terminal reports running (fnox wraps it).
+  return terminal !== undefined
     ? (ChatView(h, model, terminal) as View.Content<AppMessage, never>)
     : h.p
         .class("empty px-4 py-6 text-13 text-muted")
-        .children(
-          terminal === undefined
-            ? `${name} is not running, so it has no session to show. Start it from the bar.`
-            : `${name} runs ${terminal.program ?? "a program"}, not Claude Code: see it under Terminal.`,
-        )
+        .children(`${name} is not running, so it has no session to show. Start it from the bar.`)
 }
 
 const agentOnScreen = (model: AppModel): Terminal | undefined => {
@@ -1646,8 +1643,8 @@ export const App = Html.component({
         const terminal = session ?? agentOnScreen(model)
         if (
           !terminal ||
-          terminal.program !== "claude" ||
-          (session === undefined && viewOf(model, terminal) !== "chat")
+          (session === undefined &&
+            (terminal.program !== "claude" || viewOf(model, terminal) !== "chat"))
         )
           return model
         const transcript = world.transcripts[terminal.address]

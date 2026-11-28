@@ -328,7 +328,6 @@ export const BotPage = Html.component({
     const name = bot.name
     const stopped = state === "stopped" || state === "starting"
     const running = !stopped
-    const waiting = asks.filter((ask) => ask.bot === name && ask.state === "open").length
     const hasInbox = model.inbox !== null
 
     const NoInbox = (what: string) =>
@@ -597,7 +596,6 @@ export const BotPage = Html.component({
             Button(h, {
               icon: "threads",
               label: "Threads",
-              badge: waiting > 0 ? { text: String(waiting), tone: "accent" } : undefined,
               pressed: threadsOpen,
               hook: "toggle threads-toggle lg:hidden",
             })
