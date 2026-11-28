@@ -6,8 +6,8 @@
 // what the page really draws); this is a cruder floor, worst pixel under
 // every surface, that needs no browser.
 import { describe, expect, it } from "vitest"
-import { PLATE, STRENGTH } from "./character.ts"
-import { builtInThemes, contrast, legibleMuted, mix } from "./themes.ts"
+import { PLATE, STRENGTH, WHOLE_PLATE } from "./character.ts"
+import { builtInThemes, contrast, legibleMuted, mix, wholeDim } from "./themes.ts"
 
 /**
  * The worst things that can sit under a plate: a backdrop's black or white
@@ -64,4 +64,26 @@ describe("legible text over texture and backdrop", () => {
       contrast(ocai!.ui.subtext0, ocai!.ui.panelBg),
     )
   })
+
+  // The backdrop across the whole window: plates at WHOLE_PLATE, the scrim raised by wholeDim.
+  for (const theme of builtInThemes) {
+    const u = theme.ui
+    const surfaces = [u.panelBg, u.surface0, u.surfaceDim].flatMap((one) => [
+      one,
+      mix(one, u.text, 0.1),
+    ])
+    it(`${theme.name}: across the whole window, body and muted text still read over the picture`, () => {
+      const dim = wholeDim(theme, theme.dim)
+      expect(dim).toBeGreaterThanOrEqual(theme.dim - 1e-9)
+      const muted = legibleMuted(theme)
+      for (const pixel of ["#000000", "#ffffff"]) {
+        const under = mix(pixel, u.panelBg, dim)
+        for (const surface of surfaces) {
+          const seen = mix(surface, under, 1 - WHOLE_PLATE)
+          expect(contrast(u.text, seen)).toBeGreaterThanOrEqual(6.25)
+          expect(contrast(muted, seen)).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    })
+  }
 })

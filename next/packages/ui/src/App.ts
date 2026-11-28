@@ -47,7 +47,7 @@ import {
   SaveAgentDefaults,
 } from "./commands.ts"
 import { remembered } from "./storage.ts"
-import { PLATE, STRENGTH } from "./domain/character.ts"
+import { PLATE, STRENGTH, WHOLE_PLATE } from "./domain/character.ts"
 import {
   agentById,
   attention,
@@ -77,7 +77,14 @@ import {
 import { ago } from "./domain/time.ts"
 import { openAsks, withAsk, withOpenAsks } from "./domain/chat.ts"
 import { chatEvents } from "./chat/stream.ts"
-import { builtInThemes, parseTheme, type ThemeDef, themeVars, xtermTheme } from "./domain/themes.ts"
+import {
+  builtInThemes,
+  parseTheme,
+  type ThemeDef,
+  themeVars,
+  wholeDim,
+  xtermTheme,
+} from "./domain/themes.ts"
 import { emptyWorld, type World } from "./domain/world.ts"
 import { AppMessage } from "./messages.ts"
 import {
@@ -1817,6 +1824,11 @@ export const App = Html.component({
         const draw = retexture(next)
         return draw ? $.set(next).run(draw) : $.set(next)
       }
+      case "ToggledWholeBackdrop":
+        return restyle({
+          ...model,
+          appearance: { ...model.appearance, whole: model.appearance.whole === false },
+        })
       case "PickedTexture":
       case "PickedBackdrop":
       case "ChangedDim": {
@@ -2215,7 +2227,10 @@ export const App = Html.component({
       prefs.backdrop === "none"
         ? undefined
         : theme.wallpapers.find((one) => one.id === prefs.backdrop)
-    const scrim = `color-mix(in srgb, ${theme.ui.panelBg} ${Math.round(prefs.dim * 100)}%, transparent)`
+    // The backdrop across the whole window: plates see-through, the scrim raised as text needs.
+    const whole = wallpaper !== undefined && model.appearance.whole !== false
+    const dim = whole ? wholeDim(theme, prefs.dim) : prefs.dim
+    const scrim = `color-mix(in srgb, ${theme.ui.panelBg} ${Math.round(dim * 100)}%, transparent)`
     const opened = model.notice?.open
     const openTerminal = opened
       ? world.terminals.find((one) => one.live && one.address === opened)
@@ -2230,13 +2245,13 @@ export const App = Html.component({
       .attr("data-theme", theme.id)
       .attr("data-scheme", theme.scheme)
       .attr("data-fx", prefs.texture === "off" || model.fx.grain === "" ? undefined : prefs.texture)
-      .attr("data-backdrop", wallpaper ? "on" : undefined)
+      .attr("data-backdrop", wallpaper ? (whole ? "whole" : "on") : undefined)
       .style({
         ...themeVars(theme),
         colorScheme: theme.scheme,
         "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
         "--fx-glow": model.fx.glow ? `url("${model.fx.glow}")` : "none",
-        "--plate-a": `${Math.round(PLATE * 100)}%`,
+        "--plate-a": `${Math.round((whole ? WHOLE_PLATE : PLATE) * 100)}%`,
         "--fx-k": String(STRENGTH[prefs.texture] * (theme.scheme === "light" ? 0.6 : 1)),
         backgroundImage: wallpaper
           ? `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.image}")`

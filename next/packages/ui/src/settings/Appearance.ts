@@ -8,6 +8,7 @@ import {
   type ThemeDef,
 } from "../domain/themes.ts"
 import { AppMessage } from "../messages.ts"
+import { Switch } from "../ui/Switch.ts"
 import { activeTheme, allThemes, type AppModel, draftOf, prefsOf, themeById } from "../model.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
@@ -308,6 +309,16 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
                   .on("click", AppMessage.PickedBackdrop({ id: card.id, backdrop: wallpaper.id })),
               ),
             ),
+        ),
+        FormRow(
+          h,
+          { label: "Window", hook: "whole-row" },
+          Switch(h, {
+            on: a.whole !== false,
+            label: "Backdrop across the whole window",
+            hint: "The picture runs under the sidebar, the bars and the work areas, not only at their edges. For every theme.",
+            message: AppMessage.ToggledWholeBackdrop(),
+          }),
         ),
         FormRow(
           h,

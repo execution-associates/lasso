@@ -35,6 +35,8 @@ const Appearance = S.Struct({
   light: S.String,
   dark: S.String,
   prefs: S.Record(S.String, S.Struct({ texture: S.String, backdrop: S.String, dim: S.Number })),
+  /** The backdrop under the whole window (the rail, bars and work areas see-through), or only at its edges. */
+  whole: S.optional(S.Boolean),
 })
 
 /** A theme of the person's own: the UI's ThemeDef, kept as the UI sent it. */

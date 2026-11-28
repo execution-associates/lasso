@@ -35,6 +35,8 @@ export const Appearance = Schema.Struct({
     Schema.String,
     Schema.Struct({ texture: Texture, backdrop: Schema.String, dim: Schema.Number }),
   ),
+  /** The backdrop under the whole window, every theme: absent is on. */
+  whole: Schema.optionalKey(Schema.Boolean),
 })
 export type Appearance = typeof Appearance.Type
 

@@ -218,6 +218,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   CycledMode: {},
   PickedSchemeTheme: { scheme: Schema.Literals(["light", "dark"]), id: Schema.String },
   ChangedSystemDark: { dark: Schema.Boolean },
+  ToggledWholeBackdrop: {},
   PickedTexture: { id: Schema.String, texture: Schema.Literals(["off", "subtle", "full"]) },
   PickedBackdrop: { id: Schema.String, backdrop: Schema.String },
   ChangedDim: { id: Schema.String, dim: Schema.Number },
