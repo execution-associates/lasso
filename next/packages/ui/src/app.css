@@ -561,6 +561,75 @@ kbd {
   color: var(--muted);
 }
 
+/* A list's heading with one quiet action at its end. */
+.now-subhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.now-subaction,
+.now-fold {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.now-subaction {
+  font-size: 12px;
+}
+
+.now-fold {
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+
+.now-subaction:hover,
+.now-fold:hover {
+  color: var(--ink);
+}
+
+/* A heading that folds its list: the mark says which way. */
+.now-fold::before {
+  content: "▸";
+  display: inline-block;
+  width: 1.2em;
+}
+
+.now-fold[aria-expanded="true"]::before {
+  content: "▾";
+}
+
+.parked {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.parked-what {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 5px 6px;
+}
+
+.parked-ago {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.row-text.parked-confirm {
+  color: var(--ink);
+}
+
 .card {
   margin-bottom: 10px;
   padding: 12px 14px;
@@ -640,6 +709,11 @@ kbd {
   color: var(--muted);
 }
 
+/* The second quiet action sits beside the first, at the row's end. */
+.action-quiet + .action-quiet {
+  margin-left: 0;
+}
+
 .row {
   display: flex;
   align-items: center;
@@ -676,8 +750,14 @@ kbd {
   cursor: pointer;
 }
 
-.row-close:hover {
+.row-close:hover,
+.row-forget {
   color: var(--error);
+}
+
+/* Parking loses nothing, so it does not warn. */
+.row-park:hover {
+  color: var(--ink);
 }
 
 .row-who {

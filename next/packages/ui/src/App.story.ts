@@ -279,6 +279,26 @@ describe("App", () => {
     }),
   )
 
+  it.effect("a resumed agent goes on stage once the fleet lists its new terminal", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1")) }))
+      s.send(AppMessage.ResumedAgentNow({ address: "t12" })).expectNone()
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), terminal("t12")) }))
+      assert.strictEqual(follow(s), "/t/t12")
+    }),
+  )
+
+  it.effect("a resumed agent that ended at once is not waited for", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.ResumedAgentNow({ address: "t12" }))
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t12", { live: false })) }))
+      assert.strictEqual(s.model.awaiting, null)
+      s.expectNone()
+    }),
+  )
+
   it.effect("a lost fleet stream keeps the terminals and says it is not connected", () =>
     Effect.gen(function* () {
       const s = yield* story()
