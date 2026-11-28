@@ -86,6 +86,14 @@ export const AppMessage = UiSchema.TaggedEnum({
     command: Schema.String,
   },
 
+  // An agent as a chat of its session.
+  ToggledAgentView: { id: Schema.String, view: Schema.Literals(["chat", "terminal"]) },
+  PressedAgentView: {},
+  ToggledChatItem: { key: Schema.String },
+  SentChat: { id: Schema.String },
+  InterruptedAgent: { id: Schema.String },
+  AttachedPath: { id: Schema.String },
+
   // Splits: an agent's child terminals beside it.
   /** Split, ⌘D or the menu: a shell child in the agent's folder, focused. */
   ClickedSplit: { id: Schema.String },

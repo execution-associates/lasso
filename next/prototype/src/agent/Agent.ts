@@ -3,7 +3,7 @@ import type { Terminal } from "../protocol.ts"
 import { childrenOf, idOf, machineOf, projectOf, titleOf } from "../domain/fleet.ts"
 import type { AgentDetail, FileChange } from "../domain/world.ts"
 import { AppMessage } from "../messages.ts"
-import type { AppModel } from "../model.ts"
+import { type AppModel, viewOf } from "../model.ts"
 import { agentRoute, agentsRoute, type AgentTab, href } from "../routes.ts"
 import { Bar, MoreButton } from "../ui.ts"
 import { AgentWork } from "./Splits.ts"
@@ -113,9 +113,23 @@ export const AgentView = (h: Html.H<AppMessage>, model: AppModel, terminal: Term
       back: model.narrow ? { href: href(agentsRoute), label: "Agents" } : null,
       controls: [
         terminal.program === "claude" &&
+          h.div.class("seg view-toggle").attr("role", "radiogroup").attr("aria-label", "Show").children(
+            (["chat", "terminal"] as const).map((view) =>
+              h.button
+                .key(view)
+                .class("seg-item", viewOf(model, terminal) === view && "seg-on")
+                .attr("type", "button")
+                .attr("role", "radio")
+                .attr("aria-checked", viewOf(model, terminal) === view ? "true" : "false")
+                .attr("title", "Chat or Terminal (⌘⇧J)")
+                .on("click", AppMessage.ToggledAgentView({ id, view }))
+                .children(view === "chat" ? "Chat" : "Terminal"),
+            ),
+          ),
+        terminal.program === "claude" &&
           files > 0 &&
           h.a
-            .class("toggle", changes && "toggle-on")
+            .class("toggle changes-toggle", changes && "toggle-on")
             .attr("href", href(agentRoute(id, changes ? "terminal" : "changes")))
             .attr("aria-pressed", changes ? "true" : "false")
             .attr("role", "button")

@@ -65,6 +65,41 @@ export const UsageProvider = Schema.Struct({
 })
 export type UsageProvider = typeof UsageProvider.Type
 
+export const Todo = Schema.Struct({
+  text: Schema.String,
+  state: Schema.Literals(["done", "active", "pending"]),
+})
+export type Todo = typeof Todo.Type
+
+/**
+ * One event of a Claude Code session, as the chat view reads it from the
+ * transcript JSONL (~/.claude/projects/<encoded cwd>/<session>.jsonl): what
+ * the person wrote, the assistant's text and thinking, its tool calls with
+ * their input and output, a subagent's task, the todo list, a child
+ * terminal it started, the end of a turn. Mocked here as already parsed.
+ */
+export const ChatEvent = Schema.Struct({
+  kind: Schema.Literals(["user", "text", "thinking", "tool", "task", "todos", "spawn", "turnEnd", "interrupted", "note"]),
+  text: Schema.optionalKey(Schema.String),
+  seconds: Schema.optionalKey(Schema.Number),
+  /** A tool's name (Read, Bash, Edit, Write, Grep, TodoWrite) and what it acted on. */
+  name: Schema.optionalKey(Schema.String),
+  target: Schema.optionalKey(Schema.String),
+  summary: Schema.optionalKey(Schema.String),
+  input: Schema.optionalKey(Schema.String),
+  output: Schema.optionalKey(Schema.String),
+  diff: Schema.optionalKey(Schema.String),
+  added: Schema.optionalKey(Schema.Number),
+  removed: Schema.optionalKey(Schema.Number),
+  todos: Schema.optionalKey(Schema.Array(Todo)),
+  /** A subagent's own tool calls, folded inside its task. */
+  tools: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String, target: Schema.String, summary: Schema.String }))),
+  /** The child terminal a spawn started. */
+  address: Schema.optionalKey(Schema.String),
+  files: Schema.optionalKey(Schema.Array(Schema.Struct({ path: Schema.String, added: Schema.Number, removed: Schema.Number }))),
+})
+export type ChatEvent = typeof ChatEvent.Type
+
 /** What the agent's page shows beyond its terminal record. */
 export const AgentDetail = Schema.Struct({
   model: Schema.String,
@@ -77,6 +112,8 @@ export const AgentDetail = Schema.Struct({
   steps: Schema.Array(Schema.String),
   /** Its one-line summary once its turn ends. */
   finish: Schema.String,
+  /** Its session as the chat view shows it; absent, the chat is read from its screen. */
+  chat: Schema.optionalKey(Schema.Array(ChatEvent)),
   /** A command the agent starts as a child terminal once it is let go on (`hc run --bg`). */
   spawn: Schema.optionalKey(Schema.String),
   /** The questions of its open AskUserQuestion, when it asks more than one. */
