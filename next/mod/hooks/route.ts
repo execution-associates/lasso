@@ -2,7 +2,6 @@
 // plain Anthropic Messages: a request goes to it unchanged in body, and it answers
 // with Anthropic's stream events and error shapes. Pure (no `$`), so tests run it.
 import type { AgentEntry } from "./config"
-import { classify } from "./chain"
 
 /**
  * How the signature begins on the `thinking` blocks the gateway makes from a
@@ -42,15 +41,6 @@ export function topModel(body: string): string | null {
   } catch {
     return null
   }
-}
-
-/** The same body asking another model. */
-export function swapModel(body: string, model: string): string {
-  const m = LEAD.exec(body)
-  if (m) return `{"model":${JSON.stringify(model)}${body.slice(m[0].length)}`
-  const j = JSON.parse(body)
-  j.model = model
-  return JSON.stringify(j)
 }
 
 /**
@@ -295,52 +285,4 @@ export async function routeFetch<E extends FetchEvent>(
     )
   if (res.value.status === 404) log(`the model gateway at ${ctx.base} has no model ${model}`)
   return res
-}
-
-/** What a request's answer says of its failure, or null for a success. */
-export function failureIn(res: any): { status: number; message: string } | null {
-  if (!res || !("value" in res) || !res.value)
-    return { status: 0, message: res && typeof res.deny === "string" ? res.deny : "" }
-  const v = res.value as { status: number; text?: string }
-  if (v.status >= 200 && v.status < 400) return null
-  return { status: v.status, message: typeof v.text === "string" ? v.text.slice(0, 500) : "" }
-}
-
-/** The same answer, telling the engine not to retry it: the chain moves on instead. */
-export function unretried(res: any): any {
-  if (!res?.value) return res
-  return {
-    ...res,
-    value: { ...res.value, headers: { ...res.value.headers, "x-should-retry": "false" } },
-  }
-}
-
-/**
- * A request for the small/fast model, sent down its chain (its own model first,
- * then the profile's `fast` fallbacks): each model once, in order, moving on for
- * the failures a step's chain moves on for. The last model's answer stands whatever
- * it is, so the engine's own retries apply to it.
- */
-export async function fastFetch<E extends FetchEvent>(
-  e: E,
-  chain: readonly string[],
-  ctx: RouteContext,
-  send: (e: E) => Promise<any>,
-  log: (m: string) => void = () => {},
-): Promise<any> {
-  const body = e.init?.body as string
-  for (let i = 0; ; i++) {
-    const isLast = i >= chain.length - 1
-    // The first is the request as it came: its own model is never replaced.
-    const to = i === 0 ? e : { ...e, init: { ...e.init, body: swapModel(body, chain[i]!) } }
-    let res: any
-    try {
-      res = await routeFetch(to, ctx, send, log)
-    } catch (err) {
-      if (isLast || isAbort(err)) throw err
-      continue
-    }
-    const f = failureIn(res)
-    if (!f || isLast || !classify(f).fallThrough) return res
-  }
 }

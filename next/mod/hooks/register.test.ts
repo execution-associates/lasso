@@ -9,15 +9,6 @@ declare const setTimeout: (fn: () => void, ms: number) => unknown
 const PATH = "/home/t/.config/lasso/models.json"
 const GATEWAY = "https://gateway.example.test"
 const FILE = {
-  profiles: {
-    default: {
-      session: ["claude-fable-5-2", "claude-opus-5-5", "deepseek/v4-flash"],
-      subagent: ["claude-sonnet-5-5", "kimi/k2"],
-      fast: ["claude-haiku-5-5", "deepseek/v4-flash"],
-    },
-    cheap: { session: ["deepseek/v4-flash"] },
-  },
-  active: "default",
   agents: [{ name: "deep", model: "deepseek/v4-flash", description: "Bulk reading." }],
 }
 const MODELS = {
@@ -29,7 +20,7 @@ const MODELS = {
 
 // What stands for a step's model request. The kit raises no engine `http.fetch`, and
 // a test's hook cannot call `$`, so the failures a real request reports to the mod's
-// `http.fetch` hook are covered in chain.test.ts and route.test.ts; here a model
+// `http.fetch` hook are covered in route.test.ts; here a model
 // that is down answers with no response and no recorded failure.
 let steps: string[] = []
 let down: string[] = []
@@ -66,7 +57,6 @@ function world(
     file?: unknown | null
     env?: Record<string, string>
     down?: string[]
-    profileEnv?: string
     sessionModel?: string | (() => string)
     gateway?: "down" | "html"
   } = {},
@@ -100,7 +90,6 @@ function world(
       HOME: "/home/t",
       // The tests' gateway; one test clears it to see lasso's default.
       LASSO_GATEWAY_URL: GATEWAY,
-      ...(o.profileEnv === undefined ? {} : { LASSO_MODEL_PROFILE: o.profileEnv }),
       ...o.env,
     }),
   )
@@ -323,7 +312,7 @@ describe("a step, through the engine", () => {
   const run = ($: any, args: string) =>
     $.command.run({ command: "lasso", args, origin: { kind: "person" }, presentation: "inline" })
 
-  test("the first request of a step is never rewritten: a model outside the chain, one inside it, a subagent's, a lasso agent's", async ($, on) => {
+  test("a step's request is never rewritten: the session's, a subagent's, a lasso agent's", async ($, on) => {
     const w = world(on)
     await start($)
     for (const [i, e] of [
@@ -354,67 +343,21 @@ describe("a step, through the engine", () => {
     expect(w.status.filter(Boolean)).toEqual([])
   })
 
-  test("status: the file's active profile, and the fallback order for the session's model", async ($, on) => {
-    world(on)
+  test("a file from before profiles left the mod keeps its agents and ignores the rest", async ($, on) => {
+    const w = world(on, {
+      file: {
+        profiles: { default: { session: ["kimi/k2"], subagent: [], fast: [] } },
+        active: "default",
+        agents: FILE.agents,
+      },
+      env: { LASSO_MODEL_PROFILE: "default" },
+    })
     await start($)
-    const { text } = await run($, "status")
-    expect(text).toContain("This session follows profile default (the file's active one).")
-    expect(text).toContain(
-      "On claude-haiku-5-5, a failed request falls back to claude-fable-5-2 → claude-opus-5-5 → deepseek/v4-flash.",
-    )
-  })
-
-  test("LASSO_MODEL_PROFILE picks the profile for this session, over the file", async ($, on) => {
-    const w = world(on, { profileEnv: "cheap" })
-    await start($)
-    const { text } = await run($, "status")
-    expect(text).toContain("This session follows profile cheap (LASSO_MODEL_PROFILE).")
-    expect(text).toContain("On claude-haiku-5-5, a failed request falls back to deepseek/v4-flash.")
-    expect(w.logs).toEqual([])
-    const said = (await run($, "profile default")).text
-    expect(JSON.parse(w.files.get(PATH)!.text).active).toBe("default")
-    expect(said).toContain(
-      "This session does not follow it: LASSO_MODEL_PROFILE is set, and it follows profile cheap (LASSO_MODEL_PROFILE).",
-    )
-    expect((await run($, "status")).text).toContain(
-      "This session follows profile cheap (LASSO_MODEL_PROFILE).",
-    )
-  })
-
-  test("LASSO_MODEL_PROFILE=none: no fallbacks at all, and nothing logged", async ($, on) => {
-    const w = world(on, { profileEnv: "none" })
-    await start($)
-    const { text } = await run($, "status")
-    expect(text).toContain("This session follows no profile (LASSO_MODEL_PROFILE=none).")
-    expect(text).toContain("On claude-haiku-5-5, a failed request has no fallback.")
-    expect(w.logs).toEqual([])
-    await step($, { turnId: "t1", model: "claude-haiku-5-5" })
+    expect(w.registered.at(-1).name).toBe("deep")
+    const r = await step($, { turnId: "t1", model: "claude-haiku-5-5" })
     expect(w.steps).toEqual(["claude-haiku-5-5"])
-  })
-
-  test("a LASSO_MODEL_PROFILE the file does not define: none, with one logged warning across reloads", async ($, on) => {
-    const w = world(on, { profileEnv: "nope" })
-    await start($)
-    w.touch({ ...FILE, agents: [] })
-    await $.turn.start({ text: "hi", turnId: "t1" })
-    w.touch({ ...FILE })
-    await $.turn.start({ text: "hi", turnId: "t2" })
-    expect(w.logs.filter((l) => l.includes("LASSO_MODEL_PROFILE"))).toEqual([
-      'LASSO_MODEL_PROFILE names profile "nope", which models.json does not define; this session has no fallbacks',
-    ])
-    const { text } = await run($, "status")
-    expect(text).toContain("This session follows no profile (LASSO_MODEL_PROFILE=nope).")
-    expect(text).toContain("a failed request has no fallback")
-  })
-
-  test("the environment is read again when the file reloads: a profile defined later is followed", async ($, on) => {
-    const w = world(on, { profileEnv: "later" })
-    await start($)
-    w.touch({ ...FILE, profiles: { ...FILE.profiles, later: { session: ["kimi/k2"] } } })
-    await $.turn.start({ text: "hi", turnId: "t1" })
-    expect((await run($, "status")).text).toContain(
-      "On claude-haiku-5-5, a failed request falls back to kimi/k2.",
-    )
+    expect(r.result.answer).toBe("from claude-haiku-5-5")
+    expect(w.logs).toEqual([])
   })
 })
 
@@ -560,11 +503,11 @@ describe("the skills note in the system prompt", () => {
     )
   })
 
-  test("status on a Claude session says it does not, until a turn falls back", async ($, on) => {
+  test("status on a Claude session says it does not", async ($, on) => {
     world(on)
     await start($)
     expect((await run($, "status")).text).toContain(
-      "Skills note: not in this session's system prompt (its model is Anthropic's); added on a turn that falls back to a gateway model.",
+      "Skills note: not in this session's system prompt (its model is Anthropic's).",
     )
   })
 })
@@ -573,28 +516,13 @@ describe("/lasso", () => {
   const run = ($: any, args: string) =>
     $.command.run({ command: "lasso", args, origin: { kind: "person" }, presentation: "inline" })
 
-  test("status names the gateway, the profile's chains and the agents", async ($, on) => {
+  test("status names the gateway and the agents", async ($, on) => {
     world(on)
     await start($)
     const { text } = await run($, "status")
     expect(text).toContain(`Model gateway: ${GATEWAY} (LASSO_GATEWAY_URL) answers, 2 models.`)
-    expect(text).toContain(
-      "Fallbacks: session claude-fable-5-2 → claude-opus-5-5 → deepseek/v4-flash; subagents claude-sonnet-5-5 → kimi/k2; small/fast claude-haiku-5-5 → deepseek/v4-flash.",
-    )
     expect(text).toContain("lasso:deep (deepseek/v4-flash)")
     expect(text).toContain(PATH)
-  })
-
-  test("profile <name> writes the file's active profile, which this session then follows", async ($, on) => {
-    const w = world(on)
-    await start($)
-    expect((await run($, "profile cheap")).text).toContain("Profile cheap is in force")
-    expect(JSON.parse(w.files.get(PATH)!.text).active).toBe("cheap")
-    expect(JSON.parse(w.files.get(PATH)!.text).agents).toEqual(FILE.agents)
-    expect((await run($, "status")).text).toContain(
-      "This session follows profile cheap (the file's active one).",
-    )
-    expect((await run($, "profile nope")).text).toContain("no profile named nope")
   })
 
   test("the gateway in use: lasso's own server by default, or LASSO_GATEWAY_URL; its key is never shown", async ($, on) => {
@@ -646,7 +574,7 @@ describe("/lasso", () => {
     expect(r.result.answer).toBe("from claude-haiku-5-5")
   })
 
-  test("the pane: the profile, the session's fallback order, the agents and the gateway, with its ids offered for a chain", async ($, on) => {
+  test("the pane: the agents and the gateway, with its ids offered for an agent's model", async ($, on) => {
     const w = world(on)
     await start($)
     await run($, "status")
@@ -665,30 +593,12 @@ describe("/lasso", () => {
           view: {},
         },
       })
-      expect(
-        await ui.find({
-          type: "Text",
-          text: /This session follows profile default \(the file's active one\)\./,
-        }),
-      ).toBeTruthy()
-      expect(
-        await ui.find({
-          type: "Text",
-          text: /On claude-haiku-5-5, a failed request falls back to claude-fable-5-2/,
-        }),
-      ).toBeTruthy()
       expect(await ui.find({ key: "agent:deep" })).toBeTruthy()
       expect(await ui.find({ type: "Text", text: /Answers: 2 models\./ })).toBeTruthy()
-      await ui.press({ key: "chain:fast" })
-      expect(await ui.find({ key: "suggest:kimi/k2" })).toBeTruthy()
-      expect(await ui.find({ key: "suggest:deepseek/v4-flash" })).toBeFalsy()
-      await ui.press({ key: "suggest:kimi/k2" })
-      await ui.press({ key: "chain-save" })
-      expect(JSON.parse(w.files.get(PATH)!.text).profiles.default.fast).toEqual([
-        "claude-haiku-5-5",
-        "deepseek/v4-flash",
-        "kimi/k2",
-      ])
+      await ui.press({ key: "agent:deep" })
+      expect(await ui.find({ key: "agent-model-pick" })).toBeTruthy()
+      await ui.press({ key: "agent-save" })
+      expect(JSON.parse(w.files.get(PATH)!.text).agents).toEqual(FILE.agents)
       await ui.unmount()
       w.touch(FILE)
       await run($, "status")

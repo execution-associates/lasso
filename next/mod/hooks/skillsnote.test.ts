@@ -4,7 +4,6 @@ import {
   REPLY_CHECK,
   SKILLS_NOTE,
   SKILLS_NOTE_ID,
-  bodyWithNote,
   checkReply,
   freshReplyCheck,
   noteApplies,
@@ -39,27 +38,6 @@ describe("the skills note", () => {
     expect(SKILLS_NOTE).toContain("before your first reply")
     expect(SKILLS_NOTE).not.toMatch(/claude|anthropic|deepseek|model/i)
     expect(SKILLS_NOTE.length).toBeLessThan(400)
-  })
-  test("a request whose prompt was composed without it gets it last, once (the step asked again after a fallback)", () => {
-    const blocks = JSON.stringify({
-      model: "deepseek/v4-flash",
-      system: [
-        { type: "text", text: "You are Claude Code.", cache_control: { type: "ephemeral" } },
-      ],
-      messages: [],
-    })
-    const noted = JSON.parse(bodyWithNote(blocks))
-    expect(noted.system).toEqual([
-      { type: "text", text: "You are Claude Code.", cache_control: { type: "ephemeral" } },
-      { type: "text", text: SKILLS_NOTE },
-    ])
-    expect(noted.model).toBe("deepseek/v4-flash")
-    expect(bodyWithNote(JSON.stringify(noted))).toBe(JSON.stringify(noted))
-    expect(
-      JSON.parse(bodyWithNote(JSON.stringify({ model: "m", system: "Be brief." }))).system,
-    ).toBe(`Be brief.\n\n${SKILLS_NOTE}`)
-    expect(JSON.parse(bodyWithNote(JSON.stringify({ model: "m" }))).system).toBe(SKILLS_NOTE)
-    expect(bodyWithNote("{ not json")).toBe("{ not json")
   })
 })
 
