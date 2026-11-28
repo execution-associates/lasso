@@ -23,8 +23,15 @@ a door on lasso's server so its token never reaches a browser.
   - `launch.ts`: sessions start from the person's interactive login shell, so
     they have the environment of a terminal the person opened.
   - `checkouts.ts`: an agent's own git worktree, removed only when it holds nothing.
-  - `bots.ts`, `sandboxes.ts`, `secrets.ts`: bots and the supervisor that keeps
-    them running; a bot's isb sandbox; secret references resolved at launch.
+  - `actions.ts`, `api.ts`: every `/api` route as an action with one schema,
+    served both as the route and as an MCP tool on `/mcp` (`mcp.ts`); parley's
+    person actions are tools too.
+  - `bots.ts`, `sandboxes.ts`: bots and the supervisor that keeps them running;
+    a bot's isb sandbox.
+  - `fnox.ts`, `botmcp.ts`: a bot's environment, its folder's fnox store (its
+    own age key, values on stdin, the session under `fnox exec`); its MCP
+    servers, its `.mcp.json`, where a credential is a `${NAME}` of its store.
+  - `secrets.ts`: references for lasso's own secrets (`op://…`, `env:NAME`).
   - `parked.ts`, `changes.ts`, `projects.ts`, `models.ts`, `upstream.ts`:
     parking and seen marks, a folder's changes, the project list, the model
     settings the mod reads, and the door to gate.
@@ -67,7 +74,7 @@ All from the environment.
 | `LASSO_HOSTNAMES`                       | extra host names the local listener answers to, comma-separated                                                |
 | `LASSO_LISTEN_ACCESS`                   | a second loopback listener for a tunnel, where every request must carry a verified Cloudflare Access assertion |
 | `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD` | the Access team and application audiences that are accepted                                                    |
-| `LASSO_ACCESS_EMAILS`                   | when set, only these people are admitted, and no service token                                                 |
+| `LASSO_ACCESS_EMAILS`                   | when set, only these people are admitted, and no service token; `/mcp` there is served to them only            |
 | `LASSO_STATE_DIR`                       | lasso's own state (default `~/.lasso/next`)                                                                    |
 | `LASSO_CHECKOUTS_DIR`                   | where agents' worktrees go (default `~/.lasso/checkouts`)                                                      |
 | `LASSO_PROJECT_ROOTS`                   | folders searched for repositories, colon-separated (default `~/projects`)                                      |
@@ -82,5 +89,7 @@ All from the environment.
 | `LASSO_LAUNCH_SHELL`                    | `0` starts programs with herdr-core's own environment instead of the login shell                               |
 | `LASSO_UI_DIR`                          | serve the UI from a folder; a release binary carries it inside                                                 |
 
-A secret reference is `op://vault/item/field`, `env:NAME`, or, for a bot's own
-environment, `fnox:NAME` from the fnox store in the bot's folder.
+A secret reference, for lasso's own secrets, is `op://vault/item/field` or
+`env:NAME`. A bot's environment is its folder's fnox store, set with
+`set_bot_env` (or `PUT /api/bots/<name>/env/<key>`); lasso keeps each bot's
+age key under `LASSO_STATE_DIR/bot-keys`.
