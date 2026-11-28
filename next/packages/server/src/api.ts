@@ -16,13 +16,20 @@ import {
 } from "@lasso/protocol"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
+import { AgentDefaultsStore } from "./agent-defaults.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
 import { type TerminalDeps, terminalActions } from "./api-terminals.ts"
 import { listServers, referencesIn, removeServer, setServer } from "./botmcp.ts"
 import { type BotFolder, localFolder, remoteFolder } from "./folder.ts"
 import type { Bots } from "./bots.ts"
 import { readChanges } from "./changes.ts"
-import { CheckoutError, checkoutName, createCheckout, removeCheckout } from "./checkouts.ts"
+import {
+  branchName,
+  CheckoutError,
+  checkoutName,
+  createCheckout,
+  removeCheckout,
+} from "./checkouts.ts"
 import { listProviders, saveProviders } from "./llm/providers.ts"
 import { ModelsError, readModels, validateModels, writeModels } from "./models.ts"
 import { Namer, namingActions } from "./naming.ts"
@@ -66,6 +73,23 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     await call("terminal.label", { terminal: address, labels: { "lasso.title": title } })
   }
   const naming = deps.naming ?? new Namer({ store: deps.store, askClaude: null })
+  const agentDefaults = new AgentDefaultsStore(deps.store)
+
+  /** A project's repository path from its name in list_projects, or an absolute path as it is. */
+  const projectPath = async (project: string): Promise<string> => {
+    if (isAbsolute(project)) return project
+    const found = (await deps.projects()).filter(
+      (one) => one.name === project || one.name.endsWith(`/${project}`),
+    )
+    if (found.length !== 1) {
+      throw new ActionError(
+        found.length === 0
+          ? `no project named ${project}; list_projects shows them`
+          : `${project} names ${found.length} projects: ${found.map((one) => one.name).join(", ")}`,
+      )
+    }
+    return found[0]?.path ?? project
+  }
 
   const close = async (address: string) => {
     const found = terminal(address)
@@ -297,17 +321,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (args.cwd !== undefined || machine !== null) {
             throw new ActionError("the folder must be an absolute path")
           }
-          const found = (await deps.projects()).filter(
-            (one) => one.name === project || one.name.endsWith(`/${project}`),
-          )
-          if (found.length !== 1) {
-            throw new ActionError(
-              found.length === 0
-                ? `no project named ${project}; list_projects shows them`
-                : `${project} names ${found.length} projects: ${found.map((one) => one.name).join(", ")}`,
-            )
-          }
-          cwd = found[0]?.path ?? project
+          cwd = await projectPath(project)
         }
         // The UI's default is the repository itself; an agent's is a worktree.
         const kind = (args.checkout ?? (args.project ? "worktree" : "none")) as "worktree" | "none"
@@ -320,8 +334,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           return { address: await launch(cwd), checkout: cwd }
         }
         try {
-          const name = args.branch?.trim() || checkoutName(title || prompt)
-          const base = args.base?.trim() || undefined
+          // What is not given comes from the project's saved defaults (set_agent_defaults).
+          const saved = agentDefaults.forProject(cwd)
+          const prefix = (saved.prefix ?? "").replace(/\/+$/, "")
+          const made = checkoutName(title || prompt)
+          const name = args.branch?.trim() || (prefix ? `${prefix}/${made}` : made)
+          const base = args.base === undefined ? saved.base : args.base?.trim() || undefined
           const checkout = await createCheckout(kind, cwd, name, undefined, undefined, base)
           labels["lasso.project"] = basename(checkout.repo)
           labels["lasso.repo"] = checkout.repo
@@ -334,6 +352,68 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (error instanceof CheckoutError) throw new ActionError(error.message)
           throw error
         }
+      },
+    }),
+    action({
+      name: "get_agent_defaults",
+      description:
+        "What the new-agent dialog starts on: the kind (git, scratch or terminal), the project, machine and model profile picked last, and each project's own defaults (the base its worktrees start from, the prefix of its branches), keyed by repository path. create_agent uses a project's base and prefix when it is not given them.",
+      method: "GET",
+      path: "agents/defaults",
+      run: () => agentDefaults.read(),
+    }),
+    action({
+      name: "set_agent_defaults",
+      description:
+        "Change what the new-agent dialog starts on; what is not given stays, and null clears a field. With for_project (a name from list_projects, or a repository path), base and prefix set that project's own defaults: base is what its worktrees start from, such as origin/main (fetched first when it names a remote branch), prefix goes before each new branch's name, such as stephan. Returns every default.",
+      method: "POST",
+      path: "agents/defaults",
+      input: S.Struct({
+        kind: optional(S.NullOr(S.Literals(["git", "scratch", "terminal"]))),
+        project: optional(
+          S.NullOr(S.String.annotate({ description: "The project it starts on: a name or path." })),
+        ),
+        machine: optional(S.NullOr(S.String)),
+        profile: optional(S.NullOr(S.String)),
+        for_project: optional(S.String),
+        base: optional(S.NullOr(S.String)),
+        prefix: optional(S.NullOr(S.String)),
+      }),
+      run: async ({ kind, project, machine, profile, for_project, base, prefix }) => {
+        if (typeof base === "string" && base.trim() !== "" && !branchName(base.trim())) {
+          throw new ActionError(`${base} is not a commit to start from`)
+        }
+        if (
+          typeof prefix === "string" &&
+          prefix.trim() !== "" &&
+          !branchName(prefix.trim().replace(/\/+$/, ""))
+        ) {
+          throw new ActionError(`${prefix} is not a branch prefix`)
+        }
+        if ((base !== undefined || prefix !== undefined) && for_project === undefined) {
+          throw new ActionError("base and prefix belong to a project: name it in for_project")
+        }
+        const change = {
+          ...(kind === undefined ? {} : { kind }),
+          ...(project === undefined
+            ? {}
+            : { project: project === null ? null : await projectPath(project) }),
+          ...(machine === undefined ? {} : { machine }),
+          ...(profile === undefined ? {} : { profile }),
+        }
+        const forProject =
+          for_project === undefined
+            ? undefined
+            : {
+                path: await projectPath(for_project),
+                change: {
+                  ...(base === undefined ? {} : { base }),
+                  ...(prefix === undefined
+                    ? {}
+                    : { prefix: prefix === null ? null : prefix.trim().replace(/\/+$/, "") }),
+                },
+              }
+        return agentDefaults.set(change, forProject)
       },
     }),
     action({

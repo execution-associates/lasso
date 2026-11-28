@@ -219,6 +219,37 @@ test("the agent tools keep their arguments and bounds", async () => {
   expect((await tool("list_projects")).json().projects.length).toBe(3)
 })
 
+test("the new-agent defaults are one record, set field by field and per project", async () => {
+  const { tool, http } = world()
+  expect((await tool("get_agent_defaults")).json()).toEqual({ projects: {} })
+  const set = await tool("set_agent_defaults", {
+    kind: "git",
+    project: "lasso",
+    for_project: "lasso",
+    base: "origin/main",
+    prefix: "stephan/",
+  })
+  expect(set.json()).toEqual({
+    kind: "git",
+    project: "/p/exa/lasso",
+    projects: { "/p/exa/lasso": { base: "origin/main", prefix: "stephan" } },
+  })
+  // What is not given stays; null clears.
+  await tool("set_agent_defaults", { for_project: "/p/exa/lasso", prefix: null })
+  expect((await http("GET", "agents/defaults")).json).toEqual({
+    kind: "git",
+    project: "/p/exa/lasso",
+    projects: { "/p/exa/lasso": { base: "origin/main" } },
+  })
+  expect((await tool("set_agent_defaults", { base: "main" })).text).toContain("for_project")
+  expect((await tool("set_agent_defaults", { for_project: "lasso", base: "a..b" })).error).toBe(
+    true,
+  )
+  expect((await tool("set_agent_defaults", { for_project: "missing", base: "main" })).error).toBe(
+    true,
+  )
+})
+
 test("a route takes the UI's names, and refuses what its schema does not", async () => {
   const { http } = world()
   const started = await http("POST", "agents", { cwd: "/p/exa/lasso", prompt: "go" })
