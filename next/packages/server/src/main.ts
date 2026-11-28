@@ -455,7 +455,15 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         try {
           return json(
             await readChanges(
-              (params) => call("machine.exec", { ...params, timeout: 20 }),
+              async (params) => {
+                // herdr-core answers what a command wrote as base64.
+                const ran = await call<{
+                  code: number | null
+                  stdout: string
+                  truncated?: boolean
+                }>("machine.exec", { ...params, timeout: 20 })
+                return { ...ran, stdout: Buffer.from(ran.stdout, "base64").toString("utf8") }
+              },
               terminal.address,
               terminal.cwd,
             ),
