@@ -5,7 +5,9 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { blocked, bot, done, lassos, terminal, working } from "../domain/fleet.fixtures.ts"
 import type { Terminal } from "../domain/fleet.ts"
+import { ask, epoch } from "../domain/parley.fixtures.ts"
 import type { Parked } from "../domain/parked.ts"
+import { AskCard, AskCardEvents } from "../parley/AskCard.ts"
 import {
   Answer,
   CloseTerminal,
@@ -48,7 +50,7 @@ const scene = (
   parked: ReadonlyArray<Parked> = [],
 ) =>
   Effect.gen(function* () {
-    const s = yield* HtmlScene.make(Now, { terminals, seen, active: true })
+    const s = yield* HtmlScene.make(Now, { terminals, seen, asks: [], active: true })
     s.resolve(
       ListProjects,
       NowMessage.SucceededListProjects({ projects: [{ name: "app", path: "/work/app" }] }),
@@ -106,6 +108,7 @@ describe("Now", () => {
       const s = yield* HtmlScene.make(Now, {
         terminals: [blocked("b1", 1, question)],
         seen: {},
+        asks: [],
         active: false,
       })
       s.resolve(ListProjects, NowMessage.FailedListProjects()).resolve(
@@ -421,6 +424,50 @@ describe("Now", () => {
         .emitted(NowEvents.StartedAgent({ address: "t7" }))
         .expect(prompt)
         .toHaveValue("")
+    }),
+  )
+
+  it.effect("a bot's ask is a card in the same queue, and what it settles goes up", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(Now, {
+        terminals: [blocked("t1", epoch + 30_000, question), done("t2", 2)],
+        seen: {},
+        asks: [ask("a1", 10), ask("a2", 300)],
+        active: true,
+      })
+      s.resolve(ListProjects, NowMessage.FailedListProjects()).resolve(
+        ListParked,
+        NowMessage.FailedListParked(),
+      )
+      s.expect(HtmlLocator.role("heading", { name: "Needs you · 4" })).toExist()
+      const answered = ask("a1", 10, { state: "answered", revision: 2 })
+      s.childEmit(AskCard, "a1", AskCardEvents.Settled({ ask: answered })).emitted(
+        NowEvents.SettledAsk({ ask: answered }),
+      )
+      // The first card is the ask, so Enter opens its thread.
+      s.fireDocument("keydown", { key: "Enter" }).emitted(
+        NowEvents.RequestedOpenThread({ bot: "stub", thread: "t_main" }),
+      )
+      // Its options are the digits' too, so they are not the terminal's.
+      s.fireDocument("keydown", { key: "1" })
+      assert.strictEqual(s.pending.length, 0)
+    }),
+  )
+
+  it.effect("the digits are the terminal's when its question waits longest", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(Now, {
+        terminals: [blocked("t1", epoch, question)],
+        seen: {},
+        asks: [ask("a1", 100)],
+        active: true,
+      })
+      s.resolve(ListProjects, NowMessage.FailedListProjects()).resolve(
+        ListParked,
+        NowMessage.FailedListParked(),
+      )
+      s.fireDocument("keydown", { key: "2" }).expectExact(Answer)
+      s.resolve(Answer, NowMessage.FailedAnswer({ reason: "refused" }))
     }),
   )
 })

@@ -12,7 +12,7 @@ export const Strip = <M>(
     readonly terminals: ReadonlyArray<Terminal>
     readonly focused: string | null
     /** The screen the person is on, when it is one the strip links to. */
-    readonly here: "now" | "bots" | "machines" | "models" | null
+    readonly here: "now" | "bots" | "access" | "machines" | "models" | null
     /** How many things wait in the Now queue. */
     readonly waiting: number
     readonly core: string

@@ -2,9 +2,10 @@ import { Router } from "@effect/ui"
 import { Story } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
-import { App, AppMessage, LoadSeen, MarkSeen, seenOf, stageOf } from "./App.ts"
+import { App, AppMessage, LoadAsks, LoadSeen, MarkSeen, seenOf, stageOf, waitingOf } from "./App.ts"
 import { blocked, bot, done, terminal } from "./domain/fleet.fixtures.ts"
 import { type Fleet, queue } from "./domain/fleet.ts"
+import { ask, at, epoch } from "./domain/parley.fixtures.ts"
 import {
   AppRoute,
   botRoute,
@@ -24,7 +25,10 @@ const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
 /** The app once the server has said what was seen, which is nothing unless the test says so. */
 const story = (route: AppRoute = nowRoute, seen: Record<string, number> = {}) =>
   Effect.map(Story.make(App, { route }), (s) =>
-    s.resolve(LoadSeen, AppMessage.SucceededLoadSeen({ marks: 0, seen })),
+    // No parley unless the test brings one, so nothing but the seen marks is read.
+    s
+      .resolve(LoadSeen, AppMessage.SucceededLoadSeen({ marks: 0, seen }))
+      .resolve(LoadAsks, AppMessage.FailedLoadAsks({ absent: true })),
   )
 type AppStory = Effect.Success<ReturnType<typeof story>>
 
@@ -315,6 +319,63 @@ describe("App", () => {
       s.send(AppMessage.LostFleet())
       assert.strictEqual(s.model.fleet.connected, false)
       assert.strictEqual(s.model.fleet.terminals.length, 1)
+    }),
+  )
+
+  it.effect("a lasso with no parley has no asks, says nothing and never asks again", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      assert.strictEqual(s.model.parley, "absent")
+      assert.deepStrictEqual(s.model.asks, [])
+      assert.notInclude(s.subscriptions, 'asks:"live"')
+      s.subscription('seen:"15 seconds"', AppMessage.TickedSeen()).expectExact(LoadSeen)
+      s.resolve(LoadSeen, AppMessage.SucceededLoadSeen({ marks: 0, seen: {} }))
+    }),
+  )
+
+  it.effect("open asks count in the queue, live from parley's stream", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, { route: nowRoute })
+      s.resolve(LoadSeen, AppMessage.SucceededLoadSeen({ marks: 0, seen: {} })).resolve(
+        LoadAsks,
+        AppMessage.SucceededLoadAsks({ asks: [ask("a1", 1)], now: epoch }),
+      )
+      assert.include(s.subscriptions, 'asks:"live"')
+      assert.strictEqual(waitingOf(s.model), 1)
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(blocked("t1", 5)) }))
+      assert.strictEqual(waitingOf(s.model), 2)
+      s.subscription('asks:"live"', AppMessage.ChangedAsk({ ask: ask("a2", 2), now: epoch }))
+      assert.strictEqual(waitingOf(s.model), 3)
+      // Answered on the phone: the stream says so, and the card goes here too.
+      s.subscription(
+        'asks:"live"',
+        AppMessage.ChangedAsk({
+          ask: ask("a1", 1, { state: "answered", revision: 2 }),
+          now: epoch,
+        }),
+      )
+      assert.deepStrictEqual(
+        s.model.asks.map((one) => one.id),
+        ["a2"],
+      )
+      // A dropped ask stays for its undo, and counts for nothing.
+      const dropped = ask("a2", 2, { state: "dropped", revision: 2, reopen_until: at(90) })
+      s.send(AppMessage.SettledAskNow({ ask: dropped }))
+      assert.deepStrictEqual(s.model.asks, [dropped])
+      assert.strictEqual(waitingOf(s.model), 1)
+      // A stream that opened again reads the asks again.
+      s.subscription('asks:"live"', AppMessage.OpenedParleyStream()).expectExact(LoadAsks)
+      s.resolve(LoadAsks, AppMessage.SucceededLoadAsks({ asks: [], now: epoch + 120_000 }))
+      assert.deepStrictEqual(s.model.asks, [])
+    }),
+  )
+
+  it.effect("opening an ask's thread goes to the bot's page", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.RequestedOpenThreadNow({ bot: "stub", thread: "t_9" }))
+      assert.strictEqual(follow(s), "/bots/stub/threads/t_9")
+      assert.strictEqual(stageOf(s.model.route, [bot("stub", "t3")]), "t3")
     }),
   )
 })

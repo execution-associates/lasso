@@ -1,7 +1,7 @@
 import { Command, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { request } from "./api.ts"
+import { absent, request } from "./api.ts"
 import { Deck } from "./deck/Deck.ts"
 import { Strip } from "./deck/Strip.ts"
 import {
@@ -13,12 +13,14 @@ import {
   terminalOfBot,
   unseen,
 } from "./domain/fleet.ts"
+import { Ask, AsksAnswer, openAsks, withAsk, withOpenAsks } from "./domain/parley.ts"
 import { Now } from "./now/Now.ts"
 import { BotPage } from "./pages/bots/BotPage.ts"
 import { BotsPage } from "./pages/bots/BotsPage.ts"
 import { MachinesPage } from "./pages/machines/MachinesPage.ts"
 import { ModelsPage } from "./pages/models/ModelsPage.ts"
-import { AppRoute, nowRoute, routeOf, terminalRoute } from "./routes.ts"
+import { parleyEvents } from "./parley/stream.ts"
+import { AppRoute, botThreadRoute, nowRoute, routeOf, terminalRoute } from "./routes.ts"
 
 /** Where an address is shown; one the fleet does not list goes on the stage. */
 const routeTo = (terminals: ReadonlyArray<Terminal>, address: string): AppRoute => {
@@ -47,6 +49,13 @@ export const AppMessage = UiSchema.TaggedEnum({
   FailedLoadSeen: {},
   SucceededMarkSeen: { terminal: Schema.String, turn: Schema.Number, seen: SeenMarks },
   FailedMarkSeen: { terminal: Schema.String, turn: Schema.Number },
+  SucceededLoadAsks: { asks: Schema.Array(Ask), now: Schema.Number },
+  FailedLoadAsks: { absent: Schema.Boolean },
+  OpenedParleyStream: {},
+  ChangedAsk: { ask: Ask, now: Schema.Number },
+  SettledAskNow: { ask: Ask },
+  SettledAskBot: { ask: Ask },
+  RequestedOpenThreadNow: { bot: Schema.String, thread: Schema.String },
 })
 
 const decodeSeen = Schema.decodeUnknownSync(Schema.Struct({ seen: SeenMarks }))
@@ -84,6 +93,27 @@ export const MarkSeen = Command.make(
         return AppMessage.FailedMarkSeen({ terminal, turn })
       }
     }),
+)
+
+const decodeAsks = Schema.decodeUnknownSync(AsksAnswer)
+
+/**
+ * Reads the asks parley holds open for the person. A lasso with no parley
+ * answers 404, which is not a failure: there are simply no asks.
+ */
+export const LoadAsks = Command.make("app/LoadAsks", {}, () =>
+  Effect.promise(async () => {
+    const answer = await request("GET", "/api/parley/asks")
+    if (!answer.ok) return AppMessage.FailedLoadAsks({ absent: absent(answer) })
+    try {
+      return AppMessage.SucceededLoadAsks({
+        asks: decodeAsks(answer.body).asks,
+        now: Date.now(),
+      })
+    } catch {
+      return AppMessage.FailedLoadAsks({ absent: false })
+    }
+  }),
 )
 
 /** How often the shared seen marks are read again while the page is in view. */
@@ -148,6 +178,10 @@ export const AppModel = Schema.Struct({
   visible: Schema.Boolean,
   /** A terminal lasso just started, to put on stage once the fleet lists it. */
   awaiting: Schema.NullOr(Schema.String),
+  /** The bots' asks parley holds for the person: open, or dropped a moment ago. */
+  asks: Schema.Array(Ask),
+  /** Whether lasso has a parley: not known until it first answers, and never asked again once it has none. */
+  parley: Schema.Literals(["unknown", "absent", "present"]),
 })
 export type AppModel = typeof AppModel.Type
 
@@ -169,9 +203,13 @@ const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop
 export const stageOf = (route: AppRoute, terminals: ReadonlyArray<Terminal>): string | null =>
   route._tag === "Terminal"
     ? route.params["*"]
-    : route._tag === "Bot"
+    : route._tag === "Bot" || route._tag === "BotThread"
       ? (terminalOfBot(terminals, route.params.name)?.address ?? null)
       : null
+
+/** How many things wait in the Now queue: terminals, and the bots' open asks. */
+export const waitingOf = (model: AppModel): number =>
+  queue(model.fleet.terminals, seenOf(model)).length + openAsks(model.asks).length
 
 /**
  * The cockpit: a strip of every terminal, and under it the screen the URL
@@ -196,7 +234,11 @@ export const App = Html.component({
       marks: 0,
       visible: true,
       awaiting: null,
-    }).run(LoadSeen.make({ marks: 0 }))
+      asks: [],
+      parley: "unknown",
+    })
+      .run(LoadSeen.make({ marks: 0 }))
+      .run(LoadAsks.make())
     return $.props.route._tag === "NotFound"
       ? start.run(Router.replace(AppRoute, nowRoute).pipe(Command.asNoop))
       : start
@@ -255,11 +297,16 @@ export const App = Html.component({
     StartedAgentNow: ($, { address }) => $.evolve({ awaiting: address }),
     // Its new terminal goes on stage once the fleet lists it.
     ResumedAgentNow: ($, { address }) => $.evolve({ awaiting: address }),
-    ChangedVisibility: ($, { visible }) =>
-      visible && !$.model.visible
-        ? $.evolve({ visible }).run(LoadSeen.make({ marks: $.model.marks }))
-        : $.evolve({ visible }),
-    TickedSeen: ($) => $.run(LoadSeen.make({ marks: $.model.marks })),
+    ChangedVisibility: ($, { visible }) => {
+      if (!visible || $.model.visible) return $.evolve({ visible })
+      const back = $.evolve({ visible }).run(LoadSeen.make({ marks: $.model.marks }))
+      return $.model.parley === "absent" ? back : back.run(LoadAsks.make())
+    },
+    // The stream says when an ask changes; reading them again is for the day it does not.
+    TickedSeen: ($) => {
+      const read = $.run(LoadSeen.make({ marks: $.model.marks }))
+      return $.model.parley === "absent" ? read : read.run(LoadAsks.make())
+    },
     // An answer asked for before a mark landed may not hold it; the next one will.
     SucceededLoadSeen: ($, { marks, seen }) =>
       marks === $.model.marks ? $.evolve({ seen }) : $.model,
@@ -273,6 +320,18 @@ export const App = Html.component({
     // The mark never landed, so whatever it hid is back.
     FailedMarkSeen: ($, { terminal, turn }) =>
       $.evolve({ marking: (marks) => without(marks, terminal, turn) }),
+    SucceededLoadAsks: ($, { asks, now }) =>
+      $.evolve({ parley: "present", asks: (held) => withOpenAsks(held, asks, now) }),
+    // No parley, no asks, and nothing to say about it.
+    FailedLoadAsks: ($, { absent: gone }) =>
+      gone && $.model.parley === "unknown" ? $.evolve({ parley: "absent", asks: [] }) : $.model,
+    // A stream that opened again may have missed an ask.
+    OpenedParleyStream: ($) => $.run(LoadAsks.make()),
+    ChangedAsk: ($, { ask, now }) => $.evolve({ asks: (held) => withAsk(held, ask, now) }),
+    // The undo of a drop is the card's to time; the next reading drops what ran out.
+    SettledAskNow: ($, { ask }) => $.evolve({ asks: (held) => withAsk(held, ask, 0) }),
+    SettledAskBot: ($, { ask }) => $.evolve({ asks: (held) => withAsk(held, ask, 0) }),
+    RequestedOpenThreadNow: ($, { bot, thread }) => $.run(go(botThreadRoute(bot, thread))),
   },
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
@@ -283,6 +342,19 @@ export const App = Html.component({
         Stream.tick(every).pipe(
           Stream.drop(1),
           Stream.map(() => AppMessage.TickedSeen()),
+        ),
+      ),
+    model.parley === "present" &&
+      Subscription.make("asks", "live", () =>
+        parleyEvents.pipe(
+          Stream.map((event) =>
+            event.type === "ask"
+              ? AppMessage.ChangedAsk({ ask: event.ask, now: Date.now() })
+              : event.type === "hello"
+                ? AppMessage.OpenedParleyStream()
+                : null,
+          ),
+          Stream.filter((message) => message !== null),
         ),
       ),
     Subscription.make("fleet", "live", () =>
@@ -321,14 +393,16 @@ export const App = Html.component({
         focused,
         here: onNow
           ? "now"
-          : route._tag === "Bots" || route._tag === "Bot"
+          : route._tag === "Bots" || route._tag === "Bot" || route._tag === "BotThread"
             ? "bots"
-            : route._tag === "Machines"
-              ? "machines"
-              : route._tag === "Models"
-                ? "models"
-                : null,
-        waiting: queue(terminals, seen).length,
+            : route._tag === "Access"
+              ? "access"
+              : route._tag === "Machines"
+                ? "machines"
+                : route._tag === "Models"
+                  ? "models"
+                  : null,
+        waiting: waitingOf(model),
         core: model.fleet.core,
         connected: model.fleet.connected,
         onNow: AppMessage.ClickedNow(),
@@ -340,8 +414,11 @@ export const App = Html.component({
           .attr("hidden", onNow ? undefined : "")
           .children(
             Now(h, {
-              props: { terminals, seen, active: onNow },
+              props: { terminals, seen, asks: model.asks, active: onNow },
               onEmit: {
+                SettledAsk: ({ ask }) => AppMessage.SettledAskNow({ ask }),
+                RequestedOpenThread: ({ bot, thread }) =>
+                  AppMessage.RequestedOpenThreadNow({ bot, thread }),
                 RequestedOpen: ({ address }) => AppMessage.RequestedOpenNow({ address }),
                 RequestedDismiss: ({ address }) => AppMessage.RequestedDismissNow({ address }),
                 StartedAgent: ({ address }) => AppMessage.StartedAgentNow({ address }),
@@ -360,7 +437,7 @@ export const App = Html.component({
           }),
         route._tag === "Bots" &&
           h.div.class("stage-page").children(BotsPage(h, { props: { terminals } })),
-        route._tag === "Bot" &&
+        (route._tag === "Bot" || route._tag === "BotThread") &&
           BotPage(h, {
             key: route.params.name,
             props: { name: route.params.name, terminals },

@@ -3,7 +3,6 @@ import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Option, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import {
-  asking,
   asksTrust,
   attention,
   botOf,
@@ -20,6 +19,8 @@ import {
   working,
 } from "../domain/fleet.ts"
 import { ago, Parked, parkedNotice, projectOfParked } from "../domain/parked.ts"
+import { Ask, waiting } from "../domain/parley.ts"
+import { AskCard } from "../parley/AskCard.ts"
 import { Project, projectChoices, projectLabel } from "../domain/projects.ts"
 import { remember, remembered } from "../storage.ts"
 
@@ -87,6 +88,7 @@ export const NowMessage = UiSchema.TaggedEnum({
   ClickedKeepParked: {},
   ClickedConfirmForget: { id: Schema.Number },
   CompletedForgetParked: { reason: Schema.NullOr(Schema.String) },
+  SettledAskCard: { ask: Ask },
 })
 
 export const NowEvents = UiSchema.TaggedEnum({
@@ -98,6 +100,10 @@ export const NowEvents = UiSchema.TaggedEnum({
   StartedAgent: { address: Schema.NullOr(Schema.String) },
   /** A parked agent is back, in a new terminal. */
   ResumedAgent: { address: Schema.String },
+  /** Parley's word on an ask the person just answered, dropped or brought back. */
+  SettledAsk: { ask: Ask },
+  /** The person wants a bot's thread in front of them. */
+  RequestedOpenThread: { bot: Schema.String, thread: Schema.String },
 })
 
 const post = async (
@@ -310,6 +316,8 @@ const focusPrompt = HtmlCommand.focus(Prompt, () => Component.noop)
 const NowProps = Schema.Struct({
   terminals: Schema.Array(Terminal),
   seen: Schema.Record(Schema.String, Schema.Number),
+  /** The bots' asks parley holds for the person: open, or dropped a moment ago. */
+  asks: Schema.Array(Ask),
   /** Whether Now is the screen the person is on; its keys work only then. */
   active: Schema.Boolean,
 })
@@ -356,6 +364,12 @@ const choicesOf = (model: NowModel) => projectChoices(model.projects, model.filt
 
 const digits = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const
 
+/** The first thing blocked on the person that the keys `1`-`9` can answer. */
+const keyedOf = (terminals: ReadonlyArray<Terminal>, asks: ReadonlyArray<Ask>) =>
+  waiting(terminals, asks).find((one) =>
+    one.kind === "ask" ? one.ask.options.length > 0 : questionOf(one.terminal) !== undefined,
+  )
+
 /**
  * The home screen: what needs the person first, one decision per card, then
  * what is working and what is quiet, and a launcher for a new agent.
@@ -401,7 +415,13 @@ export const Now = Html.component({
     SucceededCloseTerminal: ($, { kept }) =>
       $.evolve({ notice: kept === null ? null : `Worktree kept: ${kept}` }),
     PressedEnter: ($) => {
-      const first = asking($.props.terminals)[0] ?? finished($.props.terminals, $.props.seen)[0]
+      const blocked = waiting($.props.terminals, $.props.asks)[0]
+      if (blocked?.kind === "ask") {
+        return $.emit(
+          NowEvents.RequestedOpenThread({ bot: blocked.ask.bot, thread: blocked.ask.thread_id }),
+        )
+      }
+      const first = blocked?.terminal ?? finished($.props.terminals, $.props.seen)[0]
       return first ? $.emit(NowEvents.RequestedOpen({ address: first.address })) : $.model
     },
     PressedDismiss: ($) => {
@@ -409,7 +429,9 @@ export const Now = Html.component({
       return first ? $.emit(NowEvents.RequestedDismiss({ address: first.address })) : $.model
     },
     PressedDigit: ($, { digit }) => {
-      const first = asking($.props.terminals).find((terminal) => questionOf(terminal))
+      // The digits are the first card's that has options; an ask's card hears them itself.
+      const keyed = keyedOf($.props.terminals, $.props.asks)
+      const first = keyed?.kind === "terminal" ? keyed.terminal : undefined
       const question = first && questionOf(first)
       return first && question && digit <= question.options.length
         ? $.evolve({ error: null }).run(
@@ -531,6 +553,7 @@ export const Now = Html.component({
     ClickedConfirmForget: ($, { id }) =>
       $.evolve({ forgetting: null, error: null }).run(ForgetParked.make({ id })),
     CompletedForgetParked: ($, { reason }) => $.evolve({ error: reason }).run(ListParked.make()),
+    SettledAskCard: ($, { ask }) => $.emit(NowEvents.SettledAsk({ ask })),
   },
   subscriptions: ({ props }) => [
     props.active &&
@@ -552,15 +575,29 @@ export const Now = Html.component({
       ),
   ],
   view: (h, model) => {
-    const { terminals, seen } = h.props
-    const questions = asking(terminals)
+    const { terminals, seen, asks, active } = h.props
+    const blocked = waiting(terminals, asks)
     const done = finished(terminals, seen)
-    const cards = [...questions, ...done]
+    const count = blocked.length + done.length
+    // A dropped ask is one quiet line under the cards until its undo runs out.
+    const dropped = asks.filter((ask) => ask.state === "dropped")
+    const keyedFirst = keyedOf(terminals, asks)
     const busy = working(terminals)
     const idle = quiet(terminals, seen)
     const parkableIdle = idle.filter(parkable)
     const bots = botsRunning(terminals)
-    const keyed = questions.find((terminal) => questionOf(terminal))
+    const keyed = keyedFirst?.kind === "terminal" ? keyedFirst.terminal : undefined
+    const askCard = (ask: Ask, first: boolean) =>
+      AskCard(h, {
+        key: ask.id,
+        props: {
+          ask,
+          first,
+          keyed: active && keyedFirst?.kind === "ask" && keyedFirst.ask.id === ask.id,
+          linked: true,
+        },
+        onEmit: { Settled: ({ ask: settled }) => NowMessage.SettledAskCard({ ask: settled }) },
+      })
     const choices = choicesOf(model)
     const folder = folderOf(model, terminals)
     const checkout = checkoutOf(model, folder)
@@ -710,11 +747,15 @@ export const Now = Html.component({
       h.section.class("now-queue").children(
         h.h2
           .class("now-title")
-          .children(cards.length === 0 ? "Nothing needs you" : `Needs you · ${cards.length}`),
+          .children(count === 0 ? "Nothing needs you" : `Needs you · ${count}`),
         model.error !== null && h.p.class("now-error").attr("role", "alert").children(model.error),
         model.notice !== null &&
           h.p.class("now-notice").attr("role", "status").children(model.notice),
-        cards.map((terminal, index) => card(terminal, index === 0)),
+        blocked.map((one, index) =>
+          one.kind === "ask" ? askCard(one.ask, index === 0) : card(one.terminal, index === 0),
+        ),
+        done.map((terminal, index) => card(terminal, blocked.length + index === 0)),
+        dropped.map((ask) => askCard(ask, false)),
       ),
       h.section.class("now-lists").children(
         h.h3.class("now-sub").children(`Working · ${busy.length}`),

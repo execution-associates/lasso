@@ -56,7 +56,7 @@ The work spans three repositories:
 - [x] One queue for what needs you: agent questions and finished work, from herdr-core's status
 - [x] Permission prompts in the same queue: the folder-trust dialog as a card with Trust, any other with its message and Open
 - [x] A bot that is blocked raises a card; bots stay out of Working and Quiet and have a list of their own
-- [ ] Bot asks from parley in the same queue
+- [x] Bot asks from parley in the same queue, ordered with agent questions by age (money, people and permission asks first within a minute): a button per option, an answer in the person's own words, Drop with its undo, the thread a click away, live from parley's stream. A lasso with no parley has no asks and says nothing
 - [x] Answer a question from its card: one button per option, refused when the question is no longer on screen
 - [x] Keys on Now: `1`-`9` for the first question's options, `Enter` opens the first card, `d` dismisses the first finished one, `/` goes to the prompt
 - [ ] Multi-question dialogs

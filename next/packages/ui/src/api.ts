@@ -3,7 +3,7 @@
 
 export type Answer =
   | { readonly ok: true; readonly body: unknown }
-  | { readonly ok: false; readonly reason: string }
+  | { readonly ok: false; readonly reason: string; readonly status: number }
 
 export const request = async (method: string, path: string, body?: unknown): Promise<Answer> => {
   try {
@@ -16,11 +16,23 @@ export const request = async (method: string, path: string, body?: unknown): Pro
     const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>
     return response.ok
       ? { ok: true, body: answer }
-      : {
-          ok: false,
-          reason: typeof answer.error === "string" ? answer.error : `HTTP ${response.status}`,
-        }
+      : { ok: false, reason: reasonOf(answer, response.status), status: response.status }
   } catch {
-    return { ok: false, reason: "lasso did not answer" }
+    return { ok: false, reason: "lasso did not answer", status: 0 }
   }
 }
+
+/**
+ * Why a request was refused, in the server's own words. Lasso says
+ * `{error: "…"}`; parley and gate, behind their doors, say
+ * `{error: {code, message}}`.
+ */
+export const reasonOf = (answer: unknown, status: number): string => {
+  const error = (answer as { readonly error?: unknown } | null)?.error
+  if (typeof error === "string" && error !== "") return error
+  const message = (error as { readonly message?: unknown } | null)?.message
+  return typeof message === "string" && message !== "" ? message : `HTTP ${status}`
+}
+
+/** Whether a refusal means the door is not there at all: the service is not configured. */
+export const absent = (answer: Answer): boolean => !answer.ok && answer.status === 404

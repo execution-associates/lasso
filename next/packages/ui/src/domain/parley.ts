@@ -1,0 +1,338 @@
+// Parley's people API as the UI reads it: the few wire shapes lasso shows,
+// decoded at the boundary, and the rules over them. Parley is reached only
+// through lasso's own door, `/api/parley`, as the bots' owner.
+import { Schema } from "effect"
+import { asking, type Terminal } from "./fleet.ts"
+
+export const Thread = Schema.Struct({
+  id: Schema.String,
+  bot: Schema.String,
+  kind: Schema.Literals(["main", "thread"]),
+  title: Schema.String,
+  archived: Schema.Boolean,
+  created_at: Schema.String,
+})
+export type Thread = typeof Thread.Type
+
+export const Attachment = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  size: Schema.Number,
+})
+export type Attachment = typeof Attachment.Type
+
+export const MessageState = Schema.Literals(["queued", "delivered", "failed"])
+
+export const Message = Schema.Struct({
+  id: Schema.String,
+  thread_id: Schema.String,
+  /** Its place in the thread's history: what `before` takes. */
+  cursor: Schema.String,
+  role: Schema.Literals(["person", "bot"]),
+  text: Schema.String,
+  /** False on a bot's interim note. */
+  done: Schema.Boolean,
+  created_at: Schema.String,
+  state: Schema.optionalKey(MessageState),
+  client_id: Schema.optionalKey(Schema.String),
+  in_reply_to: Schema.optionalKey(Schema.String),
+  attachments: Schema.optionalKey(Schema.Array(Attachment)),
+})
+export type Message = typeof Message.Type
+
+export const AskOption = Schema.Struct({ id: Schema.String, label: Schema.String })
+
+export const Ask = Schema.Struct({
+  id: Schema.String,
+  bot: Schema.String,
+  thread_id: Schema.String,
+  question: Schema.String,
+  why: Schema.optionalKey(Schema.String),
+  category: Schema.Literals(["money", "people", "other", "permission"]),
+  options: Schema.Array(AskOption),
+  allow_other: Schema.Boolean,
+  state: Schema.Literals(["open", "answered", "withdrawn", "dropped", "expired"]),
+  revision: Schema.Number,
+  deadline: Schema.optionalKey(Schema.String),
+  /** On a dropped ask: until when the drop can be undone. */
+  reopen_until: Schema.optionalKey(Schema.String),
+  /** What the bot's session said about the tool call: text to show, never to act on. */
+  permission: Schema.optionalKey(
+    Schema.Struct({
+      tool_name: Schema.String,
+      description: Schema.String,
+      input_preview: Schema.String,
+    }),
+  ),
+  created_at: Schema.String,
+})
+export type Ask = typeof Ask.Type
+
+/** A bot as its owner holds it in parley. */
+export const BotInfo = Schema.Struct({
+  name: Schema.String,
+  connected: Schema.Boolean,
+  last_seen_at: Schema.optionalKey(Schema.String),
+})
+export type BotInfo = typeof BotInfo.Type
+
+export const Job = Schema.Struct({
+  id: Schema.String,
+  bot: Schema.String,
+  name: Schema.String,
+  message: Schema.String,
+  cron: Schema.String,
+  time_zone: Schema.String,
+  enabled: Schema.Boolean,
+  next_run: Schema.optionalKey(Schema.String),
+  last_run: Schema.optionalKey(Schema.String),
+  last_status: Schema.optionalKey(Schema.String),
+})
+export type Job = typeof Job.Type
+
+export const AsksAnswer = Schema.Struct({ asks: Schema.Array(Ask) })
+export const AskAnswer = Schema.Struct({ ask: Ask })
+export const BotsAnswer = Schema.Struct({ bots: Schema.Array(BotInfo) })
+export const ThreadsAnswer = Schema.Struct({ threads: Schema.Array(Thread) })
+export const ThreadAnswer = Schema.Struct({ thread: Thread })
+export const MessagesAnswer = Schema.Struct({
+  messages: Schema.Array(Message),
+  older_cursor: Schema.NullOr(Schema.String),
+})
+export const SentAnswer = Schema.Struct({ message: Message })
+export const JobsAnswer = Schema.Struct({ jobs: Schema.Array(Job) })
+export const JobAnswer = Schema.Struct({ job: Job })
+export const PreviewAnswer = Schema.Struct({ times: Schema.Array(Schema.String) })
+
+/** What `GET /api/parley/stream` says, one member per event name lasso reads. */
+export const StreamEvent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("hello") }),
+  Schema.Struct({ type: Schema.Literal("message"), message: Message }),
+  Schema.Struct({
+    type: Schema.Literal("message_state"),
+    thread_id: Schema.String,
+    message_id: Schema.String,
+    state: MessageState,
+  }),
+  Schema.Struct({ type: Schema.Literal("ask"), ask: Ask }),
+  Schema.Struct({
+    type: Schema.Literal("bot_presence"),
+    bot: Schema.String,
+    connected: Schema.Boolean,
+    last_seen_at: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({ type: Schema.Literal("thread"), thread: Thread }),
+])
+export type StreamEvent = typeof StreamEvent.Type
+
+const decodeEvent = Schema.decodeUnknownOption(StreamEvent)
+
+/**
+ * One event of the stream as lasso reads it, from its name and its data, or
+ * undefined for a name lasso has no use for or data that makes no sense.
+ */
+export const streamEventOf = (name: string, data: string): StreamEvent | undefined => {
+  let body: unknown
+  try {
+    body = JSON.parse(data)
+  } catch {
+    return undefined
+  }
+  const shaped =
+    name === "message"
+      ? { type: name, message: body }
+      : name === "hello"
+        ? { type: name }
+        : typeof body === "object" && body !== null
+          ? { ...body, type: name }
+          : undefined
+  const event = shaped === undefined ? undefined : decodeEvent(shaped)
+  return event !== undefined && event._tag === "Some" ? event.value : undefined
+}
+
+/** The thread's page in lasso, which is the bot's. */
+export const threadPath = (bot: string, thread: string): string =>
+  `/bots/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}`
+
+const ms = (instant: string | undefined): number => {
+  const at = instant === undefined ? Number.NaN : Date.parse(instant)
+  return Number.isNaN(at) ? 0 : at
+}
+
+export const askMs = (ask: Ask): number => ms(ask.created_at)
+
+/** Asks about money, people and permissions go ahead of whatever else arrived that minute. */
+export const pressing = (ask: Ask): boolean =>
+  ask.category === "money" || ask.category === "people" || ask.category === "permission"
+
+/** Whether a dropped ask can still be brought back. */
+export const undoable = (ask: Ask, now: number): boolean =>
+  ask.state === "dropped" && ask.reopen_until !== undefined && ms(ask.reopen_until) > now
+
+/** Whether lasso still holds an ask: one that waits, or one whose drop can be undone. */
+export const held = (ask: Ask, now: number): boolean => ask.state === "open" || undoable(ask, now)
+
+/**
+ * The asks lasso holds once it learns of `ask`: it takes the place of an
+ * older revision of itself, and leaves when it is settled for good.
+ */
+export const withAsk = (asks: ReadonlyArray<Ask>, ask: Ask, now: number): ReadonlyArray<Ask> => {
+  const known = asks.find((one) => one.id === ask.id)
+  if (known && known.revision > ask.revision) return asks
+  const rest = asks.filter((one) => one.id !== ask.id)
+  return held(ask, now) ? [...rest, ask] : rest
+}
+
+/**
+ * The asks lasso holds once parley has listed the open ones: those, and any
+ * dropped here whose undo still runs, which the list of open asks leaves out.
+ */
+export const withOpenAsks = (
+  asks: ReadonlyArray<Ask>,
+  open: ReadonlyArray<Ask>,
+  now: number,
+): ReadonlyArray<Ask> => [
+  ...open.filter((ask) => ask.state === "open"),
+  ...asks.filter((ask) => undoable(ask, now) && !open.some((one) => one.id === ask.id)),
+]
+
+export const openAsks = (asks: ReadonlyArray<Ask>): ReadonlyArray<Ask> =>
+  asks.filter((ask) => ask.state === "open")
+
+/** Something blocked on the person: an agent's terminal, or a bot's ask. */
+export type Waiting =
+  | { readonly kind: "terminal"; readonly terminal: Terminal; readonly ms: number }
+  | { readonly kind: "ask"; readonly ask: Ask; readonly ms: number }
+
+const minute = 60_000
+
+/**
+ * Everything blocked on the person, the longest wait first. Within one
+ * minute, an ask about money, people or a permission goes first.
+ */
+export const waiting = (
+  terminals: ReadonlyArray<Terminal>,
+  asks: ReadonlyArray<Ask>,
+): ReadonlyArray<Waiting> => {
+  const all: Array<Waiting> = [
+    ...asking(terminals).map((terminal): Waiting => ({
+      kind: "terminal",
+      terminal,
+      ms: terminal.statusMs ?? 0,
+    })),
+    ...openAsks(asks).map((ask): Waiting => ({ kind: "ask", ask, ms: askMs(ask) })),
+  ]
+  const rank = (one: Waiting) => (one.kind === "ask" && pressing(one.ask) ? 0 : 1)
+  return all.sort(
+    (a, b) =>
+      Math.floor(a.ms / minute) - Math.floor(b.ms / minute) || rank(a) - rank(b) || a.ms - b.ms,
+  )
+}
+
+/** How long ago, as short as it reads: `3m ago`. */
+export const since = (now: number, then: number): string => {
+  const minutes = Math.floor((now - then) / minute)
+  if (minutes < 1) return "just now"
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  return `${Math.floor(hours / 24)}d ago`
+}
+
+/** Whether a bot's channel is there, in a few words. */
+export const presenceOf = (bot: BotInfo, now: number): string =>
+  bot.connected
+    ? "connected"
+    : bot.last_seen_at === undefined
+      ? "never connected"
+      : `last seen ${since(now, ms(bot.last_seen_at))}`
+
+/** When each thread last had a message, as far as this page has seen. */
+export type Activity = Readonly<Record<string, number>>
+
+/** A bot's threads: the main one first, then the one last written in. */
+export const threadsOf = (
+  threads: ReadonlyArray<Thread>,
+  bot: string,
+  activity: Activity,
+): ReadonlyArray<Thread> => {
+  const at = (thread: Thread) => activity[thread.id] ?? ms(thread.created_at)
+  return threads
+    .filter((thread) => thread.bot === bot && !thread.archived)
+    .sort(
+      (a, b) =>
+        (a.kind === "main" ? 0 : 1) - (b.kind === "main" ? 0 : 1) ||
+        at(b) - at(a) ||
+        a.id.localeCompare(b.id),
+    )
+}
+
+export const titleOfThread = (thread: Thread): string =>
+  thread.title !== "" ? thread.title : thread.kind === "main" ? "Main" : "Untitled"
+
+/** A message the person sent that the server has not answered for yet. */
+export interface Pending {
+  readonly clientId: string
+  readonly text: string
+}
+
+/**
+ * The history once `message` is known: it replaces itself by id, keeps the
+ * order parley gave (a newer message goes last), and no message is there twice.
+ */
+export const withMessage = (
+  messages: ReadonlyArray<Message>,
+  message: Message,
+): ReadonlyArray<Message> =>
+  messages.some((one) => one.id === message.id)
+    ? messages.map((one) => (one.id === message.id ? message : one))
+    : [...messages, message]
+
+/** What is still on its way once `message` has arrived: all but the one it was. */
+export const withoutPending = (
+  pending: ReadonlyArray<Pending>,
+  message: Message,
+): ReadonlyArray<Pending> =>
+  message.client_id === undefined
+    ? pending
+    : pending.filter((one) => one.clientId !== message.client_id)
+
+/**
+ * What became of a message the person sent, in one quiet word: queued for
+ * the bot, delivered to its session, answered, or failed. Null for a bot's.
+ */
+export const stateOfMessage = (
+  message: Message,
+  messages: ReadonlyArray<Message>,
+): "queued" | "delivered" | "answered" | "failed" | null => {
+  if (message.role !== "person") return null
+  if (messages.some((one) => one.role === "bot" && one.done && one.in_reply_to === message.id)) {
+    return "answered"
+  }
+  return message.state ?? null
+}
+
+/** A clock time in a zone, such as `Mon 08:30`; the instant as written when the zone is unknown. */
+export const clockIn = (instant: string, timeZone: string): string => {
+  try {
+    return new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(new Date(instant))
+  } catch {
+    return instant
+  }
+}
+
+/** The time of day a message was written, on this browser's clock. */
+export const timeOf = (instant: string): string => {
+  const at = new Date(instant)
+  return Number.isNaN(at.getTime())
+    ? ""
+    : `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`
+}
