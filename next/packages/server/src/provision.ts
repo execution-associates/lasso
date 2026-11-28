@@ -1,6 +1,6 @@
-// Connecting a bot: its inbox in chat (lasso's own, in-process), its agent
-// in gate, and the two entries in its folder's `.mcp.json` that make its
-// session use them. A token is given once, at creation; lasso writes it into
+// Connecting a bot: its inbox in chat (lasso's own, in-process), its token
+// for lasso's tools (`bot-tools.ts`), and the two entries in its folder's
+// `.mcp.json` that make its session use them. A token is given once, at creation; lasso writes it into
 // the bot's own `.mcp.json` (mode 600) and keeps no copy. When the entry is
 // missing the token is replaced, since the old one cannot be read back.
 //
@@ -11,12 +11,6 @@
 import { readFile } from "node:fs/promises"
 import type { BotSpec } from "@lasso/protocol"
 import type { BotFolder } from "./folder.ts"
-
-export interface Service {
-  /** The admin API's base, such as `http://127.0.0.1:8788/admin/v1`. */
-  readonly admin: string
-  readonly token: string
-}
 
 export interface ProvisionSettings {
   readonly chat?:
@@ -38,73 +32,19 @@ export interface ProvisionSettings {
         readonly relay: string
       }
     | undefined
-  readonly gate?:
-    | (Service & {
-        /** Where a bot reaches gate, such as `http://127.0.0.1:8730/mcp`. */
+  readonly tools?:
+    | {
+        /** The bot's token for lasso's tools: `keep` while it is still the bot's. */
+        readonly token: (name: string, keep?: string) => string
+        /** Where a bot on this machine reaches them, such as `http://127.0.0.1:8390/bot-mcp`. */
         readonly url: string
-      })
+        /** Where a bot on another machine does, through its bots listener; absent when none. */
+        readonly remoteUrl?: string | undefined
+      }
     | undefined
 }
 
 export class ProvisionError extends Error {}
-
-type Fetch = (url: string, init?: RequestInit) => Promise<Response>
-
-const admin = async (
-  fetcher: Fetch,
-  service: Service,
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<{ status: number; body: Record<string, unknown> }> => {
-  const answer = await fetcher(`${service.admin}${path}`, {
-    method,
-    headers: {
-      authorization: `Bearer ${service.token}`,
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: AbortSignal.timeout(15_000),
-  })
-  const parsed = (await answer.json().catch(() => ({}))) as Record<string, unknown>
-  return { status: answer.status, body: parsed }
-}
-
-/** A token from a service's answer, wherever that service puts it. */
-const tokenIn = (body: Record<string, unknown>): string | undefined => {
-  for (const value of [
-    body.token,
-    (body.bot as { token?: unknown } | undefined)?.token,
-    (body.agent as { token?: unknown } | undefined)?.token,
-  ]) {
-    if (typeof value === "string" && value !== "") return value
-  }
-  return undefined
-}
-
-/**
- * Makes the service know the bot and answers a fresh token: created when the
- * bot is new there, replaced when it already exists.
- */
-async function freshToken(
-  fetcher: Fetch,
-  service: Service,
-  collection: string,
-  name: string,
-): Promise<string> {
-  const created = await admin(fetcher, service, "POST", `/${collection}`, { name })
-  const made = created.status < 300 ? tokenIn(created.body) : undefined
-  if (made) return made
-  const rotated = await admin(
-    fetcher,
-    service,
-    "POST",
-    `/${collection}/${encodeURIComponent(name)}/token`,
-  )
-  const replaced = rotated.status < 300 ? tokenIn(rotated.body) : undefined
-  if (!replaced) throw new ProvisionError(`could not get a token for ${name} (${rotated.status})`)
-  return replaced
-}
 
 interface McpFile {
   mcpServers?: Record<string, Record<string, unknown>>
@@ -130,23 +70,33 @@ export const chatServer = "lasso-chat"
 const formerChatServer = "parley"
 const formerTokenVar = "PARLEY_BOT_TOKEN"
 
+/** The path lasso's tools are served at, which marks an entry as lasso's. */
+export const toolsPath = "/bot-mcp"
+
+/** Whether an entry of a bot's `.mcp.json` is lasso's tools, which lasso wrote. */
+export const isToolsEntry = (entry: Record<string, unknown> | undefined): boolean =>
+  typeof entry?.url === "string" && new URL(entry.url, "http://x").pathname === toolsPath
+
+/** The entry's name: `lasso`, unless the bot has a `lasso` of its own. */
+export const toolsServerName = (servers: Record<string, Record<string, unknown>>): string =>
+  servers.lasso === undefined || isToolsEntry(servers.lasso) ? "lasso" : "lasso-tools"
+
 export interface Connected {
   readonly chat: boolean
-  readonly gate: boolean
+  readonly tools: boolean
 }
 
 /**
- * Connects a bot to chat and gate, whichever are configured. A gate entry
- * already in the bot's `.mcp.json` is left as it is; a chat entry is
- * written again with the token it holds, while that token is still the bot's,
- * so connecting twice replaces no token and moves a relay to this lasso.
+ * Connects a bot to chat and to lasso's tools, whichever are configured. Each
+ * entry is written again with the token it holds, while that token is still
+ * the bot's, so connecting twice replaces no token and points it at this
+ * lasso. A `gate` entry, from when gate served a bot's tools, is removed.
  * Every other entry of the file is the bot's own and is kept.
  */
 export async function connectBot(
   bot: BotSpec,
   settings: ProvisionSettings,
   folder: BotFolder,
-  fetcher: Fetch = fetch,
 ): Promise<Connected> {
   const file = await readMcp(folder)
   const servers = { ...file.mcpServers }
@@ -189,15 +139,26 @@ export async function connectBot(
     }
   }
 
-  if (settings.gate) {
-    const gate = settings.gate
-    if (!servers.gate) {
-      const token = await freshToken(fetcher, gate, "agents", bot.name)
-      servers.gate = {
-        type: "http",
-        url: gate.url,
-        headers: { Authorization: `Bearer ${token}` },
-      }
+  // Gate served a bot's tools once; lasso serves them now.
+  delete servers.gate
+
+  let tools: string | undefined
+  if (settings.tools) {
+    const door = settings.tools
+    const url = remote ? door.remoteUrl : door.url
+    if (!url) {
+      throw new ProvisionError(
+        "a bot on another machine reaches lasso through its bots listener: set LASSO_LISTEN_BOTS",
+      )
+    }
+    tools = toolsServerName(servers)
+    const before = servers[tools] as { headers?: Record<string, unknown> } | undefined
+    const bearer = isToolsEntry(servers[tools]) ? before?.headers?.Authorization : undefined
+    const held = typeof bearer === "string" ? bearer.replace(/^Bearer\s+/i, "") : undefined
+    servers[tools] = {
+      type: "http",
+      url,
+      headers: { Authorization: `Bearer ${door.token(bot.name, held)}` },
     }
   }
 
@@ -206,5 +167,5 @@ export async function connectBot(
     `${JSON.stringify({ ...file, mcpServers: servers }, null, 2)}\n`,
     0o600,
   )
-  return { chat: servers[chatServer] !== undefined, gate: servers.gate !== undefined }
+  return { chat: servers[chatServer] !== undefined, tools: tools !== undefined }
 }

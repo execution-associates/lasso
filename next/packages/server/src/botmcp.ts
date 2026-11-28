@@ -2,7 +2,7 @@
 // which its session loads (and, with `ownMcpOnly`, only those). Lasso lists,
 // adds, changes and removes entries; every other key of the file and every
 // other entry is kept as it was. The entries lasso writes when a bot is
-// connected (chat, gate) hold tokens and change only by connecting.
+// connected (chat, lasso's tools) hold tokens and change only by connecting.
 //
 // A credential never goes into the file: an env or header value names an
 // entry of the bot's environment as `${NAME}`, which Claude Code expands from
@@ -12,10 +12,11 @@
 import type { BotMcpServer } from "@lasso/protocol"
 import { ActionError } from "./actions.ts"
 import type { BotFolder } from "./folder.ts"
-import { chatServer } from "./provision.ts"
+import { chatServer, isToolsEntry } from "./provision.ts"
 
-/** The entries lasso writes when it connects a bot. */
-export const managedServers = new Set([chatServer, "gate"])
+/** Whether an entry is one lasso writes when it connects a bot. */
+export const isManaged = (name: string, entry?: Record<string, unknown>): boolean =>
+  name === chatServer || isToolsEntry(entry)
 
 export const serverNameRule = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/
 
@@ -69,7 +70,7 @@ const strings = (value: unknown): Record<string, unknown> =>
 export async function listServers(folder: BotFolder): Promise<ReadonlyArray<BotMcpServer>> {
   const file = await readMcpFile(folder)
   return Object.entries(file.mcpServers ?? {}).map(([name, entry]) => {
-    const managed = managedServers.has(name)
+    const managed = isManaged(name, entry)
     const type = typeof entry.type === "string" ? entry.type : entry.command ? "stdio" : "other"
     const kind = type === "stdio" || type === "http" || type === "sse" ? type : "other"
     const pairs = (record: Record<string, unknown>) =>
@@ -107,7 +108,7 @@ export function entryOf(input: ServerInput): {
   if (!serverNameRule.test(input.server)) {
     throw new ActionError("a server's name is letters, digits, and . _ - (at most 63)")
   }
-  if (managedServers.has(input.server)) {
+  if (input.server === chatServer) {
     throw new ActionError(`${input.server} is lasso's own entry; connect_bot writes it`, 409)
   }
   const type = input.type ?? (input.url ? "http" : "stdio")
@@ -161,6 +162,9 @@ export function entryOf(input: ServerInput): {
 export async function setServer(folder: BotFolder, input: ServerInput): Promise<BotMcpServer> {
   const { entry } = entryOf(input)
   const file = await readMcpFile(folder)
+  if (isManaged(input.server, file.mcpServers?.[input.server])) {
+    throw new ActionError(`${input.server} is lasso's own entry; connect_bot writes it`, 409)
+  }
   await writeMcpFile(folder, {
     ...file,
     mcpServers: { ...file.mcpServers, [input.server]: entry },
@@ -171,13 +175,13 @@ export async function setServer(folder: BotFolder, input: ServerInput): Promise<
 }
 
 export async function removeServer(folder: BotFolder, server: string): Promise<void> {
-  if (managedServers.has(server)) {
+  const file = await readMcpFile(folder)
+  if (isManaged(server, file.mcpServers?.[server])) {
     throw new ActionError(
       `${server} is lasso's own entry; it goes when the bot is disconnected`,
       409,
     )
   }
-  const file = await readMcpFile(folder)
   if (!file.mcpServers?.[server]) throw new ActionError(`the bot has no server ${server}`, 404)
   const { [server]: _gone, ...rest } = file.mcpServers
   await writeMcpFile(folder, { ...file, mcpServers: rest })

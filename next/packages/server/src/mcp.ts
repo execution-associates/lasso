@@ -3,8 +3,8 @@
 // JSON-RPC handler over HTTP with no session state: a client initializes,
 // lists tools, and calls them. It is the admin's: served on the local
 // listener, and on the Access listener to the admin's verified identity only
-// (`mcpAdmitted`). A bot reaches lasso's tools through gate, which decides
-// which bot may use which; a bot's own token is never an admin here.
+// (`mcpAdmitted`). A bot reaches its own scoped tools at `/bot-mcp`
+// (`bot-tools.ts`); a bot's token is never an admin here.
 import type { AccessIdentity } from "./access.ts"
 
 export interface Tool {
@@ -111,6 +111,6 @@ export function mcpAdmitted(
   authorization: string | null,
 ): boolean {
   if (!caller || caller.email === "" || adminEmails.length === 0) return false
-  if (/^Bearer\s+pb_/i.test(authorization ?? "")) return false
+  if (/^Bearer\s+(pb_|lbt_)/i.test(authorization ?? "")) return false
   return adminEmails.some((email) => email.toLowerCase() === caller.email.toLowerCase())
 }

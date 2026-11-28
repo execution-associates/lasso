@@ -140,7 +140,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     // Its channel is now lasso's own.
     const spec = bots.spec(name)
     const saved = bots.save({ ...spec, channel: connected.chat ? chatServer : spec.channel })
-    return { bot: saved, connected: { chat: connected.chat, gate: connected.gate } }
+    return { bot: saved, connected: { chat: connected.chat, tools: connected.tools } }
   }
 
   const botFields = {
@@ -874,7 +874,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "connect_bot",
       description:
-        "Connect a bot to chat (its inbox, owned by the admin) and to gate, whichever lasso is configured for: writes their entries into its .mcp.json, where their tokens live and nowhere else. Connecting again keeps a token that is still the bot's.",
+        "Connect a bot to chat (its inbox, owned by the admin) and to lasso's tools for bots (agents, itself, its browsers): writes their entries into its .mcp.json, where their tokens live and nowhere else. Connecting again keeps a token that is still the bot's.",
       method: "POST",
       path: "bots/:name/connect",
       input: S.Struct({ name: S.String }),
@@ -977,7 +977,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "remove_bot_mcp_server",
       description:
-        "Remove one MCP server from a bot's .mcp.json. Lasso's own entries (chat, gate) are not removed this way.",
+        "Remove one MCP server from a bot's .mcp.json. Lasso's own entries (chat, its tools) are not removed this way.",
       method: "DELETE",
       path: "bots/:name/mcp/:server",
       input: S.Struct({ name: S.String, server: S.String }),
