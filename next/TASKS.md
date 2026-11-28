@@ -127,14 +127,15 @@ The work spans three repositories:
 
 ## Gate
 
-- [x] Slice 1 (18 tests pass): agents, upstreams, grants, per-token tool lists, live `list_changed`, secret references, admin API and CLI
-- [ ] Verify with Claude Code as the client and a real upstream; `op://` secrets were never exercised
-- [ ] An admin credential; kill a stdio upstream's whole process group
-- [ ] MCP Skills extension: each agent sees only its granted skills
-- [ ] Code mode: `search` and `execute`, so tool lists stay small and large results are filtered before they reach the model
-- [ ] OAuth to upstreams
+- [x] Slice 1: agents, upstreams, grants, per-token tool lists, live `list_changed`, secret references, admin API and CLI
+- [x] Slice 2 (31 tests): an admin token on every admin request; pinned tools (`anthropic/alwaysLoad`); the Skills extension over a local library and upstreams, granted per agent; code mode (`search` and `execute`) in QuickJS-in-WASM in a process of its own per call; a stdio upstream stopped as a process group
+- [x] Verified with Claude Code as the client: a granted call, a grant change reaching a live session with no restart, and code mode returning results from one `execute`
+- [~] Upstream skill URIs as `skill://<upstream>/<name>/…`; a behavioural test of the code sandbox's empty environment; an opt-in request log; a systemd unit
+- [ ] Skills reaching Claude Code: in the check it reported seeing none, and whether it asks for them at all is not known yet
+- [ ] `op://` secret references exercised; a real third-party upstream
+- [ ] An OS-level jail around the code sandbox; per-agent rate limits; OAuth to upstreams
 - [ ] Browser and computer use as upstream servers, split out of lasso
-- [ ] Deploy with isb
+- [ ] Deploy on titan as a service, with lasso's Access screen over its admin API
 
 ## Open questions
 
