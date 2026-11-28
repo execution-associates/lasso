@@ -47,6 +47,7 @@ const props = (fields: Partial<Props> = {}): Props => ({
   where: "devbox",
   narrow: false,
   remote: null,
+  folded: [],
   threadsOpen: false,
   now: epoch,
   profiles: ["fast", "careful"],
@@ -66,18 +67,35 @@ const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 const link = (name: string) => HtmlLocator.role("link", { name })
 
 describe("BotPage", () => {
-  it.effect("the header: its name, where it runs, the tabs, and the menu at the ⋯", () =>
-    Effect.gen(function* () {
-      const s = yield* page()
-      s.expect(HtmlLocator.role("heading", { name: "stub" }))
-        .toExist()
-        .expect(Locator.text("Bot · devbox"))
-        .toExist()
-        .expect(button("Start"))
-        .toBeAbsent()
-        .click(button("More for stub"))
-        .emitted(BotPageEvents.OpenedMenu({ x: 0, y: 0, folded: false }))
-    }),
+  it.effect(
+    "the header is one group: its views, its actions as buttons, a ⋯ only for what folds",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* page()
+        s.expect(HtmlLocator.role("heading", { name: "stub" }))
+          .toExist()
+          .expect(Locator.text("Bot · devbox"))
+          .toExist()
+          .expect(button("Start"))
+          .toBeAbsent()
+          // Wide: every action is a button, Settings a gear, and there is no ⋯.
+          .expect(button("Stop"))
+          .toExist()
+          .expect(button("Restart"))
+          .toExist()
+          .expect(link("Settings"))
+          .toHaveAttribute("href", "/bot/stub/setup")
+          .expect(button("More for stub"))
+          .toBeAbsent()
+        // Narrower: what folded leaves the group for the ⋯, and only it.
+        s.props(props({ folded: ["restart"] }))
+          .expect(button("Restart"))
+          .toBeAbsent()
+          .expect(button("Stop"))
+          .toExist()
+          .click(button("More for stub"))
+          .emitted(BotPageEvents.OpenedMenu({ x: 0, y: 0, folded: false }))
+      }),
   )
 
   it.effect("the tab is the shell's prop: chat, jobs, terminal and setup in turn", () =>
@@ -95,7 +113,7 @@ describe("BotPage", () => {
         .click(button(/Threads/))
         .emitted(BotPageEvents.ToggledThreads())
       // The views are one dropdown, Chat, Terminal and Settings: a pick goes to that page.
-      s.childEmit(ModeMenu, "mode", ModeMenuEvents.Chose({ value: "setup" })).expectExact(
+      s.childEmit(ModeMenu, "mode", ModeMenuEvents.Chose({ value: "terminal" })).expectExact(
         Router.Push,
       )
       s.resolve(Router.Push, "navigated" as never)
