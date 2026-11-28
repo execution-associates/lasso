@@ -117,6 +117,44 @@ async function botRoutes(request: Request, path: string): Promise<Response> {
   }
 }
 
+async function machineRoutes(request: Request, path: string): Promise<Response> {
+  try {
+    const name = path.split("/").find((part) => part !== "")
+    if (name === undefined && request.method === "GET") {
+      const listed = await call<{ machines: Array<Record<string, unknown>> }>("machine.list", {})
+      return json({
+        machines: listed.machines.map((machine) => ({
+          name: String(machine.name),
+          state: String(machine.state ?? ""),
+          target: String(machine.target ?? ""),
+          via: machine.via === true,
+          temporary: machine.temporary === true,
+        })),
+      })
+    }
+    if (name === undefined && request.method === "POST") {
+      const body = (await request.json()) as { target?: unknown; name?: unknown }
+      const target = typeof body.target === "string" ? body.target.trim() : ""
+      // An ssh target only: a letter-led host or user@host, never an option
+      // and never a command. A machine reached through a command is lasso's to
+      // make, as a bot's sandbox is.
+      if (!/^[A-Za-z0-9][A-Za-z0-9._@-]{0,252}$/.test(target)) {
+        return json({ error: "a target is an ssh host or user@host" }, 400)
+      }
+      const params: Record<string, unknown> = { target }
+      if (typeof body.name === "string" && body.name !== "") params.name = body.name
+      return json({ machine: await call("machine.add", params) })
+    }
+    if (name !== undefined && request.method === "DELETE") {
+      await call("machine.rm", { machine: name })
+      return json({ ok: true })
+    }
+    return json({ error: "not found" }, 404)
+  } catch (error) {
+    return json({ error: error instanceof Error ? error.message : "failed" }, 502)
+  }
+}
+
 // Starts Claude Code in a terminal of its own. The label is what marks the
 // terminal as lasso's, so lasso may size it and tidy it up later.
 async function startAgent(request: Request): Promise<Response> {
@@ -337,6 +375,9 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       }
       if (url.pathname === "/api/bots" || url.pathname.startsWith("/api/bots/")) {
         return botRoutes(request, url.pathname.slice("/api/bots".length))
+      }
+      if (url.pathname === "/api/machines" || url.pathname.startsWith("/api/machines/")) {
+        return machineRoutes(request, url.pathname.slice("/api/machines".length))
       }
       if (url.pathname === "/api/projects" && request.method === "GET") {
         return json({ projects: await listProjects() })
