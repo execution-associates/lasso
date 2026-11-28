@@ -1620,6 +1620,189 @@ a.bar-face {
   color: var(--error);
 }
 
+/* Access: bots by servers, a panel for the open cell, then the servers themselves. */
+.page.access {
+  max-width: 1040px;
+}
+
+.page-aside {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.access-servers {
+  margin-top: 28px;
+}
+
+/* A wide matrix scrolls sideways under its own bot names, never the page. */
+.matrix-scroll {
+  margin-bottom: 16px;
+  overflow-x: auto;
+}
+
+.matrix {
+  border-collapse: collapse;
+  min-width: 100%;
+}
+
+.matrix th,
+.matrix td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.matrix thead th {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.matrix thead th .dot {
+  display: inline-block;
+  margin-right: 6px;
+}
+
+.matrix tbody th {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.matrix-agent {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.matrix-agent:hover {
+  text-decoration: underline;
+}
+
+.matrix-live {
+  margin-left: 8px;
+  color: var(--done);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.cell {
+  min-width: 76px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cell:hover {
+  border-color: var(--muted);
+}
+
+.cell[data-kind="all"] {
+  border-color: color-mix(in srgb, var(--done) 55%, var(--line));
+  color: var(--done);
+}
+
+.cell[data-kind="some"] {
+  color: var(--ink);
+}
+
+.cell[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
+.cell-status {
+  display: block;
+  max-width: 220px;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: normal;
+}
+
+.grant-head .cell-status {
+  margin: 0;
+}
+
+.cell-refused {
+  color: var(--error);
+}
+
+.grant-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.grant-head .panel-title {
+  margin: 0;
+}
+
+.grant-group {
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.grant-modes {
+  align-self: flex-start;
+}
+
+.grant-modes .launch-choice {
+  min-height: 28px;
+}
+
+.grant-filter {
+  max-width: 320px;
+}
+
+.grant-list {
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.grant-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 3px 0;
+}
+
+.grant-tool {
+  flex: 1;
+  min-width: 0;
+}
+
+.grant-name {
+  flex: none;
+  font: 13px var(--font-mono);
+}
+
+.grant-about {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grant-pin {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 /* Threads: the list, and beside it the open one. */
 .threads {
   display: grid;
@@ -2337,5 +2520,48 @@ a.bar-face {
 
   .job-enabled {
     min-height: 44px;
+  }
+
+  .cell {
+    min-height: 44px;
+  }
+
+  .grant-head {
+    flex-wrap: wrap;
+  }
+
+  .grant-modes .launch-choice {
+    min-height: 44px;
+  }
+
+  .grant-list {
+    max-height: none;
+  }
+
+  /* The tool on one line, whether it is always loaded on the next. */
+  .grant-row {
+    flex-wrap: wrap;
+    gap: 0 12px;
+    padding: 0 0 6px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .grant-tool {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+  }
+
+  .grant-about {
+    flex-basis: 100%;
+    padding-left: 28px;
+    white-space: normal;
+  }
+
+  .grant-pin {
+    padding-left: 28px;
+  }
+
+  .page-aside {
+    display: none;
   }
 }

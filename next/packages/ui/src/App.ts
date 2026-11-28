@@ -15,6 +15,7 @@ import {
 } from "./domain/fleet.ts"
 import { Ask, AsksAnswer, openAsks, withAsk, withOpenAsks } from "./domain/parley.ts"
 import { Now } from "./now/Now.ts"
+import { AccessPage } from "./pages/access/AccessPage.ts"
 import { BotPage } from "./pages/bots/BotPage.ts"
 import { BotsPage } from "./pages/bots/BotsPage.ts"
 import { MachinesPage } from "./pages/machines/MachinesPage.ts"
@@ -461,6 +462,7 @@ export const App = Html.component({
             },
             onEmit: { SettledAsk: ({ ask }) => AppMessage.SettledAskBot({ ask }) },
           }),
+        route._tag === "Access" && h.div.class("stage-page").children(AccessPage(h, {})),
         route._tag === "Machines" && h.div.class("stage-page").children(MachinesPage(h, {})),
         route._tag === "Models" && h.div.class("stage-page").children(ModelsPage(h, {})),
       ),

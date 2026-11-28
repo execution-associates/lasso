@@ -1,6 +1,6 @@
 import type { Html } from "@effect/ui/html"
 import { attention, botOf, byProject, type Terminal, titleOf } from "../domain/fleet.ts"
-import { AppRoute, botsRoute, machinesRoute, modelsRoute } from "../routes.ts"
+import { accessRoute, AppRoute, botsRoute, machinesRoute, modelsRoute } from "../routes.ts"
 
 /**
  * The bar across the top: Now, then every live terminal by project, then
@@ -44,6 +44,10 @@ export const Strip = <M>(
         .class(options.here === "bots" ? "strip-link strip-link-here" : "strip-link")
         .attr("href", AppRoute.print(botsRoute))
         .children("Bots"),
+      h.a
+        .class(options.here === "access" ? "strip-link strip-link-here" : "strip-link")
+        .attr("href", AppRoute.print(accessRoute))
+        .children("Access"),
       h.a
         .class(options.here === "machines" ? "strip-link strip-link-here" : "strip-link")
         .attr("href", AppRoute.print(machinesRoute))
