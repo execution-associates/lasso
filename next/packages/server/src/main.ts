@@ -9,6 +9,7 @@ import { readChanges } from "./changes.ts"
 import { CheckoutError, checkoutName, createCheckout, removeCheckout } from "./checkouts.ts"
 import { FleetWatch } from "./fleet.ts"
 import { refuse } from "./guard.ts"
+import { fromLoginShell } from "./launch.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { listProjects } from "./projects.ts"
 import { ensureSandbox } from "./sandboxes.ts"
@@ -84,6 +85,13 @@ const call = <T>(method: string, params: Record<string, unknown>): Promise<T> =>
   return hc ? hc.call<T>(method, params) : Promise.reject(new Error("herdr-core is not connected"))
 }
 
+/** Starts a program in a new terminal, from the person's login shell. */
+const runProgram = (params: Record<string, unknown>): Promise<{ address?: string }> =>
+  call<{ address?: string }>("terminal.run", {
+    ...params,
+    argv: fromLoginShell(params.argv as ReadonlyArray<string>),
+  })
+
 const store = openStore()
 const parkedAgents = new ParkedAgents(store)
 const seen = new Seen(store)
@@ -99,7 +107,7 @@ async function parkedRoutes(request: Request, path: string): Promise<Response> {
     const taken = parkedAgents.take(id)
     if (!taken) return json({ error: "not found" }, 404)
     try {
-      const ran = await call<{ address?: string }>("terminal.run", taken.params)
+      const ran = await runProgram(taken.params)
       return json({ address: ran.address ?? null })
     } catch (error) {
       parkedAgents.restore(taken.parked)
@@ -136,7 +144,7 @@ async function parkTerminal(request: Request): Promise<Response> {
 const bots = new Bots(store, {
   connected: () => fleet.client() !== undefined,
   fleet: () => fleet.snapshot(),
-  run: (params) => call<{ address?: string }>("terminal.run", params),
+  run: runProgram,
   kill: async (terminal) => {
     await call("terminal.kill", { terminal })
     // Nobody reads a stopped bot's finished record, and they would pile up.
@@ -240,7 +248,7 @@ async function startAgent(request: Request): Promise<Response> {
       labels["lasso.checkout"] = checkout.path
       if (checkout.branch) labels["lasso.branch"] = checkout.branch
     }
-    const ran = await hc.call<{ address?: string }>("terminal.run", {
+    const ran = await runProgram({
       argv: ["claude", prompt],
       cwd: checkout.path,
       labels,
