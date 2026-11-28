@@ -17,7 +17,7 @@ The work spans three repositories:
 - UI on Effect UI, web first, desktop and phone as webview shells. Nothing bends for native; state and update logic stay host-neutral so a React Native phone app can come later.
 - A mod's hooks module reaches the session's terminal through `$.process.run` and `/dev/tty` (verified), should lasso ever need to write to it.
 - Lasso is single-user. Everything multi-user lives in parley.
-- Every bot is Claude Code. A bot on a non-Claude model (the DeepSeek bots) names it as its model, `refuseless/deepseek-v4.1-flash-fast`, and the lasso mod routes its requests to the model gateway on this host (`LASSO_GATEWAY_URL=http://127.0.0.1:8110`). Seen on the deployed stack with a real session: the channel delivered and the reply came back, and the gate skill loaded natively.
+- Every bot is Claude Code. A bot on a non-Claude model names it as its model (`refuseless/deepseek-v4.1-flash-fast`) and the lasso mod sends its requests to lasso's own model gateway, which holds the provider's key and translates. Nothing here depends on the older subagent-models project or its gateway; this work replaces both.
 - Bots on the host: jessica, stub, clem, ledger and exa. Every other bot (fitty, flaco, homebody, luna, mdm, norm, olivia, ragnar) runs in its own sandbox.
 - The server runs on the host with no runtime dependencies. Installs and builds run in the isb sandbox.
 
@@ -169,6 +169,10 @@ The work spans three repositories:
 - [x] Deployed on titan: `gate.service` as its own user, data in `/var/lib/gate`, `/mcp` on loopback 8730 and the admin API on 8731, reached from lasso through `/api/gate`
 - [ ] Lasso's Access screen over the admin API
 - [ ] `/mcp` reachable by sandboxed bots (a forward) and by bots elsewhere (a tunnel)
+
+### Retiring what this replaces
+
+- [ ] Once lasso's gateway serves the DeepSeek agents: remove the subagent-models plugin from Claude Code, stop its service on titan, and retire the hosted gateway. Each on the owner's go-ahead
 
 ## Open questions
 
