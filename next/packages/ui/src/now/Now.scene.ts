@@ -3,7 +3,7 @@ import { HtmlCommand } from "@effect/ui/html"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { blocked, done, lassos, terminal, working } from "../domain/fleet.fixtures.ts"
+import { blocked, bot, done, lassos, terminal, working } from "../domain/fleet.fixtures.ts"
 import type { Terminal } from "../domain/fleet.ts"
 import {
   Answer,
@@ -196,6 +196,47 @@ describe("Now", () => {
         .toBeAbsent()
         .click(button(/Open/))
         .emitted(NowEvents.RequestedOpen({ address: "t1" }))
+    }),
+  )
+
+  it.effect("bots have a list of their own, and one that asks still raises a card", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([
+        bot("asker", "b1", blocked("b1", 1, question)),
+        bot("busy", "b2", working("b2")),
+        bot("ended", "b3", done("b3", 2)),
+        working("w1"),
+        terminal("q1"),
+      ])
+      const heading = (name: string) => HtmlLocator.role("heading", { name })
+      s.expect(heading("Needs you · 1"))
+        .toExist()
+        .expect(HtmlLocator.role("article"))
+        .toHaveText(/bots · asker.*Tea or coffee\?/s)
+        .expect(heading("Working · 1"))
+        .toExist()
+        .expect(heading("Quiet · 1"))
+        .toExist()
+        .expect(heading("Bots · 2"))
+        .toExist()
+        .click(button(/bots · busy/))
+        .emitted(NowEvents.RequestedOpen({ address: "b2" }))
+        // Its question answers from the card like any other.
+        .click(button(/Coffee/))
+        .expectExact(Answer)
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        terminal: "b1",
+        choice: 2,
+        expect: question,
+      })
+      s.resolve(Answer, Component.noop)
+    }),
+  )
+
+  it.effect("with no bot running there is no Bots list", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([terminal("q1")])
+      s.expect(HtmlLocator.role("heading", { name: /Bots/ })).toBeAbsent()
     }),
   )
 

@@ -20,8 +20,9 @@ export const attention = (terminal: Terminal): Attention => {
   }
 }
 
-/** The project a terminal belongs to: its label, else its folder's name. */
+/** The project a terminal belongs to: its label, else its folder's name. Bots are a group of their own. */
 export const projectOf = (terminal: Terminal): string =>
+  (terminal.labels[kindLabel] === "bot" ? "bots" : undefined) ??
   terminal.labels["lasso.project"] ??
   terminal.cwd
     ?.split("/")
@@ -73,12 +74,16 @@ export const asking = (terminals: ReadonlyArray<Terminal>): ReadonlyArray<Termin
     .filter((terminal) => terminal.live && attention(terminal) === "needs-you")
     .sort(oldestFirst)
 
-/** Terminals that finished or failed a turn the person has not looked at. */
+/**
+ * Terminals that finished or failed a turn the person has not looked at. A
+ * bot ends turns all day, which is only an FYI, so it is never one of them.
+ */
 export const finished = (terminals: ReadonlyArray<Terminal>, seen: Seen): ReadonlyArray<Terminal> =>
   terminals
     .filter(
       (terminal) =>
         terminal.live &&
+        !isBot(terminal) &&
         (attention(terminal) === "done" || attention(terminal) === "error") &&
         seen[terminal.address] !== terminal.turn,
     )
@@ -90,14 +95,23 @@ export const queue = (terminals: ReadonlyArray<Terminal>, seen: Seen): ReadonlyA
   ...finished(terminals, seen),
 ]
 
+/** Agents at work. Bots have a list of their own. */
 export const working = (terminals: ReadonlyArray<Terminal>): ReadonlyArray<Terminal> =>
-  terminals.filter((terminal) => terminal.live && attention(terminal) === "working")
+  terminals.filter(
+    (terminal) => terminal.live && !isBot(terminal) && attention(terminal) === "working",
+  )
 
-/** Live terminals that neither need the person nor are working. */
+/** Live terminals that neither need the person nor are working, bots aside. */
 export const quiet = (terminals: ReadonlyArray<Terminal>, seen: Seen): ReadonlyArray<Terminal> => {
   const busy = new Set([...queue(terminals, seen), ...working(terminals)])
-  return terminals.filter((terminal) => terminal.live && !busy.has(terminal))
+  return terminals.filter((terminal) => terminal.live && !isBot(terminal) && !busy.has(terminal))
 }
+
+/** The running bots' terminals that raise no card: whatever they do, short of asking. */
+export const botsRunning = (terminals: ReadonlyArray<Terminal>): ReadonlyArray<Terminal> =>
+  terminals.filter(
+    (terminal) => terminal.live && isBot(terminal) && attention(terminal) !== "needs-you",
+  )
 
 /** The next terminal that needs the person, other than the one on stage. */
 export const nextNeedingYou = (

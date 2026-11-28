@@ -1,0 +1,292 @@
+import { Command, UiSchema } from "@effect/ui"
+import { Html } from "@effect/ui/html"
+import { Effect, Schema } from "effect"
+import { request } from "../api.ts"
+import { type BotDraft, BotSpec, checkDraft, draftOf, emptyDraft } from "../domain/bots.ts"
+
+const TextField = Schema.Literals([
+  "name",
+  "folder",
+  "model",
+  "channel",
+  "args",
+  "forwards",
+  "shellHosts",
+])
+
+export const BotFormMessage = UiSchema.TaggedEnum({
+  UpdatedText: { field: TextField, value: Schema.String },
+  ToggledSandbox: { checked: Schema.Boolean },
+  ToggledShellSandbox: { checked: Schema.Boolean },
+  ToggledAutostart: { checked: Schema.Boolean },
+  ClickedAddEnv: {},
+  ClickedRemoveEnv: { index: Schema.Number },
+  UpdatedEnvName: { index: Schema.Number, value: Schema.String },
+  UpdatedEnvReference: { index: Schema.Number, value: Schema.String },
+  SubmittedForm: {},
+  ClickedCancel: {},
+  SucceededSaveBot: { name: Schema.String },
+  FailedSaveBot: { reason: Schema.String },
+})
+
+export const BotFormEvents = UiSchema.TaggedEnum({
+  /** The bot's settings are on the server. */
+  Saved: { name: Schema.String },
+  /** The person is done with the form and saved nothing. */
+  RequestedClose: {},
+})
+
+export const SaveBot = Command.make("bots/SaveBot", { args: { spec: BotSpec } }, ({ spec }) =>
+  Effect.promise(async () => {
+    const answer = await request("POST", "/api/bots", spec)
+    return answer.ok
+      ? BotFormMessage.SucceededSaveBot({ name: spec.name })
+      : BotFormMessage.FailedSaveBot({ reason: answer.reason })
+  }),
+)
+
+const BotFormProps = Schema.Struct({
+  /** The bot whose settings are changed, or null for a new one. Read once. */
+  initial: Schema.NullOr(BotSpec),
+})
+
+const BotFormModel = Schema.Struct({
+  name: Schema.String,
+  folder: Schema.String,
+  model: Schema.String,
+  channel: Schema.String,
+  sandbox: Schema.Boolean,
+  shellSandbox: Schema.Boolean,
+  shellHosts: Schema.String,
+  autostart: Schema.Boolean,
+  args: Schema.String,
+  env: Schema.Array(Schema.Struct({ name: Schema.String, reference: Schema.String })),
+  forwards: Schema.String,
+  saving: Schema.Boolean,
+  /** The field that stopped a save, and why. */
+  wrong: Schema.NullOr(Schema.Struct({ field: Schema.String, reason: Schema.String })),
+})
+
+/**
+ * A bot's settings: for a new bot, or for one that exists, whose name stays.
+ * Nothing is sent until the draft passes the server's own rules.
+ */
+export const BotForm = Html.component({
+  name: "BotForm",
+  props: BotFormProps,
+  model: BotFormModel,
+  message: BotFormMessage,
+  events: BotFormEvents,
+  restore: false,
+}).make({
+  init: ($) =>
+    $.set({
+      ...($.props.initial ? draftOf($.props.initial) : emptyDraft),
+      saving: false,
+      wrong: null,
+    }),
+  update: {
+    UpdatedText: ($, { field, value }) =>
+      $.set({
+        ...$.model,
+        [field]: value,
+        wrong: $.model.wrong?.field === field ? null : $.model.wrong,
+      }),
+    ToggledSandbox: ($, { checked }) => $.evolve({ sandbox: checked }),
+    ToggledShellSandbox: ($, { checked }) => $.evolve({ shellSandbox: checked }),
+    ToggledAutostart: ($, { checked }) => $.evolve({ autostart: checked }),
+    ClickedAddEnv: ($) => $.evolve({ env: (rows) => [...rows, { name: "", reference: "" }] }),
+    ClickedRemoveEnv: ($, { index }) =>
+      $.evolve({ env: (rows) => rows.filter((_, at) => at !== index) }),
+    UpdatedEnvName: ($, { index, value }) =>
+      $.evolve({
+        env: (rows) => rows.map((row, at) => (at === index ? { ...row, name: value } : row)),
+      }),
+    UpdatedEnvReference: ($, { index, value }) =>
+      $.evolve({
+        env: (rows) => rows.map((row, at) => (at === index ? { ...row, reference: value } : row)),
+      }),
+    SubmittedForm: ($) => {
+      if ($.model.saving) return $.model
+      const initial = $.props.initial
+      const checked = checkDraft(
+        $.model satisfies BotDraft,
+        initial && !initial.sandbox ? initial.machine : null,
+      )
+      return checked.ok
+        ? $.evolve({ saving: true, wrong: null }).run(SaveBot.make({ spec: checked.spec }))
+        : $.evolve({ wrong: { field: checked.field, reason: checked.reason } })
+    },
+    ClickedCancel: ($) => $.emit(BotFormEvents.RequestedClose()),
+    SucceededSaveBot: ($, { name }) =>
+      $.evolve({ saving: false }).emit(BotFormEvents.Saved({ name })),
+    FailedSaveBot: ($, { reason }) => $.evolve({ saving: false, wrong: { field: "", reason } }),
+  },
+  view: (h, model) => {
+    const editing = h.props.initial !== null
+    const text = (
+      field: typeof TextField.Type,
+      label: string,
+      options: { readonly placeholder?: string; readonly hint?: string; readonly mono?: boolean },
+    ) =>
+      h.div.class("field").children(
+        h.label.class("field-label").attr("for", h.id(field)).children(label),
+        h.input
+          .class(options.mono ? "field-input field-mono" : "field-input")
+          .id(h.id(field))
+          .attr("name", field)
+          .attr("autocomplete", "off")
+          .attr("autocapitalize", "none")
+          .attr("spellcheck", "false")
+          .attr("placeholder", options.placeholder)
+          .attr("readonly", field === "name" && editing ? "" : undefined)
+          .attr("aria-invalid", model.wrong?.field === field ? "true" : undefined)
+          .attr("aria-describedby", options.hint === undefined ? undefined : h.id(`${field}-hint`))
+          .value(model[field])
+          .on("input", ({ value }) => BotFormMessage.UpdatedText({ field, value })),
+        options.hint !== undefined &&
+          h.span
+            .class("field-hint")
+            .id(h.id(`${field}-hint`))
+            .children(options.hint),
+      )
+    const check = (
+      name: string,
+      label: string,
+      hint: string,
+      checked: boolean,
+      onChange: (checked: boolean) => typeof BotFormMessage.Type,
+    ) =>
+      h.div.class("field").children(
+        h.label.class("field-check").children(
+          h.input
+            .attr("type", "checkbox")
+            .attr("name", name)
+            .attr("aria-describedby", h.id(`${name}-hint`))
+            .checked(checked)
+            .on("change", ({ checked }) => onChange(checked)),
+          label,
+        ),
+        h.span
+          .class("field-hint")
+          .id(h.id(`${name}-hint`))
+          .children(hint),
+      )
+    return h.form
+      .class("form")
+      .attr("novalidate", "")
+      .attr("aria-label", editing ? "Bot settings" : "New bot")
+      .on("submit", BotFormMessage.SubmittedForm(), { preventDefault: true })
+      .children(
+        text("name", "Name", {
+          placeholder: "stub",
+          mono: true,
+          ...(editing ? { hint: "A bot keeps its name." } : {}),
+        }),
+        text("folder", "Folder", { placeholder: "/home/you/bots/stub", mono: true }),
+        text("model", "Model", { placeholder: "Claude Code's own choice" }),
+        text("channel", "Channel", {
+          placeholder: "none",
+          hint: "The server in the bot's .mcp.json that is its channel, such as parley.",
+        }),
+        check(
+          "sandbox",
+          "Run in a sandbox",
+          "A container that holds only the bot's folder.",
+          model.sandbox,
+          (checked) => BotFormMessage.ToggledSandbox({ checked }),
+        ),
+        model.sandbox &&
+          text("forwards", "Forwards", {
+            placeholder: "8390, 8391",
+            mono: true,
+            hint: "Loopback ports of this machine the sandbox may reach: its channel, its gateway.",
+          }),
+        check(
+          "shellSandbox",
+          "Sandbox its shell commands",
+          "Claude Code's own sandbox: no credential folders, no network beyond the hosts you name. It wraps shell commands only.",
+          model.shellSandbox,
+          (checked) => BotFormMessage.ToggledShellSandbox({ checked }),
+        ),
+        model.shellSandbox &&
+          text("shellHosts", "Hosts its shell may reach", {
+            placeholder: "github.com, *.npmjs.org",
+            mono: true,
+          }),
+        check(
+          "autostart",
+          "Keep it running",
+          "Lasso starts it and brings it back when it is gone.",
+          model.autostart,
+          (checked) => BotFormMessage.ToggledAutostart({ checked }),
+        ),
+        h.div.class("field field-wide").children(
+          h.label.class("field-label").attr("for", h.id("args")).children("Extra arguments"),
+          h.textarea
+            .class("field-input field-mono")
+            .id(h.id("args"))
+            .attr("name", "args")
+            .attr("rows", "2")
+            .attr("spellcheck", "false")
+            .attr("placeholder", "One per line")
+            .value(model.args)
+            .on("input", ({ value }) => BotFormMessage.UpdatedText({ field: "args", value })),
+        ),
+        h.fieldset.class("field field-env").children(
+          h.legend.class("field-label").children("Environment"),
+          h.p
+            .class("field-hint")
+            .children(
+              "A value is a reference, never the secret itself: op://vault/item/field is read from 1Password at each launch, fnox:NAME from the fnox store in the bot's folder, and env:NAME from lasso's own environment.",
+            ),
+          model.env.map((row, index) =>
+            h.div.class("env-row").children(
+              h.input
+                .class("field-input field-mono env-name")
+                .attr("aria-label", `Variable ${index + 1}`)
+                .attr("autocomplete", "off")
+                .attr("autocapitalize", "none")
+                .attr("spellcheck", "false")
+                .attr("placeholder", "NAME")
+                .value(row.name)
+                .on("input", ({ value }) => BotFormMessage.UpdatedEnvName({ index, value })),
+              h.input
+                .class("field-input field-mono env-reference")
+                .attr("aria-label", `Reference ${index + 1}`)
+                .attr("autocomplete", "off")
+                .attr("autocapitalize", "none")
+                .attr("spellcheck", "false")
+                .attr("placeholder", "op://vault/item/field")
+                .value(row.reference)
+                .on("input", ({ value }) => BotFormMessage.UpdatedEnvReference({ index, value })),
+              h.button
+                .class("action action-quiet env-remove")
+                .attr("type", "button")
+                .attr("aria-label", `Remove variable ${index + 1}`)
+                .on("click", BotFormMessage.ClickedRemoveEnv({ index }))
+                .children("Remove"),
+            ),
+          ),
+          h.button
+            .class("action env-add")
+            .attr("type", "button")
+            .on("click", BotFormMessage.ClickedAddEnv())
+            .children("Add a variable"),
+        ),
+        model.wrong !== null &&
+          h.p.class("form-error").attr("role", "alert").children(model.wrong.reason),
+        h.div.class("form-actions").children(
+          h.button
+            .class("action action-primary")
+            .attr("type", "submit")
+            .children(model.saving ? "Saving…" : editing ? "Save" : "Create bot"),
+          h.button
+            .class("action")
+            .attr("type", "button")
+            .on("click", BotFormMessage.ClickedCancel())
+            .children("Cancel"),
+        ),
+      )
+  },
+})

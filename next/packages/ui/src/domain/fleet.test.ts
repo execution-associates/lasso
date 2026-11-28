@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { blocked, done, lassos, terminal, working } from "./fleet.fixtures.ts"
+import { blocked, bot, done, lassos, terminal, working } from "./fleet.fixtures.ts"
 import {
   asking,
+  asksTrust,
+  botOf,
+  botsRunning,
   finished,
   look,
   nextNeedingYou,
@@ -9,7 +12,10 @@ import {
   questionOf,
   queue,
   quiet,
+  projectOf,
   startedByLasso,
+  terminalOfBot,
+  working as workingOf,
 } from "./fleet.ts"
 import { projectChoices, projectLabel } from "./projects.ts"
 
@@ -125,5 +131,46 @@ describe("the project picker", () => {
   it("names a chosen folder by its project", () => {
     expect(projectLabel(projects, "/p/exa/parley")).toBe("parley")
     expect(projectLabel(projects, "/elsewhere")).toBe("/elsewhere")
+  })
+})
+
+describe("bots in the fleet", () => {
+  const fleet = [
+    bot("asker", "b1", blocked("b1", 5, "answer: Ship it? (Yes · No)")),
+    bot("busy", "b2", working("b2")),
+    bot("idle", "b3"),
+    bot("ended", "b4", done("b4", 9)),
+    working("w1"),
+    terminal("q1"),
+  ]
+
+  it("a bot that asks is in the queue; one that only finished a turn is not", () => {
+    expect(addresses(queue(fleet, {}))).toEqual(["b1"])
+    expect(addresses(finished(fleet, {}))).toEqual([])
+    expect(nextNeedingYou(fleet, {}, null)?.address).toBe("b1")
+  })
+
+  it("bots stay out of the working and quiet lists and have their own", () => {
+    expect(addresses(workingOf(fleet))).toEqual(["w1"])
+    expect(addresses(quiet(fleet, {}))).toEqual(["q1"])
+    expect(addresses(botsRunning(fleet))).toEqual(["b2", "b3", "b4"])
+    expect(addresses(peeks(fleet, {}, null))).toEqual(["b1", "w1"])
+  })
+
+  it("a bot is named by its label, and found by it", () => {
+    expect(botOf(fleet[0]!)).toBe("asker")
+    expect(botOf(terminal("t1"))).toBeNull()
+    expect(terminalOfBot(fleet, "busy")?.address).toBe("b2")
+    expect(terminalOfBot(fleet, "nobody")).toBeUndefined()
+    expect(projectOf(fleet[0]!)).toBe("bots")
+  })
+
+  it("only the folder-trust dialog asks for trust", () => {
+    const trust = terminal("t1", {
+      status: { state: "blocked", kind: "permission", msg: "trust this folder" },
+    })
+    expect(asksTrust(trust)).toBe(true)
+    expect(asksTrust(blocked("t2", 1))).toBe(false)
+    expect(asksTrust(blocked("t3", 1, "trust this folder"))).toBe(false)
   })
 })
