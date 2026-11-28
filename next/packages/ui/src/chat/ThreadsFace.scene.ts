@@ -53,7 +53,7 @@ describe("ThreadsFace", () => {
           .expect(HtmlLocator.role("region", { name: "stub's session" }))
           .toHaveText(/The session transcript/)
           .expect(list)
-          .toHaveText(/Session.*1 ask.*Cloudflare invoice/s)
+          .toHaveText(/Session.*stub's own conversation.*Cloudflare invoice/s)
           .expect(HtmlLocator.role("link", { name: /Main/ }))
           .toBeAbsent()
           .expect(HtmlLocator.role("link", { name: /Session/ }))

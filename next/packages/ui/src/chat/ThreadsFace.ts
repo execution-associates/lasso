@@ -276,7 +276,10 @@ export const ThreadsFace = Html.component({
     const at = Object.fromEntries(Object.entries(model.activity).map(([id, seen]) => [id, seen.at]))
     const threads = model.threads === null ? [] : threadsOf(model.threads, bot, at)
     const open = openThreadOf(threads, h.props.thread)
-    const openAsks = asks.filter((ask) => ask.state === "open")
+    // An ask in one of the bot's own threads belongs to that thread; the rest
+    // (filed on the main thread the UI never shows) are pinned in the session.
+    const threadIds = new Set(threads.map((thread) => thread.id))
+    const openAsks = asks.filter((ask) => ask.state === "open" && !threadIds.has(ask.thread_id))
     const asking = (thread: Thread) =>
       asks.find((ask) => ask.state === "open" && ask.thread_id === thread.id)
     const error =
@@ -436,19 +439,10 @@ export const ThreadsFace = Html.component({
               inset: "page",
               here: h.props.thread === null,
               hook: cx("thread thread-session", h.props.thread === null && "thread-on"),
-              ...(openAsks.length > 0 ? { mark: Mark(h, "needs-you") } : {}),
               title: "Session",
               titleText: "Session",
               titleTone: h.props.thread === null ? "strong" : "ink",
-              second: h.span
-                .class("thread-last")
-                .children(
-                  openAsks.length > 0
-                    ? h.span
-                        .class("thread-asks text-accent")
-                        .children(`${openAsks.length} ${openAsks.length === 1 ? "ask" : "asks"}`)
-                    : `${bot}'s own conversation`,
-                ),
+              second: h.span.class("thread-last").children(`${bot}'s own conversation`),
               secondTone: "muted",
             }),
             ...threads.map((thread) => {
