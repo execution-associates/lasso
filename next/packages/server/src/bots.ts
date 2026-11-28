@@ -27,6 +27,9 @@ interface Row {
   autostart: number
   held: number
   started: number
+  sandbox: number
+  forwards: string
+  env: string
 }
 
 /** What the supervisor needs from herdr-core, so tests can stand in for it. */
@@ -37,7 +40,14 @@ export interface Core {
   readonly kill: (terminal: string) => Promise<void>
   readonly read: (terminal: string) => Promise<string>
   readonly keys: (terminal: string, keys: ReadonlyArray<string>) => Promise<void>
+  /** Brings a bot's sandbox up and answers the machine it is. */
+  readonly sandbox: (spec: BotSpec) => Promise<string>
+  /** Turns a bot's env references into values, at launch and nowhere else. */
+  readonly resolve: (env: Readonly<Record<string, string>>) => Promise<Record<string, string>>
 }
+
+/** The bot's folder as its sandbox sees it. */
+export const sandboxFolder = "/home/dev/bot"
 
 const nameRule = /^[a-z0-9][a-z0-9-]{0,30}$/
 const channelRule = /^[a-z0-9][a-z0-9_-]{0,30}$/
@@ -50,6 +60,9 @@ const specOf = (row: Row): BotSpec => ({
   channel: row.channel,
   args: JSON.parse(row.args) as ReadonlyArray<string>,
   autostart: row.autostart === 1,
+  sandbox: row.sandbox === 1,
+  forwards: JSON.parse(row.forwards) as ReadonlyArray<number>,
+  env: JSON.parse(row.env) as Record<string, string>,
 })
 
 /** How a bot is launched. A bot that has run before resumes its conversation. */
@@ -106,21 +119,40 @@ export class Bots {
       throw new BotError("the channel is the name of a server in the bot's .mcp.json", 400)
     }
     const args = Array.isArray(input.args) ? input.args.map(String) : []
+    const sandbox = input.sandbox === true
+    const forwards = (Array.isArray(input.forwards) ? input.forwards : []).map(Number)
+    if (forwards.some((port) => !Number.isInteger(port) || port < 1 || port > 65535)) {
+      throw new BotError("a forward is a port number", 400)
+    }
+    const env: Record<string, string> = {}
+    for (const [key, value] of Object.entries(input.env ?? {})) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+        throw new BotError(`${key} is not an environment variable name`, 400)
+      }
+      env[key] = String(value)
+    }
     this.db
       .query(
-        `INSERT INTO bots (name, folder, machine, model, channel, args, autostart, created_ms)
-         VALUES ($name, $folder, $machine, $model, $channel, $args, $autostart, $now)
+        `INSERT INTO bots (name, folder, machine, model, channel, args, autostart, sandbox,
+           forwards, env, created_ms)
+         VALUES ($name, $folder, $machine, $model, $channel, $args, $autostart, $sandbox,
+           $forwards, $env, $now)
          ON CONFLICT (name) DO UPDATE SET folder = $folder, machine = $machine, model = $model,
-           channel = $channel, args = $args, autostart = $autostart`,
+           channel = $channel, args = $args, autostart = $autostart, sandbox = $sandbox,
+           forwards = $forwards, env = $env`,
       )
       .run({
         name,
         folder,
-        machine: input.machine ? String(input.machine) : null,
+        // A sandboxed bot's machine is its sandbox, whatever was asked.
+        machine: sandbox ? `lasso-bot-${name}` : input.machine ? String(input.machine) : null,
         model: input.model ? String(input.model) : null,
         channel,
         args: JSON.stringify(args),
         autostart: input.autostart === false ? 0 : 1,
+        sandbox: sandbox ? 1 : 0,
+        forwards: JSON.stringify(forwards),
+        env: JSON.stringify(env),
         now: this.now(),
       })
     return specOf(this.row(name))
@@ -211,12 +243,14 @@ export class Bots {
     }
     this.attempts.set(row.name, attempt)
     const spec = specOf(row)
+    const machine = spec.sandbox ? await this.core.sandbox(spec) : row.machine
     const params: Record<string, unknown> = {
       argv: botArgv(spec, resume),
-      cwd: row.folder,
+      cwd: spec.sandbox ? sandboxFolder : row.folder,
       labels: { "lasso.kind": "bot", [botLabel]: row.name },
     }
-    if (row.machine) params.on = row.machine
+    if (machine) params.on = machine
+    if (Object.keys(spec.env).length > 0) params.env = await this.core.resolve(spec.env)
     const ran = await this.core.run(params)
     this.db.query("UPDATE bots SET started = 1 WHERE name = $name").run({ name: row.name })
     if (ran.address && spec.channel) void this.confirmChannel(ran.address)

@@ -9,6 +9,8 @@ import { CheckoutError, checkoutName, createCheckout, removeCheckout } from "./c
 import { FleetWatch } from "./fleet.ts"
 import { refuse } from "./guard.ts"
 import { listProjects } from "./projects.ts"
+import { ensureSandbox } from "./sandboxes.ts"
+import { resolveEnv } from "./secrets.ts"
 import { openStore } from "./store.ts"
 import type { HcClient } from "./hc.ts"
 
@@ -87,6 +89,8 @@ const bots = new Bots(openStore(), {
   keys: async (terminal, keys) => {
     await call("terminal.keys", { terminal, keys })
   },
+  sandbox: (bot) => ensureSandbox({ name: bot.name, folder: bot.folder, forwards: bot.forwards }),
+  resolve: resolveEnv,
 })
 // The supervisor: every five seconds, start whatever should be running.
 setInterval(() => void bots.tick(), 5000)

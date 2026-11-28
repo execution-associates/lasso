@@ -45,6 +45,9 @@ function world() {
     },
     read: async () => "",
     keys: async () => {},
+    sandbox: async (bot) => `lasso-bot-${bot.name}`,
+    resolve: async (env) =>
+      Object.fromEntries(Object.entries(env).map(([key, value]) => [key, `resolved(${value})`])),
   }
   const bots = new Bots(openStore(":memory:"), core, () => clock)
   return {
@@ -69,6 +72,9 @@ test("the launch resumes only a bot that has run, and carries model, channel and
     channel: "parley",
     args: ["--verbose"],
     autostart: true,
+    sandbox: false,
+    forwards: [],
+    env: {},
   }
   expect(botArgv(full, false)).toEqual([
     "claude",
@@ -171,4 +177,27 @@ test("a bot on a machine runs there, and is found only there", async () => {
   await bots.tick()
   expect(runs[0]?.on).toBe("sandbox")
   expect(bots.list()[0]?.terminal).toBe("sandbox/t1")
+})
+
+test("a sandboxed bot runs in its sandbox's folder with its env resolved at launch only", async () => {
+  const { bots, runs } = world()
+  const saved = bots.save({
+    name: "boxed",
+    folder: "/home/x/bots/boxed",
+    machine: "ignored",
+    sandbox: true,
+    forwards: [28787],
+    env: { CLAUDE_CODE_OAUTH_TOKEN: "op://vault/item/token" },
+  })
+  expect(saved.machine).toBe("lasso-bot-boxed")
+  expect(saved.env).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "op://vault/item/token" })
+  await bots.tick()
+  expect(runs[0]).toMatchObject({
+    on: "lasso-bot-boxed",
+    cwd: "/home/dev/bot",
+    env: { CLAUDE_CODE_OAUTH_TOKEN: "resolved(op://vault/item/token)" },
+  })
+  expect(JSON.stringify(bots.list())).not.toContain("resolved(")
+  expect(() => bots.save({ name: "x", folder: "/b", env: { "BAD NAME": "v" } })).toThrow()
+  expect(() => bots.save({ name: "x", folder: "/b", forwards: [0] })).toThrow()
 })
