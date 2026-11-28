@@ -55,7 +55,7 @@ function fleetStream(request: Request): Response {
       const unwatch = fleet.watch((value) => {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`))
       })
-      const beat = setInterval(() => controller.enqueue(encoder.encode(": beat\n\n")), 15_000)
+      const beat = setInterval(() => controller.enqueue(encoder.encode(": beat\n\n")), 8000)
       stop = () => {
         unwatch()
         clearInterval(beat)
@@ -553,9 +553,15 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
   Bun.serve<Viewer>({
     hostname,
     port: listenPort,
+    // Streams and terminal sockets stay open for hours and may say nothing
+    // for a while; Bun's default closes a response after ten idle seconds.
+    idleTimeout: 0,
     async fetch(request, bunServer) {
       const refusal = refuse(request, role === "local")
       if (refusal) return refusal
+      if (request.headers.get("accept")?.includes("text/event-stream")) {
+        bunServer.timeout(request, 0)
+      }
       if (role === "access") {
         const caller = await access?.verify(request.headers.get(accessHeader))
         if (!caller) return new Response("forbidden", { status: 403 })
