@@ -31,7 +31,7 @@ export const AttachTerminal = Mount.makeStream(
           Effect.sync(() => {
             const term = new Xterm({
               fontFamily: css("--font-mono", "ui-monospace, monospace"),
-              fontSize: 13,
+              fontSize: 14,
               cursorBlink: true,
               scrollback: 5000,
               allowProposedApi: true,
@@ -155,52 +155,34 @@ export const AttachTerminal = Mount.makeStream(
 
 const TerminalPaneMessage = UiSchema.TaggedEnum({
   ClosedStream: { reason: Schema.String },
-  ClickedTakeOver: {},
 })
 
 /**
- * One terminal, full size. Key it by address: a new address is a new pane.
- * A terminal lasso did not start is only watched until the person takes it
- * over, so looking at it never resizes it under whoever else has it open.
+ * One terminal, full size, at a readable size. Key it by address: a new
+ * address is a new pane. Putting a terminal on stage takes it over, as
+ * herdr-core's last active viewer does; only a peek watches.
  */
 export const TerminalPane = Html.component({
   name: "TerminalPane",
-  props: Schema.Struct({
-    address: Schema.String,
-    own: Schema.Boolean,
-    cols: Schema.Number,
-    rows: Schema.Number,
-  }),
-  model: Schema.Struct({
-    closed: Schema.NullOr(Schema.String),
-    takenOver: Schema.Boolean,
-  }),
+  props: Schema.Struct({ address: Schema.String }),
+  model: Schema.Struct({ closed: Schema.NullOr(Schema.String) }),
   message: TerminalPaneMessage,
 }).make({
-  init: () => ({ closed: null, takenOver: false }),
+  init: () => ({ closed: null }),
   update: {
     ClosedStream: ($, { reason }) => $.evolve({ closed: reason }),
-    ClickedTakeOver: ($) => $.evolve({ takenOver: true, closed: null }),
   },
-  view: (h, model) => {
-    const watching = !h.props.own && !model.takenOver
-    return h.div.class("pane").children(
-      h.div.class(watching ? "pane-term pane-watching" : "pane-term").onMount(
-        AttachTerminal({
-          address: h.props.address,
-          watching,
-          // Only a watcher follows the terminal's size; a new size must not
-          // reconnect the stream of the viewer that set it.
-          cols: watching ? h.props.cols : 0,
-          rows: watching ? h.props.rows : 0,
-        }).pipe(Mount.map((reason) => TerminalPaneMessage.ClosedStream({ reason }))),
+  view: (h, model) =>
+    h.div
+      .class("pane")
+      .children(
+        h.div
+          .class("pane-term")
+          .onMount(
+            AttachTerminal({ address: h.props.address, watching: false, cols: 0, rows: 0 }).pipe(
+              Mount.map((reason) => TerminalPaneMessage.ClosedStream({ reason })),
+            ),
+          ),
+        model.closed !== null && h.div.class("pane-closed").children(`Ended: ${model.closed}`),
       ),
-      watching &&
-        h.button
-          .class("pane-take")
-          .on("click", TerminalPaneMessage.ClickedTakeOver())
-          .children("Watching. Click to type here"),
-      model.closed !== null && h.div.class("pane-closed").children(`Ended: ${model.closed}`),
-    )
-  },
 })
