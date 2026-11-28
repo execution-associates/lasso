@@ -2,7 +2,10 @@
   "name": "lasso-next",
   "private": true,
   "workspaces": [
-    "packages/*"
+    "packages/protocol",
+    "packages/server",
+    "packages/ui",
+    "packages/parley/*"
   ],
   "type": "module",
   "scripts": {

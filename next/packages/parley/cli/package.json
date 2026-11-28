@@ -1,0 +1,12 @@
+{
+  "name": "@parley/cli",
+  "version": "0.1.0",
+  "private": true,
+  "bin": {
+    "parley": "./src/main.ts"
+  },
+  "type": "module",
+  "dependencies": {
+    "@parley/server": "workspace:*"
+  }
+}

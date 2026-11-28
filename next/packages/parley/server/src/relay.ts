@@ -1,0 +1,879 @@
+/**
+ * The channel, in the server. Claude Code talks MCP to `parley-relay`, a small
+ * program beside the bot that holds no MCP logic: it posts each JSON-RPC
+ * message it reads to `/relay/v1/rpc` and writes the answer back, and it holds
+ * one stream (`/relay/v1/stream`) on which the server pushes what the session
+ * should be told and the few things that can only be done where the bot lives.
+ *
+ * Everything a channel is lives here: the handshake, the tools, the
+ * instructions, the pause before the first event, claim / notify / ack, and
+ * presence. One relay connection is one channel session for its bot; a newer
+ * connection for the same bot takes over, as a restarted channel does.
+ *
+ * The same session logic also answers MCP's streamable HTTP directly at
+ * `/mcp`, for a bot whose Claude Code connects with `"type": "http"` and no
+ * relay. Such a session has nothing beside the bot, so it can run no watch
+ * and move no file.
+ */
+import { randomBytes } from "node:crypto"
+import {
+  AskRequest,
+  AskResolveRequest,
+  AskWithdrawRequest,
+  type BotEvent,
+  type BotToolName,
+  BotTools,
+  CreateJobRequest,
+  decode,
+  JobDeleteRequest,
+  JobUpdateRequest,
+  PermissionRequest,
+  type ReplyToolInput,
+  ThreadReadRequest,
+  toolInputSchema,
+  WatchReport,
+  type WatchRun,
+} from "@parley/protocol"
+import { ApiError, invalid, notFound, unauthorized } from "./errors.ts"
+import { cleanAttr, newId } from "./ids.ts"
+import { instructions } from "./instructions.ts"
+import type { BotAuth, Store } from "./store.ts"
+
+/**
+ * The relay protocol: what `parley-relay` and this server say to each other.
+ * A relay with the same major number is accepted whatever its minor, so a
+ * server upgrade never needs every relay replaced; another major is refused,
+ * with an error the bot can read.
+ */
+export const RELAY_PROTOCOL = { major: 1, minor: 0 }
+const VERSION = "0.3.0"
+const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+const MAX_RPC = 512 * 1024
+const KEEPALIVE_MS = 15_000
+const ACK_WAIT_MS = 60_000
+const IDLE_SESSION_MS = 10 * 60_000
+const MAX_FRAMES = 1000
+
+export interface RelayOptions {
+  /**
+   * How long after Claude Code first lists the tools the first event is handed
+   * over (3 s). Claude Code shows nothing of a channel event that reaches it
+   * in a session's first moments, and gives no receipt for one.
+   */
+  settleMs?: number
+}
+
+export interface Relay {
+  /** `/relay/v1/...` and `/mcp`. */
+  fetch(req: Request, url: URL, path: string[]): Promise<Response>
+  close(): void
+}
+
+const descriptions: Record<BotToolName, string> = {
+  reply:
+    "Send a message to the person whose message you are answering (or, for a job, to your owner). Pass the thread_id and reply_token from that <channel> tag. To attach files, put them in .parley/outbox/ first.",
+  ask: "Put one question in a person's inbox and carry on; the outcome arrives later as an ask_answered, ask_expired or ask_dropped event. Without `to` it goes to your owner.",
+  ask_withdraw: "Take back an open ask you no longer need, by ask_id or dedupe_key.",
+  ask_resolve:
+    "Say you finished what an ask was about. The note is posted as your message in that person's thread. Once per ask.",
+  thread_read:
+    "Read the earlier messages of the thread a message came from. Pass that message's thread_id and reply_token.",
+  job_list: "List your own jobs: the prompts Parley hands you on a schedule, and your watches.",
+  job_create:
+    'Make a job: a prompt you are handed on a cron schedule, as an event="job". With a command it is a watch: the command runs on the schedule and you hear of it only when it prints something or fails. time_zone is required.',
+  job_update:
+    "Change one of your own jobs, by id or name: its prompt, schedule, zone, command or enabled.",
+  job_delete: "Delete one of your own jobs, by id or name.",
+}
+
+const tools = (Object.keys(BotTools) as BotToolName[]).map((name) => ({
+  name,
+  description: descriptions[name],
+  inputSchema: toolInputSchema(BotTools[name].input),
+  // Claude Code defers MCP tools behind its tool search by default. A bot
+  // whose reply tool is deferred answers in its terminal, where nobody reads
+  // it (seen with a real session), so these stay loaded.
+  _meta: { "anthropic/alwaysLoad": true },
+}))
+
+interface Frame {
+  seq: number
+  event: "message" | "op"
+  data: string
+}
+
+interface StreamHandle {
+  send(frame: Frame): void
+  close(reason?: "replaced" | "too_old", message?: string): void
+}
+
+class Session {
+  seq = 0
+  /** Frames the other side has not confirmed: resent when its stream reconnects. */
+  frames: Frame[] = []
+  /** When Claude Code first listed the tools. */
+  listedAt: number | undefined
+  connectedAt = Date.now()
+  stream: StreamHandle | undefined
+  pumping = false
+  ended = false
+  lastSeen = Date.now()
+  /** Whether the bot's permission relay was on when this session shook hands. */
+  permission = false
+  readonly acks = new Map<number, (ok: boolean) => void>()
+
+  constructor(
+    readonly botId: string,
+    readonly id: string,
+    /** `relay`: a parley-relay beside the bot. `http`: Claude Code itself, with nothing beside it. */
+    readonly kind: "relay" | "http",
+  ) {}
+}
+
+interface PendingOp {
+  botId: string
+  kind: "watch" | "write" | "read"
+  /** For a write: the bytes the relay fetches. */
+  data?: Uint8Array
+  resolve(value: unknown): void
+  reject(err: Error): void
+  timer: ReturnType<typeof setTimeout>
+}
+
+/** Something that went wrong beside the bot, in words the bot may read. */
+class OpError extends Error {}
+
+class RpcError extends Error {
+  constructor(
+    readonly code: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+const HEADERS = {
+  "Content-Type": "application/json; charset=utf-8",
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+}
+const json = (status: number, payload: unknown, headers: Record<string, string> = {}): Response =>
+  new Response(JSON.stringify(payload), { status, headers: { ...HEADERS, ...headers } })
+const empty = (status: number, headers: Record<string, string> = {}): Response =>
+  new Response(null, { status, headers: { "Cache-Control": "no-store", ...headers } })
+
+const toolText = (text: string, isError = false) => ({
+  content: [{ type: "text", text }],
+  ...(isError ? { isError: true } : {}),
+})
+
+const SESSION_ID = /^[A-Za-z0-9_-]{8,64}$/
+/** Attribute names Claude Code accepts on the tag: letters, digits, underscore. */
+const META_KEY = /^[A-Za-z0-9_]+$/
+
+async function bytesOf(req: Request, max: number): Promise<Uint8Array> {
+  if (Number(req.headers.get("content-length") ?? "0") > max) {
+    throw new ApiError(413, "too_large", `That is over the limit of ${max} bytes.`)
+  }
+  const chunks: Uint8Array[] = []
+  let size = 0
+  if (req.body) {
+    for await (const chunk of req.body) {
+      size += chunk.byteLength
+      if (size > max)
+        throw new ApiError(413, "too_large", `That is over the limit of ${max} bytes.`)
+      chunks.push(chunk)
+    }
+  }
+  const out = new Uint8Array(size)
+  let at = 0
+  for (const chunk of chunks) {
+    out.set(chunk, at)
+    at += chunk.byteLength
+  }
+  return out
+}
+
+export function createRelay(store: Store, options: RelayOptions = {}): Relay {
+  const settleMs = options.settleMs ?? 3000
+  /** Names this server process in frame ids: a cursor from another process means nothing here. */
+  const epoch = randomBytes(6).toString("hex")
+  const sessions = new Map<string, Session>()
+  /** The one session per bot that is handed its events: the newest to open a stream. */
+  const holders = new Map<string, Session>()
+  const ops = new Map<string, PendingOp>()
+  const sleepers = new Map<string, Set<() => void>>()
+  const closing = new AbortController()
+
+  const wakeBot = (botId: string) => {
+    const set = sleepers.get(botId)
+    if (!set) return
+    sleepers.delete(botId)
+    for (const fn of set) fn()
+  }
+  const unsubscribe = store.onWake((kind, id) => {
+    if (kind === "bot") wakeBot(id)
+  })
+  /** Resolves when something is queued for the bot, or after `ms`. */
+  const nap = (botId: string, ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      const set = sleepers.get(botId) ?? new Set()
+      sleepers.set(botId, set)
+      const done = () => {
+        clearTimeout(timer)
+        set.delete(done)
+        resolve()
+      }
+      const timer = setTimeout(done, ms)
+      set.add(done)
+    })
+
+  function end(s: Session): void {
+    if (s.ended) return
+    s.ended = true
+    sessions.delete(`${s.botId}:${s.id}`)
+    if (holders.get(s.botId) === s) holders.delete(s.botId)
+    for (const done of s.acks.values()) done(false)
+    s.acks.clear()
+    s.frames = []
+    wakeBot(s.botId)
+  }
+
+  // Sessions whose other side went away without a word are let go.
+  const reaper = setInterval(() => {
+    const now = Date.now()
+    for (const s of sessions.values()) {
+      if (!s.stream && now - s.lastSeen > IDLE_SESSION_MS) end(s)
+    }
+  }, 30_000)
+  reaper.unref?.()
+
+  function session(
+    auth: BotAuth,
+    id: string,
+    kind: "relay" | "http",
+  ): { s: Session; fresh: boolean } {
+    const key = `${auth.botId}:${id}`
+    let s = sessions.get(key)
+    const fresh = !s
+    if (!s) {
+      s = new Session(auth.botId, id, kind)
+      sessions.set(key, s)
+    }
+    s.lastSeen = Date.now()
+    return { s, fresh }
+  }
+
+  const alive = (s: Session): boolean =>
+    !s.ended && s.stream !== undefined && holders.get(s.botId) === s && !closing.signal.aborted
+
+  function push(s: Session, event: Frame["event"], payload: unknown): number {
+    const frame: Frame = { seq: ++s.seq, event, data: JSON.stringify(payload) }
+    s.frames.push(frame)
+    if (s.frames.length > MAX_FRAMES) s.frames.shift()
+    s.stream?.send(frame)
+    return frame.seq
+  }
+
+  /** Resolves true once the relay says it handled the frame, false if it never does. */
+  const ackOf = (s: Session, seq: number): Promise<boolean> =>
+    new Promise((resolve) => {
+      const done = (ok: boolean) => {
+        clearTimeout(timer)
+        s.acks.delete(seq)
+        resolve(ok)
+      }
+      const timer = setTimeout(() => done(false), ACK_WAIT_MS)
+      s.acks.set(seq, done)
+    })
+
+  // ---- local operations: the three things done where the bot lives --------
+
+  function op<T>(
+    s: Session,
+    kind: PendingOp["kind"],
+    payload: Record<string, unknown>,
+    timeoutMs: number,
+    data?: Uint8Array,
+  ): Promise<T> {
+    if (s.kind !== "relay") {
+      return Promise.reject(
+        new OpError("this bot is connected without parley-relay, which is what does that"),
+      )
+    }
+    if (!s.stream) return Promise.reject(new OpError("the relay is not connected right now"))
+    const id = newId("op")
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        ops.delete(id)
+        reject(new OpError("the relay did not answer in time"))
+      }, timeoutMs)
+      ops.set(id, {
+        botId: s.botId,
+        kind,
+        ...(data ? { data } : {}),
+        resolve: resolve as (value: unknown) => void,
+        reject,
+        timer,
+      })
+      push(s, "op", { op_id: id, kind, ...payload })
+    })
+  }
+
+  /** A watch's command: run by the relay, settled by the store from its report. */
+  async function watch(s: Session, run: WatchRun): Promise<void> {
+    try {
+      const result = await op<Record<string, unknown>>(
+        s,
+        "watch",
+        { ...run },
+        (run.timeout_seconds + 30) * 1000,
+      )
+      const report = decode(WatchReport, { ...result, run_id: run.run_id })
+      if (report) store.jobs.report(s.botId, report)
+    } catch {
+      // Unreported: the runner counts the run lost once its time is up.
+    }
+  }
+
+  // ---- delivery: claim, notify, ack ---------------------------------------
+
+  /** Has the relay save a message's files in the bot's folder; returns the tag's attributes for them. */
+  async function saveAttachments(s: Session, event: BotEvent): Promise<Record<string, string>> {
+    const files = event.attachments ?? []
+    const messageId = event.meta.message_id
+    if (files.length === 0 || !messageId) return {}
+    const meta: Record<string, string> = { attachments: String(files.length) }
+    for (const [i, file] of files.entries()) {
+      const key = `attachment_${i + 1}`
+      try {
+        const { bytes } = store.files.readForBot(s.botId, file.id)
+        const saved = await op<{ path?: unknown }>(
+          s,
+          "write",
+          { message_id: messageId, name: file.name, size: bytes.byteLength },
+          60_000,
+          bytes,
+        )
+        const path = typeof saved.path === "string" ? saved.path : ""
+        // Where the relay says it is must be where it was told to put it.
+        if (!path.startsWith(`.parley/inbox/${messageId}/`) || path !== cleanAttr(path)) {
+          throw new OpError("the relay answered with a path outside the inbox")
+        }
+        meta[key] = path
+        meta[`${key}_type`] = file.type.replace(/[^A-Za-z0-9./+-]/g, "")
+      } catch {
+        meta[`${key}_error`] = "not saved"
+      }
+    }
+    return meta
+  }
+
+  async function deliver(s: Session, event: BotEvent): Promise<void> {
+    let message: unknown
+    if (event.permission) {
+      // The owner's verdict on a relayed approval. Claude Code applies it if
+      // that request is still waiting, and ignores it otherwise.
+      message = {
+        jsonrpc: "2.0",
+        method: "notifications/claude/channel/permission",
+        params: event.permission,
+      }
+    } else {
+      const meta: Record<string, string> = {}
+      const all = { ...event.meta, ...(await saveAttachments(s, event)) }
+      for (const [key, value] of Object.entries(all)) {
+        if (META_KEY.test(key)) meta[key] = value
+      }
+      message = {
+        jsonrpc: "2.0",
+        method: "notifications/claude/channel",
+        params: { content: event.content, meta },
+      }
+    }
+    if (!alive(s)) return
+    if (s.kind === "http") {
+      // Claude Code gives no receipt: written to its stream is as delivered as it gets.
+      push(s, "message", message)
+      store.ack(s.botId, [event.id])
+      return
+    }
+    // The relay writes it to Claude Code and says so; the ack is taken there (`ack`).
+    await ackOf(s, push(s, "message", { rpc: message, event_id: event.id }))
+  }
+
+  async function pump(s: Session): Promise<void> {
+    if (s.pumping) return
+    s.pumping = true
+    try {
+      // Nothing is handed over until the session has settled.
+      let touched = Date.now()
+      while (alive(s)) {
+        const now = Date.now()
+        const listed = s.listedAt ?? (now - s.connectedAt > 10_000 ? s.connectedAt : undefined)
+        if (listed !== undefined && now >= listed + settleMs) break
+        if (now - touched >= 1000) {
+          touched = now
+          store.touchChannel(s.botId)
+        }
+        await nap(s.botId, 50)
+      }
+      while (alive(s)) {
+        if (s.kind === "relay") {
+          const run = store.jobs.claimRun(s.botId)
+          if (run) void watch(s, run)
+        }
+        // Every claim also marks the bot's channel as seen: this loop is its presence.
+        const event = store.claim(s.botId, s.id)
+        if (!event) {
+          await nap(s.botId, 5000)
+          continue
+        }
+        await deliver(s, event)
+      }
+    } catch {
+      // A failed pass ends this pump; the next stream connect starts another.
+    } finally {
+      s.pumping = false
+    }
+  }
+
+  // ---- the tools ----------------------------------------------------------
+
+  /** A reply's files: each read by the relay from `.parley/outbox/`, then stored for that thread. */
+  async function uploads(s: Session, input: ReplyToolInput): Promise<string[]> {
+    const ids: string[] = []
+    for (const path of input.attachments ?? []) {
+      let file: { bytes: Uint8Array; name: string }
+      try {
+        file = await op(s, "read", { path, max_bytes: store.files.maxBytes }, 60_000)
+      } catch (err) {
+        throw new OpError(
+          `Not attached: ${err instanceof OpError ? err.message : "that file could not be read"}. Nothing was sent.`,
+        )
+      }
+      ids.push(
+        store.files.botUpload(s.botId, input.thread_id, input.reply_token, file.bytes, file.name)
+          .id,
+      )
+    }
+    return ids
+  }
+
+  async function callTool(s: Session, name: BotToolName, input: unknown): Promise<unknown> {
+    const botId = s.botId
+    // A tool call means the session moved on: an approval still waiting in
+    // the owner's inbox was answered in the terminal.
+    store.expirePermissionAsks(botId)
+    switch (name) {
+      case "reply": {
+        const { attachments: _paths, ...rest } = input as ReplyToolInput
+        const ids = await uploads(s, input as ReplyToolInput)
+        return {
+          message: store.reply(botId, {
+            ...rest,
+            ...(ids.length > 0 ? { attachment_ids: ids } : {}),
+          }),
+        }
+      }
+      case "ask":
+        return store.ask(botId, input as typeof AskRequest.Type)
+      case "ask_withdraw":
+        return { withdrawn: store.askWithdraw(botId, input as typeof AskWithdrawRequest.Type) }
+      case "ask_resolve":
+        return { ask: store.askResolve(botId, input as typeof AskResolveRequest.Type) }
+      case "thread_read":
+        return store.threadRead(botId, input as typeof ThreadReadRequest.Type)
+      case "job_list":
+        return { jobs: store.jobs.list(botId) }
+      case "job_create":
+        return { job: store.jobs.create(botId, input as typeof CreateJobRequest.Type, "bot") }
+      case "job_update": {
+        const { job, ...patch } = input as typeof JobUpdateRequest.Type
+        return { job: store.jobs.update(botId, job, patch) }
+      }
+      case "job_delete":
+        store.jobs.delete(botId, (input as typeof JobDeleteRequest.Type).job)
+        return { deleted: true }
+    }
+  }
+
+  // ---- MCP, answered here -------------------------------------------------
+
+  async function request(
+    s: Session,
+    method: string,
+    params: Record<string, unknown>,
+    tooOld: string | undefined,
+  ): Promise<unknown> {
+    switch (method) {
+      case "initialize": {
+        s.permission = store.botConfig(s.botId).permission_relay && tooOld === undefined
+        const asked = params.protocolVersion
+        return {
+          protocolVersion:
+            typeof asked === "string" && MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[1],
+          capabilities: {
+            experimental: {
+              "claude/channel": {},
+              // Only a bot whose relay is on has its approvals sent here.
+              ...(s.permission ? { "claude/channel/permission": {} } : {}),
+            },
+            tools: {},
+          },
+          serverInfo: { name: "parley", version: VERSION },
+          instructions,
+        }
+      }
+      case "ping":
+        return {}
+      case "tools/list":
+        s.listedAt ??= Date.now()
+        return { tools }
+      case "tools/call": {
+        if (tooOld !== undefined) return toolText(tooOld, true)
+        const name = params.name
+        if (typeof name !== "string" || !Object.hasOwn(BotTools, name)) {
+          return toolText(`Unknown tool: ${String(name).slice(0, 80)}`, true)
+        }
+        const input = decode(BotTools[name as BotToolName].input, params.arguments ?? {})
+        if (input === undefined) {
+          return toolText(`The arguments do not fit ${name}'s input schema.`, true)
+        }
+        try {
+          return toolText(JSON.stringify(await callTool(s, name as BotToolName, input)))
+        } catch (err) {
+          if (err instanceof ApiError) {
+            return toolText(`Parley refused (${err.code}): ${err.message}`, true)
+          }
+          if (err instanceof OpError) return toolText(err.message, true)
+          return toolText("Parley could not do that just now. Try again shortly.", true)
+        }
+      }
+    }
+    throw new RpcError(-32601, "Method not found")
+  }
+
+  function notification(s: Session, method: string, params: unknown): void {
+    // Claude Code asks for a tool-use approval. Its words about the call are
+    // the session's own text; a request that does not fit is ignored, and the
+    // terminal's dialog stands either way.
+    if (method === "notifications/claude/channel/permission_request" && s.permission) {
+      const asked = decode(PermissionRequest, params)
+      if (asked === undefined) return
+      try {
+        store.permissionRequest(s.botId, asked)
+      } catch {}
+    }
+  }
+
+  /** One JSON-RPC message from Claude Code; the answer, or nothing for a notification. */
+  async function rpc(s: Session, raw: Uint8Array, tooOld: string | undefined): Promise<unknown> {
+    let msg: { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown }
+    try {
+      msg = JSON.parse(new TextDecoder().decode(raw))
+    } catch {
+      return { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }
+    }
+    if (typeof msg !== "object" || msg === null || typeof msg.method !== "string") return undefined
+    const params =
+      typeof msg.params === "object" && msg.params !== null
+        ? (msg.params as Record<string, unknown>)
+        : {}
+    if (msg.id === undefined || msg.id === null) {
+      notification(s, msg.method, params)
+      return undefined
+    }
+    try {
+      const result = await request(s, msg.method, params, tooOld)
+      if (msg.method === "tools/list") void pump(s)
+      return { jsonrpc: "2.0", id: msg.id, result }
+    } catch (err) {
+      const e = err instanceof RpcError ? err : new RpcError(-32603, "Internal error")
+      return { jsonrpc: "2.0", id: msg.id, error: { code: e.code, message: e.message } }
+    }
+  }
+
+  /**
+   * Whether this relay's protocol is one the server speaks: the words for the
+   * bot when it is not. No header at all is `/mcp`, which has no relay.
+   */
+  function skew(req: Request): string | undefined {
+    const m = /^(\d{1,4})\.(\d{1,4})$/.exec(req.headers.get("parley-relay-protocol") ?? "")
+    if (m && Number(m[1]) === RELAY_PROTOCOL.major) return undefined
+    const theirs = m ? `${m[1]}.${m[2]}` : "unknown"
+    return m && Number(m[1]) > RELAY_PROTOCOL.major
+      ? `This parley-relay speaks relay protocol ${theirs}, newer than this Parley server (${RELAY_PROTOCOL.major}.${RELAY_PROTOCOL.minor}): the server needs updating. Tell your owner; nothing was done.`
+      : `This parley-relay is too old for the Parley server (it speaks relay protocol ${theirs}; the server needs ${RELAY_PROTOCOL.major}.x): parley-relay needs updating. Tell your owner; nothing was done.`
+  }
+
+  // ---- the stream ---------------------------------------------------------
+
+  /** Opens a session's stream and makes it the one its bot's events go to. */
+  function stream(
+    req: Request,
+    s: Session,
+    fresh: boolean,
+    write: (frame: Frame) => string,
+    hello: string,
+  ): Response {
+    const cursor = /^([0-9a-f]{12}):(\d{1,12})$/.exec(req.headers.get("last-event-id") ?? "")
+    if (cursor && cursor[1] === epoch) {
+      const seen = Number(cursor[2])
+      s.frames = s.frames.filter((f) => f.seq > seen)
+    }
+    // A session this process has not seen before held its claims under
+    // another: what it had not confirmed is queued again, now.
+    if (fresh) store.releaseClaims(s.botId, s.id)
+    const prior = holders.get(s.botId)
+    if (prior && prior !== s) {
+      prior.stream?.close("replaced", "Another session for this bot connected.")
+      end(prior)
+    }
+    s.stream?.close()
+    holders.set(s.botId, s)
+    s.connectedAt = Date.now()
+    // Connected is connected, before anything is handed over.
+    store.touchChannel(s.botId)
+    const enc = new TextEncoder()
+    const signal = AbortSignal.any([req.signal, closing.signal])
+    let handle: StreamHandle
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        let open = true
+        const put = (text: string) => {
+          if (!open) return
+          try {
+            controller.enqueue(enc.encode(text))
+          } catch {
+            shut()
+          }
+        }
+        const keepalive = setInterval(() => put(": keepalive\n\n"), KEEPALIVE_MS)
+        const shut = () => {
+          if (!open) return
+          open = false
+          clearInterval(keepalive)
+          signal.removeEventListener("abort", shut)
+          if (s.stream === handle) s.stream = undefined
+          try {
+            controller.close()
+          } catch {}
+          wakeBot(s.botId)
+        }
+        handle = {
+          send: (frame) => put(write(frame)),
+          close(reason, message) {
+            if (reason) put(`event: closed\ndata: ${JSON.stringify({ reason, message })}\n\n`)
+            shut()
+          },
+        }
+        signal.addEventListener("abort", shut, { once: true })
+        put(hello)
+        for (const frame of s.frames) put(write(frame))
+        s.stream = handle
+        void pump(s)
+      },
+    })
+    return new Response(body, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    })
+  }
+
+  // ---- /relay/v1 ----------------------------------------------------------
+
+  async function relayRoutes(
+    req: Request,
+    url: URL,
+    path: string[],
+    auth: BotAuth,
+  ): Promise<Response> {
+    const [a, b, c] = path
+    if (a === "ops" && b !== undefined) return opRoutes(req, auth, b, c)
+    const id = req.headers.get("parley-relay-session") ?? ""
+    if (!SESSION_ID.test(id)) throw invalid()
+    const tooOld = skew(req)
+    if (a === "rpc" && b === undefined && req.method === "POST") {
+      const { s } = session(auth, id, "relay")
+      const answer = await rpc(s, await bytesOf(req, MAX_RPC), tooOld)
+      return answer === undefined ? empty(204) : json(200, answer)
+    }
+    if (a === "stream" && b === undefined && req.method === "GET") {
+      if (tooOld !== undefined) {
+        // No events for a relay the server cannot speak to; its tools say why.
+        return new Response(
+          `event: closed\ndata: ${JSON.stringify({ reason: "too_old", message: tooOld })}\n\n`,
+          {
+            status: 200,
+            headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" },
+          },
+        )
+      }
+      const { s, fresh } = session(auth, id, "relay")
+      // After a server restart the relay says how long ago the tools were listed.
+      const ready = url.searchParams.get("ready_ms")
+      if (ready !== null && /^\d{1,12}$/.test(ready)) s.listedAt ??= Date.now() - Number(ready)
+      return stream(
+        req,
+        s,
+        fresh,
+        (f) => `id: ${epoch}:${f.seq}\nevent: ${f.event}\ndata: ${f.data}\n\n`,
+        `event: hello\ndata: ${JSON.stringify({
+          epoch,
+          protocol: `${RELAY_PROTOCOL.major}.${RELAY_PROTOCOL.minor}`,
+        })}\n\n`,
+      )
+    }
+    if (a === "ack" && b === undefined && req.method === "POST") {
+      // The relay handled a frame. For an event, that is its delivery: the ack
+      // names the event itself, so it holds across a server restart.
+      let body: { id?: unknown; event_id?: unknown }
+      try {
+        body = JSON.parse(new TextDecoder().decode(await bytesOf(req, 4096)))
+      } catch {
+        throw invalid()
+      }
+      const at = /^([0-9a-f]{12}):(\d{1,12})$/.exec(typeof body.id === "string" ? body.id : "")
+      const s = sessions.get(`${auth.botId}:${id}`)
+      if (s && at && at[1] === epoch) {
+        const seq = Number(at[2])
+        s.lastSeen = Date.now()
+        s.frames = s.frames.filter((f) => f.seq > seq)
+        if (Number.isInteger(body.event_id)) store.ack(auth.botId, [body.event_id as number])
+        s.acks.get(seq)?.(true)
+      } else if (Number.isInteger(body.event_id)) {
+        store.ack(auth.botId, [body.event_id as number])
+      }
+      return json(200, { ok: true })
+    }
+    throw notFound()
+  }
+
+  /** A local operation's other half: the bytes of a file to write, and every operation's result. */
+  async function opRoutes(
+    req: Request,
+    auth: BotAuth,
+    opId: string,
+    sub?: string,
+  ): Promise<Response> {
+    const pending = ops.get(opId)
+    const mine = pending && pending.botId === auth.botId ? pending : undefined
+    if (sub === "data" && req.method === "GET") {
+      if (!mine || mine.kind !== "write" || !mine.data) throw notFound()
+      return new Response(mine.data as Uint8Array<ArrayBuffer>, {
+        status: 200,
+        headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" },
+      })
+    }
+    if (sub !== undefined || req.method !== "POST") throw notFound()
+    const failed = req.headers.get("parley-op-status") !== "ok"
+    if (!mine) {
+      // The server restarted under a watch's run: its report still counts.
+      if (!failed && (req.headers.get("content-type") ?? "").includes("json")) {
+        try {
+          const report = decode(
+            WatchReport,
+            JSON.parse(new TextDecoder().decode(await bytesOf(req, 256 * 1024))),
+          )
+          if (report) return json(200, store.jobs.report(auth.botId, report))
+        } catch (err) {
+          if (err instanceof ApiError) throw err
+        }
+      }
+      throw notFound()
+    }
+    ops.delete(opId)
+    clearTimeout(mine.timer)
+    try {
+      if (failed) {
+        const said = JSON.parse(new TextDecoder().decode(await bytesOf(req, 4096))) as {
+          error?: unknown
+        }
+        mine.reject(
+          new OpError(typeof said.error === "string" ? cleanAttr(said.error) : "it failed"),
+        )
+      } else if (mine.kind === "read") {
+        let name = req.headers.get("x-filename") ?? "file"
+        try {
+          name = decodeURIComponent(name)
+        } catch {}
+        mine.resolve({ bytes: await bytesOf(req, store.files.maxBytes), name })
+      } else {
+        mine.resolve(JSON.parse(new TextDecoder().decode(await bytesOf(req, 256 * 1024))))
+      }
+    } catch (err) {
+      mine.reject(
+        err instanceof ApiError && err.code === "too_large"
+          ? new OpError("that file is over the size limit")
+          : new OpError("the relay's answer could not be read"),
+      )
+    }
+    return json(200, { ok: true })
+  }
+
+  // ---- /mcp: streamable HTTP, for a bot with no relay ----------------------
+
+  async function mcpRoute(req: Request, auth: BotAuth): Promise<Response> {
+    const given = req.headers.get("mcp-session-id")
+    if (given !== null && !SESSION_ID.test(given)) throw invalid()
+    if (req.method === "POST") {
+      const raw = await bytesOf(req, MAX_RPC)
+      const id = given ?? `http-${randomBytes(12).toString("base64url")}`
+      const { s } = session(auth, id, "http")
+      const answer = await rpc(s, raw, undefined)
+      return answer === undefined
+        ? empty(202, { "Mcp-Session-Id": id })
+        : json(200, answer, { "Mcp-Session-Id": id })
+    }
+    if (given === null) throw invalid()
+    if (req.method === "GET") {
+      const { s, fresh } = session(auth, given, "http")
+      return stream(
+        req,
+        s,
+        fresh,
+        (f) => `id: ${epoch}:${f.seq}\nevent: message\ndata: ${f.data}\n\n`,
+        ": parley\n\n",
+      )
+    }
+    if (req.method === "DELETE") {
+      const s = sessions.get(`${auth.botId}:${given}`)
+      if (s) {
+        s.stream?.close()
+        end(s)
+      }
+      return empty(200)
+    }
+    throw notFound()
+  }
+
+  return {
+    async fetch(req, url, path) {
+      const h = req.headers.get("authorization") ?? ""
+      const auth = store.authBot(h.startsWith("Bearer ") ? h.slice(7).trim() : "")
+      if (!auth) throw unauthorized()
+      if (path[0] === "mcp" && path.length === 1) return mcpRoute(req, auth)
+      if (path[0] === "relay" && path[1] === "v1") return relayRoutes(req, url, path.slice(2), auth)
+      throw notFound()
+    },
+    close() {
+      clearInterval(reaper)
+      unsubscribe()
+      closing.abort()
+      for (const s of Array.from(sessions.values())) {
+        s.stream?.close()
+        end(s)
+      }
+      for (const [id, pending] of ops) {
+        clearTimeout(pending.timer)
+        pending.reject(new OpError("the server is stopping"))
+        ops.delete(id)
+      }
+    },
+  }
+}
