@@ -173,7 +173,7 @@ export class Parley {
       path.startsWith("/relay/") ||
       path.startsWith("/bot/v1/") ||
       path.startsWith("/hooks/jobs/") ||
-      (path === "/mcp" && /^Bearer pb_/.test(request.headers.get("authorization") ?? ""))
+      (path === "/mcp" && (request.headers.get("authorization") ?? "").startsWith("Bearer pb_"))
     return bot ? this.app.fetch(request) : undefined
   }
 

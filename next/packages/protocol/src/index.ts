@@ -144,31 +144,15 @@ export const BotSpec = Schema.Struct({
    * with permissions bypassed will use them. On unless turned off.
    */
   ownMcpOnly: Schema.Boolean,
-  /**
-   * Run the bot's shell commands in Claude Code's own sandbox: no reading of
-   * credential folders, no network beyond `shellHosts`, and no retry outside
-   * it. It wraps shell commands only; the file tools, MCP servers and the
-   * process itself are outside it, which is what a `sandbox` container is for.
-   */
-  shellSandbox: Schema.Boolean,
-  /** Hosts the bot's shell commands may reach, such as `github.com` or `*.npmjs.org`. */
-  shellHosts: Schema.Array(Schema.String),
   /** Whether lasso starts it and brings it back when it is gone. */
   autostart: Schema.Boolean,
   /**
    * Run it in an isb sandbox that holds only its folder. Lasso makes the
-   * sandbox and sets `machine` itself.
+   * sandbox and sets `machine` itself. This is a bot's isolation.
    */
   sandbox: Schema.Boolean,
   /** Loopback ports of this machine the sandbox may reach: its channel, its gateway. */
   forwards: Schema.Array(Schema.Number),
-  /**
-   * Environment for the bot's process. A value is a reference, never a secret:
-   * `op://vault/item/field` is read from 1Password at each launch,
-   * `fnox:NAME` from the fnox store in the bot's folder, `env:NAME` from
-   * lasso's own environment, and anything else is taken as written.
-   */
-  env: Schema.Record(Schema.String, Schema.String),
 })
 export type BotSpec = typeof BotSpec.Type
 
@@ -180,8 +164,42 @@ export const Bot = Schema.Struct({
   /** Its terminal while it runs. */
   terminal: Schema.NullOr(Schema.String),
   status: Schema.NullOr(TerminalStatus),
+  /** Why its last launch failed, while it has not started since. */
+  error: Schema.optional(Schema.NullOr(Schema.String)),
 })
 export type Bot = typeof Bot.Type
+
+/**
+ * One entry of a bot's environment, its folder's fnox store. Its value is
+ * never listed: `GET /api/bots/<name>/env/<key>` reveals it to the admin.
+ */
+export const BotEnvEntry = Schema.Struct({
+  name: Schema.String,
+  /** False only for a value kept by a `plain` provider, which is not encrypted. */
+  secret: Schema.Boolean,
+  /** The fnox provider that holds it, by name, when the store says. */
+  provider: Schema.NullOr(Schema.String),
+})
+export type BotEnvEntry = typeof BotEnvEntry.Type
+
+/**
+ * One server of a bot's `.mcp.json`, as lasso shows it: what runs or where it
+ * is, and the names of its environment and headers. A value is shown only
+ * when it names an entry of the bot's environment (`${NAME}`); anything else
+ * is `(set)`, since it may be a credential.
+ */
+export const BotMcpServer = Schema.Struct({
+  name: Schema.String,
+  kind: Schema.Literals(["stdio", "http", "sse", "other"]),
+  command: Schema.NullOr(Schema.String),
+  args: Schema.Array(Schema.String),
+  url: Schema.NullOr(Schema.String),
+  env: Schema.Record(Schema.String, Schema.String),
+  headers: Schema.Record(Schema.String, Schema.String),
+  /** Written by lasso when the bot was connected (parley, gate); changed only by connecting. */
+  managed: Schema.Boolean,
+})
+export type BotMcpServer = typeof BotMcpServer.Type
 
 /** Another machine herdr-core reaches, over ssh or a command. */
 export const Machine = Schema.Struct({

@@ -1,0 +1,264 @@
+// Everything lasso's UI can do is an action: a name, what it does in a
+// sentence, the `/api` route it is served at, the schema of its arguments,
+// and a plain function. The same table is served as `/api` routes and as
+// lasso's MCP tools, so a tool does exactly what the route does: the same
+// checks, the same refusals. Parley's actions are its own table
+// (`@parley/server`'s `personActions`), served the same two ways.
+//
+// A route's arguments are its path parameters, its query and its JSON body,
+// as one object; a tool's are that object. Streams and file bytes are not
+// actions (they are not one answer to one call) and stay routes of their own,
+// each named in `notActions` with the reason.
+import { personActions } from "@parley/server"
+import { Schema } from "effect"
+import type { Tool } from "./mcp.ts"
+
+export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
+
+/** A refusal with the HTTP status it is served with. */
+export class ActionError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message)
+  }
+}
+
+export interface LassoAction {
+  /** The tool's name. */
+  readonly name: string
+  readonly description: string
+  readonly method: Method
+  /** Below `/api/`; `:name` is a parameter. */
+  readonly path: string
+  /** Every argument, path parameters included. None means it takes none. */
+  readonly input?: Schema.Top
+  /** Names the UI sends for an argument over HTTP, mapped to the input's own. */
+  readonly aliases?: Readonly<Record<string, string>>
+  readonly status?: number
+  readonly run: (args: never) => unknown
+}
+
+/** One action, with its arguments typed by its schema. */
+export function action<S extends Schema.Top>(spec: {
+  name: string
+  description: string
+  method: Method
+  path: string
+  input: S
+  aliases?: Record<string, string>
+  status?: number
+  run: (args: S["Type"]) => unknown
+}): LassoAction
+export function action(spec: {
+  name: string
+  description: string
+  method: Method
+  path: string
+  status?: number
+  run: () => unknown
+}): LassoAction
+export function action(spec: LassoAction): LassoAction {
+  return spec
+}
+
+/**
+ * Routes under `/api` that are not actions, each with why. The parity test
+ * fails on any other route that no action serves.
+ */
+export const notActions: ReadonlyArray<{ readonly path: string; readonly why: string }> = [
+  { path: "fleet", why: "with Accept: text/event-stream it is the fleet's live stream" },
+  { path: "parley/stream", why: "parley's live stream of events" },
+  { path: "parley/attachments", why: "a file's bytes, up or down" },
+  { path: "gate", why: "gate's own admin API, passed through; gate retires (TASKS Decisions)" },
+]
+
+export const fields = <F extends Schema.Struct.Fields>(f: F) => Schema.Struct(f)
+
+/** An argument's text, required. */
+export const text = Schema.String
+
+/** The action a request names, and its path parameters. */
+export function matchAction(
+  actions: ReadonlyArray<LassoAction>,
+  method: string,
+  segments: ReadonlyArray<string>,
+): { action: LassoAction; params: Record<string, string> } | undefined {
+  for (const one of actions) {
+    if (one.method !== method) continue
+    const want = one.path.split("/")
+    if (want.length !== segments.length) continue
+    const params: Record<string, string> = {}
+    let ok = true
+    for (let i = 0; i < want.length; i++) {
+      const w = want[i] as string
+      const got = segments[i] as string
+      if (w.startsWith(":")) params[w.slice(1)] = got
+      else if (w !== got) ok = false
+    }
+    if (ok) return { action: one, params }
+  }
+  return undefined
+}
+
+/** Decodes an action's arguments, refusing what does not fit its schema. */
+export function decodeArgs(one: LassoAction, raw: Record<string, unknown>): unknown {
+  if (!one.input) return {}
+  try {
+    // oxlint-disable-next-line typescript/no-explicit-any -- every action schema is context-free
+    return Schema.decodeUnknownSync(one.input as any)(raw)
+  } catch (error) {
+    const why = error instanceof Error ? error.message.split("\n").slice(0, 4).join(" ") : ""
+    throw new ActionError(`invalid arguments for ${one.name}: ${why}`, 400)
+  }
+}
+
+export async function runAction(one: LassoAction, raw: Record<string, unknown>): Promise<unknown> {
+  return (one.run as (args: unknown) => unknown)(decodeArgs(one, raw))
+}
+
+const statusOf = (error: unknown): number => {
+  const status = (error as { status?: unknown } | null)?.status
+  return typeof status === "number" && status >= 400 && status < 600 ? status : 502
+}
+
+/**
+ * `/api/<segments>` through the table: undefined when no action is there.
+ * The arguments are the query, then the body, then the path's parameters,
+ * which nothing else can override.
+ */
+export async function serveAction(
+  request: Request,
+  url: URL,
+  segments: ReadonlyArray<string>,
+  actions: ReadonlyArray<LassoAction>,
+): Promise<Response | undefined> {
+  const found = matchAction(actions, request.method, segments)
+  if (!found) return undefined
+  const raw: Record<string, unknown> = {}
+  for (const [key, value] of url.searchParams) raw[key] = value
+  if (request.method !== "GET") {
+    const body = await request.text()
+    if (body.trim() !== "") {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(body)
+      } catch {
+        return Response.json({ error: "expected JSON" }, { status: 400 })
+      }
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        return Response.json({ error: "expected a JSON object" }, { status: 400 })
+      }
+      Object.assign(raw, parsed)
+    }
+  }
+  for (const [from, to] of Object.entries(found.action.aliases ?? {})) {
+    if (raw[from] !== undefined && raw[to] === undefined) raw[to] = raw[from]
+    delete raw[from]
+  }
+  Object.assign(raw, found.params)
+  try {
+    const out = await runAction(found.action, raw)
+    return Response.json(out ?? { ok: true }, { status: found.action.status ?? 200 })
+  } catch (error) {
+    return Response.json(
+      { error: error instanceof Error ? error.message : "failed" },
+      { status: statusOf(error) },
+    )
+  }
+}
+
+/** A tool input's JSON Schema, closed to unknown properties. */
+export function inputSchema(schema: Schema.Top | undefined): Record<string, unknown> {
+  if (!schema) return { type: "object", properties: {}, additionalProperties: false }
+  const doc = Schema.toJsonSchemaDocument(schema).schema as Record<string, unknown>
+  if (doc.type !== "object") return { type: "object", properties: {}, additionalProperties: false }
+  return { ...doc, additionalProperties: false }
+}
+
+const textOf = (out: unknown): string =>
+  typeof out === "string" ? out : JSON.stringify(out ?? { ok: true }, null, 2)
+
+/** The table as MCP tools: one per action, its schema its input. */
+export function actionTools(actions: ReadonlyArray<LassoAction>): ReadonlyArray<Tool> {
+  return actions.map((one) => ({
+    name: one.name,
+    description: one.description,
+    inputSchema: inputSchema(one.input),
+    run: async (args) => textOf(await runAction(one, args)),
+  }))
+}
+
+/** Parley's People API, below `/api/parley/`, as lasso's administrator. */
+export type ParleyDoor = (request: Request, rest: string) => Promise<Response>
+
+/** The tool name of one of parley's actions. */
+export const parleyToolName = (name: string): string => `parley_${name}`
+
+/**
+ * Parley's person actions as tools, each served through `/api/parley` itself,
+ * so a tool and the route are one code path. A tool's arguments are the
+ * route's path parameters, its query and its body's fields.
+ */
+export function parleyTools(door: ParleyDoor): ReadonlyArray<Tool> {
+  return personActions.map((one) => {
+    const params = one.path
+      .split("/")
+      .filter((part) => part.startsWith(":"))
+      .map((part) => part.slice(1))
+    const query = one.query ?? []
+    const body = one.input as (Schema.Top & { fields?: Schema.Struct.Fields }) | undefined
+    const bodyFields: Schema.Struct.Fields = body?.fields ?? (body ? { body } : {})
+    const input = Schema.Struct({
+      ...Object.fromEntries(params.map((name) => [name, Schema.String])),
+      ...Object.fromEntries(query.map((name) => [name, Schema.optionalKey(Schema.String)])),
+      ...bodyFields,
+    })
+    return {
+      name: parleyToolName(one.name),
+      description: `Parley, as lasso's administrator: ${one.description}`,
+      inputSchema: inputSchema(input),
+      run: async (args) => {
+        const path = one.path
+          .split("/")
+          .map((part) =>
+            part.startsWith(":") ? encodeURIComponent(String(args[part.slice(1)] ?? "")) : part,
+          )
+          .join("/")
+        const search = new URLSearchParams()
+        for (const name of query) {
+          if (args[name] !== undefined) search.set(name, String(args[name]))
+        }
+        const sent: Record<string, unknown> = {}
+        for (const [key, value] of Object.entries(args)) {
+          if (!params.includes(key) && !query.includes(key)) sent[key] = value
+        }
+        const payload = body && !body.fields ? sent.body : sent
+        const url = `http://lasso.internal/api/parley/${path}${search.size > 0 ? `?${search}` : ""}`
+        const answer = await door(
+          new Request(url, {
+            method: one.method,
+            ...(one.input
+              ? {
+                  body: JSON.stringify(payload ?? {}),
+                  headers: { "content-type": "application/json" },
+                }
+              : {}),
+          }),
+          `/${path}`,
+        )
+        const parsed = (await answer.json().catch(() => ({}))) as {
+          error?: { message?: string } | string
+        }
+        if (!answer.ok) {
+          const error = parsed.error
+          throw new Error(
+            typeof error === "string" ? error : (error?.message ?? `failed (${answer.status})`),
+          )
+        }
+        return JSON.stringify(parsed, null, 2)
+      },
+    }
+  })
+}

@@ -13,12 +13,9 @@ const bot = (folder: string, more: Partial<BotSpec> = {}): BotSpec => ({
   channel: null,
   args: [],
   ownMcpOnly: true,
-  shellSandbox: false,
-  shellHosts: [],
   autostart: true,
   sandbox: false,
   forwards: [],
-  env: {},
   ...more,
 })
 

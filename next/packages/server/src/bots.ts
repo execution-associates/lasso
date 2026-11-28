@@ -5,6 +5,7 @@
 import type { Database } from "bun:sqlite"
 import { isAbsolute } from "node:path"
 import type { Bot, BotSpec, Fleet, Terminal } from "@lasso/protocol"
+import type { BotEnvironment } from "./fnox.ts"
 
 export const botLabel = "lasso.bot"
 
@@ -29,13 +30,22 @@ interface Row {
   started: number
   sandbox: number
   forwards: string
+  /**
+   * References (`op://…`, `env:NAME`, `fnox:NAME`, or a value as written)
+   * from before a bot's environment was its fnox store. The first launch
+   * writes each into the store and drops it; nothing else reads them.
+   */
   env: string
-  shell_sandbox: number
-  shell_hosts: string
   own_mcp_only: number
   profile: string | null
   channels: string
 }
+
+/** A bot's environment, its folder's fnox store (`fnox.ts`). */
+export type Environment = Pick<
+  BotEnvironment,
+  "exists" | "list" | "set" | "get" | "remove" | "launch" | "portable"
+>
 
 /** What the supervisor needs from herdr-core, so tests can stand in for it. */
 export interface Core {
@@ -53,11 +63,14 @@ export interface Core {
    * gateway's skills native to Claude Code and what follows model profiles.
    */
   readonly mod: (spec: BotSpec) => Promise<string | null>
-  /** Turns a bot's env references into values, at launch and nowhere else. */
-  readonly resolve: (
-    env: Readonly<Record<string, string>>,
-    folder: string,
-  ) => Promise<Record<string, string>>
+  /**
+   * The bot's environment: driven on this machine for a bot here, inside its
+   * sandbox for a sandboxed one. Undefined for a bot on another machine,
+   * whose store is that machine's and which starts with what it has there.
+   */
+  readonly environment: (spec: BotSpec) => Environment | undefined
+  /** Reads an `op://` or `env:` reference once, for the migration only. */
+  readonly resolveOnce: (reference: string) => Promise<string>
 }
 
 /** The bot's folder as its sandbox sees it. */
@@ -78,59 +91,15 @@ const specOf = (row: Row): BotSpec => ({
   autostart: row.autostart === 1,
   sandbox: row.sandbox === 1,
   forwards: JSON.parse(row.forwards) as ReadonlyArray<number>,
-  env: JSON.parse(row.env) as Record<string, string>,
   ownMcpOnly: row.own_mcp_only === 1,
-  shellSandbox: row.shell_sandbox === 1,
-  shellHosts: JSON.parse(row.shell_hosts) as ReadonlyArray<string>,
 })
-
-// Where credentials live in a home directory. A sandboxed shell command may
-// not read these, whatever else of the machine it can.
-const credentialPaths = [
-  "~/.ssh",
-  "~/.aws",
-  "~/.gnupg",
-  "~/.kube",
-  "~/.netrc",
-  "~/.docker",
-  "~/.cloudflared",
-  "~/.config/op",
-  "~/.config/gh",
-  "~/.config/gcloud",
-  "~/.config/fnox",
-  "~/.config/rclone",
-  "~/.claude/.credentials.json",
-  "~/.lasso",
-]
-
-/**
- * Claude Code's settings for a bot whose shell commands are sandboxed. The
- * sandbox must start or the command fails, a command cannot be retried
- * outside it, and only the named hosts are reachable: in bypass mode an
- * unlisted host would otherwise be allowed without anyone being asked.
- */
-export function shellSandboxSettings(spec: BotSpec): Record<string, unknown> {
-  return {
-    sandbox: {
-      enabled: true,
-      failIfUnavailable: true,
-      allowUnsandboxedCommands: false,
-      autoAllowBashIfSandboxed: true,
-      network: { strictAllowlist: true, allowedDomains: [...spec.shellHosts] },
-      filesystem: { denyRead: credentialPaths },
-      credentials: {
-        envVars: Object.keys(spec.env).map((name) => ({ name, mode: "deny" })),
-      },
-    },
-  }
-}
 
 /** Every channel of a bot, its main one first, each once. */
 export const channelsOf = (spec: BotSpec): ReadonlyArray<string> => [
   ...new Set([...(spec.channel ? [spec.channel] : []), ...(spec.channels ?? [])]),
 ]
 
-/** How a bot is launched. A bot that has run before resumes its conversation. */
+/** How a bot's session is started. A bot that has run before resumes its conversation. */
 export function botArgv(
   spec: BotSpec,
   resume: boolean,
@@ -149,7 +118,6 @@ export function botArgv(
       : []),
     // The bot's folder is its working directory, on this machine or in its sandbox.
     ...(spec.ownMcpOnly ? ["--strict-mcp-config", "--mcp-config", ".mcp.json"] : []),
-    ...(spec.shellSandbox ? ["--settings", JSON.stringify(shellSandboxSettings(spec))] : []),
     ...spec.args,
   ]
 }
@@ -164,6 +132,8 @@ interface Attempt {
 
 export class Bots {
   private readonly attempts = new Map<string, Attempt>()
+  /** Why each bot's last launch failed, until one takes. */
+  private readonly errors = new Map<string, string>()
   // One launch per bot at a time: a second asker waits for the first.
   private readonly launching = new Map<string, Promise<string | null>>()
   private ticking = false
@@ -185,8 +155,34 @@ export class Bots {
         held: row.held === 1,
         terminal: terminal?.address ?? null,
         status: terminal?.status ?? null,
+        error: terminal ? null : (this.errors.get(row.name) ?? null),
       }
     })
+  }
+
+  /** One bot, as `list` shows it. */
+  get(name: string): Bot {
+    const found = this.list().find((one) => one.name === name)
+    if (!found) throw new BotError("no such bot", 404)
+    return found
+  }
+
+  /** A bot's settings. */
+  spec(name: string): BotSpec {
+    return specOf(this.row(name))
+  }
+
+  /** A bot's environment, or a refusal saying why lasso does not keep it. */
+  environment(name: string): Environment {
+    const spec = this.spec(name)
+    const env = this.core.environment(spec)
+    if (!env) {
+      throw new BotError(
+        `${name} runs on ${spec.machine}, which keeps its own fnox store; lasso keeps the stores of bots on this machine and in their own sandboxes`,
+        409,
+      )
+    }
+    return env
   }
 
   /** Creates a bot, or replaces the settings of the one with that name. */
@@ -215,28 +211,18 @@ export class Bots {
     if (profile !== null && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(profile)) {
       throw new BotError("a profile is a profile's name, or none", 400)
     }
-    const shellHosts = (Array.isArray(input.shellHosts) ? input.shellHosts : []).map(String)
-    // A bare `*` would allow every host, which is the opposite of the point.
-    if (shellHosts.some((host) => !/^(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d+)?$/i.test(host))) {
-      throw new BotError("a shell host is a name such as github.com or *.npmjs.org", 400)
-    }
-    const env: Record<string, string> = {}
-    for (const [key, value] of Object.entries(input.env ?? {})) {
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-        throw new BotError(`${key} is not an environment variable name`, 400)
-      }
-      env[key] = String(value)
-    }
+    // A bot's environment is its fnox store, set through its own routes: a
+    // settings save never touches it, nor the references a bot from before
+    // still has waiting to be moved into its store.
     this.db
       .query(
         `INSERT INTO bots (name, folder, machine, model, channel, args, autostart, sandbox,
-           forwards, env, shell_sandbox, shell_hosts, own_mcp_only, profile, channels, created_ms)
+           forwards, own_mcp_only, profile, channels, created_ms)
          VALUES ($name, $folder, $machine, $model, $channel, $args, $autostart, $sandbox,
-           $forwards, $env, $shellSandbox, $shellHosts, $ownMcpOnly, $profile, $channels, $now)
+           $forwards, $ownMcpOnly, $profile, $channels, $now)
          ON CONFLICT (name) DO UPDATE SET folder = $folder, machine = $machine, model = $model,
            channel = $channel, args = $args, autostart = $autostart, sandbox = $sandbox,
-           forwards = $forwards, env = $env, shell_sandbox = $shellSandbox,
-           shell_hosts = $shellHosts, own_mcp_only = $ownMcpOnly, profile = $profile, channels = $channels`,
+           forwards = $forwards, own_mcp_only = $ownMcpOnly, profile = $profile, channels = $channels`,
       )
       .run({
         name,
@@ -249,9 +235,6 @@ export class Bots {
         autostart: input.autostart === false ? 0 : 1,
         sandbox: sandbox ? 1 : 0,
         forwards: JSON.stringify(forwards),
-        env: JSON.stringify(env),
-        shellSandbox: input.shellSandbox === true ? 1 : 0,
-        shellHosts: JSON.stringify(shellHosts),
         ownMcpOnly: input.ownMcpOnly === false ? 0 : 1,
         profile,
         channels: JSON.stringify(channels),
@@ -264,6 +247,43 @@ export class Bots {
     await this.stop(name)
     this.db.query("DELETE FROM bots WHERE name = $name").run({ name })
     this.attempts.delete(name)
+    this.errors.delete(name)
+  }
+
+  /**
+   * Restarts a bot: its session ends and it comes back resumed. A held bot is
+   * started again, since a restart is asking for it to run.
+   */
+  async restart(name: string): Promise<string | null> {
+    const row = this.row(name)
+    this.db.query("UPDATE bots SET held = 1 WHERE name = $name").run({ name })
+    const terminal = this.terminalOf(name, row.machine, this.core.fleet())
+    if (terminal) await this.core.kill(terminal.address)
+    return this.start(name)
+  }
+
+  /**
+   * Makes a bot on this machine a sandboxed one, stopped: its settings say
+   * `sandbox` and its store, which travels with its folder, must be one a
+   * sandbox can decrypt. Whoever asked starts it again once whatever it is
+   * connected to has been pointed into the sandbox.
+   */
+  async toSandbox(name: string): Promise<BotSpec> {
+    const spec = this.spec(name)
+    if (spec.sandbox) throw new BotError(`${name} is already in its own sandbox`, 409)
+    if (spec.machine !== null) {
+      throw new BotError(
+        `${name} runs on ${spec.machine}; only a bot on this machine moves into a sandbox`,
+        409,
+      )
+    }
+    const pending = Object.keys(JSON.parse(this.row(name).env) as Record<string, string>)
+    if (pending.length > 0) await this.migrate(this.row(name), spec)
+    const env = this.core.environment(spec)
+    const refusal = await env?.portable()
+    if (refusal) throw new BotError(`${name}: ${refusal}`, 409)
+    await this.stop(name)
+    return this.save({ ...spec, sandbox: true })
   }
 
   /** Starts a bot now and lets the supervisor keep it running again. */
@@ -356,7 +376,18 @@ export class Bots {
   private launch(row: Row): Promise<string | null> {
     const inFlight = this.launching.get(row.name)
     if (inFlight) return inFlight
-    const launch = this.launchOnce(row).finally(() => this.launching.delete(row.name))
+    const launch = this.launchOnce(row)
+      .then(
+        (address) => {
+          this.errors.delete(row.name)
+          return address
+        },
+        (error: unknown) => {
+          this.errors.set(row.name, error instanceof Error ? error.message : "could not start")
+          throw error
+        },
+      )
+      .finally(() => this.launching.delete(row.name))
     this.launching.set(row.name, launch)
     return launch
   }
@@ -380,13 +411,19 @@ export class Bots {
     this.attempts.set(row.name, attempt)
     const spec = specOf(row)
     const machine = spec.sandbox ? await this.core.sandbox(spec) : row.machine
+    await this.migrate(row, spec)
+    // Its environment is its fnox store: the session runs under `fnox exec`.
+    const store = await this.core.environment(spec)?.launch()
     const params: Record<string, unknown> = {
-      argv: botArgv(spec, resume, await this.core.mod(spec).catch(() => null)),
+      argv: [
+        ...(store?.argv ?? []),
+        ...botArgv(spec, resume, await this.core.mod(spec).catch(() => null)),
+      ],
       cwd: spec.sandbox ? sandboxFolder : row.folder,
       labels: { "lasso.kind": "bot", [botLabel]: row.name },
     }
     if (machine) params.on = machine
-    const env = await this.core.resolve(spec.env, row.folder)
+    const env: Record<string, string> = { ...store?.env }
     // The mod follows this profile for the bot's session instead of the active one.
     if (spec.profile) env.LASSO_MODEL_PROFILE = spec.profile
     if (Object.keys(env).length > 0) params.env = env
@@ -400,6 +437,42 @@ export class Bots {
     }
     if (ran.address && channelsOf(spec).length > 0) void this.confirmChannel(ran.address)
     return ran.address ?? null
+  }
+
+  /**
+   * Moves the references a bot had from before into its fnox store, once:
+   * each is read, written into the store under its variable's name, and
+   * dropped, one at a time, so a failure keeps only what is still to move.
+   * `fnox:NAME` is already in the store; under another name it is copied. A
+   * value that was written as it is goes in as not secret. An `op://` value
+   * is copied, so it no longer follows 1Password when it changes there.
+   */
+  private async migrate(row: Row, spec: BotSpec): Promise<void> {
+    const pending = JSON.parse(row.env) as Record<string, string>
+    if (Object.keys(pending).length === 0) return
+    const env = this.core.environment(spec)
+    if (!env) {
+      throw new BotError(
+        `${row.name} still has environment references (${Object.keys(pending).join(", ")}) from before its environment was its fnox store, and it runs on ${row.machine}, where lasso does not keep stores: put them in its fnox store there`,
+        409,
+      )
+    }
+    const keep = (left: Record<string, string>) =>
+      this.db
+        .query("UPDATE bots SET env = $env WHERE name = $name")
+        .run({ name: row.name, env: JSON.stringify(left) })
+    for (const [name, reference] of Object.entries(pending)) {
+      if (reference.startsWith("fnox:") && reference.slice(5) !== name) {
+        await env.set(name, await env.get(reference.slice(5)), true)
+      } else if (reference.startsWith("op://") || reference.startsWith("env:")) {
+        await env.set(name, await this.core.resolveOnce(reference), true)
+      } else if (!reference.startsWith("fnox:")) {
+        await env.set(name, reference, false)
+      }
+      delete pending[name]
+      keep(pending)
+    }
+    row.env = "{}"
   }
 
   // Loading a development channel opens a warning that reports no status and

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { Fleet, Terminal } from "@lasso/protocol"
-import { BotError, Bots, botArgv, type Core, shellSandboxSettings } from "../src/bots.ts"
+import { BotError, Bots, botArgv, type Core, type Environment } from "../src/bots.ts"
 import { openStore } from "../src/store.ts"
 
 const terminal = (address: string, bot: string): Terminal => ({
@@ -27,6 +27,42 @@ function world() {
   let gate: Promise<void> | null = null
   const terminals: Array<Terminal> = []
   const runs: Array<Record<string, unknown>> = []
+  // Each bot's fnox store, faked: its entries, and whether it can go into a sandbox.
+  const stores = new Map<string, Map<string, { value: string; secret: boolean }>>()
+  const unportable = new Map<string, string>()
+  const environment = (name: string): Environment => {
+    const entries = () => {
+      const found = stores.get(name) ?? new Map()
+      stores.set(name, found)
+      return found
+    }
+    return {
+      exists: () => stores.has(name),
+      list: async () =>
+        [...entries()].map(([key, one]) => ({
+          name: key,
+          secret: one.secret,
+          provider: one.secret ? "lasso" : "plain",
+        })),
+      set: async (key, value, secret = true) => {
+        entries().set(key, { value, secret })
+        return { name: key, secret, provider: secret ? "lasso" : "plain" }
+      },
+      get: async (key) => {
+        const one = stores.get(name)?.get(key)
+        if (!one) throw new Error(`no ${key}`)
+        return one.value
+      },
+      remove: async (key) => {
+        stores.get(name)?.delete(key)
+      },
+      launch: async () =>
+        stores.has(name)
+          ? { argv: ["fnox", "exec", "--"], env: { FNOX_AGE_KEY_FILE: `/keys/${name}.txt` } }
+          : undefined,
+      portable: async () => unportable.get(name),
+    }
+  }
   const core: Core = {
     connected: () => connected,
     fleet: (): Fleet => ({ core: "test", connected, terminals }),
@@ -49,12 +85,17 @@ function world() {
     keys: async () => {},
     sandbox: async (bot) => `lasso-bot-${bot.name}`,
     mod: async (bot) => (bot.name === "modded" ? "/opt/mod" : null),
-    resolve: async (env) =>
-      Object.fromEntries(Object.entries(env).map(([key, value]) => [key, `resolved(${value})`])),
+    environment: (spec) =>
+      spec.machine !== null && !spec.sandbox ? undefined : environment(spec.name),
+    resolveOnce: async (reference) => `resolved(${reference})`,
   }
-  const bots = new Bots(openStore(":memory:"), core, () => clock, 5)
+  const db = openStore(":memory:")
+  const bots = new Bots(db, core, () => clock, 5)
   return {
     bots,
+    db,
+    stores,
+    unportable,
     runs,
     terminals,
     advance: (ms: number) => (clock += ms),
@@ -89,9 +130,6 @@ test("the launch resumes only a bot that has run, and carries model, channel and
     autostart: true,
     sandbox: false,
     forwards: [],
-    env: {},
-    shellSandbox: false,
-    shellHosts: [],
     ownMcpOnly: false,
   }
   expect(botArgv(full, false)).toEqual([
@@ -197,52 +235,115 @@ test("a bot on a machine runs there, and is found only there", async () => {
   expect(bots.list()[0]?.terminal).toBe("sandbox/t1")
 })
 
-test("a sandboxed bot runs in its sandbox's folder with its env resolved at launch only", async () => {
-  const { bots, runs } = world()
+test("a sandboxed bot runs in its sandbox's folder, under fnox once it has a store", async () => {
+  const { bots, runs, stores } = world()
   const saved = bots.save({
     name: "boxed",
     folder: "/home/x/bots/boxed",
     machine: "ignored",
     sandbox: true,
     forwards: [28787],
-    env: { CLAUDE_CODE_OAUTH_TOKEN: "op://vault/item/token" },
   })
   expect(saved.machine).toBe("lasso-bot-boxed")
-  expect(saved.env).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "op://vault/item/token" })
   await bots.tick()
-  expect(runs[0]).toMatchObject({
-    on: "lasso-bot-boxed",
-    cwd: "/home/dev/bot",
-    env: { CLAUDE_CODE_OAUTH_TOKEN: "resolved(op://vault/item/token)" },
-  })
-  expect(JSON.stringify(bots.list())).not.toContain("resolved(")
-  expect(() => bots.save({ name: "x", folder: "/b", env: { "BAD NAME": "v" } })).toThrow()
+  expect(runs[0]).toMatchObject({ on: "lasso-bot-boxed", cwd: "/home/dev/bot", argv: mine })
+  expect(runs[0]?.env).toBeUndefined()
+  await bots.environment("boxed").set("CLAUDE_CODE_OAUTH_TOKEN", "tok")
+  await bots.restart("boxed")
+  expect(runs[1]?.argv).toEqual(["fnox", "exec", "--", "claude", "--continue", ...mine.slice(1)])
+  expect(runs[1]?.env).toEqual({ FNOX_AGE_KEY_FILE: "/keys/boxed.txt" })
+  expect(JSON.stringify(runs)).not.toContain("tok")
+  expect(stores.get("boxed")?.get("CLAUDE_CODE_OAUTH_TOKEN")?.value).toBe("tok")
   expect(() => bots.save({ name: "x", folder: "/b", forwards: [0] })).toThrow()
 })
 
-test("a shell-sandboxed bot is launched with settings that cannot be talked out of", () => {
-  const { bots } = world()
-  const saved = bots.save({
-    name: "guarded",
-    folder: "/bots/guarded",
-    shellSandbox: true,
-    shellHosts: ["github.com", "*.npmjs.org"],
-    env: { GH_TOKEN: "fnox:GH_TOKEN" },
+test("references a bot had are moved into its store at its first launch, and dropped", async () => {
+  const { bots, db, runs, stores } = world()
+  bots.save({ name: "old", folder: "/bots/old" })
+  bots.save({ name: "old", folder: "/bots/old", model: "opus" })
+  db.query("UPDATE bots SET env = ? WHERE name = 'old'").run(
+    JSON.stringify({
+      GH_TOKEN: "fnox:GH_TOKEN",
+      COPY: "fnox:GH_TOKEN",
+      OAUTH: "op://vault/item/token",
+      HOME_URL: "env:HOME_URL",
+      MODE: "quiet",
+    }),
+  )
+  stores.set("old", new Map([["GH_TOKEN", { value: "gh", secret: true }]]))
+  await bots.tick()
+  expect(Object.fromEntries(stores.get("old") ?? [])).toEqual({
+    GH_TOKEN: { value: "gh", secret: true },
+    COPY: { value: "gh", secret: true },
+    OAUTH: { value: "resolved(op://vault/item/token)", secret: true },
+    HOME_URL: { value: "resolved(env:HOME_URL)", secret: true },
+    MODE: { value: "quiet", secret: false },
   })
-  const argv = botArgv(saved, false)
-  const settings = JSON.parse(argv[argv.indexOf("--settings") + 1] ?? "{}")
-  expect(settings).toEqual(shellSandboxSettings(saved))
-  expect(settings.sandbox).toMatchObject({
-    enabled: true,
-    failIfUnavailable: true,
-    allowUnsandboxedCommands: false,
-    network: { strictAllowlist: true, allowedDomains: ["github.com", "*.npmjs.org"] },
-    credentials: { envVars: [{ name: "GH_TOKEN", mode: "deny" }] },
-  })
-  expect(settings.sandbox.filesystem.denyRead).toContain("~/.ssh")
-  expect(botArgv({ ...saved, shellSandbox: false }, false)).not.toContain("--settings")
-  expect(() => bots.save({ name: "x", folder: "/b", shellHosts: ["*"] })).toThrow()
-  expect(() => bots.save({ name: "x", folder: "/b", shellHosts: ["evil.com/path"] })).toThrow()
+  expect(db.query<{ env: string }, []>("SELECT env FROM bots WHERE name = 'old'").get()?.env).toBe(
+    "{}",
+  )
+  expect(runs[0]?.argv).toEqual([
+    "fnox",
+    "exec",
+    "--",
+    "claude",
+    "--model",
+    "opus",
+    ...mine.slice(1),
+  ])
+  // A settings save never touches the store nor what is waiting to move.
+  expect(JSON.stringify(bots.list())).not.toContain("resolved(")
+})
+
+test("a bot elsewhere with references left is not started, and says why", async () => {
+  const { bots, db, runs } = world()
+  bots.save({ name: "far", folder: "/home/me/far", machine: "box" })
+  db.query("UPDATE bots SET env = ? WHERE name = 'far'").run(JSON.stringify({ A: "env:A" }))
+  await bots.tick()
+  expect(runs.length).toBe(0)
+  expect(bots.get("far").error).toContain("from before its environment was its fnox store")
+  expect(() => bots.environment("far")).toThrow(BotError)
+})
+
+test("a host bot moves into a sandbox only with a store a sandbox can decrypt", async () => {
+  const { bots, unportable, terminals } = world()
+  bots.save({ name: "home", folder: "/bots/home" })
+  await bots.tick()
+  expect(terminals.length).toBe(1)
+  unportable.set("home", "its provider op (1password) cannot go")
+  await expect(bots.toSandbox("home")).rejects.toThrow("cannot go")
+  expect(terminals.length).toBe(1)
+  unportable.delete("home")
+  const moved = await bots.toSandbox("home")
+  expect(moved).toMatchObject({ sandbox: true, machine: "lasso-bot-home" })
+  expect(bots.get("home")).toMatchObject({ held: true, terminal: null })
+  await expect(bots.toSandbox("home")).rejects.toThrow("already")
+  bots.save({ name: "far", folder: "/f", machine: "box" })
+  await expect(bots.toSandbox("far")).rejects.toThrow("only a bot on this machine")
+})
+
+test("a launch that fails is said on the bot until one takes", async () => {
+  const { bots, setFail, advance } = world()
+  bots.save(spec)
+  setFail(true)
+  await bots.tick()
+  expect(bots.get("jess").error).toBe("cannot start")
+  setFail(false)
+  advance(5_000)
+  await bots.tick()
+  expect(bots.get("jess")).toMatchObject({ error: null, terminal: "t1" })
+})
+
+test("a restart ends the session and resumes it, also for a held bot", async () => {
+  const { bots, runs, terminals } = world()
+  bots.save(spec)
+  await bots.tick()
+  await bots.stop("jess")
+  expect(terminals.length).toBe(0)
+  await bots.restart("jess")
+  expect(terminals.length).toBe(1)
+  expect(runs.at(-1)?.argv).toContain("--continue")
+  expect(bots.get("jess").held).toBe(false)
 })
 
 test("a bot inherits the person's connectors only when that is turned off on purpose", () => {

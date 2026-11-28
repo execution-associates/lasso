@@ -1,34 +1,22 @@
-// Secret references. Lasso stores where a secret lives, never the secret:
-// `op://vault/item/field` is read from 1Password with the `op` CLI,
-// `fnox:NAME` from the fnox store in the bot's own folder, and `env:NAME`
-// from lasso's own environment. A resolved value goes to the one
-// process that needs it and is never logged, stored or returned.
+// Secret references, for lasso's own secrets (gate's admin token, a model
+// provider's key). Lasso stores where a secret lives, never the secret:
+// `op://vault/item/field` is read from 1Password with the `op` CLI and
+// `env:NAME` from lasso's own environment. A resolved value goes to the one
+// place that needs it and is never logged, stored or returned.
+//
+// A bot's environment is not a reference: it is the bot's own fnox store
+// (`fnox.ts`). References a bot had from before are read here once, when they
+// are moved into its store.
 
 export class SecretError extends Error {}
 
-const read = async (argv: ReadonlyArray<string>, cwd?: string): Promise<string | undefined> => {
-  const child = Bun.spawn([...argv], {
-    ...(cwd ? { cwd } : {}),
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "ignore",
-  })
+const read = async (argv: ReadonlyArray<string>): Promise<string | undefined> => {
+  const child = Bun.spawn([...argv], { stdin: "ignore", stdout: "pipe", stderr: "ignore" })
   const [text, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
   return code === 0 ? text : undefined
 }
 
-/** `folder` is where a `fnox:` reference is read: the bot's own folder. */
-export async function resolveRef(value: string, folder?: string): Promise<string> {
-  if (value.startsWith("fnox:")) {
-    const name = value.slice(5)
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || !folder) {
-      throw new SecretError(`${value} cannot be read here`)
-    }
-    const text = await read(["fnox", "get", name], folder)
-    // fnox prints nothing for a secret it could not resolve.
-    if (text === undefined || text === "") throw new SecretError(`fnox could not read ${value}`)
-    return text.replace(/\n$/, "")
-  }
+export async function resolveRef(value: string): Promise<string> {
   if (value.startsWith("env:")) {
     const found = process.env[value.slice(4)]
     if (found === undefined) throw new SecretError(`${value} is not set`)
@@ -41,13 +29,4 @@ export async function resolveRef(value: string, folder?: string): Promise<string
     return text
   }
   return value
-}
-
-export async function resolveEnv(
-  env: Readonly<Record<string, string>>,
-  folder?: string,
-): Promise<Record<string, string>> {
-  const resolved: Record<string, string> = {}
-  for (const [key, value] of Object.entries(env)) resolved[key] = await resolveRef(value, folder)
-  return resolved
 }
