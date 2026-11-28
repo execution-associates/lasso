@@ -42,7 +42,14 @@ import {
   codexProvider,
   codexToken,
 } from "./codex.ts"
-import { findModel, forgetKeys, listProviders, providerKey } from "./providers.ts"
+import { FallbackState, readFallbacks, type Trigger, Triggers, triggerOf } from "./fallbacks.ts"
+import {
+  findModel,
+  forgetKeys,
+  listProviders,
+  providerKey,
+  unavailableModels,
+} from "./providers.ts"
 import { codexFailure, gatherMessage, ResponsesStream, toResponsesRequest } from "./responses.ts"
 import { parseSse, type SseEvent, sseFrame, sseHeaders } from "./sse.ts"
 
@@ -650,6 +657,21 @@ const threadRefusal = (): Response =>
   )
 
 /**
+ * The subscription's models by their name in the pool (`claude/opus`), as
+ * Anthropic's API names them. The gateway never holds the subscription's
+ * login: a session with the lasso mod sends these to Anthropic itself.
+ */
+export const claudeModels: Readonly<Record<string, string>> = {
+  opus: "claude-opus-5-5",
+  sonnet: "claude-sonnet-5-5",
+  haiku: "claude-haiku-5-5",
+  fable: "claude-fable-5-2",
+}
+
+export const claudeModelOf = (id: string): string | undefined =>
+  id.startsWith("claude/") ? claudeModels[id.slice("claude/".length)] : undefined
+
+/**
  * Every provider the gateway serves: those saved, then the `codex` provider
  * when this machine has a ChatGPT login for Codex. A saved provider of that
  * name is never made, so the name is the detected one's.
@@ -658,9 +680,46 @@ export async function gatewayProviders(
   db: Database,
   options: LlmOptions = {},
 ): Promise<Array<Provider>> {
+  const off = unavailableModels(db)
+  return (await everyProvider(db, options)).map((provider) => ({
+    ...provider,
+    models: provider.models.filter((model) => !off.has(`${provider.name}/${model.id}`)),
+  }))
+}
+
+async function everyProvider(db: Database, options: LlmOptions): Promise<Array<Provider>> {
   const saved = listProviders(db)
   const codex = await codexProvider(options.codex).catch(() => undefined)
   return codex ? [...saved.filter((one) => one.name !== codex.name), codex] : saved
+}
+
+/** The Claude Code subscription's models, as the pool lists them: asked of Anthropic by the session itself. */
+export const subscriptionProvider: Provider = {
+  name: "claude",
+  baseUrl: "https://api.anthropic.com",
+  api: "subscription",
+  key: "",
+  detected: true,
+  models: Object.keys(claudeModels).map((id) => ({ id })),
+}
+
+/**
+ * Every model in the pool, for Settings and the pickers: the subscription's,
+ * the providers saved, and the Codex login's, each model marked available or
+ * not. The gateway serves the available ones of all but the subscription's.
+ */
+export async function listedProviders(
+  db: Database,
+  options: LlmOptions = {},
+): Promise<Array<Provider>> {
+  const off = unavailableModels(db)
+  return [subscriptionProvider, ...(await everyProvider(db, options))].map((provider) => ({
+    ...provider,
+    models: provider.models.map((model) => ({
+      ...model,
+      available: !off.has(`${provider.name}/${model.id}`),
+    })),
+  }))
 }
 
 /**
@@ -686,6 +745,13 @@ export async function serveLlm(
     return refusal(500, "api_error", "lasso could not open its store")
   }
 
+  if (route === "/v1/fallbacks") {
+    if (request.method !== "GET")
+      return refusal(405, "invalid_request_error", "fallbacks are read with GET")
+    // What a session with the lasso mod needs to leave a subscription model it was refused on.
+    const { chains, policy } = readFallbacks(db)
+    return Response.json({ chains, triggers: policy.triggers, models: claudeModels })
+  }
   if (route === "/v1/models" || route.startsWith("/v1/models/")) {
     if (request.method !== "GET")
       return refusal(405, "invalid_request_error", "models are read with GET")
@@ -732,12 +798,14 @@ export async function serveLlm(
       `messages: the tool_result for ${orphan.slice(0, 80)} has no tool_use before it; send the whole conversation`,
     )
   }
-  const found = findModel(await gatewayProviders(db, options), body.model)
-  if (!found) {
+  const providers = await gatewayProviders(db, options)
+  const requested = body.model
+  const subscription = claudeModelOf(requested)
+  if (!findModel(providers, requested) && subscription === undefined) {
     return refusal(
       404,
       "not_found_error",
-      `lasso's model gateway has no model ${body.model.slice(0, 200)}`,
+      `lasso's model gateway has no model ${requested.slice(0, 200)}`,
     )
   }
   if (counting) {
@@ -746,7 +814,117 @@ export async function serveLlm(
       { headers: { "x-lasso-token-count": "estimate" } },
     )
   }
+  return answerWithFallbacks(request, body, requested, providers, db, options)
+}
 
+type Tried = { readonly ok: Response } | { readonly failure: Failure }
+
+const failureOf = async (response: Response): Promise<Failure> => {
+  const text = await response.text().catch(() => "")
+  let type = "api_error"
+  let message = `the model failed (${response.status})`
+  try {
+    const parsed = JSON.parse(text) as { error?: { type?: unknown; message?: unknown } }
+    if (typeof parsed.error?.type === "string") type = parsed.error.type
+    if (typeof parsed.error?.message === "string") message = parsed.error.message
+  } catch {
+    // Not Anthropic's shape; the status says enough.
+  }
+  const retryAfter = response.headers.get("retry-after")
+  return { status: response.status, type, message, ...(retryAfter ? { retryAfter } : {}) }
+}
+
+const passing = new Set([
+  "content_block_start",
+  "content_block_delta",
+  "message_delta",
+  "message_stop",
+])
+
+/**
+ * Holds a streamed answer until it is clearly passing: its first content, or
+ * its end. An error before that is a failure the next model may take instead,
+ * since the caller has seen nothing; after it, the answer is the caller's.
+ */
+async function holdUntilPassing(response: Response): Promise<Tried> {
+  if (!response.body) return { ok: response }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  const held: Array<Uint8Array> = []
+  let text = ""
+  for (;;) {
+    let read: Awaited<ReturnType<typeof reader.read>>
+    try {
+      read = await reader.read()
+    } catch {
+      return { failure: { status: 529, type: "overloaded_error", message: "the answer broke off" } }
+    }
+    if (read.done) {
+      return {
+        failure: {
+          status: 529,
+          type: "overloaded_error",
+          message: "the answer broke off before it began",
+        },
+      }
+    }
+    held.push(read.value)
+    text += decoder.decode(read.value, { stream: true })
+    let verdict: Tried | "pass" | undefined
+    for (const frame of text.split("\n\n").slice(0, -1)) {
+      const event = /^event: *(.+)$/m.exec(frame)?.[1]?.trim()
+      if (event === undefined) continue
+      if (passing.has(event)) {
+        verdict = "pass"
+        break
+      }
+      if (event === "error") {
+        const data = /^data: *(.+)$/m.exec(frame)?.[1] ?? "{}"
+        let type = "overloaded_error"
+        let message = "the model failed while answering"
+        try {
+          const parsed = JSON.parse(data) as { error?: { type?: unknown; message?: unknown } }
+          if (typeof parsed.error?.type === "string") type = parsed.error.type
+          if (typeof parsed.error?.message === "string") message = parsed.error.message
+        } catch {
+          // The event's name says enough.
+        }
+        void reader.cancel().catch(() => undefined)
+        verdict = { failure: { status: statusOf[type] ?? 529, type, message } }
+        break
+      }
+    }
+    if (verdict === "pass") break
+    if (verdict !== undefined) return verdict
+  }
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const one of held) controller.enqueue(one)
+    },
+    async pull(controller) {
+      try {
+        const next = await reader.read()
+        if (next.done) controller.close()
+        else controller.enqueue(next.value)
+      } catch {
+        controller.close()
+      }
+    },
+    cancel() {
+      void reader.cancel().catch(() => undefined)
+    },
+  })
+  return { ok: new Response(stream, { status: response.status, headers: response.headers }) }
+}
+
+/** Asks one model once: its answer, held until passing when streamed, or why it failed. */
+async function tryModel(
+  request: Request,
+  body: Json,
+  found: { provider: Provider; model: ProviderModel },
+  options: LlmOptions,
+  hold: boolean,
+): Promise<Tried> {
   const { provider, model } = found
   const entry: Entry = {
     provider: provider.name,
@@ -755,44 +933,162 @@ export async function serveLlm(
     startedMs: Date.now(),
     capture: `${new Date().toISOString().replace(/[:.]/g, "-")}-${String((captured += 1)).padStart(4, "0")}`,
   }
-  if (provider.api === "codex") {
-    await capture(entry, "received", body)
-    try {
-      return await viaCodex(request, body, provider, model, entry, options)
-    } catch (error) {
-      const failure: Failure =
-        error instanceof CallFailed
-          ? error.failure
-          : { status: 500, type: "api_error", message: "the model gateway failed" }
-      logLine(options, entry, failure.status)
-      return errorResponse(failure)
+  const asked = { ...body, model: `${provider.name}/${model.id}` }
+  let key = ""
+  let response: Response
+  try {
+    if (provider.api === "codex") {
+      await capture(entry, "received", asked)
+      response = await viaCodex(request, asked, provider, model, entry, options)
+    } else {
+      try {
+        key = await providerKey(provider, Date.now(), options.resolve)
+      } catch {
+        // The reason could name the reference; the provider's name is enough.
+        logLine(options, entry, 502)
+        return {
+          failure: {
+            status: 502,
+            type: "authentication_error",
+            message: `lasso could not read its key for ${provider.name}`,
+          },
+        }
+      }
+      await capture(entry, "received", asked, key)
+      response =
+        provider.api === "anthropic"
+          ? await viaAnthropic(request, asked, provider, model, key, entry, options)
+          : await viaOpenAi(request, asked, provider, model, key, entry, options)
     }
-  }
-  let key: string
-  try {
-    key = await providerKey(provider, Date.now(), options.resolve)
-  } catch {
-    // The reason could name the reference; the provider's name is enough.
-    logLine(options, entry, 502)
-    return refusal(502, "authentication_error", `lasso could not read its key for ${provider.name}`)
-  }
-  await capture(entry, "received", body, key)
-  try {
-    return provider.api === "anthropic"
-      ? await viaAnthropic(request, body, provider, model, key, entry, options)
-      : await viaOpenAi(request, body, provider, model, key, entry, options)
   } catch (error) {
     const failure: Failure =
       error instanceof CallFailed
-        ? error.failure
+        ? { ...error.failure, message: scrub(error.failure.message, key) }
         : { status: 500, type: "api_error", message: "the model gateway failed" }
     logLine(options, entry, failure.status)
-    return new Response(scrub(JSON.stringify(errorBody(failure.type, failure.message)), key), {
-      status: failure.status,
-      headers: {
-        "content-type": "application/json",
-        ...(failure.retryAfter === undefined ? {} : { "retry-after": failure.retryAfter }),
-      },
-    })
+    return { failure }
   }
+  if (!hold) return { ok: response }
+  if (response.status >= 400) return { failure: await failureOf(response) }
+  return entry.stream ? holdUntilPassing(response) : { ok: response }
+}
+
+const failedResponse = (failure: Failure): Response =>
+  new Response(JSON.stringify(errorBody(failure.type, failure.message)), {
+    status: failure.status,
+    headers: {
+      "content-type": "application/json",
+      ...(failure.retryAfter === undefined ? {} : { "retry-after": failure.retryAfter }),
+    },
+  })
+
+/** The answer a session can take to Anthropic itself, with its own login: a subscription model. */
+const handOff = (id: string, anthropicId: string): Response =>
+  new Response(
+    JSON.stringify(
+      errorBody(
+        "invalid_request_error",
+        `lasso: ${id} is the subscription's; the session asks Anthropic for it itself`,
+      ),
+    ),
+    {
+      status: 409,
+      headers: { "content-type": "application/json", "x-lasso-fallback-to": anthropicId },
+    },
+  )
+
+/**
+ * The gateway's fallbacks: the models to try (the one asked for, then its
+ * chain, resting ones left out), each tried again on a failure that may pass,
+ * then left for the next one when the policy names the failure. A
+ * subscription model in a chain is handed back to a session that can take it
+ * there (the lasso mod says so in `x-lasso-can-hand-off`), and skipped for one
+ * that cannot. A session whose subscription model already failed says so in
+ * `x-lasso-failed` (its trigger), and its chain starts there.
+ */
+async function answerWithFallbacks(
+  request: Request,
+  body: Json,
+  requested: string,
+  providers: ReadonlyArray<Provider>,
+  db: Database,
+  options: LlmOptions,
+): Promise<Response> {
+  const state = new FallbackState(db)
+  const { policy } = state.settings()
+  const canHandOff = request.headers.get("x-lasso-can-hand-off") === "1"
+  let first: { failed: string; reason: Trigger } | undefined
+  let last: Failure | undefined
+  const said = request.headers.get("x-lasso-failed")
+  if (said !== null && claudeModelOf(requested) !== undefined) {
+    const reason = (Triggers as ReadonlyArray<string>).includes(said)
+      ? (said as Trigger)
+      : "overloaded"
+    const failure: Failure = {
+      status: 429,
+      type: "rate_limit_error",
+      message: `${requested} failed`,
+    }
+    const retryAfter = request.headers.get("x-lasso-retry-after")
+    state.rest(requested, reason, retryAfter ? { ...failure, retryAfter } : failure, policy)
+    first = { failed: requested, reason }
+    last = failure
+  }
+  const plan = state.plan(requested).filter((one) => !(first && one === first.failed))
+  // A model with nowhere to fall back to is asked as it always was: once, its
+  // answer streamed as it comes, and Claude Code's own retries left to work.
+  const chained = (state.settings().chains[requested]?.length ?? 0) > 0
+  const done = (answered: string | null): void => {
+    if (first) state.record({ requested, failed: first.failed, reason: first.reason, answered })
+    if (answered !== null) {
+      state.answered(answered)
+      if (answered !== requested && policy.afterwards === "stay") state.stay(requested, answered)
+    }
+  }
+  for (const candidate of plan) {
+    const anthropicId = claudeModelOf(candidate)
+    if (anthropicId !== undefined) {
+      if (!canHandOff) continue
+      done(candidate)
+      return handOff(candidate, anthropicId)
+    }
+    const found = findModel(providers, candidate)
+    if (!found) continue
+    for (let attempt = 0; ; attempt += 1) {
+      const tried = await tryModel(request, body, found, options, chained)
+      if ("ok" in tried) {
+        done(candidate)
+        return tried.ok
+      }
+      last = tried.failure
+      if (request.signal.aborted) return failedResponse(tried.failure)
+      const reason = triggerOf(tried.failure)
+      const waitMs = (options.retryMs ?? 500) * 2 ** attempt
+      const told = Number(tried.failure.retryAfter)
+      const mayPass =
+        (reason === "rateLimit" || reason === "overloaded" || reason === "stalled") &&
+        !(Number.isFinite(told) && told > 10)
+      if (!chained) return failedResponse(tried.failure)
+      if (mayPass && attempt < policy.retries) {
+        await Bun.sleep(Math.min(waitMs, 8000))
+        continue
+      }
+      if (reason === null || !policy.triggers[reason]) {
+        // Not a failure the policy walks the chain for: the caller reads it as it is.
+        if (first) done(null)
+        return failedResponse(tried.failure)
+      }
+      state.rest(candidate, reason, tried.failure, policy)
+      first ??= { failed: candidate, reason }
+      break
+    }
+  }
+  done(null)
+  return failedResponse(
+    last ?? {
+      status: 529,
+      type: "overloaded_error",
+      message: `no model could answer for ${requested.slice(0, 200)}`,
+    },
+  )
 }

@@ -34,8 +34,9 @@ import {
   createCheckout,
   removeCheckout,
 } from "./checkouts.ts"
-import { gatewayProviders } from "./llm/gateway.ts"
-import { saveProviders } from "./llm/providers.ts"
+import { FallbackError, FallbackState, writeFallbacks } from "./llm/fallbacks.ts"
+import { listedProviders } from "./llm/gateway.ts"
+import { saveProviders, setModelAvailable } from "./llm/providers.ts"
 import { ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
 import { Namer, namingActions } from "./naming.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
@@ -1146,7 +1147,118 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         "The model gateway's providers: each one's base URL, API kind, key reference (never the key) and models. `codex` (detected: true) is this machine's ChatGPT login for Codex, found rather than set up, read-only; its models are named codex/<model>.",
       method: "GET",
       path: "providers",
-      run: async () => ({ providers: await gatewayProviders(deps.store) }),
+      run: async () => ({ providers: await listedProviders(deps.store) }),
+    }),
+    action({
+      name: "set_model_available",
+      description:
+        "Switch one model of the pool on or off (`<provider>/<model>`, `claude/opus` for the subscription's). An off model is offered in no picker and the gateway serves it to no one.",
+      method: "POST",
+      path: "providers/available",
+      input: S.Struct({ model: S.String, available: S.Boolean }),
+      run: ({ model, available }) => {
+        try {
+          return { unavailable: [...setModelAvailable(deps.store, model, available)] }
+        } catch (error) {
+          throw new ActionError(error instanceof Error ? error.message : "could not save")
+        }
+      },
+    }),
+    action({
+      name: "get_fallbacks",
+      description:
+        "Each model's fallbacks and the policy they follow: which failures walk a chain (rateLimit, usageLimit, overloaded, stalled, authRefused, refusal), how often the same model is tried first (retries), whether a session returns to its model once it has rested or stays on the fallback (afterwards), and how long a failed model rests (restMinutes). Also the models resting now and the recent times a model was left.",
+      method: "GET",
+      path: "fallbacks",
+      run: () => {
+        const state = new FallbackState(deps.store)
+        return { ...state.settings(), rests: state.rests(), recent: state.recent().slice(0, 30) }
+      },
+    }),
+    action({
+      name: "set_fallbacks",
+      description:
+        'Replace the fallbacks whole: chains ({ "<provider>/<model>": ["<model>", …] }, the subscription\'s as claude/opus) and the policy. A chain is set once per model and goes wherever that model is used: a profile, a subagent, naming.',
+      method: "PUT",
+      path: "fallbacks",
+      input: S.Struct({
+        chains: S.Record(S.String, S.Array(S.String)),
+        policy: S.Struct({
+          triggers: S.Struct({
+            rateLimit: S.Boolean,
+            usageLimit: S.Boolean,
+            overloaded: S.Boolean,
+            stalled: S.Boolean,
+            authRefused: S.Boolean,
+            refusal: S.Boolean,
+          }),
+          retries: S.Number,
+          afterwards: S.Literals(["return", "stay"]),
+          restMinutes: S.Number,
+        }),
+      }),
+      run: (settings) => {
+        try {
+          return writeFallbacks(deps.store, settings)
+        } catch (error) {
+          if (error instanceof FallbackError) throw new ActionError(error.message)
+          throw error
+        }
+      },
+    }),
+    action({
+      name: "list_subagents",
+      description:
+        "The subagent types the lasso mod offers every Claude Code session it runs in (terminal, claude.ai or the desktop app) as lasso:<name>: each one's model from the pool, its effort, and when to use it.",
+      method: "GET",
+      path: "subagents",
+      run: async () => ({ subagents: validateAgents(await readModels()) }),
+    }),
+    action({
+      name: "set_subagent",
+      description:
+        "Add or replace one subagent type: its name (lowercase letters, digits, hyphens), its model (`<provider>/<model>`, or claude/opus and the like for the subscription's), its effort (low, medium, high, xhigh, max) and when to use it (what Claude reads to pick it).",
+      method: "PUT",
+      path: "subagents/:name",
+      input: S.Struct({
+        name: S.String,
+        model: S.String,
+        effort: optional(S.NullOr(S.Literals(["low", "medium", "high", "xhigh", "max"]))),
+        description: optional(S.String),
+      }),
+      run: async ({ name, model, effort, description }) => {
+        try {
+          const current = validateAgents(await readModels())
+          const one = {
+            name,
+            model,
+            ...(effort ? { effort } : {}),
+            ...(description?.trim() ? { description: description.trim() } : {}),
+          }
+          const at = current.findIndex((agent) => agent.name === name)
+          const agents =
+            at === -1 ? [...current, one] : current.map((agent, i) => (i === at ? one : agent))
+          return { subagents: await writeAgents({ agents }) }
+        } catch (error) {
+          if (error instanceof ModelsError) throw new ActionError(error.message)
+          throw error
+        }
+      },
+    }),
+    action({
+      name: "delete_subagent",
+      description: "Remove a subagent type. Sessions stop offering it at their next turn.",
+      method: "DELETE",
+      path: "subagents/:name",
+      input: S.Struct({ name: S.String }),
+      run: async ({ name }) => {
+        const current = validateAgents(await readModels())
+        if (!current.some((agent) => agent.name === name))
+          throw new ActionError("no such subagent", 404)
+        return {
+          subagents: await writeAgents({ agents: current.filter((agent) => agent.name !== name) }),
+        }
+      },
     }),
     action({
       name: "update_providers",

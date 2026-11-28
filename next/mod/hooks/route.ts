@@ -231,6 +231,52 @@ export type RouteContext = {
   base: string
   /** LASSO_GATEWAY_KEY, or null: sent as the Bearer token when set. */
   key: string | null
+  /** Lasso's fallbacks (`GET <base>/v1/fallbacks`), for leaving a subscription model Anthropic refused. */
+  fallbacks?: () => Promise<GatewayFallbacks | null>
+}
+
+/** What the gateway's `/v1/fallbacks` says. */
+export type GatewayFallbacks = {
+  /** By model id: the subscription's as `claude/<name>`. */
+  chains: Record<string, string[]>
+  /** Which failures walk a chain. */
+  triggers: Record<string, boolean>
+  /** The subscription's models by name in the pool, as Anthropic names them. */
+  models: Record<string, string>
+}
+
+/** The pool's name for an Anthropic model id (`claude-opus-5-5` → `claude/opus`), or null. */
+export function poolName(model: string, models: Record<string, string>): string | null {
+  for (const [name, id] of Object.entries(models)) {
+    if (id === model || model === name || model.startsWith(`${id}-`) || model.startsWith(`${id}[`))
+      return `claude/${name}`
+  }
+  return null
+}
+
+/** Which of lasso's fallback triggers an Anthropic refusal is, or null for one no fallback helps. */
+export function triggerOf(status: number, text: string): string | null {
+  if (status === 429)
+    return /usage|limit (has been )?reached|quota|weekly|allowance/i.test(text)
+      ? "usageLimit"
+      : "rateLimit"
+  if (status === 401 || status === 403) return "authRefused"
+  if (status === 529 || status >= 500) return "overloaded"
+  return null
+}
+
+/** A request body with its model swapped. */
+const withModel = (body: string, model: string): string => {
+  try {
+    return JSON.stringify({ ...JSON.parse(body), model })
+  } catch {
+    return body
+  }
+}
+
+const header = (h: Record<string, string> | undefined, name: string): string | null => {
+  for (const [k, v] of Object.entries(h ?? {})) if (k.toLowerCase() === name) return v
+  return null
 }
 
 /**
@@ -253,14 +299,19 @@ export async function routeFetch<E extends FetchEvent>(
   const model = topModel(body)
   if (!model || !isGatewayModel(model)) {
     const clean = anthropicBody(body)
-    return send(clean === body ? e : { ...e, init: { ...e.init, body: clean } })
+    const answer = await send(clean === body ? e : { ...e, init: { ...e.init, body: clean } })
+    return leaveRefused(e, model, answer, ctx, send, path, log)
   }
   // The engine's own handling of the body and of the session's login stay behind.
   const { compress: _c, socketPath: _s, auth: _a, ...init } = e.init ?? {}
   const to = {
     ...e,
     url: `${ctx.base}${path}`,
-    init: { ...init, headers: gatewayHeaders(e.init?.headers, ctx.key), body },
+    init: {
+      ...init,
+      headers: { ...gatewayHeaders(e.init?.headers, ctx.key), "x-lasso-can-hand-off": "1" },
+      body,
+    },
   }
   let res: any
   try {
@@ -284,5 +335,71 @@ export async function routeFetch<E extends FetchEvent>(
       `lasso: the model gateway at ${ctx.base} did not answer. Nothing was sent to Claude.`,
     )
   if (res.value.status === 404) log(`the model gateway at ${ctx.base} has no model ${model}`)
-  return res
+  return handedBack(e, res, send)
+}
+
+/**
+ * The gateway handed a request back for one of the subscription's models (a
+ * fallback in a chain): the session asks Anthropic for it itself, with its
+ * own login, which never reaches lasso.
+ */
+async function handedBack<E extends FetchEvent>(e: E, res: any, send: (e: E) => Promise<any>) {
+  const to = res?.value?.status === 409 ? header(res.value.headers, "x-lasso-fallback-to") : null
+  if (!to) return res
+  const body =
+    typeof e.init?.body === "string" ? anthropicBody(withModel(e.init.body, to)) : e.init?.body
+  return send({ ...e, init: { ...e.init, body } })
+}
+
+/**
+ * Anthropic refused one of the subscription's models for a reason lasso's
+ * fallbacks walk a chain on, and the model has one: the gateway takes the
+ * request from there (`x-lasso-failed`), resting the model and asking the
+ * next in its chain. Any other answer is the session's as it came.
+ */
+async function leaveRefused<E extends FetchEvent>(
+  e: E,
+  model: string | null,
+  answer: any,
+  ctx: RouteContext,
+  send: (e: E) => Promise<any>,
+  path: string,
+  log: (m: string) => void,
+) {
+  const status = answer?.value?.status
+  if (!model || !ctx.fallbacks || typeof status !== "number" || status < 400) return answer
+  const trigger = triggerOf(status, String(answer.value.text ?? ""))
+  if (!trigger) return answer
+  const fallbacks = await ctx.fallbacks().catch(() => null)
+  if (!fallbacks || fallbacks.triggers[trigger] === false) return answer
+  const name = poolName(model, fallbacks.models)
+  if (!name || !(fallbacks.chains[name]?.length ?? 0)) return answer
+  const body = typeof e.init?.body === "string" ? withModel(e.init.body, name) : null
+  if (body === null) return answer
+  const { compress: _c, socketPath: _s, auth: _a, ...init } = e.init ?? {}
+  const retryAfter = header(answer.value.headers, "retry-after")
+  const to = {
+    ...e,
+    url: `${ctx.base}${path}`,
+    init: {
+      ...init,
+      headers: {
+        ...gatewayHeaders(e.init?.headers, ctx.key),
+        "x-lasso-can-hand-off": "1",
+        "x-lasso-failed": trigger,
+        ...(retryAfter ? { "x-lasso-retry-after": retryAfter } : {}),
+      },
+      body,
+    },
+  }
+  let res: any
+  try {
+    res = await send(to)
+  } catch (err) {
+    if (isAbort(err)) throw err
+    return answer
+  }
+  if (!res?.value || res.value.status === 0) return answer
+  log(`${model} was refused (${trigger}); lasso's fallbacks for ${name} took the request`)
+  return handedBack(e, res, send)
 }

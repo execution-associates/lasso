@@ -364,6 +364,8 @@ export const ProviderModel = Schema.Struct({
   reasoning: Schema.optional(Schema.Boolean),
   /** The `reasoning_effort` values the provider takes for it; none means the field is never sent. */
   reasoningEfforts: Schema.optional(Schema.Array(Schema.String)),
+  /** Listed only: false when it is switched off (offered nowhere, served by no one). */
+  available: Schema.optional(Schema.Boolean),
 })
 export type ProviderModel = typeof ProviderModel.Type
 
@@ -376,7 +378,8 @@ export const Provider = Schema.Struct({
   name: Schema.String,
   baseUrl: Schema.String,
   /** `codex`: ChatGPT's Codex backend, through this machine's Codex login. */
-  api: Schema.Literals(["openai-chat", "anthropic", "codex"]),
+  /** `subscription`: the Claude Code sign-in's own models, listed only, which a session asks Anthropic for itself. */
+  api: Schema.Literals(["openai-chat", "anthropic", "codex", "subscription"]),
   key: Schema.String,
   headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   models: Schema.Array(ProviderModel),

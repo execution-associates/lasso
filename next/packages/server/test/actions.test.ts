@@ -451,6 +451,61 @@ test("browsers are kept as settings, and an agent started with one gets its addr
   expect((await tool("delete_browser", { id: "private" })).json()).toEqual({ ok: true })
 })
 
+test("subagents, fallbacks and a model switched off, over the actions", async () => {
+  const { tool } = world()
+  const dir = mkdtempSync(join(tmpdir(), "lasso-models-"))
+  process.env.LASSO_MODELS_FILE = join(dir, "models.json")
+  try {
+    expect((await tool("list_subagents")).json()).toEqual({ subagents: [] })
+    await tool("set_subagent", {
+      name: "codex",
+      model: "codex/gpt-6.2-sol",
+      effort: "high",
+      description: "A second opinion",
+    })
+    await tool("set_subagent", { name: "glm", model: "refuseless/glm-5.3-abliterated" })
+    expect((await tool("set_subagent", { name: "Bad Name", model: "x/y" })).error).toBe(true)
+    const file = JSON.parse(readFileSync(join(dir, "models.json"), "utf8"))
+    expect(file.agents).toEqual([
+      {
+        name: "codex",
+        model: "codex/gpt-6.2-sol",
+        effort: "high",
+        description: "A second opinion",
+      },
+      { name: "glm", model: "refuseless/glm-5.3-abliterated" },
+    ])
+    await tool("delete_subagent", { name: "glm" })
+    expect(
+      (await tool("list_subagents")).json().subagents.map((one: { name: string }) => one.name),
+    ).toEqual(["codex"])
+    expect((await tool("delete_subagent", { name: "glm" })).error).toBe(true)
+
+    const fallbacks = (await tool("get_fallbacks")).json()
+    expect(fallbacks.policy.retries).toBe(2)
+    const saved = (
+      await tool("set_fallbacks", {
+        chains: { "claude/opus": ["codex/gpt-6.2-sol"] },
+        policy: { ...fallbacks.policy, afterwards: "stay" },
+      })
+    ).json()
+    expect(saved.chains).toEqual({ "claude/opus": ["codex/gpt-6.2-sol"] })
+    expect(saved.policy.afterwards).toBe("stay")
+    expect(
+      (await tool("set_fallbacks", { chains: { "a/b": ["a/b"] }, policy: fallbacks.policy })).error,
+    ).toBe(true)
+
+    await tool("set_model_available", { model: "claude/haiku", available: false })
+    const listed = (await tool("list_providers")).json().providers
+    const claude = listed.find((one: { name: string }) => one.name === "claude")
+    expect(claude.models.find((one: { id: string }) => one.id === "haiku").available).toBe(false)
+    expect(claude.models.find((one: { id: string }) => one.id === "opus").available).toBe(true)
+  } finally {
+    delete process.env.LASSO_MODELS_FILE
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("a route takes the UI's names, and refuses what its schema does not", async () => {
   const { http } = world()
   const started = await http("POST", "agents", { cwd: "/p/exa/lasso", prompt: "go" })

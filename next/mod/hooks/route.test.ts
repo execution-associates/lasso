@@ -143,6 +143,8 @@ describe("a request for a gateway model", () => {
       "anthropic-beta": "claude-code-20250219",
       "anthropic-version": "2023-06-01",
       "content-type": "application/json",
+      // It may hand a subscription model in a fallback chain back to the session.
+      "x-lasso-can-hand-off": "1",
     })
     expect(sent[0].init.compress).toBe(undefined)
     expect(sent[0].init.auth).toBe(undefined)
@@ -330,5 +332,64 @@ describe("helpers", () => {
     expect(parseModelList(JSON.stringify({ data: [] }))).toEqual([])
     expect(parseModelList(JSON.stringify({ error: "no" }))).toBe(null)
     expect(parseModelList("<html>")).toBe(null)
+  })
+})
+
+describe("fallbacks with the subscription's models", () => {
+  const fallbacks = {
+    chains: { "claude/opus": ["refuseless/glm-5.3"] },
+    triggers: { rateLimit: true, usageLimit: true, overloaded: true },
+    models: { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5" },
+  }
+  const withFallbacks = ctx({ fallbacks: async () => fallbacks })
+
+  test("the gateway hands a subscription model back: Anthropic is asked with the session's own login", async () => {
+    const { r, sent } = await run(body("refuseless/glm-5.3"), (_e, n) =>
+      n === 1 ? status(409, { "x-lasso-fallback-to": "claude-sonnet-5-5" }) : ok(),
+    )
+    expect(sent[0].init.headers["x-lasso-can-hand-off"]).toBe("1")
+    expect(sent[1].url).toBe(URL)
+    expect(sent[1].init.headers.authorization).toBe("[redacted]")
+    expect(sent[1].init.auth).toBe("handle")
+    expect(JSON.parse(sent[1].init.body).model).toBe("claude-sonnet-5-5")
+    expect(r.value.status).toBe(200)
+  })
+
+  test("a subscription model refused for its usage limit goes to its chain through the gateway", async () => {
+    const { r, sent } = await run(
+      body("claude-opus-5-5"),
+      (_e, n) =>
+        n === 1
+          ? status(
+              429,
+              { "retry-after": "3600" },
+              '{"error":{"message":"weekly usage limit reached"}}',
+            )
+          : ok(),
+      withFallbacks,
+    )
+    expect(sent[1].url).toBe(`${GATEWAY}/v1/messages?beta=true`)
+    expect(sent[1].init.headers["x-lasso-failed"]).toBe("usageLimit")
+    expect(sent[1].init.headers["x-lasso-retry-after"]).toBe("3600")
+    expect(sent[1].init.headers["x-api-key"]).toBe(undefined)
+    expect(JSON.parse(sent[1].init.body).model).toBe("claude/opus")
+    expect(r.value.status).toBe(200)
+  })
+
+  test("a refusal stands when the model has no chain, the trigger is off, or it helps nothing", async () => {
+    for (const [model, answer, c] of [
+      ["claude-sonnet-5-5", status(429), withFallbacks],
+      ["claude-opus-5-5", status(400, {}, "bad"), withFallbacks],
+      [
+        "claude-opus-5-5",
+        status(529),
+        ctx({ fallbacks: async () => ({ ...fallbacks, triggers: { overloaded: false } }) }),
+      ],
+      ["claude-opus-5-5", status(429), ctx()],
+    ] as const) {
+      const { r, sent } = await run(body(model), () => answer, c)
+      expect(sent).toHaveLength(1)
+      expect(r.value.status).toBe(answer.value.status)
+    }
   })
 })
