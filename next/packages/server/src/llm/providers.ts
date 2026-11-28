@@ -137,12 +137,22 @@ const detectedName = "codex"
 export function validateProviders(input: unknown): Array<Provider> {
   if (!Array.isArray(input)) throw new ProviderError("the providers are a list")
   const providers = input
-    .filter((one) => !(record(one)?.detected === true || record(one)?.api === "codex"))
+    .filter(
+      (one) =>
+        !(
+          record(one)?.detected === true ||
+          record(one)?.api === "codex" ||
+          record(one)?.api === "subscription"
+        ),
+    )
     .map(validateProvider)
   if (providers.some((provider) => provider.name === detectedName)) {
     throw new ProviderError(
       `${detectedName} is the name of the provider lasso finds from this machine's Codex login`,
     )
+  }
+  if (providers.some((provider) => provider.name === "claude")) {
+    throw new ProviderError("claude is the name of the Claude Code subscription's models")
   }
   const names = new Set(providers.map((provider) => provider.name))
   if (names.size !== providers.length) throw new ProviderError("two providers share a name")
@@ -206,4 +216,37 @@ export async function providerKey(
   if (value === "") throw new ProviderError(`${provider.name}'s key is empty`)
   keys.set(provider.name, { ref: provider.key, value, readMs: now })
   return value
+}
+
+const availabilityKey = "model_availability"
+
+/** The models switched off (`<provider>/<model>`): offered nowhere and served by no one. */
+export function unavailableModels(db: Database): ReadonlySet<string> {
+  const row = db
+    .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
+    .get(availabilityKey)
+  if (!row) return new Set()
+  try {
+    const parsed: unknown = JSON.parse(row.value)
+    return new Set(Array.isArray(parsed) ? parsed.filter((one) => typeof one === "string") : [])
+  } catch {
+    return new Set()
+  }
+}
+
+/** Switches one model on or off. */
+export function setModelAvailable(
+  db: Database,
+  id: string,
+  available: boolean,
+): ReadonlySet<string> {
+  if (!/^[^\s/]+\/\S+$/.test(id))
+    throw new ProviderError(`${id} is not a model id (<provider>/<model>)`)
+  const off = new Set(unavailableModels(db))
+  if (available) off.delete(id)
+  else off.add(id)
+  db.query(
+    "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+  ).run(availabilityKey, JSON.stringify([...off].sort()))
+  return off
 }

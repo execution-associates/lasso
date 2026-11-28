@@ -25,6 +25,7 @@ import {
   withoutAgent,
 } from "./config"
 import {
+  type GatewayFallbacks,
   type RouteContext,
   agentSpec,
   compactWindow,
@@ -85,7 +86,31 @@ let mainModel = ""
 let replyCheck = freshReplyCheck()
 
 const message = (e: unknown) => (e as Error)?.message ?? String(e)
-const routeContext = (): RouteContext => ({ base: gateway.url, key: gatewayKey })
+let fallbacksRead: { at: number; value: GatewayFallbacks | null } | undefined
+
+/** Lasso's fallbacks, read from the gateway at most once a minute. */
+const readFallbacks = ($: EngineInterface) => async (): Promise<GatewayFallbacks | null> => {
+  if (fallbacksRead && Date.now() - fallbacksRead.at < 60_000) return fallbacksRead.value
+  let value: GatewayFallbacks | null = null
+  try {
+    const r = await $.http.fetch(`${gateway.url}/v1/fallbacks`, {
+      method: "GET",
+      headers: gatewayKey ? { authorization: `Bearer ${gatewayKey}` } : {},
+    })
+    const parsed = r.status === 200 ? JSON.parse(r.text) : null
+    if (parsed && typeof parsed.chains === "object" && typeof parsed.models === "object")
+      value = parsed
+  } catch {
+    // No gateway, no fallbacks: Anthropic's answer stands.
+  }
+  fallbacksRead = { at: Date.now(), value }
+  return value
+}
+
+const routeContext = (fallbacks?: () => Promise<GatewayFallbacks | null>): RouteContext =>
+  fallbacks
+    ? { base: gateway.url, key: gatewayKey, fallbacks }
+    : { base: gateway.url, key: gatewayKey }
 
 function setPane($: EngineInterface, fn: (s: PaneState) => PaneState): Promise<void> {
   return update($, pane, fn).then(
@@ -442,7 +467,7 @@ async function onHttpFetch($: EngineInterface, e: any, next: any) {
   if (!topModel(body)) return next(e)
   return routeFetch(
     e,
-    routeContext(),
+    routeContext(readFallbacks($)),
     (x: any) => next(x),
     (m: string) => warnOnce($, m),
   )
