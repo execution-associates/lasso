@@ -3,6 +3,7 @@ import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import {
   asking,
+  asksTrust,
   attention,
   finished,
   projectOf,
@@ -26,6 +27,9 @@ export const NowMessage = UiSchema.TaggedEnum({
   ClickedDismiss: { address: Schema.String },
   ClickedOption: { address: Schema.String, choice: Schema.Number, expect: Schema.String },
   ClickedClose: { address: Schema.String },
+  ClickedTrust: { address: Schema.String },
+  FailedTrustFolder: { reason: Schema.String },
+  SucceededCloseTerminal: { kept: Schema.NullOr(Schema.String) },
   PressedEnter: {},
   PressedDismiss: {},
   PressedDigit: { digit: Schema.Number },
@@ -109,11 +113,37 @@ export const CloseTerminal = Command.make(
     Effect.promise(async () => {
       try {
         const { ok, answer, status } = await post("/api/terminals/close", body)
-        return ok
-          ? Component.noop
-          : NowMessage.FailedCloseTerminal({ reason: reasonOf(answer, status) })
+        if (!ok) return NowMessage.FailedCloseTerminal({ reason: reasonOf(answer, status) })
+        // A worktree that still holds work is left where it is, and says why.
+        const checkout = answer.checkout as
+          | { readonly removed?: unknown; readonly reason?: unknown }
+          | undefined
+        return NowMessage.SucceededCloseTerminal({
+          kept:
+            checkout && checkout.removed === false
+              ? typeof checkout.reason === "string" && checkout.reason !== ""
+                ? checkout.reason
+                : "it could not be removed"
+              : null,
+        })
       } catch {
         return NowMessage.FailedCloseTerminal({ reason: "lasso did not answer" })
+      }
+    }),
+)
+
+export const TrustFolder = Command.make(
+  "now/TrustFolder",
+  { args: { terminal: Schema.String } },
+  (body) =>
+    Effect.promise(async () => {
+      try {
+        const { ok, answer, status } = await post("/api/trust", body)
+        return ok
+          ? Component.noop
+          : NowMessage.FailedTrustFolder({ reason: reasonOf(answer, status) })
+      } catch {
+        return NowMessage.FailedTrustFolder({ reason: "lasso did not answer" })
       }
     }),
 )
@@ -164,6 +194,8 @@ const NowModel = Schema.Struct({
   highlighted: Schema.Number,
   starting: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
+  /** Something worth one quiet line, such as a worktree a close left behind. */
+  notice: Schema.NullOr(Schema.String),
 })
 type NowModel = typeof NowModel.Type
 
@@ -198,6 +230,7 @@ export const Now = Html.component({
       highlighted: 0,
       starting: false,
       error: null,
+      notice: null,
     }).run(ListProjects.make()),
   update: {
     ClickedOpen: ($, { address }) => $.emit(NowEvents.RequestedOpen({ address })),
@@ -205,7 +238,12 @@ export const Now = Html.component({
     ClickedOption: ($, { address, choice, expect }) =>
       $.evolve({ error: null }).run(Answer.make({ terminal: address, choice, expect })),
     ClickedClose: ($, { address }) =>
-      $.evolve({ error: null }).run(CloseTerminal.make({ terminal: address })),
+      $.evolve({ error: null, notice: null }).run(CloseTerminal.make({ terminal: address })),
+    ClickedTrust: ($, { address }) =>
+      $.evolve({ error: null }).run(TrustFolder.make({ terminal: address })),
+    FailedTrustFolder: ($, { reason }) => $.evolve({ error: reason }),
+    SucceededCloseTerminal: ($, { kept }) =>
+      $.evolve({ notice: kept === null ? null : `Worktree kept: ${kept}` }),
     PressedEnter: ($) => {
       const first = asking($.props.terminals)[0] ?? finished($.props.terminals, $.props.seen)[0]
       return first ? $.emit(NowEvents.RequestedOpen({ address: first.address })) : $.model
@@ -312,6 +350,7 @@ export const Now = Html.component({
     const card = (terminal: Terminal, first: boolean) => {
       const question = questionOf(terminal)
       const asks = attention(terminal) === "needs-you"
+      const trust = asksTrust(terminal)
       return h.article
         .class(first ? "card card-first" : "card")
         .attr("data-attention", attention(terminal))
@@ -325,8 +364,16 @@ export const Now = Html.component({
                 .class("card-kind")
                 .children(asks ? (terminal.status?.kind ?? "question") : attention(terminal)),
             ),
-          h.p.class("card-text").children(question?.text ?? summary(terminal)),
+          h.p
+            .class("card-text")
+            .children(trust ? "Trust this folder?" : (question?.text ?? summary(terminal))),
+          trust && h.p.class("card-detail").children(terminal.cwd ?? "Its folder is not known."),
           h.div.class("card-actions").children(
+            trust &&
+              h.button
+                .class("action action-primary")
+                .on("click", NowMessage.ClickedTrust({ address: terminal.address }))
+                .children("Trust"),
             (question?.options ?? []).map((option, index) =>
               h.button
                 .class("action action-primary")
@@ -341,7 +388,7 @@ export const Now = Html.component({
                 .children(terminal === keyed && h.kbd.children(String(index + 1)), option),
             ),
             h.button
-              .class(question ? "action" : "action action-primary")
+              .class(question || trust ? "action" : "action action-primary")
               .on("click", NowMessage.ClickedOpen({ address: terminal.address }))
               .children("Open", first && h.kbd.children("⏎")),
             !asks &&
@@ -388,6 +435,8 @@ export const Now = Html.component({
           .class("now-title")
           .children(cards.length === 0 ? "Nothing needs you" : `Needs you · ${cards.length}`),
         model.error !== null && h.p.class("now-error").attr("role", "alert").children(model.error),
+        model.notice !== null &&
+          h.p.class("now-notice").attr("role", "status").children(model.notice),
         cards.map((terminal, index) => card(terminal, index === 0)),
       ),
       h.section.class("now-lists").children(

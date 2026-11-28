@@ -378,6 +378,14 @@ kbd {
   line-height: 1.45;
 }
 
+/* What the decision is about, such as the folder to trust. */
+.card-detail {
+  margin: -6px 0 12px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font: 13px/1.45 var(--font-mono);
+}
+
 .card-first .card-text {
   font-size: 17px;
 }
@@ -565,6 +573,11 @@ kbd {
 .now-error {
   margin: 0 0 12px;
   color: var(--error);
+}
+
+.now-notice {
+  margin: 0 0 12px;
+  color: var(--muted);
 }
 
 /* One thumb: full-width cards, 44px targets, a launcher that stacks. */
