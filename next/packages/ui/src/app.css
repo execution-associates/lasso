@@ -565,6 +565,29 @@ kbd {
   color: var(--muted);
 }
 
+.launch-checkout {
+  display: flex;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.launch-choice {
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.launch-choice[aria-checked="true"] {
+  background: var(--line);
+  color: var(--ink);
+}
+
 .launch-prompt {
   flex: 1;
   min-width: 240px;
@@ -667,6 +690,11 @@ kbd {
 
   .launch-list {
     width: 100%;
+  }
+
+  .launch-choice {
+    flex: 1;
+    min-height: 44px;
   }
 
   .launch-option {

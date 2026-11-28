@@ -12,6 +12,7 @@ import {
   Now,
   NowEvents,
   NowMessage,
+  RememberCheckout,
   RememberProject,
   StartAgent,
   TrustFolder,
@@ -118,6 +119,45 @@ describe("Now", () => {
     }),
   )
 
+  it.effect("the checkout choice is remembered per project and goes with the request", () =>
+    Effect.gen(function* () {
+      const prompt = HtmlLocator.role("textbox", { name: "Prompt for a new agent" })
+      const inRepo = HtmlLocator.role("radio", { name: "In the repo" })
+      const worktree = HtmlLocator.role("radio", { name: "Own worktree" })
+      const s = yield* scene([terminal("t1", { cwd: "/work/app" })])
+      s.expect(worktree).toHaveAttribute("aria-checked", "true")
+      s.click(inRepo).expectExact(RememberCheckout)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { path: "/work/app", checkout: "none" })
+      s.resolve(RememberCheckout, Component.noop)
+        .expect(inRepo)
+        .toHaveAttribute("aria-checked", "true")
+        .expect(worktree)
+        .toHaveAttribute("aria-checked", "false")
+      s.type(prompt, "tidy up").submit(prompt).expectExact(StartAgent)
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        cwd: "/work/app",
+        prompt: "tidy up",
+        checkout: "none",
+      })
+      s.resolve(StartAgent, NowMessage.FailedStartAgent({ reason: "no such folder" }))
+    }),
+  )
+
+  it.effect("a close that leaves the worktree behind says why, quietly", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([terminal("mine", { labels: lassos })])
+      s.click(button("Close mine"))
+        .resolve(
+          CloseTerminal,
+          NowMessage.SucceededCloseTerminal({ kept: "2 uncommitted file(s)" }),
+        )
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Worktree kept: 2 uncommitted file(s)")
+        .expect(HtmlLocator.role("alert"))
+        .toBeAbsent()
+    }),
+  )
+
   it.effect("a folder-trust dialog is a card of its own, and Trust answers it", () =>
     Effect.gen(function* () {
       const s = yield* scene([
@@ -180,9 +220,11 @@ describe("Now", () => {
       s.resolve(RememberProject, Component.noop).resolve(HtmlCommand.Focus, { found: true })
       s.expect(project).toHaveValue("app")
       s.type(prompt, "fix the build").submit(prompt).expectExact(StartAgent)
+      // A project nobody chose for starts in a worktree of its own.
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         cwd: "/work/app",
         prompt: "fix the build",
+        checkout: "worktree",
       })
       s.resolve(StartAgent, NowMessage.SucceededStartAgent({ address: "t7" }))
         .emitted(NowEvents.StartedAgent({ address: "t7" }))
