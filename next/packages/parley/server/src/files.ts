@@ -133,7 +133,7 @@ export class Files {
     this.store.tx(() => {
       const used = this.db
         .query<{ n: number; bytes: number }, [string]>(
-          "SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM attachments WHERE person_id = ?",
+          "SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM parley_attachments WHERE person_id = ?",
         )
         .get(owner.personId) ?? { n: 0, bytes: 0 }
       if (used.n + 1 > this.quotaFiles || used.bytes + row.size > this.quotaBytes) {
@@ -145,7 +145,7 @@ export class Files {
       }
       this.db
         .query(
-          `INSERT INTO attachments (id, person_id, role, bot_id, thread_id, name, type, kind, size, created_ms, created_at)
+          `INSERT INTO parley_attachments (id, person_id, role, bot_id, thread_id, name, type, kind, size, created_ms, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
@@ -197,7 +197,7 @@ export class Files {
     for (const id of ids) {
       const r = this.db
         .query(
-          `UPDATE attachments SET message_id = ?, thread_id = ?, bot_id = ?
+          `UPDATE parley_attachments SET message_id = ?, thread_id = ?, bot_id = ?
            WHERE id = ? AND person_id = ? AND role = 'person' AND message_id IS NULL`,
         )
         .run(messageId, thread.id, thread.bot_id, id, personId)
@@ -215,7 +215,7 @@ export class Files {
     for (const id of ids) {
       const r = this.db
         .query(
-          `UPDATE attachments SET message_id = ?
+          `UPDATE parley_attachments SET message_id = ?
            WHERE id = ? AND bot_id = ? AND thread_id = ? AND role = 'bot' AND message_id IS NULL`,
         )
         .run(messageId, id, botId, thread.id)
@@ -226,7 +226,7 @@ export class Files {
   ofMessage(messageId: string): Attachment[] {
     return this.db
       .query<FileRow, [string]>(
-        `SELECT ${COLS} FROM attachments a WHERE a.message_id = ? ORDER BY a.created_ms, a.id`,
+        `SELECT ${COLS} FROM parley_attachments a WHERE a.message_id = ? ORDER BY a.created_ms, a.id`,
       )
       .all(messageId)
       .map(toAttachment)
@@ -237,7 +237,7 @@ export class Files {
     if (messages.length === 0) return messages
     const rows = this.db
       .query<FileRow, string[]>(
-        `SELECT ${COLS} FROM attachments a WHERE a.message_id IN (${messages.map(() => "?").join(", ")})
+        `SELECT ${COLS} FROM parley_attachments a WHERE a.message_id IN (${messages.map(() => "?").join(", ")})
          ORDER BY a.created_ms, a.id`,
       )
       .all(...messages.map((m) => m.id))
@@ -261,11 +261,11 @@ export class Files {
   private forPerson(personId: string, id: string): FileRow {
     const row = this.db
       .query<FileRow, [string, string]>(
-        `SELECT ${COLS} FROM attachments a
+        `SELECT ${COLS} FROM parley_attachments a
          WHERE a.id = ? AND a.person_id = ? AND (
            (a.role = 'person' AND a.message_id IS NULL)
            OR (a.message_id IS NOT NULL AND EXISTS
-             (SELECT 1 FROM grants g WHERE g.person_id = a.person_id AND g.bot_id = a.bot_id)))`,
+             (SELECT 1 FROM parley_grants g WHERE g.person_id = a.person_id AND g.bot_id = a.bot_id)))`,
       )
       .get(id, personId)
     if (!row) throw notFound()
@@ -276,9 +276,9 @@ export class Files {
   private forBot(botId: string, id: string): FileRow {
     const row = this.db
       .query<FileRow, [string, string]>(
-        `SELECT ${COLS} FROM attachments a
-         JOIN grants g ON g.person_id = a.person_id AND g.bot_id = a.bot_id
-         JOIN people p ON p.id = a.person_id AND p.disabled = 0
+        `SELECT ${COLS} FROM parley_attachments a
+         JOIN parley_grants g ON g.person_id = a.person_id AND g.bot_id = a.bot_id
+         JOIN parley_people p ON p.id = a.person_id AND p.disabled = 0
          WHERE a.id = ? AND a.bot_id = ? AND a.role = 'person' AND a.message_id IS NOT NULL`,
       )
       .get(id, botId)
@@ -306,7 +306,7 @@ export class Files {
   delete(personId: string, id: string): void {
     const row = this.store.tx(() => {
       const r = this.forPerson(personId, id)
-      this.db.query("DELETE FROM attachments WHERE id = ?").run(r.id)
+      this.db.query("DELETE FROM parley_attachments WHERE id = ?").run(r.id)
       this.store.emit(personId, r.message_id ? (r.bot_id ?? "") : "", "attachment_removed", {
         attachment_id: r.id,
         ...(r.thread_id ? { thread_id: r.thread_id } : {}),
@@ -321,7 +321,9 @@ export class Files {
   /** Removes every file that belongs to a bot's threads: the bot is being deleted. */
   deleteOfBot(botId: string): void {
     const rows = this.db
-      .query<{ id: string }, [string]>("DELETE FROM attachments WHERE bot_id = ? RETURNING id")
+      .query<{ id: string }, [string]>(
+        "DELETE FROM parley_attachments WHERE bot_id = ? RETURNING id",
+      )
       .all(botId)
     for (const r of rows) rmSync(this.path(r.id), { force: true })
   }
@@ -330,7 +332,7 @@ export class Files {
   sweep(): number {
     const stale = this.db
       .query<{ id: string }, [number]>(
-        "DELETE FROM attachments WHERE message_id IS NULL AND created_ms < ? RETURNING id",
+        "DELETE FROM parley_attachments WHERE message_id IS NULL AND created_ms < ? RETURNING id",
       )
       .all(this.store.clock() - 24 * 60 * 60 * 1000)
     for (const r of stale) rmSync(this.path(r.id), { force: true })

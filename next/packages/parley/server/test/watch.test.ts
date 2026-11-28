@@ -45,7 +45,7 @@ const report = (run_id: string, body: Record<string, unknown> = {}, token = w.je
 /** The bot's channel polled just now, and took nothing meant for the session. */
 const seen = () =>
   h.store.db
-    .query("UPDATE bots SET channel_seen_at = ?, presence = 1 WHERE id = ?")
+    .query("UPDATE parley_bots SET channel_seen_at = ?, presence = 1 WHERE id = ?")
     .run(Date.now() + h.clock.offset, w.jess.id)
 /** A minute on, the runner's pass, and the channel taking and reporting the run it is handed. */
 async function run(result: Record<string, unknown> = {}) {
@@ -60,7 +60,7 @@ async function run(result: Record<string, unknown> = {}) {
 const events = (jobId: string) =>
   h.store.db
     .query<{ state: string; count: number }, [string]>(
-      "SELECT state, count FROM bot_events WHERE job_id = ? ORDER BY id",
+      "SELECT state, count FROM parley_bot_events WHERE job_id = ? ORDER BY id",
     )
     .all(jobId)
 

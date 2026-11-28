@@ -23,7 +23,9 @@ const get = async (id: string) => (await h.call(w.annToken, "GET", `/v1/asks/${i
 const inFuture = (ms: number) => new Date(Date.now() + h.clock.offset + ms).toISOString()
 const botEvents = (askId: string) =>
   h.store.db
-    .query<{ kind: string }, [string]>("SELECT kind FROM bot_events WHERE ask_id = ? ORDER BY id")
+    .query<{ kind: string }, [string]>(
+      "SELECT kind FROM parley_bot_events WHERE ask_id = ? ORDER BY id",
+    )
     .all(askId)
     .map((e) => e.kind)
 

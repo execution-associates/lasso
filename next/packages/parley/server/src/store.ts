@@ -278,22 +278,22 @@ export class Store {
     const now = this.now()
     const r = this.db
       .query(
-        `INSERT INTO locks (name, holder, expires_at) VALUES (?, ?, ?)
+        `INSERT INTO parley_locks (name, holder, expires_at) VALUES (?, ?, ?)
          ON CONFLICT (name) DO UPDATE SET holder = excluded.holder, expires_at = excluded.expires_at
-         WHERE locks.holder = excluded.holder OR locks.expires_at <= ?`,
+         WHERE parley_locks.holder = excluded.holder OR parley_locks.expires_at <= ?`,
       )
       .run(name, holder, now + ttlMs, now)
     return r.changes > 0
   }
 
   releaseLock(name: string, holder: string): void {
-    this.db.query("DELETE FROM locks WHERE name = ? AND holder = ?").run(name, holder)
+    this.db.query("DELETE FROM parley_locks WHERE name = ? AND holder = ?").run(name, holder)
   }
 
   setting(key: string): string | undefined {
     return (
       this.db
-        .query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?")
+        .query<{ value: string }, [string]>("SELECT value FROM parley_settings WHERE key = ?")
         .get(key)?.value ?? undefined
     )
   }
@@ -301,7 +301,7 @@ export class Store {
   /** Stores a setting unless it exists; returns what is stored. */
   settingOnce(key: string, value: string): string {
     this.db
-      .query("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING")
+      .query("INSERT INTO parley_settings (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING")
       .run(key, value)
     return this.setting(key) as string
   }
@@ -312,7 +312,7 @@ export class Store {
     const clean = checkName(name)
     const id = newId("u")
     this.db
-      .query("INSERT INTO people (id, name, created_at) VALUES (?, ?, ?)")
+      .query("INSERT INTO parley_people (id, name, created_at) VALUES (?, ?, ?)")
       .run(id, clean, this.iso())
     return { id, name: clean }
   }
@@ -322,13 +322,13 @@ export class Store {
     if (!NAME_RE.test(name)) {
       throw invalid("A bot's name is 1-32 of a-z, 0-9, _ and -.")
     }
-    if (this.db.query("SELECT 1 FROM bots WHERE name = ?").get(name)) {
+    if (this.db.query("SELECT 1 FROM parley_bots WHERE name = ?").get(name)) {
       throw new ApiError(409, "exists", "A bot with that name exists.")
     }
     const id = newId("b")
     const token = this.tx(() => {
       this.db
-        .query("INSERT INTO bots (id, name, created_at) VALUES (?, ?, ?)")
+        .query("INSERT INTO parley_bots (id, name, created_at) VALUES (?, ?, ?)")
         .run(id, name, this.iso())
       return this.mintBotToken(id)
     })
@@ -340,7 +340,9 @@ export class Store {
     const bot = this.botByName(botName)
     return this.tx(() => {
       this.db
-        .query("UPDATE bot_tokens SET revoked_at = ? WHERE bot_id = ? AND revoked_at IS NULL")
+        .query(
+          "UPDATE parley_bot_tokens SET revoked_at = ? WHERE bot_id = ? AND revoked_at IS NULL",
+        )
         .run(this.iso(), bot.id)
       return { token: this.mintBotToken(bot.id) }
     })
@@ -349,7 +351,9 @@ export class Store {
   private mintBotToken(botId: string): string {
     const token = newToken("pb")
     this.db
-      .query("INSERT INTO bot_tokens (id, bot_id, token_hash, created_at) VALUES (?, ?, ?, ?)")
+      .query(
+        "INSERT INTO parley_bot_tokens (id, bot_id, token_hash, created_at) VALUES (?, ?, ?, ?)",
+      )
       .run(newId("bt"), botId, hashToken(token), this.iso())
     return token
   }
@@ -361,7 +365,9 @@ export class Store {
    */
   setPermissionRelay(botName: string, on: boolean): void {
     const bot = this.botByName(botName)
-    this.db.query("UPDATE bots SET permission_relay = ? WHERE id = ?").run(on ? 1 : 0, bot.id)
+    this.db
+      .query("UPDATE parley_bots SET permission_relay = ? WHERE id = ?")
+      .run(on ? 1 : 0, bot.id)
   }
 
   /** Lets a person talk to a bot, or changes the owner flag of a grant. */
@@ -370,7 +376,7 @@ export class Store {
     const bot = this.botByName(botName)
     this.db
       .query(
-        `INSERT INTO grants (person_id, bot_id, owner, created_at) VALUES (?, ?, ?, ?)
+        `INSERT INTO parley_grants (person_id, bot_id, owner, created_at) VALUES (?, ?, ?, ?)
          ON CONFLICT (person_id, bot_id) DO UPDATE SET owner = excluded.owner`,
       )
       .run(p.id, bot.id, owner ? 1 : 0, this.iso())
@@ -385,25 +391,27 @@ export class Store {
     const p = this.personByRef(person)
     const bot = this.botByName(botName)
     this.tx(() => {
-      this.db.query("DELETE FROM grants WHERE person_id = ? AND bot_id = ?").run(p.id, bot.id)
+      this.db
+        .query("DELETE FROM parley_grants WHERE person_id = ? AND bot_id = ?")
+        .run(p.id, bot.id)
       const waiting = this.db
         .query<BotEventRow, [string, string]>(
-          "SELECT * FROM bot_events WHERE bot_id = ? AND person_id = ? AND state IN ('queued', 'claimed')",
+          "SELECT * FROM parley_bot_events WHERE bot_id = ? AND person_id = ? AND state IN ('queued', 'claimed')",
         )
         .all(bot.id, p.id)
       for (const e of waiting) this.dropEvent(e, "access_changed")
       this.db
         .query(
-          "UPDATE asks SET state = 'withdrawn', closed_at = ?, updated_at = ?, drop_tell_at = NULL WHERE person_id = ? AND bot_id = ? AND state = 'open'",
+          "UPDATE parley_asks SET state = 'withdrawn', closed_at = ?, updated_at = ?, drop_tell_at = NULL WHERE person_id = ? AND bot_id = ? AND state = 'open'",
         )
         .run(this.iso(), this.iso(), p.id, bot.id)
       // A drop the bot was not told of yet stays untold.
       this.db
-        .query("UPDATE asks SET drop_tell_at = NULL WHERE person_id = ? AND bot_id = ?")
+        .query("UPDATE parley_asks SET drop_tell_at = NULL WHERE person_id = ? AND bot_id = ?")
         .run(p.id, bot.id)
       this.db
         .query(
-          "UPDATE notifications SET state = 'skipped' WHERE person_id = ? AND bot_id = ? AND state = 'pending'",
+          "UPDATE parley_notifications SET state = 'skipped' WHERE person_id = ? AND bot_id = ? AND state = 'pending'",
         )
         .run(p.id, bot.id)
     })
@@ -416,7 +424,7 @@ export class Store {
     const token = newToken("pd")
     this.db
       .query(
-        "INSERT INTO devices (id, person_id, label, token_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO parley_devices (id, person_id, label, token_hash, created_at) VALUES (?, ?, ?, ?, ?)",
       )
       .run(id, p.id, checkName(label), hashToken(token), this.iso())
     return { id, person_id: p.id, token }
@@ -424,18 +432,18 @@ export class Store {
 
   revokeDevice(deviceId: string): void {
     const r = this.db
-      .query("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
+      .query("UPDATE parley_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
       .run(this.iso(), deviceId)
     if (r.changes === 0) throw notFound()
     const d = this.db
-      .query<{ person_id: string }, [string]>("SELECT person_id FROM devices WHERE id = ?")
+      .query<{ person_id: string }, [string]>("SELECT person_id FROM parley_devices WHERE id = ?")
       .get(deviceId)
     if (d) this.wake("person", d.person_id)
   }
 
   setPersonDisabled(person: string, disabled: boolean): void {
     const p = this.personByRef(person)
-    this.db.query("UPDATE people SET disabled = ? WHERE id = ?").run(disabled ? 1 : 0, p.id)
+    this.db.query("UPDATE parley_people SET disabled = ? WHERE id = ?").run(disabled ? 1 : 0, p.id)
     this.wake("person", p.id)
   }
 
@@ -447,7 +455,7 @@ export class Store {
     const token = newToken("pa")
     this.db
       .query(
-        "INSERT INTO settings (key, value) VALUES ('admin_token_hash', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        "INSERT INTO parley_settings (key, value) VALUES ('admin_token_hash', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
       )
       .run(hashToken(token))
     return token
@@ -470,14 +478,16 @@ export class Store {
   deleteBot(botName: string): void {
     const bot = this.botByName(botName)
     const holders = this.db
-      .query<{ person_id: string }, [string]>("SELECT person_id FROM grants WHERE bot_id = ?")
+      .query<{ person_id: string }, [string]>(
+        "SELECT person_id FROM parley_grants WHERE bot_id = ?",
+      )
       .all(bot.id)
     this.files.deleteOfBot(bot.id)
     this.tx(() => {
-      this.db.query("DELETE FROM notifications WHERE bot_id = ?").run(bot.id)
-      this.db.query("DELETE FROM events WHERE bot_id = ?").run(bot.id)
+      this.db.query("DELETE FROM parley_notifications WHERE bot_id = ?").run(bot.id)
+      this.db.query("DELETE FROM parley_events WHERE bot_id = ?").run(bot.id)
       // Everything else references the bot and goes with it.
-      this.db.query("DELETE FROM bots WHERE id = ?").run(bot.id)
+      this.db.query("DELETE FROM parley_bots WHERE id = ?").run(bot.id)
     })
     for (const h of holders) this.wake("person", h.person_id)
   }
@@ -487,7 +497,7 @@ export class Store {
     const now = this.now()
     const people = this.db
       .query<{ id: string; name: string; disabled: number }, []>(
-        "SELECT id, name, disabled FROM people ORDER BY created_at",
+        "SELECT id, name, disabled FROM parley_people ORDER BY created_at",
       )
       .all()
     return {
@@ -497,13 +507,13 @@ export class Store {
         disabled: p.disabled === 1,
         grants: this.db
           .query<{ bot: string; owner: number }, [string]>(
-            "SELECT b.name AS bot, g.owner FROM grants g JOIN bots b ON b.id = g.bot_id WHERE g.person_id = ? ORDER BY b.name",
+            "SELECT b.name AS bot, g.owner FROM parley_grants g JOIN parley_bots b ON b.id = g.bot_id WHERE g.person_id = ? ORDER BY b.name",
           )
           .all(p.id)
           .map((g) => ({ bot: g.bot, owner: g.owner === 1 })),
         devices: this.db
           .query<{ id: string; label: string; revoked_at: string | null }, [string]>(
-            "SELECT id, label, revoked_at FROM devices WHERE person_id = ? ORDER BY created_at",
+            "SELECT id, label, revoked_at FROM parley_devices WHERE person_id = ? ORDER BY created_at",
           )
           .all(p.id)
           .map((d) => ({
@@ -516,7 +526,7 @@ export class Store {
         .query<
           { id: string; name: string; permission_relay: number; channel_seen_at: number | null },
           []
-        >("SELECT id, name, permission_relay, channel_seen_at FROM bots ORDER BY name")
+        >("SELECT id, name, permission_relay, channel_seen_at FROM parley_bots ORDER BY name")
         .all()
         .map((b) => ({
           id: b.id,
@@ -529,8 +539,8 @@ export class Store {
         })),
       grants: this.db
         .query<{ person_id: string; person: string; bot: string; owner: number }, []>(
-          `SELECT g.person_id, p.name AS person, b.name AS bot, g.owner FROM grants g
-           JOIN people p ON p.id = g.person_id JOIN bots b ON b.id = g.bot_id
+          `SELECT g.person_id, p.name AS person, b.name AS bot, g.owner FROM parley_grants g
+           JOIN parley_people p ON p.id = g.person_id JOIN parley_bots b ON b.id = g.bot_id
            ORDER BY b.name, p.created_at`,
         )
         .all()
@@ -540,11 +550,15 @@ export class Store {
 
   private personByRef(ref: string): { id: string; name: string } {
     const byId = this.db
-      .query<{ id: string; name: string }, [string]>("SELECT id, name FROM people WHERE id = ?")
+      .query<{ id: string; name: string }, [string]>(
+        "SELECT id, name FROM parley_people WHERE id = ?",
+      )
       .get(ref)
     if (byId) return byId
     const byName = this.db
-      .query<{ id: string; name: string }, [string]>("SELECT id, name FROM people WHERE name = ?")
+      .query<{ id: string; name: string }, [string]>(
+        "SELECT id, name FROM parley_people WHERE name = ?",
+      )
       .all(ref)
     if (byName.length === 1 && byName[0]) return byName[0]
     if (byName.length > 1) {
@@ -555,7 +569,9 @@ export class Store {
 
   botByName(name: string): { id: string; name: string } {
     const bot = this.db
-      .query<{ id: string; name: string }, [string]>("SELECT id, name FROM bots WHERE name = ?")
+      .query<{ id: string; name: string }, [string]>(
+        "SELECT id, name FROM parley_bots WHERE name = ?",
+      )
       .get(name)
     if (!bot) throw notFound()
     return bot
@@ -568,12 +584,12 @@ export class Store {
     if (!token.startsWith("pd_")) return undefined
     const row = this.db
       .query<{ id: string; person_id: string }, [string]>(
-        `SELECT d.id, d.person_id FROM devices d JOIN people p ON p.id = d.person_id
+        `SELECT d.id, d.person_id FROM parley_devices d JOIN parley_people p ON p.id = d.person_id
          WHERE d.token_hash = ? AND d.revoked_at IS NULL AND p.disabled = 0`,
       )
       .get(hashToken(token))
     if (!row) return undefined
-    this.db.query("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(this.iso(), row.id)
+    this.db.query("UPDATE parley_devices SET last_seen_at = ? WHERE id = ?").run(this.iso(), row.id)
     return { personId: row.person_id, deviceId: row.id }
   }
 
@@ -582,7 +598,7 @@ export class Store {
     return (
       this.db
         .query(
-          `SELECT 1 FROM devices d JOIN people p ON p.id = d.person_id
+          `SELECT 1 FROM parley_devices d JOIN parley_people p ON p.id = d.person_id
            WHERE d.id = ? AND d.person_id = ? AND d.revoked_at IS NULL AND p.disabled = 0`,
         )
         .get(auth.deviceId, auth.personId) !== null
@@ -593,7 +609,7 @@ export class Store {
     if (!token.startsWith("pb_")) return undefined
     const row = this.db
       .query<{ id: string; name: string }, [string]>(
-        `SELECT b.id, b.name FROM bot_tokens t JOIN bots b ON b.id = t.bot_id
+        `SELECT b.id, b.name FROM parley_bot_tokens t JOIN parley_bots b ON b.id = t.bot_id
          WHERE t.token_hash = ? AND t.revoked_at IS NULL`,
       )
       .get(hashToken(token))
@@ -616,7 +632,7 @@ export class Store {
         [string]
       >(
         `SELECT b.id, b.name, g.owner, b.permission_relay, b.channel_seen_at
-         FROM grants g JOIN bots b ON b.id = g.bot_id WHERE g.person_id = ? ORDER BY b.name`,
+         FROM parley_grants g JOIN parley_bots b ON b.id = g.bot_id WHERE g.person_id = ? ORDER BY b.name`,
       )
       .all(personId)
       .map((b) => ({
@@ -641,7 +657,7 @@ export class Store {
       .query<
         { time_zone: string | null; quiet_start: number | null; quiet_end: number | null },
         [string]
-      >("SELECT time_zone, quiet_start, quiet_end FROM people WHERE id = ?")
+      >("SELECT time_zone, quiet_start, quiet_end FROM parley_people WHERE id = ?")
       .get(personId)
     return {
       ...(p?.time_zone ? { time_zone: p.time_zone } : {}),
@@ -653,10 +669,14 @@ export class Store {
 
   me(auth: DeviceAuth): MeResponse {
     const person = this.db
-      .query<{ id: string; name: string }, [string]>("SELECT id, name FROM people WHERE id = ?")
+      .query<{ id: string; name: string }, [string]>(
+        "SELECT id, name FROM parley_people WHERE id = ?",
+      )
       .get(auth.personId) as { id: string; name: string }
     const device = this.db
-      .query<{ id: string; label: string }, [string]>("SELECT id, label FROM devices WHERE id = ?")
+      .query<{ id: string; label: string }, [string]>(
+        "SELECT id, label FROM parley_devices WHERE id = ?",
+      )
       .get(auth.deviceId) as { id: string; label: string }
     return {
       person,
@@ -705,7 +725,9 @@ export class Store {
         )
       }
       this.db
-        .query("UPDATE people SET time_zone = ?, quiet_start = ?, quiet_end = ? WHERE id = ?")
+        .query(
+          "UPDATE parley_people SET time_zone = ?, quiet_start = ?, quiet_end = ? WHERE id = ?",
+        )
         .run(
           next.time_zone ?? null,
           next.quiet_hours ? clockMinutes(next.quiet_hours.start) : null,
@@ -723,7 +745,7 @@ export class Store {
   ownedBot(personId: string, botName: string): { id: string; name: string } {
     const bot = this.db
       .query<{ id: string; name: string }, [string, string]>(
-        `SELECT b.id, b.name FROM grants g JOIN bots b ON b.id = g.bot_id
+        `SELECT b.id, b.name FROM parley_grants g JOIN parley_bots b ON b.id = g.bot_id
          WHERE g.person_id = ? AND b.name = ? AND g.owner = 1`,
       )
       .get(personId, botName)
@@ -747,7 +769,7 @@ export class Store {
       )
     }
     if (patch.permission_relay === false) {
-      this.db.query("UPDATE bots SET permission_relay = 0 WHERE id = ?").run(bot.id)
+      this.db.query("UPDATE parley_bots SET permission_relay = 0 WHERE id = ?").run(bot.id)
       this.expirePermissionAsks(bot.id)
     }
     return this.botInfos(personId).find((b) => b.id === bot.id) as BotInfo
@@ -757,7 +779,7 @@ export class Store {
   botConfig(botId: string): BotConfig {
     const b = this.db
       .query<{ name: string; permission_relay: number }, [string]>(
-        "SELECT name, permission_relay FROM bots WHERE id = ?",
+        "SELECT name, permission_relay FROM parley_bots WHERE id = ?",
       )
       .get(botId) as { name: string; permission_relay: number }
     return { bot: b.name, permission_relay: b.permission_relay === 1 }
@@ -772,7 +794,7 @@ export class Store {
   private owners(botId: string): { id: string; name: string }[] {
     return this.db
       .query<{ id: string; name: string }, [string]>(
-        `SELECT p.id, p.name FROM grants g JOIN people p ON p.id = g.person_id
+        `SELECT p.id, p.name FROM parley_grants g JOIN parley_people p ON p.id = g.person_id
          WHERE g.bot_id = ? AND g.owner = 1 AND p.disabled = 0 ORDER BY p.created_at`,
       )
       .all(botId)
@@ -783,13 +805,13 @@ export class Store {
   ensureMainThread(personId: string, botId: string): string {
     this.db
       .query(
-        `INSERT INTO threads (id, person_id, bot_id, kind, title, created_at)
+        `INSERT INTO parley_threads (id, person_id, bot_id, kind, title, created_at)
          VALUES (?, ?, ?, 'main', '', ?) ON CONFLICT DO NOTHING`,
       )
       .run(newId("t"), personId, botId, this.iso())
     const row = this.db
       .query<{ id: string }, [string, string]>(
-        "SELECT id FROM threads WHERE person_id = ? AND bot_id = ? AND kind = 'main'",
+        "SELECT id FROM parley_threads WHERE person_id = ? AND bot_id = ? AND kind = 'main'",
       )
       .get(personId, botId)
     return (row as { id: string }).id
@@ -799,9 +821,9 @@ export class Store {
   listThreads(personId: string, archived = false): Thread[] {
     return this.db
       .query<ThreadRow & { bot: string; owner: number }, [string, number]>(
-        `SELECT t.*, b.name AS bot, g.owner FROM threads t
-         JOIN grants g ON g.person_id = t.person_id AND g.bot_id = t.bot_id
-         JOIN bots b ON b.id = t.bot_id
+        `SELECT t.*, b.name AS bot, g.owner FROM parley_threads t
+         JOIN parley_grants g ON g.person_id = t.person_id AND g.bot_id = t.bot_id
+         JOIN parley_bots b ON b.id = t.bot_id
          WHERE t.person_id = ? AND (? = 1 OR t.archived_at IS NULL)
          ORDER BY t.kind = 'main' DESC, t.created_at, t.id`,
       )
@@ -812,9 +834,9 @@ export class Store {
   private threadView(threadId: string): Thread {
     const t = this.db
       .query<ThreadRow & { bot: string; owner: number }, [string]>(
-        `SELECT t.*, b.name AS bot, g.owner FROM threads t
-         JOIN grants g ON g.person_id = t.person_id AND g.bot_id = t.bot_id
-         JOIN bots b ON b.id = t.bot_id WHERE t.id = ?`,
+        `SELECT t.*, b.name AS bot, g.owner FROM parley_threads t
+         JOIN parley_grants g ON g.person_id = t.person_id AND g.bot_id = t.bot_id
+         JOIN parley_bots b ON b.id = t.bot_id WHERE t.id = ?`,
       )
       .get(threadId)
     if (!t) throw notFound()
@@ -840,11 +862,13 @@ export class Store {
         throw new ApiError(409, "main_thread", "The main thread cannot be renamed or archived.")
       }
       if (patch.title !== undefined) {
-        this.db.query("UPDATE threads SET title = ? WHERE id = ?").run(oneLine(patch.title), t.id)
+        this.db
+          .query("UPDATE parley_threads SET title = ? WHERE id = ?")
+          .run(oneLine(patch.title), t.id)
       }
       if (patch.archived !== undefined) {
         this.db
-          .query("UPDATE threads SET archived_at = ? WHERE id = ?")
+          .query("UPDATE parley_threads SET archived_at = ? WHERE id = ?")
           .run(patch.archived ? (t.archived_at ?? this.iso()) : null, t.id)
       }
       const view = this.threadView(t.id)
@@ -858,7 +882,7 @@ export class Store {
   createThread(personId: string, botName: string, title?: string): Thread {
     const g = this.db
       .query<{ bot_id: string; owner: number }, [string, string]>(
-        `SELECT g.bot_id, g.owner FROM grants g JOIN bots b ON b.id = g.bot_id
+        `SELECT g.bot_id, g.owner FROM parley_grants g JOIN parley_bots b ON b.id = g.bot_id
          WHERE g.person_id = ? AND b.name = ?`,
       )
       .get(personId, botName)
@@ -874,7 +898,7 @@ export class Store {
     }
     this.db
       .query(
-        "INSERT INTO threads (id, person_id, bot_id, kind, title, created_at) VALUES (?, ?, ?, 'thread', ?, ?)",
+        "INSERT INTO parley_threads (id, person_id, bot_id, kind, title, created_at) VALUES (?, ?, ?, 'thread', ?, ?)",
       )
       .run(t.id, personId, g.bot_id, t.title, t.created_at)
     return t
@@ -887,8 +911,8 @@ export class Store {
   personThread(personId: string, threadId: string): ThreadRow {
     const t = this.db
       .query<ThreadRow, [string, string]>(
-        `SELECT t.* FROM threads t
-         JOIN grants g ON g.person_id = t.person_id AND g.bot_id = t.bot_id
+        `SELECT t.* FROM parley_threads t
+         JOIN parley_grants g ON g.person_id = t.person_id AND g.bot_id = t.bot_id
          WHERE t.id = ? AND t.person_id = ?`,
       )
       .get(threadId, personId)
@@ -900,9 +924,9 @@ export class Store {
   botThread(botId: string, threadId: string): ThreadRow {
     const t = this.db
       .query<ThreadRow, [string, string]>(
-        `SELECT t.* FROM threads t
-         JOIN grants g ON g.person_id = t.person_id AND g.bot_id = t.bot_id
-         JOIN people p ON p.id = t.person_id AND p.disabled = 0
+        `SELECT t.* FROM parley_threads t
+         JOIN parley_grants g ON g.person_id = t.person_id AND g.bot_id = t.bot_id
+         JOIN parley_people p ON p.id = t.person_id AND p.disabled = 0
          WHERE t.id = ? AND t.bot_id = ?`,
       )
       .get(threadId, botId)
@@ -920,7 +944,7 @@ export class Store {
     if (q.after !== undefined) {
       const rows = this.db
         .query<MessageRow, [string, number, number]>(
-          `SELECT ${MESSAGE_COLS} FROM messages WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
+          `SELECT ${MESSAGE_COLS} FROM parley_messages WHERE thread_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
         )
         .all(threadId, cursorOf(q.after), limit)
       return { messages: this.files.onMessages(rows.map(toMessage)), older_cursor: null }
@@ -928,7 +952,7 @@ export class Store {
     const before = q.before !== undefined ? cursorOf(q.before) : Number.MAX_SAFE_INTEGER
     const rows = this.db
       .query<MessageRow, [string, number, number]>(
-        `SELECT ${MESSAGE_COLS} FROM messages WHERE thread_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?`,
+        `SELECT ${MESSAGE_COLS} FROM parley_messages WHERE thread_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?`,
       )
       .all(threadId, before, limit + 1)
     const more = rows.length > limit
@@ -972,7 +996,7 @@ export class Store {
       if (clientId !== undefined) {
         const prior = this.db
           .query<MessageRow, [string, string]>(
-            `SELECT ${MESSAGE_COLS} FROM messages WHERE thread_id = ? AND client_id = ?`,
+            `SELECT ${MESSAGE_COLS} FROM parley_messages WHERE thread_id = ? AND client_id = ?`,
           )
           .get(t.id, clientId)
         if (prior) return { message: this.message(prior.id), replayed: true, t }
@@ -980,19 +1004,19 @@ export class Store {
       const id = newId("m")
       this.db
         .query(
-          `INSERT INTO messages (id, thread_id, role, text, done, state, client_id, created_at)
+          `INSERT INTO parley_messages (id, thread_id, role, text, done, state, client_id, created_at)
            VALUES (?, ?, 'person', ?, 1, 'queued', ?, ?)`,
         )
         .run(id, t.id, text, clientId ?? null, this.iso())
       this.files.attachToPersonMessage(auth.personId, t, id, attachments)
       // Writing in an archived thread brings it back.
       if (t.archived_at !== null) {
-        this.db.query("UPDATE threads SET archived_at = NULL WHERE id = ?").run(t.id)
+        this.db.query("UPDATE parley_threads SET archived_at = NULL WHERE id = ?").run(t.id)
         this.emit(auth.personId, t.bot_id, "thread", { thread: this.threadView(t.id) })
       }
       this.db
         .query(
-          `INSERT INTO bot_events (bot_id, kind, person_id, device_id, thread_id, message_id, body, state, created_at)
+          `INSERT INTO parley_bot_events (bot_id, kind, person_id, device_id, thread_id, message_id, body, state, created_at)
            VALUES (?, 'message', ?, ?, ?, ?, ?, 'queued', ?)`,
         )
         .run(t.bot_id, auth.personId, auth.deviceId, t.id, id, text, this.iso())
@@ -1009,7 +1033,7 @@ export class Store {
 
   message(id: string): Message {
     const row = this.db
-      .query<MessageRow, [string]>(`SELECT ${MESSAGE_COLS} FROM messages WHERE id = ?`)
+      .query<MessageRow, [string]>(`SELECT ${MESSAGE_COLS} FROM parley_messages WHERE id = ?`)
       .get(id)
     return this.files.onMessages([toMessage(row as MessageRow)])[0] as Message
   }
@@ -1020,14 +1044,14 @@ export class Store {
   emit(personId: string, botId: string, type: string, data: unknown): void {
     this.db
       .query(
-        "INSERT INTO events (person_id, bot_id, type, data, created_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO parley_events (person_id, bot_id, type, data, created_at) VALUES (?, ?, ?, ?, ?)",
       )
       .run(personId, botId, type, JSON.stringify(data), this.iso())
   }
 
   eventsCursor(): string {
     const row = this.db
-      .query<{ id: number }, []>("SELECT COALESCE(MAX(id), 0) AS id FROM events")
+      .query<{ id: number }, []>("SELECT COALESCE(MAX(id), 0) AS id FROM parley_events")
       .get()
     return String(row?.id ?? 0)
   }
@@ -1037,8 +1061,8 @@ export class Store {
     return this.db
       .query<StreamEventRow, [string, number, number]>(
         `SELECT e.id, e.type, e.data,
-                (e.bot_id = '' OR EXISTS (SELECT 1 FROM grants g WHERE g.person_id = e.person_id AND g.bot_id = e.bot_id)) AS visible
-         FROM events e WHERE e.person_id = ? AND e.id > ? ORDER BY e.id LIMIT ?`,
+                (e.bot_id = '' OR EXISTS (SELECT 1 FROM parley_grants g WHERE g.person_id = e.person_id AND g.bot_id = e.bot_id)) AS visible
+         FROM parley_events e WHERE e.person_id = ? AND e.id > ? ORDER BY e.id LIMIT ?`,
       )
       .all(personId, after, limit)
   }
@@ -1051,7 +1075,7 @@ export class Store {
       .query<
         { time_zone: string | null; quiet_start: number | null; quiet_end: number | null },
         [string]
-      >("SELECT time_zone, quiet_start, quiet_end FROM people WHERE id = ?")
+      >("SELECT time_zone, quiet_start, quiet_end FROM parley_people WHERE id = ?")
       .get(personId)
     if (!p?.time_zone || p.quiet_start === null || p.quiet_end === null) return now
     const m = minuteOfDay(now, p.time_zone)
@@ -1076,7 +1100,7 @@ export class Store {
   ): void {
     const subscribed = this.db
       .query(
-        `SELECT 1 FROM push_subscriptions s JOIN devices d ON d.id = s.device_id
+        `SELECT 1 FROM parley_push_subscriptions s JOIN parley_devices d ON d.id = s.device_id
          WHERE d.person_id = ? AND d.revoked_at IS NULL LIMIT 1`,
       )
       .get(personId)
@@ -1086,7 +1110,7 @@ export class Store {
     if (kind === "message") {
       const prior = this.db
         .query<{ payload: string }, [number, string, string]>(
-          `UPDATE notifications SET state = 'skipped', updated_ms = ?
+          `UPDATE parley_notifications SET state = 'skipped', updated_ms = ?
            WHERE person_id = ? AND kind = 'message' AND ref = ? AND state = 'pending' RETURNING payload`,
         )
         .all(now, personId, ref)
@@ -1094,7 +1118,7 @@ export class Store {
     }
     this.db
       .query(
-        `INSERT INTO notifications (person_id, bot_id, kind, ref, payload, state, not_before, updated_ms, created_at)
+        `INSERT INTO parley_notifications (person_id, bot_id, kind, ref, payload, state, not_before, updated_ms, created_at)
          VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
       )
       .run(
@@ -1115,12 +1139,14 @@ export class Store {
   private announcePresence(botId: string, connected: boolean): string[] {
     const bot = this.db
       .query<{ name: string; channel_seen_at: number | null }, [string]>(
-        "SELECT name, channel_seen_at FROM bots WHERE id = ?",
+        "SELECT name, channel_seen_at FROM parley_bots WHERE id = ?",
       )
       .get(botId)
     if (!bot) return []
     const holders = this.db
-      .query<{ person_id: string }, [string]>("SELECT person_id FROM grants WHERE bot_id = ?")
+      .query<{ person_id: string }, [string]>(
+        "SELECT person_id FROM parley_grants WHERE bot_id = ?",
+      )
       .all(botId)
       .map((g) => g.person_id)
     for (const personId of holders) {
@@ -1139,10 +1165,10 @@ export class Store {
   /** Stamps the bot's channel as here now, and announces it if it was away. Returns whom to wake. */
   private markSeen(botId: string): string[] {
     const was = this.db
-      .query<{ presence: number }, [string]>("SELECT presence FROM bots WHERE id = ?")
+      .query<{ presence: number }, [string]>("SELECT presence FROM parley_bots WHERE id = ?")
       .get(botId)
     this.db
-      .query("UPDATE bots SET channel_seen_at = ?, presence = 1 WHERE id = ?")
+      .query("UPDATE parley_bots SET channel_seen_at = ?, presence = 1 WHERE id = ?")
       .run(this.now(), botId)
     return was?.presence !== 1 ? this.announcePresence(botId, true) : []
   }
@@ -1159,7 +1185,7 @@ export class Store {
     const gone = this.tx(() => {
       const rows = this.db
         .query<{ id: string }, [number]>(
-          "UPDATE bots SET presence = 0 WHERE presence = 1 AND (channel_seen_at IS NULL OR channel_seen_at <= ?) RETURNING id",
+          "UPDATE parley_bots SET presence = 0 WHERE presence = 1 AND (channel_seen_at IS NULL OR channel_seen_at <= ?) RETURNING id",
         )
         .all(this.now() - CONNECTED_MS)
       for (const r of rows) wake.push(...this.announcePresence(r.id, false))
@@ -1177,16 +1203,22 @@ export class Store {
   prune(ageMs: number): { events: number; asks: number } {
     const before = new Date(this.now() - ageMs).toISOString()
     return this.tx(() => {
-      const events = this.db.query("DELETE FROM events WHERE created_at < ?").run(before).changes
+      const events = this.db
+        .query("DELETE FROM parley_events WHERE created_at < ?")
+        .run(before).changes
       const asks = this.db
-        .query("DELETE FROM asks WHERE state <> 'open' AND closed_at IS NOT NULL AND closed_at < ?")
+        .query(
+          "DELETE FROM parley_asks WHERE state <> 'open' AND closed_at IS NOT NULL AND closed_at < ?",
+        )
         .run(before).changes
       this.db
-        .query("DELETE FROM bot_events WHERE state IN ('acked', 'dropped') AND created_at < ?")
+        .query(
+          "DELETE FROM parley_bot_events WHERE state IN ('acked', 'dropped') AND created_at < ?",
+        )
         .run(before)
       this.db
         .query(
-          "DELETE FROM notifications WHERE state IN ('sent', 'skipped', 'failed') AND created_at < ?",
+          "DELETE FROM parley_notifications WHERE state IN ('sent', 'skipped', 'failed') AND created_at < ?",
         )
         .run(before)
       return { events, asks }
@@ -1210,14 +1242,14 @@ export class Store {
       dropped.push(...this.markSeen(botId))
       this.db
         .query(
-          `UPDATE bot_events SET state = 'queued', claim_session = NULL, claimed_at = NULL
+          `UPDATE parley_bot_events SET state = 'queued', claim_session = NULL, claimed_at = NULL
            WHERE bot_id = ? AND state = 'claimed' AND (claim_session IS NOT ? OR claimed_at < ?)`,
         )
         .run(botId, session, this.now() - this.leaseMs)
       for (;;) {
         const e = this.db
           .query<BotEventRow, [string]>(
-            "SELECT * FROM bot_events WHERE bot_id = ? AND state = 'queued' ORDER BY id LIMIT 1",
+            "SELECT * FROM parley_bot_events WHERE bot_id = ? AND state = 'queued' ORDER BY id LIMIT 1",
           )
           .get(botId)
         if (!e) return null
@@ -1228,8 +1260,8 @@ export class Store {
           const who = e.person_id
             ? this.db
                 .query<{ name: string; owner: number }, [string, string]>(
-                  `SELECT p.name, g.owner FROM people p
-                   JOIN grants g ON g.person_id = p.id AND g.bot_id = ?
+                  `SELECT p.name, g.owner FROM parley_people p
+                   JOIN parley_grants g ON g.person_id = p.id AND g.bot_id = ?
                    WHERE p.id = ? AND p.disabled = 0`,
                 )
                 .get(botId, e.person_id)
@@ -1237,7 +1269,7 @@ export class Store {
           const deviceGone =
             e.device_id !== null &&
             !this.db
-              .query("SELECT 1 FROM devices WHERE id = ? AND revoked_at IS NULL")
+              .query("SELECT 1 FROM parley_devices WHERE id = ? AND revoked_at IS NULL")
               .get(e.device_id)
           if (!who || deviceGone) {
             this.dropEvent(e, "access_changed")
@@ -1252,7 +1284,7 @@ export class Store {
         }
         this.db
           .query(
-            "UPDATE bot_events SET state = 'claimed', claim_session = ?, claimed_at = ? WHERE id = ?",
+            "UPDATE parley_bot_events SET state = 'claimed', claim_session = ?, claimed_at = ? WHERE id = ?",
           )
           .run(session, this.now(), e.id)
         return built
@@ -1270,7 +1302,7 @@ export class Store {
   releaseClaims(botId: string, session: string): number {
     return this.db
       .query(
-        `UPDATE bot_events SET state = 'queued', claim_session = NULL, claimed_at = NULL
+        `UPDATE parley_bot_events SET state = 'queued', claim_session = NULL, claimed_at = NULL
          WHERE bot_id = ? AND state = 'claimed' AND claim_session = ?`,
       )
       .run(botId, session).changes
@@ -1278,7 +1310,9 @@ export class Store {
 
   private buildEvent(e: BotEventRow, personName: string, isOwner: boolean): BotEvent | null {
     const thread = e.thread_id
-      ? this.db.query<ThreadRow, [string]>("SELECT * FROM threads WHERE id = ?").get(e.thread_id)
+      ? this.db
+          .query<ThreadRow, [string]>("SELECT * FROM parley_threads WHERE id = ?")
+          .get(e.thread_id)
       : null
     if (!thread || !e.person_id) return null
     const meta: Record<string, string> = {
@@ -1298,7 +1332,7 @@ export class Store {
       const replyToken = newToken("prt")
       this.db
         .query(
-          "UPDATE messages SET reply_token_hash = ?, reply_opened_at = ?, reply_closed_at = NULL WHERE id = ?",
+          "UPDATE parley_messages SET reply_token_hash = ?, reply_opened_at = ?, reply_closed_at = NULL WHERE id = ?",
         )
         .run(hashToken(replyToken), this.now(), e.message_id)
       meta.message_id = e.message_id
@@ -1319,7 +1353,7 @@ export class Store {
       // relay must still be on: both are read now.
       const relay = this.db
         .query<{ permission_relay: number }, [string]>(
-          "SELECT permission_relay FROM bots WHERE id = ?",
+          "SELECT permission_relay FROM parley_bots WHERE id = ?",
         )
         .get(e.bot_id)
       const choice = ask.answer
@@ -1374,10 +1408,12 @@ export class Store {
 
   /** An event the bot never sees: its text is blanked and its message reads failed. */
   private dropEvent(e: BotEventRow, reason: string): void {
-    this.db.query("UPDATE bot_events SET state = 'dropped', body = '' WHERE id = ?").run(e.id)
+    this.db
+      .query("UPDATE parley_bot_events SET state = 'dropped', body = '' WHERE id = ?")
+      .run(e.id)
     if (e.kind === "message" && e.message_id && e.person_id && e.thread_id) {
       const r = this.db
-        .query("UPDATE messages SET state = 'failed' WHERE id = ? AND state = 'queued'")
+        .query("UPDATE parley_messages SET state = 'failed' WHERE id = ? AND state = 'queued'")
         .run(e.message_id)
       if (r.changes > 0) {
         this.emit(e.person_id, e.bot_id, "message_state", {
@@ -1398,11 +1434,11 @@ export class Store {
       for (const id of ids) {
         const e = this.db
           .query<BotEventRow, [number, string]>(
-            "SELECT * FROM bot_events WHERE id = ? AND bot_id = ? AND state = 'claimed'",
+            "SELECT * FROM parley_bot_events WHERE id = ? AND bot_id = ? AND state = 'claimed'",
           )
           .get(id, botId)
         if (!e) continue
-        this.db.query("UPDATE bot_events SET state = 'acked' WHERE id = ?").run(id)
+        this.db.query("UPDATE parley_bot_events SET state = 'acked' WHERE id = ?").run(id)
         acked++
         if (
           e.kind === "message" &&
@@ -1432,7 +1468,7 @@ export class Store {
     message_id: string
   }): boolean {
     const r = this.db
-      .query("UPDATE messages SET state = 'delivered' WHERE id = ? AND state = 'queued'")
+      .query("UPDATE parley_messages SET state = 'delivered' WHERE id = ? AND state = 'queued'")
       .run(e.message_id)
     if (r.changes === 0) return false
     this.emit(e.person_id, e.bot_id, "message_state", {
@@ -1455,7 +1491,7 @@ export class Store {
     scope: { threadId: string } | { botId: string; personId: string },
   ): { seq: number; id: string; thread_id: string } | undefined {
     const since = this.now() - Limits.replyTokenMs
-    const base = `SELECT m.seq, m.id, m.thread_id FROM messages m JOIN threads t ON t.id = m.thread_id
+    const base = `SELECT m.seq, m.id, m.thread_id FROM parley_messages m JOIN parley_threads t ON t.id = m.thread_id
        WHERE m.reply_token_hash = ? AND m.role = 'person' AND m.reply_closed_at IS NULL AND m.reply_opened_at > ?`
     const row =
       "threadId" in scope
@@ -1485,7 +1521,7 @@ export class Store {
     return (
       this.db
         .query<{ event_id: number; job_id: string | null }, [string, string, string, number]>(
-          `SELECT event_id, job_id FROM event_tokens
+          `SELECT event_id, job_id FROM parley_event_tokens
            WHERE token_hash = ? AND bot_id = ? AND thread_id = ? AND closed_at IS NULL AND opened_at > ?`,
         )
         .get(hashToken(token), botId, threadId, this.now() - Limits.replyTokenMs) ?? undefined
@@ -1521,12 +1557,12 @@ export class Store {
         const closed = open
           ? this.db
               .query(
-                "UPDATE messages SET reply_closed_at = ? WHERE seq = ? AND reply_closed_at IS NULL",
+                "UPDATE parley_messages SET reply_closed_at = ? WHERE seq = ? AND reply_closed_at IS NULL",
               )
               .run(this.now(), open.seq)
           : this.db
               .query(
-                "UPDATE event_tokens SET closed_at = ? WHERE token_hash = ? AND closed_at IS NULL",
+                "UPDATE parley_event_tokens SET closed_at = ? WHERE token_hash = ? AND closed_at IS NULL",
               )
               .run(this.now(), hashToken(req.reply_token))
         if (closed.changes === 0) throw replyTokenInvalid()
@@ -1534,7 +1570,7 @@ export class Store {
       const id = newId("m")
       this.db
         .query(
-          `INSERT INTO messages (id, thread_id, role, text, done, in_reply_to, job_id, created_at)
+          `INSERT INTO parley_messages (id, thread_id, role, text, done, in_reply_to, job_id, created_at)
            VALUES (?, ?, 'bot', ?, ?, ?, ?, ?)`,
         )
         .run(id, t.id, req.text, done ? 1 : 0, open?.id ?? null, run?.job_id ?? null, this.iso())
@@ -1550,17 +1586,17 @@ export class Store {
         if (done) {
           this.db
             .query(
-              "UPDATE bot_events SET state = 'acked' WHERE message_id = ? AND state = 'claimed'",
+              "UPDATE parley_bot_events SET state = 'acked' WHERE message_id = ? AND state = 'claimed'",
             )
             .run(open.id)
         }
       } else if (run && done) {
         this.db
-          .query("UPDATE bot_events SET state = 'acked' WHERE id = ? AND state = 'claimed'")
+          .query("UPDATE parley_bot_events SET state = 'acked' WHERE id = ? AND state = 'claimed'")
           .run(run.event_id)
       }
       if (t.archived_at !== null) {
-        this.db.query("UPDATE threads SET archived_at = NULL WHERE id = ?").run(t.id)
+        this.db.query("UPDATE parley_threads SET archived_at = NULL WHERE id = ?").run(t.id)
         this.emit(t.person_id, botId, "thread", { thread: this.threadView(t.id) })
       }
       const message = this.message(id)
@@ -1601,7 +1637,7 @@ export class Store {
     return (
       this.db
         .query<AskRow, [string]>(
-          `SELECT ${ASK_COLS} FROM asks a JOIN bots b ON b.id = a.bot_id WHERE a.id = ?`,
+          `SELECT ${ASK_COLS} FROM parley_asks a JOIN parley_bots b ON b.id = a.bot_id WHERE a.id = ?`,
         )
         .get(id) ?? undefined
     )
@@ -1621,7 +1657,7 @@ export class Store {
   ): void {
     this.db
       .query(
-        `INSERT INTO bot_events (bot_id, kind, person_id, device_id, thread_id, ask_id, body, state, created_at)
+        `INSERT INTO parley_bot_events (bot_id, kind, person_id, device_id, thread_id, ask_id, body, state, created_at)
          VALUES (?, ?, ?, ?, ?, ?, '', 'queued', ?)`,
       )
       .run(ask.bot_id, kind, ask.person_id, deviceId, ask.thread_id, ask.id, this.iso())
@@ -1677,7 +1713,7 @@ export class Store {
               string,
             ]
           >(
-            `UPDATE asks SET question = ?, why = ?, category = ?, options = ?, allow_other = ?, deadline_at = ?,
+            `UPDATE parley_asks SET question = ?, why = ?, category = ?, options = ?, allow_other = ?, deadline_at = ?,
                revision = revision + 1, updated_at = ?
              WHERE person_id = ? AND bot_id = ? AND dedupe_key = ? AND state = 'open'
                AND category <> 'permission' RETURNING id`,
@@ -1703,7 +1739,7 @@ export class Store {
       const id = newId("ask")
       this.db
         .query(
-          `INSERT INTO asks (id, person_id, bot_id, thread_id, question, why, category, options, allow_other, dedupe_key, state, deadline_at, created_at, updated_at)
+          `INSERT INTO parley_asks (id, person_id, bot_id, thread_id, question, why, category, options, allow_other, dedupe_key, state, deadline_at, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
         )
         .run(
@@ -1762,7 +1798,7 @@ export class Store {
     }
     const person = this.db
       .query<Row, [string, string]>(
-        `SELECT p.id, p.name, g.owner FROM grants g JOIN people p ON p.id = g.person_id
+        `SELECT p.id, p.name, g.owner FROM parley_grants g JOIN parley_people p ON p.id = g.person_id
          WHERE g.bot_id = ? AND p.id = ? AND p.disabled = 0`,
       )
       .get(botId, req.to)
@@ -1791,7 +1827,7 @@ export class Store {
         req.ask_id !== undefined
           ? this.db
               .query<{ id: string; person_id: string }, [string, string, string, string]>(
-                `UPDATE asks SET state = 'withdrawn', closed_at = ?, updated_at = ?
+                `UPDATE parley_asks SET state = 'withdrawn', closed_at = ?, updated_at = ?
                  WHERE bot_id = ? AND id = ? AND state = 'open' AND category <> 'permission'
                  RETURNING id, person_id`,
               )
@@ -1801,7 +1837,7 @@ export class Store {
                 { id: string; person_id: string },
                 [string, string, string, string, string | null, string | null]
               >(
-                `UPDATE asks SET state = 'withdrawn', closed_at = ?, updated_at = ?
+                `UPDATE parley_asks SET state = 'withdrawn', closed_at = ?, updated_at = ?
                  WHERE bot_id = ? AND dedupe_key = ? AND (? IS NULL OR person_id = ?) AND state = 'open'
                  RETURNING id, person_id`,
               )
@@ -1822,8 +1858,8 @@ export class Store {
     const out = this.tx(() => {
       const row = this.db
         .query<{ id: string; person_id: string; thread_id: string }, [string, string]>(
-          `SELECT a.id, a.person_id, a.thread_id FROM asks a
-           JOIN grants g ON g.person_id = a.person_id AND g.bot_id = a.bot_id
+          `SELECT a.id, a.person_id, a.thread_id FROM parley_asks a
+           JOIN parley_grants g ON g.person_id = a.person_id AND g.bot_id = a.bot_id
            WHERE a.id = ? AND a.bot_id = ? AND a.category <> 'permission'`,
         )
         .get(req.ask_id, botId)
@@ -1831,12 +1867,12 @@ export class Store {
       const now = this.iso()
       this.db
         .query(
-          "UPDATE asks SET state = 'withdrawn', closed_at = ?, updated_at = ? WHERE id = ? AND state = 'open'",
+          "UPDATE parley_asks SET state = 'withdrawn', closed_at = ?, updated_at = ? WHERE id = ? AND state = 'open'",
         )
         .run(now, now, row.id)
       const r = this.db
         .query(
-          "UPDATE asks SET resolved_at = ?, resolution = ?, drop_tell_at = NULL, updated_at = ? WHERE id = ? AND resolved_at IS NULL",
+          "UPDATE parley_asks SET resolved_at = ?, resolution = ?, drop_tell_at = NULL, updated_at = ? WHERE id = ? AND resolved_at IS NULL",
         )
         .run(now, req.note, now, row.id)
       if (r.changes === 0) {
@@ -1845,7 +1881,7 @@ export class Store {
       const messageId = newId("m")
       this.db
         .query(
-          `INSERT INTO messages (id, thread_id, role, text, done, ask_id, created_at)
+          `INSERT INTO parley_messages (id, thread_id, role, text, done, ask_id, created_at)
            VALUES (?, ?, 'bot', ?, 1, ?, ?)`,
         )
         .run(messageId, row.thread_id, req.note, row.id, now)
@@ -1866,7 +1902,7 @@ export class Store {
     const now = this.now()
     const due = this.db
       .query(
-        "SELECT 1 FROM asks WHERE state = 'open' AND deadline_at IS NOT NULL AND deadline_at <= ? LIMIT 1",
+        "SELECT 1 FROM parley_asks WHERE state = 'open' AND deadline_at IS NOT NULL AND deadline_at <= ? LIMIT 1",
       )
       .get(now)
     if (!due) return 0
@@ -1874,7 +1910,7 @@ export class Store {
       const iso = this.iso()
       const closed = this.db
         .query<AskCloseRow, [string, string, number]>(
-          `UPDATE asks SET state = 'expired', closed_at = ?, updated_at = ?
+          `UPDATE parley_asks SET state = 'expired', closed_at = ?, updated_at = ?
            WHERE state = 'open' AND deadline_at IS NOT NULL AND deadline_at <= ?
            RETURNING id, person_id, bot_id, thread_id, category`,
         )
@@ -1902,7 +1938,7 @@ export class Store {
     const rows = this.tx(() => {
       const told = this.db
         .query<AskCloseRow, [number]>(
-          `UPDATE asks SET drop_tell_at = NULL
+          `UPDATE parley_asks SET drop_tell_at = NULL
            WHERE state = 'dropped' AND drop_tell_at IS NOT NULL AND drop_tell_at <= ?
            RETURNING id, person_id, bot_id, thread_id, category`,
         )
@@ -1932,8 +1968,8 @@ export class Store {
       which === "open" ? "a.created_at, a.id" : "a.state = 'open' DESC, a.updated_at DESC, a.id"
     return this.db
       .query<AskRow, [string, number]>(
-        `SELECT ${ASK_COLS} FROM asks a JOIN bots b ON b.id = a.bot_id
-         JOIN grants g ON g.person_id = a.person_id AND g.bot_id = a.bot_id
+        `SELECT ${ASK_COLS} FROM parley_asks a JOIN parley_bots b ON b.id = a.bot_id
+         JOIN parley_grants g ON g.person_id = a.person_id AND g.bot_id = a.bot_id
          WHERE a.person_id = ? AND ${where} AND ${ASK_VISIBLE} ORDER BY ${order} LIMIT ?`,
       )
       .all(personId, limit)
@@ -1947,8 +1983,8 @@ export class Store {
   private personAsk(personId: string, askId: string): AskRow {
     const row = this.db
       .query<AskRow, [string, string]>(
-        `SELECT ${ASK_COLS} FROM asks a JOIN bots b ON b.id = a.bot_id
-         JOIN grants g ON g.person_id = a.person_id AND g.bot_id = a.bot_id
+        `SELECT ${ASK_COLS} FROM parley_asks a JOIN parley_bots b ON b.id = a.bot_id
+         JOIN parley_grants g ON g.person_id = a.person_id AND g.bot_id = a.bot_id
          WHERE a.id = ? AND a.person_id = ? AND ${ASK_VISIBLE}`,
       )
       .get(askId, personId)
@@ -1983,7 +2019,7 @@ export class Store {
       // race reads what won.
       const r = this.db
         .query(
-          "UPDATE asks SET state = 'answered', answer = ?, closed_at = ?, updated_at = ? WHERE id = ? AND state = 'open'",
+          "UPDATE parley_asks SET state = 'answered', answer = ?, closed_at = ?, updated_at = ? WHERE id = ? AND state = 'open'",
         )
         .run(JSON.stringify(answer), now, now, row.id)
       if (r.changes === 0) {
@@ -2022,7 +2058,7 @@ export class Store {
       const tellAt = row.category === "permission" ? null : this.now() + this.askUndoMs
       const r = this.db
         .query(
-          "UPDATE asks SET state = 'dropped', closed_at = ?, updated_at = ?, drop_tell_at = ? WHERE id = ? AND state = 'open'",
+          "UPDATE parley_asks SET state = 'dropped', closed_at = ?, updated_at = ?, drop_tell_at = ? WHERE id = ? AND state = 'open'",
         )
         .run(now, now, tellAt, row.id)
       if (r.changes === 0) throw askClosed()
@@ -2041,7 +2077,7 @@ export class Store {
       try {
         changes = this.db
           .query(
-            `UPDATE asks SET state = 'open', closed_at = NULL, drop_tell_at = NULL, updated_at = ?
+            `UPDATE parley_asks SET state = 'open', closed_at = NULL, drop_tell_at = NULL, updated_at = ?
              WHERE id = ? AND state = 'dropped' AND drop_tell_at IS NOT NULL AND drop_tell_at > ?`,
           )
           .run(this.iso(), row.id, this.now()).changes
@@ -2095,7 +2131,7 @@ export class Store {
       }
       const existing = this.db
         .query<{ id: string }, [string, string]>(
-          "SELECT id FROM asks WHERE bot_id = ? AND permission_request_id = ? AND state = 'open'",
+          "SELECT id FROM parley_asks WHERE bot_id = ? AND permission_request_id = ? AND state = 'open'",
         )
         .get(botId, req.request_id)
       if (existing) return { ask_id: existing.id, personId: owner.id, created: false }
@@ -2109,7 +2145,7 @@ export class Store {
       const now = this.iso()
       this.db
         .query(
-          `INSERT INTO asks (id, person_id, bot_id, thread_id, question, why, category, options, allow_other,
+          `INSERT INTO parley_asks (id, person_id, bot_id, thread_id, question, why, category, options, allow_other,
              state, deadline_at, permission_request_id, permission, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, 'permission', ?, 0, 'open', ?, ?, ?, ?, ?)`,
         )
@@ -2145,7 +2181,7 @@ export class Store {
   expirePermissionAsks(botId: string): number {
     const open = this.db
       .query(
-        "SELECT 1 FROM asks WHERE bot_id = ? AND category = 'permission' AND state = 'open' LIMIT 1",
+        "SELECT 1 FROM parley_asks WHERE bot_id = ? AND category = 'permission' AND state = 'open' LIMIT 1",
       )
       .get(botId)
     if (!open) return 0
@@ -2153,7 +2189,7 @@ export class Store {
       const iso = this.iso()
       const closed = this.db
         .query<AskCloseRow, [string, string, string]>(
-          `UPDATE asks SET state = 'expired', closed_at = ?, updated_at = ?
+          `UPDATE parley_asks SET state = 'expired', closed_at = ?, updated_at = ?
            WHERE bot_id = ? AND category = 'permission' AND state = 'open'
            RETURNING id, person_id, bot_id, thread_id, category`,
         )
