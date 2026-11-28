@@ -56,17 +56,22 @@ The work spans three repositories:
 
 ### Model gateway (`packages/server/src/llm`)
 
-- [x] `serveLlm(request, path, options?)`: an Anthropic Messages request for `<provider>/<model>` is asked of that provider with lasso's key and answered in Anthropic's format, whole or streamed; `POST /v1/messages`, `POST /v1/messages/count_tokens` (an estimate, marked `x-lasso-token-count: estimate`), `GET /v1/models`. No runtime dependencies (29 tests against a fake provider)
+- [x] `serveLlm(request, path, options?)`: an Anthropic Messages request for `<provider>/<model>` is asked of that provider with lasso's key and answered in Anthropic's format, whole or streamed; `POST /v1/messages`, `POST /v1/messages/count_tokens` (an estimate, marked `x-lasso-token-count: estimate`), `GET /v1/models`. No runtime dependencies (32 tests against a fake provider)
 - [x] Providers in the store's `kv` under `providers` (`listProviders`, `saveProviders`): name, base URL (https, or http on loopback), `openai-chat` or `anthropic`, a key reference (`op://…` or `env:NAME`) read at request time and held at most ten minutes, extra headers, and per model the limits and the `reasoning_effort` values it takes
 - [x] OpenAI chat translation both ways: system, text, images, tool calls and results, tools and tool choice, limits, thinking as the model's own reasoning efforts; streamed text, reasoning (a thinking block marked `lasso-llm:<model>`) and tool calls as Anthropic's event sequence, a `ping` every 15 s, usage with cache reads
 - [x] Anthropic-format providers pass through: key swapped, model id rewritten, the gateway's own thinking blocks removed
 - [x] Errors in Anthropic's shapes: a refused key 502 `authentication_error`, 429 with `retry-after`, 5xx, timeouts and no answer 529 `overloaded_error`, context too long 400 "prompt is too long", unknown model 404; one retry after 500 ms when the connection fails before the first byte
 - [x] Refuses a request with an `Origin`; the caller's credentials never reach a provider; an access log with `LASSO_LLM_LOG=1` (provider, model, status, ms, token counts)
 - [x] Seen against Refuseless on `deepseek-v4.1-flash-fast`: a plain message, a streamed one with reasoning, a streamed tool call, and the tool's result answered
-- [ ] Mount `serveLlm` at `/llm` on the local listener in `main.ts`, passing the store
-- [ ] An API and a screen for the providers (`GET/PUT /api/providers`); today they are saved from code
-- [ ] A model's reasoning sent back between tool calls (`reasoning_content`), two tool calls in one answer, images, and a provider that reports no usage: tests only, not yet seen with a real provider
-- [ ] A real Claude Code session through the gateway, and an Anthropic-format provider
+- [x] Mounted at `/llm/` on the local listener, with the store; `GET/PUT /api/providers`
+- [ ] A screen for the providers
+- [ ] Two tool calls in one answer, images, and a provider that reports no usage: tests only, not yet seen with a real provider
+- [x] Claude Code's Message Threads are refused, not kept: a `thread: continue` request (only what is new, the rest expected on the server) answers 400 `thread_unsupported_request`, and Claude Code sends the turn again whole and stays whole on that model for the session; a tool result with no call before it is refused the same way, never answered
+- [x] System text between turns goes to a chat provider inside a user turn, marked `<system-reminder>`; before the first turn it joins the system prompt
+- [x] `GET /v1/models` entries carry `context_window` and `max_output_tokens` when configured
+- [x] `LASSO_LLM_CAPTURE=<dir>`, a debugging aid: each request's Anthropic body and provider body as two files only the owner reads, the key never in them. They hold whole prompts; delete the folder after
+- [x] A real Claude Code session on `refuseless/deepseek-v4.1-flash-fast` through the mod: wrote a file, read it back with `cat` and said what it held, in three provider requests, the prompt read from the provider's cache on the second and third
+- [ ] An Anthropic-format provider with a real session; a refused thread continuation is not in the access log
 - [ ] A provider slow to send its headers gets no `ping` until they arrive, since errors before the first byte stay HTTP statuses
 
 ### Now (home screen)

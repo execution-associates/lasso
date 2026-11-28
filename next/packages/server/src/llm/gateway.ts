@@ -4,6 +4,8 @@
 // answers in Anthropic's format, streaming. It is mounted on the local
 // listener only, and a caller's own credentials never leave lasso.
 import type { Database } from "bun:sqlite"
+import { chmod, mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import type { Provider, ProviderModel } from "@lasso/protocol"
 import { openStore } from "../store.ts"
 import {
@@ -26,6 +28,7 @@ import {
   ChatStream,
   estimateTokens,
   fromChatResponse,
+  orphanToolResult,
   type StreamEvent,
   toChatRequest,
   type Usage,
@@ -83,6 +86,30 @@ interface Entry {
   readonly model: string
   readonly stream: boolean
   readonly startedMs: number
+  /** The name this request's captured files share. */
+  readonly capture: string
+}
+
+let captured = 0
+
+/**
+ * A debugging aid, off unless `LASSO_LLM_CAPTURE` names a folder: each request
+ * leaves two files there, the Anthropic body lasso received (`.received.json`)
+ * and the body it sent the provider (`.sent.json`), readable by the owner
+ * only. They hold whole prompts, so the folder is for a short investigation
+ * and is deleted after it. No header is written and the key is never in one.
+ */
+async function capture(entry: Entry, which: "received" | "sent", body: unknown, key = "") {
+  const dir = process.env.LASSO_LLM_CAPTURE
+  if (!dir) return
+  try {
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    const file = join(dir, `${entry.capture}.${which}.json`)
+    await writeFile(file, scrub(JSON.stringify(body, null, 2), key), { mode: 0o600 })
+    await chmod(file, 0o600)
+  } catch {
+    // A capture that cannot be written never fails the request.
+  }
 }
 
 const shown = (value: number | undefined): string => (value === undefined ? "-" : String(value))
@@ -201,11 +228,13 @@ async function viaOpenAi(
   headers.set("content-type", "application/json")
   headers.set("authorization", `Bearer ${key}`)
   if (entry.stream) headers.set("accept", "text/event-stream")
+  const chat = toChatRequest(body, model, context.signature)
+  await capture(entry, "sent", chat, key)
   const { response, abort } = await call(
     provider,
     `${provider.baseUrl}/chat/completions`,
     headers,
-    JSON.stringify(toChatRequest(body, model, context.signature)),
+    JSON.stringify(chat),
     request.signal,
     options,
   )
@@ -361,11 +390,13 @@ async function viaAnthropic(
   entry: Entry,
   options: LlmOptions,
 ): Promise<Response> {
+  const passed = passThroughBody(body, model.id)
+  await capture(entry, "sent", passed, key)
   const { response } = await call(
     provider,
     messagesUrl(provider.baseUrl),
     passThroughHeaders(provider, key, request.headers),
-    JSON.stringify(passThroughBody(body, model.id)),
+    JSON.stringify(passed),
     request.signal,
     options,
   )
@@ -410,12 +441,38 @@ async function viaAnthropic(
   return passThroughResponse(response, out)
 }
 
-const modelEntry = (id: string): Json => ({
+/** Anthropic's model shape, with the two limits lasso knows beside it. */
+const modelEntry = (id: string, model: ProviderModel): Json => ({
   type: "model",
   id,
   display_name: id,
   created_at: "1970-01-01T00:00:00Z",
+  ...(model.contextWindow === undefined ? {} : { context_window: model.contextWindow }),
+  ...(model.maxOutputTokens === undefined ? {} : { max_output_tokens: model.maxOutputTokens }),
 })
+
+/**
+ * Claude Code's Message Threads: after `thread: {type: "create"}` it sends
+ * only what is new, with `thread: {type: "continue", previous_message_id}`,
+ * and expects the server to hold the rest. The gateway holds nothing, so a
+ * continue is refused in the words Claude Code reads as "threads are not
+ * kept here" (`thread_unsupported_request`): it sends the turn again whole
+ * and stays whole on that model for the session. Answering a continue as if
+ * it were a conversation would give the model a tool result and no question.
+ */
+const threadRefusal = (): Response =>
+  Response.json(
+    {
+      type: "error",
+      error: {
+        type: "invalid_request_error",
+        message:
+          "thread: lasso's model gateway keeps no message threads (thread_unsupported_request); send the whole conversation",
+        details: { error_code: "thread_unsupported_request" },
+      },
+    },
+    { status: 400 },
+  )
 
 /**
  * The gateway's one entry point. `path` is what follows `/llm` in the URL:
@@ -443,20 +500,21 @@ export async function serveLlm(
   if (route === "/v1/models" || route.startsWith("/v1/models/")) {
     if (request.method !== "GET")
       return refusal(405, "invalid_request_error", "models are read with GET")
-    const ids = listProviders(db).flatMap((provider) =>
-      provider.models.map((model) => `${provider.name}/${model.id}`),
+    const entries = listProviders(db).flatMap((provider) =>
+      provider.models.map((model) => modelEntry(`${provider.name}/${model.id}`, model)),
     )
     if (route === "/v1/models") {
       return Response.json({
-        data: ids.map(modelEntry),
+        data: entries,
         has_more: false,
-        first_id: ids[0] ?? null,
-        last_id: ids.at(-1) ?? null,
+        first_id: entries[0]?.id ?? null,
+        last_id: entries.at(-1)?.id ?? null,
       })
     }
     const id = decodeURIComponent(route.slice("/v1/models/".length))
-    return ids.includes(id)
-      ? Response.json(modelEntry(id))
+    const entry = entries.find((one) => one.id === id)
+    return entry
+      ? Response.json(entry)
       : refusal(404, "not_found_error", `lasso's model gateway has no model ${id.slice(0, 200)}`)
   }
 
@@ -475,6 +533,15 @@ export async function serveLlm(
   }
   if (!isObject(body) || typeof body.model !== "string" || !Array.isArray(body.messages)) {
     return refusal(400, "invalid_request_error", "a request is JSON with a model and messages")
+  }
+  if (isObject(body.thread) && body.thread.type === "continue") return threadRefusal()
+  const orphan = orphanToolResult(body)
+  if (orphan !== undefined) {
+    return refusal(
+      400,
+      "invalid_request_error",
+      `messages: the tool_result for ${orphan.slice(0, 80)} has no tool_use before it; send the whole conversation`,
+    )
   }
   const found = findModel(listProviders(db), body.model)
   if (!found) {
@@ -497,6 +564,7 @@ export async function serveLlm(
     model: model.id,
     stream: body.stream === true,
     startedMs: Date.now(),
+    capture: `${new Date().toISOString().replace(/[:.]/g, "-")}-${String((captured += 1)).padStart(4, "0")}`,
   }
   let key: string
   try {
@@ -506,6 +574,7 @@ export async function serveLlm(
     logLine(options, entry, 502)
     return refusal(502, "authentication_error", `lasso could not read its key for ${provider.name}`)
   }
+  await capture(entry, "received", body, key)
   try {
     return provider.api === "anthropic"
       ? await viaAnthropic(request, body, provider, model, key, entry, options)
