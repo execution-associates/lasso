@@ -39,11 +39,12 @@ describe("AccessSection", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* loaded()
-        s.expect(Locator.tag("dl"))
-          .toHaveCount(2)
-          .expect(Locator.inside(Locator.tag("dl"), Locator.text("example.cloudflareaccess.com")))
+        const cloudflare = HtmlLocator.role("region", { name: "Cloudflare" })
+        s.expect(Locator.inside(cloudflare, Locator.tag("dl")))
+          .toHaveCount(1)
+          .expect(Locator.inside(cloudflare, Locator.text("example.cloudflareaccess.com")))
           .toExist()
-          .expect(Locator.inside(Locator.tag("dl"), Locator.text("lasso.example.com")))
+          .expect(Locator.inside(cloudflare, Locator.text("lasso.example.com")))
           .toExist()
           .expect(HtmlLocator.role("button", { name: "Reconnect" }))
           .toExist()

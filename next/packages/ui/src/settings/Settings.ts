@@ -4,6 +4,7 @@ import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { href, type SettingsSection, settingsRoute } from "../routes.ts"
 import { Bar } from "../ui.ts"
+import { cx } from "../ui/cx.ts"
 import { AccessSection } from "./AccessSection.ts"
 import { Appearance } from "./Appearance.ts"
 import { MachinesSection } from "./MachinesSection.ts"
@@ -91,32 +92,52 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
   }
 }
 
+/** The sub-nav: a plate of its own beside the panels; on a phone, a strip that scrolls sideways. */
+const SubNav = (h: Html.H<AppMessage>, section: SettingsSection) =>
+  h.nav
+    .class(
+      "subnav flex min-w-0 flex-col gap-px border border-line bg-plate p-1",
+      "md:sticky max-md:flex-row max-md:overflow-x-auto",
+    )
+    .attr("aria-label", "Settings sections")
+    // Sticky under the view's header, 16px below it.
+    .style({ top: "calc(var(--bar) + 16px)" })
+    .children(
+      sections.map((one) => {
+        const on = one.id === section
+        return h.a
+          .key(one.id)
+          .class(
+            cx(
+              "subnav-item flex flex-none flex-col gap-px px-3 py-2 no-underline",
+              on ? "subnav-item-on bg-here" : "hover:bg-hover",
+            ),
+          )
+          .attr("href", href(settingsRoute(one.id)))
+          .attr("aria-current", on ? "page" : undefined)
+          .children(
+            h.span
+              .class("subnav-label text-13 text-strong whitespace-nowrap", on && "font-medium")
+              .children(one.label),
+            h.span.class("subnav-blurb text-12 text-muted max-md:hidden").children(one.blurb),
+          )
+      }),
+    )
+
 /**
- * Settings: a sub-nav of the sections beside the one open, each a dense
- * page with hairline rules. On a phone the sub-nav is a strip of tabs above.
- * Each section but Appearance is a component that reads and writes lasso
- * itself, and tells the shell what to say and what to read again.
+ * Settings: a sub-nav of the sections beside the one open, each a stack of
+ * panels. On a phone the sub-nav is a strip of tabs above. Each section but
+ * Appearance is a component that reads and writes lasso itself, and tells
+ * the shell what to say and what to read again.
  */
 export const SettingsView = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSection) =>
-  h.div.class("view view-page settings").children(
-    Bar(h, { title: "Settings", meta: model.world.core === "" ? [] : [model.world.core] }),
-    h.div.class("settings-grid").children(
-      h.nav
-        .class("subnav")
-        .attr("aria-label", "Settings sections")
-        .children(
-          sections.map((one) =>
-            h.a
-              .key(one.id)
-              .class("subnav-item", one.id === section && "subnav-item-on")
-              .attr("href", href(settingsRoute(one.id)))
-              .attr("aria-current", one.id === section ? "page" : undefined)
-              .children(
-                h.span.class("subnav-label").children(one.label),
-                h.span.class("subnav-blurb").children(one.blurb),
-              ),
-          ),
-        ),
-      Section(h, model, section),
-    ),
-  )
+  h.div
+    .class("view view-page settings ground min-h-full")
+    .children(
+      Bar(h, { title: "Settings", meta: model.world.core === "" ? [] : [model.world.core] }),
+      h.div
+        .class(
+          "settings-grid grid max-w-page items-start gap-6 px-page pt-4 pb-8 md:grid-form max-md:gap-4 max-md:pt-3",
+        )
+        .children(SubNav(h, section), h.div.class("min-w-0").children(Section(h, model, section))),
+    )

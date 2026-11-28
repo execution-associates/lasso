@@ -15,7 +15,15 @@ import {
   profileNameProblem,
   settingsOf,
 } from "../domain/models.ts"
+import { Tag } from "../ui/Badge.ts"
+import { Button } from "../ui/Button.ts"
+import { fieldClass } from "../ui/Field.ts"
+import { Form, FormRow, Hint } from "../ui/FormRow.ts"
+import { Intro, Panel, PanelStack } from "../ui/Panel.ts"
+import { List } from "../ui/Row.ts"
+import { Table } from "../ui/Table.ts"
 import { SettingsSectionEvents } from "./events.ts"
+import { NamingPanel } from "./NamingPanel.ts"
 
 const AgentField = Schema.Literals(["name", "model", "description"])
 
@@ -47,6 +55,7 @@ export const ModelsSectionMessage = UiSchema.TaggedEnum({
   ChangedGateway: {},
   SucceededSaveModels: { draft: ModelsDraft },
   FailedSaveModels: { reason: Schema.String },
+  NoticedNaming: { text: Schema.String },
 })
 export type ModelsSectionMessage = typeof ModelsSectionMessage.Type
 
@@ -321,18 +330,22 @@ export const ModelsSection = Html.component({
     // The draft stays as the person left it, with the server's own words.
     FailedSaveModels: ($, { reason }) =>
       $.evolve({ saves: (n) => Math.max(0, n - 1), error: reason }),
+    NoticedNaming: ($, { text }) => $.emit(SettingsSectionEvents.Noticed({ text })),
   },
   view: (h, model) => {
     const props = h.props
     const draft = model.draft
     if (draft === null) {
-      return h.div
-        .class("settings-body")
-        .children(
+      return PanelStack(
+        h,
+        Panel(
+          h,
+          { title: "Profiles" },
           model.loadError !== null
-            ? h.p.class("empty text-error").attr("role", "alert").children(model.loadError)
-            : h.p.class("empty").children("Reading the model settings…"),
-        )
+            ? h.p.class("empty text-13 text-bad").attr("role", "alert").children(model.loadError)
+            : h.p.class("empty text-13 text-muted").children("Reading the model settings…"),
+        ),
+      )
     }
     const suggestions = h.id("known-models")
     const known = [
@@ -343,6 +356,8 @@ export const ModelsSection = Html.component({
         ...knownModels(draft),
       ]),
     ]
+    const muted = (text: string, extra?: string) =>
+      h.span.class("text-12 text-muted", extra ?? false).children(text)
 
     const usersOf = (name: string) => {
       const users = props.bots.filter((bot) => (bot.profile ?? draft.active) === name)
@@ -355,24 +370,29 @@ export const ModelsSection = Html.component({
       const key = chainKey(profile.name, kind)
       return h.div
         .key(kind)
-        .class("chain")
+        .class("chain flex min-w-0 flex-col gap-2")
         .children(
           h.div
-            .class("chain-head")
+            .class("chain-head flex flex-wrap items-baseline gap-x-2 border-b border-line pb-1")
             .children(
-              h.span.class("chain-label").children(chainLabel[kind]),
-              h.span.class("chain-hint").children(chainHint[kind]),
+              h.span
+                .class("chain-label text-12 font-medium text-strong")
+                .children(chainLabel[kind]),
+              muted(chainHint[kind], "chain-hint"),
             ),
           list.length === 0
-            ? h.p.class("muted small").children("None, so this stays as Claude Code has it.")
+            ? h.p.class("text-12 text-muted").children("None, so this stays as Claude Code has it.")
             : h.ol
-                .class("chain-list")
+                .class("chain-list flex flex-col divide-y divide-line")
                 .attr("aria-label", `${profile.name}: ${chainLabel[kind]}`)
                 .children(
                   list.map((id, index) =>
                     h.li
                       .key(id)
-                      .class("chain-item")
+                      .class(
+                        "chain-item group/chain relative flex min-h-row flex-wrap items-center gap-x-2",
+                        "focus:outline-none focus-visible:bg-hover",
+                      )
                       .attr("tabindex", "0")
                       .attr("data-chain", key)
                       .attr("data-index", String(index))
@@ -389,33 +409,51 @@ export const ModelsSection = Html.component({
                         { preventDefault: true },
                       )
                       .children(
-                        h.span.class("chain-n").children(String(index + 1)),
-                        h.span.class("chain-model mono").children(id),
-                        h.span.class("chain-tools").children(
-                          h.button
-                            .class("icon-button")
-                            .attr("type", "button")
-                            .attr("aria-label", `Move ${id} up`)
-                            .disabled(index === 0)
-                            .on("click", ModelsSectionMessage.ClickedMoveUp({ ...where, index }))
-                            .children("Up"),
-                          h.button
-                            .class("icon-button")
-                            .attr("type", "button")
-                            .attr("aria-label", `Move ${id} down`)
-                            .disabled(index === list.length - 1)
-                            .on("click", ModelsSectionMessage.ClickedMoveDown({ ...where, index }))
-                            .children("Down"),
-                          h.button
-                            .class("icon-button")
-                            .attr("type", "button")
-                            .attr("aria-label", `Remove ${id}`)
-                            .on(
+                        h.span
+                          .class("chain-n w-4 flex-none font-mono text-11 text-muted")
+                          .children(String(index + 1)),
+                        h.span
+                          .class(
+                            "chain-model min-w-0 flex-1 truncate-1 font-mono text-12 text-strong",
+                          )
+                          .attr("title", id)
+                          .children(id),
+                        h.span
+                          .class(
+                            "chain-tools absolute right-0 top-px flex items-center gap-1 bg-plate opacity-0",
+                            "group-hover/chain:opacity-100 group-focus-within/chain:opacity-100",
+                            "pointer-coarse:static pointer-coarse:opacity-100 max-md:static max-md:opacity-100",
+                          )
+                          .children(
+                            Button(h, {
+                              kind: "quiet",
+                              label: "Up",
+                              hook: "icon-button",
+                              ariaLabel: `Move ${id} up`,
+                            })
+                              .disabled(index === 0)
+                              .on("click", ModelsSectionMessage.ClickedMoveUp({ ...where, index })),
+                            Button(h, {
+                              kind: "quiet",
+                              label: "Down",
+                              hook: "icon-button",
+                              ariaLabel: `Move ${id} down`,
+                            })
+                              .disabled(index === list.length - 1)
+                              .on(
+                                "click",
+                                ModelsSectionMessage.ClickedMoveDown({ ...where, index }),
+                              ),
+                            Button(h, {
+                              kind: "quiet",
+                              label: "Remove",
+                              hook: "icon-button",
+                              ariaLabel: `Remove ${id}`,
+                            }).on(
                               "click",
                               ModelsSectionMessage.ClickedRemoveModel({ ...where, index }),
-                            )
-                            .children("Remove"),
-                        ),
+                            ),
+                          ),
                       ),
                   ),
                 ),
@@ -424,7 +462,7 @@ export const ModelsSection = Html.component({
             .on("submit", ModelsSectionMessage.SubmittedModel(where), { preventDefault: true })
             .children(
               h.input
-                .class("field field-add mono")
+                .class(fieldClass("field-add font-mono text-12"))
                 .attr("aria-label", `Add a model to ${profile.name}: ${chainLabel[kind]}`)
                 .attr("list", suggestions)
                 .attr("autocomplete", "off")
@@ -443,273 +481,293 @@ export const ModelsSection = Html.component({
       const active = draft.active === profile.name
       return h.article
         .key(profile.name)
-        .class("profile", active && "profile-on")
+        .class(
+          "profile flex flex-col gap-3 border p-3",
+          active ? "profile-on border-outline" : "border-faint",
+        )
         .attr("aria-label", `Profile ${profile.name}`)
         .children(
-          h.header.class("profile-head").children(
-            h.h3.class("profile-name").children(profile.name),
-            active
-              ? [
-                  h.span.class("tag tag-on").children("Default"),
-                  h.button
-                    .class("link-button")
-                    .attr("type", "button")
-                    .attr("aria-label", "Use no profile")
-                    .on("click", ModelsSectionMessage.ClickedUnsetDefault())
-                    .children("Use none"),
-                ]
-              : [
-                  h.button
-                    .class("link-button")
-                    .attr("type", "button")
-                    .attr("aria-label", `Make ${profile.name} the default`)
-                    .on("click", ModelsSectionMessage.ClickedMakeDefault({ profile: profile.name }))
-                    .children("Make default"),
-                  model.deleting === profile.name
-                    ? h.span.class("inline-confirm").children(
-                        `Delete ${profile.name}?`,
-                        h.button
-                          .class("button button-small button-primary")
-                          .attr("type", "button")
-                          .on(
-                            "click",
-                            ModelsSectionMessage.ClickedConfirmDeleteProfile({
-                              name: profile.name,
-                            }),
+          h.header
+            .class("profile-head flex min-h-row flex-wrap items-center gap-x-3 gap-y-1")
+            .children(
+              h.h3
+                .class("profile-name font-mono text-13 font-medium text-strong")
+                .children(profile.name),
+              active
+                ? [
+                    Tag(h, "Default", { hook: "tag tag-on", tone: "accent" }),
+                    Button(h, { kind: "link", label: "Use none", ariaLabel: "Use no profile" }).on(
+                      "click",
+                      ModelsSectionMessage.ClickedUnsetDefault(),
+                    ),
+                  ]
+                : [
+                    Button(h, {
+                      kind: "link",
+                      label: "Make default",
+                      ariaLabel: `Make ${profile.name} the default`,
+                    }).on(
+                      "click",
+                      ModelsSectionMessage.ClickedMakeDefault({ profile: profile.name }),
+                    ),
+                    model.deleting === profile.name
+                      ? h.span
+                          .class(
+                            "inline-confirm flex flex-wrap items-center gap-2 text-13 text-ink",
                           )
-                          .children("Delete"),
-                        h.button
-                          .class("button button-small button-quiet")
-                          .attr("type", "button")
-                          .on("click", ModelsSectionMessage.ClickedKeepProfile())
-                          .children("Keep"),
-                      )
-                    : h.button
-                        .class("link-button")
-                        .attr("type", "button")
-                        .attr("aria-label", `Delete ${profile.name}`)
-                        .on(
+                          .children(
+                            `Delete ${profile.name}?`,
+                            Button(h, { kind: "primary", label: "Delete" }).on(
+                              "click",
+                              ModelsSectionMessage.ClickedConfirmDeleteProfile({
+                                name: profile.name,
+                              }),
+                            ),
+                            Button(h, { kind: "quiet", label: "Keep" }).on(
+                              "click",
+                              ModelsSectionMessage.ClickedKeepProfile(),
+                            ),
+                          )
+                      : Button(h, {
+                          kind: "link",
+                          label: "Delete",
+                          ariaLabel: `Delete ${profile.name}`,
+                        }).on(
                           "click",
                           ModelsSectionMessage.ClickedDeleteProfile({ name: profile.name }),
-                        )
-                        .children("Delete"),
-                ],
-            h.span.class("profile-users muted small").children(usersOf(profile.name)),
-          ),
-          h.div.class("chains").children(chainKinds.map((kind) => chain(profile, kind))),
+                        ),
+                  ],
+              muted(usersOf(profile.name), "profile-users ml-auto"),
+            ),
+          h.div
+            .class("chains grid grid-cols-3 gap-4 @max-narrow/panel:grid-cols-1")
+            .children(chainKinds.map((kind) => chain(profile, kind))),
         )
     }
 
-    return h.div.class("settings-body").children(
+    const agentField = (
+      index: number,
+      field: "name" | "model" | "description",
+      current: string,
+      options: {
+        readonly label: string
+        readonly placeholder: string
+        readonly mono: boolean
+        readonly list?: boolean
+      },
+    ) =>
+      h.input
+        .class(fieldClass(options.mono ? "flex-1 font-mono" : "flex-1"))
+        .attr("aria-label", `Subagent ${index + 1} ${options.label}`)
+        .attr("list", options.list ? suggestions : undefined)
+        .attr("autocomplete", "off")
+        .attr("autocapitalize", options.mono ? "none" : undefined)
+        .attr("spellcheck", options.mono ? "false" : undefined)
+        .attr("placeholder", options.placeholder)
+        .value(current)
+        .on("input", ({ value }) => ModelsSectionMessage.UpdatedAgent({ index, field, value }))
+        .on("change", ModelsSectionMessage.ChangedAgent())
+
+    return PanelStack(
+      h,
       model.error !== null &&
-        h.p.class("hint text-error").attr("role", "alert").children(model.error),
-      h.section.class("setup-section").children(
-        h.div
-          .class("section-head")
-          .children(
-            h.h2.class("section-label").children("Profiles"),
-            h.span
-              .class("muted small")
-              .children("Each chain is asked in order: the next model serves when one cannot."),
-          ),
+        h.p.class("text-13 text-bad").attr("role", "alert").children(model.error),
+      Panel(
+        h,
+        {
+          title: "Profiles",
+          description: "Each chain is asked in order: the next model serves when one cannot.",
+        },
         draft.active === null &&
-          h.p
-            .class("section-intro")
-            .children("No profile is the default, so every model is as Claude Code has it."),
-        h.div.class("profiles").children(draft.profiles.map(profileCard)),
+          Intro(h, "No profile is the default, so every model is as Claude Code has it."),
+        h.div.class("profiles flex flex-col gap-3").children(draft.profiles.map(profileCard)),
         h.form
-          .class("inline-form")
+          .class("inline-form border-t border-line pt-3")
           .attr("novalidate", "")
           .on("submit", ModelsSectionMessage.SubmittedProfile(), { preventDefault: true })
           .children(
-            h.label.class("field-label").attr("for", h.id("new-profile")).children("New profile"),
-            h.div.class("inline-form-row").children(
-              h.input
-                .id(h.id("new-profile"))
-                .class("field mono")
-                .attr("autocomplete", "off")
-                .attr("autocapitalize", "none")
-                .attr("spellcheck", "false")
-                .attr("placeholder", "night-shift")
-                .attr("aria-invalid", model.profileProblem === null ? undefined : "true")
-                .value(model.newProfile)
-                .on("input", ({ value }) => ModelsSectionMessage.UpdatedProfileName({ value })),
-              h.button.class("button").attr("type", "submit").children("Add profile"),
+            Form(
+              h,
+              FormRow(
+                h,
+                { label: "New profile", for: h.id("new-profile") },
+                h.div
+                  .class("inline-form-row flex w-full max-w-field min-w-0 items-center gap-2")
+                  .children(
+                    h.input
+                      .id(h.id("new-profile"))
+                      .class(fieldClass("flex-1 font-mono"))
+                      .attr("autocomplete", "off")
+                      .attr("autocapitalize", "none")
+                      .attr("spellcheck", "false")
+                      .attr("placeholder", "night-shift")
+                      .attr("aria-invalid", model.profileProblem === null ? undefined : "true")
+                      .value(model.newProfile)
+                      .on("input", ({ value }) =>
+                        ModelsSectionMessage.UpdatedProfileName({ value }),
+                      ),
+                    Button(h, { label: "Add profile", type: "submit" }),
+                  ),
+                model.profileProblem !== null &&
+                  h.span
+                    .class("hint basis-full text-12 text-bad")
+                    .attr("role", "alert")
+                    .children(model.profileProblem),
+              ),
             ),
-            model.profileProblem !== null &&
-              h.p.class("hint text-error").attr("role", "alert").children(model.profileProblem),
           ),
       ),
-      h.section
-        .class("setup-section")
-        .attr("aria-label", "Subagent types")
-        .children(
-          h.div
-            .class("section-head")
-            .children(
-              h.h2.class("section-label").children("Subagent types"),
-              h.span
-                .class("muted small")
-                .children("Offered to a session as lasso:<name>, on the model it names."),
+      Panel(
+        h,
+        {
+          title: "Subagent types",
+          description: "Offered to a session as lasso:<name>, on the model it names.",
+          actions: [
+            Button(h, { label: "Add a subagent type" }).on(
+              "click",
+              ModelsSectionMessage.ClickedAddAgent(),
             ),
-          draft.agents.length === 0
-            ? h.p.class("empty").children("None yet.")
-            : h.ul.class("plain-list").children(
-                draft.agents.map((agent, index) =>
-                  h.li
-                    .key(String(index))
-                    .class("plain-row")
-                    .children(
-                      h.input
-                        .class("field field-small mono")
-                        .attr("aria-label", `Subagent ${index + 1} name`)
-                        .attr("autocomplete", "off")
-                        .attr("autocapitalize", "none")
-                        .attr("spellcheck", "false")
-                        .attr("placeholder", "name")
-                        .value(agent.name)
-                        .on("input", ({ value }) =>
-                          ModelsSectionMessage.UpdatedAgent({ index, field: "name", value }),
-                        )
-                        .on("change", ModelsSectionMessage.ChangedAgent()),
-                      h.input
-                        .class("field field-small mono")
-                        .attr("aria-label", `Subagent ${index + 1} model`)
-                        .attr("list", suggestions)
-                        .attr("autocomplete", "off")
-                        .attr("autocapitalize", "none")
-                        .attr("spellcheck", "false")
-                        .attr("placeholder", "Model id")
-                        .value(agent.model)
-                        .on("input", ({ value }) =>
-                          ModelsSectionMessage.UpdatedAgent({ index, field: "model", value }),
-                        )
-                        .on("change", ModelsSectionMessage.ChangedAgent()),
-                      h.input
-                        .class("field field-small")
-                        .attr("aria-label", `Subagent ${index + 1} description`)
-                        .attr("autocomplete", "off")
-                        .attr("placeholder", "When to hand work to it")
-                        .value(agent.description)
-                        .on("input", ({ value }) =>
-                          ModelsSectionMessage.UpdatedAgent({ index, field: "description", value }),
-                        )
-                        .on("change", ModelsSectionMessage.ChangedAgent()),
-                      h.button
-                        .class("link-button")
-                        .attr("type", "button")
-                        .attr("aria-label", `Remove subagent ${index + 1}`)
-                        .on("click", ModelsSectionMessage.ClickedRemoveAgent({ index }))
-                        .children("Remove"),
-                    ),
-                ),
+          ],
+        },
+        draft.agents.length === 0
+          ? h.p.class("empty text-13 text-muted").children("None yet.")
+          : List(
+              h,
+              { hook: "plain-list", divided: true, label: "Subagent types" },
+              ...draft.agents.map((agent, index) =>
+                h.li
+                  .key(String(index))
+                  .class(
+                    "plain-row flex min-w-0 flex-wrap items-center gap-2 py-2 first:pt-0 last:pb-0",
+                  )
+                  .children(
+                    agentField(index, "name", agent.name, {
+                      label: "name",
+                      placeholder: "name",
+                      mono: true,
+                    }),
+                    agentField(index, "model", agent.model, {
+                      label: "model",
+                      placeholder: "Model id",
+                      mono: true,
+                      list: true,
+                    }),
+                    agentField(index, "description", agent.description, {
+                      label: "description",
+                      placeholder: "When to hand work to it",
+                      mono: false,
+                    }),
+                    Button(h, {
+                      kind: "link",
+                      label: "Remove",
+                      ariaLabel: `Remove subagent ${index + 1}`,
+                    }).on("click", ModelsSectionMessage.ClickedRemoveAgent({ index })),
+                  ),
               ),
-          h.div
-            .class("section-actions")
-            .children(
-              h.button
-                .class("button button-small")
-                .attr("type", "button")
-                .on("click", ModelsSectionMessage.ClickedAddAgent())
-                .children("Add a subagent type"),
             ),
-        ),
-      h.section.class("setup-section").children(
-        h.div
-          .class("section-head")
-          .children(
-            h.h2.class("section-label").children("Providers"),
-            h.span
-              .class("muted small mono")
-              .children(draft.gatewayUrl === "" ? "Hosted gateway" : `Gateway ${draft.gatewayUrl}`),
-          ),
+      ),
+      NamingPanel(h, {
+        props: { known },
+        onEmit: { Noticed: ({ text }) => ModelsSectionMessage.NoticedNaming({ text }) },
+      }),
+      Panel(
+        h,
+        {
+          title: "Providers",
+          label: "Providers",
+          description: h.span
+            .class("font-mono")
+            .children(draft.gatewayUrl === "" ? "Hosted gateway" : `Gateway ${draft.gatewayUrl}`),
+        },
         h.form
-          .class("inline-form")
           .attr("novalidate", "")
           .on("submit", ModelsSectionMessage.ChangedGateway(), { preventDefault: true })
           .children(
-            h.label.class("field-label").attr("for", h.id("gateway")).children("Gateway URL"),
-            h.div.class("inline-form-row").children(
-              h.input
-                .id(h.id("gateway"))
-                .class("field mono")
-                .attr("autocomplete", "off")
-                .attr("autocapitalize", "none")
-                .attr("spellcheck", "false")
-                .attr("placeholder", "https://")
-                .value(draft.gatewayUrl)
-                .on("input", ({ value }) => ModelsSectionMessage.UpdatedGateway({ value }))
-                .on("change", ModelsSectionMessage.ChangedGateway()),
-            ),
-            h.p
-              .class("hint")
-              .children(
-                "Serves the models that are not Claude's. It is https, or on loopback. Left empty, the mod uses its hosted gateway.",
+            Form(
+              h,
+              FormRow(
+                h,
+                { label: "Gateway URL", for: h.id("gateway") },
+                h.input
+                  .id(h.id("gateway"))
+                  .class(fieldClass("max-w-field font-mono"))
+                  .attr("autocomplete", "off")
+                  .attr("autocapitalize", "none")
+                  .attr("spellcheck", "false")
+                  .attr("placeholder", "https://")
+                  .value(draft.gatewayUrl)
+                  .on("input", ({ value }) => ModelsSectionMessage.UpdatedGateway({ value }))
+                  .on("change", ModelsSectionMessage.ChangedGateway()),
+                Hint(
+                  h,
+                  "Serves the models that are not Claude's. It is https, or on loopback. Left empty, the mod uses its hosted gateway.",
+                ),
               ),
+            ),
           ),
         props.providers.length === 0
-          ? h.p.class("empty").children("No providers behind the gateway yet.")
-          : props.providers.map((provider) =>
-              h.article
-                .key(provider.name)
-                .class("provider")
-                .children(
-                  h.header
-                    .class("provider-head")
+          ? h.p
+              .class("empty border-t border-line pt-3 text-13 text-muted")
+              .children("No providers behind the gateway yet.")
+          : h.div
+              .class("providers flex flex-col divide-y divide-line border-t border-line")
+              .children(
+                props.providers.map((provider) =>
+                  h.article
+                    .key(provider.name)
+                    .class("provider flex flex-col gap-3 py-4 last:pb-0")
                     .children(
-                      h.h3.class("provider-name").children(provider.name),
-                      h.span
-                        .class("tag")
-                        .children(provider.api === "anthropic" ? "Anthropic API" : "OpenAI chat"),
-                    ),
-                  h.dl
-                    .class("dl dl-tight")
-                    .children(
-                      h.div
-                        .class("dl-row")
+                      h.header
+                        .class("provider-head flex flex-wrap items-center gap-2")
                         .children(
-                          h.dt.children("Base URL"),
-                          h.dd.class("mono").children(provider.baseUrl),
+                          h.h3
+                            .class("provider-name font-mono text-13 font-medium text-strong")
+                            .children(provider.name),
+                          Tag(h, provider.api === "anthropic" ? "Anthropic API" : "OpenAI chat"),
                         ),
-                      h.div
-                        .class("dl-row")
-                        .children(h.dt.children("Key"), h.dd.class("mono").children(provider.key)),
-                    ),
-                  h.div.class("table-wrap").children(
-                    h.table
-                      .class("table")
-                      .attr("aria-label", `${provider.name} models`)
-                      .children(
-                        h.thead.children(
-                          h.tr.children(
-                            h.th.attr("scope", "col").children("Model"),
-                            h.th.attr("scope", "col").class("num").children("Context"),
-                            h.th.attr("scope", "col").class("num").children("Output"),
-                            h.th.attr("scope", "col").children("Reasoning"),
-                          ),
+                      Form(
+                        h,
+                        FormRow(
+                          h,
+                          { label: "Base URL" },
+                          h.span
+                            .class("min-w-0 truncate-1 font-mono text-12")
+                            .attr("title", provider.baseUrl)
+                            .children(provider.baseUrl),
                         ),
-                        h.tbody.children(
-                          provider.models.map((one) =>
-                            h.tr
-                              .key(one.id)
-                              .children(
-                                h.td.class("mono").children(one.id),
-                                h.td.class("num").children(tokens(one.contextWindow)),
-                                h.td.class("num").children(tokens(one.maxOutputTokens)),
-                                h.td.children(
-                                  one.reasoning
-                                    ? one.reasoningEfforts && one.reasoningEfforts.length > 0
-                                      ? one.reasoningEfforts.join(", ")
-                                      : "Yes"
-                                    : h.span.class("muted").children("No"),
-                                ),
-                              ),
-                          ),
+                        FormRow(
+                          h,
+                          { label: "Key" },
+                          h.span
+                            .class("min-w-0 truncate-1 font-mono text-12")
+                            .children(provider.key),
                         ),
                       ),
-                  ),
+                      Table(h, {
+                        label: `${provider.name} models`,
+                        columns: [
+                          { label: "Model" },
+                          { label: "Context", num: true },
+                          { label: "Output", num: true },
+                          { label: "Reasoning" },
+                        ],
+                        rows: provider.models.map((one) => ({
+                          key: one.id,
+                          cells: [
+                            h.span.class("font-mono text-12").children(one.id),
+                            tokens(one.contextWindow),
+                            tokens(one.maxOutputTokens),
+                            one.reasoning
+                              ? one.reasoningEfforts && one.reasoningEfforts.length > 0
+                                ? one.reasoningEfforts.join(", ")
+                                : "Yes"
+                              : h.span.class("text-muted").children("No"),
+                          ],
+                        })),
+                      }),
+                    ),
                 ),
-            ),
+              ),
       ),
       h.datalist.id(suggestions).children(known.map((id) => h.option.key(id).attr("value", id))),
     )
