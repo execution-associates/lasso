@@ -158,7 +158,9 @@ export function passThroughBody(body: Json, modelId: string): Json {
     // A turn that was nothing but such thinking is left out whole.
     return content.length === 0 ? [] : [{ ...message, content }]
   })
-  return { ...body, model: modelId, messages }
+  // A thread is Anthropic's own; `create` asks nothing of a provider that keeps none.
+  const { thread: _thread, ...rest } = body
+  return { ...rest, model: modelId, messages }
 }
 
 /**

@@ -175,6 +175,20 @@ export function toChatRequest(body: Json, model: ProviderModel, signature: strin
     if (!isObject(message)) continue
     if (message.role === "assistant") {
       messages.push(...assistantMessages(message.content, signature, model.reasoning === true))
+    } else if (message.role === "system") {
+      // Claude Code puts system text between turns. Before the first turn it is
+      // part of the system prompt; later it goes as Claude Code's own reminders
+      // do, marked inside a user turn, since many chat APIs take a system
+      // message only at the start.
+      const text = systemText(message.content)
+      if (text === "") continue
+      const first = messages[0]
+      if (messages.length === 0) messages.push({ role: "system", content: text })
+      else if (messages.length === 1 && first?.role === "system") {
+        first.content = `${str(first.content)}\n\n${text}`
+      } else {
+        messages.push({ role: "user", content: `<system-reminder>\n${text}\n</system-reminder>` })
+      }
     } else {
       messages.push(...userMessages(message.content))
     }
@@ -225,6 +239,25 @@ export function toChatRequest(body: Json, model: ProviderModel, signature: strin
     out.stream_options = { include_usage: true }
   }
   return out
+}
+
+/**
+ * The id of a tool result whose call is not in the request, if there is one.
+ * Such a request is not a whole conversation: a model given it answers as if
+ * nothing had been asked.
+ */
+export function orphanToolResult(body: Json): string | undefined {
+  const called = new Set<string>()
+  for (const message of list(body.messages)) {
+    if (!isObject(message)) continue
+    for (const block of blocksOf(message.content)) {
+      if (block.type === "tool_use" || block.type === "server_tool_use") called.add(str(block.id))
+      else if (block.type === "tool_result" && !called.has(str(block.tool_use_id))) {
+        return str(block.tool_use_id)
+      }
+    }
+  }
+  return undefined
 }
 
 // ----------------------------------------------------------------- answer

@@ -43,7 +43,7 @@ saveProviders(db, [
     headers: { "X-Title": "lasso" },
     models: [
       { id: "chat-1", reasoning: true, reasoningEfforts: ["off", "low", "high", "max"] },
-      { id: "vendor/chat-2" },
+      { id: "vendor/chat-2", contextWindow: 1_048_576, maxOutputTokens: 262_144 },
     ],
   },
   {
@@ -868,11 +868,182 @@ test("who may call, counting tokens, and the model list", async () => {
     "/v1/models/fake/vendor/chat-2",
     base,
   )
-  expect(await one.json()).toMatchObject({ type: "model", id: "fake/vendor/chat-2" })
+  // The limits lasso knows ride beside Anthropic's shape, for the mod.
+  expect(await one.json()).toEqual({
+    type: "model",
+    id: "fake/vendor/chat-2",
+    display_name: "fake/vendor/chat-2",
+    created_at: "1970-01-01T00:00:00Z",
+    context_window: 1_048_576,
+    max_output_tokens: 262_144,
+  })
+  expect(list.data[1]).toMatchObject({ context_window: 1_048_576, max_output_tokens: 262_144 })
   const wrongMethod = await serveLlm(
     new Request("http://127.0.0.1/llm/v1/messages"),
     "/v1/messages",
     base,
   )
   expect(wrongMethod.status).toBe(405)
+})
+
+// What Claude Code 2.1 sends for the step after a tool call, as captured from a
+// real session: first the whole conversation, then (Message Threads) only what
+// is new, expecting the server to hold the rest.
+const system = [
+  { type: "text", text: "x-anthropic-billing-header: cc_version=2.1.332; cc_entrypoint=cli" },
+  { type: "text", text: "You are Claude Code." },
+  {
+    type: "text",
+    text: "Follow the output style.",
+    cache_control: { type: "ephemeral", ttl: "1h" },
+  },
+]
+const question = {
+  role: "user",
+  content: [
+    { type: "text", text: "<system-reminder>\nInstructions.\n</system-reminder>" },
+    { type: "text", text: "Create proof.txt, then read it back with cat." },
+  ],
+}
+const environment = { role: "system", content: "# Environment\nYou are in /work." }
+const wrote = {
+  role: "assistant",
+  content: [
+    { type: "thinking", thinking: "Write, then cat.", signature: "lasso-llm:fake/chat-1" },
+    { type: "tool_use", id: "call_w", name: "Write", input: { file_path: "proof.txt" } },
+  ],
+}
+const result = {
+  role: "user",
+  content: [{ type: "tool_result", tool_use_id: "call_w", content: "File created." }],
+}
+const style = {
+  role: "system",
+  content: [
+    { type: "text", text: "The output style is active.", cache_control: { type: "ephemeral" } },
+  ],
+}
+const tools = [{ name: "Write", input_schema: { type: "object" } }]
+
+test("the step after a tool call reaches the provider as the whole conversation", async () => {
+  answer = () => sse([chunk({ content: "ok" }, "stop")])
+  const response = await post(
+    ask({
+      stream: true,
+      system,
+      tools,
+      thread: { type: "create" },
+      thinking: { type: "adaptive" },
+      messages: [question, environment, wrote, result, style],
+    }),
+  )
+  expect(response.status).toBe(200)
+  await response.text()
+  expect(seen[0]?.body.thread).toBeUndefined()
+  expect(seen[0]?.body.messages).toEqual([
+    { role: "system", content: "You are Claude Code.\n\nFollow the output style." },
+    {
+      role: "user",
+      content:
+        "<system-reminder>\nInstructions.\n</system-reminder>\nCreate proof.txt, then read it back with cat.",
+    },
+    {
+      role: "user",
+      content: "<system-reminder>\n# Environment\nYou are in /work.\n</system-reminder>",
+    },
+    {
+      role: "assistant",
+      content: null,
+      reasoning_content: "Write, then cat.",
+      tool_calls: [
+        {
+          id: "call_w",
+          type: "function",
+          function: { name: "Write", arguments: '{"file_path":"proof.txt"}' },
+        },
+      ],
+    },
+    { role: "tool", tool_call_id: "call_w", content: "File created." },
+    { role: "user", content: "<system-reminder>\nThe output style is active.\n</system-reminder>" },
+  ])
+  // System text before any turn is part of the system prompt.
+  await (await post(ask({ system, messages: [environment, question] }))).text()
+  expect(((seen[1]?.body.messages ?? []) as Array<Json>)[0]).toEqual({
+    role: "system",
+    content: "You are Claude Code.\n\nFollow the output style.\n\n# Environment\nYou are in /work.",
+  })
+})
+
+test("a thread continuation is refused so the client sends the conversation whole", async () => {
+  // Only what is new: answered as it stands, the model would see a tool result and no question.
+  const continued = ask({
+    stream: true,
+    system: [system[0], { type: "text", text: "A line the mod adds." }],
+    thread: { type: "continue", previous_message_id: "msg_95cb4a2a84d941d2a44072082998f331" },
+    messages: [result, style],
+  })
+  for (const model of ["fake/chat-1", "claudish/claude-like"]) {
+    const response = await post({ ...continued, model })
+    // The shape Claude Code reads as "no threads here": it resends the turn whole
+    // and stays whole on this model for the session.
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({
+      type: "error",
+      error: {
+        type: "invalid_request_error",
+        details: { error_code: "thread_unsupported_request" },
+      },
+    })
+  }
+  expect((await post(continued, base, "/v1/messages/count_tokens")).status).toBe(400)
+  // The same half-conversation without the thread field is no better.
+  const orphan = await post(ask({ messages: [result, style] }))
+  expect(orphan.status).toBe(400)
+  expect(await orphan.json()).toMatchObject({
+    error: {
+      type: "invalid_request_error",
+      message:
+        "messages: the tool_result for call_w has no tool_use before it; send the whole conversation",
+    },
+  })
+  expect(seen).toHaveLength(0)
+
+  // An Anthropic-format provider is not sent the thread field either.
+  answer = () => Response.json({ type: "message", content: [], usage: {} })
+  await post(ask({ thread: { type: "create" } }, "claudish/claude-like"))
+  expect(seen).toHaveLength(1)
+  expect(seen[0]?.body.thread).toBeUndefined()
+  expect(seen[0]?.body.model).toBe("claude-like")
+})
+
+test("a capture, when asked for, holds both bodies and never the key", async () => {
+  const { mkdtemp, readdir, readFile, rm, stat } = await import("node:fs/promises")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const dir = await mkdtemp(join(tmpdir(), "llm-capture-"))
+  try {
+    answer = () =>
+      Response.json({ choices: [{ finish_reason: "stop", message: { content: "ok" } }] })
+    await post(ask())
+    expect(await readdir(dir)).toEqual([])
+    process.env.LASSO_LLM_CAPTURE = join(dir, "kept")
+    await post(ask({ system: `do not store ${KEY}` }))
+    const files = (await readdir(join(dir, "kept"))).toSorted()
+    expect(files.map((file) => file.replace(/^.*\d{4}\./, ""))).toEqual([
+      "received.json",
+      "sent.json",
+    ])
+    for (const file of files) {
+      const path = join(dir, "kept", file)
+      expect((await stat(path)).mode & 0o777).toBe(0o600)
+      const text = await readFile(path, "utf8")
+      expect(text).not.toContain(KEY)
+      expect(text).not.toContain("the-callers-own")
+      expect(JSON.parse(text).model).toBe(file.endsWith("sent.json") ? "chat-1" : "fake/chat-1")
+    }
+    expect((await stat(join(dir, "kept"))).mode & 0o777).toBe(0o700)
+  } finally {
+    delete process.env.LASSO_LLM_CAPTURE
+    await rm(dir, { recursive: true, force: true })
+  }
 })
