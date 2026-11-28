@@ -17,7 +17,7 @@ export class BotError extends Error {
   }
 }
 
-export interface Row {
+interface Row {
   name: string
   folder: string
   machine: string | null
@@ -66,7 +66,7 @@ export const sandboxFolder = "/home/dev/bot"
 const nameRule = /^[a-z0-9][a-z0-9-]{0,30}$/
 const channelRule = /^[a-z0-9][a-z0-9_-]{0,30}$/
 
-export const specOf = (row: Row): BotSpec => ({
+const specOf = (row: Row): BotSpec => ({
   name: row.name,
   folder: row.folder,
   machine: row.machine,
@@ -158,17 +158,21 @@ interface Attempt {
   at: number
   resumed: boolean
   failures: number
+  /** When the supervisor first saw this attempt's session gone. */
+  goneAt?: number
 }
 
 export class Bots {
   private readonly attempts = new Map<string, Attempt>()
+  // One launch per bot at a time: a second asker waits for the first.
+  private readonly launching = new Map<string, Promise<string | null>>()
   private ticking = false
 
   constructor(
-    protected readonly db: Database,
-    protected readonly core: Core,
-    protected readonly now: () => number = Date.now,
-    protected readonly settle = 8000,
+    private readonly db: Database,
+    private readonly core: Core,
+    private readonly now: () => number = Date.now,
+    private readonly settle = 8000,
   ) {}
 
   list(): ReadonlyArray<Bot> {
@@ -266,6 +270,8 @@ export class Bots {
   async start(name: string): Promise<string | null> {
     const row = this.row(name)
     this.db.query("UPDATE bots SET held = 0 WHERE name = $name").run({ name })
+    const inFlight = this.launching.get(name)
+    if (inFlight) return inFlight
     this.attempts.delete(name)
     const address = await this.launch(row)
     if (this.attempts.get(name)?.resumed) void this.startFresh(name)
@@ -301,6 +307,13 @@ export class Bots {
     this.ticking = true
     try {
       const fleet = this.core.fleet()
+      // A held bot seen running was launched while it was being stopped.
+      for (const row of this.db.query<Row, []>("SELECT * FROM bots WHERE held = 1").all()) {
+        const terminal = this.terminalOf(row.name, row.machine, fleet)
+        if (terminal && !this.launching.has(row.name)) {
+          await this.core.kill(terminal.address).catch(() => undefined)
+        }
+      }
       const rows = this.db
         .query<Row, []>("SELECT * FROM bots WHERE autostart = 1 AND held = 0")
         .all()
@@ -311,6 +324,7 @@ export class Bots {
           if (attempt && this.now() - attempt.at > 60_000) attempt.failures = 0
           continue
         }
+        if (attempt) attempt.goneAt ??= this.now()
         const wait = attempt ? Math.min(2000 * 2 ** attempt.failures, 60_000) : 0
         if (attempt && this.now() - attempt.at < wait) continue
         await this.launch(row).catch(() => null)
@@ -320,7 +334,7 @@ export class Bots {
     }
   }
 
-  protected row(name: string): Row {
+  private row(name: string): Row {
     const row = this.db.query<Row, { name: string }>("SELECT * FROM bots WHERE name = $name").get({
       name,
     })
@@ -328,7 +342,7 @@ export class Bots {
     return row
   }
 
-  protected terminalOf(name: string, machine: string | null, fleet: Fleet): Terminal | undefined {
+  private terminalOf(name: string, machine: string | null, fleet: Fleet): Terminal | undefined {
     return fleet.terminals.find(
       (terminal) =>
         terminal.live &&
@@ -339,13 +353,24 @@ export class Bots {
     )
   }
 
-  private async launch(row: Row): Promise<string | null> {
+  private launch(row: Row): Promise<string | null> {
+    const inFlight = this.launching.get(row.name)
+    if (inFlight) return inFlight
+    const launch = this.launchOnce(row).finally(() => this.launching.delete(row.name))
+    this.launching.set(row.name, launch)
+    return launch
+  }
+
+  private async launchOnce(row: Row): Promise<string | null> {
     const running = this.terminalOf(row.name, row.machine, this.core.fleet())
     if (running) return running.address
     const previous = this.attempts.get(row.name)
     // A resume that died at once had no conversation to resume: start fresh.
+    // At once means before it was seen gone, however long the backoff since.
     const diedResuming =
-      previous !== undefined && previous.resumed && this.now() - previous.at < 20_000
+      previous !== undefined &&
+      previous.resumed &&
+      (previous.goneAt ?? this.now()) - previous.at < 20_000
     const resume = row.started === 1 && !diedResuming
     const attempt: Attempt = {
       at: this.now(),
@@ -353,13 +378,6 @@ export class Bots {
       failures: (previous?.failures ?? -1) + 1,
     }
     this.attempts.set(row.name, attempt)
-    const address = await this.run(row, resume)
-    if (address && channelsOf(specOf(row)).length > 0) void this.confirmChannel(address)
-    return address
-  }
-
-  /** Runs the bot's session once, resumed or fresh, and marks it as having run. */
-  protected async run(row: Row, resume: boolean): Promise<string | null> {
     const spec = specOf(row)
     const machine = spec.sandbox ? await this.core.sandbox(spec) : row.machine
     const params: Record<string, unknown> = {
@@ -374,6 +392,13 @@ export class Bots {
     if (Object.keys(env).length > 0) params.env = env
     const ran = await this.core.run(params)
     this.db.query("UPDATE bots SET started = 1 WHERE name = $name").run({ name: row.name })
+    // Stopped while this launch was on its way: it does not stay up.
+    const now = this.db.query<Row, [string]>("SELECT * FROM bots WHERE name = ?").get(row.name)
+    if (ran.address && (!now || now.held === 1)) {
+      await this.core.kill(ran.address).catch(() => undefined)
+      return null
+    }
+    if (ran.address && channelsOf(spec).length > 0) void this.confirmChannel(ran.address)
     return ran.address ?? null
   }
 

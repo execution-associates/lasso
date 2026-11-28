@@ -7,10 +7,6 @@
   },
   "dependencies": {
     "@lasso/protocol": "workspace:*",
-    "@typeonce/effect-machine": "0.47.1",
     "effect": "^4.1.7"
-  },
-  "devDependencies": {
-    "typescript": "6.0.3"
   }
 }
