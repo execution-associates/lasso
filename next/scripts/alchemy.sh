@@ -13,28 +13,36 @@
 # reading as a deploy. --yes, CI=true or LASSO_DEPLOY_YES=1 approves the plan
 # up front (`mise run deploy:yes`).
 #
-# LASSO_CF_TOKEN_FIELD names the titan/global field of the deploy token
-# (default CLOUDFLARE_API_TOKEN). Creating the runtime token needs one with
-# "API Tokens Write" on the account; LASSO_INFRA_TOKEN=0 leaves that token out.
+# This install's settings (the domain, the Cloudflare zone, tunnel, account
+# and token) come from deploy.env; see deploy.env.example. Creating the
+# runtime token needs a token with "API Tokens Write" on the account;
+# LASSO_INFRA_TOKEN=0 leaves that token out.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/lib/deploy-env.sh
+need LASSO_DOMAIN CLOUDFLARE_ZONE_ID CLOUDFLARE_TUNNEL_ID CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
+export ALCHEMY_STAGE=${ALCHEMY_STAGE:-prod}
 
-item=op://titan/a6a2t5ez6pao5zzwmvbea4tbyu
-pass=(-e ALCHEMY_STAGE=titan -e LASSO_INFRA_TOKEN -e LASSO_INFRA_READONLY -e LASSO_AWAIT_INSTALL)
+pass=()
+for name in ALCHEMY_STAGE LASSO_INFRA_TOKEN LASSO_INFRA_READONLY LASSO_AWAIT_INSTALL \
+  LASSO_DOMAIN CLOUDFLARE_ZONE_ID CLOUDFLARE_TUNNEL_ID LASSO_ACCESS_APP_ID LASSO_ADMIN_EMAILS \
+  LASSO_ACCESS_APP_NAME LASSO_DNS_COMMENT LASSO_RUNTIME_TOKEN_NAME \
+  CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+  if [[ -n ${!name+x} ]]; then
+    export "${name?}"
+    pass+=(-e "$name")
+  fi
+done
 
 isb up -d >/dev/null
 isb exec dev -- bash -lc 'cd infra && bun install --frozen-lockfile >/dev/null'
-
-export CLOUDFLARE_API_TOKEN="$item/${LASSO_CF_TOKEN_FIELD:-CLOUDFLARE_API_TOKEN}"
-export CLOUDFLARE_ACCOUNT_ID="$item/CLOUDFLARE_ACCOUNT_ID_KNOWSUCHAGENCY"
 
 args=("$@")
 if [[ ${1:-} == deploy && " ${args[*]} " != *" --yes "* && " ${args[*]} " != *" -y "* ]] &&
   [[ ${CI:-} == true || ${CI:-} == 1 || ${LASSO_DEPLOY_YES:-} == 1 ]]; then
   args+=(--yes)
 fi
-run=(op run -- isb exec "${pass[@]}" -e CLOUDFLARE_API_TOKEN -e CLOUDFLARE_ACCOUNT_ID
-  -w /home/dev/next/infra dev -- bunx alchemy "${args[@]}")
+run=($(secrets_prefix) isb exec "${pass[@]}" -w /home/dev/next/infra dev -- bunx alchemy "${args[@]}")
 
 # At a terminal Alchemy can ask, and its answer is its status.
 if [[ -t 0 && -t 1 ]]; then

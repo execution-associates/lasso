@@ -10,7 +10,7 @@ export type AgentKindDefault = "git" | "scratch" | "terminal"
 export interface ProjectDefaults {
   /** What a worktree's branch starts from, such as origin/main; absent: the repository's HEAD. */
   readonly base?: string
-  /** Put before every new branch's name, such as stephan/. */
+  /** Put before every new branch's name, such as alice/. */
   readonly prefix?: string
 }
 

@@ -365,7 +365,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "set_agent_defaults",
       description:
-        "Change what the new-agent dialog starts on; what is not given stays, and null clears a field. With for_project (a name from list_projects, or a repository path), base and prefix set that project's own defaults: base is what its worktrees start from, such as origin/main (fetched first when it names a remote branch), prefix goes before each new branch's name, such as stephan. Returns every default.",
+        "Change what the new-agent dialog starts on; what is not given stays, and null clears a field. With for_project (a name from list_projects, or a repository path), base and prefix set that project's own defaults: base is what its worktrees start from, such as origin/main (fetched first when it names a remote branch), prefix goes before each new branch's name, such as alice. Returns every default.",
       method: "POST",
       path: "agents/defaults",
       input: S.Struct({

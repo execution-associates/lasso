@@ -1,11 +1,14 @@
 // lasso-next's deployment. Runs only inside the project's isb sandbox
-// (scripts/alchemy.sh), never on the host.
+// (scripts/alchemy.sh), never on the host. Everything specific to one
+// install (the domain, the Cloudflare zone and tunnel, who may sign in) comes
+// from deploy.env (deploy.env.example lists it), never from this file.
 //
 // - Release: builds lasso and drops a versioned release into ../releases,
 //   which the host's lasso-next-release.path installs (deploy/host/).
-// - Cloudflare, adopted, never recreated: the lasso.knowsuchagency.ai CNAME to
-//   the titan tunnel and the "Lasso" Access application. The tunnel's ingress
-//   is titan's local /etc/cloudflared/config.yml and is not managed here.
+// - Cloudflare: the hostname's CNAME to your tunnel and the Access
+//   application in front of it, adopted when they exist and never recreated.
+//   The tunnel's ingress (hostname to lasso's Access listener) is the
+//   tunnel's own config and is not managed here.
 // - A scoped account token for lasso's own use (Access apps and policies),
 //   handed to the host through the release's env.
 //
@@ -30,41 +33,74 @@ if (process.env.LASSO_INFRA_READONLY === "1") guardReadOnly()
 const next = resolve(import.meta.dirname, "..")
 const withToken = process.env.LASSO_INFRA_TOKEN !== "0"
 
-// What exists in Cloudflare today, read from the API on 2026-11-28. Adoption
-// declares these values verbatim, so taking them over writes nothing.
-const ZONE_ID = "e54e041d1aa217f7e6c40ad25ad6f818" // knowsuchagency.ai
-const TITAN_TUNNEL_ID = "51bb3536-c9a1-4f9f-920d-e5b9f23cc8a9"
-const LASSO_ACCESS_APP_ID = "1a2eae1e-de6b-46f9-9e2b-f8704a068810" // "Lasso", aud 8a66f99a…
-// "Access: Apps and Policies Write" at account scope. The name alone resolves
-// to the zone-scoped group of the same name.
+const required = (name: string): string => {
+  const value = process.env[name]?.trim()
+  if (!value)
+    throw new Error(`${name} is not set: copy deploy.env.example to deploy.env and fill it in`)
+  return value
+}
+const optionalEnv = (name: string): string | undefined => process.env[name]?.trim() || undefined
+
+/** The hostname lasso is served on, such as lasso.example.com. */
+const DOMAIN = required("LASSO_DOMAIN")
+const ZONE_ID = required("CLOUDFLARE_ZONE_ID")
+/** The Cloudflare tunnel that reaches the host lasso runs on. */
+const TUNNEL_ID = required("CLOUDFLARE_TUNNEL_ID")
+/** An Access application that already guards DOMAIN, adopted rather than made. */
+const ACCESS_APP_ID = optionalEnv("LASSO_ACCESS_APP_ID")
+/** Who may sign in as lasso's admin. Required for a new application; for an adopted one, set to manage its policy. */
+const ADMIN_EMAILS = (optionalEnv("LASSO_ADMIN_EMAILS") ?? "")
+  .split(",")
+  .map((one) => one.trim())
+  .filter((one) => one !== "")
+if (ACCESS_APP_ID === undefined && ADMIN_EMAILS.length === 0) {
+  throw new Error("LASSO_ADMIN_EMAILS is not set: a new Access application needs someone it admits")
+}
+// Cloudflare's "Access: Apps and Policies Write" permission group at account
+// scope, the same id in every account. The name alone resolves to the
+// zone-scoped group of the same name.
 const ACCESS_APPS_AND_POLICIES_WRITE = "1e13c5124ca64b72b1969a67e8829049"
 
 const cloudflare = Effect.gen(function* () {
   const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment
-  const tunnel = Cloudflare.Tunnel.Tunnel.lookup({ tunnelId: TITAN_TUNNEL_ID })
+  const tunnel = Cloudflare.Tunnel.Tunnel.lookup({ tunnelId: TUNNEL_ID })
 
   const hostname = yield* Cloudflare.DNS.Record("LassoHostname", {
     zoneId: ZONE_ID,
-    name: "lasso.knowsuchagency.ai",
+    name: DOMAIN,
     type: "CNAME",
-    content: `${TITAN_TUNNEL_ID}.cfargotunnel.com`,
+    content: `${TUNNEL_ID}.cfargotunnel.com`,
     proxied: true,
     ttl: 1,
-    comment: "lasso (next) on titan, lasso-next.service access listener",
+    comment: optionalEnv("LASSO_DNS_COMMENT") ?? "lasso, through its Cloudflare tunnel",
   }).pipe(adopt(true), RemovalPolicy.protect())
 
-  // Only what identifies the app is declared; every setting left out (its
-  // policies, OAuth, session length, cookies) keeps its live value.
+  // Only what identifies the app is declared; every setting left out (OAuth,
+  // session length, cookies, and its policies unless LASSO_ADMIN_EMAILS is
+  // set) keeps its live value. Whoever it admits is lasso's admin.
   const admin = yield* Cloudflare.Access.Application("LassoAdmin", {
-    applicationId: LASSO_ACCESS_APP_ID,
+    ...(ACCESS_APP_ID === undefined ? {} : { applicationId: ACCESS_APP_ID }),
     type: "self_hosted",
-    name: "Lasso",
-    domain: "lasso.knowsuchagency.ai",
+    name: optionalEnv("LASSO_ACCESS_APP_NAME") ?? "Lasso",
+    domain: DOMAIN,
+    ...(ADMIN_EMAILS.length === 0
+      ? {}
+      : {
+          policies: [
+            {
+              name: "Lasso admin",
+              decision: "allow" as const,
+              include: ADMIN_EMAILS.map((email) => ({ email })),
+            },
+          ],
+        }),
   }).pipe(RemovalPolicy.protect())
 
   const runtimeToken = withToken
     ? yield* Cloudflare.ApiToken.AccountApiToken("LassoRuntimeToken", {
-        name: "lasso-next runtime on titan (Access apps and policies)",
+        name:
+          optionalEnv("LASSO_RUNTIME_TOKEN_NAME") ??
+          `lasso runtime for ${DOMAIN} (Access apps and policies)`,
         accountId,
         policies: [
           {
@@ -107,6 +143,7 @@ export default Alchemy.Stack(
       install: release.install,
       hostname: cf.hostname.name,
       tunnel: cf.tunnel.tunnelId,
+      accessAppId: cf.admin.applicationId,
       accessAud: cf.admin.aud,
       ...(cf.runtimeToken ? { runtimeTokenId: cf.runtimeToken.tokenId } : {}),
     }

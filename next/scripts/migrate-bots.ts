@@ -5,7 +5,7 @@
 //   bun scripts/migrate-bots.ts            # every bot
 //   bun scripts/migrate-bots.ts jessica    # one
 import { readFile } from "node:fs/promises"
-import { homedir } from "node:os"
+import { homedir, hostname } from "node:os"
 import { join } from "node:path"
 
 const current = process.env.LASSO_CURRENT_URL ?? "http://127.0.0.1:8090"
@@ -71,7 +71,7 @@ async function plan(bot: OldBot) {
       `runs on ${bot.runtime ?? "an unknown runtime"} today: its conversation does not carry over`,
     )
   }
-  if (bot.host && bot.host !== "titan" && bot.host !== "local")
+  if (bot.host && bot.host !== hostname() && bot.host !== "local")
     attention.push(`lives on ${bot.host}`)
   if (servers.includes("lasso")) {
     attention.push(

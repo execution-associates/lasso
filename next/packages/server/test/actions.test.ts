@@ -227,12 +227,12 @@ test("the new-agent defaults are one record, set field by field and per project"
     project: "lasso",
     for_project: "lasso",
     base: "origin/main",
-    prefix: "stephan/",
+    prefix: "alice/",
   })
   expect(set.json()).toEqual({
     kind: "git",
     project: "/p/exa/lasso",
-    projects: { "/p/exa/lasso": { base: "origin/main", prefix: "stephan" } },
+    projects: { "/p/exa/lasso": { base: "origin/main", prefix: "alice" } },
   })
   // What is not given stays; null clears.
   await tool("set_agent_defaults", { for_project: "/p/exa/lasso", prefix: null })

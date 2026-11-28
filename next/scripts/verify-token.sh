@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # Makes the Cloudflare Access service token an agent's headless browser uses
 # to load the deployed lasso (scripts/live-shots.sh), once: the token, kept in
-# 1Password as op://titan/lasso-next-verify-token/{CLIENT_ID,CLIENT_SECRET}, and a
-# policy on the Lasso Access app admitting it. lasso itself admits it only
-# while its client id is in LASSO_ACCESS_SERVICE_TOKENS (/etc/lasso-next.env).
-# The secret is never printed. Running it again changes nothing.
+# 1Password as op://$LASSO_VERIFY_VAULT/lasso-next-verify-token/{CLIENT_ID,CLIENT_SECRET}
+# (point LASSO_VERIFY_CLIENT_ID and _SECRET in deploy.env at those), and a
+# policy on lasso's Access app (LASSO_ACCESS_APP_ID) admitting it. lasso itself
+# admits it only while its client id is in LASSO_ACCESS_SERVICE_TOKENS (the
+# service's env file). The secret is never printed. Running it again changes nothing.
 set -euo pipefail
-item=op://titan/a6a2t5ez6pao5zzwmvbea4tbyu
-app=1a2eae1e-de6b-46f9-9e2b-f8704a068810
+cd "$(dirname "$0")/.."
+source scripts/lib/deploy-env.sh
+need CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID LASSO_ACCESS_APP_ID LASSO_VERIFY_VAULT
 name="lasso-next verify (agent headless browser)"
 
-export CF_TOKEN="$item/CLOUDFLARE_API_TOKEN" CF_ACCOUNT="$item/CLOUDFLARE_ACCOUNT_ID_KNOWSUCHAGENCY"
-export APP=$app NAME=$name
+export CF_TOKEN=$CLOUDFLARE_API_TOKEN CF_ACCOUNT=$CLOUDFLARE_ACCOUNT_ID
+export APP=$LASSO_ACCESS_APP_ID NAME=$name VAULT=$LASSO_VERIFY_VAULT
 op run -- bash -c '
 set -euo pipefail
 api() { curl -sf -H "Authorization: Bearer $CF_TOKEN" -H "content-type: application/json" "$@"; }
@@ -28,7 +30,7 @@ if [ -z "$id" ]; then
       {id: \"client_id\", label: \"CLIENT_ID\", type: \"CONCEALED\", value: .result.client_id},
       {id: \"client_secret\", label: \"CLIENT_SECRET\", type: \"CONCEALED\", value: .result.client_secret}]}" \
     <<<"$made" >"$template"
-  op item create --vault titan --template "$template" >/dev/null
+  op item create --vault "$VAULT" --template "$template" >/dev/null
   rm -f "$template"
   echo "made the service token"
 fi
