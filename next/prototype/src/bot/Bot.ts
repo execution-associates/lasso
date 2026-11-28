@@ -9,7 +9,7 @@ import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
 import { AskCard } from "../now/Cards.ts"
 import { botRoute, botsRoute, type BotTab, href, settingsRoute, threadRoute } from "../routes.ts"
-import { Bar, MoreButton, Seg, Switch } from "../ui.ts"
+import { Bar, Mark, MoreButton, Seg, Switch } from "../ui.ts"
 import { JobForm } from "./JobForm.ts"
 
 const parsed = new Map<string, Markdown.Document>()
@@ -23,8 +23,17 @@ const Rich = (h: Html.H<AppMessage>, text: string) => {
   }
   return Markdown.view(h, document, {
     views: {
-      Link: (h, link, content) =>
-        h.a.attr("href", link.url).attr("target", "_blank").attr("rel", "noreferrer").children(content),
+      Link: (h, link, content) => {
+        // A sign-in link a bot posts goes through lasso's OAuth callback, not off to the provider.
+        const oauth = /\/b\/([a-z0-9-]+)\/oauth\/start\?server=([a-z0-9-]+)/.exec(link.url)
+        return oauth
+          ? h.button
+              .class("button button-small button-primary oauth-button")
+              .attr("type", "button")
+              .on("click", AppMessage.ClickedSignIn({ bot: oauth[1]!, server: oauth[2]! }))
+              .children(content)
+          : h.a.attr("href", link.url).attr("target", "_blank").attr("rel", "noreferrer").children(content)
+      },
     },
   }).class("prose")
 }
@@ -265,54 +274,160 @@ const Jobs = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
   )
 }
 
-/** Which Gate upstreams the bot may use, and which of their skills. */
-const AccessList = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) =>
-  h.div.class("access").children(
-    model.world.upstreams.map((upstream) => {
-      const grant = model.world.grants.find((g) => g.agent === bot.name && g.upstream === upstream.name)
-      const allowed = (skill: string) =>
-        grant !== undefined &&
-        (grant.skills.mode === "all" || (grant.skills.mode === "named" && grant.skills.names.includes(skill)))
-      const count = upstream.skills.filter((skill) => allowed(skill.name)).length
-      return h.fieldset.key(upstream.name).class("upstream", grant === undefined && "upstream-off").children(
-        h.legend.class("upstream-head").children(
-          h.label.class("check").children(
-            h.input
-              .attr("type", "checkbox")
-              .class("check-box")
-              .checked(grant !== undefined)
-              .on("change", AppMessage.ToggledGrant({ bot: bot.name, upstream: upstream.name })),
-            h.span.class("upstream-name").children(upstream.name),
-          ),
-          h.span.class("upstream-state").attr("data-status", upstream.status).children(
-            upstream.status === "error" ? "Down" : upstream.status === "idle" ? "Idle" : "Running",
-          ),
-          h.span.class("upstream-count").children(
-            grant === undefined ? "Not granted" : `${count} of ${upstream.skills.length} skills`,
+/**
+ * Who may use the bot. The admin is implicit; clients reach only this bot's
+ * chat, asks and attachments at /b/<bot>/, behind its own Access app, which
+ * lasso keeps in step with this list.
+ */
+const People = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
+  const people = model.world.people[bot.name] ?? []
+  const host = model.world.access.hostname
+  const link = `https://${host}/b/${bot.name}/`
+  const key = `invite:${bot.name}`
+  const draft = draftOf(model, key)
+  const invited = model.invited[bot.name]
+  const drifted = model.world.drifted[bot.name] === true
+  const pending = model.pending?.kind === "person" && model.pending.bot === bot.name ? model.pending.value : null
+  return h.section.class("setup-section").attr("aria-label", "People").children(
+    h.div.class("section-head").children(
+      h.h2.class("section-label").children("People"),
+      drifted
+        ? h.span.class("state small text-error").children(
+            "Access app drifted",
+            h.button.class("link-button").attr("type", "button").on("click", AppMessage.FixedAccessApp({ bot: bot.name })).children("Fix"),
+          )
+        : h.span.class("state small").children(Mark(h, "running"), "Access app in step"),
+    ),
+    h.ul.class("plain-list").children(
+      h.li.class("plain-row").children(h.span.children("you"), h.span.class("tag").children("admin"), h.span.class("muted small").children("everything")),
+      people.map((person) =>
+        h.li.key(person.email).class("plain-row").children(
+          h.span.class("mono").children(person.email),
+          h.span.class("tag").children("client"),
+          pending === person.email
+            ? h.span.class("inline-confirm").children(
+                `Remove ${person.email}? They lose ${bot.name} at once.`,
+                h.button.class("button button-small button-primary").attr("type", "button").on("click", AppMessage.ConfirmedRemove()).children("Remove"),
+                h.button.class("button button-small button-quiet").attr("type", "button").on("click", AppMessage.CancelledRemove()).children("Cancel"),
+              )
+            : h.span.class("plain-end").children(
+                h.span.class("muted small").children(`invited ${agoLong(model.now, person.invited)}`),
+                h.button
+                  .class("link-button")
+                  .attr("type", "button")
+                  .on("click", AppMessage.AskedRemove({ kind: "person", bot: bot.name, value: person.email }))
+                  .children("Remove"),
+              ),
+        ),
+      ),
+    ),
+    people.length === 0 ? h.p.class("hint").children(`Only you use ${bot.name}. Invite someone to give them its chat, and nothing else.`) : false,
+    h.form
+      .class("inline-form")
+      .on("submit", AppMessage.InvitedPerson({ bot: bot.name }), { preventDefault: true })
+      .children(
+        h.label.class("field-label").attr("for", `invite-${bot.name}`).children("Invite by email"),
+        h.div.class("inline-form-row").children(
+          h.input
+            .id(`invite-${bot.name}`)
+            .class("field")
+            .attr("type", "email")
+            .attr("placeholder", "name@example.com")
+            .value(draft)
+            .on("input", ({ value }) => AppMessage.UpdatedDraft({ key, value })),
+          h.button.class("button").attr("type", "submit").disabled(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(draft.trim())).children("Invite"),
+        ),
+      ),
+    invited !== undefined &&
+      h.div.class("invite-link").attr("role", "status").children(
+        h.p.children(`Send ${invited} this link. They sign in with this email, and see only ${bot.name}.`),
+        h.div.class("invite-link-row").children(
+          h.code.class("code-text").children(link),
+          h.button.class("button button-small").attr("type", "button").on("click", AppMessage.CopiedLink({ url: link })).children("Copy"),
+        ),
+      ),
+  )
+}
+
+const authWords = { "signed-in": "signed in", "needs-sign-in": "needs sign-in", none: "no sign-in" } as const
+
+/** The bot's own MCP servers, as its .mcp.json has them. The bot edits that file itself. */
+const McpServers = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
+  const servers = model.world.mcp[bot.name] ?? []
+  const editing = model.mcpEditing[bot.name] === true
+  const json = JSON.stringify(
+    {
+      mcpServers: Object.fromEntries(
+        servers.map((server) => [
+          server.name,
+          server.kind === "http" ? { type: "http", url: server.target } : { command: server.target.split(" ")[0], args: server.target.split(" ").slice(1) },
+        ]),
+      ),
+    },
+    null,
+    2,
+  )
+  return h.section.class("setup-section").attr("aria-label", "MCP servers").children(
+    h.div.class("section-head").children(
+      h.h2.class("section-label").children("MCP servers"),
+      h.span.class("section-actions").children(
+        h.button.class("link-button").attr("type", "button").on("click", AppMessage.AskedBotToChange({ bot: bot.name })).children("Ask the bot to change it"),
+        h.button
+          .class("link-button")
+          .attr("type", "button")
+          .attr("aria-expanded", editing ? "true" : "false")
+          .on("click", AppMessage.ToggledMcpJson({ bot: bot.name }))
+          .children("Edit .mcp.json"),
+      ),
+    ),
+    h.p.class("section-intro").children(`${bot.name} adds and changes these itself; lasso runs their sign-in.`),
+    h.ul.class("plain-list").children(
+      servers.map((server) =>
+        h.li.key(server.name).class("plain-row mcp-row").children(
+          h.span.class("mono mcp-name").children(server.name),
+          h.span.class("tag").children(server.kind),
+          h.span.class("mono small muted mcp-target").attr("title", server.target).children(server.target),
+          h.span.class("plain-end").children(
+            server.auth === "needs-sign-in"
+              ? h.button
+                  .class("button button-small button-primary")
+                  .attr("type", "button")
+                  .on("click", AppMessage.ClickedSignIn({ bot: bot.name, server: server.name }))
+                  .children("Sign in")
+              : h.span.class("small", server.auth === "signed-in" ? "muted" : "muted").children(authWords[server.auth]),
+            h.span.class("small muted").children(server.addedBy === "bot" ? "added by the bot" : "added by you"),
           ),
         ),
-        upstream.status === "error" ? h.p.class("upstream-detail").children(upstream.detail) : false,
-        h.ul.class("skills").children(
-          upstream.skills.map((skill) =>
-            h.li.key(skill.name).children(
-              h.label.class("check skill").children(
-                h.input
-                  .attr("type", "checkbox")
-                  .class("check-box")
-                  .disabled(grant === undefined)
-                  .checked(allowed(skill.name))
-                  .on("change", AppMessage.ToggledSkill({ bot: bot.name, upstream: upstream.name, skill: skill.name })),
-                h.span.class("skill-text").children(
-                  h.span.class("skill-name mono").children(skill.name),
-                  h.span.class("skill-desc").children(skill.description ?? ""),
-                ),
-              ),
+      ),
+    ),
+    editing &&
+      h.div.class("mcp-json").children(
+        h.textarea.class("field mono mcp-json-field").attr("rows", String(Math.min(18, json.split("\n").length + 1))).attr("aria-label", `${bot.name}'s .mcp.json`).value(json),
+        h.div.class("form-actions").children(
+          h.button.class("button button-small button-primary").attr("type", "button").on("click", AppMessage.SavedMcpJson({ bot: bot.name })).children("Save"),
+          h.button.class("button button-small button-quiet").attr("type", "button").on("click", AppMessage.ToggledMcpJson({ bot: bot.name })).children("Cancel"),
+        ),
+      ),
+  )
+}
+
+/** The bot's skills: folders in the bot, read-only here. */
+const Skills = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
+  const skills = model.world.skills[bot.name] ?? []
+  return h.section.class("setup-section").attr("aria-label", "Skills").children(
+    h.div.class("section-head").children(h.h2.class("section-label").children("Skills")),
+    skills.length === 0
+      ? h.p.class("empty").children("No skills in its folder.")
+      : h.ul.class("plain-list").children(
+          skills.map((skill) =>
+            h.li.key(skill.name).class("plain-row skill-row").children(
+              h.span.class("mono skill-name").children(skill.name),
+              h.span.class("skill-desc").children(skill.description),
             ),
           ),
         ),
-      )
-    }),
   )
+}
 
 /**
  * The bot's env, as its fnox store holds it, whatever provider that is.
@@ -532,14 +647,9 @@ const Setup = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
         }),
       ),
     ),
-    h.section.class("setup-section").children(
-      h.div.class("section-head").children(
-        h.h2.class("section-label").children("Access"),
-        h.a.class("link-button").attr("href", href(settingsRoute("access"))).children("All grants ↗"),
-      ),
-      h.p.class("section-intro").children("Which Gate upstreams this bot reaches, and which of their skills it may load."),
-      AccessList(h, model, bot),
-    ),
+    People(h, model, bot),
+    McpServers(h, model, bot),
+    Skills(h, model, bot),
     Environment(h, model, bot),
   )
 }

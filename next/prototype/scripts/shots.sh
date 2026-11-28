@@ -19,7 +19,7 @@ shot() { # name route width height
     --window-size="$3,$4" --virtual-time-budget=5000 --screenshot="shots/$1.png" "$page#$2" >/dev/null 2>&1
 }
 
-views="now:/now agent:/agent/lasso-7 agent-changes:/agent/lasso-7/changes shell:/agent/shell-1 bot-chat:/bot/jessica/threads bot-jobs:/bot/jessica/jobs bot-setup:/bot/jessica/setup settings-models:/settings/models settings-access:/settings/access agents:/agents bots:/bots"
+views="now:/now agent:/agent/lasso-7 agent-changes:/agent/lasso-7/changes shell:/agent/shell-1 bot-chat:/bot/jessica/threads bot-jobs:/bot/jessica/jobs bot-setup:/bot/jessica/setup settings-models:/settings/models settings-access:/settings/access settings-notifications:/settings/notifications settings-usage:/settings/usage bot-harbor-setup:/bot/harbor/setup bot-fitty-chat:/bot/fitty/threads/f-strava agents:/agents bots:/bots"
 for size in "1440 900 1440" "1000 800 1000" "400 860 400"; do
   set -- $size
   for view in $views; do

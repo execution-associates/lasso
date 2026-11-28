@@ -25,7 +25,6 @@ import {
   titleOf,
   waiting,
 } from "./domain/fleet.ts"
-import type { Grant } from "./domain/gate.ts"
 import type { Message } from "./domain/parley.ts"
 import { cannedReply, seed } from "./domain/seed.ts"
 import type { AgentDetail, Line, World } from "./domain/world.ts"
@@ -53,6 +52,18 @@ import { Menu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
 import { Rail, RailStrip, TabBar } from "./shell/Rail.ts"
 import { UsageFooter } from "./shell/Usage.ts"
+
+/** Puts text on the clipboard where the browser allows it; a sandboxed frame may not. */
+export const CopyText = Command.make("app/CopyText", { args: { text: Schema.String } }, ({ text }) =>
+  Effect.promise(async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      // Not allowed here: the link is on screen to copy by hand.
+    }
+    return Component.noop
+  }),
+)
 
 /** Sends `message` back after `ms`: the mock's stand-in for a server answering later. */
 export const Later = Command.make(
@@ -180,12 +191,6 @@ const afterAsk = (bot: string, option: string, question: string): string => {
   return cannedReply(bot, `${question} ${option}`)
 }
 
-const withGrant = (grants: ReadonlyArray<Grant>, bot: string, upstream: string, f: (grant: Grant | undefined) => Grant | undefined) => {
-  const found = grants.find((grant) => grant.agent === bot && grant.upstream === upstream)
-  const rest = grants.filter((grant) => grant !== found)
-  const next = f(found)
-  return next ? [...rest, next] : rest
-}
 
 // ---------------------------------------------------------------------------
 
@@ -215,7 +220,9 @@ const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
   const sections: ReadonlyArray<[SettingsSection, string]> = [
     ["models", "Models: profiles and providers"],
     ["machines", "Machines"],
-    ["access", "Access: Gate grants"],
+    ["access", "Access: the front door"],
+    ["notifications", "Notifications"],
+    ["usage", "Usage footer"],
     ["projects", "Projects"],
   ]
   for (const [section, label] of sections) {
@@ -309,6 +316,9 @@ export const App = Html.component({
       revealed: {},
       envForm: null,
       moving: null,
+      pending: null,
+      invited: {},
+      mcpEditing: {},
       quietOpen: true,
       parkedOpen: false,
       notice: null,
@@ -1230,35 +1240,128 @@ export const App = Html.component({
         }
         return $.set(notice({ ...model, made, world: { ...world, jobs: [...world.jobs, job] } }, `Added ${message.name} to ${message.bot}.`))
       }
-      case "ToggledGrant":
-        return $.set({
-          ...model,
-          world: {
-            ...world,
-            grants: withGrant(world.grants, message.bot, message.upstream, (grant) =>
-              grant ? undefined : { agent: message.bot, upstream: message.upstream, access: { mode: "all" }, skills: { mode: "all" } },
+      case "ClickedSignIn":
+        // Lasso runs the OAuth flow and its callback; the mock signs in a moment later.
+        return $.set(notice(model, `Signing ${message.bot} in to ${message.server} through lasso…`)).run(
+          Later.make({ ms: 1600, message: AppMessage.LaterSignedIn({ bot: message.bot, server: message.server }) }),
+        )
+      case "LaterSignedIn": {
+        const made = model.made + 1
+        const thread = world.threads.find((one) => one.bot === message.bot && one.title.includes("Strava")) ?? world.threads.find((one) => one.bot === message.bot)
+        const next: World = {
+          ...world,
+          mcp: {
+            ...world.mcp,
+            [message.bot]: (world.mcp[message.bot] ?? []).map((server) =>
+              server.name === message.server ? { ...server, auth: "signed-in" as const } : server,
             ),
           },
-        })
-      case "ToggledSkill": {
-        const upstream = world.upstreams.find((one) => one.name === message.upstream)
-        if (!upstream) return model
-        const names = upstream.skills.map((skill) => skill.name)
-        const grants = withGrant(world.grants, message.bot, message.upstream, (grant) => {
-          if (!grant) return grant
-          const held =
-            grant.skills.mode === "all" ? names : grant.skills.mode === "named" ? grant.skills.names : []
-          const toggled = held.includes(message.skill) ? held.filter((one) => one !== message.skill) : [...held, message.skill]
-          const skills: Grant["skills"] =
-            toggled.length === names.length
-              ? { mode: "all" }
-              : toggled.length === 0
-                ? { mode: "none" }
-                : { mode: "named", names: names.filter((one) => toggled.includes(one)) }
-          return { ...grant, skills }
-        })
-        return $.set({ ...model, world: { ...world, grants } })
+          messages: thread
+            ? [
+                ...world.messages,
+                {
+                  id: `m${made}`,
+                  thread_id: thread.id,
+                  cursor: String(made),
+                  role: "bot" as const,
+                  text: `Signed in to ${message.server}. The token is in my fnox store; I'll use it from the next turn.`,
+                  done: true,
+                  created_at: new Date(now).toISOString(),
+                },
+              ]
+            : world.messages,
+        }
+        return $.set(notice({ ...model, world: next, made }, `${message.bot} is signed in to ${message.server}.`))
       }
+      case "InvitedPerson": {
+        const key = `invite:${message.bot}`
+        const email = draftOf(model, key).trim().toLowerCase()
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || (world.people[message.bot] ?? []).some((p) => p.email === email)) return model
+        const next: World = {
+          ...world,
+          people: { ...world.people, [message.bot]: [...(world.people[message.bot] ?? []), { email, invited: now }] },
+        }
+        return $.set({
+          ...model,
+          world: next,
+          drafts: { ...model.drafts, [key]: "" },
+          invited: { ...model.invited, [message.bot]: email },
+        })
+      }
+      case "AskedRemove":
+        return $.set({ ...model, pending: { kind: message.kind, bot: message.bot, value: message.value } })
+      case "CancelledRemove":
+        return $.set({ ...model, pending: null })
+      case "ConfirmedRemove": {
+        const pending = model.pending
+        if (!pending) return model
+        if (pending.kind === "admin") {
+          if (world.access.admins.length <= 1) return $.set({ ...model, pending: null })
+          const next = { ...world, access: { ...world.access, admins: world.access.admins.filter((one) => one !== pending.value) } }
+          return $.set(notice({ ...model, world: next, pending: null }, `${pending.value} is no longer an admin.`, world))
+        }
+        const next: World = {
+          ...world,
+          people: { ...world.people, [pending.bot]: (world.people[pending.bot] ?? []).filter((p) => p.email !== pending.value) },
+        }
+        return $.set(
+          notice({ ...model, world: next, pending: null }, `Removed ${pending.value}. Lasso updates the bot's Access app.`, world),
+        )
+      }
+      case "CopiedLink":
+        return $.set(notice(model, "Link copied.")).run(CopyText.make({ text: message.url }))
+      case "ToggledMcpJson":
+        return $.set({ ...model, mcpEditing: { ...model.mcpEditing, [message.bot]: !model.mcpEditing[message.bot] } })
+      case "SavedMcpJson":
+        return $.set(
+          notice(
+            { ...model, mcpEditing: { ...model.mcpEditing, [message.bot]: false } },
+            `Saved ${message.bot}'s .mcp.json. It restarts to load it.`,
+          ),
+        )
+      case "AskedBotToChange": {
+        const thread = world.threads.filter((one) => one.bot === message.bot).at(0)
+        if (!thread) return $.run(go(botRoute(message.bot)))
+        return $.set({
+          ...model,
+          drafts: { ...model.drafts, [`thread:${thread.id}`]: "Please change your MCP servers: " },
+        }).run(go(threadRoute(message.bot, thread.id)))
+      }
+      case "ReconnectedCloudflare":
+        return $.set(notice(model, "Reconnected to Cloudflare. The token can manage Access apps."))
+      case "AddedAdmin": {
+        const email = draftOf(model, "admin").trim().toLowerCase()
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || world.access.admins.includes(email)) return model
+        return $.set({
+          ...model,
+          drafts: { ...model.drafts, admin: "" },
+          world: { ...world, access: { ...world.access, admins: [...world.access.admins, email] } },
+        })
+      }
+      case "PickedSessionHours":
+        return $.set({ ...model, world: { ...world, access: { ...world.access, sessionHours: message.hours } } })
+      case "FixedAccessApp":
+        return $.set(
+          notice(
+            { ...model, world: { ...world, drifted: { ...world.drifted, [message.bot]: false } } },
+            `Put ${message.bot}'s Access app back in step.`,
+          ),
+        )
+      case "RemovedDevice":
+        return $.set(
+          notice(
+            { ...model, world: { ...world, push: { ...world.push, devices: world.push.devices.filter((d) => d.id !== message.id) } } },
+            "Removed the device. It gets no more notifications.",
+            world,
+          ),
+        )
+      case "SentTestPush":
+        return $.set(notice(model, `Sent a test notification to ${world.push.devices.length} devices.`))
+      case "ToggledUsageShown":
+        return $.set({
+          ...model,
+          world: { ...world, usageShown: { ...world.usageShown, [message.name]: !world.usageShown[message.name] } },
+        })
       case "ToggledOwnMcp":
       case "ToggledShellSandbox":
       case "ToggledAutostart": {

@@ -58,6 +58,14 @@ export const AppModel = Schema.Struct({
       problem: Schema.NullOr(Schema.String),
     }),
   ),
+  /** A removal waiting for a second word: a bot's person, or an admin. */
+  pending: Schema.NullOr(
+    Schema.Struct({ kind: Schema.Literals(["person", "admin"]), bot: Schema.String, value: Schema.String }),
+  ),
+  /** The person just invited to each bot, whose link shows until the next invite. */
+  invited: Schema.Record(Schema.String, Schema.String),
+  /** Bots whose .mcp.json is open for the admin to edit. */
+  mcpEditing: Schema.Record(Schema.String, Schema.Boolean),
   /** The host bot whose move into a sandbox waits for a second word. */
   moving: Schema.NullOr(Schema.String),
   quietOpen: Schema.Boolean,

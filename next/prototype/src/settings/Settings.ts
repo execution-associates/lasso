@@ -1,5 +1,7 @@
+import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { agents, isBot, machineOf } from "../domain/fleet.ts"
+import { agoLong } from "../domain/time.ts"
 import { AppMessage, type Chain } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
 import { botRoute, href, type SettingsSection, settingsRoute } from "../routes.ts"
@@ -8,8 +10,10 @@ import { Bar, Mark } from "../ui.ts"
 const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: string; readonly blurb: string }> = [
   { id: "models", label: "Models", blurb: "Profiles and providers" },
   { id: "machines", label: "Machines", blurb: "titan and its sandboxes" },
-  { id: "access", label: "Access", blurb: "Gate upstreams and grants" },
   { id: "projects", label: "Projects", blurb: "Folders agents start in" },
+  { id: "access", label: "Access", blurb: "Lasso's front door" },
+  { id: "notifications", label: "Notifications", blurb: "Web Push to your devices" },
+  { id: "usage", label: "Usage", blurb: "Quotas in the footer" },
 ]
 
 const chains: ReadonlyArray<{ readonly id: Chain; readonly label: string; readonly hint: string }> = [
@@ -247,119 +251,199 @@ const Machines = (h: Html.H<AppMessage>, model: AppModel) => {
   )
 }
 
+/**
+ * Lasso's front door, and nothing per bot: the Cloudflare connection, the
+ * public hostname and the bot path, the admins, how long a client stays
+ * signed in, and the Access applications lasso keeps, one per bot.
+ */
 const Access = (h: Html.H<AppMessage>, model: AppModel) => {
-  const world = model.world
-  const bots = world.bots
+  const access = model.world.access
+  const row = (term: string, value: View.Input<AppMessage>) => h.div.class("dl-row").children(h.dt.children(term), h.dd.children(value))
+  const draft = draftOf(model, "admin")
+  const pending = model.pending?.kind === "admin" ? model.pending.value : null
   return h.div.class("settings-body").children(
     h.section.class("setup-section").children(
+      h.div.class("section-head").children(h.h2.class("section-label").children("Cloudflare")),
+      h.dl.class("dl").children(
+        row("Team domain", h.span.class("mono").children(access.team)),
+        row("Account", access.account),
+        row(
+          "API token",
+          h.span.class("inline-status").children(
+            h.span.class("state").children(Mark(h, access.connected ? "running" : "error"), access.connected ? "connected · can manage Access apps" : "not connected"),
+            h.button.class("button button-small button-quiet").attr("type", "button").on("click", AppMessage.ReconnectedCloudflare()).children("Reconnect"),
+          ),
+        ),
+        row("Public hostname", h.span.class("mono").children(access.hostname)),
+        row("Bot path", h.span.children(h.span.class("mono").children("/b/<bot>/"), h.span.class("muted").children(" · each bot behind its own Access app"))),
+      ),
+    ),
+    h.section.class("setup-section").children(
       h.div.class("section-head").children(
-        h.h2.class("section-label").children("Upstreams"),
-        h.span.class("muted small").children("MCP servers Gate holds, and what each serves."),
+        h.h2.class("section-label").children("Admins"),
+        h.span.class("muted small").children("Admins reach everything. Everyone else is a bot's client, set in that bot's Setup."),
+      ),
+      h.ul.class("plain-list").children(
+        access.admins.map((email) =>
+          h.li.key(email).class("plain-row").children(
+            h.span.class("mono").children(email),
+            h.span.class("tag").children("admin"),
+            pending === email
+              ? h.span.class("inline-confirm").children(
+                  `Remove ${email} as an admin?`,
+                  h.button.class("button button-small button-primary").attr("type", "button").on("click", AppMessage.ConfirmedRemove()).children("Remove"),
+                  h.button.class("button button-small button-quiet").attr("type", "button").on("click", AppMessage.CancelledRemove()).children("Cancel"),
+                )
+              : access.admins.length <= 1
+                ? h.span.class("muted small").children("The last admin cannot be removed")
+                : h.button
+                    .class("link-button")
+                    .attr("type", "button")
+                    .on("click", AppMessage.AskedRemove({ kind: "admin", bot: "", value: email }))
+                    .children("Remove"),
+          ),
+        ),
+      ),
+      h.form
+        .class("inline-form")
+        .on("submit", AppMessage.AddedAdmin(), { preventDefault: true })
+        .children(
+          h.label.class("field-label").attr("for", "admin-email").children("Add an admin"),
+          h.div.class("inline-form-row").children(
+            h.input
+              .id("admin-email")
+              .class("field")
+              .attr("type", "email")
+              .attr("placeholder", "name@knowsuchagency.com")
+              .value(draft)
+              .on("input", ({ value }) => AppMessage.UpdatedDraft({ key: "admin", value })),
+            h.button.class("button").attr("type", "submit").disabled(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(draft.trim())).children("Add admin"),
+          ),
+        ),
+    ),
+    h.section.class("setup-section").children(
+      h.div.class("section-head").children(h.h2.class("section-label").children("Client sessions")),
+      h.dl.class("dl").children(
+        row(
+          "Stay signed in for",
+          h.select
+            .class("field field-inline")
+            .attr("aria-label", "Client session length")
+            .on("change", ({ value }) => AppMessage.PickedSessionHours({ hours: Number(value) }))
+            .children(
+              [
+                [24, "1 day"],
+                [168, "7 days"],
+                [720, "30 days"],
+              ].map(([hours, label]) =>
+                h.option.attr("value", String(hours)).selected(access.sessionHours === hours).children(String(label)),
+              ),
+            ),
+        ),
+      ),
+    ),
+    h.section.class("setup-section").children(
+      h.div.class("section-head").children(
+        h.h2.class("section-label").children("Access applications"),
+        h.span.class("muted small").children("Lasso creates one per bot and keeps it in step. Read-only."),
       ),
       h.div.class("table-wrap").children(
         h.table.class("table").children(
           h.thead.children(
             h.tr.children(
-              h.th.attr("scope", "col").children("Upstream"),
-              h.th.attr("scope", "col").children("State"),
-              h.th.attr("scope", "col").children("Reached by"),
-              h.th.attr("scope", "col").class("num").children("Tools"),
-              h.th.attr("scope", "col").class("num").children("Skills"),
-            ),
-          ),
-          h.tbody.children(
-            world.upstreams.map((upstream) =>
-              h.tr.key(upstream.name).children(
-                h.th.attr("scope", "row").class("mono").children(upstream.name),
-                h.td.children(
-                  h.span.class("state").children(
-                    Mark(h, upstream.status === "running" ? "running" : upstream.status === "error" ? "error" : "quiet"),
-                    upstream.status === "running" ? "Running" : upstream.status === "error" ? "Down" : "Idle",
-                  ),
-                  upstream.status === "error" ? h.div.class("small text-error").children(upstream.detail) : false,
-                ),
-                h.td.class("mono small reach").children(
-                  upstream.spec.kind === "http" ? upstream.spec.url : [upstream.spec.command, ...(upstream.spec.args ?? [])].join(" "),
-                ),
-                h.td.class("num").children(String(upstream.tools.length)),
-                h.td.class("num").children(String(upstream.skills.length)),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-    h.section.class("setup-section").children(
-      h.div.class("section-head").children(
-        h.h2.class("section-label").children("Grants"),
-        h.span.class("muted small").children("Click a cell to grant or take back an upstream. Skills are set on the bot's Setup."),
-      ),
-      h.div.class("table-wrap").children(
-        h.table.class("table matrix").children(
-          h.thead.children(
-            h.tr.children(
               h.th.attr("scope", "col").children("Bot"),
-              world.upstreams.map((upstream) => h.th.key(upstream.name).attr("scope", "col").class("matrix-col mono").children(upstream.name)),
+              h.th.attr("scope", "col").children("Application"),
+              h.th.attr("scope", "col").children("Path"),
+              h.th.attr("scope", "col").class("num").children("Clients"),
+              h.th.attr("scope", "col").children("Status"),
             ),
           ),
           h.tbody.children(
-            bots.map((bot) =>
-              h.tr.key(bot.name).children(
+            model.world.bots.map((bot) => {
+              const drifted = model.world.drifted[bot.name] === true
+              return h.tr.key(bot.name).children(
                 h.th.attr("scope", "row").children(h.a.attr("href", href(botRoute(bot.name, "setup"))).children(bot.name)),
-                world.upstreams.map((upstream) => {
-                  const grant = world.grants.find((g) => g.agent === bot.name && g.upstream === upstream.name)
-                  const text =
-                    grant === undefined
-                      ? "—"
-                      : grant.skills.mode === "all"
-                        ? "All"
-                        : grant.skills.mode === "none"
-                          ? "Tools"
-                          : `${grant.skills.names.length}/${upstream.skills.length}`
-                  return h.td.key(upstream.name).class("matrix-cell").children(
-                    h.button
-                      .class("cell", grant !== undefined && "cell-on")
-                      .attr("type", "button")
-                      .attr("aria-pressed", grant !== undefined ? "true" : "false")
-                      .attr("aria-label", `${bot.name} on ${upstream.name}: ${grant === undefined ? "not granted" : text}`)
-                      .on("click", AppMessage.ToggledGrant({ bot: bot.name, upstream: upstream.name }))
-                      .children(text),
-                  )
-                }),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-    h.section.class("setup-section").children(
-      h.div.class("section-head").children(h.h2.class("section-label").children("Skills catalog")),
-      h.div.class("catalog").children(
-        world.upstreams.map((upstream) =>
-          h.div.key(upstream.name).class("catalog-group").children(
-            h.h3.class("catalog-name mono").children(upstream.name),
-            h.ul.class("catalog-list").children(
-              upstream.skills.map((skill) => {
-                const holders = world.grants.filter(
-                  (g) =>
-                    g.upstream === upstream.name &&
-                    (g.skills.mode === "all" || (g.skills.mode === "named" && g.skills.names.includes(skill.name))),
-                )
-                return h.li.key(skill.name).class("catalog-item").children(
-                  h.span.class("mono catalog-skill").children(skill.name),
-                  h.span.class("catalog-desc").children(skill.description ?? ""),
-                  h.span.class("catalog-holders muted small").children(
-                    holders.length === 0 ? "No bot" : holders.map((g) => g.agent).join(", "),
-                  ),
-                )
-              }),
-            ),
+                h.td.class("mono small").children(`lasso · ${bot.name}`),
+                h.td.class("mono small").children(`${access.hostname}/b/${bot.name}/`),
+                h.td.class("num").children(String((model.world.people[bot.name] ?? []).length)),
+                h.td.children(
+                  drifted
+                    ? h.span.class("state text-error").children(
+                        "drifted",
+                        h.button.class("link-button").attr("type", "button").on("click", AppMessage.FixedAccessApp({ bot: bot.name })).children("Fix"),
+                      )
+                    : h.span.class("state").children(Mark(h, "running"), "in step"),
+                ),
+              )
+            }),
           ),
         ),
       ),
     ),
   )
 }
+
+/** Web Push: this lasso's key, and the admin's devices. */
+const Notifications = (h: Html.H<AppMessage>, model: AppModel) => {
+  const push = model.world.push
+  return h.div.class("settings-body").children(
+    h.section.class("setup-section").children(
+      h.div.class("section-head").children(
+        h.h2.class("section-label").children("Web Push"),
+        h.button
+          .class("button button-small")
+          .attr("type", "button")
+          .disabled(push.devices.length === 0)
+          .on("click", AppMessage.SentTestPush())
+          .children("Send a test"),
+      ),
+      h.dl.class("dl").children(
+        h.div.class("dl-row").children(
+          h.dt.children("Push key"),
+          h.dd.children(h.span.class("state").children(Mark(h, push.key ? "running" : "error"), push.key ? "this lasso's key is set; it never changes" : "missing")),
+        ),
+      ),
+      h.p.class("section-intro").children("Your devices. A client's device gets push only for their bot, and is not listed here."),
+      push.devices.length === 0
+        ? h.p.class("empty").children("No devices yet. Open lasso on a phone and allow notifications.")
+        : h.ul.class("plain-list").children(
+            push.devices.map((device) =>
+              h.li.key(device.id).class("plain-row").children(
+                h.span.children(device.name),
+                h.span.class("muted small").children(`added ${agoLong(model.now, device.added)}`),
+                h.button.class("link-button").attr("type", "button").on("click", AppMessage.RemovedDevice({ id: device.id })).children("Remove"),
+              ),
+            ),
+          ),
+    ),
+  )
+}
+
+const usageProviders = ["Claude Code", "Codex", "Kimi Code", "Z.ai"] as const
+
+/** Which providers' quotas the footer shows. */
+const Usage = (h: Html.H<AppMessage>, model: AppModel) =>
+  h.div.class("settings-body").children(
+    h.section.class("setup-section").children(
+      h.div.class("section-head").children(
+        h.h2.class("section-label").children("Usage footer"),
+        h.span.class("muted small").children("Which quotas the line along the foot shows."),
+      ),
+      h.div.class("switches").children(
+        usageProviders.map((name) => {
+          const configured = model.world.usage.some((provider) => provider.name === name)
+          return h.label.key(name).class("check").children(
+            h.input
+              .attr("type", "checkbox")
+              .class("check-box")
+              .checked(model.world.usageShown[name] === true)
+              .on("change", AppMessage.ToggledUsageShown({ name })),
+            h.span.children(name, configured ? "" : h.span.class("muted small").children(" · not signed in on titan")),
+          )
+        }),
+      ),
+    ),
+  )
 
 const Projects = (h: Html.H<AppMessage>, model: AppModel) => {
   const name = draftOf(model, "project")
@@ -445,6 +529,10 @@ export const SettingsView = (h: Html.H<AppMessage>, model: AppModel, section: Se
           ? Machines(h, model)
           : section === "access"
             ? Access(h, model)
-            : Projects(h, model),
+            : section === "notifications"
+              ? Notifications(h, model)
+              : section === "usage"
+                ? Usage(h, model)
+                : Projects(h, model),
     ),
   )

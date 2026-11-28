@@ -4734,3 +4734,123 @@ a.card-who:hover .card-who-name {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ----------------------------------------------- people, servers, front door */
+
+.plain-list {
+  margin-top: 6px;
+  border-top: 1px solid var(--rule);
+}
+
+.plain-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-height: 36px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.plain-end {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.inline-confirm {
+  margin-left: auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.inline-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.section-actions {
+  display: inline-flex;
+  gap: 14px;
+}
+
+.invite-link {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--ink-deep);
+  border: 1px solid var(--faint);
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  max-width: 620px;
+}
+
+.invite-link-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mcp-name {
+  color: var(--white);
+  min-width: 7em;
+}
+
+.mcp-target {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-json {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+  max-width: 720px;
+}
+
+.mcp-json-field {
+  font-size: 12px;
+  resize: vertical;
+}
+
+.skill-row {
+  flex-wrap: nowrap;
+  align-items: baseline;
+}
+
+.skill-row .skill-name {
+  flex: none;
+  min-width: 12em;
+  color: var(--white);
+  font-size: 12px;
+}
+
+.skill-row .skill-desc {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.prose .oauth-button {
+  margin: 2px 0;
+}
+
+@media (max-width: 859.98px) {
+  .skill-row {
+    flex-wrap: wrap;
+  }
+
+  .plain-end,
+  .inline-confirm {
+    margin-left: 0;
+  }
+}
