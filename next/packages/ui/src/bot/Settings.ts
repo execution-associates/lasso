@@ -1,0 +1,633 @@
+// A bot's settings, laid out as today's lasso lays them out
+// (src/web/src/components/BotSettings.tsx): a head with the bot, its state
+// and a close; a strip of tabs in the same order, General, Connections,
+// Jobs, People, Skills, Environment, Launch; fields labelled above, two by
+// two where they fit; and at the foot of the tabs that edit the bot itself,
+// Delete bot…, Save & restart and Save, its fields a draft until saved.
+// Today's Talk, Instructions and avatar have nothing behind them here yet,
+// so they are not drawn.
+import { Command, Router, UiSchema, type View } from "@effect/ui"
+import { Html } from "@effect/ui/html"
+import { Bot, BotSpec } from "@lasso/protocol"
+import { Effect, Schema } from "effect"
+import { request } from "../api.ts"
+import { JobsFace } from "../chat/JobsFace.ts"
+import { AppRoute, botRoute, botsRoute, href, settingsRoute } from "../routes.ts"
+import { Switch } from "../ui.ts"
+import { Button, ButtonLink } from "../ui/Button.ts"
+import { areaClass, fieldClass } from "../ui/Field.ts"
+import { Hint } from "../ui/FormRow.ts"
+import { deleteBot, restartBot, saveBot, specOf, startBot, stopBot } from "./client.ts"
+import { Mark } from "./parts.ts"
+import { BotEnv, BotMcp, BotPeople, BotSkills } from "./Sections.ts"
+
+export const SettingsTab = Schema.Literals([
+  "general",
+  "connections",
+  "jobs",
+  "people",
+  "skills",
+  "environment",
+  "launch",
+])
+export type SettingsTab = typeof SettingsTab.Type
+
+const tabNames: Readonly<Record<SettingsTab, string>> = {
+  general: "General",
+  connections: "Connections",
+  jobs: "Jobs",
+  people: "People",
+  skills: "Skills",
+  environment: "Environment",
+  launch: "Launch",
+}
+const tabs = SettingsTab.literals
+
+/** The tabs whose fields are the bot's own, saved from the foot. */
+const draftTabs: ReadonlyArray<SettingsTab> = ["general", "connections", "launch"]
+
+export const efforts = ["low", "medium", "high", "xhigh", "max"] as const
+export const permissionModes = ["default", "acceptEdits", "plan", "bypassPermissions"] as const
+
+const Draft = Schema.Struct({
+  folder: Schema.String,
+  model: Schema.String,
+  profile: Schema.String,
+  effort: Schema.String,
+  permissionMode: Schema.String,
+  /** Every other argument for claude, one a line. */
+  args: Schema.String,
+  ownMcpOnly: Schema.Boolean,
+  autostart: Schema.Boolean,
+})
+export type Draft = typeof Draft.Type
+
+/** A flag's value in claude's arguments, as `--flag value` or `--flag=value`, and the rest. */
+const takeFlag = (args: ReadonlyArray<string>, flag: string) => {
+  let value = ""
+  const rest: Array<string> = []
+  for (let i = 0; i < args.length; i++) {
+    const one = args[i]!
+    if (one === flag && i + 1 < args.length) value = args[++i]!
+    else if (one.startsWith(`${flag}=`)) value = one.slice(flag.length + 1)
+    else rest.push(one)
+  }
+  return { value, rest }
+}
+
+export const draftOf = (bot: Bot): Draft => {
+  const effort = takeFlag(bot.args, "--effort")
+  const mode = takeFlag(effort.rest, "--permission-mode")
+  return {
+    folder: bot.folder,
+    model: bot.model ?? "",
+    profile: bot.profile ?? "",
+    effort: effort.value,
+    permissionMode: mode.value,
+    args: mode.rest.join("\n"),
+    ownMcpOnly: bot.ownMcpOnly,
+    autostart: bot.autostart,
+  }
+}
+
+/** The bot's spec with the draft in it: effort and permission mode ride its arguments to claude. */
+export const specWith = (bot: Bot, draft: Draft): BotSpec => ({
+  ...specOf(bot),
+  folder: draft.folder.trim() || bot.folder,
+  model: draft.model.trim() === "" ? null : draft.model.trim(),
+  profile: draft.profile === "" ? null : draft.profile,
+  args: [
+    ...(draft.effort === "" ? [] : ["--effort", draft.effort]),
+    ...(draft.permissionMode === "" ? [] : ["--permission-mode", draft.permissionMode]),
+    ...draft.args
+      .split("\n")
+      .map((one) => one.trim())
+      .filter((one) => one !== ""),
+  ],
+  ownMcpOnly: draft.ownMcpOnly,
+  autostart: draft.autostart,
+})
+
+const same = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b)
+
+export const BotSettingsMessage = UiSchema.TaggedEnum({
+  PickedTab: { tab: SettingsTab },
+  Edited: {
+    field: Schema.Literals(["folder", "model", "profile", "effort", "permissionMode", "args"]),
+    value: Schema.String,
+  },
+  ToggledOwnMcp: {},
+  ToggledAutostart: {},
+  ClickedSave: { restart: Schema.Boolean },
+  CompletedSave: { restart: Schema.Boolean, reason: Schema.NullOr(Schema.String) },
+  ClickedDelete: {},
+  ClickedKeep: {},
+  ClickedConfirmDelete: {},
+  CompletedDelete: { reason: Schema.NullOr(Schema.String) },
+  ClickedRun: { run: Schema.Literals(["start", "stop", "restart"]) },
+  CompletedRun: { text: Schema.String, reason: Schema.NullOr(Schema.String) },
+  ClickedConnect: {},
+  SucceededBrowsers: { names: Schema.Array(Schema.String) },
+  NoticedChild: { text: Schema.String },
+  ChangedChild: {},
+})
+const M = BotSettingsMessage
+
+export const BotSettingsEvents = UiSchema.TaggedEnum({
+  Noticed: { text: Schema.String },
+  ChangedBot: {},
+  RequestedConnect: {},
+})
+
+export const SaveSettings = Command.make(
+  "bot/SaveSettings",
+  { args: { spec: BotSpec, restart: Schema.Boolean } },
+  ({ spec, restart }) =>
+    Effect.promise(async () => {
+      const saved = await saveBot(spec)
+      if (!saved.ok) return M.CompletedSave({ restart, reason: saved.reason })
+      if (!restart) return M.CompletedSave({ restart, reason: null })
+      const restarted = await restartBot(spec.name)
+      return M.CompletedSave({ restart, reason: restarted.ok ? null : restarted.reason })
+    }),
+)
+
+export const RunBot = Command.make(
+  "bot/RunBot",
+  { args: { name: Schema.String, run: Schema.Literals(["start", "stop", "restart"]) } },
+  ({ name, run }) =>
+    Effect.promise(async () => {
+      const done =
+        run === "start"
+          ? await startBot(name)
+          : run === "stop"
+            ? await stopBot(name)
+            : await restartBot(name)
+      const said = { start: "Starting", stop: "Stopped", restart: "Restarting" }[run]
+      return M.CompletedRun({ text: `${said} ${name}`, reason: done.ok ? null : done.reason })
+    }),
+)
+
+export const RemoveBot = Command.make(
+  "bot/RemoveBot",
+  { args: { name: Schema.String } },
+  ({ name }) =>
+    Effect.promise(async () => {
+      const done = await deleteBot(name)
+      return M.CompletedDelete({ reason: done.ok ? null : done.reason })
+    }),
+)
+
+/** The browsers given to this bot, by name. */
+export const LoadBotBrowsers = Command.make(
+  "bot/LoadBotBrowsers",
+  { args: { name: Schema.String } },
+  ({ name }) =>
+    Effect.promise(async () => {
+      const answer = await request("GET", "/api/browsers")
+      if (!answer.ok) return M.SucceededBrowsers({ names: [] })
+      const browsers = ((answer.body as { browsers?: unknown }).browsers ?? []) as ReadonlyArray<{
+        name?: unknown
+        grants?: unknown
+      }>
+      return M.SucceededBrowsers({
+        names: browsers
+          .filter((one) => Array.isArray(one.grants) && one.grants.includes(name))
+          .map((one) => String(one.name)),
+      })
+    }),
+)
+
+const BotSettingsProps = Schema.Struct({
+  bot: Bot,
+  /** The tab the URL opened on. */
+  tab: SettingsTab,
+  state: Schema.Literals(["running", "stopped", "needs-you", "starting"]),
+  where: Schema.String,
+  reach: Schema.NullOr(Schema.String),
+  profiles: Schema.Array(Schema.String),
+  now: Schema.Number,
+  /** Its link to lasso's chat: whether lasso has a chat, and the bot an inbox in it. */
+  chat: Schema.Literals(["unknown", "absent", "present"]),
+  connected: Schema.Boolean,
+})
+
+const BotSettingsModel = Schema.Struct({
+  tab: SettingsTab,
+  draft: Draft,
+  /** The draft as last saved, to tell an edit. */
+  base: Draft,
+  saving: Schema.Boolean,
+  confirming: Schema.Boolean,
+  browsers: Schema.NullOr(Schema.Array(Schema.String)),
+  error: Schema.NullOr(Schema.String),
+})
+
+const stateWords = {
+  running: "Running",
+  stopped: "Stopped",
+  "needs-you": "Needs you",
+  starting: "Starting",
+} as const
+const stateMark = {
+  running: "running",
+  stopped: "quiet",
+  "needs-you": "needs-you",
+  starting: "working",
+} as const
+
+export const BotSettings = Html.component({
+  name: "BotSettings",
+  props: BotSettingsProps,
+  model: BotSettingsModel,
+  message: BotSettingsMessage,
+  events: BotSettingsEvents,
+  restore: false,
+}).make({
+  init: ($) => {
+    const draft = draftOf($.props.bot)
+    return $.set({
+      tab: $.props.tab,
+      draft,
+      base: draft,
+      saving: false,
+      confirming: false,
+      browsers: null,
+      error: null,
+    }).run(LoadBotBrowsers.make({ name: $.props.bot.name }))
+  },
+  update: {
+    PickedTab: ($, { tab }) => $.evolve({ tab, confirming: false }),
+    Edited: ($, { field, value }) => $.evolve({ draft: (draft) => ({ ...draft, [field]: value }) }),
+    ToggledOwnMcp: ($) =>
+      $.evolve({ draft: (draft) => ({ ...draft, ownMcpOnly: !draft.ownMcpOnly }) }),
+    ToggledAutostart: ($) =>
+      $.evolve({ draft: (draft) => ({ ...draft, autostart: !draft.autostart }) }),
+    ClickedSave: ($, { restart }) =>
+      $.model.saving || same($.model.draft, $.model.base)
+        ? $.model
+        : $.evolve({ saving: true, error: null }).run(
+            SaveSettings.make({ spec: specWith($.props.bot, $.model.draft), restart }),
+          ),
+    CompletedSave: ($, { restart, reason }) =>
+      reason !== null
+        ? $.evolve({ saving: false, error: reason })
+        : $.evolve({ saving: false, base: $.model.draft }).emit(
+            BotSettingsEvents.ChangedBot(),
+            BotSettingsEvents.Noticed({
+              text: `${$.props.bot.name} saved${restart ? " and restarting" : ""}`,
+            }),
+          ),
+    ClickedDelete: ($) => $.evolve({ confirming: true }),
+    ClickedKeep: ($) => $.evolve({ confirming: false }),
+    ClickedConfirmDelete: ($) =>
+      $.evolve({ confirming: false }).run(RemoveBot.make({ name: $.props.bot.name })),
+    CompletedDelete: ($, { reason }) =>
+      reason !== null
+        ? $.evolve({ error: reason })
+        : $.run(Router.push(AppRoute, botsRoute).pipe(Command.asNoop)).emit(
+            BotSettingsEvents.ChangedBot(),
+            BotSettingsEvents.Noticed({ text: `Deleted ${$.props.bot.name}; its folder stays` }),
+          ),
+    ClickedRun: ($, { run }) => $.run(RunBot.make({ name: $.props.bot.name, run })),
+    CompletedRun: ($, { text, reason }) =>
+      reason !== null
+        ? $.evolve({ error: reason })
+        : $.emit(BotSettingsEvents.ChangedBot(), BotSettingsEvents.Noticed({ text })),
+    ClickedConnect: ($) => $.emit(BotSettingsEvents.RequestedConnect()),
+    SucceededBrowsers: ($, { names }) => $.evolve({ browsers: [...names] }),
+    NoticedChild: ($, { text }) => $.emit(BotSettingsEvents.Noticed({ text })),
+    ChangedChild: ($) => $.emit(BotSettingsEvents.ChangedBot()),
+  },
+  view: (h, model) => {
+    const { bot, state, where, reach, now } = h.props
+    const name = bot.name
+    const running = state === "running" || state === "needs-you"
+    const { draft } = model
+    const dirty = !same(draft, model.base)
+    // A field: its label above it, as today's settings lay them out.
+    const field = (id: string, label: string, ...control: View.Children<any, never>) =>
+      h.div
+        .key(id)
+        .class("bot-field flex min-w-0 flex-col gap-1")
+        .children(
+          h.label.class("text-12 font-medium text-strong").attr("for", h.id(id)).children(label),
+          ...control,
+        )
+    const text = (id: string, key: "folder" | "model", placeholder: string) =>
+      h.input
+        .id(h.id(id))
+        .class(fieldClass("font-mono"))
+        .attr("spellcheck", "false")
+        .attr("autocomplete", "off")
+        .attr("placeholder", placeholder)
+        .value(draft[key])
+        .on("input", ({ value }) => M.Edited({ field: key, value }))
+    const select = (
+      id: string,
+      key: "profile" | "effort" | "permissionMode",
+      first: string,
+      options: ReadonlyArray<string>,
+    ) =>
+      h.select
+        .id(h.id(id))
+        .class(fieldClass())
+        .on("change", ({ value }) => M.Edited({ field: key, value }))
+        .children(
+          h.option
+            .key("")
+            .attr("value", "")
+            .selected(draft[key] === "")
+            .children(first),
+          options.map((one) =>
+            h.option
+              .key(one)
+              .attr("value", one)
+              .selected(draft[key] === one)
+              .children(one),
+          ),
+          draft[key] !== "" &&
+            !options.includes(draft[key]) &&
+            h.option.key("other").attr("value", draft[key]).selected(true).children(draft[key]),
+        )
+    const grid = (...cells: View.Children<any, never>) =>
+      h.div.class("grid grid-cols-2 gap-x-4 gap-y-4 max-md:grid-cols-1").children(...cells)
+    const section = (title: string, ...body: View.Children<any, never>) =>
+      h.section
+        .class("bot-section flex flex-col gap-3")
+        .attr("aria-label", title)
+        .children(h.h3.class("text-13 font-medium text-strong").children(title), ...body)
+
+    const general = () =>
+      h.div.class("flex flex-col gap-4").children(
+        grid(
+          field("folder", "Folder", text("folder", "folder", "~/bots/name")),
+          field("model", "Model", text("model", "model", "Claude Code's default")),
+          field("effort", "Thinking effort", select("effort", "effort", "default", efforts)),
+          field(
+            "permission",
+            "Permission mode",
+            select("permission", "permissionMode", "default", permissionModes),
+            Hint(h, "bypassPermissions runs every tool without asking; plan only plans."),
+          ),
+        ),
+        field(
+          "profile",
+          "Model profile",
+          select("profile", "profile", "None", h.props.profiles),
+          Hint(
+            h,
+            draft.profile === ""
+              ? "Runs on your Claude Code subscription."
+              : "Runs with that profile's environment (Settings › Profiles).",
+          ),
+        ),
+        field(
+          "args",
+          "Extra CLI args",
+          h.textarea
+            .id(h.id("args"))
+            .class(areaClass("font-mono"))
+            .attr("rows", "3")
+            .attr("spellcheck", "false")
+            .attr("placeholder", "--verbose")
+            .value(draft.args)
+            .on("input", ({ value }) => M.Edited({ field: "args", value })),
+          Hint(h, "One a line, given to claude as they are."),
+        ),
+      )
+
+    const connections = () =>
+      h.div.class("flex flex-col gap-6").children(
+        section(
+          "Where it runs",
+          h.p
+            .class("text-13 text-ink")
+            .children(
+              h.span
+                .class("font-mono text-strong")
+                .children(bot.machine === null ? "this machine" : where),
+              reach !== null ? h.span.class("text-muted").children(` ${reach}`) : "",
+            ),
+          Hint(
+            h,
+            bot.machine === null
+              ? `Runs as you here, on ${where}: it can read your files and reach your network.`
+              : `Its folder, its fnox store and its session are on ${where}, reached over ssh; it reaches lasso through that connection's RemoteForward.`,
+          ),
+        ),
+        section(
+          "lasso's chat",
+          h.props.chat === "absent"
+            ? h.p.class("text-13 text-muted").children("This lasso has no chat for bots.")
+            : h.props.connected
+              ? h.p
+                  .class("text-13 text-ink")
+                  .children("Connected: people and jobs reach it through lasso-chat.")
+              : h.div
+                  .class("flex flex-wrap items-center gap-3")
+                  .children(
+                    h.span.class("text-13 text-muted").children("Not connected yet."),
+                    Button(h, { label: "Connect it to lasso's chat" }).on(
+                      "click",
+                      M.ClickedConnect(),
+                    ),
+                  ),
+        ),
+        section(
+          "MCP servers",
+          Switch(h, {
+            on: draft.ownMcpOnly,
+            label: "Own MCP servers only",
+            hint: "Load only the servers in its folder's .mcp.json, not every connector you have.",
+            message: M.ToggledOwnMcp(),
+          }),
+          BotMcp(h, { key: name, props: { bot: name } }),
+        ),
+        section(
+          "Browsers",
+          model.browsers === null
+            ? h.p.class("text-13 text-muted").children("Reading the browsers…")
+            : h.p
+                .class("text-13 text-ink")
+                .children(
+                  model.browsers.length === 0
+                    ? "No browser is given to it."
+                    : `Given: ${model.browsers.join(", ")}.`,
+                ),
+          h.div.children(
+            ButtonLink(h, href(settingsRoute("browsers")), {
+              kind: "link",
+              label: "Settings › Browsers",
+            }),
+          ),
+        ),
+      )
+
+    const launch = () =>
+      h.div.class("flex flex-col gap-6").children(
+        section(
+          "Running",
+          Switch(h, {
+            on: draft.autostart,
+            label: "Keep it running",
+            hint: `Lasso starts it on ${bot.machine === null ? "this machine" : where} and brings it back when it stops.`,
+            message: M.ToggledAutostart(),
+          }),
+          h.div
+            .class("flex flex-wrap gap-2")
+            .children(
+              running || state === "starting"
+                ? [
+                    Button(h, { label: "Restart" }).on("click", M.ClickedRun({ run: "restart" })),
+                    Button(h, { label: "Stop" }).on("click", M.ClickedRun({ run: "stop" })),
+                  ]
+                : Button(h, { kind: "primary", label: "Start" }).on(
+                    "click",
+                    M.ClickedRun({ run: "start" }),
+                  ),
+            ),
+        ),
+        section(
+          "How it starts",
+          h.p
+            .class("font-mono text-12 text-ink wrap-anywhere")
+            .children(
+              [
+                "claude",
+                ...specWith(bot, draft).args,
+                ...(draft.ownMcpOnly ? ["--strict-mcp-config"] : []),
+              ].join(" "),
+            ),
+          Hint(h, `In ${draft.folder || bot.folder}, with its fnox environment.`),
+        ),
+      )
+
+    const body = (() => {
+      switch (model.tab) {
+        case "general":
+          return general()
+        case "connections":
+          return connections()
+        case "jobs":
+          return JobsFace(h, {
+            key: name,
+            props: { bot: name, running, now },
+            onEmit: { Noticed: ({ text }) => M.NoticedChild({ text }) },
+          })
+        case "people":
+          return BotPeople(h, { key: name, props: { bot: name, now } })
+        case "skills":
+          return BotSkills(h, { key: name, props: { bot: name } })
+        case "environment":
+          return BotEnv(h, {
+            key: name,
+            props: { bot: name, running, now },
+            onEmit: {
+              Noticed: ({ text }) => M.NoticedChild({ text }),
+              ChangedBot: () => M.ChangedChild(),
+            },
+          })
+        case "launch":
+          return launch()
+      }
+    })()
+
+    const footed = draftTabs.includes(model.tab)
+    return h.div.class("bot-settings work flex min-h-0 flex-1 flex-col bg-plate").children(
+      // The head: the bot, its state, a close back to its chat.
+      h.div
+        .class(
+          "bot-settings-head flex h-bar flex-none items-center gap-2 border-b border-line px-3",
+        )
+        .children(
+          h.span
+            .class(
+              "grid size-6 flex-none place-items-center bg-accent font-label text-12 font-bold text-surface uppercase",
+            )
+            .attr("aria-hidden", "true")
+            .children(name.slice(0, 1)),
+          h.h2
+            .class("min-w-0 truncate-1 text-13 font-medium text-strong")
+            .children(`${name} settings`),
+          h.span
+            .class("ml-auto flex items-center gap-2 text-12 text-ink")
+            .children(Mark(h, stateMark[state]), stateWords[state]),
+          ButtonLink(h, href(botRoute(name)), {
+            kind: "icon",
+            icon: "close",
+            ariaLabel: "Back to the conversation",
+          }),
+        ),
+      // The tabs, in today's order.
+      h.div
+        .class("bot-settings-tabs flex flex-none gap-1 overflow-x-auto border-b border-line px-2")
+        .attr("role", "tablist")
+        .attr("aria-label", `${name} settings`)
+        .children(
+          tabs.map((tab) =>
+            h.button
+              .key(tab)
+              .class(
+                "bot-settings-tab -mb-px flex-none cursor-pointer border-b-2 px-3 py-2 text-13",
+                tab === model.tab
+                  ? "border-accent font-medium text-strong"
+                  : "border-transparent text-muted hover:text-strong",
+              )
+              .attr("type", "button")
+              .attr("role", "tab")
+              .attr("aria-selected", tab === model.tab ? "true" : "false")
+              .on("click", M.PickedTab({ tab }))
+              .children(tabNames[tab]),
+          ),
+        ),
+      h.div
+        .class("bot-settings-body min-h-0 flex-1 overflow-y-auto")
+        .attr("role", "tabpanel")
+        .attr("aria-label", tabNames[model.tab])
+        .children(
+          h.div
+            .class(
+              "mx-auto flex w-full flex-col gap-4 px-4 py-4",
+              model.tab === "jobs" ? "max-w-page" : "max-w-chat",
+            )
+            .children(
+              model.error !== null &&
+                h.p.class("text-13 text-bad").attr("role", "alert").children(model.error),
+              body,
+            ),
+        ),
+      footed &&
+        h.div
+          .class(
+            "bot-settings-foot flex flex-none flex-wrap items-center gap-2 border-t border-line bg-plate-deep px-3 py-2",
+          )
+          .children(
+            model.confirming
+              ? h.span
+                  .class("flex flex-wrap items-center gap-2 text-13 text-ink")
+                  .children(
+                    `Delete ${name}? Its folder stays.`,
+                    Button(h, { kind: "primary", label: "Delete" }).on(
+                      "click",
+                      M.ClickedConfirmDelete(),
+                    ),
+                    Button(h, { kind: "quiet", label: "Keep" }).on("click", M.ClickedKeep()),
+                  )
+              : Button(h, { kind: "quiet", label: "Delete bot…", hook: "hover:text-bad" }).on(
+                  "click",
+                  M.ClickedDelete(),
+                ),
+            h.span.class("ml-auto"),
+            dirty && h.span.class("text-12 text-muted").children("Unsaved changes"),
+            running &&
+              Button(h, { label: "Save & restart" })
+                .disabled(!dirty || model.saving)
+                .on("click", M.ClickedSave({ restart: true })),
+            Button(h, { kind: "primary", label: model.saving ? "Saving…" : "Save" })
+              .disabled(!dirty || model.saving)
+              .on("click", M.ClickedSave({ restart: false })),
+          ),
+    )
+  },
+})

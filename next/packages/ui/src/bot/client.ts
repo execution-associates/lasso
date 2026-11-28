@@ -65,6 +65,9 @@ export const restartBot = async (name: string): Promise<Reply<undefined>> => {
   return stopped.ok ? startBot(name) : stopped
 }
 
+/** POST /api/bots/:name/stop: stops it, and lasso leaves it stopped until it is started. */
+export const stopBot = (name: string) => call(ignore)("POST", `${bot(name)}/stop`)
+
 /** DELETE /api/bots/:name. The folder stays. */
 export const deleteBot = (name: string) => call(ignore)("DELETE", bot(name))
 
