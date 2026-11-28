@@ -69,14 +69,14 @@ test("connecting writes both entries, keeps the bot's own, and is the owner's", 
     JSON.stringify({ mcpServers: { mine: { command: "x" } }, other: 1 }),
   )
   const { calls, fetcher } = services()
-  const done = await connectBot(bot(folder), settings("/usr/local/bin/parley-channel"), fetcher)
+  const done = await connectBot(bot(folder), settings("/usr/local/bin/parley-relay"), fetcher)
   expect(done).toEqual({ parley: true, gate: true, forwards: [8787, 8730] })
 
   const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
   expect(file.other).toBe(1)
   expect(file.mcpServers.mine).toEqual({ command: "x" })
   expect(file.mcpServers.parley).toEqual({
-    command: "/usr/local/bin/parley-channel",
+    command: "/usr/local/bin/parley-relay",
     args: [],
     env: { PARLEY_URL: "http://127.0.0.1:8787", PARLEY_BOT_TOKEN: "tok-1" },
   })
@@ -112,15 +112,15 @@ test("a bot the service already knows, with no entry in the folder, gets a repla
   expect(file.mcpServers.gate.headers.Authorization).toBe("Bearer tok-2")
 })
 
-test("a sandboxed bot carries the channel in its folder", async () => {
+test("a sandboxed bot carries the relay in its folder", async () => {
   const folder = await mkdtemp(join(tmpdir(), "lasso-provision-"))
   const channel = join(folder, "fake-channel")
   await writeFile(channel, "#!/bin/sh\n")
   const { fetcher } = services()
   await connectBot(bot(folder, { sandbox: true }), settings(channel), fetcher)
   const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
-  expect(file.mcpServers.parley.command).toBe("/home/dev/bot/.lasso/parley-channel")
-  expect((await stat(join(folder, ".lasso", "parley-channel"))).mode & 0o111).not.toBe(0)
+  expect(file.mcpServers.parley.command).toBe("/home/dev/bot/.lasso/parley-relay")
+  expect((await stat(join(folder, ".lasso", "parley-relay"))).mode & 0o111).not.toBe(0)
 })
 
 test("only what is configured is connected", async () => {
