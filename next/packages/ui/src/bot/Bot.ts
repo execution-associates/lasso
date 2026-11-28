@@ -1,9 +1,8 @@
-import { Command, Router, Subscription, UiSchema, type View } from "@effect/ui"
+import { Command, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Bot, BotSpec, Terminal } from "@lasso/protocol"
 import { Effect, Schema, Stream } from "effect"
 import { Ask, BotInfo } from "../domain/chat.ts"
-import { JobsFace } from "../chat/JobsFace.ts"
 import { chatEvents } from "../chat/stream.ts"
 import { ThreadsFace } from "../chat/ThreadsFace.ts"
 import { AppRoute, BotTab, botRoute, botsRoute, href } from "../routes.ts"
@@ -11,14 +10,10 @@ import { TerminalPane } from "../terminal/TerminalPane.ts"
 import { connectBot, deleteBot, loadChatBots, saveBot, specOf, startBot } from "./client.ts"
 import { Button, RemoteLink } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
-import { fieldClass } from "../ui/Field.ts"
-import { Form, FormRow } from "../ui/FormRow.ts"
 import { foldClass, HeaderBar, unfoldClass } from "../ui/HeaderBar.ts"
-import { Panel, PanelStack } from "../ui/Panel.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
-import { Switch } from "../ui/Switch.ts"
 import { emptyClass, errorClass, MoreButton } from "./parts.ts"
-import { BotEnv, BotMcp, BotPeople, BotSkills } from "./Sections.ts"
+import { BotSettings } from "./Settings.ts"
 
 export const BotState = Schema.Literals(["running", "stopped", "needs-you", "starting"])
 export type BotState = typeof BotState.Type
@@ -163,13 +158,12 @@ type BotPageModel = typeof BotPageModel.Type
 
 const tabNames: Readonly<Record<BotTab, string>> = {
   threads: "Chat",
-  jobs: "Jobs",
+  jobs: "Settings",
   terminal: "Terminal",
-  setup: "Setup",
+  setup: "Settings",
 }
-const tabs: ReadonlyArray<BotTab> = ["threads", "jobs", "terminal", "setup"]
-
-const noFallbacks = "none"
+/** The bot's views in its dropdown: its chat, its terminal, its settings (whose tabs hold its jobs). */
+const tabs: ReadonlyArray<BotTab> = ["threads", "terminal", "setup"]
 
 /**
  * A bot's page is its chat. The header is one row: its name, what it is and
@@ -362,12 +356,6 @@ export const BotPage = Html.component({
                 ],
         )
 
-    // Jobs and Setup: a ground that scrolls, its panels 16px in from the sides.
-    const work = (body: View.Input<BotPageMessage, never>) =>
-      h.div
-        .class("work work-scroll ground min-h-0 flex-1 overflow-auto px-page pt-4 pb-8")
-        .children(h.div.class("max-w-page").children(body))
-
     const body =
       tab === "threads"
         ? hasInbox
@@ -383,16 +371,8 @@ export const BotPage = Html.component({
           : h.div
               .class("work chat relative flex min-h-0 flex-1 bg-plate px-page py-6")
               .children(NoInbox("chat"))
-        : tab === "jobs"
-          ? work(
-              hasInbox
-                ? JobsFace(h, {
-                    key: name,
-                    props: { bot: name, running, now },
-                    onEmit: { Noticed: ({ text }) => BotPageMessage.NoticedJobs({ text }) },
-                  })
-                : Panel(h, { title: "Jobs", hook: "jobs" }, NoInbox("jobs")),
-            )
+        : tab === "jobs" || tab === "setup"
+          ? settings()
           : tab === "terminal"
             ? h.div
                 .class("work bot-terminal relative flex min-h-0 min-w-0 flex-1 bg-plate")
@@ -423,151 +403,30 @@ export const BotPage = Html.component({
                             : `${name} is stopped. Start it to see its terminal.`,
                         ),
                 )
-            : work(Setup())
+            : settings()
 
-    function Setup() {
-      const profile = bot.profile ?? ""
-      const known = h.props.profiles.filter((one) => one !== noFallbacks)
-      const busy = model.saving !== null
-      const mono = (text: string) =>
-        h.span.class("min-w-0 font-mono text-13 break-all").children(text)
-      const why = "runs-on-why text-12 text-muted"
-      return h.div.class("setup page min-w-0").children(
-        PanelStack(
-          h,
-          Panel(
-            h,
-            { title: "Where it runs" },
-            Form(
-              h,
-              FormRow(h, { label: "Folder", key: "folder" }, mono(bot.folder)),
-              FormRow(
-                h,
-                { label: "Runs on", key: "runs" },
-                h.div
-                  .class("runs-on flex min-w-0 flex-1 flex-col items-start gap-1")
-                  .children(
-                    h.span.children(
-                      h.span
-                        .class("font-mono")
-                        .children(bot.machine === null ? "this machine" : where),
-                      reach !== null ? h.span.class("text-muted").children(` ${reach}`) : "",
-                    ),
-                    h.span
-                      .class(why)
-                      .children(
-                        bot.machine === null
-                          ? `Runs as you here, on ${where}: it can read your files and reach your network.`
-                          : `Its folder, its fnox store and its session are on ${where}. It reaches lasso at 127.0.0.1 there, through its ssh connection's RemoteForward of lasso's bots listener.`,
-                      ),
-                  ),
-              ),
-              FormRow(
-                h,
-                { label: "Model profile", key: "profile" },
-                h.select
-                  .class(fieldClass("max-w-field"))
-                  .attr("aria-label", "Model profile")
-                  .disabled(busy)
-                  .on("change", ({ value }) => BotPageMessage.PickedProfile({ value }))
-                  .children(
-                    h.option
-                      .key("none")
-                      .attr("value", "")
-                      .selected(profile === "")
-                      .children("None"),
-                    known.map((one) =>
-                      h.option
-                        .key(one)
-                        .attr("value", one)
-                        .selected(profile === one)
-                        .children(one),
-                    ),
-                    profile !== "" &&
-                      profile !== noFallbacks &&
-                      !known.includes(profile) &&
-                      h.option
-                        .key("current")
-                        .attr("value", profile)
-                        .selected(true)
-                        .children(`${profile} (not in the settings)`),
-                    h.option
-                      .key("none")
-                      .attr("value", noFallbacks)
-                      .selected(profile === noFallbacks)
-                      .children("No fallbacks"),
-                  ),
-              ),
-              model.chat === "present" &&
-                !hasInbox &&
-                FormRow(
-                  h,
-                  { label: "Chat", key: "chat" },
-                  Button(h, {
-                    kind: "link",
-                    label: model.connecting ? "Connecting…" : "Connect it to lasso's chat",
-                  })
-                    .disabled(model.connecting)
-                    .on("click", BotPageMessage.ClickedConnect()),
-                ),
-            ),
-            h.div.class("switches flex flex-col gap-3 border-t border-line pt-3").children(
-              Switch(h, {
-                on: bot.ownMcpOnly,
-                label: "Own MCP servers only",
-                hint: "Load only the servers in its folder's .mcp.json, not every connector you have.",
-                disabled: busy,
-                message: BotPageMessage.ToggledOwnMcp({ on: !bot.ownMcpOnly }),
-              }),
-              Switch(h, {
-                on: bot.autostart,
-                label: "Keep it running",
-                hint: `Lasso starts it on ${bot.machine === null ? "this machine" : where} and brings it back when it stops.`,
-                disabled: busy,
-                message: BotPageMessage.ToggledAutostart({ on: !bot.autostart }),
-              }),
-            ),
-          ),
-          BotPeople(h, { key: name, props: { bot: name, now } }),
-          BotMcp(h, { key: name, props: { bot: name } }),
-          BotSkills(h, { key: name, props: { bot: name } }),
-          BotEnv(h, {
-            key: name,
-            props: { bot: name, running, now },
-            onEmit: {
-              Noticed: ({ text }) => BotPageMessage.NoticedEnv({ text }),
-              ChangedBot: () => BotPageMessage.ChangedBotEnv(),
-            },
-          }),
-          Panel(
-            h,
-            { title: "Delete", hook: "setup-section setup-danger" },
-            model.confirming === "delete"
-              ? h.p
-                  .class("inline-confirm flex flex-wrap items-center gap-2 text-13 text-ink")
-                  .children(
-                    `Delete ${name}? Its folder stays.`,
-                    Button(h, { kind: "primary", label: "Delete" }).on(
-                      "click",
-                      BotPageMessage.ClickedConfirmDelete(),
-                    ),
-                    Button(h, { kind: "quiet", label: "Keep" }).on(
-                      "click",
-                      BotPageMessage.ClickedKeep(),
-                    ),
-                  )
-              : h.p
-                  .class("hint flex flex-wrap items-center gap-2 text-13 text-muted")
-                  .children(
-                    "Lasso forgets the bot; its folder, its store and its threads stay.",
-                    Button(h, { kind: "link", label: `Delete ${name}…` }).on(
-                      "click",
-                      BotPageMessage.ClickedDelete(),
-                    ),
-                  ),
-          ),
-        ),
-      )
+    // Settings, laid out as today's lasso: General, Connections, Jobs, People, Skills,
+    // Environment, Launch. /bot/<name>/jobs opens it on Jobs; /setup on General.
+    function settings() {
+      return BotSettings(h, {
+        key: `${name}-${tab}`,
+        props: {
+          bot,
+          tab: tab === "jobs" ? "jobs" : "general",
+          state,
+          where,
+          reach: reach ?? null,
+          profiles: h.props.profiles,
+          now,
+          chat: model.chat,
+          connected: hasInbox,
+        },
+        onEmit: {
+          Noticed: ({ text }) => BotPageMessage.NoticedJobs({ text }),
+          ChangedBot: () => BotPageMessage.ChangedBotEnv(),
+          RequestedConnect: () => BotPageMessage.ClickedConnect(),
+        },
+      })
     }
 
     // A line under the header, on a plate of its own: why something failed.
@@ -595,7 +454,7 @@ export const BotPage = Html.component({
                 key: "mode",
                 props: {
                   label: name,
-                  current: tab,
+                  current: tab === "jobs" ? "setup" : tab,
                   items: tabs.map((one) => ({ value: one, label: tabNames[one] })),
                 },
                 onEmit: {

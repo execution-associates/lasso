@@ -6,21 +6,17 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { terminal } from "../domain/fleet.fixtures.ts"
 import { ask, epoch } from "../domain/chat.fixtures.ts"
-import { JobsFace, JobsFaceEvents } from "../chat/JobsFace.ts"
 import { ThreadsFace, ThreadsFaceEvents } from "../chat/ThreadsFace.ts"
+import { BotSettings, BotSettingsEvents } from "./Settings.ts"
 import { ModeMenu, ModeMenuEvents } from "../ui/ModeMenu.ts"
-import { AppRoute, botsRoute } from "../routes.ts"
 import {
   BotPage,
   BotPageEvents,
   BotPageMessage,
   ConnectBot,
-  DeleteBot,
   LoadChatBots,
-  SaveBot,
   StartBot,
 } from "./Bot.ts"
-import { BotEnv, BotEnvEvents } from "./Sections.ts"
 
 export const bot = (name: string, fields: Partial<Bot> = {}): Bot => ({
   name,
@@ -69,8 +65,6 @@ const page = (fields: Partial<Props> = {}, chat: typeof inbox | typeof noChat = 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 const link = (name: string) => HtmlLocator.role("link", { name })
 
-type Saved = { readonly spec: Record<string, unknown>; readonly text: string }
-
 describe("BotPage", () => {
   it.effect("the header: its name, where it runs, the tabs, and the menu at the ⋯", () =>
     Effect.gen(function* () {
@@ -100,13 +94,18 @@ describe("BotPage", () => {
         .toHaveText("Threads")
         .click(button(/Threads/))
         .emitted(BotPageEvents.ToggledThreads())
-      // The views are one dropdown: a pick goes to that tab's page.
-      s.childEmit(ModeMenu, "mode", ModeMenuEvents.Chose({ value: "jobs" })).expectExact(
+      // The views are one dropdown, Chat, Terminal and Settings: a pick goes to that page.
+      s.childEmit(ModeMenu, "mode", ModeMenuEvents.Chose({ value: "setup" })).expectExact(
         Router.Push,
       )
       s.resolve(Router.Push, "navigated" as never)
+      // Jobs are a tab of its settings.
       s.props(props({ tab: "jobs" }))
-        .childEmit(JobsFace, "stub", JobsFaceEvents.Noticed({ text: "Added job brief." }))
+        .childEmit(
+          BotSettings,
+          "stub-jobs",
+          BotSettingsEvents.Noticed({ text: "Added job brief." }),
+        )
         .emitted(BotPageEvents.Noticed({ text: "Added job brief." }))
         .expect(button(/Threads/))
         .toBeAbsent()
@@ -115,8 +114,9 @@ describe("BotPage", () => {
         .expect(Locator.text("stub is stopped. Start it to see its terminal."))
         .toExist()
       s.props(props({ tab: "setup" }))
-        .expect(HtmlLocator.role("region", { name: "Where it runs" }))
-        .toExist()
+      s.childEmit(BotSettings, "stub-setup", BotSettingsEvents.ChangedBot()).emitted(
+        BotPageEvents.ChangedBot(),
+      )
     }),
   )
 
@@ -166,114 +166,13 @@ describe("BotPage", () => {
         .resolve(LoadChatBots, inbox)
         .childEmit(ThreadsFace, "stub", ThreadsFaceEvents.ToggledThreads())
         .emitted(BotPageEvents.ToggledThreads())
-      const bare = yield* page({ tab: "jobs" }, noChat)
-      bare
-        .expect(Locator.text("This lasso has no chat for bots, so stub has no jobs."))
-        .toExist()
-        .expect(button("Connect"))
-        .toBeAbsent()
     }),
-  )
-
-  it.effect("Setup says where it runs and saves a switch as the whole spec", () =>
-    Effect.gen(function* () {
-      const s = yield* page({ tab: "setup", bot: bot("stub", { error: null }) })
-      s.expect(HtmlLocator.role("region", { name: "Where it runs" }))
-        .toHaveText(
-          /Folder.*\/home\/you\/bots\/stub.*Runs on.*this machine.*Runs as you here, on devbox/s,
-        )
-        .expect(button("Move into a sandbox"))
-        .toBeAbsent()
-        .expect(HtmlLocator.role("switch", { name: /Own MCP servers only/ }))
-        .toBeChecked()
-        .expect(HtmlLocator.role("switch", { name: /Keep it running/ }))
-        .toBeChecked()
-        .fire(HtmlLocator.role("switch", { name: /Keep it running/ }), "change", { checked: false })
-        .expectExact(SaveBot)
-      const saved = s.pending[0]!.command.args as Saved
-      // What the list adds is not the spec's to send.
-      assert.deepStrictEqual(Object.keys(saved.spec).toSorted(), [
-        "args",
-        "autostart",
-        "channel",
-        "channels",
-        "folder",
-        "machine",
-        "model",
-        "name",
-        "ownMcpOnly",
-        "profile",
-      ])
-      assert.strictEqual(saved.spec["autostart"], false)
-      // Shown as asked while the save is on its way.
-      s.expect(HtmlLocator.role("switch", { name: /Keep it running/ }))
-        .toBeChecked(false)
-        .resolve(SaveBot, BotPageMessage.CompletedSaveBot({ text: saved.text, reason: null }))
-        .emitted(
-          BotPageEvents.ChangedBot(),
-          BotPageEvents.Noticed({ text: "Saved: lasso no longer brings it back." }),
-        )
-    }),
-  )
-
-  it.effect(
-    "a bot on another machine says which and how lasso reaches it, and a profile is picked",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* page({
-          tab: "setup",
-          bot: bot("eba", { machine: "eba-box", folder: "/home/dev/bot" }),
-          where: "eba-box",
-          reach: "via ssh eba-box",
-        })
-        s.expect(HtmlLocator.role("region", { name: "Where it runs" }))
-          .toHaveText(/Runs on.*eba-box via ssh eba-box.*RemoteForward/s)
-          .change(HtmlLocator.role("combobox", { name: "Model profile" }), "careful")
-          .expectExact(SaveBot)
-        assert.strictEqual((s.pending[0]!.command.args as Saved).spec["profile"], "careful")
-        s.resolve(SaveBot, BotPageMessage.CompletedSaveBot({ text: "x", reason: null })).emitted(
-          BotPageEvents.ChangedBot(),
-          BotPageEvents.Noticed({ text: "Saved: x" }),
-        )
-      }),
   )
 
   it.effect("why its last launch failed shows under the header", () =>
     Effect.gen(function* () {
       const s = yield* page({ bot: bot("stub", { error: "its folder is gone" }) })
       s.expect(HtmlLocator.role("status")).toHaveText("its folder is gone")
-    }),
-  )
-
-  it.effect("Delete asks once, then goes back to the bots", () =>
-    Effect.gen(function* () {
-      const s = yield* page({ tab: "setup" })
-      s.click(button("Delete stub…"))
-        .click(button("Keep"))
-        .click(button("Delete stub…"))
-        .click(button("Delete"))
-        .expectExact(DeleteBot)
-      s.resolve(DeleteBot, BotPageMessage.CompletedDeleteBot({ reason: null }))
-        .emitted(
-          BotPageEvents.ChangedBot(),
-          BotPageEvents.Noticed({ text: "Deleted stub. Its folder stays." }),
-        )
-        .expectExact(Router.Push)
-      assert.strictEqual(
-        AppRoute.print((s.pending[0]!.command.args as { route: AppRoute }).route),
-        AppRoute.print(botsRoute),
-      )
-      s.resolve(Router.Push, "navigated")
-    }),
-  )
-
-  it.effect("the environment's notices and restarts reach the shell", () =>
-    Effect.gen(function* () {
-      const s = yield* page({ tab: "setup" })
-      s.childEmit(BotEnv, "stub", BotEnvEvents.Noticed({ text: "Removed TOKEN." }))
-        .emitted(BotPageEvents.Noticed({ text: "Removed TOKEN." }))
-        .childEmit(BotEnv, "stub", BotEnvEvents.ChangedBot())
-        .emitted(BotPageEvents.ChangedBot())
     }),
   )
 
