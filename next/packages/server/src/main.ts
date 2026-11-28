@@ -1,7 +1,8 @@
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
 import { join, normalize } from "node:path"
-import type { TerminalControl, TerminalNotice } from "@lasso/protocol"
+import { isAbsolute } from "node:path"
+import type { AnswerQuestion, StartAgent, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { FleetWatch } from "./fleet.ts"
 import { refuse } from "./guard.ts"
 import type { HcClient } from "./hc.ts"
@@ -62,6 +63,65 @@ async function staticFile(pathname: string): Promise<Response> {
   return new Response("the UI is not built", { status: 404 })
 }
 
+// Starts Claude Code in a terminal of its own. The label is what marks the
+// terminal as lasso's, so lasso may size it and tidy it up later.
+async function startAgent(request: Request): Promise<Response> {
+  let body: Partial<StartAgent>
+  try {
+    body = await request.json()
+  } catch {
+    return json({ error: "expected JSON" }, 400)
+  }
+  const cwd = typeof body.cwd === "string" ? body.cwd.trim() : ""
+  const prompt = typeof body.prompt === "string" ? body.prompt.trim() : ""
+  if (!isAbsolute(cwd)) return json({ error: "the folder must be an absolute path" }, 400)
+  if (prompt === "") return json({ error: "the prompt is empty" }, 400)
+  const hc = fleet.client()
+  if (!hc) return json({ error: "herdr-core is not connected" }, 503)
+  try {
+    const ran = await hc.call<{ address?: string; terminal?: { address: string } }>(
+      "terminal.run",
+      { argv: ["claude", prompt], cwd, labels: { "lasso.kind": "agent" } },
+    )
+    return json({ address: ran.address ?? ran.terminal?.address ?? null })
+  } catch (error) {
+    return json({ error: error instanceof Error ? error.message : "could not start" }, 502)
+  }
+}
+
+// Presses an option's number key in a question dialog, and only while the
+// terminal is still blocked on the very question the card showed.
+async function answerQuestion(request: Request): Promise<Response> {
+  let body: Partial<AnswerQuestion>
+  try {
+    body = await request.json()
+  } catch {
+    return json({ error: "expected JSON" }, 400)
+  }
+  const choice = Number(body.choice)
+  if (!Number.isInteger(choice) || choice < 1 || choice > 9) {
+    return json({ error: "no such option" }, 400)
+  }
+  const terminal = fleet.snapshot().terminals.find((one) => one.address === body.terminal)
+  const status = terminal?.status
+  if (
+    !terminal?.live ||
+    status?.state !== "blocked" ||
+    status.kind !== "question" ||
+    status.msg !== body.expect
+  ) {
+    return json({ error: "that question is no longer on screen" }, 409)
+  }
+  const hc = fleet.client()
+  if (!hc) return json({ error: "herdr-core is not connected" }, 503)
+  try {
+    await hc.call("terminal.keys", { terminal: terminal.address, keys: [String(choice)] })
+    return json({ ok: true })
+  } catch (error) {
+    return json({ error: error instanceof Error ? error.message : "could not answer" }, 502)
+  }
+}
+
 function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
   const { hc, channel } = viewer
   if (!hc || channel === undefined) {
@@ -109,6 +169,12 @@ const server = Bun.serve<Viewer>({
         return fleetStream(request)
       }
       return json(fleet.snapshot())
+    }
+    if (url.pathname === "/api/agents" && request.method === "POST") {
+      return startAgent(request)
+    }
+    if (url.pathname === "/api/answer" && request.method === "POST") {
+      return answerQuestion(request)
     }
     if (url.pathname.startsWith("/api/")) return json({ error: "not found" }, 404)
     return staticFile(url.pathname)

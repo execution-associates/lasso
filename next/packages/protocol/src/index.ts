@@ -19,6 +19,10 @@ export const Terminal = Schema.Struct({
   program: Schema.NullOr(Schema.String),
   live: Schema.Boolean,
   status: Schema.NullOr(TerminalStatus),
+  /** When the status last changed. */
+  statusMs: Schema.NullOr(Schema.Number),
+  /** How many turns have ended; it rises each time the program stops working. */
+  turn: Schema.Number,
   labels: Schema.Record(Schema.String, Schema.String),
   cols: Schema.Number,
   rows: Schema.Number,
@@ -43,4 +47,46 @@ export type TerminalControl =
 export type TerminalNotice = {
   readonly type: "closed"
   readonly reason: string
+}
+
+/** The body of `POST /api/agents`: start Claude Code in a folder with a prompt. */
+export const StartAgent = Schema.Struct({
+  cwd: Schema.String,
+  prompt: Schema.String,
+})
+export type StartAgent = typeof StartAgent.Type
+
+/** A terminal lasso started carries this label; its value is the kind. */
+export const kindLabel = "lasso.kind"
+
+/**
+ * The body of `POST /api/answer`: pick one option of the question a terminal
+ * is blocked on. `expect` is the question as the card showed it; lasso types
+ * nothing when the terminal has moved on from it.
+ */
+export const AnswerQuestion = Schema.Struct({
+  terminal: Schema.String,
+  /** The option's place in the dialog, from 1. */
+  choice: Schema.Number,
+  expect: Schema.String,
+})
+export type AnswerQuestion = typeof AnswerQuestion.Type
+
+export interface Question {
+  readonly text: string
+  readonly options: ReadonlyArray<string>
+}
+
+/**
+ * Reads the question out of Claude Code's status message, which has the form
+ * `answer: <question> (<option> · <option>)`. Undefined for anything else.
+ */
+export const parseQuestion = (message: string | null | undefined): Question | undefined => {
+  const match = /^answer: ([\s\S]+) \(([^()]+)\)$/.exec(message ?? "")
+  if (!match?.[1] || !match[2]) return undefined
+  const options = match[2].split(" · ").map((option) => option.trim())
+  if (options.length < 2 || options.length > 9 || options.some((option) => option === "")) {
+    return undefined
+  }
+  return { text: match[1], options }
 }

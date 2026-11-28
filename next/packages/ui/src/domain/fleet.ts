@@ -46,7 +46,10 @@ export const attention = (terminal: Terminal): Attention => {
 /** The project a terminal belongs to: its label, else its folder's name. */
 export const projectOf = (terminal: Terminal): string =>
   terminal.labels["lasso.project"] ??
-  terminal.cwd?.split("/").filter((part) => part !== "").at(-1) ??
+  terminal.cwd
+    ?.split("/")
+    .filter((part) => part !== "")
+    .at(-1) ??
   "home"
 
 export const titleOf = (terminal: Terminal): string =>

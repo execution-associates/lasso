@@ -1,1 +1,12 @@
-{ "name": "@lasso/server", "private": true, "type": "module", "scripts": { "check": "tsc -p ." }, "dependencies": { "@lasso/protocol": "workspace:*", "effect": "^4.1.7" } }
+{
+  "name": "@lasso/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc -p ."
+  },
+  "dependencies": {
+    "@lasso/protocol": "workspace:*",
+    "effect": "^4.1.7"
+  }
+}

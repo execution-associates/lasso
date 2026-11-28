@@ -1,1 +1,20 @@
-{ "name": "@lasso/ui", "private": true, "type": "module", "scripts": { "check": "tsc -p .", "dev": "vite", "build": "vite build" }, "dependencies": { "@lasso/protocol": "workspace:*", "effect": "^4.1.7", "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0", "@xterm/xterm": "^6.0.0", "@xterm/addon-fit": "latest" }, "devDependencies": { "vite": "latest" } }
+{
+  "name": "@lasso/ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc -p .",
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0",
+    "@lasso/protocol": "workspace:*",
+    "@xterm/addon-fit": "latest",
+    "@xterm/xterm": "^6.0.0",
+    "effect": "^4.1.7"
+  },
+  "devDependencies": {
+    "vite": "latest"
+  }
+}

@@ -28,9 +28,10 @@ The work spans three repositories:
 - [x] Terminal over a websocket: output, keys, resize, focus (`main.ts`)
 - [x] Local guard: unknown host 421, cross-site 403, a link from another site still opens the page (`guard.ts`)
 - [x] Effect UI app with a fleet strip and a live xterm.js terminal
-- [ ] Observe terminals lasso did not start until clicked into, so watching never resizes them
+- [x] Watch terminals lasso did not start, scaled to fit, until the person takes one over, so looking never resizes them (not yet seen in a browser)
 - [ ] Reconnect a terminal when its stream drops or the terminal restarts
 - [ ] Tests for the frame codec, the fleet's event handling and the guard
+- [x] oxlint and oxfmt for lint and format
 - [ ] mise tasks for check, build, dev and test
 - [ ] Vite dev server with hot reload, proxied to the host server
 
@@ -43,10 +44,14 @@ The work spans three repositories:
 
 ### Now (home screen)
 
-- [ ] One queue for everything that needs you: agent questions, permission prompts, finished work, bot asks
-- [ ] One decision per card, answerable by key or tap
-- [ ] Working and idle lists, with park and close for idle agents
-- [ ] Command line to start an agent in a project
+- [x] One queue for what needs you: agent questions and finished work, from herdr-core's status
+- [ ] Permission prompts and bot asks in the same queue
+- [x] Answer a question from its card: one button per option, refused when the question is no longer on screen
+- [ ] Keys for the options; multi-question dialogs
+- [x] Working and quiet lists
+- [ ] Park and close for idle agents; "seen" kept on the server, not per browser
+- [x] Start an agent from a folder and a prompt
+- [ ] Pick the project by name; start in a fresh checkout
 
 ### Deck (terminals)
 
@@ -87,7 +92,7 @@ The work spans three repositories:
 
 ## Parley
 
-- [~] Slice 1: schema, people and bot APIs, the channel (reply, ask, ask_withdraw, ask_resolve, thread_read), admin CLI, end-to-end test
+- [x] Slice 1 (58 tests pass): schema, people and bot APIs, the channel (reply, ask, ask_withdraw, ask_resolve, thread_read), admin CLI, end-to-end test
 - [ ] Verify the channel against a real Claude Code session
 - [ ] Scheduled jobs and webhooks as channel events
 - [ ] Permission relay for the owner only

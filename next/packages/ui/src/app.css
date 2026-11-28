@@ -165,3 +165,184 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.pane-watching {
+  overflow: hidden;
+}
+
+.pane-take {
+  position: absolute;
+  right: 16px;
+  top: 12px;
+  padding: 5px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.now {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 20px;
+  max-width: 820px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 28px 20px 18px;
+  overflow-y: auto;
+}
+
+.now-title {
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.now-sub {
+  margin: 14px 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.card {
+  margin-bottom: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+}
+
+.card-first {
+  padding: 16px 18px;
+  border-color: var(--accent);
+}
+
+.card-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.card-who {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.card-text {
+  margin: 8px 0 12px;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.card-first .card-text {
+  font-size: 17px;
+}
+
+.card-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.action {
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  white-space: pre;
+  cursor: pointer;
+}
+
+.action:hover {
+  border-color: var(--muted);
+}
+
+.action-primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--raised);
+}
+
+.row[data-attention="working"] .dot {
+  background: var(--working);
+  opacity: 1;
+}
+
+.row-who {
+  flex: none;
+  min-width: 220px;
+}
+
+.row-text {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.launch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.launch input {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.launch input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.launch-folder {
+  width: 240px;
+  font-family: var(--font-mono);
+}
+
+.launch-prompt {
+  flex: 1;
+  min-width: 240px;
+}
+
+.launch-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--error);
+}
