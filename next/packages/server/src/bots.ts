@@ -1,4 +1,3 @@
-import { parseForward } from "./sandboxes.ts"
 // Bots: long-lived Claude Code sessions lasso keeps running. A bot is a row
 // (its folder, its machine, how to launch it) and, while it runs, a terminal
 // carrying its name as a label. herdr-core never reruns a program, so lasso
@@ -29,8 +28,6 @@ interface Row {
   autostart: number
   held: number
   started: number
-  sandbox: number
-  forwards: string
   /**
    * References (`op://…`, `env:NAME`, `fnox:NAME`, or a value as written)
    * from before a bot's environment was its fnox store. The first launch
@@ -45,7 +42,7 @@ interface Row {
 /** A bot's environment, its folder's fnox store (`fnox.ts`). */
 export type Environment = Pick<
   BotEnvironment,
-  "exists" | "list" | "set" | "get" | "remove" | "launch" | "portable"
+  "exists" | "list" | "set" | "get" | "remove" | "launch"
 >
 
 /** What the supervisor needs from herdr-core, so tests can stand in for it. */
@@ -56,8 +53,6 @@ export interface Core {
   readonly kill: (terminal: string) => Promise<void>
   readonly read: (terminal: string) => Promise<string>
   readonly keys: (terminal: string, keys: ReadonlyArray<string>) => Promise<void>
-  /** Brings a bot's sandbox up and answers the machine it is. */
-  readonly sandbox: (spec: BotSpec) => Promise<string>
   /**
    * Where the bot's session finds the lasso mod, as a path the bot itself
    * sees, or null when the mod is not installed. The mod is what makes the
@@ -65,17 +60,13 @@ export interface Core {
    */
   readonly mod: (spec: BotSpec) => Promise<string | null>
   /**
-   * The bot's environment: driven on this machine for a bot here, inside its
-   * sandbox for a sandboxed one. Undefined for a bot on another machine,
-   * whose store is that machine's and which starts with what it has there.
+   * The bot's environment: its folder's fnox store, driven on the machine
+   * it runs on. Undefined where lasso cannot drive one.
    */
   readonly environment: (spec: BotSpec) => Environment | undefined
   /** Reads an `op://` or `env:` reference once, for the migration only. */
   readonly resolveOnce: (reference: string) => Promise<string>
 }
-
-/** The bot's folder as its sandbox sees it. */
-export const sandboxFolder = "/home/dev/bot"
 
 const nameRule = /^[a-z0-9][a-z0-9-]{0,30}$/
 const channelRule = /^[a-z0-9][a-z0-9_-]{0,30}$/
@@ -90,8 +81,6 @@ const specOf = (row: Row): BotSpec => ({
   channels: JSON.parse(row.channels) as ReadonlyArray<string>,
   args: JSON.parse(row.args) as ReadonlyArray<string>,
   autostart: row.autostart === 1,
-  sandbox: row.sandbox === 1,
-  forwards: JSON.parse(row.forwards) as ReadonlyArray<number | string>,
   ownMcpOnly: row.own_mcp_only === 1,
 })
 
@@ -117,7 +106,7 @@ export function botArgv(
           ...channelsOf(spec).map((name) => `server:${name}`),
         ]
       : []),
-    // The bot's folder is its working directory, on this machine or in its sandbox.
+    // The bot's folder is its working directory, on whichever machine it runs.
     ...(spec.ownMcpOnly ? ["--strict-mcp-config", "--mcp-config", ".mcp.json"] : []),
     ...spec.args,
   ]
@@ -179,7 +168,7 @@ export class Bots {
     const env = this.core.environment(spec)
     if (!env) {
       throw new BotError(
-        `${name} runs on ${spec.machine}, which keeps its own fnox store; lasso keeps the stores of bots on this machine and in their own sandboxes`,
+        `lasso cannot drive ${name}'s fnox store on ${spec.machine ?? "this machine"}`,
         409,
       )
     }
@@ -203,13 +192,6 @@ export class Bots {
       throw new BotError("a channel is the name of a server in the bot's .mcp.json", 400)
     }
     const args = Array.isArray(input.args) ? input.args.map(String) : []
-    const sandbox = input.sandbox === true
-    const forwards = (Array.isArray(input.forwards) ? input.forwards : []).map((one) =>
-      typeof one === "string" && !/^\d+$/.test(one) ? one : Number(one),
-    )
-    if (forwards.some((one) => parseForward(one) === null)) {
-      throw new BotError("a forward is a port number, or PORT:HOST:HOSTPORT", 400)
-    }
     const profile = input.profile ? String(input.profile) : null
     if (profile !== null && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(profile)) {
       throw new BotError("a profile is a profile's name, or none", 400)
@@ -219,25 +201,22 @@ export class Bots {
     // still has waiting to be moved into its store.
     this.db
       .query(
-        `INSERT INTO bots (name, folder, machine, model, channel, args, autostart, sandbox,
-           forwards, own_mcp_only, profile, channels, created_ms)
-         VALUES ($name, $folder, $machine, $model, $channel, $args, $autostart, $sandbox,
-           $forwards, $ownMcpOnly, $profile, $channels, $now)
+        `INSERT INTO bots (name, folder, machine, model, channel, args, autostart,
+           own_mcp_only, profile, channels, created_ms)
+         VALUES ($name, $folder, $machine, $model, $channel, $args, $autostart,
+           $ownMcpOnly, $profile, $channels, $now)
          ON CONFLICT (name) DO UPDATE SET folder = $folder, machine = $machine, model = $model,
-           channel = $channel, args = $args, autostart = $autostart, sandbox = $sandbox,
-           forwards = $forwards, own_mcp_only = $ownMcpOnly, profile = $profile, channels = $channels`,
+           channel = $channel, args = $args, autostart = $autostart,
+           own_mcp_only = $ownMcpOnly, profile = $profile, channels = $channels`,
       )
       .run({
         name,
         folder,
-        // A sandboxed bot's machine is its sandbox, whatever was asked.
-        machine: sandbox ? `lasso-bot-${name}` : input.machine ? String(input.machine) : null,
+        machine: input.machine ? String(input.machine) : null,
         model: input.model ? String(input.model) : null,
         channel,
         args: JSON.stringify(args),
         autostart: input.autostart === false ? 0 : 1,
-        sandbox: sandbox ? 1 : 0,
-        forwards: JSON.stringify(forwards),
         ownMcpOnly: input.ownMcpOnly === false ? 0 : 1,
         profile,
         channels: JSON.stringify(channels),
@@ -263,30 +242,6 @@ export class Bots {
     const terminal = this.terminalOf(name, row.machine, this.core.fleet())
     if (terminal) await this.core.kill(terminal.address)
     return this.start(name)
-  }
-
-  /**
-   * Makes a bot on this machine a sandboxed one, stopped: its settings say
-   * `sandbox` and its store, which travels with its folder, must be one a
-   * sandbox can decrypt. Whoever asked starts it again once whatever it is
-   * connected to has been pointed into the sandbox.
-   */
-  async toSandbox(name: string): Promise<BotSpec> {
-    const spec = this.spec(name)
-    if (spec.sandbox) throw new BotError(`${name} is already in its own sandbox`, 409)
-    if (spec.machine !== null) {
-      throw new BotError(
-        `${name} runs on ${spec.machine}; only a bot on this machine moves into a sandbox`,
-        409,
-      )
-    }
-    const pending = Object.keys(JSON.parse(this.row(name).env) as Record<string, string>)
-    if (pending.length > 0) await this.migrate(this.row(name), spec)
-    const env = this.core.environment(spec)
-    const refusal = await env?.portable()
-    if (refusal) throw new BotError(`${name}: ${refusal}`, 409)
-    await this.stop(name)
-    return this.save({ ...spec, sandbox: true })
   }
 
   /** Starts a bot now and lets the supervisor keep it running again. */
@@ -413,7 +368,7 @@ export class Bots {
     }
     this.attempts.set(row.name, attempt)
     const spec = specOf(row)
-    const machine = spec.sandbox ? await this.core.sandbox(spec) : row.machine
+    const machine = row.machine
     await this.migrate(row, spec)
     // Its environment is its fnox store: the session runs under `fnox exec`.
     const store = await this.core.environment(spec)?.launch()
@@ -422,7 +377,7 @@ export class Bots {
         ...(store?.argv ?? []),
         ...botArgv(spec, resume, await this.core.mod(spec).catch(() => null)),
       ],
-      cwd: spec.sandbox ? sandboxFolder : row.folder,
+      cwd: row.folder,
       labels: { "lasso.kind": "bot", [botLabel]: row.name },
     }
     if (machine) params.on = machine

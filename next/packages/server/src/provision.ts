@@ -3,9 +3,14 @@
 // session use them. A token is given once, at creation; lasso writes it into
 // the bot's own `.mcp.json` (mode 600) and keeps no copy. When the entry is
 // missing the token is replaced, since the old one cannot be read back.
-import { chmod, copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+//
+// A bot on another machine gets the relay copied into its folder there, and
+// reaches lasso at 127.0.0.1:<the bots listener's port> on that machine: its
+// ssh connection carries that port back here (a RemoteForward in the Host's
+// ~/.ssh/config block). Lasso opens no port for it.
+import { readFile } from "node:fs/promises"
 import type { BotSpec } from "@lasso/protocol"
+import type { BotFolder } from "./folder.ts"
 
 export interface Service {
   /** The admin API's base, such as `http://127.0.0.1:8788/admin/v1`. */
@@ -24,10 +29,11 @@ export interface ProvisionSettings {
         /** Where a bot on this machine reaches lasso's bot API, such as `http://127.0.0.1:8390`. */
         readonly url: string
         /**
-         * Where a sandboxed bot reaches it: lasso's bots-only listener, the one
-         * port forwarded into the sandbox. Absent when there is none.
+         * Where a bot on another machine reaches it, on that machine: lasso's
+         * bots-only listener, which its ssh connection forwards back here.
+         * Absent when there is none.
          */
-        readonly sandboxUrl?: string | undefined
+        readonly remoteUrl?: string | undefined
         /** `parley-relay` on this machine. */
         readonly relay: string
       }
@@ -105,9 +111,9 @@ interface McpFile {
   [key: string]: unknown
 }
 
-const readMcp = async (path: string): Promise<McpFile> => {
+const readMcp = async (folder: BotFolder): Promise<McpFile> => {
   try {
-    const value: unknown = JSON.parse(await readFile(path, "utf8"))
+    const value: unknown = JSON.parse((await folder.read(".mcp.json")) ?? "{}")
     return typeof value === "object" && value !== null ? (value as McpFile) : {}
   } catch {
     return {}
@@ -117,8 +123,6 @@ const readMcp = async (path: string): Promise<McpFile> => {
 export interface Connected {
   readonly parley: boolean
   readonly gate: boolean
-  /** The ports of this machine a sandboxed bot must reach for what was connected. */
-  readonly forwards: ReadonlyArray<number>
 }
 
 /**
@@ -131,21 +135,19 @@ export interface Connected {
 export async function connectBot(
   bot: BotSpec,
   settings: ProvisionSettings,
+  folder: BotFolder,
   fetcher: Fetch = fetch,
 ): Promise<Connected> {
-  const path = join(bot.folder, ".mcp.json")
-  const file = await readMcp(path)
+  const file = await readMcp(folder)
   const servers = { ...file.mcpServers }
-  const forwards: Array<number> = []
-  // A sandbox sees this machine's loopback at the same ports, forwarded.
-  const port = (url: string) => Number(new URL(url).port || 80)
+  const remote = bot.machine !== null
 
   if (settings.parley) {
     const parley = settings.parley
-    const url = bot.sandbox ? parley.sandboxUrl : parley.url
+    const url = remote ? parley.remoteUrl : parley.url
     if (!url) {
       throw new ProvisionError(
-        "a sandboxed bot reaches parley through lasso's bots listener: set LASSO_LISTEN_BOTS",
+        "a bot on another machine reaches lasso through its bots listener: set LASSO_LISTEN_BOTS",
       )
     }
     // An entry already there keeps its token while that is still the bot's,
@@ -154,19 +156,16 @@ export async function connectBot(
     const held = typeof had?.PARLEY_BOT_TOKEN === "string" ? had.PARLEY_BOT_TOKEN : undefined
     const token = parley.inbox(bot.name, held)
     let command = parley.relay
-    if (bot.sandbox) {
-      // The sandbox holds only the bot's folder, so the relay travels in it.
-      await mkdir(join(bot.folder, ".lasso"), { recursive: true })
-      await copyFile(parley.relay, join(bot.folder, ".lasso", "parley-relay"))
-      await chmod(join(bot.folder, ".lasso", "parley-relay"), 0o755)
-      command = "/home/dev/bot/.lasso/parley-relay"
+    if (remote) {
+      // The relay is this machine's build; on another machine it travels in the bot's folder.
+      await folder.write(".lasso/parley-relay", new Uint8Array(await readFile(parley.relay)), 0o755)
+      command = `${folder.path.replace(/\/+$/, "")}/.lasso/parley-relay`
     }
     servers.parley = {
       command,
       args: [],
       env: { PARLEY_URL: url, PARLEY_BOT_TOKEN: token },
     }
-    forwards.push(port(url))
   }
 
   if (settings.gate) {
@@ -179,14 +178,12 @@ export async function connectBot(
         headers: { Authorization: `Bearer ${token}` },
       }
     }
-    forwards.push(port(gate.url))
   }
 
-  const temporary = `${path}.${process.pid}.tmp`
-  await writeFile(temporary, `${JSON.stringify({ ...file, mcpServers: servers }, null, 2)}\n`, {
-    mode: 0o600,
-  })
-  await chmod(temporary, 0o600)
-  await rename(temporary, path)
-  return { parley: servers.parley !== undefined, gate: servers.gate !== undefined, forwards }
+  await folder.write(
+    ".mcp.json",
+    `${JSON.stringify({ ...file, mcpServers: servers }, null, 2)}\n`,
+    0o600,
+  )
+  return { parley: servers.parley !== undefined, gate: servers.gate !== undefined }
 }

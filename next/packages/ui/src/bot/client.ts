@@ -65,12 +65,6 @@ export const restartBot = async (name: string): Promise<Reply<undefined>> => {
   return stopped.ok ? startBot(name) : stopped
 }
 
-/**
- * POST /api/bots/:name/move-to-sandbox (move_bot_to_sandbox): stopped, put
- * in its own isb sandbox with its folder, connected again and started there.
- */
-export const moveToSandbox = (name: string) => call(ignore)("POST", `${bot(name)}/move-to-sandbox`)
-
 /** DELETE /api/bots/:name. The folder stays. */
 export const deleteBot = (name: string) => call(ignore)("DELETE", bot(name))
 

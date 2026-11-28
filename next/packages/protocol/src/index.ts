@@ -188,18 +188,6 @@ export const BotSpec = Schema.Struct({
   ownMcpOnly: Schema.Boolean,
   /** Whether lasso starts it and brings it back when it is gone. */
   autostart: Schema.Boolean,
-  /**
-   * Run it in an isb sandbox that holds only its folder. Lasso makes the
-   * sandbox and sets `machine` itself. This is a bot's isolation.
-   */
-  sandbox: Schema.Boolean,
-  /**
-   * What the sandbox may reach on this machine. A port number is that loopback
-   * port (its channel, its gateway); `"PORT:HOST:HOSTPORT"` opens 127.0.0.1:PORT
-   * in the sandbox onto HOST:HOSTPORT as this machine reaches it, such as an isb
-   * org's API on its bridge address.
-   */
-  forwards: Schema.Array(Schema.Union([Schema.Number, Schema.String])),
 })
 export type BotSpec = typeof BotSpec.Type
 
@@ -254,7 +242,7 @@ export const Machine = Schema.Struct({
   /** connected, connecting, or why it is not. */
   state: Schema.String,
   target: Schema.String,
-  /** Reached through a command instead of ssh, as a sandbox is. */
+  /** Reached through a command of its own (`hc machine add --via`) instead of plain ssh. */
   via: Schema.Boolean,
   temporary: Schema.Boolean,
 })

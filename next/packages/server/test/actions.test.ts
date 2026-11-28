@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -47,7 +47,7 @@ function world() {
   const environment = (name: string): Environment => {
     const entries = () => stores.get(name) ?? stores.set(name, new Map()).get(name)!
     return {
-      exists: () => stores.has(name),
+      exists: async () => stores.has(name),
       list: async () =>
         [...entries().keys()].map((key) => ({ name: key, secret: true, provider: "lasso" })),
       set: async (key, value) => {
@@ -57,7 +57,6 @@ function world() {
       get: async (key) => entries().get(key) ?? "",
       remove: async (key) => void entries().delete(key),
       launch: async () => undefined,
-      portable: async () => undefined,
     }
   }
   const fleet = (): Fleet => ({ core: "test", connected: true, terminals })
@@ -68,16 +67,33 @@ function world() {
     kill: async () => {},
     read: async () => "",
     keys: async () => {},
-    sandbox: async (bot) => `lasso-bot-${bot.name}`,
     mod: async () => null,
-    environment: (spec) =>
-      spec.machine !== null && !spec.sandbox ? undefined : environment(spec.name),
+    environment: (spec) => environment(spec.name),
     resolveOnce: async (reference) => reference,
   }
   const deps: ApiDeps = {
     fleet,
     call: async <T>(method: string, params: Record<string, unknown>) => {
       calls.push(`${method} ${JSON.stringify(params)}`)
+      // Another machine's programs, run here: what herdr-core does there.
+      if (method === "machine.exec") {
+        const child = Bun.spawn(params.argv as Array<string>, {
+          cwd: params.cwd as string,
+          stdin: params.input ? Buffer.from(params.input as string, "base64") : "ignore",
+          stdout: "pipe",
+          stderr: "pipe",
+        })
+        const [out, err, code] = await Promise.all([
+          new Response(child.stdout).arrayBuffer(),
+          new Response(child.stderr).arrayBuffer(),
+          child.exited,
+        ])
+        return {
+          code,
+          stdout: Buffer.from(out).toString("base64"),
+          stderr: Buffer.from(err).toString("base64"),
+        } as T
+      }
       return { status: "working", text: "screen" } as T
     },
     runProgram: async (params) => {
@@ -232,9 +248,6 @@ test("bots, their environment and their MCP servers, the same over /api and MCP"
     model: "opus",
     folder,
   })
-  expect((await tool("update_bot", { name: "jess", sandbox: true })).text).toContain(
-    "move_bot_to_sandbox",
-  )
   expect((await tool("get_bot", { name: "jess" })).json().bot).toMatchObject({ held: false })
 
   // The environment: set over MCP, listed over HTTP, never a value but by reveal.
@@ -303,16 +316,31 @@ test("bots, their environment and their MCP servers, the same over /api and MCP"
   expect((await http("GET", "bots/jess")).status).toBe(404)
 })
 
-test("a bot elsewhere keeps its own store and .mcp.json", async () => {
-  const { tool } = world()
-  await tool("create_bot", {
+test("a bot elsewhere has its store and .mcp.json driven there, through herdr-core", async () => {
+  const { tool, calls } = world()
+  const folder = mkdtempSync(join(tmpdir(), "lasso-actions-far-"))
+  dirs.push(folder)
+  await tool("create_bot", { name: "far", folder, machine: "box", autostart: false })
+  await tool("set_bot_env", { name: "far", key: "ISB_TOKEN", value: "tok" })
+  expect((await tool("list_bot_env", { name: "far" })).json().env).toEqual([
+    { name: "ISB_TOKEN", secret: true, provider: "lasso" },
+  ])
+  await tool("set_bot_mcp_server", {
     name: "far",
-    folder: "/home/me/far",
-    machine: "box",
-    autostart: false,
+    server: "isb",
+    url: "http://127.0.0.1:8481/orgs/exa/mcp",
+    headers: { Authorization: "Bearer ${ISB_TOKEN}" },
   })
-  expect((await tool("list_bot_env", { name: "far" })).text).toContain("keeps its own fnox store")
-  expect((await tool("list_bot_mcp_servers", { name: "far" })).text).toContain("does not reach")
+  expect((await tool("list_bot_mcp_servers", { name: "far" })).json().servers).toMatchObject([
+    { name: "isb", url: "http://127.0.0.1:8481/orgs/exa/mcp" },
+  ])
+  // Written on that machine, through herdr-core, and only there.
+  expect(calls.some((one) => one.startsWith("machine.exec") && one.includes('"on":"box"'))).toBe(
+    true,
+  )
+  expect(JSON.parse(readFileSync(join(folder, ".mcp.json"), "utf8")).mcpServers.isb.url).toBe(
+    "http://127.0.0.1:8481/orgs/exa/mcp",
+  )
 })
 
 // ---- parley's actions as tools ------------------------------------------------

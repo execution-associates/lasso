@@ -25,6 +25,8 @@ import {
   unseen,
   waiting,
   working,
+  reachOf,
+  whereOf,
 } from "./fleet.ts"
 import { ask, at } from "./parley.fixtures.ts"
 
@@ -207,8 +209,6 @@ describe("bots in the fleet", () => {
     shellSandbox: false,
     shellHosts: [],
     autostart: true,
-    sandbox: false,
-    forwards: [],
     env: {},
     held: false,
     terminal: "t9",
@@ -219,6 +219,18 @@ describe("bots in the fleet", () => {
     const fleet = world(bot("stub", "t9"), terminal("t1"))
     expect(addresses(agents(fleet))).toEqual(["t1"])
     expect(terminalOfBot(fleet.terminals, "stub")?.address).toBe("t9")
+  })
+
+  it("says where a bot runs and how lasso reaches that machine", () => {
+    expect(whereOf({ ...spec, machine: "eba-box" }, "titan")).toBe("eba-box")
+    expect(whereOf(spec, "titan")).toBe("titan")
+    const machines = [
+      { name: "eba-box", target: "eba-box", via: false },
+      { name: "odd", target: "fly ssh console -C", via: true },
+    ]
+    expect(reachOf("eba-box", machines)).toBe("via ssh eba-box")
+    expect(reachOf("odd", machines)).toBe("via fly ssh console -C")
+    expect(reachOf(null, machines)).toBe(null)
   })
 
   it("says a bot needs you while it asks, is stopped while held, and runs otherwise", () => {

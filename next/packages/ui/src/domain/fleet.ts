@@ -348,11 +348,26 @@ export const unreadOf = (
     .filter((thread) => thread.bot === bot && !thread.archived)
     .reduce((sum, thread) => sum + (world.unread[thread.id] ?? 0), 0)
 
-/** Where a bot runs, as a person says it. */
-export const whereOf = (bot: Bot, core: string): string =>
-  bot.sandbox
-    ? `sandbox ${bot.machine ?? `lasso-bot-${bot.name}`}`
-    : (bot.machine ?? (core || "this machine"))
+/** Where a bot runs, as a person says it: its machine's name. */
+export const whereOf = (bot: Bot, core: string): string => bot.machine ?? (core || "this machine")
+
+/**
+ * How lasso reaches a machine, in words: `via ssh <target>`, or the command
+ * it was added with. Null for this machine or one lasso does not know.
+ */
+export const reachOf = (
+  machine: string | null,
+  machines: ReadonlyArray<{
+    readonly name: string
+    readonly target: string
+    readonly via: boolean
+  }>,
+): string | null => {
+  if (machine === null) return null
+  const found = machines.find((one) => one.name === machine)
+  if (!found) return null
+  return found.via ? `via ${found.target}` : `via ssh ${found.target}`
+}
 
 /** The mark that looking at a terminal makes, or undefined when its turn is seen already. */
 export const unseen = (

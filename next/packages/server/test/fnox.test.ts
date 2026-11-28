@@ -2,7 +2,16 @@ import { expect, test } from "bun:test"
 import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { bech32, BotEnvironment, BotKeys, FnoxError, hostPlace, newAgeKey } from "../src/fnox.ts"
+import { localFolder } from "../src/folder.ts"
+import {
+  bech32,
+  BotEnvironment,
+  BotKeys,
+  FnoxError,
+  hostPlace,
+  newAgeKey,
+  remotePlace,
+} from "../src/fnox.ts"
 
 const fnox = Bun.which("fnox")
 
@@ -39,7 +48,7 @@ async function store() {
 test.skipIf(!fnox)("a store lasso makes keeps secrets encrypted to the bot's own key", async () => {
   const { folder, env, key } = await store()
   expect(await env.list()).toEqual([])
-  expect(env.exists()).toBe(false)
+  expect(await env.exists()).toBe(false)
   // The value goes in on stdin, never in an argument; fnox trims surrounding whitespace.
   await env.set("ISB_TOKEN", "  s3cret value\n")
   await env.set("MODE", "quiet", false)
@@ -60,7 +69,6 @@ test.skipIf(!fnox)("a store lasso makes keeps secrets encrypted to the bot's own
   expect((await env.list()).map((one) => one.name)).toEqual(["ISB_TOKEN"])
   await expect(env.get("MODE")).rejects.toMatchObject({ status: 404 })
   await expect(env.set("BAD NAME", "x")).rejects.toMatchObject({ status: 400 })
-  expect(await env.portable()).toBeUndefined()
 })
 
 test.skipIf(!fnox)(
@@ -79,7 +87,7 @@ test.skipIf(!fnox)(
 )
 
 test.skipIf(!fnox)(
-  "a store of someone else's is driven as it is, and refused where it would leak",
+  "a store of someone else's is driven as it is, and a secret is never kept in plain text",
   async () => {
     const { folder, env } = await store()
     const other = newAgeKey()
@@ -89,7 +97,6 @@ test.skipIf(!fnox)(
     )
     // No default provider: fnox would keep a secret in plain text, so lasso refuses.
     await expect(env.set("A", "x")).rejects.toMatchObject({ status: 409 })
-    expect(await env.portable()).toContain("provider age (age)")
     await expect(env.set("A", "x")).rejects.toBeInstanceOf(FnoxError)
   },
 )
@@ -98,3 +105,35 @@ test.skipIf(!fnox)("a bot with no store starts with no environment", async () =>
   const { env } = await store()
   expect(await env.launch()).toBeUndefined()
 })
+
+test.skipIf(!fnox)(
+  "on another machine the store is driven there: fnox found on its PATH, the bot's key installed once as fnox's default",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lasso-fnox-remote-"))
+    const folder = join(root, "bot")
+    const home = join(root, "home")
+    await Bun.$`mkdir -p ${folder} ${home}`.quiet()
+    const key = await new BotKeys(join(root, "keys")).ensure("jess")
+    // "Another machine" here: a folder whose programs run with a home of their own.
+    const local = localFolder(folder)
+    const there = {
+      ...local,
+      machine: "box",
+      exec: (
+        argv: ReadonlyArray<string>,
+        stdin?: string | Uint8Array,
+        env?: Record<string, string>,
+      ) => local.exec(argv, stdin, { ...env, HOME: home, XDG_CONFIG_HOME: join(home, ".config") }),
+    }
+    const env = new BotEnvironment(
+      remotePlace(there, async () => key.identity),
+      async () => key.recipient,
+    )
+    await env.set("ISB_TOKEN", "tok")
+    expect(await readFile(join(home, ".config", "fnox", "age.txt"), "utf8")).toContain(key.identity)
+    expect((await stat(join(home, ".config", "fnox", "age.txt"))).mode & 0o777).toBe(0o600)
+    expect(await env.get("ISB_TOKEN")).toBe("tok")
+    const launch = await env.launch()
+    expect(launch?.argv.slice(-4)).toEqual(["-c", join(folder, "fnox.toml"), "exec", "--"])
+  },
+)

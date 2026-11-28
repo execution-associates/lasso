@@ -9,7 +9,6 @@ import { fieldClass } from "../ui/Field.ts"
 import { Hint } from "../ui/FormRow.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { Table, Trunc } from "../ui/Table.ts"
-import { addSandbox } from "./client.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { AddForm, Confirm, Empty, ErrorLine, State } from "./parts.ts"
 
@@ -22,10 +21,6 @@ export const MachinesSectionMessage = UiSchema.TaggedEnum({
   SubmittedMachine: {},
   SucceededAddMachine: { name: Schema.String },
   FailedAddMachine: { reason: Schema.String },
-  UpdatedSandbox: { value: Schema.String },
-  SubmittedSandbox: {},
-  SucceededAddSandbox: { name: Schema.String },
-  FailedAddSandbox: { reason: Schema.String, absent: Schema.Boolean },
   ClickedRemove: { name: Schema.String },
   ClickedKeep: {},
   ClickedConfirmRemove: { name: Schema.String },
@@ -55,18 +50,6 @@ export const AddMachine = Command.make(
     }),
 )
 
-export const AddSandbox = Command.make(
-  "settings/AddSandbox",
-  { args: { name: Schema.String } },
-  ({ name }) =>
-    Effect.promise(async () => {
-      const answer = await addSandbox(name)
-      return answer.ok
-        ? MachinesSectionMessage.SucceededAddSandbox({ name })
-        : MachinesSectionMessage.FailedAddSandbox({ reason: answer.reason, absent: answer.absent })
-    }),
-)
-
 export const RemoveMachine = Command.make(
   "settings/RemoveMachine",
   { args: { name: Schema.String } },
@@ -93,16 +76,9 @@ const MachinesSectionModel = Schema.Struct({
   target: Schema.String,
   name: Schema.String,
   adding: Schema.Boolean,
-  sandbox: Schema.String,
-  addingSandbox: Schema.Boolean,
-  sandboxError: Schema.NullOr(Schema.String),
-  /** The server has no way yet to make a sandbox. */
-  sandboxAbsent: Schema.Boolean,
   /** The machine whose removal waits for a second press. */
   confirming: Schema.NullOr(Schema.String),
 })
-
-const sandboxName = /^[a-z][a-z0-9-]{1,30}$/
 
 const stateWords = (state: string) =>
   state === "connected" ? "Connected" : state === "connecting" ? "Connecting…" : state
@@ -111,8 +87,8 @@ const markOf = (state: string): MarkKind =>
   state === "connected" ? "running" : state === "connecting" ? "working" : "error"
 
 /**
- * Settings › Machines: this machine and the others herdr-core reaches, over
- * ssh or as an isb sandbox, with what runs on each. One that runs nothing can
+ * Settings › Machines: this machine and the others herdr-core reaches over
+ * ssh, with what runs on each. One that runs nothing can
  * be removed. Read again every five seconds, so a connecting machine settles.
  */
 export const MachinesSection = Html.component({
@@ -130,10 +106,6 @@ export const MachinesSection = Html.component({
       target: "",
       name: "",
       adding: false,
-      sandbox: "",
-      addingSandbox: false,
-      sandboxError: null,
-      sandboxAbsent: false,
       confirming: null,
     }).run(ListMachines.make()),
   update: {
@@ -159,24 +131,6 @@ export const MachinesSection = Html.component({
           SettingsSectionEvents.Noticed({ text: `Added ${name}` }),
         ),
     FailedAddMachine: ($, { reason }) => $.evolve({ adding: false, error: reason }),
-    UpdatedSandbox: ($, { value }) => $.evolve({ sandbox: value, sandboxError: null }),
-    SubmittedSandbox: ($) => {
-      const name = $.model.sandbox.trim()
-      return $.model.addingSandbox || !sandboxName.test(name)
-        ? $.model
-        : $.evolve({ addingSandbox: true, sandboxError: null }).run(AddSandbox.make({ name }))
-    },
-    SucceededAddSandbox: ($, { name }) =>
-      $.evolve({ addingSandbox: false, sandbox: "" })
-        .run(ListMachines.make())
-        .emit(
-          SettingsSectionEvents.Changed({ what: "machines" }),
-          SettingsSectionEvents.Noticed({ text: `Made the sandbox ${name}` }),
-        ),
-    FailedAddSandbox: ($, { reason, absent }) =>
-      absent
-        ? $.evolve({ addingSandbox: false, sandboxAbsent: true })
-        : $.evolve({ addingSandbox: false, sandboxError: reason }),
     ClickedRemove: ($, { name }) => $.evolve({ confirming: name }),
     ClickedKeep: ($) => $.evolve({ confirming: null }),
     ClickedConfirmRemove: ($, { name }) =>
@@ -210,13 +164,13 @@ export const MachinesSection = Html.component({
       ...(model.machines ?? []).map((machine) => ({
         name: machine.name,
         state: machine.state,
-        kind: machine.via ? "isb sandbox" : "ssh",
-        target: machine.target,
+        kind: "ssh",
+        // A machine added with a command of its own shows that, not the command.
+        target: machine.via ? "through a command" : machine.target,
         runs: runs[machine.name] ?? [],
         removable: true,
       })),
     ]
-    const sandboxDraft = model.sandbox.trim()
     const quietInput = (id: string, extra?: string) =>
       h.input
         .id(id)
@@ -284,42 +238,14 @@ export const MachinesSection = Html.component({
         AddForm(
           h,
           {
-            label: "Add a sandbox",
-            for: h.id("sandbox"),
-            name: "Add a sandbox",
-            submit: MachinesSectionMessage.SubmittedSandbox(),
-            hint: model.sandboxAbsent
-              ? h.span
-                  .class("hint basis-full text-12 text-muted")
-                  .attr("role", "status")
-                  .children("Not available yet: this lasso cannot make a sandbox from here.")
-              : model.sandboxError !== null
-                ? h.span
-                    .class("hint basis-full text-12 text-bad")
-                    .attr("role", "alert")
-                    .children(model.sandboxError)
-                : Hint(
-                    h,
-                    "An isb container with only its own folder mounted. Agents and bots can then be started on it.",
-                  ),
-          },
-          quietInput(h.id("sandbox"))
-            .attr("placeholder", "lasso-scratch")
-            .value(model.sandbox)
-            .on("input", ({ value }) => MachinesSectionMessage.UpdatedSandbox({ value })),
-          Button(h, {
-            label: model.addingSandbox ? "Adding…" : "Add sandbox",
-            type: "submit",
-          }).disabled(model.sandboxAbsent || !sandboxName.test(sandboxDraft)),
-        ),
-        AddForm(
-          h,
-          {
             label: "ssh target",
             for: h.id("target"),
             name: "Add a machine",
             submit: MachinesSectionMessage.SubmittedMachine(),
-            hint: Hint(h, "A Host from ~/.ssh/config, or user@host. Its terminals join the fleet."),
+            hint: Hint(
+              h,
+              "A Host from ~/.ssh/config, or user@host. Its terminals join the fleet, and bots can run on it. A bot there reaches lasso through a RemoteForward of lasso's bots listener in that Host's block.",
+            ),
           },
           quietInput(h.id("target"))
             .attr("placeholder", "Host or user@host")

@@ -8,13 +8,15 @@
 // When a bot has no store, lasso makes one on fnox's own local provider,
 // age, encrypted to the bot's OWN key: `<stateDir>/bot-keys/<bot>.txt`, made
 // for that bot alone. A key decrypts one bot's store and nothing else, so
-// handing it to that bot's sandbox exposes nothing the bot does not already
-// get as its environment.
+// handing it to the machine the bot runs on exposes nothing the bot does not
+// already get as its environment. A bot on another machine has its store
+// driven there, through herdr-core (`remotePlace`).
 import { generateKeyPairSync } from "node:crypto"
 import { existsSync } from "node:fs"
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { BotEnvEntry } from "@lasso/protocol"
+import type { BotFolder } from "./folder.ts"
 
 export class FnoxError extends Error {
   constructor(
@@ -126,21 +128,23 @@ export interface Ran {
 
 /**
  * Where a bot's store is driven from: fnox run with the bot's folder as its
- * working directory, on this machine or in the bot's sandbox.
+ * working directory, on this machine or on the machine the bot runs on.
  */
 export interface FnoxPlace {
-  /** The store's file as lasso reads it on this machine. */
-  readonly file: string
-  /** The same file as fnox sees it where it runs. */
+  /** The store's file as fnox sees it where it runs. */
   readonly config: string
-  /** The fnox binary where it runs. */
-  readonly fnox: string
+  /** What runs fnox there: its binary, or a line that finds it. */
+  readonly fnox: ReadonlyArray<string>
   /** Environment fnox needs where it runs: its key file, no global config. */
   readonly env: Readonly<Record<string, string>>
-  /** Readies the place (a sandbox brought up, its key installed). */
+  /** Readies the place (its key installed). */
   readonly prepare?: () => Promise<void>
   /** Runs fnox there with these arguments, `stdin` as its input. */
   readonly run: (args: ReadonlyArray<string>, stdin?: string) => Promise<Ran>
+  /** The store file's text, or undefined when there is none. */
+  readonly readStore: () => Promise<string | undefined>
+  /** Writes a new store file, when there is none. */
+  readonly writeStore: (text: string) => Promise<void>
 }
 
 interface Toml {
@@ -182,13 +186,13 @@ export class BotEnvironment {
     private readonly recipient: () => Promise<string>,
   ) {}
 
-  exists(): boolean {
-    return existsSync(this.place.file)
+  async exists(): Promise<boolean> {
+    return (await this.place.readStore()) !== undefined
   }
 
   private async toml(): Promise<Toml> {
     try {
-      return Bun.TOML.parse(await readFile(this.place.file, "utf8")) as Toml
+      return Bun.TOML.parse((await this.place.readStore()) ?? "") as Toml
     } catch (error) {
       throw new FnoxError(
         `the bot's fnox.toml does not parse: ${error instanceof Error ? error.message : "?"}`,
@@ -207,13 +211,13 @@ export class BotEnvironment {
 
   /** Makes the store on age when the bot has none; an existing one is left as it is. */
   async init(): Promise<void> {
-    if (this.exists()) return
-    await writeFile(this.place.file, storeFile(await this.recipient()), { mode: 0o600, flag: "wx" })
+    if (await this.exists()) return
+    await this.place.writeStore(storeFile(await this.recipient()))
   }
 
   /** Every entry of the store, by name, with no value. */
   async list(): Promise<ReadonlyArray<BotEnvEntry>> {
-    if (!this.exists()) return []
+    if (!(await this.exists())) return []
     const toml = await this.toml()
     const described = await this.fnox(["env", "--json", "--describe"])
     let keys: Array<{ key?: unknown; source?: { global?: unknown } }>
@@ -261,9 +265,9 @@ export class BotEnvironment {
         409,
       )
     }
-    // The value is read from stdin verbatim; a piped value fnox would trim.
-    // fnox reads the value from stdin when none is given. Not `--from-file /dev/stdin`:
-    // inside an isb sandbox the pipe cannot be opened again by path.
+    // fnox reads the value from stdin when none is given (it trims it). Not
+    // `--from-file /dev/stdin`: through herdr-core the pipe cannot be opened
+    // again by path.
     await this.fnox(["set", name, "--provider", provider], value)
     return { name, secret: providers[provider]?.type !== "plain", provider }
   }
@@ -288,33 +292,12 @@ export class BotEnvironment {
   async launch(): Promise<
     { argv: ReadonlyArray<string>; env: Record<string, string> } | undefined
   > {
-    if (!this.exists()) return undefined
+    if (!(await this.exists())) return undefined
     await this.place.prepare?.()
     return {
-      argv: [this.place.fnox, "-c", this.place.config, "exec", "--"],
+      argv: [...this.place.fnox, "-c", this.place.config, "exec", "--"],
       env: { ...this.place.env },
     }
-  }
-
-  /**
-   * Whether the store can go with the bot into a sandbox: every provider is
-   * `plain`, or age encrypted to the bot's own key with no key file of
-   * another. Anything else (1Password, a vault, lasso's or a person's own age
-   * key) is not reachable from inside, or must not be.
-   */
-  async portable(): Promise<string | undefined> {
-    if (!this.exists()) return undefined
-    const toml = await this.toml()
-    const mine = await this.recipient()
-    for (const [name, provider] of Object.entries(toml.providers ?? {})) {
-      if (provider.type === "plain") continue
-      const recipients = Array.isArray(provider.recipients) ? provider.recipients : []
-      if (provider.type === "age" && provider.key_file === undefined && recipients.includes(mine)) {
-        continue
-      }
-      return `its fnox store's provider ${name} (${String(provider.type)}) is not this bot's own age key, so it cannot go into a sandbox; move those entries to a provider the sandbox can use first`
-    }
-    return undefined
   }
 }
 
@@ -332,11 +315,16 @@ export function hostPlace(options: {
     FNOX_NON_INTERACTIVE: "1",
   }
   const fnox = options.fnox ?? "fnox"
+  const file = join(options.folder, "fnox.toml")
   return {
-    file: join(options.folder, "fnox.toml"),
-    config: join(options.folder, "fnox.toml"),
-    fnox,
+    config: file,
+    fnox: [fnox],
     env,
+    readStore: () => readFile(file, "utf8").catch(() => undefined),
+    writeStore: async (text) => {
+      await writeFile(file, text, { mode: 0o600, flag: "wx" })
+      await chmod(file, 0o600)
+    },
     prepare: async () => {
       await mkdir(options.configDir, { recursive: true, mode: 0o700 })
     },
@@ -355,5 +343,39 @@ export function hostPlace(options: {
       ])
       return { code, stdout, stderr }
     },
+  }
+}
+
+/** Finds fnox on a machine: on its PATH, else where `mise use -g fnox` and lasso put it. */
+const findFnox = 'f=$(command -v fnox || echo "$HOME/.local/bin/fnox"); exec "$f" "$@"'
+
+/**
+ * fnox on the machine a bot runs on, in its folder there, driven through
+ * herdr-core: fnox's own default key (`~/.config/fnox/age.txt` there), which
+ * `identity` installs when that machine has none, and the store file read
+ * and written there.
+ */
+export function remotePlace(folder: BotFolder, identity: () => Promise<string>): FnoxPlace {
+  const env = { FNOX_NON_INTERACTIVE: "1" }
+  const fnox = ["sh", "-c", findFnox, "fnox"]
+  return {
+    config: `${folder.path.replace(/\/+$/, "")}/fnox.toml`,
+    fnox,
+    env,
+    prepare: async () => {
+      // The bot's own key, on stdin, only where there is none yet.
+      const ran = await folder.exec(
+        [
+          "sh",
+          "-c",
+          'k="$HOME/.config/fnox/age.txt"; test -e "$k" && exit 0; umask 077 && mkdir -p "$(dirname "$k")" && cat > "$k"',
+        ],
+        `${await identity()}\n`,
+      )
+      if (ran.code !== 0) throw new FnoxError(`could not give ${folder.machine} the bot's age key`)
+    },
+    run: (args, stdin) => folder.exec([...fnox, ...args], stdin, env),
+    readStore: () => folder.read("fnox.toml"),
+    writeStore: (text) => folder.write("fnox.toml", text),
   }
 }

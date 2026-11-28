@@ -9,10 +9,9 @@
 // the session's own environment, and the session runs under `fnox exec`, so
 // NAME is there. `"Authorization": "Bearer ${ISB_TOKEN}"` with ISB_TOKEN in
 // the bot's fnox store is the shape.
-import { chmod, readFile, rename, writeFile } from "node:fs/promises"
-import { join } from "node:path"
 import type { BotMcpServer } from "@lasso/protocol"
 import { ActionError } from "./actions.ts"
+import type { BotFolder } from "./folder.ts"
 
 /** The entries lasso writes when it connects a bot. */
 export const managedServers = new Set(["parley", "gate"])
@@ -24,15 +23,9 @@ interface McpFile {
   [key: string]: unknown
 }
 
-const fileOf = (folder: string) => join(folder, ".mcp.json")
-
-export async function readMcpFile(folder: string): Promise<McpFile> {
-  let text: string
-  try {
-    text = await readFile(fileOf(folder), "utf8")
-  } catch {
-    return {}
-  }
+export async function readMcpFile(folder: BotFolder): Promise<McpFile> {
+  const text = await folder.read(".mcp.json")
+  if (text === undefined) return {}
   try {
     const value: unknown = JSON.parse(text)
     if (typeof value === "object" && value !== null && !Array.isArray(value))
@@ -42,12 +35,8 @@ export async function readMcpFile(folder: string): Promise<McpFile> {
 }
 
 /** Writes the file whole, through a temporary one, readable by its owner only. */
-export async function writeMcpFile(folder: string, file: McpFile): Promise<void> {
-  const path = fileOf(folder)
-  const temporary = `${path}.${process.pid}.tmp`
-  await writeFile(temporary, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 })
-  await chmod(temporary, 0o600)
-  await rename(temporary, path)
+export async function writeMcpFile(folder: BotFolder, file: McpFile): Promise<void> {
+  await folder.write(".mcp.json", `${JSON.stringify(file, null, 2)}\n`, 0o600)
 }
 
 const reference = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}/g
@@ -76,7 +65,7 @@ const strings = (value: unknown): Record<string, unknown> =>
     : {}
 
 /** Every server of the bot's `.mcp.json`, with nothing secret in it. */
-export async function listServers(folder: string): Promise<ReadonlyArray<BotMcpServer>> {
+export async function listServers(folder: BotFolder): Promise<ReadonlyArray<BotMcpServer>> {
   const file = await readMcpFile(folder)
   return Object.entries(file.mcpServers ?? {}).map(([name, entry]) => {
     const managed = managedServers.has(name)
@@ -168,7 +157,7 @@ export function entryOf(input: ServerInput): {
 }
 
 /** Adds or replaces one server; answers it as `listServers` shows it. */
-export async function setServer(folder: string, input: ServerInput): Promise<BotMcpServer> {
+export async function setServer(folder: BotFolder, input: ServerInput): Promise<BotMcpServer> {
   const { entry } = entryOf(input)
   const file = await readMcpFile(folder)
   await writeMcpFile(folder, {
@@ -180,7 +169,7 @@ export async function setServer(folder: string, input: ServerInput): Promise<Bot
   return listed
 }
 
-export async function removeServer(folder: string, server: string): Promise<void> {
+export async function removeServer(folder: BotFolder, server: string): Promise<void> {
   if (managedServers.has(server)) {
     throw new ActionError(
       `${server} is lasso's own entry; it goes when the bot is disconnected`,
