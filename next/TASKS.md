@@ -17,7 +17,11 @@ The work spans three repositories:
 - UI on Effect UI, web first, desktop and phone as webview shells. Nothing bends for native; state and update logic stay host-neutral so a React Native phone app can come later.
 - A mod's hooks module reaches the session's terminal through `$.process.run` and `/dev/tty` (verified), should lasso ever need to write to it.
 - Splits are herdr-core child terminals (`hc run --bg` from inside a terminal), which lasso lays out beside their parent. Not tmux: it would hide each pane's status from herdr-core and pin the layout to one terminal's grid.
-- Lasso is single-user. Everything multi-user lives in parley.
+- One system: Parley folds into lasso (one process, one database, one deploy); the Go relay beside each bot talks to lasso. Gate retires.
+- Two roles. The admin (LASSO_ACCESS_EMAILS) reaches everything. A client reaches only `/b/<bot>/` of the bots granted to them: that bot's threads, messages, asks and attachments, never settings, terminals or jobs. Enforced by the server on every route.
+- Each bot is served at `/b/<bot>/` behind its own Cloudflare Access application, which lasso creates and updates through the Cloudflare API when a bot or its people change. Lasso maps each application's audience tag to its bot and takes identity only from the verified token.
+- A bot path is an installable web app (its own manifest and service worker, named and pictured as the bot). Web Push goes only to the devices of that bot's people and the admin.
+- Bots configure themselves without limits, including their own MCP servers; a client is free to have their bot add any. Lasso brokers MCP OAuth (its own callback, the token kept by lasso) so a bot can walk a person through sign-in from a phone and restart its own session. Skills are folders in the bot. A client's bot runs in its own sandbox.
 - Every bot is Claude Code. A bot on a non-Claude model names it as its model (`refuseless/deepseek-v4.1-flash-fast`) and the lasso mod sends its requests to lasso's own model gateway, which holds the provider's key and translates. Nothing here depends on the older subagent-models project or its gateway; this work replaces both.
 - Bots on the host: jessica, stub, clem, ledger and exa. Every other bot (fitty, flaco, homebody, luna, mdm, norm, olivia, ragnar) runs in its own sandbox.
 - The server runs on the host with no runtime dependencies. Installs and builds run in the isb sandbox.
