@@ -187,7 +187,7 @@ export const Palette = Html.component({
             dialog
               .initialFocus(h.input.ref(Field))
               .class(
-                "palette-input min-w-0 flex-1 bg-transparent py-4 text-16 text-strong caret-accent placeholder:text-muted focus:outline-none",
+                "palette-input min-w-0 flex-1 bg-transparent py-4 text-16 text-strong placeholder:text-muted focus:outline-none",
               )
               .attr("type", "search")
               .attr("role", "combobox")
