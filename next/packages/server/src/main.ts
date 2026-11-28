@@ -12,6 +12,7 @@ import { listProjects } from "./projects.ts"
 import { ensureSandbox } from "./sandboxes.ts"
 import { resolveEnv } from "./secrets.ts"
 import { openStore } from "./store.ts"
+import { passThrough, upstreamsFromEnv } from "./upstream.ts"
 import type { HcClient } from "./hc.ts"
 
 interface Viewer {
@@ -337,6 +338,7 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
 // The role comes from the socket a request arrived on, never from a header.
 type Role = "local" | "access"
 const access = accessFromEnv(process.env)
+const doors = upstreamsFromEnv(process.env)
 
 const listen = (role: Role, hostname: string, listenPort: number) =>
   Bun.serve<Viewer>({
@@ -373,6 +375,8 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (url.pathname === "/api/agents" && request.method === "POST") {
         return startAgent(request)
       }
+      const passed = await passThrough(request, doors)
+      if (passed) return passed
       if (url.pathname === "/api/bots" || url.pathname.startsWith("/api/bots/")) {
         return botRoutes(request, url.pathname.slice("/api/bots".length))
       }
