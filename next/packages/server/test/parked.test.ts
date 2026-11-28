@@ -1,0 +1,58 @@
+import { expect, test } from "bun:test"
+import type { Terminal } from "@lasso/protocol"
+import { ParkedAgents, Seen } from "../src/parked.ts"
+import { openStore } from "../src/store.ts"
+
+const agent = (more: Partial<Terminal> = {}): Terminal => ({
+  address: "t3",
+  name: null,
+  title: "Fix the inbox",
+  cwd: "/work/checkout",
+  program: "claude",
+  live: true,
+  status: { state: "done", kind: null, msg: "fixed two bugs" },
+  statusMs: 1,
+  turn: 4,
+  labels: { "lasso.kind": "agent", "lasso.project": "lasso" },
+  cols: 80,
+  rows: 24,
+  createdMs: 1,
+  ...more,
+})
+
+test("a parked agent comes back in its folder, on its machine, with its labels", () => {
+  const parked = new ParkedAgents(openStore(":memory:"), () => 1000)
+  const here = parked.park(agent())
+  const there = parked.park(agent({ address: "box/t9", cwd: "/home/dev/x" }))
+  expect(parked.list().length).toBe(2)
+  expect(here).toMatchObject({ title: "Fix the inbox", summary: "fixed two bugs", machine: null })
+
+  expect(parked.take(here?.id ?? 0)?.params).toEqual({
+    argv: ["claude", "--continue"],
+    cwd: "/work/checkout",
+    labels: { "lasso.kind": "agent", "lasso.project": "lasso" },
+  })
+  expect(parked.take(here?.id ?? 0)).toBeUndefined()
+  expect(parked.take(there?.id ?? 0)?.params).toMatchObject({ on: "box", cwd: "/home/dev/x" })
+  expect(parked.list()).toEqual([])
+})
+
+test("only lasso's own agents park, and one that could not start is put back", () => {
+  const parked = new ParkedAgents(openStore(":memory:"))
+  expect(parked.park(agent({ labels: {} }))).toBeUndefined()
+  expect(parked.park(agent({ labels: { "lasso.kind": "bot" } }))).toBeUndefined()
+  const one = parked.park(agent())
+  const taken = parked.take(one?.id ?? 0)
+  if (taken) parked.restore(taken.parked)
+  expect(parked.list().map((entry) => entry.title)).toEqual(["Fix the inbox"])
+  expect(parked.forget(parked.list()[0]?.id ?? 0)).toBe(true)
+})
+
+test("seen marks are shared, and marks for terminals that are gone are dropped", () => {
+  const seen = new Seen(openStore(":memory:"))
+  expect(seen.all()).toEqual({})
+  seen.mark("t1", 2, new Set(["t1", "t2"]))
+  seen.mark("t2", 5, new Set(["t1", "t2"]))
+  expect(seen.all()).toEqual({ t1: 2, t2: 5 })
+  expect(seen.mark("t2", 6, new Set(["t2"]))).toEqual({ t2: 6 })
+})
