@@ -104,7 +104,7 @@ test("credits: the organization's spend through the Admin API, in cents, every p
   const urls: Array<string> = []
   const fake = (async (url: URL, init?: RequestInit) => {
     urls.push(url.toString())
-    expect((init?.headers as Record<string, string>)["x-api-key"]).toBe("sk-ant-admin-x")
+    expect(new Headers(init?.headers).get("x-api-key")).toBe("sk-ant-admin-x")
     const second = url.searchParams.get("page") === "p2"
     return Response.json({
       data: [{ results: [{ amount: second ? "250" : "1000.5" }] }],
