@@ -55,9 +55,9 @@ a door on lasso's server so its token never reaches a browser.
   - `secrets.ts`: references for lasso's own secrets (`op://…`, `env:NAME`).
   - `naming.ts`: new agents and terminals named from their prompt or command,
     by a gateway model or `claude -p` with no tools, in the background.
-  - `parked.ts`, `changes.ts`, `projects.ts`, `models.ts`, `upstream.ts`:
-    parking and seen marks, a folder's changes, the project list, the model
-    settings the mod reads, and the door to gate.
+  - `parked.ts`, `changes.ts`, `projects.ts`, `models.ts`: parking and seen
+    marks, a folder's changes, the project list, and the model settings the
+    mod reads.
   - `api-terminals.ts`, `transcript.ts`, `dialogs.ts`: plain terminals and
     splits, an agent's session as its transcript (found from Claude Code's
     `~/.claude/sessions/<pid>.json`, read through herdr-core on its machine),
@@ -69,7 +69,10 @@ a door on lasso's server so its token never reaches a browser.
     app and its people, the admins), a bot's skills.
   - `chat.ts`, `provision.ts`: chat in lasso (its tables in `lasso.db`,
     `/api/chat` as the administrator, the bot routes, the one-time import),
-    and connecting a bot (its inbox, its gate agent, its `.mcp.json`).
+    and connecting a bot (its inbox, its tools token, its `.mcp.json`).
+  - `bot-tools.ts`: a bot's own MCP server at `/bot-mcp`, on its token: the
+    agent tools, itself read only, and its granted browsers (`botAccess`
+    classifies every action).
 - `packages/chat`: chat's protocol, server library, admin CLI and
   end-to-end suite. Owner-side operations are one table of actions with a
   schema each (`server/src/actions.ts`).
@@ -178,7 +181,6 @@ All from the environment.
 | `LASSO_RELAY`                            | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                             |
 | `LASSO_ADMIN_PERSON`                     | the chat person the administrator is, by id or name, when several people own bots                                                                      |
 | `LASSO_VAPID_SUBJECT`                    | the contact Web Push services are given, a `mailto:` or `https:` URL                                                                                   |
-| `LASSO_GATE_URL`, `LASSO_GATE_TOKEN`     | gate's admin API on loopback and a secret reference for its admin token                                                                                |
 | `LASSO_PUBLIC_HOSTNAME`                  | the hostname bots are served under, `<hostname>/b/<bot>/` (default: the first of `LASSO_HOSTNAMES`)                                                    |
 | `LASSO_CLOUDFLARE_API_TOKEN`             | lasso's token for its bots' Access apps and policies; without it Access reads as not connected                                                         |
 | `LASSO_CLOUDFLARE_ACCOUNT_ID`            | the Cloudflare account those apps are in                                                                                                               |
