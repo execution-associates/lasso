@@ -143,7 +143,9 @@ describe("limits", () => {
     expect((await upload(PNG, "b6.png", w.bobToken)).json.error.code).toBe("quota_exceeded")
     // Deleting makes room.
     const mine = h.store.db
-      .query<{ id: string }, [string]>("SELECT id FROM attachments WHERE person_id = ? LIMIT 1")
+      .query<{ id: string }, [string]>(
+        "SELECT id FROM parley_attachments WHERE person_id = ? LIMIT 1",
+      )
       .get(w.ann.id)
     expect((await h.call(w.annToken, "DELETE", `/v1/attachments/${mine?.id}`)).status).toBe(200)
     expect((await upload(PNG, "now-it-fits.png")).status).toBe(201)

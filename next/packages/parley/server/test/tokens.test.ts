@@ -215,20 +215,22 @@ describe("migrations", () => {
   test("run at every start and change nothing the second time", () => {
     const path = join(h.dir, "again.db")
     const first = openDatabase(path)
-    first.query("INSERT INTO people (id, name, created_at) VALUES ('u_1', 'Ann', 'now')").run()
+    first
+      .query("INSERT INTO parley_people (id, name, created_at) VALUES ('u_1', 'Ann', 'now')")
+      .run()
     const schema = (db: Database) =>
       JSON.stringify(db.query("SELECT type, name, sql FROM sqlite_master ORDER BY name").all())
     const before = schema(first)
     first.close()
     const second = openDatabase(path)
     expect(schema(second)).toBe(before)
-    expect(second.query("SELECT version FROM schema_migrations").all()).toEqual([
+    expect(second.query("SELECT version FROM parley_schema_migrations").all()).toEqual([
       { version: 1 },
       { version: 2 },
       { version: 3 },
       { version: 4 },
     ])
-    expect(second.query("SELECT name FROM people").all()).toEqual([{ name: "Ann" }])
+    expect(second.query("SELECT name FROM parley_people").all()).toEqual([{ name: "Ann" }])
     for (const table of [
       "people",
       "bots",
@@ -248,7 +250,7 @@ describe("migrations", () => {
       "notifications",
       "settings",
     ]) {
-      expect(second.query(`SELECT COUNT(*) AS n FROM ${table}`).get()).toBeDefined()
+      expect(second.query(`SELECT COUNT(*) AS n FROM parley_${table}`).get()).toBeDefined()
     }
     second.close()
   })
@@ -259,38 +261,40 @@ describe("migrations", () => {
     old.exec("PRAGMA foreign_keys = ON")
     migrate(old, 1)
     old.exec(`
-      INSERT INTO people (id, name, created_at) VALUES ('u_1', 'Ann', 'now');
-      INSERT INTO bots (id, name, created_at) VALUES ('b_1', 'jess', 'now');
-      INSERT INTO grants (person_id, bot_id, owner, created_at) VALUES ('u_1', 'b_1', 1, 'now');
-      INSERT INTO threads (id, person_id, bot_id, kind, title, created_at) VALUES ('t_1', 'u_1', 'b_1', 'main', '', 'now');
-      INSERT INTO asks (id, person_id, bot_id, thread_id, question, options, allow_other, dedupe_key, state, created_at, updated_at)
+      INSERT INTO parley_people (id, name, created_at) VALUES ('u_1', 'Ann', 'now');
+      INSERT INTO parley_bots (id, name, created_at) VALUES ('b_1', 'jess', 'now');
+      INSERT INTO parley_grants (person_id, bot_id, owner, created_at) VALUES ('u_1', 'b_1', 1, 'now');
+      INSERT INTO parley_threads (id, person_id, bot_id, kind, title, created_at) VALUES ('t_1', 'u_1', 'b_1', 'main', '', 'now');
+      INSERT INTO parley_asks (id, person_id, bot_id, thread_id, question, options, allow_other, dedupe_key, state, created_at, updated_at)
         VALUES ('ask_1', 'u_1', 'b_1', 't_1', 'Send?', '[]', 1, 'k', 'open', 'now', 'now');
-      INSERT INTO bot_events (bot_id, kind, person_id, thread_id, message_id, body, state, created_at)
+      INSERT INTO parley_bot_events (bot_id, kind, person_id, thread_id, message_id, body, state, created_at)
         VALUES ('b_1', 'message', 'u_1', 't_1', 'm_1', 'hi', 'queued', 'now');
-      INSERT INTO bot_events (bot_id, kind, person_id, thread_id, ask_id, body, state, created_at)
+      INSERT INTO parley_bot_events (bot_id, kind, person_id, thread_id, ask_id, body, state, created_at)
         VALUES ('b_1', 'ask_answered', 'u_1', 't_1', 'ask_1', '', 'acked', 'now');
     `)
     old.close()
 
     const db = openDatabase(path)
-    expect(db.query("SELECT id, state, category, dedupe_key, deadline_at FROM asks").all()).toEqual(
-      [{ id: "ask_1", state: "open", category: "other", dedupe_key: "k", deadline_at: null }],
-    )
     expect(
-      db.query("SELECT id, kind, state, count, job_id FROM bot_events ORDER BY id").all(),
+      db.query("SELECT id, state, category, dedupe_key, deadline_at FROM parley_asks").all(),
+    ).toEqual([
+      { id: "ask_1", state: "open", category: "other", dedupe_key: "k", deadline_at: null },
+    ])
+    expect(
+      db.query("SELECT id, kind, state, count, job_id FROM parley_bot_events ORDER BY id").all(),
     ).toEqual([
       { id: 1, kind: "message", state: "queued", count: 1, job_id: null },
       { id: 2, kind: "ask_answered", state: "acked", count: 1, job_id: null },
     ])
     // The rebuilt tables keep their rules: one open ask per key, and ids go on from where they were.
     expect(() =>
-      db.exec(`INSERT INTO asks (id, person_id, bot_id, thread_id, question, options, allow_other, dedupe_key, state, created_at, updated_at)
+      db.exec(`INSERT INTO parley_asks (id, person_id, bot_id, thread_id, question, options, allow_other, dedupe_key, state, created_at, updated_at)
         VALUES ('ask_2', 'u_1', 'b_1', 't_1', 'Again?', '[]', 1, 'k', 'open', 'now', 'now')`),
     ).toThrow(/UNIQUE/)
     db.exec(
-      "INSERT INTO bot_events (bot_id, kind, job_id, body, state, created_at) VALUES ('b_1', 'job', 'j_1', '{}', 'queued', 'now')",
+      "INSERT INTO parley_bot_events (bot_id, kind, job_id, body, state, created_at) VALUES ('b_1', 'job', 'j_1', '{}', 'queued', 'now')",
     )
-    expect(db.query("SELECT MAX(id) AS id FROM bot_events").get()).toEqual({ id: 3 })
+    expect(db.query("SELECT MAX(id) AS id FROM parley_bot_events").get()).toEqual({ id: 3 })
     db.close()
   })
 })

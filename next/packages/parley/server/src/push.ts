@@ -285,7 +285,7 @@ export class Notifier {
     }
     this.db
       .query(
-        `INSERT INTO push_subscriptions (device_id, transport, endpoint, p256dh, auth, created_at)
+        `INSERT INTO parley_push_subscriptions (device_id, transport, endpoint, p256dh, auth, created_at)
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (device_id) DO UPDATE SET transport = excluded.transport,
            endpoint = excluded.endpoint, p256dh = excluded.p256dh, auth = excluded.auth`,
@@ -301,14 +301,15 @@ export class Notifier {
   }
 
   unsubscribe(auth: DeviceAuth): void {
-    this.db.query("DELETE FROM push_subscriptions WHERE device_id = ?").run(auth.deviceId)
+    this.db.query("DELETE FROM parley_push_subscriptions WHERE device_id = ?").run(auth.deviceId)
   }
 
   /** Whether this device has a subscription. The subscription itself is never read back. */
   subscribed(auth: DeviceAuth): boolean {
     return (
-      this.db.query("SELECT 1 FROM push_subscriptions WHERE device_id = ?").get(auth.deviceId) !==
-      null
+      this.db
+        .query("SELECT 1 FROM parley_push_subscriptions WHERE device_id = ?")
+        .get(auth.deviceId) !== null
     )
   }
 
@@ -341,12 +342,12 @@ export class Notifier {
     // A pass that died mid-send left rows taken: give them back.
     this.db
       .query(
-        "UPDATE notifications SET state = 'pending' WHERE state = 'sending' AND updated_ms < ?",
+        "UPDATE parley_notifications SET state = 'pending' WHERE state = 'sending' AND updated_ms < ?",
       )
       .run(now - 5 * 60_000)
     const due = this.db
       .query<Due, [number, number]>(
-        `UPDATE notifications SET state = 'sending', updated_ms = ?
+        `UPDATE parley_notifications SET state = 'sending', updated_ms = ?
          WHERE state = 'pending' AND not_before <= ?
          RETURNING id, person_id, bot_id, kind, ref, payload, attempts`,
       )
@@ -358,7 +359,7 @@ export class Notifier {
       const at = this.store.clock()
       this.db
         .query(
-          `UPDATE notifications SET state = ?, attempts = attempts + 1, updated_ms = ?,
+          `UPDATE parley_notifications SET state = ?, attempts = attempts + 1, updated_ms = ?,
              not_before = CASE WHEN ? = 'pending' THEN ? ELSE not_before END WHERE id = ?`,
         )
         // A push service that failed is asked again later, each time after a longer wait.
@@ -371,22 +372,24 @@ export class Notifier {
   private current(n: Due): boolean {
     const holds = this.db
       .query(
-        `SELECT 1 FROM grants g JOIN people p ON p.id = g.person_id
+        `SELECT 1 FROM parley_grants g JOIN parley_people p ON p.id = g.person_id
          WHERE g.person_id = ? AND g.bot_id = ? AND p.disabled = 0`,
       )
       .get(n.person_id, n.bot_id)
     if (!holds) return false
     if (n.kind !== "ask") return true
     this.store.expireAsks()
-    return this.db.query("SELECT 1 FROM asks WHERE id = ? AND state = 'open'").get(n.ref) !== null
+    return (
+      this.db.query("SELECT 1 FROM parley_asks WHERE id = ? AND state = 'open'").get(n.ref) !== null
+    )
   }
 
   private async deliver(n: Due): Promise<"sent" | "skipped" | "pending" | "failed"> {
     if (!this.current(n)) return "skipped"
     const subs = this.db
       .query<Subscription & { device_id: string; transport: string }, [string]>(
-        `SELECT s.device_id, s.transport, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s
-         JOIN devices d ON d.id = s.device_id WHERE d.person_id = ? AND d.revoked_at IS NULL`,
+        `SELECT s.device_id, s.transport, s.endpoint, s.p256dh, s.auth FROM parley_push_subscriptions s
+         JOIN parley_devices d ON d.id = s.device_id WHERE d.person_id = ? AND d.revoked_at IS NULL`,
       )
       .all(n.person_id)
     if (subs.length === 0) return "skipped"
@@ -405,7 +408,10 @@ export class Notifier {
       if (result === "sent") reached = true
       else if (result === "retry") retry = true
       // Only a push service saying the subscription is gone removes it.
-      else this.db.query("DELETE FROM push_subscriptions WHERE device_id = ?").run(sub.device_id)
+      else
+        this.db
+          .query("DELETE FROM parley_push_subscriptions WHERE device_id = ?")
+          .run(sub.device_id)
     }
     if (reached) return "sent"
     if (!retry) return "skipped"

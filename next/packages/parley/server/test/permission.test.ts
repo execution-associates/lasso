@@ -24,8 +24,9 @@ const asks = async (token: string, state = "open") =>
 const answer = (id: string, choice: string, token = w.annToken) =>
   h.call(token, "POST", `/v1/asks/${id}/answer`, { choice })
 const stateOf = (id: string) =>
-  h.store.db.query<{ state: string }, [string]>("SELECT state FROM asks WHERE id = ?").get(id)
-    ?.state
+  h.store.db
+    .query<{ state: string }, [string]>("SELECT state FROM parley_asks WHERE id = ?")
+    .get(id)?.state
 
 describe("opt-in per bot", () => {
   test("off by default: nothing is relayed, and the channel is told so", async () => {
@@ -99,7 +100,7 @@ describe("with the relay on", () => {
     // Bob's own stream carries nothing of it.
     expect(
       h.store.db
-        .query("SELECT 1 FROM events WHERE person_id = ? AND type <> 'bot_presence'")
+        .query("SELECT 1 FROM parley_events WHERE person_id = ? AND type <> 'bot_presence'")
         .all(w.bob.id),
     ).toHaveLength(0)
   })
@@ -155,7 +156,9 @@ describe("with the relay on", () => {
     expect(stateOf(id)).toBe("expired")
     expect((await answer(id, "allow")).status).toBe(409)
     expect(await h.claim(w.jess.token)).toBeNull()
-    expect(h.store.db.query("SELECT 1 FROM bot_events WHERE ask_id = ?").all(id)).toHaveLength(0)
+    expect(
+      h.store.db.query("SELECT 1 FROM parley_bot_events WHERE ask_id = ?").all(id),
+    ).toHaveLength(0)
   })
 
   test("it expires when the bot's session moves on: its next tool call means the terminal answered", async () => {

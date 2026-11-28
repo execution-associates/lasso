@@ -23,8 +23,9 @@ const answer = (id: string, body: Record<string, unknown>, token = w.annToken) =
   h.call(token, "POST", `/v1/asks/${id}/answer`, body)
 const openAsks = async () => (await h.call(w.annToken, "GET", "/v1/asks")).json.asks
 const stateOf = (id: string) =>
-  h.store.db.query<{ state: string }, [string]>("SELECT state FROM asks WHERE id = ?").get(id)
-    ?.state
+  h.store.db
+    .query<{ state: string }, [string]>("SELECT state FROM parley_asks WHERE id = ?")
+    .get(id)?.state
 
 describe("one open ask per dedupe_key", () => {
   test("asking again with the key of an open ask updates it in place", async () => {
@@ -59,8 +60,8 @@ describe("one open ask per dedupe_key", () => {
     const insert = () =>
       h.store.db
         .query(
-          `INSERT INTO asks (id, person_id, bot_id, thread_id, question, options, allow_other, dedupe_key, state, created_at, updated_at)
-           SELECT ?, person_id, bot_id, id, 'q', '[]', 1, 'dup', 'open', 'now', 'now' FROM threads LIMIT 1`,
+          `INSERT INTO parley_asks (id, person_id, bot_id, thread_id, question, options, allow_other, dedupe_key, state, created_at, updated_at)
+           SELECT ?, person_id, bot_id, id, 'q', '[]', 1, 'dup', 'open', 'now', 'now' FROM parley_threads LIMIT 1`,
         )
         .run(`ask_${Math.random()}`)
     insert()
@@ -86,7 +87,7 @@ describe("an ask closes once", () => {
     expect((await answer(id, { other: "actually wait" })).status).toBe(409)
 
     // The bot hears of it exactly once.
-    const events = h.store.db.query("SELECT id FROM bot_events WHERE ask_id = ?").all(id)
+    const events = h.store.db.query("SELECT id FROM parley_bot_events WHERE ask_id = ?").all(id)
     expect(events).toHaveLength(1)
   })
 
@@ -99,7 +100,9 @@ describe("an ask closes once", () => {
       answer(id, { other: "neither" }),
     ])
     expect(results.map((r) => r.status).toSorted()).toEqual([200, 409, 409])
-    expect(h.store.db.query("SELECT id FROM bot_events WHERE ask_id = ?").all(id)).toHaveLength(1)
+    expect(
+      h.store.db.query("SELECT id FROM parley_bot_events WHERE ask_id = ?").all(id),
+    ).toHaveLength(1)
   })
 
   test("withdrawn beats a later answer, and answered beats a later withdraw", async () => {

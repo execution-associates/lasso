@@ -102,7 +102,9 @@ const ask = (body: Record<string, unknown> = {}) =>
 const flush = () => h.notifier.flush()
 const outbox = () =>
   h.store.db
-    .query<{ kind: string; state: string }, []>("SELECT kind, state FROM notifications ORDER BY id")
+    .query<{ kind: string; state: string }, []>(
+      "SELECT kind, state FROM parley_notifications ORDER BY id",
+    )
     .all()
     .map((n) => `${n.kind}:${n.state}`)
 /** A message from Ann, taken by the bot: returns what the bot needs to reply. */

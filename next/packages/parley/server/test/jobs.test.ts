@@ -29,7 +29,7 @@ const fireAt = async (iso: string, channelThere = true) => {
 const jobEvents = (jobId: string) =>
   h.store.db
     .query<{ id: number; state: string; count: number }, [string]>(
-      "SELECT id, state, count FROM bot_events WHERE job_id = ? ORDER BY id",
+      "SELECT id, state, count FROM parley_bot_events WHERE job_id = ? ORDER BY id",
     )
     .all(jobId)
 
@@ -48,11 +48,11 @@ describe("a schedule's clock", () => {
     const viaTool = await tool("job_create", brief)
     expect(viaTool.status).toBe(400)
     expect(viaTool.json.error.code).toBe("time_zone_required")
-    expect(h.store.db.query("SELECT COUNT(*) AS n FROM jobs").get()).toEqual({ n: 0 })
+    expect(h.store.db.query("SELECT COUNT(*) AS n FROM parley_jobs").get()).toEqual({ n: 0 })
     // And the table itself has no default to fall back on.
     expect(() =>
       h.store.db.exec(
-        `INSERT INTO jobs (id, bot_id, name, message, cron, enabled, created_by, created_at, updated_at)
+        `INSERT INTO parley_jobs (id, bot_id, name, message, cron, enabled, created_by, created_at, updated_at)
          VALUES ('j_x', '${w.jess.id}', 'n', 'm', '* * * * *', 1, 'owner', 'now', 'now')`,
       ),
     ).toThrow(/NOT NULL/)
@@ -312,7 +312,7 @@ describe("a job's webhook", () => {
     expect(on.json.job.webhook).toBe(true)
     const stored = h.store.db
       .query<{ webhook_key_hash: string }, [string]>(
-        "SELECT webhook_key_hash FROM jobs WHERE id = ?",
+        "SELECT webhook_key_hash FROM parley_jobs WHERE id = ?",
       )
       .get(id)
     expect(stored?.webhook_key_hash).toBe(hashToken(on.json.key))

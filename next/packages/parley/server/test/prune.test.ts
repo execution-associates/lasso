@@ -7,7 +7,11 @@ let h: Harness
 afterEach(() => h.close())
 
 const count = (table: string, where = "1 = 1") =>
-  (h.store.db.query(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).get() as { n: number }).n
+  (
+    h.store.db.query(`SELECT COUNT(*) AS n FROM parley_${table} WHERE ${where}`).get() as {
+      n: number
+    }
+  ).n
 
 async function history(w: ReturnType<typeof world>) {
   const thread = await w.mainThread(w.annToken, "jess")
@@ -88,7 +92,7 @@ describe("pruning", () => {
     // The next look is an hour on, not five seconds on.
     const again = await history(w)
     h.store.db
-      .query("UPDATE asks SET closed_at = '2000-01-01T00:00:00.000Z' WHERE id = ?")
+      .query("UPDATE parley_asks SET closed_at = '2000-01-01T00:00:00.000Z' WHERE id = ?")
       .run(again.answered)
     h.clock.offset += 10_000
     await h.runner.tick()

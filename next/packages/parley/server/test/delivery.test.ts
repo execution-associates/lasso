@@ -139,12 +139,12 @@ describe("identity facts are read when the bot takes the message", () => {
 
       const row = h.store.db
         .query<{ state: string; body: string }, [string]>(
-          "SELECT state, body FROM bot_events WHERE person_id = ?",
+          "SELECT state, body FROM parley_bot_events WHERE person_id = ?",
         )
         .get(w.bob.id)
       expect(row).toEqual({ state: "dropped", body: "" })
       const message = h.store.db
-        .query<{ state: string }, [string]>("SELECT state FROM messages WHERE thread_id = ?")
+        .query<{ state: string }, [string]>("SELECT state FROM parley_messages WHERE thread_id = ?")
         .get(thread)
       expect(message?.state).toBe("failed")
     })

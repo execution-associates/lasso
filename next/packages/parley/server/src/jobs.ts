@@ -198,7 +198,7 @@ export class Jobs {
   private row(botId: string, ref: string): JobRow {
     const row = this.db
       .query<JobRow, [string, string, string]>(
-        `SELECT ${JOB_COLS} FROM jobs j JOIN bots b ON b.id = j.bot_id
+        `SELECT ${JOB_COLS} FROM parley_jobs j JOIN parley_bots b ON b.id = j.bot_id
          WHERE j.bot_id = ? AND (j.id = ? OR j.name = ?) ORDER BY j.id = ?2 DESC LIMIT 1`,
       )
       .get(botId, ref, ref)
@@ -214,8 +214,8 @@ export class Jobs {
   owned(personId: string, jobId: string): { botId: string; job: Job } {
     const row = this.db
       .query<JobRow, [string, string]>(
-        `SELECT ${JOB_COLS} FROM jobs j JOIN bots b ON b.id = j.bot_id
-         JOIN grants g ON g.bot_id = j.bot_id AND g.person_id = ? AND g.owner = 1
+        `SELECT ${JOB_COLS} FROM parley_jobs j JOIN parley_bots b ON b.id = j.bot_id
+         JOIN parley_grants g ON g.bot_id = j.bot_id AND g.person_id = ? AND g.owner = 1
          WHERE j.id = ?`,
       )
       .get(personId, jobId)
@@ -226,7 +226,7 @@ export class Jobs {
   list(botId: string): Job[] {
     return this.db
       .query<JobRow, [string]>(
-        `SELECT ${JOB_COLS} FROM jobs j JOIN bots b ON b.id = j.bot_id WHERE j.bot_id = ? ORDER BY j.name`,
+        `SELECT ${JOB_COLS} FROM parley_jobs j JOIN parley_bots b ON b.id = j.bot_id WHERE j.bot_id = ? ORDER BY j.name`,
       )
       .all(botId)
       .map(toJob)
@@ -259,18 +259,20 @@ export class Jobs {
     const id = newId("j")
     this.store.tx(() => {
       const n = this.db
-        .query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM jobs WHERE bot_id = ?")
+        .query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM parley_jobs WHERE bot_id = ?")
         .get(botId)
       if ((n?.n ?? 0) >= Limits.jobsPerBot) {
         throw new ApiError(409, "too_many_jobs", `A bot has at most ${Limits.jobsPerBot} jobs.`)
       }
-      if (this.db.query("SELECT 1 FROM jobs WHERE bot_id = ? AND name = ?").get(botId, name)) {
+      if (
+        this.db.query("SELECT 1 FROM parley_jobs WHERE bot_id = ? AND name = ?").get(botId, name)
+      ) {
         throw new ApiError(409, "exists", "This bot has a job with that name.")
       }
       const now = this.store.iso()
       this.db
         .query(
-          `INSERT INTO jobs (id, bot_id, name, message, cron, time_zone, enabled, next_run, command, timeout_seconds, created_by, created_at, updated_at)
+          `INSERT INTO parley_jobs (id, bot_id, name, message, cron, time_zone, enabled, next_run, command, timeout_seconds, created_by, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
@@ -298,7 +300,7 @@ export class Jobs {
       const name = patch.name === undefined ? row.name : jobName(patch.name)
       if (
         name !== row.name &&
-        this.db.query("SELECT 1 FROM jobs WHERE bot_id = ? AND name = ?").get(botId, name)
+        this.db.query("SELECT 1 FROM parley_jobs WHERE bot_id = ? AND name = ?").get(botId, name)
       ) {
         throw new ApiError(409, "exists", "This bot has a job with that name.")
       }
@@ -312,7 +314,7 @@ export class Jobs {
       if (command !== null && row.webhook_key_hash !== null) throw watchNoWebhook()
       this.db
         .query(
-          `UPDATE jobs SET name = ?, message = ?, cron = ?, time_zone = ?, enabled = ?, next_run = ?,
+          `UPDATE parley_jobs SET name = ?, message = ?, cron = ?, time_zone = ?, enabled = ?, next_run = ?,
              command = ?, timeout_seconds = ?, updated_at = ? WHERE id = ?`,
         )
         .run(
@@ -331,7 +333,7 @@ export class Jobs {
         // No longer a watch: whatever run it had is nobody's, and its failures are forgotten.
         this.db
           .query(
-            "UPDATE jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL, fail_streak = 0 WHERE id = ?",
+            "UPDATE parley_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL, fail_streak = 0 WHERE id = ?",
           )
           .run(row.id)
       }
@@ -342,11 +344,11 @@ export class Jobs {
   delete(botId: string, ref: string): void {
     this.store.tx(() => {
       const row = this.row(botId, ref)
-      this.db.query("DELETE FROM jobs WHERE id = ?").run(row.id)
+      this.db.query("DELETE FROM parley_jobs WHERE id = ?").run(row.id)
       // What it had queued goes with it.
       this.db
         .query(
-          "UPDATE bot_events SET state = 'dropped', body = '' WHERE job_id = ? AND state IN ('queued', 'claimed')",
+          "UPDATE parley_bot_events SET state = 'dropped', body = '' WHERE job_id = ? AND state IN ('queued', 'claimed')",
         )
         .run(row.id)
     })
@@ -360,7 +362,7 @@ export class Jobs {
     if (row.command !== null) throw watchNoWebhook()
     const key = newToken("pwh")
     this.db
-      .query("UPDATE jobs SET webhook_key_hash = ?, updated_at = ? WHERE id = ?")
+      .query("UPDATE parley_jobs SET webhook_key_hash = ?, updated_at = ? WHERE id = ?")
       .run(hashToken(key), this.store.iso(), row.id)
     return { job: this.get(botId, row.id), path: `/hooks/jobs/${row.id}`, key }
   }
@@ -368,7 +370,7 @@ export class Jobs {
   disableWebhook(botId: string, ref: string): Job {
     const row = this.row(botId, ref)
     this.db
-      .query("UPDATE jobs SET webhook_key_hash = NULL, updated_at = ? WHERE id = ?")
+      .query("UPDATE parley_jobs SET webhook_key_hash = NULL, updated_at = ? WHERE id = ?")
       .run(this.store.iso(), row.id)
     return this.get(botId, row.id)
   }
@@ -382,7 +384,7 @@ export class Jobs {
     const row = key.startsWith("pwh_")
       ? this.db
           .query<JobRow, [string, string]>(
-            `SELECT ${JOB_COLS} FROM jobs j JOIN bots b ON b.id = j.bot_id
+            `SELECT ${JOB_COLS} FROM parley_jobs j JOIN parley_bots b ON b.id = j.bot_id
              WHERE j.id = ? AND j.webhook_key_hash = ?`,
           )
           .get(jobId, hashToken(key))
@@ -398,7 +400,7 @@ export class Jobs {
   private connected(botId: string): boolean {
     const b = this.db
       .query<{ channel_seen_at: number | null }, [string]>(
-        "SELECT channel_seen_at FROM bots WHERE id = ?",
+        "SELECT channel_seen_at FROM parley_bots WHERE id = ?",
       )
       .get(botId)
     return (
@@ -431,13 +433,15 @@ export class Jobs {
       const at = this.store.iso()
       if (!this.connected(row.bot_id)) {
         this.db
-          .query("UPDATE jobs SET last_run = ?, last_status = 'dropped_offline' WHERE id = ?")
+          .query(
+            "UPDATE parley_jobs SET last_run = ?, last_status = 'dropped_offline' WHERE id = ?",
+          )
           .run(now, row.id)
         return undefined
       }
       const waiting = this.db
         .query<{ id: number; body: string }, [string]>(
-          "SELECT id, body FROM bot_events WHERE job_id = ? AND state = 'queued' ORDER BY id LIMIT 1",
+          "SELECT id, body FROM parley_bot_events WHERE job_id = ? AND state = 'queued' ORDER BY id LIMIT 1",
         )
         .get(row.id)
       const f: Firings = waiting
@@ -454,17 +458,17 @@ export class Jobs {
         }
       }
       this.db
-        .query("UPDATE jobs SET last_run = ?, last_status = 'queued' WHERE id = ?")
+        .query("UPDATE parley_jobs SET last_run = ?, last_status = 'queued' WHERE id = ?")
         .run(now, row.id)
       if (waiting) {
         this.db
-          .query("UPDATE bot_events SET count = count + 1, body = ? WHERE id = ?")
+          .query("UPDATE parley_bot_events SET count = count + 1, body = ? WHERE id = ?")
           .run(JSON.stringify(f), waiting.id)
         return waiting.id
       }
       const made = this.db
         .query<{ id: number }, [string, string, string, string]>(
-          `INSERT INTO bot_events (bot_id, kind, job_id, body, state, created_at)
+          `INSERT INTO parley_bot_events (bot_id, kind, job_id, body, state, created_at)
            VALUES (?, 'job', ?, ?, 'queued', ?) RETURNING id`,
         )
         .get(row.bot_id, row.id, JSON.stringify(f), at)
@@ -490,7 +494,7 @@ export class Jobs {
     const now = this.store.clock()
     const due = this.db
       .query<JobRow, [number]>(
-        `SELECT ${JOB_COLS} FROM jobs j JOIN bots b ON b.id = j.bot_id
+        `SELECT ${JOB_COLS} FROM parley_jobs j JOIN parley_bots b ON b.id = j.bot_id
          WHERE j.enabled = 1 AND j.next_run IS NOT NULL AND j.next_run <= ? ORDER BY j.next_run`,
       )
       .all(now)
@@ -499,11 +503,11 @@ export class Jobs {
       const next = nextFire(parseCron(row.cron), now, row.time_zone) ?? null
       // Only the process that moves next_run fires: the claim is this update.
       const mine = this.db
-        .query("UPDATE jobs SET next_run = ? WHERE id = ? AND next_run = ?")
+        .query("UPDATE parley_jobs SET next_run = ? WHERE id = ? AND next_run = ?")
         .run(next, row.id, row.next_run)
       if (mine.changes === 0) continue
       if (now - (row.next_run as number) > this.graceMs) {
-        this.db.query("UPDATE jobs SET last_status = 'missed' WHERE id = ?").run(row.id)
+        this.db.query("UPDATE parley_jobs SET last_status = 'missed' WHERE id = ?").run(row.id)
         continue
       }
       try {
@@ -525,9 +529,9 @@ export class Jobs {
     const now = this.store.clock()
     return this.db
       .query(
-        `UPDATE bot_events SET state = 'dropped', body = ''
+        `UPDATE parley_bot_events SET state = 'dropped', body = ''
          WHERE kind = 'job' AND state = 'queued' AND bot_id IN
-           (SELECT id FROM bots WHERE channel_seen_at IS NULL OR channel_seen_at < ?)`,
+           (SELECT id FROM parley_bots WHERE channel_seen_at IS NULL OR channel_seen_at < ?)`,
       )
       .run(now - this.offlineMs).changes
   }
@@ -537,7 +541,7 @@ export class Jobs {
   private clearRun(jobId: string): void {
     this.db
       .query(
-        "UPDATE jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL WHERE id = ?",
+        "UPDATE parley_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL WHERE id = ?",
       )
       .run(jobId)
   }
@@ -551,19 +555,23 @@ export class Jobs {
     const out = this.store.tx(() => {
       const now = this.store.clock()
       const current = this.db
-        .query<{ run_state: string | null }, [string]>("SELECT run_state FROM jobs WHERE id = ?")
+        .query<{ run_state: string | null }, [string]>(
+          "SELECT run_state FROM parley_jobs WHERE id = ?",
+        )
         .get(row.id)
       if (!current || current.run_state !== null) return "busy" as const
       if (!this.connected(row.bot_id)) {
         this.db
-          .query("UPDATE jobs SET last_run = ?, last_status = 'dropped_offline' WHERE id = ?")
+          .query(
+            "UPDATE parley_jobs SET last_run = ?, last_status = 'dropped_offline' WHERE id = ?",
+          )
           .run(now, row.id)
         return "offline" as const
       }
       const id = newId("run")
       this.db
         .query(
-          "UPDATE jobs SET run_id = ?, run_state = 'queued', run_at = ?, run_trigger = ? WHERE id = ?",
+          "UPDATE parley_jobs SET run_id = ?, run_state = 'queued', run_at = ?, run_trigger = ? WHERE id = ?",
         )
         .run(id, now, trigger, row.id)
       return { id }
@@ -591,7 +599,7 @@ export class Jobs {
     return this.store.tx(() => {
       const row = this.db
         .query<JobRow, [string]>(
-          `SELECT ${JOB_COLS} FROM jobs j JOIN bots b ON b.id = j.bot_id
+          `SELECT ${JOB_COLS} FROM parley_jobs j JOIN parley_bots b ON b.id = j.bot_id
            WHERE j.bot_id = ? AND j.run_state = 'queued' ORDER BY j.run_at LIMIT 1`,
         )
         .get(botId)
@@ -601,7 +609,7 @@ export class Jobs {
         return null
       }
       this.db
-        .query("UPDATE jobs SET run_state = 'running', run_at = ? WHERE id = ?")
+        .query("UPDATE parley_jobs SET run_state = 'running', run_at = ? WHERE id = ?")
         .run(this.store.clock(), row.id)
       return {
         run_id: row.run_id,
@@ -624,7 +632,7 @@ export class Jobs {
     const out = this.store.tx(() => {
       const row = this.db
         .query<JobRow, [string, string]>(
-          `SELECT ${JOB_COLS} FROM jobs j JOIN bots b ON b.id = j.bot_id
+          `SELECT ${JOB_COLS} FROM parley_jobs j JOIN parley_bots b ON b.id = j.bot_id
            WHERE j.bot_id = ? AND j.run_id = ? AND j.run_state = 'running'`,
         )
         .get(botId, r.run_id)
@@ -673,7 +681,7 @@ export class Jobs {
     }
     this.db
       .query(
-        `UPDATE jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL,
+        `UPDATE parley_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL,
            last_run = ?, last_status = ?, last_exit = ?, last_ms = ?, fail_streak = ? WHERE id = ?`,
       )
       .run(this.store.clock(), status, run.exit, run.ms, streak, row.id)
@@ -682,7 +690,7 @@ export class Jobs {
     // written over what is already waiting there.
     const waiting = this.db
       .query<{ id: number; body: string }, [string]>(
-        "SELECT id, body FROM bot_events WHERE job_id = ? AND state = 'queued' ORDER BY id LIMIT 1",
+        "SELECT id, body FROM parley_bot_events WHERE job_id = ? AND state = 'queued' ORDER BY id LIMIT 1",
       )
       .get(row.id)
     const f: Firings = waiting
@@ -701,12 +709,12 @@ export class Jobs {
     f.dropped = dropped
     if (waiting) {
       this.db
-        .query("UPDATE bot_events SET count = ?, body = ? WHERE id = ?")
+        .query("UPDATE parley_bot_events SET count = ?, body = ? WHERE id = ?")
         .run(runs.length + dropped, JSON.stringify(f), waiting.id)
     } else {
       this.db
         .query(
-          "INSERT INTO bot_events (bot_id, kind, job_id, body, state, created_at) VALUES (?, 'job', ?, ?, 'queued', ?)",
+          "INSERT INTO parley_bot_events (bot_id, kind, job_id, body, state, created_at) VALUES (?, 'job', ?, ?, 'queued', ?)",
         )
         .run(row.bot_id, row.id, JSON.stringify(f), at)
     }
@@ -724,15 +732,15 @@ export class Jobs {
     const n = this.store.tx(() => {
       const dropped = this.db
         .query(
-          `UPDATE jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL,
+          `UPDATE parley_jobs SET run_id = NULL, run_state = NULL, run_at = NULL, run_trigger = NULL,
              last_run = ?, last_status = 'dropped_offline'
            WHERE run_state = 'queued' AND (run_at < ? OR bot_id IN
-             (SELECT id FROM bots WHERE channel_seen_at IS NULL OR channel_seen_at < ?))`,
+             (SELECT id FROM parley_bots WHERE channel_seen_at IS NULL OR channel_seen_at < ?))`,
         )
         .run(now, now - this.offlineMs, now - this.offlineMs).changes
       const lost = this.db
         .query<JobRow, [number, number]>(
-          `SELECT ${JOB_COLS} FROM jobs j JOIN bots b ON b.id = j.bot_id
+          `SELECT ${JOB_COLS} FROM parley_jobs j JOIN parley_bots b ON b.id = j.bot_id
            WHERE j.run_state = 'running' AND j.run_at + j.timeout_seconds * 1000 + ? < ?`,
         )
         .all(REPORT_GRACE_MS, now)
@@ -793,7 +801,7 @@ export class Jobs {
     const row = e.job_id
       ? this.db
           .query<JobRow, [string, string]>(
-            `SELECT ${JOB_COLS} FROM jobs j JOIN bots b ON b.id = j.bot_id WHERE j.id = ? AND j.bot_id = ?`,
+            `SELECT ${JOB_COLS} FROM parley_jobs j JOIN parley_bots b ON b.id = j.bot_id WHERE j.id = ? AND j.bot_id = ?`,
           )
           .get(e.job_id, e.bot_id)
       : null
@@ -814,10 +822,10 @@ export class Jobs {
       const threadId = this.store.ensureMainThread(owner.id, e.bot_id)
       const token = newToken("prt")
       // One open key per delivery: a redelivered run gets a new one.
-      this.db.query("DELETE FROM event_tokens WHERE event_id = ?").run(e.id)
+      this.db.query("DELETE FROM parley_event_tokens WHERE event_id = ?").run(e.id)
       this.db
         .query(
-          `INSERT INTO event_tokens (token_hash, event_id, bot_id, person_id, thread_id, job_id, opened_at)
+          `INSERT INTO parley_event_tokens (token_hash, event_id, bot_id, person_id, thread_id, job_id, opened_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(hashToken(token), e.id, e.bot_id, owner.id, threadId, row.id, this.store.clock())

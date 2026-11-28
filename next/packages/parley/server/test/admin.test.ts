@@ -80,7 +80,7 @@ describe("the door", () => {
   })
 
   test("with no admin token made, nothing opens it", async () => {
-    h.store.db.query("DELETE FROM settings WHERE key = 'admin_token_hash'").run()
+    h.store.db.query("DELETE FROM parley_settings WHERE key = 'admin_token_hash'").run()
     expect((await admin("GET", "/overview")).status).toBe(401)
     expect(
       (await admin("GET", "/overview", undefined, { Authorization: "Bearer pa_" })).status,
@@ -93,7 +93,9 @@ describe("the door", () => {
   test("the token is kept as its hash, and making a new one ends the old", async () => {
     expect(token).toMatch(/^pa_[A-Za-z0-9_-]{43}$/)
     expect(h.store.setting("admin_token_hash")).toBe(hashToken(token))
-    expect(JSON.stringify(h.store.db.query("SELECT * FROM settings").all())).not.toContain(token)
+    expect(JSON.stringify(h.store.db.query("SELECT * FROM parley_settings").all())).not.toContain(
+      token,
+    )
     const next = h.store.setAdminToken()
     expect((await admin("GET", "/overview")).status).toBe(401)
     token = next
@@ -342,7 +344,7 @@ describe("provisioning a bot without the CLI", () => {
     expect((await h.call(device.token, "GET", "/v1/asks?state=all")).json.asks).toEqual([])
     expect(existsSync(join(files, file))).toBe(false)
     const count = (table: string) =>
-      (h.store.db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n
+      (h.store.db.query(`SELECT COUNT(*) AS n FROM parley_${table}`).get() as { n: number }).n
     expect([count("jobs"), count("asks"), count("attachments"), count("bot_tokens")]).toEqual([
       0, 0, 0, 1,
     ])
@@ -405,6 +407,8 @@ describe("bot presence, for the people who hold the bot", () => {
     // Someone who does not hold the bot heard none of it.
     await expect(stranger.next(200)).rejects.toThrow()
     stranger.close()
-    expect(h.store.db.query("SELECT 1 FROM events WHERE person_id = ?").all(cy.id)).toHaveLength(0)
+    expect(
+      h.store.db.query("SELECT 1 FROM parley_events WHERE person_id = ?").all(cy.id),
+    ).toHaveLength(0)
   })
 })
