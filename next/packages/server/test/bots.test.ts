@@ -278,3 +278,22 @@ test("a bot's profile reaches its session's environment", async () => {
   expect(env("plain")).toBeUndefined()
   expect(() => bots.save({ name: "x", folder: "/b", profile: "Bad Name" })).toThrow()
 })
+
+test("a bot with several channels loads them all, its main one first, each once", () => {
+  const { bots } = world()
+  const saved = bots.save({
+    name: "many",
+    folder: "/bots/many",
+    channel: "parley",
+    channels: ["gmail-channel", "parley", "hotline"],
+    ownMcpOnly: false,
+  })
+  expect(botArgv(saved, false)).toEqual([
+    "claude",
+    "--dangerously-load-development-channels",
+    "server:parley",
+    "server:gmail-channel",
+    "server:hotline",
+  ])
+  expect(() => bots.save({ name: "x", folder: "/b", channels: ["bad name"] })).toThrow()
+})

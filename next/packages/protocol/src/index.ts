@@ -131,6 +131,11 @@ export const BotSpec = Schema.Struct({
   profile: Schema.optional(Schema.NullOr(Schema.String)),
   /** The server in the bot's `.mcp.json` that is its channel, such as `parley`. */
   channel: Schema.NullOr(Schema.String),
+  /**
+   * Further servers in the bot's `.mcp.json` that are channels too: a mail
+   * channel, a chat bridge. Each pushes events into the session as `channel` does.
+   */
+  channels: Schema.optional(Schema.Array(Schema.String)),
   /** Extra arguments for `claude`. */
   args: Schema.Array(Schema.String),
   /**
