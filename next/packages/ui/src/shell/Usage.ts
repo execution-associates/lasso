@@ -203,7 +203,7 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
     )
     .attr("aria-label", "Usage")
     .children(
-      h.div.class("usage-metrics flex min-w-0 flex-1 items-center").children(
+      h.div.class("usage-metrics flex min-w-0 flex-1 items-center gap-6 max-lg:gap-4").children(
         // Claude Code's quotas only; a server that cannot read them shows a dash.
         Provider(
           h,
