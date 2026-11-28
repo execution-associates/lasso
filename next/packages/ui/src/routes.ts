@@ -18,7 +18,7 @@ export type SettingsSection = typeof SettingsSection.Type
 
 /**
  * The app's URLs, in the path. An agent's id is its herdr name, else its
- * address with the machine's slash made a tilde (`minime~t7`), so it is one
+ * address with the machine's slash made a tilde (`laptop~t7`), so it is one
  * segment.
  */
 export const AppRoute = Route.union({

@@ -127,13 +127,13 @@ describe("an agent's dialog", () => {
 describe("names and groups", () => {
   it("groups by the project label, else the folder, ~ for a home", () => {
     expect(projectOf(terminal("t1", { labels: { "lasso.project": "lasso" } }))).toBe("lasso")
-    expect(projectOf(terminal("t1", { cwd: "/home/stephan/projects/chat" }))).toBe("chat")
-    expect(folderName("/home/stephan")).toBe("~")
-    expect(folderName("/home/stephan/x")).toBe("x")
+    expect(projectOf(terminal("t1", { cwd: "/home/you/projects/chat" }))).toBe("chat")
+    expect(folderName("/home/you")).toBe("~")
+    expect(folderName("/home/you/x")).toBe("x")
   })
 
   it("names another machine's group after the project, so it never joins this one's", () => {
-    expect(projectOf(terminal("minime/t2", { cwd: "/Users/s/app" }))).toBe("app · minime")
+    expect(projectOf(terminal("laptop/t2", { cwd: "/Users/s/app" }))).toBe("app · laptop")
     const groups = byProject([
       terminal("t1", { cwd: "/home/s" }),
       terminal("t2", { cwd: "/w/app" }),
@@ -144,9 +144,9 @@ describe("names and groups", () => {
 
   it("gives an agent an id that is one path segment", () => {
     expect(idOf(terminal("t7", { name: "fix-login" }))).toBe("fix-login")
-    expect(idOf(terminal("minime/t7", { name: null }))).toBe("minime~t7")
-    const fleet = world(terminal("minime/t7", { name: null }))
-    expect(agentById(fleet, "minime~t7")?.address).toBe("minime/t7")
+    expect(idOf(terminal("laptop/t7", { name: null }))).toBe("laptop~t7")
+    const fleet = world(terminal("laptop/t7", { name: null }))
+    expect(agentById(fleet, "laptop~t7")?.address).toBe("laptop/t7")
   })
 
   it("titles a terminal by its title, else its name or program", () => {
@@ -223,8 +223,8 @@ describe("bots in the fleet", () => {
   })
 
   it("says where a bot runs and how lasso reaches that machine", () => {
-    expect(whereOf({ ...spec, machine: "eba-box" }, "titan")).toBe("eba-box")
-    expect(whereOf(spec, "titan")).toBe("titan")
+    expect(whereOf({ ...spec, machine: "eba-box" }, "devbox")).toBe("eba-box")
+    expect(whereOf(spec, "devbox")).toBe("devbox")
     const machines = [
       { name: "eba-box", target: "eba-box", via: false },
       { name: "odd", target: "fly ssh console -C", via: true },

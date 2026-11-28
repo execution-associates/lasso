@@ -27,7 +27,7 @@ import { AppMessage } from "./messages.ts"
 import { agentRoute, nowRoute } from "./routes.ts"
 
 const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
-  core: "titan",
+  core: "devbox",
   connected: true,
   terminals,
 })

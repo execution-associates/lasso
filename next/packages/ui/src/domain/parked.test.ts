@@ -25,7 +25,7 @@ describe("parked agents", () => {
     }
     expect(projectOfParked(parked)).toBe("app")
     expect(projectOfParked({ ...parked, labels: { "lasso.project": "demo" } })).toBe("demo")
-    expect(projectOfParked({ ...parked, cwd: "/home/stephan" })).toBe("~")
+    expect(projectOfParked({ ...parked, cwd: "/home/you" })).toBe("~")
     expect(projectOfParked({ ...parked, machine: "box" })).toBe("app · box")
   })
 

@@ -36,7 +36,7 @@ import { shownWorld, viewOf } from "./model.ts"
 import { agentRoute, AppRoute, botRoute, nowRoute, settingsRoute, threadRoute } from "./routes.ts"
 
 const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
-  core: "titan",
+  core: "devbox",
   connected: true,
   terminals,
 })
@@ -84,7 +84,7 @@ describe("the app", () => {
       const urls = [
         [nowRoute, "/now"],
         [agentRoute("fix-login"), "/agent/fix-login"],
-        [agentRoute("minime~t7", "changes"), "/agent/minime~t7/changes"],
+        [agentRoute("laptop~t7", "changes"), "/agent/laptop~t7/changes"],
         [botRoute("stub"), "/bot/stub/threads"],
         [botRoute("stub", "jobs"), "/bot/stub/jobs"],
         [threadRoute("stub", "t_9"), "/bot/stub/threads/t_9"],
@@ -305,13 +305,13 @@ describe("the app", () => {
         prompt: "Fix login",
         project: "app",
         cwd: "/w/app",
-        branch: "stephan/fix-login-ab12",
+        branch: "you/fix-login-ab12",
         base: "origin/main",
         worktree: true,
-        machine: "titan",
+        machine: "devbox",
         profile: "",
         command: "",
-        prefix: "stephan",
+        prefix: "you",
         pickedProfile: "",
       })
       s.send(created)
@@ -324,7 +324,7 @@ describe("the app", () => {
         title: "Fix login",
         machine: null,
         profile: null,
-        branch: "stephan/fix-login-ab12",
+        branch: "you/fix-login-ab12",
         base: "origin/main",
         scratch: false,
       })
@@ -347,7 +347,7 @@ describe("the app", () => {
             project: "/w/app",
             for_project: "/w/app",
             base: "origin/main",
-            prefix: "stephan",
+            prefix: "you",
           },
         },
       )

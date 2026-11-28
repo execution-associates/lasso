@@ -32,7 +32,7 @@ export const attention = (terminal: Terminal): Attention => {
   }
 }
 
-/** The machine a terminal is on, from its address (`minime/t7`), or null for this one. */
+/** The machine a terminal is on, from its address (`laptop/t7`), or null for this one. */
 export const machineOf = (address: string): string | null => {
   const slash = address.lastIndexOf("/")
   return slash > 0 ? address.slice(0, slash) : null

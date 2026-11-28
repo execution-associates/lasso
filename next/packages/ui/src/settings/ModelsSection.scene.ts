@@ -28,7 +28,7 @@ const deepseek: Provider = {
   name: "deepseek",
   baseUrl: "https://api.deepseek.com",
   api: "openai-chat",
-  key: "op://titan/deepseek/key",
+  key: "op://vault/deepseek/key",
   models: [{ id: "v4", contextWindow: 1_000_000, maxOutputTokens: 65536, reasoning: true }],
 }
 

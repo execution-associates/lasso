@@ -142,7 +142,7 @@ export const ProjectsSection = Html.component({
           h.input
             .id(h.id("path"))
             .class(fieldClass("flex-1 font-mono"))
-            .attr("placeholder", "/home/stephan/projects")
+            .attr("placeholder", "~/projects")
             .attr("autocomplete", "off")
             .attr("autocapitalize", "none")
             .attr("spellcheck", "false")
