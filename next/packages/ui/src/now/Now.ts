@@ -1,6 +1,7 @@
-import { Command, Component, UiSchema } from "@effect/ui"
+import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Schema, Stream } from "effect"
+import { request } from "../api.ts"
 import {
   asking,
   asksTrust,
@@ -8,6 +9,7 @@ import {
   botOf,
   botsRunning,
   finished,
+  parkable,
   projectOf,
   questionOf,
   quiet,
@@ -17,6 +19,7 @@ import {
   titleOf,
   working,
 } from "../domain/fleet.ts"
+import { ago, Parked, parkedNotice, projectOfParked } from "../domain/parked.ts"
 import { Project, projectChoices, projectLabel } from "../domain/projects.ts"
 import { remember, remembered } from "../storage.ts"
 
@@ -64,6 +67,26 @@ export const NowMessage = UiSchema.TaggedEnum({
   SubmittedAgent: {},
   SucceededStartAgent: { address: Schema.NullOr(Schema.String) },
   FailedStartAgent: { reason: Schema.String },
+  ClickedPark: { address: Schema.String },
+  SucceededParkTerminal: {},
+  FailedParkTerminal: { reason: Schema.String },
+  ClickedParkQuiet: {},
+  CompletedParkQuiet: {
+    parked: Schema.Number,
+    refused: Schema.Number,
+    reason: Schema.NullOr(Schema.String),
+  },
+  Ticked: {},
+  SucceededListParked: { parked: Schema.Array(Parked), now: Schema.Number },
+  FailedListParked: {},
+  ClickedParked: {},
+  ClickedResume: { id: Schema.Number },
+  SucceededResumeParked: { id: Schema.Number, address: Schema.String },
+  FailedResumeParked: { reason: Schema.String },
+  ClickedForget: { id: Schema.Number },
+  ClickedKeepParked: {},
+  ClickedConfirmForget: { id: Schema.Number },
+  CompletedForgetParked: { reason: Schema.NullOr(Schema.String) },
 })
 
 export const NowEvents = UiSchema.TaggedEnum({
@@ -73,6 +96,8 @@ export const NowEvents = UiSchema.TaggedEnum({
   RequestedDismiss: { address: Schema.String },
   /** An agent was started; its terminal's address, when lasso knows it. */
   StartedAgent: { address: Schema.NullOr(Schema.String) },
+  /** A parked agent is back, in a new terminal. */
+  ResumedAgent: { address: Schema.String },
 })
 
 const post = async (
@@ -165,6 +190,85 @@ export const TrustFolder = Command.make(
     }),
 )
 
+/** Ends an agent's terminal and keeps what brings it back. */
+export const ParkTerminal = Command.make(
+  "now/ParkTerminal",
+  { args: { terminal: Schema.String } },
+  (body) =>
+    Effect.promise(async () => {
+      const answer = await request("POST", "/api/terminals/park", body)
+      return answer.ok
+        ? NowMessage.SucceededParkTerminal()
+        : NowMessage.FailedParkTerminal({ reason: answer.reason })
+    }),
+)
+
+/** Parks each terminal in turn and counts how it went; one refusal stops none of the rest. */
+export const ParkQuiet = Command.make(
+  "now/ParkQuiet",
+  { args: { terminals: Schema.Array(Schema.String) } },
+  ({ terminals }) =>
+    Effect.promise(async () => {
+      let parked = 0
+      let reason: string | null = null
+      for (const terminal of terminals) {
+        const answer = await request("POST", "/api/terminals/park", { terminal })
+        if (answer.ok) parked += 1
+        else reason ??= answer.reason
+      }
+      return NowMessage.CompletedParkQuiet({
+        parked,
+        refused: terminals.length - parked,
+        reason,
+      })
+    }),
+)
+
+const decodeParked = Schema.decodeUnknownSync(Schema.Struct({ parked: Schema.Array(Parked) }))
+
+/** Reads the parked agents, and the time, which says how long each has been there. */
+export const ListParked = Command.make("now/ListParked", {}, () =>
+  Effect.promise(async () => {
+    const answer = await request("GET", "/api/parked")
+    if (!answer.ok) return NowMessage.FailedListParked()
+    try {
+      return NowMessage.SucceededListParked({
+        parked: decodeParked(answer.body).parked,
+        now: Date.now(),
+      })
+    } catch {
+      return NowMessage.FailedListParked()
+    }
+  }),
+)
+
+export const ResumeParked = Command.make(
+  "now/ResumeParked",
+  { args: { id: Schema.Number } },
+  ({ id }) =>
+    Effect.promise(async () => {
+      const answer = await request("POST", `/api/parked/${id}/resume`)
+      if (!answer.ok) return NowMessage.FailedResumeParked({ reason: answer.reason })
+      const address = (answer.body as { readonly address?: unknown }).address
+      return typeof address === "string"
+        ? NowMessage.SucceededResumeParked({ id, address })
+        : NowMessage.FailedResumeParked({ reason: "lasso's answer made no sense" })
+    }),
+)
+
+export const ForgetParked = Command.make(
+  "now/ForgetParked",
+  { args: { id: Schema.Number } },
+  ({ id }) =>
+    Effect.promise(async () => {
+      const answer = await request("DELETE", `/api/parked/${id}`)
+      return NowMessage.CompletedForgetParked({ reason: answer.ok ? null : answer.reason })
+    }),
+)
+
+/** How often the parked list is read again, so one parked elsewhere shows up. */
+export const parkedEvery = "15 seconds"
+
 const decodeProjects = Schema.decodeUnknownSync(Schema.Struct({ projects: Schema.Array(Project) }))
 
 export const ListProjects = Command.make("now/ListProjects", {}, () =>
@@ -225,6 +329,17 @@ const NowModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   /** Something worth one quiet line, such as a worktree a close left behind. */
   notice: Schema.NullOr(Schema.String),
+  /** The parked agents, as the server last listed them, and when that was. */
+  parked: Schema.Array(Parked),
+  now: Schema.Number,
+  /** Whether the parked list is unfolded. */
+  parkedOpen: Schema.Boolean,
+  /** The parked agent on its way back; nothing else resumes meanwhile. */
+  resuming: Schema.NullOr(Schema.Number),
+  /** The parked agent whose forgetting waits for a second press. */
+  forgetting: Schema.NullOr(Schema.Number),
+  /** Whether a round of parking is under way. */
+  parking: Schema.Boolean,
 })
 type NowModel = typeof NowModel.Type
 
@@ -264,7 +379,15 @@ export const Now = Html.component({
       starting: false,
       error: null,
       notice: null,
-    }).run(ListProjects.make()),
+      parked: [],
+      now: 0,
+      parkedOpen: false,
+      resuming: null,
+      forgetting: null,
+      parking: false,
+    })
+      .run(ListProjects.make())
+      .run(ListParked.make()),
   update: {
     ClickedOpen: ($, { address }) => $.emit(NowEvents.RequestedOpen({ address })),
     ClickedDismiss: ($, { address }) => $.emit(NowEvents.RequestedDismiss({ address })),
@@ -368,6 +491,46 @@ export const Now = Html.component({
     SucceededStartAgent: ($, { address }) =>
       $.evolve({ starting: false, prompt: "" }).emit(NowEvents.StartedAgent({ address })),
     FailedStartAgent: ($, { reason }) => $.evolve({ starting: false, error: reason }),
+    ClickedPark: ($, { address }) =>
+      $.evolve({ error: null, notice: null }).run(ParkTerminal.make({ terminal: address })),
+    SucceededParkTerminal: ($) => $.run(ListParked.make()),
+    FailedParkTerminal: ($, { reason }) => $.evolve({ error: reason }),
+    ClickedParkQuiet: ($) => {
+      const terminals = quiet($.props.terminals, $.props.seen)
+        .filter(parkable)
+        .map((terminal) => terminal.address)
+      return $.model.parking || terminals.length === 0
+        ? $.model
+        : $.evolve({ parking: true, error: null, notice: null }).run(ParkQuiet.make({ terminals }))
+    },
+    CompletedParkQuiet: ($, { parked, refused, reason }) =>
+      $.evolve({ parking: false, notice: parkedNotice(parked, refused, reason) }).run(
+        ListParked.make(),
+      ),
+    Ticked: ($) => $.run(ListParked.make()),
+    SucceededListParked: ($, { parked, now }) =>
+      $.evolve({
+        parked,
+        now,
+        forgetting: (id) => (parked.some((one) => one.id === id) ? id : null),
+      }),
+    FailedListParked: ($) => $.model,
+    ClickedParked: ($) => $.evolve({ parkedOpen: (open) => !open, forgetting: null }),
+    ClickedResume: ($, { id }) =>
+      $.model.resuming !== null
+        ? $.model
+        : $.evolve({ resuming: id, forgetting: null, error: null }).run(ResumeParked.make({ id })),
+    SucceededResumeParked: ($, { id, address }) =>
+      $.evolve({ resuming: null, parked: (all) => all.filter((one) => one.id !== id) }).emit(
+        NowEvents.ResumedAgent({ address }),
+      ),
+    FailedResumeParked: ($, { reason }) =>
+      $.evolve({ resuming: null, error: reason }).run(ListParked.make()),
+    ClickedForget: ($, { id }) => $.evolve({ forgetting: id }),
+    ClickedKeepParked: ($) => $.evolve({ forgetting: null }),
+    ClickedConfirmForget: ($, { id }) =>
+      $.evolve({ forgetting: null, error: null }).run(ForgetParked.make({ id })),
+    CompletedForgetParked: ($, { reason }) => $.evolve({ error: reason }).run(ListParked.make()),
   },
   subscriptions: ({ props }) => [
     props.active &&
@@ -380,6 +543,13 @@ export const Now = Html.component({
           message: NowMessage.PressedDigit({ digit }),
         })),
       ]),
+    props.active &&
+      Subscription.make("parked", parkedEvery, (every) =>
+        Stream.tick(every).pipe(
+          Stream.drop(1),
+          Stream.map(() => NowMessage.Ticked()),
+        ),
+      ),
   ],
   view: (h, model) => {
     const { terminals, seen } = h.props
@@ -388,6 +558,7 @@ export const Now = Html.component({
     const cards = [...questions, ...done]
     const busy = working(terminals)
     const idle = quiet(terminals, seen)
+    const parkableIdle = idle.filter(parkable)
     const bots = botsRunning(terminals)
     const keyed = questions.find((terminal) => questionOf(terminal))
     const choices = choicesOf(model)
@@ -446,6 +617,13 @@ export const Now = Html.component({
                 .on("click", NowMessage.ClickedDismiss({ address: terminal.address }))
                 .children("Dismiss", terminal === done[0] && h.kbd.children("d")),
             !asks &&
+              parkable(terminal) &&
+              h.button
+                .class("action action-quiet")
+                .attr("aria-label", `Park ${titleOf(terminal)}`)
+                .on("click", NowMessage.ClickedPark({ address: terminal.address }))
+                .children("Park"),
+            !asks &&
               startedByLasso(terminal) &&
               h.button
                 .class("action action-quiet")
@@ -470,12 +648,62 @@ export const Now = Html.component({
               h.span.class("row-text").children(terminal.status?.msg ?? terminal.program ?? ""),
             ),
           closable &&
+            parkable(terminal) &&
+            h.button
+              .class("row-close row-park")
+              .attr("aria-label", `Park ${titleOf(terminal)}`)
+              .on("click", NowMessage.ClickedPark({ address: terminal.address }))
+              .children("Park"),
+          closable &&
             startedByLasso(terminal) &&
             h.button
               .class("row-close")
               .attr("aria-label", `Close ${titleOf(terminal)}`)
               .on("click", NowMessage.ClickedClose({ address: terminal.address }))
               .children("Close"),
+        )
+
+    const parkedRow = (parked: Parked) =>
+      h.li
+        .key(String(parked.id))
+        .class("row parked-row")
+        .children(
+          h.div.class("parked-what").children(
+            h.span.class("dot"),
+            h.span.class("row-who").children(`${projectOfParked(parked)} · ${parked.title}`),
+            // The question takes the summary's place, so neither is cut short.
+            model.forgetting === parked.id
+              ? h.span
+                  .class("row-text parked-confirm")
+                  .children(`Forget ${parked.title}? Its conversation stays in its folder.`)
+              : [
+                  h.span.class("row-text").children(parked.summary ?? "No summary."),
+                  h.span.class("parked-ago").children(ago(model.now, parked.parkedMs)),
+                ],
+          ),
+          model.forgetting === parked.id
+            ? [
+                h.button
+                  .class("row-close row-forget")
+                  .on("click", NowMessage.ClickedConfirmForget({ id: parked.id }))
+                  .children("Forget"),
+                h.button
+                  .class("row-close row-park")
+                  .on("click", NowMessage.ClickedKeepParked())
+                  .children("Keep"),
+              ]
+            : [
+                h.button
+                  .class("row-close row-park")
+                  .attr("aria-label", `Resume ${parked.title}`)
+                  .on("click", NowMessage.ClickedResume({ id: parked.id }))
+                  .children(model.resuming === parked.id ? "Resuming…" : "Resume"),
+                h.button
+                  .class("row-close")
+                  .attr("aria-label", `Forget ${parked.title}`)
+                  .on("click", NowMessage.ClickedForget({ id: parked.id }))
+                  .children("Forget…"),
+              ],
         )
 
     return h.div.class("now").children(
@@ -491,8 +719,32 @@ export const Now = Html.component({
       h.section.class("now-lists").children(
         h.h3.class("now-sub").children(`Working · ${busy.length}`),
         busy.map((terminal) => row(terminal, false)),
-        h.h3.class("now-sub").children(`Quiet · ${idle.length}`),
+        h.div.class("now-subhead").children(
+          h.h3.class("now-sub").children(`Quiet · ${idle.length}`),
+          parkableIdle.length > 0 &&
+            h.button
+              .class("now-subaction")
+              .on("click", NowMessage.ClickedParkQuiet())
+              .children(model.parking ? "Parking…" : "Park all quiet"),
+        ),
         idle.map((terminal) => row(terminal, true)),
+        // Silent until something is parked, and folded until asked for.
+        model.parked.length > 0 &&
+          h.h3.class("now-sub").children(
+            h.button
+              .class("now-fold")
+              .attr("aria-expanded", model.parkedOpen ? "true" : "false")
+              .attr("aria-controls", h.id("parked"))
+              .on("click", NowMessage.ClickedParked())
+              .children(`Parked · ${model.parked.length}`),
+          ),
+        model.parked.length > 0 &&
+          model.parkedOpen &&
+          h.ul
+            .class("parked")
+            .id(h.id("parked"))
+            .attr("aria-label", "Parked agents")
+            .children(model.parked.map(parkedRow)),
         // Silent until there is a bot to list.
         bots.length > 0 && h.h3.class("now-sub").children(`Bots · ${bots.length}`),
         bots.map((terminal) => row(terminal, false)),

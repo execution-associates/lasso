@@ -39,6 +39,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedDismissNow: { address: Schema.String },
   StartedAgentNow: { address: Schema.NullOr(Schema.String) },
   RequestedFocusDeck: { address: Schema.String },
+  ResumedAgentNow: { address: Schema.String },
   ChangedVisibility: { visible: Schema.Boolean },
   TickedSeen: {},
   SucceededLoadSeen: { marks: Schema.Number, seen: SeenMarks },
@@ -217,7 +218,11 @@ export const App = Html.component({
         address !== null &&
         fleet.terminals.some((terminal) => terminal.live && terminal.address === address)
       const awaiting = $.model.awaiting
-      const next = $.evolve({ fleet, awaiting: present(awaiting) ? null : awaiting })
+      // One that ended before it was ever seen live is not waited for any longer.
+      const ended = fleet.terminals.some(
+        (terminal) => !terminal.live && terminal.address === awaiting,
+      )
+      const next = $.evolve({ fleet, awaiting: present(awaiting) || ended ? null : awaiting })
       if (present(awaiting)) return next.run(go(terminalRoute(awaiting)))
       const route = $.model.route
       // A terminal that is gone has no stage to be on.
@@ -247,6 +252,8 @@ export const App = Html.component({
         : $.model
     },
     StartedAgentNow: ($, { address }) => $.evolve({ awaiting: address }),
+    // Its new terminal goes on stage once the fleet lists it.
+    ResumedAgentNow: ($, { address }) => $.evolve({ awaiting: address }),
     ChangedVisibility: ($, { visible }) =>
       visible && !$.model.visible
         ? $.evolve({ visible }).run(LoadSeen.make({ marks: $.model.marks }))
@@ -335,6 +342,7 @@ export const App = Html.component({
                 RequestedOpen: ({ address }) => AppMessage.RequestedOpenNow({ address }),
                 RequestedDismiss: ({ address }) => AppMessage.RequestedDismissNow({ address }),
                 StartedAgent: ({ address }) => AppMessage.StartedAgentNow({ address }),
+                ResumedAgent: ({ address }) => AppMessage.ResumedAgentNow({ address }),
               },
             }),
           ),

@@ -5,15 +5,21 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { blocked, bot, done, lassos, terminal, working } from "../domain/fleet.fixtures.ts"
 import type { Terminal } from "../domain/fleet.ts"
+import type { Parked } from "../domain/parked.ts"
 import {
   Answer,
   CloseTerminal,
+  ForgetParked,
+  ListParked,
   ListProjects,
   Now,
   NowEvents,
   NowMessage,
+  ParkQuiet,
+  ParkTerminal,
   RememberCheckout,
   RememberProject,
+  ResumeParked,
   StartAgent,
   TrustFolder,
 } from "./Now.ts"
@@ -21,13 +27,32 @@ import {
 const question = "answer: Tea or coffee? (Tea · Coffee · Water)"
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 
-const scene = (terminals: ReadonlyArray<Terminal>, seen: Record<string, number> = {}) =>
+/** When the parked list was read, in every scene. */
+const now = 10_000_000
+
+const listed = (parked: ReadonlyArray<Parked>) => NowMessage.SucceededListParked({ parked, now })
+
+const parkedAgent = (id: number, title: string, minutesAgo: number): Parked => ({
+  id,
+  title,
+  cwd: `/work/${title}`,
+  machine: null,
+  labels: { "lasso.kind": "agent", "lasso.project": "app" },
+  summary: `${title} is done`,
+  parkedMs: now - minutesAgo * 60_000,
+})
+
+const scene = (
+  terminals: ReadonlyArray<Terminal>,
+  seen: Record<string, number> = {},
+  parked: ReadonlyArray<Parked> = [],
+) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(Now, { terminals, seen, active: true })
     s.resolve(
       ListProjects,
       NowMessage.SucceededListProjects({ projects: [{ name: "app", path: "/work/app" }] }),
-    )
+    ).resolve(ListParked, listed(parked))
     return s
   })
 
@@ -83,7 +108,10 @@ describe("Now", () => {
         seen: {},
         active: false,
       })
-      s.resolve(ListProjects, NowMessage.FailedListProjects())
+      s.resolve(ListProjects, NowMessage.FailedListProjects()).resolve(
+        ListParked,
+        NowMessage.FailedListParked(),
+      )
       assert.throws(() => s.fireDocument("keydown", { key: "1" }))
     }),
   )
@@ -116,6 +144,128 @@ describe("Now", () => {
       s.resolve(CloseTerminal, NowMessage.FailedCloseTerminal({ reason: "could not close" }))
         .expect(HtmlLocator.role("alert"))
         .toHaveText("could not close")
+    }),
+  )
+
+  it.effect("Park is offered only for lasso's own agents that are not working", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([
+        done("mine-done", 1, { labels: lassos }),
+        done("theirs-done", 2),
+        terminal("mine-quiet", { labels: lassos }),
+        terminal("theirs-quiet", { labels: { where: "stephan / foo" } }),
+        terminal("a-shell", { labels: { "lasso.kind": "shell" } }),
+        { ...blocked("mine-asking", 3, question), labels: lassos },
+        { ...working("mine-working"), labels: lassos },
+        bot("stub", "b1", done("b1", 4)),
+      ])
+      for (const name of ["mine-done", "mine-quiet"]) {
+        s.expect(button(`Park ${name}`)).toExist()
+      }
+      for (const name of [
+        "theirs-done",
+        "theirs-quiet",
+        "a-shell",
+        "mine-asking",
+        "mine-working",
+        "stub",
+      ]) {
+        s.expect(button(`Park ${name}`)).toBeAbsent()
+      }
+      s.click(button("Park mine-quiet")).expectExact(ParkTerminal)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { terminal: "mine-quiet" })
+      s.resolve(ParkTerminal, NowMessage.FailedParkTerminal({ reason: "it is working" }))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("it is working")
+      // A park that lands reads the list again, and the heading counts it.
+      s.click(button("Park mine-done"))
+        .resolve(ParkTerminal, NowMessage.SucceededParkTerminal())
+        .resolve(ListParked, listed([parkedAgent(1, "mine-done", 0)]))
+        .expect(button("Parked · 1"))
+        .toHaveAttribute("aria-expanded", "false")
+    }),
+  )
+
+  it.effect("Park all quiet parks lasso's quiet agents and says how many", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([
+        terminal("q1", { labels: lassos }),
+        terminal("q2", { labels: lassos }),
+        terminal("theirs"),
+        { ...working("busy"), labels: lassos },
+        done("finished", 1, { labels: lassos }),
+      ])
+      s.click(button("Park all quiet")).expectExact(ParkQuiet)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { terminals: ["q1", "q2"] })
+      s.resolve(ParkQuiet, NowMessage.CompletedParkQuiet({ parked: 2, refused: 0, reason: null }))
+        .resolve(ListParked, listed([parkedAgent(1, "q1", 0), parkedAgent(2, "q2", 0)]))
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Parked 2 agents.")
+    }),
+  )
+
+  it.effect("Park all quiet is not offered when no quiet terminal is lasso's agent", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([terminal("theirs"), { ...working("busy"), labels: lassos }])
+      s.expect(button("Park all quiet")).toBeAbsent()
+    }),
+  )
+
+  it.effect("the parked list is folded with its count, and a resumed agent leaves it", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([], {}, [parkedAgent(1, "tidy", 5), parkedAgent(2, "report", 180)])
+      const list = HtmlLocator.role("list", { name: "Parked agents" })
+      s.expect(button("Parked · 2"))
+        .toHaveAttribute("aria-expanded", "false")
+        .expect(list)
+        .toBeAbsent()
+        .click(button("Parked · 2"))
+        .expect(list)
+        .toHaveText(/app · tidy.*tidy is done.*5 min ago.*app · report.*report is done.*3 h ago/s)
+      s.click(button("Resume tidy")).expectExact(ResumeParked)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { id: 1 })
+      // One at a time: a second press while the first is on its way does nothing.
+      s.keepPending(ResumeParked).click(button("Resume report"))
+      assert.strictEqual(s.pending.length, 1)
+      s.resolve(ResumeParked, NowMessage.SucceededResumeParked({ id: 1, address: "t9" }))
+        .emitted(NowEvents.ResumedAgent({ address: "t9" }))
+        .expect(button("Parked · 1"))
+        .toExist()
+        .expect(button("Resume tidy"))
+        .toBeAbsent()
+        .expect(button("Resume report"))
+        .toExist()
+    }),
+  )
+
+  it.effect("a resume the server refuses says why and keeps the agent parked", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([], {}, [parkedAgent(1, "tidy", 5)])
+      s.click(button("Parked · 1"))
+        .click(button("Resume tidy"))
+        .resolve(ResumeParked, NowMessage.FailedResumeParked({ reason: "its folder is gone" }))
+        .resolve(ListParked, listed([parkedAgent(1, "tidy", 5)]))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("its folder is gone")
+        .expect(button("Resume tidy"))
+        .toExist()
+    }),
+  )
+
+  it.effect("Forget asks once, inline, before it forgets", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([], {}, [parkedAgent(1, "tidy", 5)])
+      s.click(button("Parked · 1")).click(button("Forget tidy")).expectNone()
+      s.expect(HtmlLocator.role("list", { name: "Parked agents" })).toHaveText(
+        /Forget tidy\? Its conversation stays in its folder\./,
+      )
+      s.click(button("Keep")).expectNone()
+      s.click(button("Forget tidy")).click(button("Forget")).expectExact(ForgetParked)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { id: 1 })
+      s.resolve(ForgetParked, NowMessage.CompletedForgetParked({ reason: null }))
+        .resolve(ListParked, listed([]))
+        .expect(button(/Parked/))
+        .toBeAbsent()
     }),
   )
 
