@@ -1,4 +1,3 @@
-import { HtmlCommand } from "@effect/ui/html"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
@@ -9,8 +8,8 @@ import { AnswerAsk, AskCard, AskCardEvents, AskCardMessage, DropAsk, ReopenAsk }
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 
-const scene = (shown: Ask, keyed = false) =>
-  HtmlScene.make(AskCard, { ask: shown, first: true, keyed, linked: true })
+const scene = (shown: Ask, keyed = false, linked = true) =>
+  HtmlScene.make(AskCard, { ask: shown, first: true, keyed, linked })
 
 describe("AskCard", () => {
   it.effect("an option answers with its id, and the card reports what parley said", () =>
@@ -18,9 +17,9 @@ describe("AskCard", () => {
       const shown = ask("a1", 1, { why: "It unblocks the invoice." })
       const s = yield* scene(shown)
       s.expect(HtmlLocator.role("article"))
-        .toHaveText(/stub.*Question a1\?.*It unblocks the invoice\./s)
-        .expect(HtmlLocator.role("link", { name: "Open thread" }))
-        .toHaveAttribute("href", "/bots/stub/threads/t_main")
+        .toHaveText(/Ask.*stub.*Question a1\?.*It unblocks the invoice\./s)
+        .expect(HtmlLocator.role("link", { name: "stub" }))
+        .toHaveAttribute("href", "/bot/stub/threads/t_main")
         .click(button("No"))
         .expectExact(AnswerAsk)
       assert.deepStrictEqual(s.pending[0]?.command.args, { id: "a1", choice: "no", other: null })
@@ -47,24 +46,30 @@ describe("AskCard", () => {
     }),
   )
 
-  it.effect("Other… opens one line, and its text is the answer", () =>
-    Effect.gen(function* () {
-      const s = yield* scene(ask("a1", 1))
-      const line = HtmlLocator.role("textbox", { name: "Your answer to stub" })
-      s.click(button("Other…"))
-        .resolve(HtmlCommand.Focus, { found: true })
-        .type(line, "  Thursday instead  ")
-        .submit(Locator.tag("form"))
-        .keepPending(AnswerAsk)
-      assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
-        id: "a1",
-        choice: null,
-        other: "Thursday instead",
-      })
-      s.resolve(AnswerAsk, AskCardMessage.FailedAnswerAsk({ reason: "refused" }))
-      const closed = yield* scene(ask("a2", 1, { allow_other: false }))
-      closed.expect(button("Other…")).toBeAbsent()
-    }),
+  it.effect(
+    "the own-words line answers in the person's words; inside its thread the card sits inline",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene(ask("a1", 1), false, false)
+        const line = HtmlLocator.role("textbox", { name: "Answer stub in your own words" })
+        s.expect(HtmlLocator.role("article"))
+          .toHaveText(/stub asks/)
+          .expect(HtmlLocator.role("link"))
+          .toBeAbsent()
+          .expect(button("Send"))
+          .toBeDisabled()
+          .type(line, "  Thursday instead  ")
+          .submit(Locator.tag("form"))
+          .keepPending(AnswerAsk)
+        assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+          id: "a1",
+          choice: null,
+          other: "Thursday instead",
+        })
+        s.resolve(AnswerAsk, AskCardMessage.FailedAnswerAsk({ reason: "refused" }))
+        const closed = yield* scene(ask("a2", 1, { allow_other: false }))
+        closed.expect(line).toBeAbsent()
+      }),
   )
 
   it.effect("Drop leaves one quiet line, and Undo brings the ask back", () =>

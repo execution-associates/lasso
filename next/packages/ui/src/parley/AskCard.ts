@@ -1,16 +1,16 @@
-import { Command, Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
+import { Command, Subscription, UiSchema } from "@effect/ui"
+import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
-import { Ask, AskAnswer, threadPath, timeOf, undoable } from "../domain/parley.ts"
+import { Mark } from "../bot/parts.ts"
+import { Ask, AskAnswer, timeOf, undoable } from "../domain/parley.ts"
+import { href, threadRoute } from "../routes.ts"
 
 export const AskCardMessage = UiSchema.TaggedEnum({
   ClickedOption: { choice: Schema.String },
   PressedDigit: { digit: Schema.Number },
-  ClickedOther: {},
   UpdatedOther: { value: Schema.String },
   SubmittedOther: {},
-  ClickedCancelOther: {},
   ClickedDrop: {},
   ClickedUndo: {},
   SucceededAnswerAsk: { ask: Ask },
@@ -82,23 +82,17 @@ export const ReopenAsk = Command.make("asks/ReopenAsk", { args: { id: Schema.Str
   }),
 )
 
-const Other = Html.ref("AskCard.other", "input")
-
-const focusOther = HtmlCommand.focus(Other, () => Component.noop)
-
 const AskCardProps = Schema.Struct({
   ask: Ask,
-  /** The first card of its queue, drawn larger. */
+  /** The first card of its queue. */
   first: Schema.Boolean,
-  /** Whether the keys `1`-`9` press this card's options. */
+  /** Whether the keys `1`-`9` press this card's options; the card is drawn as the focused one. */
   keyed: Schema.Boolean,
-  /** Whether the card links to its thread; off inside that thread. */
+  /** Whether the card links to its thread; off inside that thread, where it sits inline. */
   linked: Schema.Boolean,
 })
 
 const AskCardModel = Schema.Struct({
-  /** Whether the one-line answer is open in place of the buttons. */
-  otherOpen: Schema.Boolean,
   other: Schema.String,
   /** A request is on its way; nothing else is sent meanwhile. */
   busy: Schema.Boolean,
@@ -112,12 +106,17 @@ const digits = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const
 /** How often a dropped ask checks whether its undo has run out. */
 export const undoEvery = "5 seconds"
 
-const kindOf = (ask: Ask): string => (ask.category === "other" ? "ask" : ask.category)
+const kindLabel: Record<Ask["category"], string> = {
+  money: "Money",
+  people: "People",
+  other: "Ask",
+  permission: "Permission",
+}
 
 /**
- * One bot's question: one button per option, a line for an answer in the
- * person's own words, and Drop. A dropped ask is one quiet line with Undo
- * for as long as parley lets the drop be taken back.
+ * One bot's question: a chip per option, the first the likely one, a line
+ * for an answer in the person's own words, and Drop. A dropped ask is one
+ * quiet line with Undo for as long as parley lets the drop be taken back.
  */
 export const AskCard = Html.component({
   name: "AskCard",
@@ -127,7 +126,7 @@ export const AskCard = Html.component({
   events: AskCardEvents,
   restore: false,
 }).make({
-  init: ($) => $.set({ otherOpen: false, other: "", busy: false, error: null, now: 0 }),
+  init: ($) => $.set({ other: "", busy: false, error: null, now: 0 }),
   update: {
     ClickedOption: ($, { choice }) =>
       $.model.busy
@@ -143,7 +142,6 @@ export const AskCard = Html.component({
             AnswerAsk.make({ id: $.props.ask.id, choice: option.id, other: null }),
           )
     },
-    ClickedOther: ($) => $.evolve({ otherOpen: true, error: null }).run(focusOther),
     UpdatedOther: ($, { value }) => $.evolve({ other: value }),
     SubmittedOther: ($) =>
       $.model.busy || $.model.other.trim() === ""
@@ -151,7 +149,6 @@ export const AskCard = Html.component({
         : $.evolve({ busy: true, error: null }).run(
             AnswerAsk.make({ id: $.props.ask.id, choice: null, other: $.model.other.trim() }),
           ),
-    ClickedCancelOther: ($) => $.evolve({ otherOpen: false }),
     ClickedDrop: ($) =>
       $.model.busy
         ? $.model
@@ -161,20 +158,19 @@ export const AskCard = Html.component({
         ? $.model
         : $.evolve({ busy: true, error: null }).run(ReopenAsk.make({ id: $.props.ask.id })),
     SucceededAnswerAsk: ($, { ask }) =>
-      $.evolve({ busy: false, otherOpen: false, other: "" }).emit(AskCardEvents.Settled({ ask })),
+      $.evolve({ busy: false, other: "" }).emit(AskCardEvents.Settled({ ask })),
     FailedAnswerAsk: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     SucceededDropAsk: ($, { ask }) =>
-      $.evolve({ busy: false, otherOpen: false }).emit(AskCardEvents.Settled({ ask })),
+      $.evolve({ busy: false }).emit(AskCardEvents.Settled({ ask })),
     FailedDropAsk: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     SucceededReopenAsk: ($, { ask }) =>
       $.evolve({ busy: false }).emit(AskCardEvents.Settled({ ask })),
     FailedReopenAsk: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     Ticked: ($, { now }) => $.evolve({ now }),
   },
-  subscriptions: ({ props, model }) => [
+  subscriptions: ({ props }) => [
     props.keyed &&
       props.ask.state === "open" &&
-      !model.otherOpen &&
       HtmlSubscription.shortcuts(
         digits.map((digit) => ({
           key: String(digit),
@@ -187,8 +183,7 @@ export const AskCard = Html.component({
       ),
   ],
   view: (h, model) => {
-    const { ask, first, keyed, linked } = h.props
-    const thread = threadPath(ask.bot, ask.thread_id)
+    const { ask, keyed, linked } = h.props
     if (ask.state !== "open") {
       // Nothing once the drop is final: the bot has been told.
       if (!undoable(ask, model.now)) return h.div.attr("hidden", "")
@@ -198,93 +193,90 @@ export const AskCard = Html.component({
         .children(
           "Dropped. ",
           h.button
-            .class("ask-undo")
+            .class("link-button ask-undo")
+            .attr("type", "button")
             .disabled(model.busy)
             .on("click", AskCardMessage.ClickedUndo())
             .children("Undo"),
           h.span.class("ask-dropped-what").children(`${ask.bot}: ${ask.question}`),
-          model.error !== null && h.span.class("ask-dropped-error").children(model.error),
+          model.error !== null && h.span.class("text-error").children(model.error),
         )
     }
+    const who = linked ? ask.bot : `${ask.bot} asks`
     return h.article
-      .class(first ? "card card-first" : "card")
-      .attr("data-attention", "needs-you")
-      .attr("aria-label", `${ask.bot} asks: ${ask.question}`)
+      .class("card", !linked && "card-inline", keyed && "card-focused")
+      .attr("aria-label", `${kindLabel[ask.category]} from ${ask.bot}: ${ask.question}`)
       .children(
-        h.header
-          .class("card-head")
-          .children(
-            h.span.class("card-who").children(ask.bot),
-            h.span
-              .class("card-kind")
-              .children(
-                kindOf(ask),
-                ask.deadline !== undefined && ` · until ${timeOf(ask.deadline)}`,
-              ),
-          ),
-        h.p.class("card-text").children(ask.question),
-        ask.why !== undefined && h.p.class("card-why").children(ask.why),
+        h.header.class("card-head").children(
+          Mark(h, "needs-you"),
+          h.span.class("tag tag-kind").children(kindLabel[ask.category]),
+          linked
+            ? h.a
+                .class("card-who")
+                .attr("href", href(threadRoute(ask.bot, ask.thread_id)))
+                .attr("title", `Open ${ask.bot}'s thread`)
+                .children(h.span.class("card-who-name").children(who))
+            : h.span.class("card-who").children(h.span.class("card-who-name").children(who)),
+          h.span
+            .class("card-age")
+            .attr("title", ask.deadline === undefined ? "Asked at" : "Asked at, and until")
+            .children(
+              timeOf(ask.created_at),
+              ask.deadline !== undefined && ` · until ${timeOf(ask.deadline)}`,
+            ),
+        ),
+        h.h2.class("card-title").children(ask.question),
+        ask.why !== undefined && h.p.class("card-detail").children(ask.why),
         // The session's own words about the tool call: shown as text, in a
         // block that renders nothing.
         ask.permission !== undefined && [
           h.p.class("card-detail").children(ask.permission.tool_name),
           ask.permission.description !== "" &&
-            h.p.class("card-why").children(ask.permission.description),
-          h.pre.class("card-pre").children(ask.permission.input_preview),
+            h.p.class("card-detail").children(ask.permission.description),
+          h.pre.class("code-text card-pre").children(ask.permission.input_preview),
         ],
-        model.error !== null && h.p.class("now-error").attr("role", "alert").children(model.error),
-        model.otherOpen
-          ? h.form
-              .class("ask-other")
+        model.error !== null && h.p.class("text-error").attr("role", "alert").children(model.error),
+        h.div.class("card-choices").children(
+          ask.options.map((option, index) =>
+            h.button
+              .key(option.id)
+              .class("chip", index === 0 && "chip-primary")
+              .attr("type", "button")
+              .attr("aria-keyshortcuts", keyed && index < 9 ? String(index + 1) : undefined)
+              .disabled(model.busy)
+              .on("click", AskCardMessage.ClickedOption({ choice: option.id }))
+              .children(
+                keyed && index < 9 && h.kbd.class("chip-key").children(String(index + 1)),
+                option.label,
+              ),
+          ),
+          ask.allow_other &&
+            h.form
+              .class("own")
               .on("submit", AskCardMessage.SubmittedOther(), { preventDefault: true })
               .children(
                 h.input
-                  .class("field-input")
-                  .ref(Other)
-                  .attr("aria-label", `Your answer to ${ask.bot}`)
-                  .attr("placeholder", "Your answer")
+                  .class("field own-field")
+                  .attr("type", "text")
+                  .attr("aria-label", `Answer ${ask.bot} in your own words`)
+                  .attr("placeholder", "Or answer in your own words")
                   .attr("autocomplete", "off")
                   .value(model.other)
-                  .on("input", ({ value }) => AskCardMessage.UpdatedOther({ value }))
-                  .on(
-                    "keydown",
-                    ({ key }) =>
-                      key === "Escape" ? AskCardMessage.ClickedCancelOther() : undefined,
-                    { preventDefault: true },
-                  ),
+                  .on("input", ({ value }) => AskCardMessage.UpdatedOther({ value })),
                 h.button
-                  .class("action action-primary")
+                  .class("button button-small")
                   .attr("type", "submit")
-                  .disabled(model.busy)
-                  .children(model.busy ? "Sending…" : "Send"),
-                h.button
-                  .class("action")
-                  .attr("type", "button")
-                  .on("click", AskCardMessage.ClickedCancelOther())
-                  .children("Cancel"),
-              )
-          : h.div.class("card-actions").children(
-              ask.options.map((option, index) =>
-                h.button
-                  .key(option.id)
-                  .class("action action-primary")
-                  .disabled(model.busy)
-                  .on("click", AskCardMessage.ClickedOption({ choice: option.id }))
-                  .children(keyed && h.kbd.children(String(index + 1)), option.label),
+                  .disabled(model.busy || model.other.trim() === "")
+                  .children(model.busy && model.other.trim() !== "" ? "Sending…" : "Send"),
               ),
-              ask.allow_other &&
-                h.button
-                  .class("action")
-                  .on("click", AskCardMessage.ClickedOther())
-                  .children("Other…"),
-              linked && h.a.class("action").attr("href", thread).children("Open thread"),
-              h.button
-                .class("action action-quiet")
-                .attr("aria-label", `Drop ${ask.bot}'s question`)
-                .disabled(model.busy)
-                .on("click", AskCardMessage.ClickedDrop())
-                .children("Drop"),
-            ),
+          h.button
+            .class("link-button ask-drop")
+            .attr("type", "button")
+            .attr("aria-label", `Drop ${ask.bot}'s question`)
+            .disabled(model.busy)
+            .on("click", AskCardMessage.ClickedDrop())
+            .children("Drop"),
+        ),
       )
   },
 })

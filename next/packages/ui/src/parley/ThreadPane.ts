@@ -1,5 +1,5 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Html, Markdown, MarkdownParser } from "@effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import {
@@ -149,7 +149,7 @@ export const WatchTop = Mount.makeStream("WatchTop", {}, (node: HTMLElement) =>
             (entries) => {
               if (entries.some((entry) => entry.isIntersecting)) Queue.offerUnsafe(seen, true)
             },
-            { root: node.closest(".thread-scroll") },
+            { root: node.closest(".msgs-scroll") },
           )
           observer.observe(node)
           return observer
@@ -160,15 +160,36 @@ export const WatchTop = Mount.makeStream("WatchTop", {}, (node: HTMLElement) =>
   ),
 )
 
+const parsed = new Map<string, Markdown.Document>()
+
+/** A bot's words as light Markdown, parsed once per text. Links open beside lasso. */
+const Rich = <M>(h: Html.H<M>, text: string) => {
+  let document = parsed.get(text)
+  if (!document) {
+    document = MarkdownParser.parseMarkdown(text)
+    if (parsed.size > 500) parsed.clear()
+    parsed.set(text, document)
+  }
+  return Markdown.view(h, document, {
+    views: {
+      Link: (inner, link, content) =>
+        inner.a
+          .attr("href", link.url)
+          .attr("target", "_blank")
+          .attr("rel", "noreferrer")
+          .children(content),
+    },
+  }).class("prose")
+}
+
 const ThreadPaneProps = Schema.Struct({
   /** The thread's id. A pane is one thread's for its whole life. */
   thread: Schema.String,
   bot: Schema.String,
-  title: Schema.String,
-  /** Where the list of threads is, for the way back at phone width. */
-  back: Schema.String,
   /** The asks this thread holds: open, or dropped a moment ago. */
   asks: Schema.Array(Ask),
+  /** Whether the bot runs; a stopped bot's messages wait in parley until it starts. */
+  running: Schema.Boolean,
 })
 
 const ThreadPaneModel = Schema.Struct({
@@ -223,10 +244,16 @@ const sending = (model: ThreadPaneModel): { clientId: string; text: string } | n
   }
 }
 
+/** Whether the bot has the newest word and has not answered it: it is writing. */
+const writing = (messages: ReadonlyArray<Message>): boolean => {
+  const last = messages.at(-1)
+  return last !== undefined && last.role === "person" && last.state === "delivered"
+}
+
 /**
  * One thread: its messages oldest first, earlier ones as the person scrolls
- * up, and a composer. A message shows the moment it is sent and is put back
- * in the composer if parley refuses it.
+ * up, the thread's asks inline as cards, and a composer. A message shows the
+ * moment it is sent and is put back in the composer if parley refuses it.
  */
 export const ThreadPane = Html.component({
   name: "ThreadPane",
@@ -367,96 +394,135 @@ export const ThreadPane = Html.component({
     ),
   ],
   view: (h, model) => {
-    const { bot, title, back, asks } = h.props
+    const { bot, asks, running } = h.props
     const messages = model.messages
-    return h.section
-      .class("thread")
-      .attr("aria-label", `${title} with ${bot}`)
-      .children(
-        h.header
-          .class("thread-head")
+    return h.div.class("chat-thread").children(
+      // Drawn from the bottom up, so the newest message is in view and an
+      // older page arriving above moves nothing the person is reading.
+      h.div.class("msgs-scroll").children(
+        h.ol
+          .class("msgs")
+          .attr("role", "log")
+          .attr("aria-label", "Messages")
+          .attr("aria-live", "polite")
           .children(
-            h.a.class("thread-back").attr("href", back).children("Threads"),
-            h.h3.class("thread-title").children(title),
-          ),
-        // Drawn from the bottom up, so the newest message is in view and an
-        // older page arriving above moves nothing the person is reading.
-        h.div.class("thread-scroll").children(
-          h.div
-            .class("thread-log")
-            .attr("role", "log")
-            .attr("aria-label", "Messages")
-            .children(
-              model.older !== null &&
-                h.button
-                  .class("thread-earlier")
-                  .disabled(model.loadingEarlier)
-                  .onMount(WatchTop().pipe(Mount.map(() => ThreadPaneMessage.ReachedTop())))
-                  .on("click", ThreadPaneMessage.ClickedEarlier())
-                  .children(model.loadingEarlier ? "Reading…" : "Earlier messages"),
-              !model.loaded && h.p.class("thread-note").children("Reading the thread…"),
-              model.loaded &&
-                messages.length === 0 &&
-                model.pending.length === 0 &&
-                h.p.class("thread-note").children(`Nothing yet. Write to ${bot} below.`),
-              messages.map((message) => {
-                const state = stateOfMessage(message, messages)
-                return h.div
-                  .key(message.id)
-                  .class(message.done ? "msg" : "msg msg-interim")
-                  .attr("data-role", message.role)
-                  .children(
-                    h.p.class("msg-text").children(message.text),
-                    (message.attachments ?? []).map((file) =>
-                      h.a
-                        .key(file.id)
-                        .class("msg-file")
-                        .attr("href", `/api/parley/attachments/${encodeURIComponent(file.id)}`)
-                        .attr("download", file.name)
-                        .children(file.name),
+            model.older !== null &&
+              h.li
+                .key("earlier")
+                .class("msgs-earlier")
+                .children(
+                  h.button
+                    .class("link-button")
+                    .attr("type", "button")
+                    .disabled(model.loadingEarlier)
+                    .onMount(WatchTop().pipe(Mount.map(() => ThreadPaneMessage.ReachedTop())))
+                    .on("click", ThreadPaneMessage.ClickedEarlier())
+                    .children(model.loadingEarlier ? "Reading…" : "Earlier messages"),
+                ),
+            !model.loaded && h.li.key("reading").class("empty").children("Reading the thread…"),
+            model.loaded &&
+              messages.length === 0 &&
+              model.pending.length === 0 &&
+              h.li.key("none").class("empty").children(`Write to ${bot} below.`),
+            messages.map((message) => {
+              const state = stateOfMessage(message, messages)
+              const mine = message.role === "person"
+              return h.li
+                .key(message.id)
+                .class("msg", `msg-${message.role}`, !message.done && "msg-interim")
+                .children(
+                  h.div
+                    .class("msg-meta")
+                    .children(
+                      h.span.class("msg-who").children(mine ? "You" : bot),
+                      h.span
+                        .class("msg-time")
+                        .attr("title", message.created_at)
+                        .children(timeOf(message.created_at)),
+                      state !== null &&
+                        h.span
+                          .class("msg-state", state === "failed" && "text-error")
+                          .children(state),
+                      !mine && !message.done && h.span.class("msg-state").children("still working"),
                     ),
-                    h.span
-                      .class(state === "failed" ? "msg-meta msg-failed" : "msg-meta")
-                      .children(
-                        timeOf(message.created_at),
-                        state !== null && ` · ${state}`,
-                        message.role === "bot" && !message.done && " · still working",
+                  h.div
+                    .class("msg-body")
+                    .children(mine ? h.p.children(message.text) : Rich(h, message.text)),
+                  (message.attachments ?? []).length > 0 &&
+                    h.div.class("msg-files").children(
+                      (message.attachments ?? []).map((file) =>
+                        h.a
+                          .key(file.id)
+                          .class("msg-file")
+                          .attr("href", `/api/parley/attachments/${encodeURIComponent(file.id)}`)
+                          .attr("download", file.name)
+                          .children(file.name),
                       ),
-                  )
-              }),
-              model.pending.map((one) =>
-                h.div
-                  .key(one.clientId)
-                  .class("msg msg-pending")
-                  .attr("data-role", "person")
-                  .children(
-                    h.p.class("msg-text").children(one.text),
-                    h.span.class("msg-meta").children("sending…"),
-                  ),
-              ),
-              asks.map((ask) =>
-                AskCard(h, {
-                  key: ask.id,
-                  props: { ask, first: false, keyed: false, linked: false },
-                  onEmit: {
-                    Settled: ({ ask: settled }) =>
-                      ThreadPaneMessage.SettledAskCard({ ask: settled }),
-                  },
-                }),
-              ),
+                    ),
+                )
+            }),
+            model.pending.map((one) =>
+              h.li
+                .key(one.clientId)
+                .class("msg msg-person msg-pending")
+                .children(
+                  h.div
+                    .class("msg-meta")
+                    .children(
+                      h.span.class("msg-who").children("You"),
+                      h.span.class("msg-state").children("sending…"),
+                    ),
+                  h.div.class("msg-body").children(h.p.children(one.text)),
+                ),
             ),
-        ),
-        model.error !== null &&
-          h.p.class("thread-error").attr("role", "alert").children(model.error),
-        h.form
-          .class("composer")
-          .on("submit", ThreadPaneMessage.SubmittedComposer(), { preventDefault: true })
-          .children(
+            asks.map((ask) =>
+              h.li
+                .key(`ask-${ask.id}`)
+                .class("msg msg-ask")
+                .children(
+                  AskCard(h, {
+                    key: ask.id,
+                    props: { ask, first: false, keyed: false, linked: false },
+                    onEmit: {
+                      Settled: ({ ask: settled }) =>
+                        ThreadPaneMessage.SettledAskCard({ ask: settled }),
+                    },
+                  }),
+                ),
+            ),
+            running &&
+              writing(messages) &&
+              model.pending.length === 0 &&
+              h.li
+                .key("typing")
+                .class("msg msg-typing")
+                .attr("role", "status")
+                .children(
+                  h.span
+                    .class("typing-dots")
+                    .attr("aria-hidden", "true")
+                    .children(h.span, h.span, h.span),
+                  `${bot} is writing`,
+                ),
+          ),
+      ),
+      model.error !== null &&
+        h.p.class("compose-error text-error").attr("role", "alert").children(model.error),
+      h.form
+        .class("compose")
+        .on("submit", ThreadPaneMessage.SubmittedComposer(), { preventDefault: true })
+        .children(
+          h.div.class("compose-box").children(
             h.textarea
-              .class("field-input composer-text")
-              .attr("aria-label", `Message to ${bot}`)
-              .attr("placeholder", `Write to ${bot}`)
-              .attr("rows", "1")
+              .class("compose-field")
+              .attr("rows", String(Math.min(8, Math.max(1, model.draft.split("\n").length))))
+              .attr("aria-label", `Message ${bot}`)
+              .attr(
+                "placeholder",
+                running
+                  ? `Message ${bot} · Enter sends, Shift+Enter new line`
+                  : `${bot} is stopped; it reads this when it starts`,
+              )
               .attr("enterkeyhint", "send")
               .value(model.draft)
               .on("input", ({ value }) => ThreadPaneMessage.UpdatedDraft({ value }))
@@ -469,11 +535,15 @@ export const ThreadPane = Html.component({
                 { preventDefault: true },
               ),
             h.button
-              .class("action action-primary")
+              .class(
+                "button button-small compose-send",
+                model.draft.trim() !== "" && "button-primary",
+              )
               .attr("type", "submit")
               .disabled(model.draft.trim() === "")
               .children("Send"),
           ),
-      )
+        ),
+    )
   },
 })

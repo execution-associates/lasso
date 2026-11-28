@@ -1,6 +1,6 @@
 import { Component } from "@effect/ui"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Story } from "@effect/ui/testing"
+import { Locator, Story } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { ask, message } from "../domain/parley.fixtures.ts"
@@ -17,7 +17,7 @@ import {
   WatchTop,
 } from "./ThreadPane.ts"
 
-const props = { thread: "t_main", bot: "stub", title: "Main", back: "/bots/stub/threads", asks: [] }
+const props = { thread: "t_main", bot: "stub", asks: [], running: true }
 
 const loaded = (messages: ReadonlyArray<Message>, older: string | null = null) =>
   ThreadPaneMessage.SucceededLoadMessages({ messages, older })
@@ -181,60 +181,71 @@ describe("ThreadPane", () => {
     }),
   )
 
-  it.effect("Enter sends and Shift+Enter is a new line; the draft is kept per thread", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ThreadPane, {
-        ...props,
-        asks: [ask("a1", 5, { thread_id: "t_main" })],
-      })
-      const box = HtmlLocator.role("textbox", { name: "Message to stub" })
-      s.resolve(
-        LoadMessages,
-        loaded([
-          message("m1", 1, { role: "person", text: "Hi", state: "delivered" }),
-          message("m2", 2, { text: "Working on it", done: false, in_reply_to: "m1" }),
-          message("m3", 3, { text: "<b>Done</b>", in_reply_to: "m1" }),
-        ]),
-      )
-        .expect(HtmlLocator.role("log"))
-        .toHaveText(/Hi.*answered.*Working on it.*still working.*<b>Done<\/b>/s)
-        .type(box, "one")
-        .expectExact(RememberDraft)
-      assert.deepStrictEqual(s.pending[0]?.command.args, { thread: "t_main", text: "one" })
-      s.resolve(RememberDraft, Component.noop)
-      s.keydown(box, "Enter", { shift: true }).expectIgnored()
-      assert.isFalse(s.defaultPrevented)
-      s.keydown(box, "Enter")
-      assert.isTrue(s.defaultPrevented)
-      s.resolve(RememberDraft, Component.noop)
-        .expect(box)
-        .toHaveValue("")
-        .expect(HtmlLocator.role("log"))
-        .toHaveText(/one.*sending…/s)
-      s.resolve(
-        SendMessage,
-        ThreadPaneMessage.FailedSendMessage({
-          clientId: (s.pending[0]!.command.args as Sent).clientId,
-          reason: "the bot is gone",
-        }),
-      )
-        .resolve(RememberDraft, Component.noop)
-        .expect(HtmlLocator.role("alert"))
-        .toHaveText("Not sent: the bot is gone")
-        .expect(box)
-        .toHaveValue("one")
-      // The thread's ask is drawn as its card, and what it settles goes up.
-      const answered = ask("a1", 5, { state: "answered", revision: 2 })
-      s.childEmit(AskCard, "a1", AskCardEvents.Settled({ ask: answered })).emitted(
-        ThreadPaneEvents.SettledAsk({ ask: answered }),
-      )
-    }),
+  it.effect(
+    "Enter sends and Shift+Enter is a new line; the bot writes Markdown, the person plain text",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ThreadPane, {
+          ...props,
+          asks: [ask("a1", 5, { thread_id: "t_main" })],
+        })
+        const box = HtmlLocator.role("textbox", { name: "Message stub" })
+        s.resolve(
+          LoadMessages,
+          loaded([
+            message("m1", 1, { role: "person", text: "Hi **there**", state: "delivered" }),
+            message("m2", 2, { text: "Working on it", done: false, in_reply_to: "m1" }),
+            message("m3", 3, { text: "It is **done**.", in_reply_to: "m1" }),
+          ]),
+        )
+          .expect(HtmlLocator.role("log"))
+          .toHaveText(
+            /You.*answered.*Hi \*\*there\*\*.*stub.*still working.*Working on it.*It is done\./s,
+          )
+          .expect(Locator.tag("strong"))
+          .toHaveText("done")
+          // The thread's ask sits in the conversation, after its messages, as its card.
+          .expect(Locator.attr("class", "msg msg-ask"))
+          .toExist()
+          .type(box, "one")
+          .expectExact(RememberDraft)
+        assert.deepStrictEqual(s.pending[0]?.command.args, { thread: "t_main", text: "one" })
+        s.resolve(RememberDraft, Component.noop)
+        s.keydown(box, "Enter", { shift: true }).expectIgnored()
+        assert.isFalse(s.defaultPrevented)
+        s.keydown(box, "Enter")
+        assert.isTrue(s.defaultPrevented)
+        s.resolve(RememberDraft, Component.noop)
+          .expect(box)
+          .toHaveValue("")
+          .expect(HtmlLocator.role("log"))
+          .toHaveText(/one.*sending…/s)
+        s.resolve(
+          SendMessage,
+          ThreadPaneMessage.FailedSendMessage({
+            clientId: (s.pending[0]!.command.args as Sent).clientId,
+            reason: "the bot is gone",
+          }),
+        )
+          .resolve(RememberDraft, Component.noop)
+          .expect(HtmlLocator.role("alert"))
+          .toHaveText("Not sent: the bot is gone")
+          .expect(box)
+          .toHaveValue("one")
+        // The thread's ask is drawn as its card, and what it settles goes up.
+        const answered = ask("a1", 5, { state: "answered", revision: 2 })
+        s.childEmit(AskCard, "a1", AskCardEvents.Settled({ ask: answered })).emitted(
+          ThreadPaneEvents.SettledAsk({ ask: answered }),
+        )
+      }),
   )
 
   it.effect("the top of a longer history is watched for the person scrolling up", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThreadPane, props)
       s.resolve(LoadMessages, loaded([message("m2", 2)], "m2"))
+        .expect(HtmlLocator.role("button", { name: "Earlier messages" }))
+        .toExist()
         .expectMount(WatchTop())
         .mounted(WatchTop, true)
         .expectExact(LoadEarlier)
@@ -245,5 +256,27 @@ describe("ThreadPane", () => {
         .expect(HtmlLocator.role("button", { name: "Earlier messages" }))
         .toBeAbsent()
     }),
+  )
+
+  it.effect(
+    "a bot that is stopped says its messages wait, and a delivered word shows it writing",
+    () =>
+      Effect.gen(function* () {
+        const stopped = yield* HtmlScene.make(ThreadPane, { ...props, running: false })
+        stopped
+          .resolve(LoadMessages, loaded([]))
+          .expect(HtmlLocator.role("textbox", { name: "Message stub" }))
+          .toHaveAttribute("placeholder", "stub is stopped; it reads this when it starts")
+          .expect(Locator.text("Write to stub below."))
+          .toExist()
+        const live = yield* HtmlScene.make(ThreadPane, props)
+        live
+          .resolve(
+            LoadMessages,
+            loaded([message("m1", 1, { role: "person", text: "Hi", state: "delivered" })]),
+          )
+          .expect(HtmlLocator.role("status"))
+          .toHaveText("stub is writing")
+      }),
   )
 })
