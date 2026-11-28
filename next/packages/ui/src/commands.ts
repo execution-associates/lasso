@@ -274,6 +274,18 @@ export const CloseTerminal = Command.make(
     }),
 )
 
+export const RenameParked = Command.make(
+  "app/RenameParked",
+  { args: { id: Schema.Number, title: Schema.String } },
+  ({ id, title }) =>
+    Effect.promise(async () => {
+      const done = await client.renameParked(id, title)
+      return done.ok
+        ? AppMessage.RenamedParked()
+        : AppMessage.Noticed({ text: `Could not rename: ${done.reason}` })
+    }),
+)
+
 export const RenameTerminal = Command.make(
   "app/RenameTerminal",
   { args: { terminal: Schema.String, title: Schema.String } },
@@ -300,10 +312,10 @@ export const ParkTerminal = Command.make(
 
 export const ResumeParked = Command.make(
   "app/ResumeParked",
-  { args: { id: Schema.Number, title: Schema.String } },
-  ({ id, title }) =>
+  { args: { id: Schema.Number, title: Schema.String, message: Schema.String } },
+  ({ id, title, message: first }) =>
     Effect.promise(async () => {
-      const read = await client.resumeParked(id)
+      const read = await client.resumeParked(id, first)
       return read.ok
         ? AppMessage.Resumed({ address: read.value, title })
         : message(`Could not resume ${title}: ${read.reason}`, true)

@@ -32,6 +32,7 @@ import {
   InterruptTerminal,
   SendToTerminal,
   MarkSeen,
+  RenameParked,
   RenameTerminal,
   ParkTerminal,
   ReadThemeFile,
@@ -95,6 +96,7 @@ import {
   botRoute,
   type BotTab,
   nowRoute,
+  parkedRoute,
   placeOf,
   type SettingsSection,
   settingsRoute,
@@ -102,6 +104,7 @@ import {
 } from "./routes.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
+import { ParkedView, parkedAddress, parkedTerminal } from "./agent/Parked.ts"
 import { AgentsList, BotsList } from "./shell/Lists.ts"
 import { Menu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
@@ -327,8 +330,12 @@ const menuItemsOf = (
     return {
       label: parked.title,
       items: [
+        ...(here.kind === "parked" && here.id === parked.id
+          ? []
+          : [{ id: "open", label: "Open", danger: false }]),
         { id: "resume", label: "Resume", danger: false },
-        { id: "forget", label: "Forget", danger: true },
+        { id: "rename", label: "Rename…", danger: false },
+        { id: "forget", label: "Forget", danger: true, apart: true },
       ],
     }
   }
@@ -904,8 +911,17 @@ export const App = Html.component({
         if (kind === "parked") {
           const parked = world.parked.find((one) => String(one.id) === id)
           if (!parked) return $.set(model)
+          if (message.id === "open") return $.set(model).run(go(parkedRoute(parked.id)))
+          if (message.id === "rename") {
+            return $.set({
+              ...model,
+              renaming: { id: parkedAddress(parked.id), draft: parked.title },
+            })
+          }
           return message.id === "resume"
-            ? $.set(model).run(ResumeParked.make({ id: parked.id, title: parked.title }))
+            ? $.set(model).run(
+                ResumeParked.make({ id: parked.id, title: parked.title, message: "" }),
+              )
             : $.set(withWorld({ parked: world.parked.filter((one) => one.id !== parked.id) })).run(
                 ForgetParked.make({ id: parked.id, title: parked.title }),
               )
@@ -934,10 +950,19 @@ export const App = Html.component({
         return model.renaming
           ? $.set({ ...model, renaming: { ...model.renaming, draft: message.text } })
           : model
+      case "RenamedParked":
+        return $.run(LoadParked.make())
       case "CancelledRename":
         return $.set({ ...model, renaming: null })
       case "SubmittedRename": {
         const renaming = model.renaming
+        if (renaming?.id.startsWith("parked:")) {
+          const title = renaming.draft.trim()
+          if (title === "") return $.set({ ...model, renaming: null })
+          return $.set({ ...model, renaming: null }).run(
+            RenameParked.make({ id: Number(renaming.id.slice("parked:".length)), title }),
+          )
+        }
         const terminal = renaming ? agentById(world, renaming.id) : undefined
         if (!renaming || !terminal) return $.set({ ...model, renaming: null })
         return $.set({ ...model, renaming: null }).run(
@@ -1358,7 +1383,7 @@ export const App = Html.component({
       case "ClickedResume": {
         const parked = world.parked.find((one) => one.id === message.id)
         return parked
-          ? $.set(model).run(ResumeParked.make({ id: parked.id, title: parked.title }))
+          ? $.set(model).run(ResumeParked.make({ id: parked.id, title: parked.title, message: "" }))
           : model
       }
       case "ClickedForget": {
@@ -1474,6 +1499,15 @@ export const App = Html.component({
       }
       // Typed into the session's terminal: a bracketed paste, then Enter. The chat shows it once the transcript does.
       case "SentChat": {
+        if (message.id.startsWith("parked:")) {
+          const parked = world.parked.find((one) => parkedAddress(one.id) === message.id)
+          const key = `chat:${message.id}`
+          const text = draftOf(model, key).trim()
+          if (!parked || text === "") return model
+          return $.set({ ...model, drafts: { ...model.drafts, [key]: "" } }).run(
+            ResumeParked.make({ id: parked.id, title: parked.title, message: text }),
+          )
+        }
         const terminal = agentById(world, message.id)
         const key = `chat:${message.id}`
         const text = draftOf(model, key).trim()
@@ -1488,6 +1522,13 @@ export const App = Html.component({
         return $.run(InterruptTerminal.make({ terminal: terminal.address }))
       }
       case "TickedTranscript": {
+        const here = placeOf(model.route)
+        if (here.kind === "parked") {
+          const address = parkedAddress(here.id)
+          const transcript = world.transcripts[address]
+          if (transcript?.state === "absent") return model
+          return $.run(LoadTranscript.make({ address, after: transcript?.cursor ?? "" }))
+        }
         const terminal = agentOnScreen(model)
         if (!terminal || terminal.program !== "claude" || viewOf(model, terminal) !== "chat")
           return model
@@ -2004,7 +2045,17 @@ export const App = Html.component({
     const menu = model.menu
     const menuFor = menu === null ? null : menuItemsOf(model, menu.target)
     const confirming = model.confirm === null ? undefined : agentById(world, model.confirm)
-    const renaming = model.renaming === null ? undefined : agentById(world, model.renaming.id)
+    const renaming =
+      model.renaming === null
+        ? undefined
+        : model.renaming.id.startsWith("parked:")
+          ? (() => {
+              const parked = world.parked.find(
+                (one) => parkedAddress(one.id) === model.renaming?.id,
+              )
+              return parked ? parkedTerminal(parked) : undefined
+            })()
+          : agentById(world, model.renaming.id)
     const confirmKids = confirming === undefined ? [] : childrenOf(world, confirming.address)
     const confirmChanges =
       confirming === undefined ? 0 : (world.changes[confirming.address]?.files.length ?? 0)
@@ -2038,6 +2089,10 @@ export const App = Html.component({
           return AgentsList(h, model, place)
         case "bots":
           return BotsList(h, model, place)
+        case "parked": {
+          const parked = world.parked.find((one) => one.id === place.id)
+          return parked ? ParkedView(h, model, parked) : gone("This parked agent")
+        }
         case "agent": {
           const terminal = agentById(world, place.id)
           return terminal ? AgentView(h, model, terminal, place.tab) : gone("This agent")

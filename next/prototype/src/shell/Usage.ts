@@ -40,7 +40,9 @@ const resetText = (limit: UsageLimit, now: number): string => {
   const reset = Date.parse(limit.resetsAt)
   if (limit.countdown) {
     const minutes = Math.max(0, Math.round((reset - now) / 60000))
-    return minutes < 60 ? `Resets in ${minutes}m` : `Resets in ${Math.floor(minutes / 60)}h ${minutes % 60}m`
+    return minutes < 60
+      ? `Resets in ${minutes}m`
+      : `Resets in ${Math.floor(minutes / 60)}h ${minutes % 60}m`
   }
   const date = new Date(reset)
   const day = date.toLocaleDateString("en-US", { weekday: "short" })
@@ -51,7 +53,8 @@ const resetText = (limit: UsageLimit, now: number): string => {
 const paceText = (limit: UsageLimit, elapsed: number): string => {
   if (elapsed <= 0) return ""
   if (limit.percent > elapsed) {
-    const projected = elapsed >= 10 ? Math.min(999, Math.round((limit.percent / elapsed) * 100)) : null
+    const projected =
+      elapsed >= 10 ? Math.min(999, Math.round((limit.percent / elapsed) * 100)) : null
     return projected !== null
       ? `Ahead of pace: on track for ${projected}% at reset`
       : `Ahead of pace: ${limit.percent}% used at ${elapsed}% through`
@@ -80,37 +83,61 @@ const Metric = (h: Html.H<AppMessage>, limit: UsageLimit, now: number, first: bo
     .key(limit.label)
     .class("metric has-tip relative inline-flex cursor-default items-center gap-2 max-lg:gap-1")
     .attr("tabindex", "0")
-    .attr("aria-label", [limit.label, `${limit.percent}%`, reset, pace].filter((one) => one !== "").join(". "))
+    .attr(
+      "aria-label",
+      [limit.label, `${limit.percent}%`, reset, pace].filter((one) => one !== "").join(". "),
+    )
     .children(
       !first && h.span.class("metric-slash", narrowOnly).attr("aria-hidden", "true").children("/"),
       h.span.class("metric-label").children(shortLabel(limit.label)),
-      h.span.class("pace relative inline-block h-1 w-8 overflow-hidden bg-badge", wideOnly).attr("aria-hidden", "true").children(
-        h.span.class("pace-fill absolute inset-y-0 left-0 bg-ink").style({ width: `${onPace}%` }),
-        over > 0 ? h.span.class("pace-over absolute inset-y-0 bg-bad").style({ left: `${onPace}%`, width: `${over}%` }) : false,
-        h.span.class("pace-notch absolute inset-y-0 w-px bg-strong ring-1 ring-surface-deep").style({ left: `${elapsed}%` }),
-      ),
-      h.span.class("metric-pct", levelTone[tone]).attr("data-level", tone).children(`${limit.percent}%`),
-      h.span.class("tip flex-col items-start gap-0").attr("role", "tooltip").attr("aria-hidden", "true").children(
-        h.span.class("tip-title font-medium text-strong").children(limit.label),
-        reset !== "" ? h.span.children(reset) : false,
-        pace !== "" ? h.span.children(pace) : false,
-      ),
+      h.span
+        .class("pace relative inline-block h-1 w-8 overflow-hidden bg-badge", wideOnly)
+        .attr("aria-hidden", "true")
+        .children(
+          h.span.class("pace-fill absolute inset-y-0 left-0 bg-ink").style({ width: `${onPace}%` }),
+          over > 0
+            ? h.span
+                .class("pace-over absolute inset-y-0 bg-bad")
+                .style({ left: `${onPace}%`, width: `${over}%` })
+            : false,
+          h.span
+            .class("pace-notch absolute inset-y-0 w-px bg-strong ring-1 ring-surface-deep")
+            .style({ left: `${elapsed}%` }),
+        ),
+      h.span
+        .class("metric-pct", levelTone[tone])
+        .attr("data-level", tone)
+        .children(`${limit.percent}%`),
+      h.span
+        .class("tip flex-col items-start gap-0")
+        .attr("role", "tooltip")
+        .attr("aria-hidden", "true")
+        .children(
+          h.span.class("tip-title font-medium text-strong").children(limit.label),
+          reset !== "" ? h.span.children(reset) : false,
+          pace !== "" ? h.span.children(pace) : false,
+        ),
     )
 }
 
 const Provider = (h: Html.H<AppMessage>, provider: UsageProvider, now: number) =>
-  h.span.key(provider.name).class("usage-provider inline-flex items-center gap-3 max-lg:gap-2").children(
-    h.span
-      .class("usage-name font-medium text-strong")
-      .attr("title", provider.plan ? `${provider.name} · ${provider.plan}` : provider.name)
-      .children(
-        h.span.class("usage-name-full", wideOnly).children(provider.name),
-        h.span.class("usage-name-short", narrowOnly).children(shortNames[provider.name] ?? provider.name.toUpperCase()),
-      ),
-    provider.err
-      ? h.span.class("text-muted").children("—")
-      : provider.limits.map((limit, index) => Metric(h, limit, now, index === 0)),
-  )
+  h.span
+    .key(provider.name)
+    .class("usage-provider inline-flex items-center gap-3 max-lg:gap-2")
+    .children(
+      h.span
+        .class("usage-name font-medium text-strong")
+        .attr("title", provider.plan ? `${provider.name} · ${provider.plan}` : provider.name)
+        .children(
+          h.span.class("usage-name-full", wideOnly).children(provider.name),
+          h.span
+            .class("usage-name-short", narrowOnly)
+            .children(shortNames[provider.name] ?? provider.name.toUpperCase()),
+        ),
+      provider.err
+        ? h.span.class("text-muted").children("—")
+        : provider.limits.map((limit, index) => Metric(h, limit, now, index === 0)),
+    )
 
 /**
  * The foot of the main view at desktop widths: usage on the left, and on the
@@ -126,19 +153,37 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
     .children(
       h.div.class("usage-metrics flex min-w-0 flex-1 items-center").children(
         // Claude Code's quotas only; not signed in on titan reads as a dash.
-        Provider(h, model.world.usage.find((one) => one.name === "Claude Code") ?? { name: "Claude Code", limits: [], err: "not signed in" }, model.now),
+        Provider(
+          h,
+          model.world.usage.find((one) => one.name === "Claude Code") ?? {
+            name: "Claude Code",
+            limits: [],
+            err: "not signed in",
+          },
+          model.now,
+        ),
       ),
-      h.div.class("usage-end flex flex-none items-center gap-4").children(
-        !model.world.connected && h.span.class("usage-down text-bad").attr("role", "status").children("herdr-core is not connected"),
-        !model.noteHidden &&
-          h.span.class("usage-note inline-flex items-baseline gap-2 normal-case tracking-normal").children(
-            "Prototype with sample data",
-            h.button
-              .class("link-button usage-note-hide cursor-pointer text-11 text-muted underline decoration-faint underline-offset-4 hover:text-accent hover:decoration-current")
-              .attr("type", "button")
-              .attr("aria-label", "Hide the prototype note")
-              .on("click", AppMessage.HidNote())
-              .children("Hide"),
-          ),
-      ),
+      h.div
+        .class("usage-end flex flex-none items-center gap-4")
+        .children(
+          !model.world.connected &&
+            h.span
+              .class("usage-down text-bad")
+              .attr("role", "status")
+              .children("herdr-core is not connected"),
+          !model.noteHidden &&
+            h.span
+              .class("usage-note inline-flex items-baseline gap-2 normal-case tracking-normal")
+              .children(
+                "Prototype with sample data",
+                h.button
+                  .class(
+                    "link-button usage-note-hide cursor-pointer text-11 text-muted underline decoration-faint underline-offset-4 hover:text-accent hover:decoration-current",
+                  )
+                  .attr("type", "button")
+                  .attr("aria-label", "Hide the prototype note")
+                  .on("click", AppMessage.HidNote())
+                  .children("Hide"),
+              ),
+        ),
     )

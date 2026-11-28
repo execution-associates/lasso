@@ -38,10 +38,18 @@ const BAYER = (() => {
 })()
 
 const toURL = (canvas: HTMLCanvasElement): Promise<string> =>
-  new Promise((resolve) => canvas.toBlob((blob) => resolve(blob ? URL.createObjectURL(blob) : ""), "image/png"))
+  new Promise((resolve) =>
+    canvas.toBlob((blob) => resolve(blob ? URL.createObjectURL(blob) : ""), "image/png"),
+  )
 
 /** The two pools: one from beyond the top-right corner, one from the bottom-left, each a ramp between two accents. */
-export const drawGlow = async (a: string, b: string, c: string, light: boolean, k: number): Promise<string> => {
+export const drawGlow = async (
+  a: string,
+  b: string,
+  c: string,
+  light: boolean,
+  k: number,
+): Promise<string> => {
   const w = Math.max(1, Math.ceil(window.innerWidth / 2))
   const h = Math.max(1, Math.ceil(window.innerHeight / 2))
   const canvas = document.createElement("canvas")

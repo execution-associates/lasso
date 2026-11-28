@@ -59,7 +59,7 @@ export const AgentsList = (h: Html.H<AppMessage>, model: AppModel, place: Place)
           .attr("aria-label", "Parked")
           .children(
             SectionHead(h, "Parked", model.world.parked.length),
-            ParkedRows(h, model, "page"),
+            ParkedRows(h, model, "page", place),
           ),
     ),
   )

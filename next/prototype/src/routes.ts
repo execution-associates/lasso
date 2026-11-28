@@ -7,7 +7,14 @@ export type AgentTab = typeof AgentTab.Type
 export const BotTab = Schema.Literals(["threads", "jobs", "terminal", "setup"])
 export type BotTab = typeof BotTab.Type
 
-export const SettingsSection = Schema.Literals(["appearance", "models", "machines", "projects", "access", "notifications"])
+export const SettingsSection = Schema.Literals([
+  "appearance",
+  "models",
+  "machines",
+  "projects",
+  "access",
+  "notifications",
+])
 export type SettingsSection = typeof SettingsSection.Type
 
 /**
@@ -37,7 +44,9 @@ export const agentsRoute: AppRoute = AppRoute.Agents()
 export const botsRoute: AppRoute = AppRoute.Bots()
 
 export const agentRoute = (id: string, tab: AgentTab = "terminal"): AppRoute =>
-  tab === "terminal" ? AppRoute.Agent({ params: { id } }) : AppRoute.AgentTab({ params: { id, tab } })
+  tab === "terminal"
+    ? AppRoute.Agent({ params: { id } })
+    : AppRoute.AgentTab({ params: { id, tab } })
 
 export const botRoute = (name: string, tab: BotTab = "threads"): AppRoute =>
   AppRoute.BotTab({ params: { name, tab } })

@@ -21,7 +21,8 @@ for (const file of files(root)) {
   for (const match of text.matchAll(/"([^"\n]*)"/g)) {
     for (const token of match[1]!.split(/\s+/)) {
       // A utility's arbitrary value (p-[13px], grid-cols-[...]) or an arbitrary variant ([&_svg]:...).
-      if (!/^[!@a-z0-9:/_-]*-\[[^\]]+\]/.test(token) && !/^([a-z0-9@/-]+:)*\[[^\]]+\]:/.test(token)) continue
+      if (!/^[!@a-z0-9:/_-]*-\[[^\]]+\]/.test(token) && !/^([a-z0-9@/-]+:)*\[[^\]]+\]:/.test(token))
+        continue
       if (exceptions.some((one) => one.token === token)) continue
       const line = text.slice(0, match.index).split("\n").length
       problems.push(`${file.slice(root.length)}:${line}: ${token}`)

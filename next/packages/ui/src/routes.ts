@@ -28,6 +28,7 @@ export const AppRoute = Route.union({
   Agents: Route.make("/agents"),
   Agent: Route.make("/agent/:id", { params: { id: Schema.String } }),
   AgentTab: Route.make("/agent/:id/:tab", { params: { id: Schema.String, tab: AgentTab } }),
+  Parked: Route.make("/parked/:id", { params: { id: Schema.String } }),
   Bots: Route.make("/bots"),
   Bot: Route.make("/bot/:name", { params: { name: Schema.String } }),
   BotThread: Route.make("/bot/:name/threads/:thread", {
@@ -49,6 +50,9 @@ export const agentRoute = (id: string, tab: AgentTab = "terminal"): AppRoute =>
     ? AppRoute.Agent({ params: { id } })
     : AppRoute.AgentTab({ params: { id, tab } })
 
+/** A parked agent's page: its conversation, read while it is parked. */
+export const parkedRoute = (id: number): AppRoute => AppRoute.Parked({ params: { id: String(id) } })
+
 export const botRoute = (name: string, tab: BotTab = "threads"): AppRoute =>
   AppRoute.BotTab({ params: { name, tab } })
 
@@ -66,6 +70,7 @@ export type Place =
   | { readonly kind: "now" }
   | { readonly kind: "agents" }
   | { readonly kind: "agent"; readonly id: string; readonly tab: AgentTab }
+  | { readonly kind: "parked"; readonly id: number }
   | { readonly kind: "bots" }
   | {
       readonly kind: "bot"
@@ -83,6 +88,8 @@ export const placeOf = (route: AppRoute): Place => {
       return { kind: "agent", id: route.params.id, tab: "terminal" }
     case "AgentTab":
       return { kind: "agent", id: route.params.id, tab: route.params.tab }
+    case "Parked":
+      return { kind: "parked", id: Number(route.params.id) }
     case "Bots":
       return { kind: "bots" }
     case "Bot":

@@ -33,7 +33,13 @@ const cell = (column: Column | undefined) =>
 
 export const Table = <M>(
   h: Html.H<M>,
-  options: { readonly columns: ReadonlyArray<Column>; readonly rows: ReadonlyArray<TableRow<M>>; readonly rowHeader?: boolean; readonly hook?: string; readonly label?: string },
+  options: {
+    readonly columns: ReadonlyArray<Column>
+    readonly rows: ReadonlyArray<TableRow<M>>
+    readonly rowHeader?: boolean
+    readonly hook?: string
+    readonly label?: string
+  },
 ) =>
   h.div.class("table-wrap max-w-full overflow-x-auto").children(
     h.table
@@ -46,8 +52,14 @@ export const Table = <M>(
               h.th
                 .key(String(index))
                 .attr("scope", "col")
-                .class(cell(column), "font-mono text-11 font-normal tracking-label text-muted", column.num ? "" : "text-left")
-                .children(column.hidden ? h.span.class("sr-only").children(column.label) : column.label),
+                .class(
+                  cell(column),
+                  "font-mono text-11 font-normal tracking-label text-muted",
+                  column.num ? "" : "text-left",
+                )
+                .children(
+                  column.hidden ? h.span.class("sr-only").children(column.label) : column.label,
+                ),
             ),
           ),
         ),
@@ -59,7 +71,11 @@ export const Table = <M>(
               .children(
                 row.cells.map((content, index) =>
                   options.rowHeader && index === 0
-                    ? h.th.key(String(index)).attr("scope", "row").class(cell(options.columns[index]), "text-left font-normal text-strong").children(content)
+                    ? h.th
+                        .key(String(index))
+                        .attr("scope", "row")
+                        .class(cell(options.columns[index]), "text-left font-normal text-strong")
+                        .children(content)
                     : h.td.key(String(index)).class(cell(options.columns[index])).children(content),
                 ),
               ),
@@ -70,4 +86,7 @@ export const Table = <M>(
 
 /** A long value, cut to one line at 28ch, its whole text in the title. */
 export const Trunc = <M>(h: Html.H<M>, text: string, extra?: string) =>
-  h.span.class("trunc block max-w-trunc truncate-1", extra ?? false).attr("title", text).children(text)
+  h.span
+    .class("trunc block max-w-trunc truncate-1", extra ?? false)
+    .attr("title", text)
+    .children(text)

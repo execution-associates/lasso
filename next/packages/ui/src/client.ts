@@ -116,7 +116,12 @@ export const loadUsage = () => read((body) => usageOf(body).providers)("GET", "/
 export const loadTranscript = (address: string, after: string) =>
   read(Schema.decodeUnknownSync(TranscriptPage))(
     "GET",
-    `/api/terminals/${encodeURIComponent(address)}/transcript${after === "" ? "" : `?after=${encodeURIComponent(after)}`}`,
+    // `parked:<id>` is a parked agent's kept session, read without resuming it.
+    `${
+      address.startsWith("parked:")
+        ? `/api/parked/${address.slice("parked:".length)}`
+        : `/api/terminals/${encodeURIComponent(address)}`
+    }/transcript${after === "" ? "" : `?after=${encodeURIComponent(after)}`}`,
   )
 
 /**
@@ -230,8 +235,14 @@ export const parkTerminal = (terminal: string) => done("POST", "/api/terminals/p
 const resumedOf = Schema.decodeUnknownSync(
   Schema.Struct({ address: Schema.optional(Schema.NullOr(Schema.String)) }),
 )
-export const resumeParked = (id: number) =>
-  read((body) => resumedOf(body).address ?? null)("POST", `/api/parked/${id}/resume`)
+export const resumeParked = (id: number, message = "") =>
+  read((body) => resumedOf(body).address ?? null)(
+    "POST",
+    `/api/parked/${id}/resume`,
+    message === "" ? undefined : { message },
+  )
+export const renameParked = (id: number, title: string) =>
+  done("POST", `/api/parked/${id}/rename`, { title })
 export const forgetParked = (id: number) => done("DELETE", `/api/parked/${id}`)
 
 export const startBot = (name: string) => done("POST", `/api/bots/${path(name)}/start`)

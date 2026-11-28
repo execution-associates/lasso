@@ -72,7 +72,9 @@ export const childrenOf = (world: World, address: string): ReadonlyArray<Termina
 
 /** Agents and plain terminals at the top level: what the rail and Now list. Children go with their parent. */
 export const agents = (world: World): ReadonlyArray<Terminal> =>
-  world.terminals.filter((terminal) => terminal.live && !isBot(terminal) && parentOf(terminal) === undefined)
+  world.terminals.filter(
+    (terminal) => terminal.live && !isBot(terminal) && parentOf(terminal) === undefined,
+  )
 
 /** Any live terminal that is not a bot's, children included, by its id. */
 export const agentById = (world: World, id: string): Terminal | undefined =>
@@ -117,12 +119,16 @@ export type Waiting =
 /** Everything that needs the person, oldest first. */
 export const waiting = (world: World): ReadonlyArray<Waiting> =>
   [
-    ...asking(world).map(
-      (terminal): Waiting => ({ kind: "agent", terminal, at: terminal.statusMs ?? 0 }),
-    ),
-    ...openAsks(world).map(
-      (ask): Waiting => ({ kind: "ask", ask, at: Date.parse(ask.created_at) }),
-    ),
+    ...asking(world).map((terminal): Waiting => ({
+      kind: "agent",
+      terminal,
+      at: terminal.statusMs ?? 0,
+    })),
+    ...openAsks(world).map((ask): Waiting => ({
+      kind: "ask",
+      ask,
+      at: Date.parse(ask.created_at),
+    })),
   ].toSorted((a, b) => a.at - b.at)
 
 export const questionOf = (terminal: Terminal): Question | undefined =>

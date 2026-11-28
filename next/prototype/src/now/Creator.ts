@@ -88,7 +88,11 @@ export const generateName = (title: string, suffix: string): string => {
   return slug ? `${slug}-${suffix}` : ""
 }
 
-export const Machine = Schema.Struct({ name: Schema.String, label: Schema.String, ready: Schema.Boolean })
+export const Machine = Schema.Struct({
+  name: Schema.String,
+  label: Schema.String,
+  ready: Schema.Boolean,
+})
 
 const CreatorProps = Schema.Struct({
   /** Open while the App says so; closing hands focus back to the opener. */
@@ -211,10 +215,12 @@ export const Creator = Html.component({
       path !== undefined && $.props.projects.some((one) => one.path === path) ? path : ""
     const project = known($.props.preset) || known(last.project)
     const machine =
-      last.machine !== undefined && $.props.machines.some((one) => one.name === last.machine && one.ready)
+      last.machine !== undefined &&
+      $.props.machines.some((one) => one.name === last.machine && one.ready)
         ? last.machine
         : "titan"
-    const profile = last.profile !== undefined && $.props.profiles.includes(last.profile) ? last.profile : ""
+    const profile =
+      last.profile !== undefined && $.props.profiles.includes(last.profile) ? last.profile : ""
     const start = $.set({
       prompt: "",
       project,
@@ -290,8 +296,10 @@ export const Creator = Html.component({
         .run(HtmlCommand.focus(Prompt, () => Component.noop)),
     PickedBase: ($, { value }) => $.evolve({ base: value }),
     ToggledWorktree: ($, { on }) => $.evolve({ worktree: on }),
-    PickedMachine: ($, { value }) => $.evolve({ machine: value }).run(Remember.make({ picked: { machine: value } })),
-    PickedProfile: ($, { value }) => $.evolve({ profile: value }).run(Remember.make({ picked: { profile: value } })),
+    PickedMachine: ($, { value }) =>
+      $.evolve({ machine: value }).run(Remember.make({ picked: { machine: value } })),
+    PickedProfile: ($, { value }) =>
+      $.evolve({ profile: value }).run(Remember.make({ picked: { profile: value } })),
     ToggledAdvanced: ($) => $.evolve({ advanced: (open) => !open }),
     UpdatedPrefix: ($, { value }) => $.evolve({ prefix: value }),
     UpdatedBranch: ($, { value }) => $.evolve({ branch: value.replace(/\s+/g, "-") }),
@@ -315,7 +323,11 @@ export const Creator = Html.component({
             profile: "",
             command,
           }),
-        ).run(Remember.make({ picked: { kind, ...(model.project !== "" ? { project: model.project } : {}) } }))
+        ).run(
+          Remember.make({
+            picked: { kind, ...(model.project !== "" ? { project: model.project } : {}) },
+          }),
+        )
       }
       if (kind === "git" && model.project === "") {
         return $.evolve({ problem: "Pick a project for a Git agent, or start a Scratch one." }).run(
@@ -372,9 +384,16 @@ export const Creator = Html.component({
         .attr("aria-selected", kind === value ? "true" : "false")
         .attr("tabindex", kind === value ? "0" : "-1")
         .on("click", CreatorMessage.ClickedKind({ kind: value }))
-        .on("keydown", ({ key }) => (key === "ArrowLeft" || key === "ArrowRight" ? CreatorMessage.PressedKindKey({ key }) : undefined), {
-          preventDefault: true,
-        })
+        .on(
+          "keydown",
+          ({ key }) =>
+            key === "ArrowLeft" || key === "ArrowRight"
+              ? CreatorMessage.PressedKindKey({ key })
+              : undefined,
+          {
+            preventDefault: true,
+          },
+        )
         .children(label, h.kbd.class("max-md:hidden").children(keys))
     const row = (id: string, label: string, ...control: View.Children<any, never>) =>
       FormRow(h, { label, for: h.id(id), key: id, hook: "creator-field" }, ...control)
@@ -405,11 +424,20 @@ export const Creator = Html.component({
           h.input
             .id(h.id("project"))
             .ref(Picker)
-            .class(fieldClass(model.problem !== null && model.project === "" ? "border-bad hover:border-bad" : undefined))
+            .class(
+              fieldClass(
+                model.problem !== null && model.project === ""
+                  ? "border-bad hover:border-bad"
+                  : undefined,
+              ),
+            )
             .attr("role", "combobox")
             .attr("aria-expanded", model.picking ? "true" : "false")
             .attr("aria-controls", h.id("projects"))
-            .attr("aria-invalid", model.problem !== null && model.project === "" ? "true" : undefined)
+            .attr(
+              "aria-invalid",
+              model.problem !== null && model.project === "" ? "true" : undefined,
+            )
             .attr("autocomplete", "off")
             .attr("spellcheck", "false")
             .attr("placeholder", terminal ? "~ (home), a project, or a /path" : "Select a project…")
@@ -420,34 +448,46 @@ export const Creator = Html.component({
             .on(
               "keydown",
               ({ key }) =>
-                model.picking && (key === "ArrowDown" || key === "ArrowUp" || key === "Enter" || key === "Escape")
+                model.picking &&
+                (key === "ArrowDown" || key === "ArrowUp" || key === "Enter" || key === "Escape")
                   ? CreatorMessage.PressedProjectKey({ key })
                   : undefined,
               { preventDefault: true },
             ),
           model.picking &&
             h.ul
-              .class("composer-list absolute top-full left-0 z-20 mt-1 w-full border border-faint bg-surface-deep py-1 shadow-float")
+              .class(
+                "composer-list absolute top-full left-0 z-20 mt-1 w-full border border-faint bg-surface-deep py-1 shadow-float",
+              )
               .id(h.id("projects"))
               .attr("role", "listbox")
               .children(
                 choices.length === 0
                   ? h.li
                       .class("composer-none px-3 py-2 text-13 text-muted")
-                      .children(terminal ? "No project matches; a /path works too." : "No project matches.")
+                      .children(
+                        terminal ? "No project matches; a /path works too." : "No project matches.",
+                      )
                   : choices.map((project, index) =>
                       h.li
                         .key(project.path)
                         .class(
                           "composer-option flex cursor-pointer items-baseline justify-between gap-3 px-3 py-2 text-13",
-                          index === model.highlighted ? "composer-option-on bg-accent-tint" : "hover:bg-accent-tint",
+                          index === model.highlighted
+                            ? "composer-option-on bg-accent-tint"
+                            : "hover:bg-accent-tint",
                         )
                         .attr("role", "option")
                         .attr("aria-selected", index === model.highlighted ? "true" : "false")
-                        .on("mousedown", CreatorMessage.PickedProject({ path: project.path }), { preventDefault: true })
+                        .on("mousedown", CreatorMessage.PickedProject({ path: project.path }), {
+                          preventDefault: true,
+                        })
                         .children(
                           h.span
-                            .class("composer-option-name flex-none", index === model.highlighted ? "text-accent" : "text-strong")
+                            .class(
+                              "composer-option-name flex-none",
+                              index === model.highlighted ? "text-accent" : "text-strong",
+                            )
                             .children(project.name),
                           // Cut from the left, where paths agree; the mark keeps the slashes in place.
                           h.span
@@ -459,7 +499,10 @@ export const Creator = Html.component({
               ),
         ),
         model.problem !== null &&
-          h.p.class("creator-problem basis-full text-12 text-bad").attr("role", "alert").children(model.problem),
+          h.p
+            .class("creator-problem basis-full text-12 text-bad")
+            .attr("role", "alert")
+            .children(model.problem),
       )
     const rows = terminal
       ? [
@@ -514,7 +557,11 @@ export const Creator = Html.component({
                 .on("change", ({ value }) => CreatorMessage.PickedBase({ value }))
                 .children(
                   ["main", "next", "release/7.41"].map((name) =>
-                    h.option.key(name).attr("value", name).selected(model.base === name).children(name),
+                    h.option
+                      .key(name)
+                      .attr("value", name)
+                      .selected(model.base === name)
+                      .children(name),
                   ),
                 ),
             ),
@@ -529,7 +576,12 @@ export const Creator = Html.component({
               }),
             ),
           // Outside a Git agent the problem has no picker to sit under.
-          !git && model.problem !== null && h.p.class("creator-problem text-12 text-bad").attr("role", "alert").children(model.problem),
+          !git &&
+            model.problem !== null &&
+            h.p
+              .class("creator-problem text-12 text-bad")
+              .attr("role", "alert")
+              .children(model.problem),
           machineRow,
           row(
             "profile",
@@ -544,7 +596,9 @@ export const Creator = Html.component({
                     .key(name)
                     .attr("value", name)
                     .selected((model.profile === "" ? defaultProfile : model.profile) === name)
-                    .children(name === defaultProfile && name !== "default" ? `${name} (default)` : name),
+                    .children(
+                      name === defaultProfile && name !== "default" ? `${name} (default)` : name,
+                    ),
                 ),
               ),
           ),
@@ -580,7 +634,9 @@ export const Creator = Html.component({
             FormRow(
               h,
               { label: git ? "Branch" : "Folder", key: "preview", hook: "creator-preview" },
-              h.span.class("mono min-w-0 font-mono text-12 text-strong wrap-anywhere").children(git ? preview : `~/scratch/${preview}`),
+              h.span
+                .class("mono min-w-0 font-mono text-12 text-strong wrap-anywhere")
+                .children(git ? preview : `~/scratch/${preview}`),
             ),
         ]
     return h.dialog
@@ -598,46 +654,77 @@ export const Creator = Html.component({
         h.form
           .class("creator-form flex min-h-0 flex-1 flex-col")
           .on("submit", CreatorMessage.Submitted(), { preventDefault: true })
-          .on("keydown", ({ key, meta, ctrl }) => (key === "Enter" && (meta || ctrl) ? CreatorMessage.Submitted() : undefined), {
-            preventDefault: true,
-          })
+          .on(
+            "keydown",
+            ({ key, meta, ctrl }) =>
+              key === "Enter" && (meta || ctrl) ? CreatorMessage.Submitted() : undefined,
+            {
+              preventDefault: true,
+            },
+          )
           .children(
-            h.header.class("creator-head flex h-bar flex-none items-center justify-between gap-3 border-b border-line pr-3 pl-4").children(
-              h.h2.id(h.id("title")).class("creator-title text-16 font-medium text-strong").children(terminal ? "New terminal" : "New agent"),
-              Button(h, { kind: "quiet", label: "Close" }).on("click", CreatorMessage.Cancelled()),
-            ),
-            h.div.class("creator-body flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:overflow-visible").children(
-              h.div
-                .class("creator-kinds grid h-control flex-none grid-cols-3 border border-faint")
-                .attr("role", "tablist")
-                .attr("aria-label", "What to start")
-                .children(
-                  kindTab("git", "Git", "⌘O", GitTab),
-                  kindTab("scratch", "Scratch", "⌘⇧O", ScratchTab),
-                  kindTab("terminal", "Terminal", "⌘I", TerminalTab),
+            h.header
+              .class(
+                "creator-head flex h-bar flex-none items-center justify-between gap-3 border-b border-line pr-3 pl-4",
+              )
+              .children(
+                h.h2
+                  .id(h.id("title"))
+                  .class("creator-title text-16 font-medium text-strong")
+                  .children(terminal ? "New terminal" : "New agent"),
+                Button(h, { kind: "quiet", label: "Close" }).on(
+                  "click",
+                  CreatorMessage.Cancelled(),
                 ),
-              Form(h, ...rows),
-            ),
-            h.footer.class("creator-foot flex flex-none items-center gap-3 border-t border-line px-4 py-3").children(
-              git &&
-                model.worktree &&
-                Button(h, {
-                  kind: "quiet",
-                  label: [
-                    h.span
-                      .class("inline-flex transition-transform", model.advanced && "rotate-90")
-                      .attr("aria-hidden", "true")
-                      .children(Icon(h, "chevron")),
-                    "Advanced",
-                  ],
-                })
-                  .attr("aria-expanded", model.advanced ? "true" : "false")
-                  .on("click", CreatorMessage.ToggledAdvanced()),
-              h.div.class("ml-auto flex items-center gap-3").children(
-                h.span.class("creator-hint text-12 text-muted max-md:hidden").children(h.kbd.children("⌘ Enter"), terminal ? " opens it" : " creates"),
-                Button(h, { kind: "primary", label: terminal ? "Open terminal" : "Create agent", type: "submit" }),
               ),
-            ),
+            h.div
+              .class(
+                "creator-body flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:overflow-visible",
+              )
+              .children(
+                h.div
+                  .class("creator-kinds grid h-control flex-none grid-cols-3 border border-faint")
+                  .attr("role", "tablist")
+                  .attr("aria-label", "What to start")
+                  .children(
+                    kindTab("git", "Git", "⌘O", GitTab),
+                    kindTab("scratch", "Scratch", "⌘⇧O", ScratchTab),
+                    kindTab("terminal", "Terminal", "⌘I", TerminalTab),
+                  ),
+                Form(h, ...rows),
+              ),
+            h.footer
+              .class(
+                "creator-foot flex flex-none items-center gap-3 border-t border-line px-4 py-3",
+              )
+              .children(
+                git &&
+                  model.worktree &&
+                  Button(h, {
+                    kind: "quiet",
+                    label: [
+                      h.span
+                        .class("inline-flex transition-transform", model.advanced && "rotate-90")
+                        .attr("aria-hidden", "true")
+                        .children(Icon(h, "chevron")),
+                      "Advanced",
+                    ],
+                  })
+                    .attr("aria-expanded", model.advanced ? "true" : "false")
+                    .on("click", CreatorMessage.ToggledAdvanced()),
+                h.div
+                  .class("ml-auto flex items-center gap-3")
+                  .children(
+                    h.span
+                      .class("creator-hint text-12 text-muted max-md:hidden")
+                      .children(h.kbd.children("⌘ Enter"), terminal ? " opens it" : " creates"),
+                    Button(h, {
+                      kind: "primary",
+                      label: terminal ? "Open terminal" : "Create agent",
+                      type: "submit",
+                    }),
+                  ),
+              ),
           ),
       )
   },

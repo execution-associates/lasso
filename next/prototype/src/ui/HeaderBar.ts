@@ -35,10 +35,15 @@ export const HeaderBar = <M>(
     .children(
       options.back
         ? h.a
-            .class("bar-back flex h-control flex-none items-center gap-1 pr-1 text-13 text-muted no-underline hover:text-strong")
+            .class(
+              "bar-back flex h-control flex-none items-center gap-1 pr-1 text-13 text-muted no-underline hover:text-strong",
+            )
             .attr("href", options.back.href)
             .attr("aria-label", options.back.label)
-            .children(h.span.class("chevron-back").attr("aria-hidden", "true"), h.span.class("bar-back-text").children(options.back.label))
+            .children(
+              h.span.class("chevron-back").attr("aria-hidden", "true"),
+              h.span.class("bar-back-text").children(options.back.label),
+            )
         : false,
       h.h1
         .class("bar-title min-w-0 shrink truncate-1 text-16 font-medium text-strong")
@@ -48,7 +53,9 @@ export const HeaderBar = <M>(
         ? h.p
             .class("bar-meta @container flex-meta font-mono text-12 text-muted")
             .attr("title", meta)
-            .children(h.span.class("bar-meta-text block truncate-1 @max-meta:invisible").children(meta))
+            .children(
+              h.span.class("bar-meta-text block truncate-1 @max-meta:invisible").children(meta),
+            )
         : h.span.class("flex-1"),
       options.controls && options.controls.length > 0
         ? h.div.class("bar-controls flex flex-none items-center gap-2").children(options.controls)
@@ -57,4 +64,6 @@ export const HeaderBar = <M>(
 }
 
 /** A header band's plain class list, for headers that are not a view's (Now's sentence). */
-export const headerBandClass = cx("sticky top-0 z-10 flex min-w-0 items-center gap-3 border-b border-line bg-plate")
+export const headerBandClass = cx(
+  "sticky top-0 z-10 flex min-w-0 items-center gap-3 border-b border-line bg-plate",
+)

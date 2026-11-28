@@ -640,8 +640,16 @@
 /* Cards and dialogs: a faint wash of the theme's own colours, never grain. */
 .app[data-fx] :is(.card, .menu, .dialog) {
   background-image:
-    radial-gradient(90% 70% at 100% 0%, color-mix(in srgb, var(--ansi-yellow) calc(var(--fx-k) * 4%), transparent), transparent 70%),
-    linear-gradient(180deg, color-mix(in srgb, var(--fg) calc(var(--fx-k) * 2%), transparent), transparent 45%);
+    radial-gradient(
+      90% 70% at 100% 0%,
+      color-mix(in srgb, var(--ansi-yellow) calc(var(--fx-k) * 4%), transparent),
+      transparent 70%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--fg) calc(var(--fx-k) * 2%), transparent),
+      transparent 45%
+    );
 }
 
 .app[data-backdrop] .bar {

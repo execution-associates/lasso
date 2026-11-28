@@ -110,9 +110,10 @@ export const cronOfWords = (text: string): string | null => {
     return every[2]!.startsWith("minute") ? `*/${n} * * * *` : `0 */${n} * * *`
   }
   if (words === "every hour" || words === "hourly") return "0 * * * *"
-  const at = /^(every day|daily|every weekday|weekdays|mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)( at)? (\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(
-    words,
-  )
+  const at =
+    /^(every day|daily|every weekday|weekdays|mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)( at)? (\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(
+      words,
+    )
   if (!at) return null
   let hour = Number(at[3])
   const minute = Number(at[4] ?? "0")
@@ -126,9 +127,15 @@ export const cronOfWords = (text: string): string | null => {
       : which === "every weekday" || which === "weekdays"
         ? "1-5"
         : String(
-            ["sundays", "mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays"].indexOf(
-              which,
-            ),
+            [
+              "sundays",
+              "mondays",
+              "tuesdays",
+              "wednesdays",
+              "thursdays",
+              "fridays",
+              "saturdays",
+            ].indexOf(which),
           )
   return `${minute} ${hour} * * ${weekday}`
 }

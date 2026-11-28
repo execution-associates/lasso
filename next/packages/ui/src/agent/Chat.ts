@@ -634,7 +634,9 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
                     ? "Answer the card above first"
                     : kind === "working"
                       ? "Queue a message · Esc interrupts"
-                      : "Message the agent · / for commands · Enter sends",
+                      : terminal.address.startsWith("parked:")
+                        ? "Message it to resume it · Enter sends"
+                        : "Message the agent · / for commands · Enter sends",
                 )
                 .disabled(blocked)
                 .value(draft)

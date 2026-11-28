@@ -79,7 +79,18 @@ export type Todo = typeof Todo.Type
  * terminal it started, the end of a turn. Mocked here as already parsed.
  */
 export const ChatEvent = Schema.Struct({
-  kind: Schema.Literals(["user", "text", "thinking", "tool", "task", "todos", "spawn", "turnEnd", "interrupted", "note"]),
+  kind: Schema.Literals([
+    "user",
+    "text",
+    "thinking",
+    "tool",
+    "task",
+    "todos",
+    "spawn",
+    "turnEnd",
+    "interrupted",
+    "note",
+  ]),
   text: Schema.optionalKey(Schema.String),
   seconds: Schema.optionalKey(Schema.Number),
   /** A tool's name (Read, Bash, Edit, Write, Grep, TodoWrite) and what it acted on. */
@@ -93,10 +104,18 @@ export const ChatEvent = Schema.Struct({
   removed: Schema.optionalKey(Schema.Number),
   todos: Schema.optionalKey(Schema.Array(Todo)),
   /** A subagent's own tool calls, folded inside its task. */
-  tools: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String, target: Schema.String, summary: Schema.String }))),
+  tools: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ name: Schema.String, target: Schema.String, summary: Schema.String }),
+    ),
+  ),
   /** The child terminal a spawn started. */
   address: Schema.optionalKey(Schema.String),
-  files: Schema.optionalKey(Schema.Array(Schema.Struct({ path: Schema.String, added: Schema.Number, removed: Schema.Number }))),
+  files: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ path: Schema.String, added: Schema.Number, removed: Schema.Number }),
+    ),
+  ),
 })
 export type ChatEvent = typeof ChatEvent.Type
 
@@ -175,15 +194,28 @@ export const World = Schema.Struct({
     fallback: Schema.Literals(["clis", "none"]),
     agents: Schema.Boolean,
     terminals: Schema.Boolean,
-    test: Schema.NullOr(Schema.Struct({ running: Schema.Boolean, title: Schema.String, ms: Schema.Number, by: Schema.String })),
+    test: Schema.NullOr(
+      Schema.Struct({
+        running: Schema.Boolean,
+        title: Schema.String,
+        ms: Schema.Number,
+        by: Schema.String,
+      }),
+    ),
   }),
   machines: Schema.Array(Machine),
   /** Each bot's own MCP servers, as its `.mcp.json` lists them; the bot edits that file itself. */
   mcp: Schema.Record(Schema.String, Schema.Array(McpServer)),
   /** Each bot's skills: folders in the bot, listed read-only. */
-  skills: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String }))),
+  skills: Schema.Record(
+    Schema.String,
+    Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String })),
+  ),
   /** Who may use each bot besides the admin: clients, by email. */
-  people: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ email: Schema.String, invited: Schema.Number }))),
+  people: Schema.Record(
+    Schema.String,
+    Schema.Array(Schema.Struct({ email: Schema.String, invited: Schema.Number })),
+  ),
   /** Bots whose Access application has drifted from what lasso keeps. */
   drifted: Schema.Record(Schema.String, Schema.Boolean),
   /** Lasso's front door: the Cloudflare connection, the hostname, the admins, client sessions. */

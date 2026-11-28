@@ -61,7 +61,11 @@ export const AppModel = Schema.Struct({
   ),
   /** A removal waiting for a second word: a bot's person, or an admin. */
   pending: Schema.NullOr(
-    Schema.Struct({ kind: Schema.Literals(["person", "admin"]), bot: Schema.String, value: Schema.String }),
+    Schema.Struct({
+      kind: Schema.Literals(["person", "admin"]),
+      bot: Schema.String,
+      value: Schema.String,
+    }),
   ),
   /** The person just invited to each bot, whose link shows until the next invite. */
   invited: Schema.Record(Schema.String, Schema.String),
@@ -133,7 +137,10 @@ export const AppModel = Schema.Struct({
     light: Schema.String,
     dark: Schema.String,
     systemDark: Schema.Boolean,
-    prefs: Schema.Record(Schema.String, Schema.Struct({ texture: Texture, backdrop: Schema.String, dim: Schema.Number })),
+    prefs: Schema.Record(
+      Schema.String,
+      Schema.Struct({ texture: Texture, backdrop: Schema.String, dim: Schema.Number }),
+    ),
   }),
   /** Themes the person imported or duplicated; here in memory, server-side in the real app. */
   customThemes: Schema.Array(ThemeDef),
@@ -154,7 +161,10 @@ export type AppModel = typeof AppModel.Type
 
 export const draftOf = (model: AppModel, key: string): string => model.drafts[key] ?? ""
 
-export const allThemes = (model: AppModel): ReadonlyArray<ThemeDef> => [...builtInThemes, ...model.customThemes]
+export const allThemes = (model: AppModel): ReadonlyArray<ThemeDef> => [
+  ...builtInThemes,
+  ...model.customThemes,
+]
 
 export const themeById = (model: AppModel, id: string): ThemeDef =>
   allThemes(model).find((theme) => theme.id === id) ?? builtInThemes[0]!
@@ -168,9 +178,23 @@ export const activeTheme = (model: AppModel): ThemeDef => {
 
 /** A theme's texture, backdrop and dim: the person's choice, else the theme's defaults. */
 export const prefsOf = (model: AppModel, theme: ThemeDef) =>
-  model.appearance.prefs[theme.id] ?? { texture: theme.texture, backdrop: theme.backdrop, dim: theme.dim }
+  model.appearance.prefs[theme.id] ?? {
+    texture: theme.texture,
+    backdrop: theme.backdrop,
+    dim: theme.dim,
+  }
 
 /** What an agent's page shows: its choice, else Chat for a Claude Code agent and Terminal for anything else. */
-export const viewOf = (model: AppModel, terminal: { readonly name: string | null; readonly address: string; readonly program: string | null; readonly labels: Readonly<Record<string, string>> }): "chat" | "terminal" =>
+export const viewOf = (
+  model: AppModel,
+  terminal: {
+    readonly name: string | null
+    readonly address: string
+    readonly program: string | null
+    readonly labels: Readonly<Record<string, string>>
+  },
+): "chat" | "terminal" =>
   model.agentView[terminal.name ?? terminal.address] ??
-  (terminal.program === "claude" && terminal.labels["lasso.kind"] !== "terminal" ? "chat" : "terminal")
+  (terminal.program === "claude" && terminal.labels["lasso.kind"] !== "terminal"
+    ? "chat"
+    : "terminal")

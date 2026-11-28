@@ -20,21 +20,30 @@ export const notifyKinds: ReadonlyArray<KindDef> = [
     label: "Agent questions",
     blurb: "An agent asks you something (AskUserQuestion).",
     byDefault: true,
-    preview: { title: "lasso · Per-tab host for the file viewer", body: "Which host should a tab with none follow? · 2 questions" },
+    preview: {
+      title: "lasso · Per-tab host for the file viewer",
+      body: "Which host should a tab with none follow? · 2 questions",
+    },
   },
   {
     id: "permission",
     label: "Permission requests",
     blurb: "An agent asks to run a tool.",
     byDefault: true,
-    preview: { title: "gate · Coverage for the gate tests", body: "Allow: bun test packages/gate --coverage && rm -rf .cache/gate-test?" },
+    preview: {
+      title: "gate · Coverage for the gate tests",
+      body: "Allow: bun test packages/gate --coverage && rm -rf .cache/gate-test?",
+    },
   },
   {
     id: "botAsk",
     label: "Bot asks",
     blurb: "A bot asks you in its inbox.",
     byDefault: true,
-    preview: { title: "jessica · Cloudflare invoice", body: "Pay the $240 Cloudflare invoice from the business card?" },
+    preview: {
+      title: "jessica · Cloudflare invoice",
+      body: "Pay the $240 Cloudflare invoice from the business card?",
+    },
   },
   {
     id: "finished",
@@ -46,4 +55,7 @@ export const notifyKinds: ReadonlyArray<KindDef> = [
 ]
 
 export const defaultKinds = (): Record<NotifyKind, boolean> =>
-  Object.fromEntries(notifyKinds.map((kind) => [kind.id, kind.byDefault])) as Record<NotifyKind, boolean>
+  Object.fromEntries(notifyKinds.map((kind) => [kind.id, kind.byDefault])) as Record<
+    NotifyKind,
+    boolean
+  >

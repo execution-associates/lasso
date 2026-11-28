@@ -38,9 +38,11 @@ export const Rich = (h: Html.H<AppMessage>, text: string) => {
   }
   return Markdown.view(h, document, {
     views: {
-      Strong: (h, _strong, content) => h.strong.class("font-semibold text-strong").children(content),
+      Strong: (h, _strong, content) =>
+        h.strong.class("font-semibold text-strong").children(content),
       Emphasis: (h, _emphasis, content) => h.em.class("text-strong").children(content),
-      InlineCode: (h, { value }) => h.code.class("border border-line bg-fill px-1 font-mono text-12").children(value),
+      InlineCode: (h, { value }) =>
+        h.code.class("border border-line bg-fill px-1 font-mono text-12").children(value),
       List: (h, list, items) =>
         list.isOrdered
           ? h.ol.class("flex list-decimal flex-col gap-1 pl-6 marker:text-muted").children(items)
@@ -55,7 +57,9 @@ export const Rich = (h: Html.H<AppMessage>, text: string) => {
               .on("click", AppMessage.ClickedSignIn({ bot: oauth[1]!, server: oauth[2]! }))
               .children(content)
           : h.a
-              .class("underline decoration-faint underline-offset-4 hover:text-accent hover:decoration-current")
+              .class(
+                "underline decoration-faint underline-offset-4 hover:text-accent hover:decoration-current",
+              )
               .attr("href", link.url)
               .attr("target", "_blank")
               .attr("rel", "noreferrer")
@@ -69,7 +73,9 @@ export const threadsOf = (model: AppModel, bot: string): ReadonlyArray<Thread> =
   const last = (thread: Thread) =>
     Math.max(
       Date.parse(thread.created_at),
-      ...model.world.messages.filter((m) => m.thread_id === thread.id).map((m) => Date.parse(m.created_at)),
+      ...model.world.messages
+        .filter((m) => m.thread_id === thread.id)
+        .map((m) => Date.parse(m.created_at)),
     )
   return model.world.threads
     .filter((thread) => thread.bot === bot && !thread.archived)
@@ -77,13 +83,15 @@ export const threadsOf = (model: AppModel, bot: string): ReadonlyArray<Thread> =
 }
 
 /** The thread a bot's chat opens on: the one named, else one with an open ask, else the newest. */
-export const openThreadOf = (model: AppModel, bot: string, named: string | null): Thread | undefined => {
+export const openThreadOf = (
+  model: AppModel,
+  bot: string,
+  named: string | null,
+): Thread | undefined => {
   const all = threadsOf(model, bot)
   const asked = openAsks(model.world).find((ask) => ask.bot === bot)
   return (
-    all.find((one) => one.id === named) ??
-    all.find((one) => one.id === asked?.thread_id) ??
-    all[0]
+    all.find((one) => one.id === named) ?? all.find((one) => one.id === asked?.thread_id) ?? all[0]
   )
 }
 
@@ -106,16 +114,28 @@ const ThreadList = (h: Html.H<AppMessage>, model: AppModel, bot: Bot, open: stri
   h.aside
     .class(
       "threads min-h-0 w-rail max-w-full flex-col border-l border-line bg-plate-deep",
-      model.threadsOpen ? "threads-open absolute inset-y-0 right-0 z-20 flex shadow-float" : "hidden",
+      model.threadsOpen
+        ? "threads-open absolute inset-y-0 right-0 z-20 flex shadow-float"
+        : "hidden",
       "lg:static lg:z-auto lg:flex lg:flex-none lg:shadow-none",
     )
     .attr("aria-label", `${bot.name}'s threads`)
     .children(
-      h.div.class("threads-head", bandClass, "pl-3 pr-2").children(
-        h.h2.class("threads-title min-w-0 flex-1 truncate-1 text-13 font-medium text-ink").children("Threads"),
-        Button(h, { kind: "quiet", label: "New thread" }).on("click", AppMessage.ClickedNewThread({ bot: bot.name })),
-        Button(h, { kind: "quiet", label: "Close", hook: "threads-close lg:hidden" }).on("click", AppMessage.ToggledThreads()),
-      ),
+      h.div
+        .class("threads-head", bandClass, "pl-3 pr-2")
+        .children(
+          h.h2
+            .class("threads-title min-w-0 flex-1 truncate-1 text-13 font-medium text-ink")
+            .children("Threads"),
+          Button(h, { kind: "quiet", label: "New thread" }).on(
+            "click",
+            AppMessage.ClickedNewThread({ bot: bot.name }),
+          ),
+          Button(h, { kind: "quiet", label: "Close", hook: "threads-close lg:hidden" }).on(
+            "click",
+            AppMessage.ToggledThreads(),
+          ),
+        ),
       List(
         h,
         { divided: true, hook: "threads-list min-h-0 flex-1 overflow-y-auto" },
@@ -135,17 +155,24 @@ const ThreadList = (h: Html.H<AppMessage>, model: AppModel, bot: Bot, open: stri
             title: thread.title,
             titleText: thread.title,
             titleTone: on || unread > 0 ? "strong" : "ink",
-            second: h.span.class("thread-last").children(
-              asked ? h.span.class("thread-asks text-accent").children("Asks you: ") : false,
-              last ? plain(last.text) : "No messages yet",
-            ),
+            second: h.span
+              .class("thread-last")
+              .children(
+                asked ? h.span.class("thread-asks text-accent").children("Asks you: ") : false,
+                last ? plain(last.text) : "No messages yet",
+              ),
             secondTone: "muted",
-            meta: h.span.class("thread-time flex items-center gap-2").children(
-              ago(model.now, Date.parse(last?.created_at ?? thread.created_at)),
-              unread > 0
-                ? h.span.children(Badge(h, String(unread), "accent", "thread-dot"), h.span.class("visually-hidden").children(" unread"))
-                : false,
-            ),
+            meta: h.span
+              .class("thread-time flex items-center gap-2")
+              .children(
+                ago(model.now, Date.parse(last?.created_at ?? thread.created_at)),
+                unread > 0
+                  ? h.span.children(
+                      Badge(h, String(unread), "accent", "thread-dot"),
+                      h.span.class("visually-hidden").children(" unread"),
+                    )
+                  : false,
+              ),
           })
         }),
       ),
@@ -163,7 +190,9 @@ const MessageView = (h: Html.H<AppMessage>, bot: Bot, message: Message) => {
     )
     .children(
       h.div.class("msg-meta flex items-baseline gap-2", mine && "justify-end").children(
-        h.span.class("msg-who text-12 font-medium", mine ? "text-muted" : "text-strong").children(mine ? "You" : bot.name),
+        h.span
+          .class("msg-who text-12 font-medium", mine ? "text-muted" : "text-strong")
+          .children(mine ? "You" : bot.name),
         h.span
           .class("msg-time font-mono text-11 text-muted")
           .attr("title", message.created_at)
@@ -171,7 +200,9 @@ const MessageView = (h: Html.H<AppMessage>, bot: Bot, message: Message) => {
       ),
       h.div
         .class("msg-body min-w-0 text-14 text-ink")
-        .children(mine ? h.p.class("whitespace-pre-wrap").children(message.text) : Rich(h, message.text)),
+        .children(
+          mine ? h.p.class("whitespace-pre-wrap").children(message.text) : Rich(h, message.text),
+        ),
     )
 }
 
@@ -183,72 +214,113 @@ const Conversation = (h: Html.H<AppMessage>, model: AppModel, bot: Bot, thread: 
   const draft = draftOf(model, key)
   const typing = model.typing[thread.id] === true
   const ready = draft.trim() !== "" && bot.terminal !== null
-  return h.section.class("chat-main flex min-h-0 min-w-0 flex-1 flex-col").attr("aria-label", thread.title).children(
-    h.div.class("chat-head", bandClass, "px-4").children(
-      h.h2.class("chat-title truncate-1 text-13 font-medium text-ink").attr("title", thread.title).children(thread.title),
-    ),
-    h.div.class("msgs-scroll flex min-h-0 flex-1 flex-col-reverse overflow-y-auto").children(
-      h.ol.class("msgs flex w-full flex-col gap-4 p-4").attr("aria-live", "polite").children(
-        messages.length === 0
-          ? h.li.class("empty text-13 text-muted").children(`Write to ${bot.name} below.`)
-          : messages.map((message) => MessageView(h, bot, message)),
-        asks.map((ask) => h.li.key(ask.id).class("msg msg-ask flex max-w-dialog flex-col").children(AskCard(h, model, ask, false))),
-        typing
-          ? h.li.class("msg msg-typing flex items-center gap-2 text-13 text-muted").attr("role", "status").children(
-              h.span
-                .class("typing-dots inline-flex gap-1")
-                .attr("aria-hidden", "true")
-                .children(
-                  h.span.class("size-1 animate-pulse bg-working"),
-                  h.span.class("size-1 animate-pulse bg-working"),
-                  h.span.class("size-1 animate-pulse bg-working"),
-                ),
-              `${bot.name} is writing`,
-            )
-          : false,
-      ),
-    ),
-    h.form
-      .class("compose flex-none px-4 pb-3")
-      .on("submit", AppMessage.SentThread({ thread: thread.id }), { preventDefault: true })
-      .children(
-        h.div
-          .class("compose-box flex items-end gap-2 rounded-input border border-input bg-fill p-1 pl-3 focus-within:border-accent")
+  return h.section
+    .class("chat-main flex min-h-0 min-w-0 flex-1 flex-col")
+    .attr("aria-label", thread.title)
+    .children(
+      h.div
+        .class("chat-head", bandClass, "px-4")
+        .children(
+          h.h2
+            .class("chat-title truncate-1 text-13 font-medium text-ink")
+            .attr("title", thread.title)
+            .children(thread.title),
+        ),
+      h.div.class("msgs-scroll flex min-h-0 flex-1 flex-col-reverse overflow-y-auto").children(
+        h.ol
+          .class("msgs flex w-full flex-col gap-4 p-4")
+          .attr("aria-live", "polite")
           .children(
-            h.textarea
-              .class("compose-field min-h-child min-w-0 flex-1 resize-none bg-transparent py-1 text-14 text-strong placeholder:text-muted focus:outline-none")
-              .attr("rows", String(Math.min(8, Math.max(1, draft.split("\n").length))))
-              .attr("aria-label", `Message ${bot.name}`)
-              .attr(
-                "placeholder",
-                bot.terminal === null ? `${bot.name} is stopped; start it to write` : `Message ${bot.name} · Enter sends, Shift+Enter new line`,
-              )
-              .value(draft)
-              .on("input", ({ value }) => AppMessage.UpdatedDraft({ key, value }))
-              .on(
-                "keydown",
-                ({ key: pressed, shift }) =>
-                  pressed === "Enter" && !shift ? AppMessage.SentThread({ thread: thread.id }) : undefined,
-                { preventDefault: true },
-              ),
-            Button(h, { kind: ready ? "primary" : "secondary", type: "submit", label: "Send", hook: "compose-send" }).disabled(!ready),
+            messages.length === 0
+              ? h.li.class("empty text-13 text-muted").children(`Write to ${bot.name} below.`)
+              : messages.map((message) => MessageView(h, bot, message)),
+            asks.map((ask) =>
+              h.li
+                .key(ask.id)
+                .class("msg msg-ask flex max-w-dialog flex-col")
+                .children(AskCard(h, model, ask, false)),
+            ),
+            typing
+              ? h.li
+                  .class("msg msg-typing flex items-center gap-2 text-13 text-muted")
+                  .attr("role", "status")
+                  .children(
+                    h.span
+                      .class("typing-dots inline-flex gap-1")
+                      .attr("aria-hidden", "true")
+                      .children(
+                        h.span.class("size-1 animate-pulse bg-working"),
+                        h.span.class("size-1 animate-pulse bg-working"),
+                        h.span.class("size-1 animate-pulse bg-working"),
+                      ),
+                    `${bot.name} is writing`,
+                  )
+              : false,
           ),
       ),
-  )
+      h.form
+        .class("compose flex-none px-4 pb-3")
+        .on("submit", AppMessage.SentThread({ thread: thread.id }), { preventDefault: true })
+        .children(
+          h.div
+            .class(
+              "compose-box flex items-end gap-2 rounded-input border border-input bg-fill p-1 pl-3 focus-within:border-accent",
+            )
+            .children(
+              h.textarea
+                .class(
+                  "compose-field min-h-child min-w-0 flex-1 resize-none bg-transparent py-1 text-14 text-strong placeholder:text-muted focus:outline-none",
+                )
+                .attr("rows", String(Math.min(8, Math.max(1, draft.split("\n").length))))
+                .attr("aria-label", `Message ${bot.name}`)
+                .attr(
+                  "placeholder",
+                  bot.terminal === null
+                    ? `${bot.name} is stopped; start it to write`
+                    : `Message ${bot.name} · Enter sends, Shift+Enter new line`,
+                )
+                .value(draft)
+                .on("input", ({ value }) => AppMessage.UpdatedDraft({ key, value }))
+                .on(
+                  "keydown",
+                  ({ key: pressed, shift }) =>
+                    pressed === "Enter" && !shift
+                      ? AppMessage.SentThread({ thread: thread.id })
+                      : undefined,
+                  { preventDefault: true },
+                ),
+              Button(h, {
+                kind: ready ? "primary" : "secondary",
+                type: "submit",
+                label: "Send",
+                hook: "compose-send",
+              }).disabled(!ready),
+            ),
+        ),
+    )
 }
 
 /** A bot's chat: the open thread filling the area, its threads beside it or in a drawer. */
 const Chat = (h: Html.H<AppMessage>, model: AppModel, bot: Bot, named: string | null) => {
   const open = openThreadOf(model, bot.name, named)
-  return h.div.class("work chat relative flex min-h-0 flex-1 bg-plate").children(
-    open !== undefined
-      ? Conversation(h, model, bot, open)
-      : h.div
-          .class("chat-main flex min-w-0 flex-1 flex-col")
-          .children(h.p.class("empty chat-empty px-4 py-6 text-13 text-muted").children("No threads yet. Start one from Threads.")),
-    ThreadList(h, model, bot, open?.id ?? null),
-    model.threadsOpen && h.div.class("threads-scrim absolute inset-0 z-10 bg-surface-deep opacity-50 lg:hidden").on("click", AppMessage.ToggledThreads()),
-  )
+  return h.div
+    .class("work chat relative flex min-h-0 flex-1 bg-plate")
+    .children(
+      open !== undefined
+        ? Conversation(h, model, bot, open)
+        : h.div
+            .class("chat-main flex min-w-0 flex-1 flex-col")
+            .children(
+              h.p
+                .class("empty chat-empty px-4 py-6 text-13 text-muted")
+                .children("No threads yet. Start one from Threads."),
+            ),
+      ThreadList(h, model, bot, open?.id ?? null),
+      model.threadsOpen &&
+        h.div
+          .class("threads-scrim absolute inset-0 z-10 bg-surface-deep opacity-50 lg:hidden")
+          .on("click", AppMessage.ToggledThreads()),
+    )
 }
 
 /**
@@ -265,7 +337,8 @@ const Jobs = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
   const rows = jobs.map((job) => {
     const next = job.enabled && !stopped ? nextFire(job.cron, model.now) : null
     const failed = job.last_status?.startsWith("failed") ?? false
-    const nextText = next === null ? (job.enabled ? "Bot stopped" : "Off") : `next ${when(model.now, next)}`
+    const nextText =
+      next === null ? (job.enabled ? "Bot stopped" : "Off") : `next ${when(model.now, next)}`
     const result = () =>
       h.div.class("job-result flex flex-wrap items-center gap-2", failed && "text-bad").children(
         job.last_status ?? "Never run",
@@ -274,32 +347,49 @@ const Jobs = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
             .disabled(stopped)
             .on("click", AppMessage.ClickedRunJob({ id: job.id })),
       )
-    const ran = () => (job.last_run ? h.span.class("text-12 text-muted").children(agoLong(model.now, Date.parse(job.last_run))) : false)
+    const ran = () =>
+      job.last_run
+        ? h.span.class("text-12 text-muted").children(agoLong(model.now, Date.parse(job.last_run)))
+        : false
     return {
       key: job.id,
       hook: cx(!job.enabled && "row-off"),
       muted: !job.enabled,
       cells: [
-        SwitchBare(h, { on: job.enabled, label: `${job.name} on`, message: AppMessage.ToggledJob({ id: job.id }) }),
+        SwitchBare(h, {
+          on: job.enabled,
+          label: `${job.name} on`,
+          message: AppMessage.ToggledJob({ id: job.id }),
+        }),
         h.div.class("flex min-w-0 flex-col gap-1").children(
           h.div
-            .class("job-name flex items-center gap-2 font-medium", job.enabled ? "text-strong" : "text-muted")
+            .class(
+              "job-name flex items-center gap-2 font-medium",
+              job.enabled ? "text-strong" : "text-muted",
+            )
             .children(job.name, job.command ? Tag(h, "Watch") : false),
           h.div
             .class("job-message max-w-prose text-12 text-muted")
             .children(job.command ? h.span.class("font-mono").children(job.command) : job.message),
-          h.div.class("job-when text-12 text-ink").children(
-            describeCron(job.cron),
-            sep(),
-            h.span.class("font-mono whitespace-nowrap text-muted").children(job.cron),
-            sep(),
-            h.span.class(next === null && "text-muted").children(nextText),
-          ),
+          h.div
+            .class("job-when text-12 text-ink")
+            .children(
+              describeCron(job.cron),
+              sep(),
+              h.span.class("font-mono whitespace-nowrap text-muted").children(job.cron),
+              sep(),
+              h.span.class(next === null && "text-muted").children(nextText),
+            ),
           // The Last result column, where the panel is too narrow for it.
-          h.div.class("hidden flex-col gap-1 text-12 @max-narrow/panel:flex").children(result(), ran()),
+          h.div
+            .class("hidden flex-col gap-1 text-12 @max-narrow/panel:flex")
+            .children(result(), ran()),
         ),
         h.div.class("flex flex-col gap-1").children(result(), ran()),
-        Button(h, { label: job.last_status === "running" ? "Running…" : "Run now", hook: "job-run" })
+        Button(h, {
+          label: job.last_status === "running" ? "Running…" : "Run now",
+          hook: "job-run",
+        })
           .disabled(stopped || job.last_status === "running")
           .on("click", AppMessage.ClickedRunJob({ id: job.id })),
       ],
@@ -309,7 +399,13 @@ const Jobs = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
     h,
     Panel(
       h,
-      { title: h.span.class("flex items-center gap-2").children("Jobs", Badge(h, String(jobs.length), "neutral", "list-count")), label: "Jobs", hook: "jobs" },
+      {
+        title: h.span
+          .class("flex items-center gap-2")
+          .children("Jobs", Badge(h, String(jobs.length), "neutral", "list-count")),
+        label: "Jobs",
+        hook: "jobs",
+      },
       jobs.length === 0
         ? h.p.class("empty text-13 text-muted").children("No jobs yet.")
         : Table(h, {
@@ -352,50 +448,86 @@ const People = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
   const draft = draftOf(model, key)
   const invited = model.invited[bot.name]
   const drifted = model.world.drifted[bot.name] === true
-  const pending = model.pending?.kind === "person" && model.pending.bot === bot.name ? model.pending.value : null
+  const pending =
+    model.pending?.kind === "person" && model.pending.bot === bot.name ? model.pending.value : null
   return Panel(
     h,
     {
       title: "People",
       actions: [
         drifted
-          ? h.span.class("state flex items-center gap-2 text-12 text-bad").children(
-              "Access app drifted",
-              Button(h, { kind: "link", label: "Fix" }).on("click", AppMessage.FixedAccessApp({ bot: bot.name })),
-            )
-          : h.span.class("state flex items-center gap-2 text-12 text-muted").children(Mark(h, "running"), "Access app in step"),
+          ? h.span
+              .class("state flex items-center gap-2 text-12 text-bad")
+              .children(
+                "Access app drifted",
+                Button(h, { kind: "link", label: "Fix" }).on(
+                  "click",
+                  AppMessage.FixedAccessApp({ bot: bot.name }),
+                ),
+              )
+          : h.span
+              .class("state flex items-center gap-2 text-12 text-muted")
+              .children(Mark(h, "running"), "Access app in step"),
       ],
     },
     List(
       h,
       { divided: true, hook: "plain-list" },
-      h.li.key("you").class(plainRow).children(
-        h.span.class("text-strong").children("you"),
-        Tag(h, "admin"),
-        h.span.class(plainEnd, "text-12 text-muted").children("everything"),
-      ),
-      ...people.map((person) =>
-        h.li.key(person.email).class(plainRow).children(
-          h.span.class("min-w-0 font-mono text-strong break-all").children(person.email),
-          Tag(h, "client"),
-          pending === person.email
-            ? h.span.class("inline-confirm", plainEnd).children(
-                h.span.class("text-13 text-ink").children(`Remove ${person.email}? They lose ${bot.name} at once.`),
-                Button(h, { kind: "primary", label: "Remove" }).on("click", AppMessage.ConfirmedRemove()),
-                Button(h, { kind: "quiet", label: "Cancel" }).on("click", AppMessage.CancelledRemove()),
-              )
-            : h.span.class(plainEnd).children(
-                h.span.class("text-12 text-muted").children(`invited ${agoLong(model.now, person.invited)}`),
-                Button(h, { kind: "link", label: "Remove" }).on(
-                  "click",
-                  AppMessage.AskedRemove({ kind: "person", bot: bot.name, value: person.email }),
-                ),
-              ),
+      h.li
+        .key("you")
+        .class(plainRow)
+        .children(
+          h.span.class("text-strong").children("you"),
+          Tag(h, "admin"),
+          h.span.class(plainEnd, "text-12 text-muted").children("everything"),
         ),
+      ...people.map((person) =>
+        h.li
+          .key(person.email)
+          .class(plainRow)
+          .children(
+            h.span.class("min-w-0 font-mono text-strong break-all").children(person.email),
+            Tag(h, "client"),
+            pending === person.email
+              ? h.span
+                  .class("inline-confirm", plainEnd)
+                  .children(
+                    h.span
+                      .class("text-13 text-ink")
+                      .children(`Remove ${person.email}? They lose ${bot.name} at once.`),
+                    Button(h, { kind: "primary", label: "Remove" }).on(
+                      "click",
+                      AppMessage.ConfirmedRemove(),
+                    ),
+                    Button(h, { kind: "quiet", label: "Cancel" }).on(
+                      "click",
+                      AppMessage.CancelledRemove(),
+                    ),
+                  )
+              : h.span
+                  .class(plainEnd)
+                  .children(
+                    h.span
+                      .class("text-12 text-muted")
+                      .children(`invited ${agoLong(model.now, person.invited)}`),
+                    Button(h, { kind: "link", label: "Remove" }).on(
+                      "click",
+                      AppMessage.AskedRemove({
+                        kind: "person",
+                        bot: bot.name,
+                        value: person.email,
+                      }),
+                    ),
+                  ),
+          ),
       ),
     ),
     people.length === 0
-      ? h.p.class("hint text-12 text-muted").children(`Only you use ${bot.name}. Invite someone to give them its chat, and nothing else.`)
+      ? h.p
+          .class("hint text-12 text-muted")
+          .children(
+            `Only you use ${bot.name}. Invite someone to give them its chat, and nothing else.`,
+          )
       : false,
     h.form
       // `inline-form` is also Tailwind's inline-size utility (480px): max-w-full keeps it inside the panel.
@@ -415,23 +547,38 @@ const People = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
                 .attr("placeholder", "name@example.com")
                 .value(draft)
                 .on("input", ({ value }) => AppMessage.UpdatedDraft({ key, value })),
-              Button(h, { type: "submit", label: "Invite" }).disabled(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(draft.trim())),
+              Button(h, { type: "submit", label: "Invite" }).disabled(
+                !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(draft.trim()),
+              ),
             ),
           ),
         ),
       ),
     invited !== undefined &&
-      h.div.class("invite-link flex flex-col gap-2 border border-line bg-plate-deep p-3").attr("role", "status").children(
-        h.p.class("text-13 text-ink").children(`Send ${invited} this link. They sign in with this email, and see only ${bot.name}.`),
-        h.div.class("invite-link-row flex min-w-0 items-center gap-2").children(
-          h.div.class(codeClass, "flex-1").children(h.code.class(codeTextClass).children(link)),
-          Button(h, { label: "Copy" }).on("click", AppMessage.CopiedLink({ url: link })),
+      h.div
+        .class("invite-link flex flex-col gap-2 border border-line bg-plate-deep p-3")
+        .attr("role", "status")
+        .children(
+          h.p
+            .class("text-13 text-ink")
+            .children(
+              `Send ${invited} this link. They sign in with this email, and see only ${bot.name}.`,
+            ),
+          h.div
+            .class("invite-link-row flex min-w-0 items-center gap-2")
+            .children(
+              h.div.class(codeClass, "flex-1").children(h.code.class(codeTextClass).children(link)),
+              Button(h, { label: "Copy" }).on("click", AppMessage.CopiedLink({ url: link })),
+            ),
         ),
-      ),
   )
 }
 
-const authWords = { "signed-in": "signed in", "needs-sign-in": "needs sign-in", none: "no sign-in" } as const
+const authWords = {
+  "signed-in": "signed in",
+  "needs-sign-in": "needs sign-in",
+  none: "no sign-in",
+} as const
 
 /** The bot's own MCP servers, as its .mcp.json has them. The bot edits that file itself. */
 const McpServers = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
@@ -442,7 +589,9 @@ const McpServers = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
       mcpServers: Object.fromEntries(
         servers.map((server) => [
           server.name,
-          server.kind === "http" ? { type: "http", url: server.target } : { command: server.target.split(" ")[0], args: server.target.split(" ").slice(1) },
+          server.kind === "http"
+            ? { type: "http", url: server.target }
+            : { command: server.target.split(" ")[0], args: server.target.split(" ").slice(1) },
         ]),
       ),
     },
@@ -454,7 +603,10 @@ const McpServers = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
     {
       title: "MCP servers",
       actions: [
-        Button(h, { kind: "link", label: "Ask the bot to change it" }).on("click", AppMessage.AskedBotToChange({ bot: bot.name })),
+        Button(h, { kind: "link", label: "Ask the bot to change it" }).on(
+          "click",
+          AppMessage.AskedBotToChange({ bot: bot.name }),
+        ),
         Button(h, { kind: "link", label: "Edit .mcp.json" })
           .attr("aria-expanded", editing ? "true" : "false")
           .on("click", AppMessage.ToggledMcpJson({ bot: bot.name })),
@@ -465,17 +617,27 @@ const McpServers = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
       h,
       { divided: true, hook: "plain-list" },
       ...servers.map((server) =>
-        h.li.key(server.name).class(plainRow, "mcp-row").children(
-          h.span.class("mcp-name font-mono text-strong").children(server.name),
-          Tag(h, server.kind),
-          Trunc(h, server.target, "mcp-target font-mono text-12 text-muted"),
-          h.span.class(plainEnd).children(
-            server.auth === "needs-sign-in"
-              ? Button(h, { kind: "primary", label: "Sign in" }).on("click", AppMessage.ClickedSignIn({ bot: bot.name, server: server.name }))
-              : h.span.class("text-12 text-muted").children(authWords[server.auth]),
-            h.span.class("text-12 text-muted").children(server.addedBy === "bot" ? "added by the bot" : "added by you"),
+        h.li
+          .key(server.name)
+          .class(plainRow, "mcp-row")
+          .children(
+            h.span.class("mcp-name font-mono text-strong").children(server.name),
+            Tag(h, server.kind),
+            Trunc(h, server.target, "mcp-target font-mono text-12 text-muted"),
+            h.span
+              .class(plainEnd)
+              .children(
+                server.auth === "needs-sign-in"
+                  ? Button(h, { kind: "primary", label: "Sign in" }).on(
+                      "click",
+                      AppMessage.ClickedSignIn({ bot: bot.name, server: server.name }),
+                    )
+                  : h.span.class("text-12 text-muted").children(authWords[server.auth]),
+                h.span
+                  .class("text-12 text-muted")
+                  .children(server.addedBy === "bot" ? "added by the bot" : "added by you"),
+              ),
           ),
-        ),
       ),
     ),
     editing &&
@@ -485,10 +647,18 @@ const McpServers = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
           .attr("rows", String(Math.min(18, json.split("\n").length + 1)))
           .attr("aria-label", `${bot.name}'s .mcp.json`)
           .value(json),
-        h.div.class("form-actions flex gap-2").children(
-          Button(h, { kind: "primary", label: "Save" }).on("click", AppMessage.SavedMcpJson({ bot: bot.name })),
-          Button(h, { kind: "quiet", label: "Cancel" }).on("click", AppMessage.ToggledMcpJson({ bot: bot.name })),
-        ),
+        h.div
+          .class("form-actions flex gap-2")
+          .children(
+            Button(h, { kind: "primary", label: "Save" }).on(
+              "click",
+              AppMessage.SavedMcpJson({ bot: bot.name }),
+            ),
+            Button(h, { kind: "quiet", label: "Cancel" }).on(
+              "click",
+              AppMessage.ToggledMcpJson({ bot: bot.name }),
+            ),
+          ),
       ),
   )
 }
@@ -507,9 +677,14 @@ const Skills = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
           ...skills.map((skill) =>
             h.li
               .key(skill.name)
-              .class("plain-row skill-row grid grid-form gap-x-4 gap-y-1 py-2 text-13 @max-narrow/panel:grid-cols-1")
+              .class(
+                "plain-row skill-row grid grid-form gap-x-4 gap-y-1 py-2 text-13 @max-narrow/panel:grid-cols-1",
+              )
               .children(
-                h.span.class("skill-name truncate-1 font-mono text-strong").attr("title", skill.name).children(skill.name),
+                h.span
+                  .class("skill-name truncate-1 font-mono text-strong")
+                  .attr("title", skill.name)
+                  .children(skill.name),
                 h.span.class("skill-desc text-muted").children(skill.description),
               ),
           ),
@@ -560,16 +735,38 @@ const Environment = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
                 .attr("spellcheck", "false")
                 .value(f.value)
                 .on("input", ({ value }) => AppMessage.UpdatedEnvForm({ field: "value", value })),
-              Button(h, { kind: "quiet", label: f.show ? "Hide" : "Show", pressed: f.show }).on("click", AppMessage.ToggledEnvShow()),
+              Button(h, { kind: "quiet", label: f.show ? "Hide" : "Show", pressed: f.show }).on(
+                "click",
+                AppMessage.ToggledEnvShow(),
+              ),
             ),
           ),
         ),
-        h.div.class("env-form-row env-form-foot flex flex-wrap items-center gap-2").children(
-          h.div.class("mr-auto").children(Switch(h, { on: f.secret, label: "Secret", message: AppMessage.ToggledEnvSecret() })),
-          f.problem !== null ? h.p.class("env-problem text-12 text-bad").attr("role", "alert").children(f.problem) : false,
-          Button(h, { kind: "quiet", label: "Cancel" }).on("click", AppMessage.CancelledEnvForm()),
-          Button(h, { kind: "primary", type: "submit", label: f.original === "" ? "Add" : "Save" }).disabled(f.name.trim() === ""),
-        ),
+        h.div
+          .class("env-form-row env-form-foot flex flex-wrap items-center gap-2")
+          .children(
+            h.div
+              .class("mr-auto")
+              .children(
+                Switch(h, {
+                  on: f.secret,
+                  label: "Secret",
+                  message: AppMessage.ToggledEnvSecret(),
+                }),
+              ),
+            f.problem !== null
+              ? h.p.class("env-problem text-12 text-bad").attr("role", "alert").children(f.problem)
+              : false,
+            Button(h, { kind: "quiet", label: "Cancel" }).on(
+              "click",
+              AppMessage.CancelledEnvForm(),
+            ),
+            Button(h, {
+              kind: "primary",
+              type: "submit",
+              label: f.original === "" ? "Add" : "Save",
+            }).disabled(f.name.trim() === ""),
+          ),
       )
   return Panel(
     h,
@@ -577,7 +774,12 @@ const Environment = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
       title: "Environment",
       actions:
         form === null || form.original !== ""
-          ? [Button(h, { label: "Add variable" }).on("click", AppMessage.OpenedEnvForm({ bot: bot.name, key: "" }))]
+          ? [
+              Button(h, { label: "Add variable" }).on(
+                "click",
+                AppMessage.OpenedEnvForm({ bot: bot.name, key: "" }),
+              ),
+            ]
           : [],
     },
     Intro(
@@ -593,39 +795,68 @@ const Environment = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
           h,
           { divided: true, hook: "env-list" },
           ...entries.map(([key, value]) => {
-            if (form !== null && form.original === key) return h.li.key(key).class("py-2").children(Form(form))
+            if (form !== null && form.original === key)
+              return h.li.key(key).class("py-2").children(Form(form))
             const until = model.revealed[`${bot.name}.${key}`] ?? 0
             const shown = until > model.now
             const secret = store.secret[key] === true
-            return h.li.key(key).class("env-row flex min-h-row-2 flex-wrap items-center gap-x-3 gap-y-1 py-2 text-13").children(
-              h.span.class("env-name w-label truncate-1 font-mono text-strong @max-narrow/panel:w-auto").attr("title", key).children(key),
-              h.span
-                .class("env-value flex-1 font-mono", shown ? "env-shown min-w-0 text-strong break-all" : "whitespace-nowrap text-muted")
-                .children(shown ? value : "••••••"),
-              // The tag and the actions wrap as one, at the right.
-              h.span.class("ml-auto flex flex-none items-center gap-3").children(
-              Tag(h, secret ? "secret" : "plain", secret ? { hook: "tag tag-secret", tone: "accent" } : {}),
-              h.span.class("env-actions flex items-center gap-3").children(
-                Button(h, {
-                  kind: "link",
-                  label: shown ? `Hide (${Math.ceil((until - model.now) / 1000)}s)` : "Reveal",
-                  ariaLabel: `${shown ? "Hide" : "Reveal"} ${key}`,
-                })
-                  .attr("title", shown ? undefined : "Shows the value for ten seconds")
-                  .on("click", AppMessage.ToggledReveal({ key: `${bot.name}.${key}` })),
-                Button(h, { kind: "link", label: "Edit", ariaLabel: `Edit ${key}` }).on("click", AppMessage.OpenedEnvForm({ bot: bot.name, key })),
-                Button(h, { kind: "link", label: "Remove", ariaLabel: `Remove ${key}` }).on("click", AppMessage.RemovedEnv({ bot: bot.name, key })),
-              ),
-              ),
-            )
+            return h.li
+              .key(key)
+              .class("env-row flex min-h-row-2 flex-wrap items-center gap-x-3 gap-y-1 py-2 text-13")
+              .children(
+                h.span
+                  .class(
+                    "env-name w-label truncate-1 font-mono text-strong @max-narrow/panel:w-auto",
+                  )
+                  .attr("title", key)
+                  .children(key),
+                h.span
+                  .class(
+                    "env-value flex-1 font-mono",
+                    shown
+                      ? "env-shown min-w-0 text-strong break-all"
+                      : "whitespace-nowrap text-muted",
+                  )
+                  .children(shown ? value : "••••••"),
+                // The tag and the actions wrap as one, at the right.
+                h.span.class("ml-auto flex flex-none items-center gap-3").children(
+                  Tag(
+                    h,
+                    secret ? "secret" : "plain",
+                    secret ? { hook: "tag tag-secret", tone: "accent" } : {},
+                  ),
+                  h.span.class("env-actions flex items-center gap-3").children(
+                    Button(h, {
+                      kind: "link",
+                      label: shown ? `Hide (${Math.ceil((until - model.now) / 1000)}s)` : "Reveal",
+                      ariaLabel: `${shown ? "Hide" : "Reveal"} ${key}`,
+                    })
+                      .attr("title", shown ? undefined : "Shows the value for ten seconds")
+                      .on("click", AppMessage.ToggledReveal({ key: `${bot.name}.${key}` })),
+                    Button(h, { kind: "link", label: "Edit", ariaLabel: `Edit ${key}` }).on(
+                      "click",
+                      AppMessage.OpenedEnvForm({ bot: bot.name, key }),
+                    ),
+                    Button(h, { kind: "link", label: "Remove", ariaLabel: `Remove ${key}` }).on(
+                      "click",
+                      AppMessage.RemovedEnv({ bot: bot.name, key }),
+                    ),
+                  ),
+                ),
+              )
           }),
         ),
-    h.p.class("env-note flex flex-wrap items-center gap-2 text-12 text-muted").children(
-      "Changes apply when the bot restarts.",
-      bot.terminal !== null && !bot.held
-        ? Button(h, { kind: "link", label: "Restart now" }).on("click", AppMessage.ClickedRestartBot({ name: bot.name }))
-        : false,
-    ),
+    h.p
+      .class("env-note flex flex-wrap items-center gap-2 text-12 text-muted")
+      .children(
+        "Changes apply when the bot restarts.",
+        bot.terminal !== null && !bot.held
+          ? Button(h, { kind: "link", label: "Restart now" }).on(
+              "click",
+              AppMessage.ClickedRestartBot({ name: bot.name }),
+            )
+          : false,
+      ),
   )
 }
 
@@ -634,31 +865,45 @@ const RunsOn = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
   const sandbox = bot.machine ?? `lasso-bot-${bot.name}`
   const why = "runs-on-why text-12 text-muted"
   if (bot.sandbox) {
-    return h.div.class("runs-on flex min-w-0 flex-1 flex-col gap-1").children(
-      h.span.children("its own sandbox ", h.span.class("font-mono").children(sandbox)),
-      h.span.class(why).children(
-        "An isb sandbox that holds only its folder. Its network and its secrets go through isb, never your home or your keys.",
-      ),
-    )
+    return h.div
+      .class("runs-on flex min-w-0 flex-1 flex-col gap-1")
+      .children(
+        h.span.children("its own sandbox ", h.span.class("font-mono").children(sandbox)),
+        h.span
+          .class(why)
+          .children(
+            "An isb sandbox that holds only its folder. Its network and its secrets go through isb, never your home or your keys.",
+          ),
+      )
   }
   return h.div.class("runs-on flex min-w-0 flex-1 flex-col items-start gap-1").children(
     h.span.children(h.span.class("font-mono").children("titan"), " (host)"),
-    h.span.class(why).children("Runs as you on titan: it can read your files and reach your network."),
+    h.span
+      .class(why)
+      .children("Runs as you on titan: it can read your files and reach your network."),
     model.moving === bot.name
       ? h.div
           .class("runs-on-confirm mt-1 flex flex-wrap items-center gap-2")
           .attr("role", "group")
           .attr("aria-label", "Move into a sandbox")
           .children(
-            h.span.class("text-13").children(
-              `Restart ${bot.name} in a new isb sandbox, `,
-              h.span.class("font-mono").children(sandbox),
-              ", with its folder?",
+            h.span
+              .class("text-13")
+              .children(
+                `Restart ${bot.name} in a new isb sandbox, `,
+                h.span.class("font-mono").children(sandbox),
+                ", with its folder?",
+              ),
+            Button(h, { kind: "primary", label: "Move and restart" }).on(
+              "click",
+              AppMessage.ConfirmedMove({ bot: bot.name }),
             ),
-            Button(h, { kind: "primary", label: "Move and restart" }).on("click", AppMessage.ConfirmedMove({ bot: bot.name })),
             Button(h, { kind: "quiet", label: "Cancel" }).on("click", AppMessage.CancelledMove()),
           )
-      : Button(h, { kind: "link", label: "Move into a sandbox", hook: "runs-on-move" }).on("click", AppMessage.AskedMove({ bot: bot.name })),
+      : Button(h, { kind: "link", label: "Move into a sandbox", hook: "runs-on-move" }).on(
+          "click",
+          AppMessage.AskedMove({ bot: bot.name }),
+        ),
   )
 }
 
@@ -681,16 +926,37 @@ const Setup = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
             h.select
               .class(fieldClass("max-w-field"))
               .attr("aria-label", "Model profile")
-              .on("change", ({ value }) => AppMessage.PickedBotProfile({ name: bot.name, profile: value }))
+              .on("change", ({ value }) =>
+                AppMessage.PickedBotProfile({ name: bot.name, profile: value }),
+              )
               .children(
-                h.option.attr("value", "").selected(bot.profile === null || bot.profile === undefined).children("Follow lasso's default"),
-                profiles.map((name) => h.option.attr("value", name).selected(bot.profile === name).children(name)),
-                h.option.attr("value", "none").selected(bot.profile === "none").children("No fallbacks"),
+                h.option
+                  .attr("value", "")
+                  .selected(bot.profile === null || bot.profile === undefined)
+                  .children("Follow lasso's default"),
+                profiles.map((name) =>
+                  h.option
+                    .attr("value", name)
+                    .selected(bot.profile === name)
+                    .children(name),
+                ),
+                h.option
+                  .attr("value", "none")
+                  .selected(bot.profile === "none")
+                  .children("No fallbacks"),
               ),
           ),
-          FormRow(h, { label: "Channels", key: "channels" }, mono([bot.channel, ...(bot.channels ?? [])].filter((c) => c !== null).join(", "))),
+          FormRow(
+            h,
+            { label: "Channels", key: "channels" },
+            mono([bot.channel, ...(bot.channels ?? [])].filter((c) => c !== null).join(", ")),
+          ),
           bot.forwards.length > 0
-            ? FormRow(h, { label: "Forwards", key: "forwards" }, mono(bot.forwards.map((port) => `127.0.0.1:${port}`).join(", ")))
+            ? FormRow(
+                h,
+                { label: "Forwards", key: "forwards" },
+                mono(bot.forwards.map((port) => `127.0.0.1:${port}`).join(", ")),
+              )
             : false,
         ),
         h.div.class("switches flex flex-col gap-3 border-t border-line pt-3").children(
@@ -723,7 +989,13 @@ const Setup = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
  * segmented control folds into the ⋯. A stopped bot offers Start as its one
  * primary.
  */
-export const BotView = (h: Html.H<AppMessage>, model: AppModel, bot: Bot, tab: BotTab, thread: string | null) => {
+export const BotView = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  bot: Bot,
+  tab: BotTab,
+  thread: string | null,
+) => {
   const state = botState(model.world, bot)
   const terminal = model.world.terminals.find((one) => one.address === bot.terminal)
   const threads = threadsOf(model, bot.name).length
@@ -732,11 +1004,17 @@ export const BotView = (h: Html.H<AppMessage>, model: AppModel, bot: Bot, tab: B
   const starting = bot.status?.state === "starting"
   // Jobs and Setup: a ground that scrolls, its panels 16px in from the sides.
   const work = (body: View.Input<AppMessage>) =>
-    h.div.class("work work-scroll ground min-h-0 flex-1 overflow-auto px-page pt-4 pb-8").children(h.div.class("max-w-page").children(body))
+    h.div
+      .class("work work-scroll ground min-h-0 flex-1 overflow-auto px-page pt-4 pb-8")
+      .children(h.div.class("max-w-page").children(body))
   return h.div.class("view view-work view-bot flex h-full min-h-0 flex-col").children(
     Bar(h, {
       title: bot.name,
-      meta: [model.world.roles[bot.name] ?? "Bot", whereOf(bot), ...(state === "stopped" ? ["stopped"] : starting ? ["starting"] : [])],
+      meta: [
+        model.world.roles[bot.name] ?? "Bot",
+        whereOf(bot),
+        ...(state === "stopped" ? ["stopped"] : starting ? ["starting"] : []),
+      ],
       back: model.narrow ? { href: href(botsRoute), label: "Bots" } : null,
       controls: [
         Segmented(h, {
@@ -745,7 +1023,11 @@ export const BotView = (h: Html.H<AppMessage>, model: AppModel, bot: Bot, tab: B
           items: [
             { href: href(botRoute(bot.name)), label: "Chat", on: tab === "threads" },
             { href: href(botRoute(bot.name, "jobs")), label: "Jobs", on: tab === "jobs" },
-            { href: href(botRoute(bot.name, "terminal")), label: "Terminal", on: tab === "terminal" },
+            {
+              href: href(botRoute(bot.name, "terminal")),
+              label: "Terminal",
+              on: tab === "terminal",
+            },
             { href: href(botRoute(bot.name, "setup")), label: "Setup", on: tab === "setup" },
           ],
         }),
@@ -753,7 +1035,10 @@ export const BotView = (h: Html.H<AppMessage>, model: AppModel, bot: Bot, tab: B
           Button(h, {
             icon: "threads",
             label: "Threads",
-            badge: { text: String(unread > 0 ? unread : threads), tone: unread > 0 ? "accent" : "neutral" },
+            badge: {
+              text: String(unread > 0 ? unread : threads),
+              tone: unread > 0 ? "accent" : "neutral",
+            },
             pressed: model.threadsOpen,
             hook: "threads-toggle lg:hidden",
             ariaLabel: `Threads, ${threads}${unread > 0 ? `, ${unread} unread` : ""}`,
@@ -766,18 +1051,32 @@ export const BotView = (h: Html.H<AppMessage>, model: AppModel, bot: Bot, tab: B
             .on("click", AppMessage.ClickedStartBot({ name: bot.name })),
         // Two ⋯: the header's own width (a container query) shows the one that
         // carries Chat, Jobs, Terminal and Setup only when the toggle does not fit.
-        MoreButton(h, `More for ${bot.name}`, (x, y) => AppMessage.OpenedMenu({ target: `bot:${bot.name}`, x, y }), `more-wide ${foldClass}`),
-        MoreButton(h, `More for ${bot.name}`, (x, y) => AppMessage.OpenedMenu({ target: `botf:${bot.name}`, x, y }), unfoldMore),
+        MoreButton(
+          h,
+          `More for ${bot.name}`,
+          (x, y) => AppMessage.OpenedMenu({ target: `bot:${bot.name}`, x, y }),
+          `more-wide ${foldClass}`,
+        ),
+        MoreButton(
+          h,
+          `More for ${bot.name}`,
+          (x, y) => AppMessage.OpenedMenu({ target: `botf:${bot.name}`, x, y }),
+          unfoldMore,
+        ),
       ],
     }),
     tab === "threads"
       ? Chat(h, model, bot, thread)
       : tab === "terminal"
-        ? h.div.class("work relative flex min-h-0 flex-1 bg-plate").children(
-            terminal && !stopped
-              ? Screen(h, model, terminal, model.world.details[terminal.address])
-              : h.p.class("empty work-empty px-page py-6 text-13 text-muted").children(`${bot.name} is stopped. Start it to see its terminal.`),
-          )
+        ? h.div
+            .class("work relative flex min-h-0 flex-1 bg-plate")
+            .children(
+              terminal && !stopped
+                ? Screen(h, model, terminal, model.world.details[terminal.address])
+                : h.p
+                    .class("empty work-empty px-page py-6 text-13 text-muted")
+                    .children(`${bot.name} is stopped. Start it to see its terminal.`),
+            )
         : work(tab === "jobs" ? Jobs(h, model, bot) : Setup(h, model, bot)),
   )
 }

@@ -1,7 +1,15 @@
 import type { Html } from "@effect/ui/html"
 
 /** The icons the menu and the rail draw: hand-written 16px strokes in the text colour. */
-export type IconName = "sun" | "moon" | "system" | "check" | "settings" | "threads" | "chevron" | "prompt"
+export type IconName =
+  | "sun"
+  | "moon"
+  | "system"
+  | "check"
+  | "settings"
+  | "threads"
+  | "chevron"
+  | "prompt"
 
 const frame = <M>(h: Html.H<M>, name: IconName) =>
   h.svg.class("glyph", `glyph-${name}`).attrs({
@@ -22,11 +30,16 @@ export const Icon = <M>(h: Html.H<M>, name: IconName) => {
       // A disc and eight rays.
       return frame(h, name).children(
         h.circle.attrs({ cx: "8", cy: "8", r: "3" }),
-        h.path.attr("d", "M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"),
+        h.path.attr(
+          "d",
+          "M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1",
+        ),
       )
     case "moon":
       // A crescent: an arc of the full disc, cut back by a smaller one.
-      return frame(h, name).children(h.path.attr("d", "M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1Z"))
+      return frame(h, name).children(
+        h.path.attr("d", "M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1Z"),
+      )
     case "system":
       // A circle with its left half filled: whichever the device says.
       return frame(h, name).children(
@@ -58,4 +71,7 @@ export const Icon = <M>(h: Html.H<M>, name: IconName) => {
   }
 }
 
-export const modeIcon = { system: "system", light: "sun", dark: "moon" } as const satisfies Record<string, IconName>
+export const modeIcon = { system: "system", light: "sun", dark: "moon" } as const satisfies Record<
+  string,
+  IconName
+>
