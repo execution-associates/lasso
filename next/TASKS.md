@@ -127,17 +127,16 @@ The work spans three repositories:
 
 ## Parley
 
-- [x] Slice 1 (58 tests pass): schema, people and bot APIs, the channel (reply, ask, ask_withdraw, ask_resolve, thread_read), admin CLI, end-to-end test
-- [x] Verified against a real Claude Code session: events arrive with their attributes, and the reply reaches the thread. The tools must be always loaded (`anthropic/alwaysLoad`), or the bot answers in its terminal
-- [ ] Ship the channel as one compiled binary, so a bot runs no dependency tree
-- [ ] Asks verified against a real session
-- [ ] Scheduled jobs and webhooks as channel events
-- [ ] Permission relay for the owner only
-- [ ] Push notifications, quiet hours, only decisions interrupt
-- [ ] Attachments
+- [x] Slice 1: schema, people and bot APIs, the channel (reply, ask, ask_withdraw, ask_resolve, thread_read), admin CLI, end-to-end test
+- [x] Verified against a real Claude Code session: messages, asks with options and free text, `ask_resolve`, and permission relay (Allow from the inbox closed the terminal's dialog). The channel's tools are always loaded, and it holds the first event until the session has settled, because Claude Code drops events sent the moment a channel connects
+- [x] Slice 2 (165 tests): the owner's API; asks with categories, deadlines, drop with undo; jobs with a required time zone, cron with DST tests, webhooks and the bot's own job tools; permission relay for the owner only, off unless turned on from the CLI; attachments confined to the bot's folder; Web Push with quiet hours; one compiled channel binary
+- [x] Deployed on titan: `parley.service` as its own user, data in `/var/lib/parley`, loopback 8787, reached from lasso through `/api/parley` as the owner
+- [~] An admin API on a listener of its own, so lasso can provision bots; bot presence for the owner; pruning; job commands in the CLI
+- [ ] Web Push against a real push service; jobs and attachments with a real session
+- [ ] Reachable by other people's devices (a tunnel in front of the people API) and by sandboxed bots (a forward)
 - [ ] Bridges into the same thread model: Mattermost, the hotline, SMS
 - [ ] Phone client for other people (the existing app's replacement)
-- [ ] Deploy with isb; migrate people, grants and threads from the current lasso
+- [ ] Migrate people, grants and threads from the current lasso
 
 ## Gate
 
@@ -146,8 +145,8 @@ The work spans three repositories:
 - [x] Verified with Claude Code as the client: a granted call, a grant change reaching a live session with no restart, and code mode returning results from one `execute`
 - [x] Upstream skill URIs as `skill://<upstream>/<name>/…`; a behavioural test of the code sandbox's empty environment; an opt-in request log; a systemd unit (34 tests; one test failed twice in full runs and was not identified)
 - [x] Known from the request log: Claude Code 2.1.332 never asks for `skills/list`. It lists and reads skill resources only when told to
-- [~] An export of an agent's granted skills, for lasso to sync into a bot's `.claude/skills/`
-- [ ] Lasso syncs a bot's granted skills into its folder at launch and when grants change
+- [x] An export of an agent's granted skills as files, with a digest so an unchanged sync costs one request
+- [x] Lasso writes a bot's granted skills into its folder before each launch and once a minute while it runs, removes only what it wrote, and leaves the person's own skills alone. Seen against the running gate: granted, written; revoked, removed
 - [ ] `op://` secret references exercised; a real third-party upstream
 - [ ] An OS-level jail around the code sandbox; per-agent rate limits; OAuth to upstreams
 - [ ] Browser and computer use as upstream servers, split out of lasso
