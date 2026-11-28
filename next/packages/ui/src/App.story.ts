@@ -194,6 +194,19 @@ describe("the app", () => {
       }),
   )
 
+  it.effect("a group's fold is kept on the server like a section's", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.ToggledRailSection({ section: "group:terminals:lasso · box" }))
+      assert.strictEqual(s.model.folded["group:terminals:lasso · box"], true)
+      const save = s.pending.find((run) => run.command.name === SaveUiState.name)!
+      assert.deepStrictEqual(save.command.args, {
+        folded: { "group:terminals:lasso · box": true },
+      })
+      s.resolve(SaveUiState, Component.noop)
+    }),
+  )
+
   it.effect("a terminal group's right click closes all its terminals, held for one Undo", () =>
     Effect.gen(function* () {
       const s = yield* story()

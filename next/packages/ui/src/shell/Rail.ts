@@ -186,11 +186,16 @@ export const AgentRow = (
 const needsFirst = <A>(items: ReadonlyArray<A>, needs: (a: A) => boolean): ReadonlyArray<A> =>
   items.toSorted((a, b) => Number(needs(b)) - Number(needs(a)))
 
-/** A group's head: its name over the marks' column, an action at the right. */
+/**
+ * A group's head: a fold (its chevron in the marks' column) over its name, an
+ * action at the right. A click folds it, kept like a section's fold; a right
+ * click opens the group's menu when it has one.
+ */
 const GroupHead = (
   h: Html.H<AppMessage>,
   name: string,
   inset: Inset,
+  fold: { readonly key: string; readonly open: boolean },
   action?: View.Input<AppMessage, never>,
   /** The menu target a right click opens, if the group has one. */
   menu?: string,
@@ -201,8 +206,24 @@ const GroupHead = (
       inset === "page" ? "min-h-row px-page pt-2" : "h-8 px-2",
     )
     .children(
-      h.span.class("w-gutter flex-none").attr("aria-hidden", "true"),
-      h.span.class("min-w-0 flex-1").children(GroupName(h, name)),
+      h.button
+        .class(
+          "group-fold flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left hover:text-strong",
+        )
+        .attr("type", "button")
+        .attr("aria-expanded", fold.open ? "true" : "false")
+        .attr("title", menu === undefined ? undefined : "Click to fold, right-click for more")
+        .on("click", AppMessage.ToggledRailSection({ section: fold.key }))
+        .children(
+          h.span
+            .class(
+              "caret grid w-gutter flex-none scale-75 place-items-center text-muted transition-transform",
+              fold.open && "caret-open rotate-90",
+            )
+            .attr("aria-hidden", "true")
+            .children(Icon(h, "chevron")),
+          h.span.class("min-w-0 flex-1").children(GroupName(h, name)),
+        ),
       action ?? false,
     )
   return menu === undefined
@@ -250,6 +271,8 @@ export const AgentGroups = (
   )
   return groups.map((group) => {
     const project = model.world.projects.find((one) => one.name === group.name.split(" · ")[0])
+    const foldKey = `group:${which}:${group.name}`
+    const open = model.folded[foldKey] !== true
     return h.section
       .key(group.name)
       .class("group group/grp", inset === "page" && "pb-1 not-first:border-t not-first:border-line")
@@ -259,6 +282,7 @@ export const AgentGroups = (
           h,
           group.name,
           inset,
+          { key: foldKey, open },
           project &&
             h.button
               .class(
@@ -279,13 +303,14 @@ export const AgentGroups = (
               )
             : undefined,
         ),
-        List(
-          h,
-          { hook: "rows" },
-          ...needsFirst(group.terminals, asks).flatMap((terminal) =>
-            AgentRow(h, model, terminal, place, inset),
+        open &&
+          List(
+            h,
+            { hook: "rows" },
+            ...needsFirst(group.terminals, asks).flatMap((terminal) =>
+              AgentRow(h, model, terminal, place, inset),
+            ),
           ),
-        ),
       )
   })
 }
