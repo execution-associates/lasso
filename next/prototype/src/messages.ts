@@ -154,6 +154,25 @@ export const AppMessage = UiSchema.TaggedEnum({
   SavedMcpJson: { bot: Schema.String },
   AskedBotToChange: { bot: Schema.String },
 
+  // Appearance and themes.
+  PickedMode: { mode: Schema.Literals(["system", "light", "dark"]) },
+  CycledMode: {},
+  PickedSchemeTheme: { scheme: Schema.Literals(["light", "dark"]), id: Schema.String },
+  ChangedSystemDark: { dark: Schema.Boolean },
+  PickedTexture: { id: Schema.String, texture: Schema.Literals(["off", "subtle", "full"]) },
+  PickedBackdrop: { id: Schema.String, backdrop: Schema.String },
+  ChangedDim: { id: Schema.String, dim: Schema.Number },
+  SelectedThemeCard: { id: Schema.String },
+  DuplicatedTheme: { id: Schema.String },
+  EditedRole: { id: Schema.String, role: Schema.String, value: Schema.String },
+  RenamedTheme: { id: Schema.String, name: Schema.String },
+  DeletedTheme: { id: Schema.String },
+  ClosedThemeEditor: {},
+  ImportedTheme: {},
+  PickedThemeFile: { file: Schema.instanceOf(File) },
+  LaterThemeFileRead: { text: Schema.String },
+  TexturesDrawn: { key: Schema.String, glow: Schema.String, grain: Schema.String },
+
   // Settings: the front door, notifications, usage.
   ReconnectedCloudflare: {},
   AddedAdmin: {},

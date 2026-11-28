@@ -327,9 +327,26 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           .attr("href", href(settingsRoute()))
           .attr("aria-current", place.kind === "settings" ? "page" : undefined)
           .children("Settings"),
+        AppearanceToggle(h, model),
         NewAgentButton(h),
       ),
     )
+}
+
+const modeWords = { system: "System", light: "Light", dark: "Dark" } as const
+
+/** Cycles System, Light, Dark: the quick way to the appearance, ⌘⇧L. */
+export const AppearanceToggle = (h: Html.H<AppMessage>, model: AppModel) => {
+  const mode = model.appearance.mode
+  return h.button
+    .class("icon mode-toggle")
+    .attr("type", "button")
+    .attr("data-mode", mode)
+    .attr("aria-label", `Appearance: ${modeWords[mode]}. Change it`)
+    .attr("aria-keyshortcuts", "Meta+Shift+L Control+Shift+L")
+    .attr("title", `Appearance: ${modeWords[mode]} (⌘⇧L)`)
+    .on("click", AppMessage.CycledMode())
+    .children(h.span.class("mode-glyph").attr("aria-hidden", "true"))
 }
 
 /** The rail folded to a strip: its toggle, Now's count and the jump field. */

@@ -13,6 +13,7 @@ const groups: ReadonlyArray<{ readonly title: string; readonly keys: ReadonlyArr
       ["⌘⇧Enter", "Expand the focused split over the others, or restore"],
       ["Alt J", "Next thing that needs you"],
       ["⌘B", "Hide or show the sidebar"],
+      ["⌘⇧L", "Appearance: System, Light, Dark"],
       ["?", "These keys"],
       ["Esc", "Close a menu, the palette or this"],
     ],

@@ -6,8 +6,10 @@ import { AppMessage, type Chain } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
 import { botRoute, href, type SettingsSection, settingsRoute } from "../routes.ts"
 import { Bar, Mark } from "../ui.ts"
+import { Appearance } from "./Appearance.ts"
 
 const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: string; readonly blurb: string }> = [
+  { id: "appearance", label: "Appearance", blurb: "Themes, texture, backdrop" },
   { id: "models", label: "Models", blurb: "Profiles and providers" },
   { id: "machines", label: "Machines", blurb: "titan and its sandboxes" },
   { id: "projects", label: "Projects", blurb: "Folders agents start in" },
@@ -523,7 +525,9 @@ export const SettingsView = (h: Html.H<AppMessage>, model: AppModel, section: Se
             .children(h.span.class("subnav-label").children(one.label), h.span.class("subnav-blurb").children(one.blurb)),
         ),
       ),
-      section === "models"
+      section === "appearance"
+        ? Appearance(h, model)
+        : section === "models"
         ? Models(h, model)
         : section === "machines"
           ? Machines(h, model)
