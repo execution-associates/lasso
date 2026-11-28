@@ -146,11 +146,11 @@ export async function connectBot(
         throw new ProvisionError(`could not grant ${bot.name} to its owner`)
       let command = parley.channel
       if (bot.sandbox) {
-        // The sandbox holds only the bot's folder, so the channel travels in it.
+        // The sandbox holds only the bot's folder, so the relay travels in it.
         await mkdir(join(bot.folder, ".lasso"), { recursive: true })
-        await copyFile(parley.channel, join(bot.folder, ".lasso", "parley-channel"))
-        await chmod(join(bot.folder, ".lasso", "parley-channel"), 0o755)
-        command = "/home/dev/bot/.lasso/parley-channel"
+        await copyFile(parley.channel, join(bot.folder, ".lasso", "parley-relay"))
+        await chmod(join(bot.folder, ".lasso", "parley-relay"), 0o755)
+        command = "/home/dev/bot/.lasso/parley-relay"
       }
       servers.parley = {
         command,
