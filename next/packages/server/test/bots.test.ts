@@ -50,7 +50,7 @@ function world() {
     resolve: async (env) =>
       Object.fromEntries(Object.entries(env).map(([key, value]) => [key, `resolved(${value})`])),
   }
-  const bots = new Bots(openStore(":memory:"), core, () => clock)
+  const bots = new Bots(openStore(":memory:"), core, () => clock, 5)
   return {
     bots,
     runs,
@@ -278,4 +278,28 @@ test("a bot with several channels loads them all, its main one first, each once"
     "server:hotline",
   ])
   expect(() => bots.save({ name: "x", folder: "/b", channels: ["bad name"] })).toThrow()
+})
+
+test("a start by hand whose resume dies at once starts fresh", async () => {
+  const w = world()
+  w.bots.save({ ...spec, autostart: false })
+  await w.bots.start("jess")
+  w.crash()
+  await w.bots.start("jess")
+  expect(w.runs[1]?.argv).toContain("--continue")
+  w.crash()
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  expect(w.runs.length).toBe(3)
+  expect(w.runs[2]?.argv).not.toContain("--continue")
+  expect(w.terminals.length).toBe(1)
+})
+
+test("a start by hand that takes is left alone", async () => {
+  const w = world()
+  w.bots.save({ ...spec, autostart: false })
+  await w.bots.start("jess")
+  w.crash()
+  await w.bots.start("jess")
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  expect(w.runs.length).toBe(2)
 })

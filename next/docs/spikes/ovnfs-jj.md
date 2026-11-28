@@ -29,13 +29,13 @@ work, under the rules at the end.
 
 ### Install notes
 
-| Tool | Needed root | Notes |
-| --- | --- | --- |
-| ovnfs | no | 19.7 MB static binary into `~/.local/bin`, SHA-256 checked, 2.1 s |
-| fuse3 / `fusermount3` | no | already in the cloud image; `fuse` is built into the kernel, no module to load |
-| git, unzip, jq, bc | yes (`apt-get`) | the image has no git |
-| jj | no | release tarball into `~/.local/bin` |
-| bun | no | `curl -fsSL https://bun.sh/install \| bash` |
+| Tool                  | Needed root     | Notes                                                                          |
+| --------------------- | --------------- | ------------------------------------------------------------------------------ |
+| ovnfs                 | no              | 19.7 MB static binary into `~/.local/bin`, SHA-256 checked, 2.1 s              |
+| fuse3 / `fusermount3` | no              | already in the cloud image; `fuse` is built into the kernel, no module to load |
+| git, unzip, jq, bc    | yes (`apt-get`) | the image has no git                                                           |
+| jj                    | no              | release tarball into `~/.local/bin`                                            |
+| bun                   | no              | `curl -fsSL https://bun.sh/install \| bash`                                    |
 
 Nothing failed. The daemon starts by itself on the first `ovnfs` command and
 mounts one FUSE filesystem at `~/checkouts`
@@ -44,34 +44,34 @@ State is in `~/.local/state/ovnfs`.
 
 ### The repository
 
-| | Files | Size |
-| --- | --- | --- |
-| Tracked working tree | 1,299 | 87 MB |
-| `.git` | | 121 MB |
+|                                                                        | Files  | Size   |
+| ---------------------------------------------------------------------- | ------ | ------ |
+| Tracked working tree                                                   | 1,299  | 87 MB  |
+| `.git`                                                                 |        | 121 MB |
 | `src/web/node_modules` after `bun install` (751 packages, 10.4 s cold) | 31,669 | 584 MB |
-| Working tree with `node_modules` | 32,968 | 670 MB |
+| Working tree with `node_modules`                                       | 32,968 | 670 MB |
 
 ## Results
 
 "Folder" is the original clone. All creates are from a warm page cache.
 
-| Operation | git worktree | jj workspace | ovnfs checkout |
-| --- | --- | --- | --- |
-| Create one (5 runs) | 0.66 to 0.77 s | 0.86 to 1.26 s | 0.054 to 0.070 s warm (one run 0.318 s); 0.51 to 0.69 s when it also starts the daemon |
-| Create one, jj-colocated repo | n/a | same | 1.18 to 1.59 s (it runs `jj workspace add`) |
-| Create 10 in a row | 7.0 s | 15.7 s | 0.73 s (jj repo: 16.3 s) |
-| Create 10 in parallel | 18.2 s | 40.6 s, 7 "Concurrent modification detected, resolving automatically" | 0.14 s (jj repo: 3.8 s) |
-| `node_modules` after create | absent | absent | present, the folder's own files, nothing copied |
-| `bun install` to get it | 0.6 s, 11.9 MB real disk (hardlinks from bun's cache, same filesystem) | 0.43 s, same | not needed; if forced, 34.8 s and 583 MiB (see hazard a) |
-| Disk per checkout | 87 MB + 12 MB | 87 MB + 12 MB | 0.6 MB after editing 5 files (30 MB for 50); 3.9 MB each in a jj repo (97.7 MB for 25) |
-| `git status` | 0.45 s first run | 0.52 s (`jj st` 0.08 s) | 0.25 to 0.38 s (`jj st` 0.60 s); folder itself 0.016 s |
-| `bunx tsc -b` in `src/web` | 25.7 s (folder 20.3 to 21.7 s) | as worktree | 23.4 to 26.7 s |
-| 4 `tsc -b` at once | 26.4 s | as worktree | 57.9 s |
-| `bunx vite build` | folder 20.3 s | as worktree | 25.6 s |
-| Create 2,000 small files | 0.17 s (ext4) | as worktree | 3.96 s |
-| Remove 10 | 25.9 s with `node_modules` (`git worktree remove --force`) | 3.8 s without (`jj workspace forget` + `rm -rf`) | 0.62 s in a row, 0.16 s in parallel (jj repo: 2.3 s) |
-| Branch | its own | its own change | a private copy of the folder's branch (`main`) |
-| Survives a VM reboot | yes | yes | yes after a clean shutdown; the mount is empty until an `ovnfs` command runs |
+| Operation                     | git worktree                                                           | jj workspace                                                          | ovnfs checkout                                                                         |
+| ----------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Create one (5 runs)           | 0.66 to 0.77 s                                                         | 0.86 to 1.26 s                                                        | 0.054 to 0.070 s warm (one run 0.318 s); 0.51 to 0.69 s when it also starts the daemon |
+| Create one, jj-colocated repo | n/a                                                                    | same                                                                  | 1.18 to 1.59 s (it runs `jj workspace add`)                                            |
+| Create 10 in a row            | 7.0 s                                                                  | 15.7 s                                                                | 0.73 s (jj repo: 16.3 s)                                                               |
+| Create 10 in parallel         | 18.2 s                                                                 | 40.6 s, 7 "Concurrent modification detected, resolving automatically" | 0.14 s (jj repo: 3.8 s)                                                                |
+| `node_modules` after create   | absent                                                                 | absent                                                                | present, the folder's own files, nothing copied                                        |
+| `bun install` to get it       | 0.6 s, 11.9 MB real disk (hardlinks from bun's cache, same filesystem) | 0.43 s, same                                                          | not needed; if forced, 34.8 s and 583 MiB (see hazard a)                               |
+| Disk per checkout             | 87 MB + 12 MB                                                          | 87 MB + 12 MB                                                         | 0.6 MB after editing 5 files (30 MB for 50); 3.9 MB each in a jj repo (97.7 MB for 25) |
+| `git status`                  | 0.45 s first run                                                       | 0.52 s (`jj st` 0.08 s)                                               | 0.25 to 0.38 s (`jj st` 0.60 s); folder itself 0.016 s                                 |
+| `bunx tsc -b` in `src/web`    | 25.7 s (folder 20.3 to 21.7 s)                                         | as worktree                                                           | 23.4 to 26.7 s                                                                         |
+| 4 `tsc -b` at once            | 26.4 s                                                                 | as worktree                                                           | 57.9 s                                                                                 |
+| `bunx vite build`             | folder 20.3 s                                                          | as worktree                                                           | 25.6 s                                                                                 |
+| Create 2,000 small files      | 0.17 s (ext4)                                                          | as worktree                                                           | 3.96 s                                                                                 |
+| Remove 10                     | 25.9 s with `node_modules` (`git worktree remove --force`)             | 3.8 s without (`jj workspace forget` + `rm -rf`)                      | 0.62 s in a row, 0.16 s in parallel (jj repo: 2.3 s)                                   |
+| Branch                        | its own                                                                | its own change                                                        | a private copy of the folder's branch (`main`)                                         |
+| Survives a VM reboot          | yes                                                                    | yes                                                                   | yes after a clean shutdown; the mount is empty until an `ovnfs` command runs           |
 
 Commands behind the rows:
 
@@ -109,18 +109,18 @@ checkout added a file. Each saw only its own line; the added file was absent
 from the other two. A folder edit made after a checkout opened did not show in
 that checkout.
 
-| Command | Result |
-| --- | --- |
-| `ovnfs diff iso-a` | `M NOTICE`, `A new-a.txt`; `-p` prints a git-format patch |
-| `ovnfs apply c-clean --dry-run` | lists `M LICENSE`, writes nothing, exit 0 |
-| `ovnfs apply c-clean` | folder gets the edit as an uncommitted change; a second apply says "nothing to apply" |
-| `ovnfs apply iso-a --dry-run` (conflict) | "marked NOTICE: changed on both sides", exit 1, nothing written |
-| `ovnfs apply iso-a --atomic` | "nothing written: 1 path conflicts", exit 1 |
-| `ovnfs apply iso-a` | writes `new-a.txt`, puts `<<<<<<< folder` / `>>>>>>> checkout iso-a` markers in the folder's `NOTICE`, exit 1; after resolving, apply reports nothing left |
-| `ovnfs pull iso-b` | the same conflict, with the markers in the checkout instead of the folder |
-| `ovnfs land land1` with an uncommitted edit | refused; `--skip-dirty` fast-forwards the folder's `main` to the checkout's commit and leaves the edit in the checkout |
-| `ovnfs land land2`, folder's branch had advanced | refused; `--rebase` replays it in isolation, and stops when the replay conflicts |
-| `ovnfs land land3 --rebase`, no overlap | lands as a new commit id on `main` |
+| Command                                          | Result                                                                                                                                                     |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ovnfs diff iso-a`                               | `M NOTICE`, `A new-a.txt`; `-p` prints a git-format patch                                                                                                  |
+| `ovnfs apply c-clean --dry-run`                  | lists `M LICENSE`, writes nothing, exit 0                                                                                                                  |
+| `ovnfs apply c-clean`                            | folder gets the edit as an uncommitted change; a second apply says "nothing to apply"                                                                      |
+| `ovnfs apply iso-a --dry-run` (conflict)         | "marked NOTICE: changed on both sides", exit 1, nothing written                                                                                            |
+| `ovnfs apply iso-a --atomic`                     | "nothing written: 1 path conflicts", exit 1                                                                                                                |
+| `ovnfs apply iso-a`                              | writes `new-a.txt`, puts `<<<<<<< folder` / `>>>>>>> checkout iso-a` markers in the folder's `NOTICE`, exit 1; after resolving, apply reports nothing left |
+| `ovnfs pull iso-b`                               | the same conflict, with the markers in the checkout instead of the folder                                                                                  |
+| `ovnfs land land1` with an uncommitted edit      | refused; `--skip-dirty` fast-forwards the folder's `main` to the checkout's commit and leaves the edit in the checkout                                     |
+| `ovnfs land land2`, folder's branch had advanced | refused; `--rebase` replays it in isolation, and stops when the replay conflicts                                                                           |
+| `ovnfs land land3 --rebase`, no overlap          | lands as a new commit id on `main`                                                                                                                         |
 
 Two things to note. `land` moves the folder's checked-out branch, which in a
 repository that publishes `main` on commit is the wrong default for agent

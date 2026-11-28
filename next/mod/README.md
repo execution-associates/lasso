@@ -26,17 +26,21 @@ The lasso server and this mod both read and write this file; [`models.schema.jso
   },
   "active": "default",
   "agents": [
-    { "name": "deepseek", "model": "deepseek/deepseek-v4-flash", "description": "Bulk reading and summarizing." }
+    {
+      "name": "deepseek",
+      "model": "deepseek/deepseek-v4-flash",
+      "description": "Bulk reading and summarizing."
+    }
   ]
 }
 ```
 
-| Key | Meaning |
-| --- | --- |
+| Key               | Meaning                                                                                                                                                                                                                                         |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `profiles.<name>` | A profile: three fallback chains, `session`, `subagent` and `fast`. Each is a list of model ids in the order to fall back through; a missing or empty chain means no fallback. A name is lowercase letters, digits and hyphens, and not `none`. |
-| `active` | The profile a session follows when its environment names none. Empty, missing, or naming no profile: no fallbacks. |
-| `agents[]` | `name` and `model` are required. `description` says when to delegate to it; `prompt` is its system prompt (the general-purpose agent's when left out); `effort` is `low`, `medium`, `high`, `xhigh` or `max`. |
-| `gateway.url` | Optional. Another base URL for the model gateway, in place of lasso's own server. |
+| `active`          | The profile a session follows when its environment names none. Empty, missing, or naming no profile: no fallbacks.                                                                                                                              |
+| `agents[]`        | `name` and `model` are required. `description` says when to delegate to it; `prompt` is its system prompt (the general-purpose agent's when left out); `effort` is `low`, `medium`, `high`, `xhigh` or `max`.                                   |
+| `gateway.url`     | Optional. Another base URL for the model gateway, in place of lasso's own server.                                                                                                                                                               |
 
 A model id Claude Code knows (`claude-fable-5-2`, or an alias such as `haiku`) goes to Anthropic on the session's own login. An id of the form `<provider>/<model>` goes to the model gateway.
 
@@ -102,20 +106,20 @@ Lasso's own server runs a model gateway on loopback that speaks plain Anthropic 
 
 When the gateway does not answer, or a model has no window in the list, nothing is set and Claude Code's own window stands.
 
-| Variable | Meaning |
-| --- | --- |
-| `LASSO_GATEWAY_URL` | The gateway's base URL for this session, over the file's and the default. |
-| `LASSO_GATEWAY_KEY` | Sent to the gateway as a Bearer token. |
-| `LASSO_MODELS_CONFIG` | Another path for `models.json`. |
+| Variable              | Meaning                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------ |
+| `LASSO_GATEWAY_URL`   | The gateway's base URL for this session, over the file's and the default.            |
+| `LASSO_GATEWAY_KEY`   | Sent to the gateway as a Bearer token.                                               |
+| `LASSO_MODELS_CONFIG` | Another path for `models.json`.                                                      |
 | `LASSO_MODEL_PROFILE` | The profile this session follows, over the file's `active`; `none` for no fallbacks. |
 
 ## `/lasso`
 
-| Command | Does |
-| --- | --- |
-| `/lasso` | Opens the pane: the file's active profile (a picker to change it, and its three chains, each editable with the gateway's ids offered), the profile this session follows, the fallback order for the session's current model, the agents (add, edit, delete), and the gateway's URL and whether it answers. |
-| `/lasso status` | Which profile this session follows and why, its three chains, the fallback order for the session's current model, the agents, the gateway's URL and whether it answers, whether the skills note applies, and the config path, as text. |
-| `/lasso profile <name>` | Writes `active` in the file. It says so when `LASSO_MODEL_PROFILE` is set, since this session then does not follow the file. |
+| Command                 | Does                                                                                                                                                                                                                                                                                                       |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/lasso`                | Opens the pane: the file's active profile (a picker to change it, and its three chains, each editable with the gateway's ids offered), the profile this session follows, the fallback order for the session's current model, the agents (add, edit, delete), and the gateway's URL and whether it answers. |
+| `/lasso status`         | Which profile this session follows and why, its three chains, the fallback order for the session's current model, the agents, the gateway's URL and whether it answers, whether the skills note applies, and the config path, as text.                                                                     |
+| `/lasso profile <name>` | Writes `active` in the file. It says so when `LASSO_MODEL_PROFILE` is set, since this session then does not follow the file.                                                                                                                                                                               |
 
 ## Developing
 
