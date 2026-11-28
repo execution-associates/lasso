@@ -40,7 +40,7 @@ test.skipIf(!fnox)("a store lasso makes keeps secrets encrypted to the bot's own
   const { folder, env, key } = await store()
   expect(await env.list()).toEqual([])
   expect(env.exists()).toBe(false)
-  // Trailing whitespace and a newline survive: the value goes in verbatim, on stdin.
+  // The value goes in on stdin, never in an argument; fnox trims surrounding whitespace.
   await env.set("ISB_TOKEN", "  s3cret value\n")
   await env.set("MODE", "quiet", false)
   const file = await readFile(join(folder, "fnox.toml"), "utf8")
@@ -52,7 +52,7 @@ test.skipIf(!fnox)("a store lasso makes keeps secrets encrypted to the bot's own
     { name: "ISB_TOKEN", secret: true, provider: "lasso" },
     { name: "MODE", secret: false, provider: "plain" },
   ])
-  expect(await env.get("ISB_TOKEN")).toBe("  s3cret value\n")
+  expect(await env.get("ISB_TOKEN")).toBe("s3cret value")
   // A value that was plain becomes a secret when it is set again as one.
   await env.set("MODE", "loud")
   expect((await env.list()).find((one) => one.name === "MODE")?.secret).toBe(true)
