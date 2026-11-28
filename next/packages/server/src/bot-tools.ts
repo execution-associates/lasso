@@ -80,6 +80,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   park_agent: "admin",
   read_parked_transcript: "admin",
   read_transcript: "admin",
+  get_remote_control: "admin",
   reconnect_access: "admin",
   remove_bot_env: "admin",
   remove_bot_mcp_server: "admin",

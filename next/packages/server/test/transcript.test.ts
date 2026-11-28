@@ -47,6 +47,25 @@ test("a terminal's session is found from Claude Code's record of its process", a
   expect(projectSlug("/home/u/.lasso/x")).toBe("-home-u--lasso-x")
 })
 
+test("remote control's claude.ai address comes from the record's bridge session, when it is one", async () => {
+  const on = new Map([
+    [
+      "/home/u/.claude/sessions/42.json",
+      JSON.stringify({ sessionId: "s-1", cwd: "/w", bridgeSessionId: "session_01AbC" }),
+    ],
+  ])
+  expect((await new Transcripts(core(on).call, home).session("t1"))?.remote).toBe(
+    "https://claude.ai/code/session_01AbC",
+  )
+  const odd = new Map([
+    [
+      "/home/u/.claude/sessions/42.json",
+      JSON.stringify({ sessionId: "s-1", cwd: "/w", bridgeSessionId: "../evil" }),
+    ],
+  ])
+  expect((await new Transcripts(core(odd).call, home).session("t1"))?.remote).toBeUndefined()
+})
+
 test("on another machine, paths start at its home and every read goes there", async () => {
   const files = new Map([
     [".claude/sessions/42.json", JSON.stringify({ sessionId: "s-2", cwd: "/r" })],

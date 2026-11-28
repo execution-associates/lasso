@@ -29,6 +29,11 @@ export interface Session {
   readonly path: string
   /** The machine it is on, for herdr-core's `on`; null for this one. */
   readonly machine: string | null
+  /**
+   * Where claude.ai opens it while remote control is on
+   * (`https://claude.ai/code/<bridgeSessionId>`); absent while it is off.
+   */
+  readonly remote?: string
 }
 
 export interface TranscriptPage {
@@ -148,7 +153,7 @@ export class Transcripts {
         200,
       ).catch(() => undefined)
       if (file) {
-        let parsed: { sessionId?: unknown; cwd?: unknown } = {}
+        let parsed: { sessionId?: unknown; cwd?: unknown; bridgeSessionId?: unknown } = {}
         try {
           parsed = JSON.parse(file.text)
         } catch {
@@ -157,7 +162,12 @@ export class Transcripts {
         const id = safeSessionId(parsed.sessionId)
         if (id && typeof parsed.cwd === "string") {
           const path = this.claudePath(machine, "projects", projectSlug(parsed.cwd), `${id}.jsonl`)
-          return { id, path, machine }
+          const bridge = parsed.bridgeSessionId
+          const remote =
+            typeof bridge === "string" && /^session_[A-Za-z0-9]{1,128}$/.test(bridge)
+              ? `https://claude.ai/code/${bridge}`
+              : undefined
+          return { id, path, machine, ...(remote ? { remote } : {}) }
         }
       }
     }

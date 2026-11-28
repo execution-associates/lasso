@@ -196,6 +196,19 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       },
     }),
     action({
+      name: "get_remote_control",
+      description:
+        "Where claude.ai opens an agent's Claude Code session while its remote control is on: `{ url }`, or `{ url: null }` while it is off or no session runs there.",
+      method: "GET",
+      path: "terminals/:address/remote",
+      input: S.Struct({ address: S.String }),
+      run: async ({ address }) => {
+        if (!find(address)) throw new ActionError("no such terminal", 404)
+        const session = await deps.transcripts.session(address)
+        return { url: session?.remote ?? null }
+      },
+    }),
+    action({
       name: "send_terminal",
       description:
         "Type a message into a terminal's session and submit it: pasted whole, then Enter. Refused while it is blocked on a dialog, so a message never answers one by accident.",
