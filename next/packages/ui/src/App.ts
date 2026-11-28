@@ -1,4 +1,5 @@
 import { Command, Component, Router, Subscription } from "@effect/ui"
+import { PaintChrome } from "./shell/chrome.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import type { Terminal } from "@lasso/protocol"
@@ -2556,6 +2557,11 @@ export const App = Html.component({
           : undefined,
       })
       .children(
+        // The page root and the browser's bar in this theme (the iOS status bar's strip).
+        h.span
+          .class("hidden")
+          .attr("aria-hidden", "true")
+          .onMount(PaintChrome({ color: theme.ui.panelBg, scheme: theme.scheme })),
         model.railOpen ? Rail(h, model, place) : RailStrip(h, model),
         h.main
           .class("main flex min-h-0 min-w-0 flex-1 flex-col")

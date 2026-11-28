@@ -1,4 +1,5 @@
 import { Component } from "@effect/ui"
+import { PaintChrome } from "./chrome.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { describe, it } from "@effect/vitest"
@@ -68,6 +69,8 @@ const scene = (asks = examples) =>
     for (const command of [RenderTexture, LoadThreads])
       if (s.pending.some((run) => run.command.name === command.name))
         s.resolve(command, Component.noop)
+    // The page root painted in the theme (the iOS status bar strip).
+    s.expectMount(PaintChrome({ color: "#1b0a2c", scheme: "dark" }))
     return s
   })
 
