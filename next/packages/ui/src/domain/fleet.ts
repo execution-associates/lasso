@@ -137,6 +137,25 @@ export const look = (terminals: ReadonlyArray<Terminal>, seen: Seen, address: st
   return terminal ? { ...seen, [address]: terminal.turn } : seen
 }
 
+/** The mark that looking at a terminal makes, or undefined when its turn is seen already. */
+export const unseen = (
+  terminals: ReadonlyArray<Terminal>,
+  seen: Seen,
+  address: string,
+): { readonly terminal: string; readonly turn: number } | undefined => {
+  const terminal = terminals.find((one) => one.address === address)
+  return terminal && seen[address] !== terminal.turn
+    ? { terminal: address, turn: terminal.turn }
+    : undefined
+}
+
+/**
+ * Whether the terminal can be parked: an agent lasso started, and not in the
+ * middle of a turn. A bot is kept running, and a foreign terminal is not lasso's to end.
+ */
+export const parkable = (terminal: Terminal): boolean =>
+  terminal.live && terminal.labels[kindLabel] === "agent" && attention(terminal) !== "working"
+
 /** Whether lasso started the terminal, and so may close it. */
 export const startedByLasso = (terminal: Terminal): boolean => kindLabel in terminal.labels
 
