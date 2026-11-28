@@ -95,6 +95,16 @@ export async function createCheckout(
   const parent = join(root, basename(toplevel))
   await mkdir(parent, { recursive: true })
   const path = join(parent, name.replaceAll("/", "-"))
+  // A base on a remote (origin/main) is fetched first, so the worktree starts
+  // from what the remote has now. Offline, it starts from what was fetched last.
+  const slash = base?.indexOf("/") ?? -1
+  if (base !== undefined && slash > 0) {
+    const remotes = await run(["git", "remote"], toplevel)
+    const remote = base.slice(0, slash)
+    if (remotes.code === 0 && remotes.stdout.split("\n").includes(remote)) {
+      await run(["git", "fetch", "--quiet", remote, base.slice(slash + 1)], toplevel)
+    }
+  }
   const added = await run(
     [
       "git",

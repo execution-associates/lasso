@@ -1,0 +1,125 @@
+// What the new-agent dialog starts on, kept in lasso.db so every browser and
+// every agent sees the same answers. The dialog writes what was picked each
+// time it creates; anyone (the admin over MCP included) may set them by hand,
+// such as "start this project's worktrees from origin/main". A project's own
+// defaults are keyed by its repository path.
+import type { Database } from "bun:sqlite"
+
+export type AgentKindDefault = "git" | "scratch" | "terminal"
+
+export interface ProjectDefaults {
+  /** What a worktree's branch starts from, such as origin/main; absent: the repository's HEAD. */
+  readonly base?: string
+  /** Put before every new branch's name, such as stephan/. */
+  readonly prefix?: string
+}
+
+export interface AgentDefaults {
+  readonly kind?: AgentKindDefault
+  /** The project picked last, as its repository path. */
+  readonly project?: string
+  /** A machine herdr-core knows; absent: this one. */
+  readonly machine?: string
+  readonly profile?: string
+  readonly projects: Readonly<Record<string, ProjectDefaults>>
+}
+
+/** A change: a string sets a field, null clears it, absent leaves it. */
+export interface DefaultsChange {
+  readonly kind?: AgentKindDefault | null
+  readonly project?: string | null
+  readonly machine?: string | null
+  readonly profile?: string | null
+}
+
+export interface ProjectChange {
+  readonly base?: string | null
+  readonly prefix?: string | null
+}
+
+const key = "agent_defaults"
+const kinds: ReadonlyArray<string> = ["git", "scratch", "terminal"]
+
+const text = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+
+/** Drops what is empty, so a cleared field reads as absent. */
+const compact = <T extends object>(value: { [K in keyof T]: T[K] | undefined }): T =>
+  Object.fromEntries(Object.entries(value).filter(([, one]) => one !== undefined)) as T
+
+const apply = <T extends Record<string, unknown>>(
+  current: T,
+  change: Record<string, string | null | undefined>,
+): T => {
+  const next: Record<string, unknown> = { ...current }
+  for (const [field, value] of Object.entries(change)) {
+    if (value === undefined) continue
+    next[field] = value === null ? undefined : text(value)
+  }
+  return compact<T>(next as { [K in keyof T]: T[K] | undefined })
+}
+
+export class AgentDefaultsStore {
+  constructor(private readonly db: Database) {}
+
+  read(): AgentDefaults {
+    const row = this.db
+      .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
+      .get(key)
+    let raw: Record<string, unknown> = {}
+    try {
+      const parsed: unknown = row ? JSON.parse(row.value) : {}
+      if (parsed && typeof parsed === "object") raw = parsed as Record<string, unknown>
+    } catch {
+      // A damaged value reads as no defaults.
+    }
+    const projects: Record<string, ProjectDefaults> = {}
+    if (raw.projects && typeof raw.projects === "object") {
+      for (const [path, one] of Object.entries(raw.projects as Record<string, unknown>)) {
+        if (!one || typeof one !== "object") continue
+        const entry = compact<ProjectDefaults>({
+          base: text((one as Record<string, unknown>).base),
+          prefix: text((one as Record<string, unknown>).prefix),
+        })
+        if (Object.keys(entry).length > 0) projects[path] = entry
+      }
+    }
+    const kind = text(raw.kind)
+    return compact<AgentDefaults>({
+      kind: kind !== undefined && kinds.includes(kind) ? (kind as AgentKindDefault) : undefined,
+      project: text(raw.project),
+      machine: text(raw.machine),
+      profile: text(raw.profile),
+      projects,
+    })
+  }
+
+  /** A project's own defaults; none when it has none. */
+  forProject(path: string): ProjectDefaults {
+    return this.read().projects[path] ?? {}
+  }
+
+  set(
+    change: DefaultsChange,
+    project?: { readonly path: string; readonly change: ProjectChange },
+  ): AgentDefaults {
+    const current = this.read()
+    if (change.kind != null && !kinds.includes(change.kind))
+      throw new Error(`no kind ${change.kind}`)
+    const { projects, ...rest } = current
+    const top = apply(rest as Record<string, unknown>, { ...change })
+    const nextProjects: Record<string, ProjectDefaults> = { ...projects }
+    if (project !== undefined) {
+      const merged = apply({ ...projects[project.path] }, { ...project.change })
+      if (Object.keys(merged).length > 0) nextProjects[project.path] = merged
+      else delete nextProjects[project.path]
+    }
+    const next = { ...top, projects: nextProjects } as AgentDefaults
+    this.db
+      .query(
+        "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
+      .run(key, JSON.stringify(next))
+    return this.read()
+  }
+}

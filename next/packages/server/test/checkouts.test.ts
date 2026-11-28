@@ -85,3 +85,26 @@ test("a taken name and a folder that is no repository are refused", async () => 
     CheckoutError,
   )
 })
+
+test("a worktree whose base is a remote branch starts from what the remote has now", async () => {
+  const remote = join(dir, "remote.git")
+  await git(dir, "clone", "-q", "--bare", repo, remote)
+  const local = join(dir, "clone")
+  await git(dir, "clone", "-q", remote, local)
+  // The remote moves on after the clone; the clone has not fetched it.
+  const other = join(dir, "other")
+  await git(dir, "clone", "-q", remote, other)
+  await writeFile(join(other, "b.txt"), "two\n")
+  await git(other, "add", ".")
+  await git(other, "commit", "-q", "-m", "second")
+  await git(other, "push", "-q", "origin", "main")
+  const made = await createCheckout(
+    "worktree",
+    local,
+    "from-origin",
+    undefined,
+    root,
+    "origin/main",
+  )
+  expect(await git(made.path, "log", "-1", "--format=%s")).toBe("second")
+})
