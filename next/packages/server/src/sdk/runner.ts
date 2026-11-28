@@ -133,6 +133,7 @@ export async function runSdkAgent(dir: string): Promise<number> {
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
       ...(spec.model ? { model: spec.model } : {}),
+      ...(spec.effort ? { effort: spec.effort as "low" | "medium" | "high" | "max" } : {}),
       ...(spec.resume ? { resume: spec.resume } : {}),
       ...(Bun.which("claude") ? { pathToClaudeCodeExecutable: Bun.which("claude")! } : {}),
     },
