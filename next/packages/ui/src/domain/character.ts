@@ -12,11 +12,11 @@ export const STRENGTH: Record<Texture, number> = { off: 0, subtle: 0.3, full: 0.
 export const PLATE = 0.95
 
 /**
- * The plate with the backdrop across the whole window: see-through enough
- * that the picture runs under the rail, the bars and the work areas, with a
- * blur behind it (app.css) and the scrim raised where text needs it (wholeDim).
+ * How opaque the surfaces (rail, bars, panels, the chat) are by default with
+ * the backdrop across the whole window; Appearance's Surface opacity moves it.
+ * Terminals and other work areas have none: their text sits on the dimmed picture.
  */
-export const WHOLE_PLATE = 0.6
+export const SURFACE = 0.4
 
 const rgb = (hex: string): [number, number, number] | null => {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) return null

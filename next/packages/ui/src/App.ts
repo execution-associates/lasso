@@ -48,7 +48,7 @@ import {
   SaveAgentDefaults,
 } from "./commands.ts"
 import { remembered } from "./storage.ts"
-import { PLATE, STRENGTH, WHOLE_PLATE } from "./domain/character.ts"
+import { PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
 import {
   agentById,
   attention,
@@ -1869,6 +1869,7 @@ export const App = Html.component({
         })
       case "PickedTexture":
       case "PickedBackdrop":
+      case "ChangedSurface":
       case "ChangedDim": {
         const theme = themeById(model, message.id)
         const prefs = prefsOf(model, theme)
@@ -1877,7 +1878,9 @@ export const App = Html.component({
             ? { ...prefs, texture: message.texture }
             : message._tag === "PickedBackdrop"
               ? { ...prefs, backdrop: message.backdrop }
-              : { ...prefs, dim: Math.min(0.95, Math.max(0, message.dim)) }
+              : message._tag === "ChangedSurface"
+                ? { ...prefs, surface: Math.min(1, Math.max(0, message.surface)) }
+                : { ...prefs, dim: Math.min(0.95, Math.max(0, message.dim)) }
         return restyle({
           ...model,
           appearance: {
@@ -2294,7 +2297,7 @@ export const App = Html.component({
         colorScheme: theme.scheme,
         "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
         "--fx-glow": model.fx.glow ? `url("${model.fx.glow}")` : "none",
-        "--plate-a": `${Math.round((whole ? WHOLE_PLATE : PLATE) * 100)}%`,
+        "--plate-a": `${Math.round((whole ? (prefs.surface ?? SURFACE) : PLATE) * 100)}%`,
         "--fx-k": String(STRENGTH[prefs.texture] * (theme.scheme === "light" ? 0.6 : 1)),
         backgroundImage: wallpaper
           ? `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.image}")`

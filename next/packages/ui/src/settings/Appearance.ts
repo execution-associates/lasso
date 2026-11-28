@@ -9,6 +9,7 @@ import {
 } from "../domain/themes.ts"
 import { AppMessage } from "../messages.ts"
 import { Switch } from "../ui/Switch.ts"
+import { SURFACE } from "../domain/character.ts"
 import { activeTheme, allThemes, type AppModel, draftOf, prefsOf, themeById } from "../model.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
@@ -319,6 +320,32 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
             hint: "The picture runs under the sidebar, the bars and the work areas, not only at their edges. For every theme.",
             message: AppMessage.ToggledWholeBackdrop(),
           }),
+        ),
+        FormRow(
+          h,
+          { label: "Surface opacity", for: "surface", hook: "surface-row" },
+          h.input
+            .id("surface")
+            .class(
+              "dim w-label max-w-full cursor-pointer accent-accent disabled:cursor-default disabled:opacity-50",
+            )
+            .attr("type", "range")
+            .attr("min", "0")
+            .attr("max", "100")
+            .attr("step", "5")
+            .attr("aria-valuetext", `${Math.round((prefs.surface ?? SURFACE) * 100)}%`)
+            .value(String(Math.round((prefs.surface ?? SURFACE) * 100)))
+            .disabled(prefs.backdrop === "none" || a.whole === false)
+            .on("input", ({ value }) =>
+              AppMessage.ChangedSurface({ id: card.id, surface: Number(value) / 100 }),
+            ),
+          h.span
+            .class("font-mono text-12 text-strong tabular")
+            .children(`${Math.round((prefs.surface ?? SURFACE) * 100)}%`),
+          Hint(
+            h,
+            "How much the sidebar, bars and panels cover the picture. Terminals show it bare.",
+          ),
         ),
         FormRow(
           h,

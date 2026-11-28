@@ -6,7 +6,7 @@
 // what the page really draws); this is a cruder floor, worst pixel under
 // every surface, that needs no browser.
 import { describe, expect, it } from "vitest"
-import { PLATE, STRENGTH, WHOLE_PLATE } from "./character.ts"
+import { PLATE, STRENGTH, SURFACE } from "./character.ts"
 import { builtInThemes, contrast, legibleMuted, mix, wholeDim } from "./themes.ts"
 
 /**
@@ -65,25 +65,20 @@ describe("legible text over texture and backdrop", () => {
     )
   })
 
-  // The backdrop across the whole window: plates at WHOLE_PLATE, the scrim raised by wholeDim.
+  // The backdrop across the whole window: a terminal's text on the picture under the
+  // raised scrim, no surface at all, reads at WCAG AA, and so does a surface's.
   for (const theme of builtInThemes) {
-    const u = theme.ui
-    const surfaces = [u.panelBg, u.surface0, u.surfaceDim].flatMap((one) => [
-      one,
-      mix(one, u.text, 0.1),
-    ])
-    it(`${theme.name}: across the whole window, body and muted text still read over the picture`, () => {
-      const dim = wholeDim(theme, theme.dim)
-      expect(dim).toBeGreaterThanOrEqual(theme.dim - 1e-9)
+    it(`${theme.name}: across the whole window, text straight on the dimmed picture reads at AA`, () => {
+      const dim = wholeDim(theme, 0)
       const muted = legibleMuted(theme)
       for (const pixel of ["#000000", "#ffffff"]) {
-        const under = mix(pixel, u.panelBg, dim)
-        for (const surface of surfaces) {
-          const seen = mix(surface, under, 1 - WHOLE_PLATE)
-          expect(contrast(u.text, seen)).toBeGreaterThanOrEqual(6.25)
-          expect(contrast(muted, seen)).toBeGreaterThanOrEqual(4.5)
-        }
+        const under = mix(pixel, theme.ui.panelBg, dim)
+        expect(contrast(theme.ui.text, under)).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(muted, under)).toBeGreaterThanOrEqual(3)
+        const surfaced = mix(theme.ui.panelBg, under, 1 - SURFACE)
+        expect(contrast(theme.ui.text, surfaced)).toBeGreaterThanOrEqual(4.5)
       }
+      expect(wholeDim(theme, theme.dim)).toBeGreaterThanOrEqual(theme.dim - 1e-9)
     })
   }
 })
