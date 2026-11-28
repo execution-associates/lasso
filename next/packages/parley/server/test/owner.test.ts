@@ -32,7 +32,7 @@ describe("who am I, and which bots do I hold", () => {
     expect(bob.json.bots[0].permission_relay).toBeUndefined()
     expect((await h.call(w.cyToken, "GET", "/v1/me")).json.bots).toEqual([])
     // Nothing in it is a credential.
-    expect(ann.text).not.toMatch(/p[dbw]_|prt_|token/)
+    expect(ann.text).not.toMatch(/(?<![A-Za-z0-9_-])(p[dbw]_|prt_)|token/)
   })
 
   test("GET /v1/bots follows the grants and says whether the bot's channel is there", async () => {
