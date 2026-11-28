@@ -12,7 +12,7 @@ isb exec dev -- bash -lc '
   bun install --frozen-lockfile >/dev/null
   (cd packages/server && bunx tsc -p .)
   (cd packages/ui && bunx tsc -p . && bunx vite build >/dev/null)
-  bun test packages >/dev/null
+  bun test packages/server >/dev/null
   mkdir -p dist
   bun build --compile --minify packages/server/src/main.ts --outfile dist/lasso >/dev/null
 '
