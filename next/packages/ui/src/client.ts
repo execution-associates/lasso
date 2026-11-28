@@ -276,6 +276,9 @@ export const resumeParked = (id: number, message = "") =>
     `/api/parked/${id}/resume`,
     message === "" ? undefined : { message },
   )
+/** A finished agent's conversation, in a new terminal in its folder (resume_agent). */
+export const resumeAgent = (agent: string) =>
+  read((body) => resumedOf(body).address ?? null)("POST", "/api/agents/resume", { agent })
 export const renameParked = (id: number, title: string) =>
   done("POST", `/api/parked/${id}/rename`, { title })
 export const forgetParked = (id: number) => done("DELETE", `/api/parked/${id}`)

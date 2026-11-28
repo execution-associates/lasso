@@ -724,6 +724,61 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
     action({
+      name: "resume_agent",
+      description:
+        "Bring back an agent whose terminal finished (claude exited and nothing took its place): its own conversation (`claude --resume`, else `--continue`) in its folder, on its machine, with its title and labels, in a new terminal that stays as a shell when claude exits. The finished one is removed; its folder is kept. Returns the new terminal.",
+      method: "POST",
+      path: "agents/resume",
+      input: S.Struct(agentArg),
+      aliases: { terminal: "agent" },
+      run: async ({ agent }) => {
+        const found = terminal(agent)
+        if (!found) throw new ActionError("no such terminal", 404)
+        if (found.live) throw new ActionError("it is still running; open it instead", 409)
+        if (found.labels["lasso.kind"] !== "agent" || !found.cwd) {
+          throw new ActionError("only an agent lasso started can be resumed")
+        }
+        // Its own session when lasso can still find it; else the folder's latest.
+        const session = await Promise.resolve()
+          .then(() => deps.terminals.transcripts.session(found.address))
+          .catch(() => undefined)
+        const slash = found.address.indexOf("/")
+        const machine = slash >= 0 ? found.address.slice(0, slash) : null
+        const env: Record<string, string> = {}
+        const named = found.labels["lasso.profile"]
+        const profile = named ? profiles.get(named) : undefined
+        if (profile) {
+          try {
+            Object.assign(
+              env,
+              await profileEnv(profile, {
+                gateway: machine === null ? deps.gatewayUrl : undefined,
+                resolve: deps.resolve ?? resolveRef,
+              }),
+            )
+          } catch (error) {
+            if (error instanceof ProfileError) throw new ActionError(error.message)
+            throw error
+          }
+        }
+        // Its browser's token was the old terminal's; the new one starts without it.
+        const labels = { ...found.labels }
+        delete labels["lasso.browser"]
+        if (named && !profile) delete labels["lasso.profile"]
+        const ran = await deps.runProgram({
+          argv: ["claude", ...(session ? ["--resume", session.id] : ["--continue"])],
+          cwd: found.cwd,
+          labels,
+          stay: true,
+          ...(machine === null ? {} : { on: machine }),
+          ...(Object.keys(env).length > 0 ? { env } : {}),
+        })
+        // Only its record goes: the worktree is the new terminal's folder.
+        await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
+        return { address: ran.address ?? null }
+      },
+    }),
+    action({
       name: "list_parked",
       description: "The parked agents, newest first.",
       method: "GET",

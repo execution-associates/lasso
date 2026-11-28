@@ -38,6 +38,7 @@ import {
   ParkTerminal,
   ReadThemeFile,
   RenderTexture,
+  ResumeAgent,
   ResumeParked,
   SaveAppearance,
   StartAgent,
@@ -55,6 +56,7 @@ import { remembered } from "./storage.ts"
 import { PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
 import {
   agentById,
+  endedById,
   attention,
   rowTitleOf,
   runningAgents,
@@ -74,6 +76,7 @@ import {
   statusLine,
   botOf,
   terminalOfBot,
+  machineOf,
   titleOf,
   unseen,
   waiting,
@@ -127,6 +130,7 @@ import {
 } from "./routes.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
+import { ExitedView } from "./agent/Exited.ts"
 import { ParkedView, parkedAddress, parkedTerminal } from "./agent/Parked.ts"
 import { AgentsList, BotsList } from "./shell/Lists.ts"
 import { RowMenu, type MenuItem } from "./shell/Menu.ts"
@@ -1400,6 +1404,26 @@ export const App = Html.component({
           botSessionOnScreen(model) ?? agentOnScreen(model) ?? botTerminalOnScreen(model)
         return terminal ? $.run(LoadRemote.make({ address: terminal.address })) : $.model
       }
+      case "ClickedResumeExited": {
+        const ended = world.terminals.find((one) => one.address === message.address && !one.live)
+        return ended
+          ? $.set(model).run(ResumeAgent.make({ address: ended.address, title: titleOf(ended) }))
+          : model
+      }
+      case "ClickedShellHere": {
+        const ended = world.terminals.find((one) => one.address === message.address)
+        return ended?.cwd
+          ? $.set(model).run(
+              StartTerminal.make({
+                cwd: ended.cwd,
+                command: "",
+                title: "",
+                machine: machineOf(ended.address),
+                parent: null,
+              }),
+            )
+          : model
+      }
       case "ChangedPicture":
         return $.set({
           ...model,
@@ -2379,13 +2403,17 @@ export const App = Html.component({
           // Just created: its page waits for the fleet to list it rather than saying it is gone.
           const starting =
             model.awaiting !== null && model.awaiting.replaceAll("/", "~") === place.id
+          // Finished, not closed: its last screen and a way back, never "gone".
+          const ended = terminal || starting ? undefined : endedById(world, place.id)
           return terminal
             ? AgentView(h, model, terminal, place.tab)
             : starting
               ? h.div
                   .class("view ground flex min-h-full flex-col p-6")
                   .children(h.p.class("starting text-13 text-muted").children("Starting…"))
-              : gone("This agent")
+              : ended
+                ? ExitedView(h, ended)
+                : gone("This agent")
         }
         case "bot": {
           const bot = world.bots.find((one) => one.name === place.name)

@@ -124,10 +124,17 @@ export const rowTitleOf = (terminal: Terminal): string => {
     : title
 }
 
-/** A plain terminal: a command or a shell, no agent in it. */
+/**
+ * A plain terminal: a command or a shell, no agent in it. An agent lasso
+ * started stays one when claude exits and its shell takes the foreground, so
+ * its row stays where it was, ready for `claude -c`.
+ */
 export const isTerminal = (terminal: Terminal): boolean =>
   terminal.labels[kindLabel] === "terminal" ||
-  (terminal.program !== null && terminal.program !== "claude" && !isBot(terminal))
+  (terminal.labels[kindLabel] !== "agent" &&
+    terminal.program !== null &&
+    terminal.program !== "claude" &&
+    !isBot(terminal))
 
 /**
  * The terminal a child was started from, by address: herdr-core's own
@@ -169,6 +176,19 @@ export const agentById = (world: Fleetish, id: string): Terminal | undefined =>
   world.terminals.find(
     (terminal) =>
       terminal.live &&
+      !isBot(terminal) &&
+      (idOf(terminal) === id || terminal.address.replaceAll("/", "~") === id),
+  )
+
+/**
+ * A finished terminal by its id, when nothing live answers to it: an agent
+ * whose claude exited with no shell after it (older agents, a failed resume).
+ * Closing one removes it, so a closed agent is never found here.
+ */
+export const endedById = (world: Fleetish, id: string): Terminal | undefined =>
+  world.terminals.find(
+    (terminal) =>
+      !terminal.live &&
       !isBot(terminal) &&
       (idOf(terminal) === id || terminal.address.replaceAll("/", "~") === id),
   )

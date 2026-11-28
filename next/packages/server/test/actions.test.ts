@@ -671,3 +671,34 @@ test("chat's tools go through /api/chat as the administrator", async () => {
   const missing = await call("thread_get", { thread: "nope" })
   expect(missing.error).toBe(true)
 })
+
+test("resume_agent brings a finished agent back in its folder, staying as a shell, and drops only the record", async () => {
+  const w = world()
+  w.terminals.push(
+    terminal("t3", {
+      live: false,
+      program: null,
+      cwd: "/p/exa/lasso/wt",
+      labels: {
+        "lasso.kind": "agent",
+        "lasso.title": "fix it",
+        "lasso.checkout": "/p/exa/lasso/wt",
+        "lasso.browser": "b1",
+      },
+    }),
+  )
+  expect((await w.http("POST", "agents/resume", { agent: "t1" })).status).toBe(409)
+  const done = await w.http("POST", "agents/resume", { agent: "t3" })
+  expect(done.json).toEqual({ address: "t9" })
+  expect(w.runs.at(-1)).toMatchObject({
+    argv: ["claude", "--continue"],
+    cwd: "/p/exa/lasso/wt",
+    stay: true,
+    labels: { "lasso.kind": "agent", "lasso.title": "fix it", "lasso.checkout": "/p/exa/lasso/wt" },
+  })
+  expect(w.runs.at(-1)?.labels).not.toHaveProperty("lasso.browser")
+  expect(w.calls).toContain('terminal.rm {"terminal":"t3"}')
+  expect(w.calls.some((one) => one.startsWith("terminal.kill"))).toBe(false)
+  w.terminals.push(terminal("t4", { live: false, labels: { "lasso.kind": "terminal" } }))
+  expect((await w.http("POST", "agents/resume", { agent: "t4" })).status).toBe(400)
+})

@@ -101,6 +101,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   TickedRemote: {},
   OpenedAskThread: { ask: Schema.String },
   ChangedPicture: { bot: Schema.String },
+  ClickedResumeExited: { address: Schema.String },
+  ClickedShellHere: { address: Schema.String },
   GotAskThread: { bot: Schema.String, thread: Schema.String },
   LoadedRemote: { address: Schema.String, url: Schema.NullOr(Schema.String) },
   OpenedTip: { id: Schema.String },

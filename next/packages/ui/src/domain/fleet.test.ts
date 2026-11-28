@@ -12,6 +12,7 @@ import {
   folderName,
   idOf,
   isTerminal,
+  endedById,
   parkable,
   permissionOf,
   projectOf,
@@ -158,6 +159,17 @@ describe("names and groups", () => {
     expect(isTerminal(terminal("t1", { labels: { "lasso.kind": "terminal" } }))).toBe(true)
     expect(isTerminal(terminal("t1", { program: "bash" }))).toBe(true)
     expect(isTerminal(terminal("t1"))).toBe(false)
+    // claude exited and its shell took the foreground: still the agent it was.
+    expect(isTerminal(terminal("t1", { program: "bash", labels: { "lasso.kind": "agent" } }))).toBe(
+      false,
+    )
+  })
+
+  it("finds a finished terminal only when nothing live answers to its id", () => {
+    const ended = terminal("t3", { live: false, program: null })
+    expect(endedById(world(ended), "t3")?.address).toBe("t3")
+    expect(endedById(world(terminal("t3")), "t3")).toBeUndefined()
+    expect(agentById(world(ended), "t3")).toBeUndefined()
   })
 })
 
