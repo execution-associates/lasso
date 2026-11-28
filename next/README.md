@@ -52,21 +52,21 @@ mise run deploy     # build, install and restart lasso-next.service on this host
 
 All from the environment.
 
-| variable | |
-| --- | --- |
-| `LASSO_PORT` | the local listener's port (default 8290). It trusts loopback. |
-| `LASSO_HOSTNAMES` | extra host names the local listener answers to, comma-separated |
-| `LASSO_LISTEN_ACCESS` | a second loopback listener for a tunnel, where every request must carry a verified Cloudflare Access assertion |
-| `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD` | the Access team and application audiences that are accepted |
-| `LASSO_ACCESS_EMAILS` | when set, only these people are admitted, and no service token |
-| `LASSO_STATE_DIR` | lasso's own state (default `~/.lasso/next`) |
-| `LASSO_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.lasso/checkouts`) |
-| `LASSO_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`) |
-| `LASSO_MODELS_FILE` | the model settings file (default `~/.config/lasso/models.json`) |
-| `LASSO_PARLEY_URL`, `LASSO_PARLEY_TOKEN` | parley's people API on loopback and a secret reference for the owner's device token |
-| `LASSO_GATE_URL`, `LASSO_GATE_TOKEN` | gate's admin API on loopback and a secret reference for its admin token |
-| `LASSO_LAUNCH_SHELL` | `0` starts programs with herdr-core's own environment instead of the login shell |
-| `LASSO_UI_DIR` | serve the UI from a folder; a release binary carries it inside |
+| variable                                 |                                                                                                                |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `LASSO_PORT`                             | the local listener's port (default 8290). It trusts loopback.                                                  |
+| `LASSO_HOSTNAMES`                        | extra host names the local listener answers to, comma-separated                                                |
+| `LASSO_LISTEN_ACCESS`                    | a second loopback listener for a tunnel, where every request must carry a verified Cloudflare Access assertion |
+| `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD`  | the Access team and application audiences that are accepted                                                    |
+| `LASSO_ACCESS_EMAILS`                    | when set, only these people are admitted, and no service token                                                 |
+| `LASSO_STATE_DIR`                        | lasso's own state (default `~/.lasso/next`)                                                                    |
+| `LASSO_CHECKOUTS_DIR`                    | where agents' worktrees go (default `~/.lasso/checkouts`)                                                      |
+| `LASSO_PROJECT_ROOTS`                    | folders searched for repositories, colon-separated (default `~/projects`)                                      |
+| `LASSO_MODELS_FILE`                      | the model settings file (default `~/.config/lasso/models.json`)                                                |
+| `LASSO_PARLEY_URL`, `LASSO_PARLEY_TOKEN` | parley's people API on loopback and a secret reference for the owner's device token                            |
+| `LASSO_GATE_URL`, `LASSO_GATE_TOKEN`     | gate's admin API on loopback and a secret reference for its admin token                                        |
+| `LASSO_LAUNCH_SHELL`                     | `0` starts programs with herdr-core's own environment instead of the login shell                               |
+| `LASSO_UI_DIR`                           | serve the UI from a folder; a release binary carries it inside                                                 |
 
 A secret reference is `op://vault/item/field`, `env:NAME`, or, for a bot's own
 environment, `fnox:NAME` from the fnox store in the bot's folder.

@@ -52,11 +52,7 @@
       "type": "string",
       "pattern": "^[^\\s\"\\\\]{1,200}$",
       "description": "A model id. One Claude Code knows (claude-fable-5-2, or an alias such as haiku) goes to Anthropic on the session's own login. A <provider>/<model> id (deepseek/deepseek-v4-flash) goes to the model gateway.",
-      "examples": [
-        "claude-fable-5-2",
-        "claude-opus-5-5",
-        "deepseek/deepseek-v4-flash"
-      ]
+      "examples": ["claude-fable-5-2", "claude-opus-5-5", "deepseek/deepseek-v4-flash"]
     },
     "chain": {
       "type": "array",
@@ -86,10 +82,7 @@
     },
     "agent": {
       "type": "object",
-      "required": [
-        "name",
-        "model"
-      ],
+      "required": ["name", "model"],
       "properties": {
         "name": {
           "$ref": "#/$defs/name",
@@ -108,13 +101,7 @@
           "description": "The agent's system prompt. Left out, the general-purpose agent's."
         },
         "effort": {
-          "enum": [
-            "low",
-            "medium",
-            "high",
-            "xhigh",
-            "max"
-          ],
+          "enum": ["low", "medium", "high", "xhigh", "max"],
           "description": "How hard the agent's requests ask the model to think. Left out, the model's default."
         }
       },

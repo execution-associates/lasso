@@ -168,6 +168,7 @@ export class Bots {
     private readonly db: Database,
     private readonly core: Core,
     private readonly now: () => number = Date.now,
+    private readonly settle = 8000,
   ) {}
 
   list(): ReadonlyArray<Bot> {
@@ -266,7 +267,20 @@ export class Bots {
     const row = this.row(name)
     this.db.query("UPDATE bots SET held = 0 WHERE name = $name").run({ name })
     this.attempts.delete(name)
-    return this.launch(row)
+    const address = await this.launch(row)
+    if (this.attempts.get(name)?.resumed) void this.startFresh(name)
+    return address
+  }
+
+  // A resume with no conversation left dies within seconds. The supervisor
+  // retries only bots it keeps running, so a start asked for by hand checks
+  // once and starts fresh.
+  private async startFresh(name: string): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, this.settle))
+    const row = this.db.query<Row, [string]>("SELECT * FROM bots WHERE name = ?").get(name)
+    if (!row || row.held === 1) return
+    if (this.terminalOf(name, row.machine, this.core.fleet())) return
+    await this.launch(row).catch(() => null)
   }
 
   /** Stops a bot and holds it: the supervisor leaves a held bot alone. */
