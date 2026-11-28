@@ -612,13 +612,15 @@
    picture under the scrim, which wholeDim raises as far as that needs. What
    floats over the page (dialogs, menus, tooltips, lists, notices) keeps a
    solid ground. */
-.app[data-backdrop="whole"] {
-  --color-stage: transparent;
-  --color-surface-deep: var(--plate-deep);
+/* The theme is @theme inline (bg-stage is var(--stage)) and its colours are set
+   inline on .app, so the work areas lose their ground below .app, on main. */
+.app[data-backdrop="whole"] .main {
+  --stage: transparent;
 }
 
-.app[data-backdrop="whole"] :is(.modal-popup, .menu, .tip-popup, .composer-list, .slash-list, .notice) {
-  --color-surface-deep: var(--ink-deep);
+/* The bars over a split (its strip, tabs and switch) are surfaces like the rail. */
+.app[data-backdrop="whole"] :is(.pane-strip, .pane-tabs, .pane-switch) {
+  background-color: var(--plate-deep);
 }
 
 .app[data-backdrop="whole"] :is(.rail, .rail-strip, .tabbar, .usage, .bar, .pane-strip, .pane-tabs) {
