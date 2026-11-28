@@ -1,7 +1,7 @@
 import type { Html } from "@effect/ui/html"
 
 /** The icons the menu and the rail draw: hand-written 16px strokes in the text colour. */
-export type IconName = "sun" | "moon" | "system" | "check" | "settings"
+export type IconName = "sun" | "moon" | "system" | "check" | "settings" | "threads" | "chevron" | "prompt"
 
 const frame = <M>(h: Html.H<M>, name: IconName) =>
   h.svg.class("glyph", `glyph-${name}`).attrs({
@@ -35,6 +35,18 @@ export const Icon = <M>(h: Html.H<M>, name: IconName) => {
       )
     case "check":
       return frame(h, name).children(h.path.attr("d", "M3.5 8.5l3 3 6-7"))
+    case "chevron":
+      // A disclosure chevron pointing right; CSS turns it down when open.
+      return frame(h, name).children(h.path.attr("d", "M6 4l4 4-4 4"))
+    case "prompt":
+      // A terminal prompt: the mark of a child terminal, unlike any status.
+      return frame(h, name).children(h.path.attr("d", "M3 5l3 3-3 3M8 11.5h5"))
+    case "threads":
+      // A panel with its list column: the threads sidebar.
+      return frame(h, name).children(
+        h.rect.attrs({ x: "2", y: "3", width: "12", height: "10" }),
+        h.path.attr("d", "M6.5 3v10M3.8 6h1.2M3.8 8.5h1.2"),
+      )
     case "settings":
       // Three sliders.
       return frame(h, name).children(

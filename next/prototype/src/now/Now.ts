@@ -111,7 +111,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
               : AskCard(h, model, one.ask, true, index === focus, index),
           ),
         ),
-      h.section.class("list").attr("aria-label", "Done since you looked").children(
+      h.section.class("list list-panel").attr("aria-label", "Done since you looked").children(
         ListHead(h, "Done since you looked", done.length, [
           done.some(parkable) &&
             h.button
@@ -124,13 +124,13 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
           ? h.p.class("empty").children("Nothing new has finished.")
           : h.ul.class("lines").children(done.map((terminal) => Line(h, model, terminal, true))),
       ),
-      h.section.class("list").attr("aria-label", "Working").children(
+      h.section.class("list list-panel").attr("aria-label", "Working").children(
         ListHead(h, "Working", busy.length),
         busy.length === 0
           ? h.p.class("empty").children("No agent is working.")
           : h.ul.class("lines").children(busy.map((terminal) => Line(h, model, terminal, false))),
       ),
-      h.section.class("list").attr("aria-label", "Quiet").children(
+      h.section.class("list list-panel").attr("aria-label", "Quiet").children(
         ListHead(h, "Quiet", idle.length, [
           idle.some(parkable) &&
             h.button

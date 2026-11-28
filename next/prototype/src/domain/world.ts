@@ -165,6 +165,18 @@ export const World = Schema.Struct({
   parked: Schema.Array(Parked),
   models: ModelSettings,
   providers: Schema.Array(Provider),
+  /**
+   * Naming: the model lasso asks first for its own errands, a new agent's
+   * title from its prompt and a terminal's from its command (lasso's llm
+   * setting and the auto-title toggles), then the CLI chain.
+   */
+  naming: Schema.Struct({
+    model: Schema.String,
+    fallback: Schema.Literals(["clis", "none"]),
+    agents: Schema.Boolean,
+    terminals: Schema.Boolean,
+    test: Schema.NullOr(Schema.Struct({ running: Schema.Boolean, title: Schema.String, ms: Schema.Number, by: Schema.String })),
+  }),
   machines: Schema.Array(Machine),
   /** Each bot's own MCP servers, as its `.mcp.json` lists them; the bot edits that file itself. */
   mcp: Schema.Record(Schema.String, Schema.Array(McpServer)),
