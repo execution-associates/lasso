@@ -550,7 +550,11 @@ export const BotPage = Html.component({
                   "Forwards",
                   h.span
                     .class("mono")
-                    .children(bot.forwards.map((port) => `127.0.0.1:${port}`).join(", ")),
+                    .children(
+                      bot.forwards
+                        .map((one) => (typeof one === "number" ? `127.0.0.1:${one}` : one))
+                        .join(", "),
+                    ),
                 ),
             ),
             h.div.class("switches").children(
