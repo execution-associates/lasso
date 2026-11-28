@@ -3873,3 +3873,273 @@ a.card-who:hover .card-who-name {
     margin-top: 12px;
   }
 }
+
+/* ------------------------------------------------------------- new agent */
+
+.plus {
+  position: relative;
+  width: 12px;
+  height: 12px;
+}
+
+.plus::before,
+.plus::after {
+  content: "";
+  position: absolute;
+  background: currentColor;
+}
+
+.plus::before {
+  left: 0;
+  right: 0;
+  top: 5.5px;
+  height: 1.5px;
+}
+
+.plus::after {
+  top: 0;
+  bottom: 0;
+  left: 5.5px;
+  width: 1.5px;
+}
+
+.new-agent {
+  position: relative;
+  border-color: var(--outline);
+  color: var(--white);
+}
+
+.new-agent:hover {
+  border-color: var(--peach);
+  color: var(--peach);
+}
+
+.new-agent .tip {
+  left: auto;
+  right: 0;
+  bottom: calc(100% + 8px);
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
+}
+
+.new-agent:hover .tip,
+.new-agent:focus-visible .tip {
+  display: flex;
+}
+
+.rail .new-agent .tip {
+  left: 0;
+  right: auto;
+}
+
+.rail-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 10px;
+}
+
+.rail-settings {
+  flex: 1;
+}
+
+.rail-strip .strip-fill {
+  flex: 1;
+}
+
+.rail-strip .strip-new {
+  margin-bottom: 10px;
+}
+
+.rail-strip .new-agent .tip {
+  left: 0;
+  right: auto;
+}
+
+.now-bar {
+  display: none;
+}
+
+.creator {
+  padding: 0;
+  border: 1px solid var(--faint);
+  background: var(--ink-deep);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(720px, calc(100dvh - 64px));
+  margin: 10vh auto auto;
+  overflow: visible;
+}
+
+.creator::backdrop {
+  background: rgba(8, 3, 16, 0.6);
+}
+
+.creator-form {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+
+.creator-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 46px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.creator-title {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--white);
+}
+
+.creator-kinds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 14px 16px 0;
+  border: 1px solid var(--faint);
+}
+
+.creator-kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 32px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.creator-kind + .creator-kind {
+  border-left: 1px solid var(--faint);
+}
+
+.creator-kind:hover {
+  color: var(--white);
+}
+
+.creator-kind-on {
+  background: var(--here);
+  color: var(--white);
+}
+
+.creator-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: visible;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 4px;
+}
+
+.creator-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.creator-field {
+  min-width: 0;
+}
+
+.creator-project {
+  position: relative;
+}
+
+.creator-project .composer-list {
+  width: 100%;
+}
+
+.creator-prompt {
+  min-height: 92px;
+  font-size: 14px;
+}
+
+.creator-problem {
+  color: var(--coral);
+  font-size: 13px;
+}
+
+.field[aria-invalid="true"] {
+  border-color: var(--coral);
+}
+
+.creator-preview {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.creator-preview .mono {
+  color: var(--white);
+}
+
+.creator-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px 14px;
+}
+
+.creator-hint {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+@media (max-width: 859.98px) {
+  .now-bar {
+    display: flex;
+  }
+
+  .new-agent {
+    width: 40px;
+    height: 40px;
+  }
+
+  .new-agent .tip {
+    display: none !important;
+  }
+
+  /* A full-screen sheet on a phone. */
+  .creator {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    border: none;
+  }
+
+  .creator-form {
+    height: 100%;
+  }
+
+  .creator-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .creator-hint {
+    display: none;
+  }
+
+  .creator-foot {
+    justify-content: space-between;
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--rule);
+  }
+
+  .creator-foot .button-primary {
+    margin-left: auto;
+  }
+}

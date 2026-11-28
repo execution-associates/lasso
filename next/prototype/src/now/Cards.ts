@@ -206,7 +206,7 @@ export const AgentCard = (
               Code(h, model, `card:${id}`, terminal.cwd ?? ""),
               h.div.class("card-choices").children(
                 Chip(h, { label: "Trust", message: AppMessage.TrustedFolder({ id }), primary: true, ...(focused ? { key: "y" } : {}) }),
-                Chip(h, { label: "Don't trust, close", message: AppMessage.DeclinedTrust({ id }), ...(focused ? { key: "n" } : {}) }),
+                Chip(h, { label: "Don't trust, close", message: AppMessage.DeclinedTrust({ id }), ...(focused ? { key: "d" } : {}) }),
               ),
             ]
           : [
@@ -214,7 +214,7 @@ export const AgentCard = (
               Code(h, model, `card:${id}`, (permission ?? "").replace(/^Bash\((.*)\)$/s, "$1")),
               h.div.class("card-choices").children(
                 Chip(h, { label: "Allow once", message: AppMessage.AllowedPermission({ id }), primary: true, ...(focused ? { key: "y" } : {}) }),
-                Chip(h, { label: "Deny", message: AppMessage.DeniedPermission({ id }), ...(focused ? { key: "n" } : {}) }),
+                Chip(h, { label: "Deny", message: AppMessage.DeniedPermission({ id }), ...(focused ? { key: "d" } : {}) }),
               ),
             ],
     )
@@ -242,7 +242,7 @@ export const AskCard = (
 ) => {
   const thread = model.world.threads.find((one) => one.id === ask.thread_id)
   const keys = (index: number) =>
-    focused ? (ask.options.length === 2 ? (index === 0 ? "y" : "n") : index < 9 ? String(index + 1) : undefined) : undefined
+    focused ? (ask.options.length === 2 ? (index === 0 ? "y" : "d") : index < 9 ? String(index + 1) : undefined) : undefined
   return CardShell(h, index, linked ? AppMessage.ClickedGo({ route: threadRoute(ask.bot, ask.thread_id) }) : null)
     .key(ask.id)
     .class("card", !linked && "card-inline", focused && "card-focused")

@@ -17,9 +17,8 @@ import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { agentRoute, href } from "../routes.ts"
 import { stepOf } from "../shell/Rail.ts"
-import { countWord, Mark, MoreButton } from "../ui.ts"
+import { countWord, Mark, MoreButton, NewAgentButton } from "../ui.ts"
 import { AgentCard, AskCard } from "./Cards.ts"
-import { Composer } from "./Composer.ts"
 
 /** A list's head: its name and count as one small heading, an action at the right. */
 const ListHead = (
@@ -79,11 +78,16 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const idle = quiet(world, model.seen)
   const count = blocked.length
   const focus = Math.min(model.focusCard, Math.max(0, count - 1))
-  const profiles = Object.keys(world.models.profiles)
   return h.div.class("view view-now").children(
+    // On a phone Now gets an app bar, for its "+".
+    h.header.class("bar now-bar").children(
+      h.h1.class("bar-title").children("Now"),
+      h.span.class("bar-spacer"),
+      NewAgentButton(h),
+    ),
     h.div.class("now").children(
       h.header.class("now-head").children(
-        h.h1.class("now-title").children(
+        h.p.class("now-title").attr("role", "heading").attr("aria-level", "2").children(
           count === 0
             ? [h.b.children("Nothing"), " needs you."]
             : [h.b.children(countWord(count)), count === 1 ? " thing needs you." : " things need you."],
@@ -103,20 +107,6 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
               : AskCard(h, model, one.ask, true, index === focus, index),
           ),
         ),
-      Composer(h, {
-        key: `composer-${model.presets}`,
-        props: {
-          projects: world.projects,
-          profiles,
-          defaultProfile: world.models.active ?? profiles[0] ?? "",
-          preset: model.preset,
-          focus: model.presets > 0,
-        },
-        onEmit: {
-          Started: ({ cwd, project, prompt, worktree, profile }) =>
-            AppMessage.StartedAgent({ cwd, project, prompt, worktree, profile }),
-        },
-      }),
       h.section.class("list").attr("aria-label", "Done since you looked").children(
         ListHead(h, "Done since you looked", done.length, [
           done.some(parkable) &&

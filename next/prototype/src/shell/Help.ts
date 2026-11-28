@@ -6,6 +6,8 @@ const groups: ReadonlyArray<{ readonly title: string; readonly keys: ReadonlyArr
     title: "Anywhere",
     keys: [
       ["⌘K", "Jump to an agent, a bot or a setting"],
+      ["⌘O", "New Git agent"],
+      ["⌘⇧O", "New Scratch agent"],
       ["Alt J", "Next thing that needs you"],
       ["⌘B", "Hide or show the sidebar"],
       ["?", "These keys"],
@@ -17,15 +19,15 @@ const groups: ReadonlyArray<{ readonly title: string; readonly keys: ReadonlyArr
     keys: [
       ["j / k", "Next or previous card"],
       ["1 to 9", "Pick that option on the card"],
-      ["y / n", "Allow or deny, approve or decline"],
+      ["y / d", "Allow or deny, approve or decline"],
       ["Enter", "Open the card's agent or thread"],
-      ["/", "Write a new agent's prompt"],
-      ["⌘ Enter", "Start the agent"],
+      ["n", "New agent"],
     ],
   },
   {
-    title: "In a chat or terminal",
+    title: "In a chat, a terminal or the new-agent dialog",
     keys: [
+      ["⌘ Enter", "Create the agent"],
       ["Enter", "Send"],
       ["Shift Enter", "New line in a message"],
     ],

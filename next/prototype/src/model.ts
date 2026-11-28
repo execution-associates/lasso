@@ -9,6 +9,8 @@ export const Notice = Schema.Struct({
   n: Schema.Number,
   /** The world before the action, while it can be undone. */
   undo: Schema.NullOr(World),
+  /** An agent the notice can open: "Started <title>" and Open. */
+  open: Schema.NullOr(Schema.String),
 })
 export type Notice = typeof Notice.Type
 
@@ -44,9 +46,17 @@ export const AppModel = Schema.Struct({
   quietOpen: Schema.Boolean,
   parkedOpen: Schema.Boolean,
   notice: Schema.NullOr(Notice),
-  /** The project the launcher opens on, and how many times it was asked to, so each is fresh. */
-  preset: Schema.String,
-  presets: Schema.Number,
+  /**
+   * The new-agent dialog: open or not, its kind, a project the opener asked
+   * for, and when it opened. `n` counts openings, so each is a fresh one.
+   */
+  creator: Schema.Struct({
+    open: Schema.Boolean,
+    kind: Schema.Literals(["git", "scratch"]),
+    preset: Schema.String,
+    n: Schema.Number,
+    opened: Schema.Number,
+  }),
   /** The Now card the keyboard is on (j/k move it). */
   focusCard: Schema.Number,
   /** Collapsed commands on cards that the person expanded, by card. */

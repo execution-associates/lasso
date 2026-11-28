@@ -26,4 +26,11 @@ for size in "1440 900 1440" "1000 800 1000" "400 860 400"; do
     shot "${view%%:*}-$3" "${view#*:}" "$1" "$2"
   done
 done
+# The new-agent dialog, opened with Ctrl+O after the app has drawn.
+sed 's#</body></html>#<script>setTimeout(()=>document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"o",ctrlKey:true,bubbles:true,cancelable:true})),900)</script></body></html>#' build/preview.html > build/creator.html
+for size in "1440 900 1440" "1000 800 1000" "400 860 400"; do
+  set -- $size
+  "$chrome" --headless --no-sandbox --disable-gpu --hide-scrollbars --force-device-scale-factor=1 \
+    --window-size="$1,$2" --virtual-time-budget=5000 --screenshot="shots/new-agent-$3.png" "file://$PWD/build/creator.html#/now" >/dev/null 2>&1
+done
 ls shots | wc -l

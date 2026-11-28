@@ -26,7 +26,7 @@ import {
   type Place,
   settingsRoute,
 } from "../routes.ts"
-import { Dots, Mark } from "../ui.ts"
+import { Dots, Mark, NewAgentButton } from "../ui.ts"
 
 /** The step a working agent is on: its steps turn over every few seconds. */
 export const stepOf = (model: AppModel, terminal: Terminal): string | undefined => {
@@ -276,6 +276,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           .attr("href", href(settingsRoute()))
           .attr("aria-current", place.kind === "settings" ? "page" : undefined)
           .children("Settings"),
+        NewAgentButton(h),
       ),
     )
 }
@@ -305,6 +306,8 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel) => {
         .attr("aria-label", "Jump to")
         .on("click", AppMessage.OpenedPalette())
         .children("⌘K"),
+      h.span.class("strip-fill"),
+      NewAgentButton(h, "strip-new"),
     )
 }
 
