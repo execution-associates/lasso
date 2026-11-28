@@ -113,6 +113,7 @@ The work spans three repositories:
 - [x] Bot form: a machine picker (this machine or one herdr-core reaches, off while sandboxed), the shell sandbox and its hosts, and whether it loads only its own folder's MCP servers
 - [ ] Bot page: threads in front of the terminal
 - [ ] Liveness and alerts
+- [x] A bot can have several channels (`channels`), as the running bots do (mail, chat bridges, the hotline)
 - [ ] Migrate the running bots, one at a time with a way back: host bots first (jessica, stub, clem, ledger, exa), then the sandboxed ones. Each needs its parley bot and token, its gate agent and grants, its jobs moved to parley, and its secrets reachable at launch (today they are in each bot's fnox store)
 
 ### Access

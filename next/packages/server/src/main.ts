@@ -11,6 +11,7 @@ import { CheckoutError, checkoutName, createCheckout, removeCheckout } from "./c
 import { FleetWatch } from "./fleet.ts"
 import { refuse } from "./guard.ts"
 import { fromLoginShell } from "./launch.ts"
+import { agentTools, serveMcp } from "./mcp.ts"
 import { ModelsError, readModels, validateModels, writeModels } from "./models.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { listProjects } from "./projects.ts"
@@ -464,6 +465,75 @@ async function closeTerminal(request: Request): Promise<Response> {
   }
 }
 
+// The MCP tools go through the same handlers the UI's routes do, so an agent
+// started by a bot is started exactly as one the person starts.
+const through = async (
+  handler: (request: Request) => Promise<Response>,
+  body: unknown,
+): Promise<Record<string, unknown>> => {
+  const answer = await handler(
+    new Request("http://lasso.internal/", { method: "POST", body: JSON.stringify(body) }),
+  )
+  const parsed = (await answer.json()) as Record<string, unknown>
+  if (!answer.ok) throw new Error(String(parsed.error ?? `failed (${answer.status})`))
+  return parsed
+}
+
+const mcpTools = agentTools({
+  list: () =>
+    fleet
+      .snapshot()
+      .terminals.filter((terminal) => terminal.live)
+      .map((terminal) => ({
+        address: terminal.address,
+        kind: terminal.labels["lasso.kind"] ?? "terminal",
+        project: terminal.labels["lasso.project"] ?? null,
+        bot: terminal.labels["lasso.bot"] ?? null,
+        title: terminal.name ?? terminal.title,
+        cwd: terminal.cwd,
+        program: terminal.program,
+        status: terminal.status?.state ?? null,
+        waiting_on: terminal.status?.kind ?? null,
+        summary: terminal.status?.msg ?? null,
+      })),
+  projects: () => listProjects(),
+  create: async (input) => {
+    const made = await through(startAgent, input)
+    return { address: (made.address as string | null) ?? null, checkout: String(made.checkout) }
+  },
+  send: async (terminal, message) => {
+    const sent = await call<{ status?: string }>("terminal.send", { terminal, text: message })
+    return `sent; the agent is ${sent.status ?? "working"}`
+  },
+  read: async (terminal, lines) =>
+    (await call<{ text?: string }>("terminal.read", { terminal, lines })).text ?? "",
+  wait: async (terminal, seconds) => {
+    const deadline = Date.now() + seconds * 1000
+    const find = () => fleet.snapshot().terminals.find((one) => one.address === terminal)
+    for (;;) {
+      const left = Math.max(1, Math.ceil((deadline - Date.now()) / 1000))
+      const waited = await call<{ status?: string; reason?: string }>("terminal.wait", {
+        terminal,
+        timeout: left,
+      })
+      const now = find()
+      const status = waited.status ?? now?.status?.state ?? null
+      // A new agent is idle before its first turn starts: that is not the
+      // stop the caller is waiting for.
+      const notStarted = (status === "idle" || status === null) && (now?.turn ?? 0) === 0
+      if (!notStarted || !now?.live || Date.now() + 2000 >= deadline) {
+        return JSON.stringify({
+          status,
+          reason: waited.reason ?? null,
+          summary: now?.status?.msg ?? null,
+        })
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+    }
+  },
+  close: async (terminal) => JSON.stringify(await through(closeTerminal, { terminal })),
+})
+
 function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
   const { hc, channel } = viewer
   if (!hc || channel === undefined) {
@@ -527,6 +597,13 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       }
       if (url.pathname === "/api/agents" && request.method === "POST") {
         return startAgent(request)
+      }
+      // For agents, on the local listener only: a bot reaches it through gate,
+      // which decides which bot may use which tool.
+      if (url.pathname === "/mcp") {
+        return role === "local"
+          ? serveMcp(request, mcpTools)
+          : new Response("not found", { status: 404 })
       }
       const passed = await passThrough(request, doors)
       if (passed) return passed
