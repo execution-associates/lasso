@@ -472,17 +472,26 @@ export const BrowsersSection = Html.component({
                           "font-mono text-12 text-muted",
                         ),
                       ),
-                    h.div
-                      .class("flex flex-col")
-                      .children(
-                        State(
-                          h,
-                          browser.error !== null ? "error" : browser.running ? "running" : "quiet",
-                          browser.running ? "Running" : "Stopped",
-                        ),
-                        browser.error !== null &&
-                          h.span.class("browser-error text-12 text-bad").children(browser.error),
-                      ),
+                    h.div.class("flex flex-col").children(
+                      // A remote one is not lasso's to run: it answers at its address, or not.
+                      browser.kind === "remote"
+                        ? State(
+                            h,
+                            browser.reachable === true ? "running" : "error",
+                            browser.reachable === true ? "Reachable" : "Not answering",
+                          )
+                        : State(
+                            h,
+                            browser.error !== null
+                              ? "error"
+                              : browser.running
+                                ? "running"
+                                : "quiet",
+                            browser.running ? "Running" : "Stopped",
+                          ),
+                      browser.error !== null &&
+                        h.span.class("browser-error text-12 text-bad").children(browser.error),
+                    ),
                     h.span.class("text-13").children(grantsText(browser)),
                     model.confirming === browser.id
                       ? Confirm(h, {
@@ -493,17 +502,18 @@ export const BrowsersSection = Html.component({
                           cancel: M.ClickedKeep(),
                         })
                       : h.span.class("flex flex-wrap items-center gap-3").children(
-                          Button(h, {
-                            kind: "link",
-                            label: browser.running ? "Stop" : "Start",
-                            ariaLabel: `${browser.running ? "Stop" : "Start"} ${browser.name}`,
-                          }).on(
-                            "click",
-                            M.ClickedRun({
-                              id: browser.id,
-                              run: browser.running ? "stop" : "start",
-                            }),
-                          ),
+                          browser.kind === "launch" &&
+                            Button(h, {
+                              kind: "link",
+                              label: browser.running ? "Stop" : "Start",
+                              ariaLabel: `${browser.running ? "Stop" : "Start"} ${browser.name}`,
+                            }).on(
+                              "click",
+                              M.ClickedRun({
+                                id: browser.id,
+                                run: browser.running ? "stop" : "start",
+                              }),
+                            ),
                           Button(h, {
                             kind: "link",
                             label: "Copy address",

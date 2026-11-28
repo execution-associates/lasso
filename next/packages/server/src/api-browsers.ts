@@ -62,6 +62,18 @@ const refusing = async <A>(run: () => A | Promise<A>): Promise<A> => {
   }
 }
 
+/** Whether a remote browser answers at its DevTools address: /json/version within 1.5s. */
+export const reachable = async (cdpUrl: string | null): Promise<boolean> => {
+  if (!cdpUrl) return false
+  try {
+    const url = new URL("/json/version", cdpUrl.replace(/^ws/, "http"))
+    const answer = await fetch(url, { signal: AbortSignal.timeout(1500) })
+    return answer.ok
+  } catch {
+    return false
+  }
+}
+
 const defined = <T extends Record<string, unknown>>(value: T): Partial<T> =>
   Object.fromEntries(Object.entries(value).filter(([, one]) => one !== undefined)) as Partial<T>
 
@@ -78,10 +90,20 @@ export function browserActions(deps: BrowserDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_browsers",
       description:
-        "The browsers lasso keeps for agents and bots: each launched by lasso (its own profile, optionally through a proxy) or a remote one reached by its DevTools address, with who may use it and whether it is running.",
+        "The browsers lasso keeps for agents and bots: each launched by lasso (its own profile, optionally through a proxy) or a remote one reached by its DevTools address, with who may use it and whether it is running; a remote one says whether it answers at its address (reachable).",
       method: "GET",
       path: "browsers",
-      run: () => ({ browsers: store.list().map(view) }),
+      run: async () => ({
+        browsers: await Promise.all(
+          store
+            .list()
+            .map(async (spec) =>
+              spec.kind === "remote"
+                ? { ...view(spec), reachable: await reachable(spec.cdpUrl) }
+                : view(spec),
+            ),
+        ),
+      }),
     }),
     action({
       name: "create_browser",

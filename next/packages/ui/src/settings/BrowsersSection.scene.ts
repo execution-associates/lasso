@@ -41,15 +41,24 @@ describe("Settings › Browsers", () => {
         ListBrowsers,
         BrowsersSectionMessage.SucceededList({
           browsers: [
-            browser("laptop", { running: true, grants: ["eba", "agents"], defaultForAgents: true }),
+            browser("laptop", {
+              kind: "launch",
+              running: true,
+              grants: ["eba", "agents"],
+              defaultForAgents: true,
+            }),
             browser("kitesurf", { error: "connection refused" }),
+            browser("remote-up", { reachable: true }),
           ],
         }),
       )
         .expect(HtmlLocator.role("table", { name: "Browsers" }))
         .toHaveText(
-          /laptop.*Running.*eba, new agents · default for agents.*kitesurf.*Stopped.*connection refused/s,
+          /laptop.*Running.*eba, new agents · default for agents.*kitesurf.*Not answering.*remote-up.*Reachable/s,
         )
+        // A remote browser is not lasso's to start or stop.
+        .expect(button("Start kitesurf"))
+        .toBeAbsent()
       s.click(button("Stop laptop")).expectExact(RunBrowser)
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         id: "laptop",

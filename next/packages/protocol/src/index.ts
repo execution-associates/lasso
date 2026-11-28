@@ -438,5 +438,7 @@ export const Browser = Schema.Struct({
   pid: Schema.NullOr(Schema.Number),
   /** Why the last launch failed. */
   error: Schema.NullOr(Schema.String),
+  /** A remote browser's: whether it answered at its DevTools address just now. */
+  reachable: Schema.optionalKey(Schema.Boolean),
 })
 export type Browser = typeof Browser.Type
