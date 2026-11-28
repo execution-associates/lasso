@@ -1,6 +1,6 @@
 // The live list of terminals, kept from herdr-core's event stream and handed
 // to every watcher whole on each change.
-import type { Fleet, Terminal } from "@lasso/protocol"
+import type { DialogQuestion, Fleet, Terminal } from "@lasso/protocol"
 import { HcClient } from "./hc.ts"
 
 type Raw = Record<string, unknown>
@@ -14,6 +14,11 @@ export class FleetWatch {
   private line = ""
   private flush: ReturnType<typeof setTimeout> | undefined
   private retryMs = 500
+  /** A dialog's questions, read from its transcript, with the status message they belong to. */
+  private readonly questions = new Map<
+    string,
+    { msg: string; questions: ReadonlyArray<DialogQuestion> }
+  >()
 
   constructor(private readonly socketPath?: string) {}
 
@@ -24,9 +29,20 @@ export class FleetWatch {
 
   snapshot(): Fleet {
     const terminals = [...this.records.values()]
-      .map(toTerminal)
+      .map((raw) => toTerminal(raw, this.questions.get(String(raw.address))))
       .sort((a, b) => a.createdMs - b.createdMs)
     return { core: this.core, connected: this.hc !== undefined, terminals }
+  }
+
+  /**
+   * Records the questions of the dialog a terminal is blocked on, for as long
+   * as its status message is still `msg`: a later dialog is not this one.
+   */
+  annotate(address: string, msg: string, questions: ReadonlyArray<DialogQuestion>): void {
+    const known = this.questions.get(address)
+    if (known?.msg === msg && JSON.stringify(known.questions) === JSON.stringify(questions)) return
+    this.questions.set(address, { msg, questions })
+    this.changed()
   }
 
   watch(listener: (fleet: Fleet) => void): () => void {
@@ -122,6 +138,7 @@ export class FleetWatch {
         break
       case "removed":
         this.records.delete(address)
+        this.questions.delete(address)
         break
       case "finished":
         if (current)
@@ -161,24 +178,53 @@ export class FleetWatch {
   }
 }
 
-function toTerminal(raw: Raw): Terminal {
+/**
+ * A terminal's parent as an address here. herdr-core names it on the
+ * parent's own core (`t3`), so a terminal on another machine gets that
+ * machine's prefix; one already qualified is kept.
+ */
+export function parentAddress(address: string, parent: unknown): string | null {
+  if (typeof parent !== "string" || parent === "") return null
+  if (parent.includes("/")) return parent
+  const slash = address.indexOf("/")
+  return slash < 0 ? parent : `${address.slice(0, slash)}/${parent}`
+}
+
+export function toTerminal(
+  raw: Raw,
+  dialog?: { msg: string; questions: ReadonlyArray<DialogQuestion> },
+): Terminal {
   const status = raw.status as { state?: string; kind?: string | null; msg?: string } | null
   const foreground = raw.foreground as { name?: string; cwd?: string } | null
+  const labels = (raw.labels as Record<string, string> | undefined) ?? {}
+  const address = String(raw.address)
+  const asked =
+    dialog !== undefined &&
+    status?.state === "blocked" &&
+    status.kind === "question" &&
+    status.msg === dialog.msg
   return {
-    address: String(raw.address),
+    address,
     name: typeof raw.name === "string" ? raw.name : null,
-    title: typeof raw.title === "string" ? raw.title : "",
+    // The title lasso gave it wins over whatever the program sets.
+    title: labels["lasso.title"] || (typeof raw.title === "string" ? raw.title : ""),
     cwd: foreground?.cwd ?? (typeof raw.cwd === "string" ? raw.cwd : null),
     program: foreground?.name ?? null,
     live: raw.state === "live",
     status: status?.state
-      ? { state: status.state, kind: status.kind ?? null, msg: status.msg ?? null }
+      ? {
+          state: status.state,
+          kind: status.kind ?? null,
+          msg: status.msg ?? null,
+          ...(asked ? { questions: dialog.questions } : {}),
+        }
       : null,
     statusMs: typeof raw.status_ms === "number" ? raw.status_ms : null,
     turn: Number(raw.turn ?? 0),
-    labels: (raw.labels as Record<string, string> | undefined) ?? {},
+    labels,
     cols: Number(raw.cols ?? 0),
     rows: Number(raw.rows ?? 0),
     createdMs: Number(raw.created_ms ?? 0),
+    parent: parentAddress(address, raw.parent),
   }
 }

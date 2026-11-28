@@ -61,6 +61,13 @@ export function checkoutName(prompt: string, random = Math.random): string {
   return `${words === "" ? "agent" : words}-${tail}`
 }
 
+/**
+ * A branch or commit lasso passes to git: letters, digits and `._/-`, never
+ * an option and never `..`. Narrower than git's rules on purpose.
+ */
+export const branchName = (name: string): boolean =>
+  /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(name) && !name.includes("..") && !name.endsWith(".lock")
+
 export const checkoutsRoot = (): string =>
   process.env.LASSO_CHECKOUTS_DIR ?? join(homedir(), ".lasso", "checkouts")
 
@@ -75,17 +82,31 @@ export async function createCheckout(
   name: string,
   run: Run = spawn,
   root = checkoutsRoot(),
+  base?: string,
 ): Promise<Checkout> {
   if (kind === "none") return { kind, path: repo, repo, branch: null }
+  if (!branchName(name)) throw new CheckoutError(`${name} is not a branch name lasso makes`)
+  if (base !== undefined && !branchName(base))
+    throw new CheckoutError(`${base} is not a commit to start from`)
 
   const top = await run(["git", "rev-parse", "--show-toplevel"], repo)
   if (top.code !== 0) throw new CheckoutError(`${repo} is not a git repository`)
   const toplevel = top.stdout.trim()
   const parent = join(root, basename(toplevel))
   await mkdir(parent, { recursive: true })
-  const path = join(parent, name)
+  const path = join(parent, name.replaceAll("/", "-"))
   const added = await run(
-    ["git", "-c", "core.hooksPath=/dev/null", "worktree", "add", "-b", name, path],
+    [
+      "git",
+      "-c",
+      "core.hooksPath=/dev/null",
+      "worktree",
+      "add",
+      "-b",
+      name,
+      path,
+      ...(base === undefined ? [] : [base]),
+    ],
     toplevel,
   )
   if (added.code !== 0) {

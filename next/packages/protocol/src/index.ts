@@ -1,11 +1,30 @@
 // The wire types lasso's server and UI share.
 import { Schema } from "effect"
 
+/**
+ * One question of a Claude Code question dialog (AskUserQuestion carries up
+ * to four), read from the session's transcript: its tab's header, its text,
+ * its options' labels, and whether several may be picked.
+ */
+export const DialogQuestion = Schema.Struct({
+  header: Schema.String,
+  text: Schema.String,
+  options: Schema.Array(Schema.String),
+  multi: Schema.Boolean,
+})
+export type DialogQuestion = typeof DialogQuestion.Type
+
 /** What a program reported about itself through OSC 7501. */
 export const TerminalStatus = Schema.Struct({
   state: Schema.String,
   kind: Schema.NullOr(Schema.String),
   msg: Schema.NullOr(Schema.String),
+  /**
+   * While a Claude Code question dialog is up: every question in it, in
+   * order. herdr-core's own status carries only the first, in `msg`; lasso
+   * reads the rest from the session's transcript. Absent until it has.
+   */
+  questions: Schema.optionalKey(Schema.Array(DialogQuestion)),
 })
 export type TerminalStatus = typeof TerminalStatus.Type
 
@@ -27,6 +46,12 @@ export const Terminal = Schema.Struct({
   cols: Schema.Number,
   rows: Schema.Number,
   createdMs: Schema.Number,
+  /**
+   * The terminal it was started from, as an address here (`t3`,
+   * `machine/t3`): a split lasso made beside it, or a child a program
+   * started itself with `hc run --bg`. herdr-core sets it once, at start.
+   */
+  parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
 export type Terminal = typeof Terminal.Type
 
@@ -58,6 +83,17 @@ export const StartAgent = Schema.Struct({
   cwd: Schema.String,
   prompt: Schema.String,
   checkout: Schema.optional(Schema.Literals(["none", "worktree"])),
+  /** Shown as the agent's title (the `lasso.title` label). */
+  title: Schema.optional(Schema.String),
+  /** Another machine herdr-core knows; null or absent for this one. */
+  machine: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The model profile the mod follows for the session (`LASSO_MODEL_PROFILE`). */
+  profile: Schema.optional(Schema.NullOr(Schema.String)),
+  /** A worktree's new branch, and the commit it starts from. */
+  branch: Schema.optional(Schema.NullOr(Schema.String)),
+  base: Schema.optional(Schema.NullOr(Schema.String)),
+  /** `cwd` is a name: the agent gets a new folder `~/scratch/<name>` on its machine. */
+  scratch: Schema.optional(Schema.Boolean),
 })
 export type StartAgent = typeof StartAgent.Type
 
