@@ -1,6 +1,6 @@
 import { Command, Component, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import {
   asking,
   asksTrust,
@@ -19,6 +19,19 @@ import { Project, projectChoices, projectLabel } from "../domain/projects.ts"
 import { remember, remembered } from "../storage.ts"
 
 const projectKey = "lasso.project"
+const checkoutsKey = "lasso.checkouts"
+
+/** Where a new agent works: in the repository itself, or in a worktree of its own. */
+const Checkout = Schema.Literals(["none", "worktree"])
+type Checkout = typeof Checkout.Type
+
+const decodeCheckouts = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Checkout)),
+)
+
+/** The choice each project was last started with, as this browser remembers it. */
+const rememberedCheckouts = (): Readonly<Record<string, Checkout>> =>
+  Option.getOrElse(decodeCheckouts(remembered(checkoutsKey) ?? "{}"), () => ({}))
 /** How many projects the picker lists at once; typing narrows them. */
 const listed = 8
 
@@ -43,6 +56,8 @@ export const NowMessage = UiSchema.TaggedEnum({
   UpdatedProjectFilter: { value: Schema.String },
   PressedProjectKey: { key: Schema.String },
   ClickedProject: { path: Schema.String },
+  ClickedInRepo: {},
+  ClickedOwnWorktree: {},
   UpdatedPrompt: { value: Schema.String },
   SubmittedAgent: {},
   SucceededStartAgent: { address: Schema.NullOr(Schema.String) },
@@ -76,7 +91,7 @@ const reasonOf = (answer: Record<string, unknown>, status: number) =>
 
 export const StartAgent = Command.make(
   "now/StartAgent",
-  { args: { cwd: Schema.String, prompt: Schema.String } },
+  { args: { cwd: Schema.String, prompt: Schema.String, checkout: Checkout } },
   (body) =>
     Effect.promise(async () => {
       try {
@@ -172,6 +187,16 @@ export const RememberProject = Command.make(
     }),
 )
 
+export const RememberCheckout = Command.make(
+  "now/RememberCheckout",
+  { args: { path: Schema.String, checkout: Checkout } },
+  ({ path, checkout }) =>
+    Effect.sync(() => {
+      remember(checkoutsKey, JSON.stringify({ ...rememberedCheckouts(), [path]: checkout }))
+      return Component.noop
+    }),
+)
+
 const Prompt = Html.ref("Now.prompt", "input")
 
 const focusPrompt = HtmlCommand.focus(Prompt, () => Component.noop)
@@ -188,6 +213,8 @@ const NowModel = Schema.Struct({
   /** The folder a new agent starts in; empty until the person picks one. */
   folder: Schema.String,
   projects: Schema.Array(Project),
+  /** The checkout each project was last started with; one not here gets a worktree. */
+  checkouts: Schema.Record(Schema.String, Checkout),
   /** Whether the project list is open under its field. */
   picking: Schema.Boolean,
   filter: Schema.String,
@@ -204,6 +231,9 @@ const folderOf = (model: NowModel, terminals: ReadonlyArray<Terminal>): string =
   model.folder !== ""
     ? model.folder
     : (terminals.find((terminal) => terminal.live && terminal.cwd !== null)?.cwd ?? "")
+
+const checkoutOf = (model: NowModel, folder: string): Checkout =>
+  model.checkouts[folder] ?? "worktree"
 
 const choicesOf = (model: NowModel) => projectChoices(model.projects, model.filter).slice(0, listed)
 
@@ -225,6 +255,7 @@ export const Now = Html.component({
       prompt: "",
       folder: remembered(projectKey) ?? "",
       projects: [],
+      checkouts: rememberedCheckouts(),
       picking: false,
       filter: "",
       highlighted: 0,
@@ -309,6 +340,18 @@ export const Now = Html.component({
       $.evolve({ picking: false, filter: "", folder: path })
         .run(RememberProject.make({ path }))
         .run(focusPrompt),
+    ClickedInRepo: ($) => {
+      const path = folderOf($.model, $.props.terminals)
+      return $.evolve({ checkouts: (all) => ({ ...all, [path]: "none" as const }) }).run(
+        RememberCheckout.make({ path, checkout: "none" }),
+      )
+    },
+    ClickedOwnWorktree: ($) => {
+      const path = folderOf($.model, $.props.terminals)
+      return $.evolve({ checkouts: (all) => ({ ...all, [path]: "worktree" as const }) }).run(
+        RememberCheckout.make({ path, checkout: "worktree" }),
+      )
+    },
     UpdatedPrompt: ($, { value }) => $.evolve({ prompt: value }),
     SubmittedAgent: ($) =>
       $.model.starting || $.model.prompt.trim() === ""
@@ -317,6 +360,7 @@ export const Now = Html.component({
             StartAgent.make({
               cwd: folderOf($.model, $.props.terminals),
               prompt: $.model.prompt.trim(),
+              checkout: checkoutOf($.model, folderOf($.model, $.props.terminals)),
             }),
           ),
     SucceededStartAgent: ($, { address }) =>
@@ -345,6 +389,7 @@ export const Now = Html.component({
     const keyed = questions.find((terminal) => questionOf(terminal))
     const choices = choicesOf(model)
     const folder = folderOf(model, terminals)
+    const checkout = checkoutOf(model, folder)
     const who = (terminal: Terminal) => `${projectOf(terminal)} · ${titleOf(terminal)}`
 
     const card = (terminal: Terminal, first: boolean) => {
@@ -503,6 +548,26 @@ export const Now = Html.component({
                       ),
                 ),
           ),
+          h.div
+            .class("launch-checkout")
+            .attr("role", "radiogroup")
+            .attr("aria-label", "Where the agent works")
+            .children(
+              h.button
+                .class("launch-choice")
+                .attr("type", "button")
+                .attr("role", "radio")
+                .attr("aria-checked", checkout === "none" ? "true" : "false")
+                .on("click", NowMessage.ClickedInRepo())
+                .children("In the repo"),
+              h.button
+                .class("launch-choice")
+                .attr("type", "button")
+                .attr("role", "radio")
+                .attr("aria-checked", checkout === "worktree" ? "true" : "false")
+                .on("click", NowMessage.ClickedOwnWorktree())
+                .children("Own worktree"),
+            ),
           h.input
             .class("launch-prompt")
             .ref(Prompt)
