@@ -43,6 +43,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   ConfirmedClose: { id: Schema.String },
   ConfirmedCloseOnly: { id: Schema.String },
   CancelledConfirm: {},
+  TypedRename: { text: Schema.String },
+  SubmittedRename: {},
+  CancelledRename: {},
   TickedNotice: { n: Schema.Number },
   ClickedUndo: {},
   /** A line for the notice from a part of the screen that keeps its own state. */
@@ -87,6 +90,13 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedOpenFocused: {},
   OpenedHelp: {},
   ClosedHelp: {},
+  /** The Inbox carousel: opened, closed, moved by a button, a key or a swipe. */
+  OpenedInbox: {},
+  ClosedInbox: {},
+  MovedInbox: { by: Schema.Number },
+  WentInbox: { to: Schema.Number },
+  PressedInbox: { x: Schema.Number, y: Schema.Number },
+  ReleasedInbox: { x: Schema.Number, y: Schema.Number },
   ToggledExpand: { key: Schema.String },
   ToggledThreads: {},
   ToggledRailSection: { section: Schema.String },

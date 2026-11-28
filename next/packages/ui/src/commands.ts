@@ -274,6 +274,18 @@ export const CloseTerminal = Command.make(
     }),
 )
 
+export const RenameTerminal = Command.make(
+  "app/RenameTerminal",
+  { args: { terminal: Schema.String, title: Schema.String } },
+  ({ terminal, title }) =>
+    Effect.promise(async () => {
+      const done = await client.renameTerminal(terminal, title)
+      return done.ok
+        ? AppMessage.Noticed({ text: title === "" ? "Title reset" : `Renamed to ${title}` })
+        : AppMessage.Noticed({ text: `Could not rename: ${done.reason}` })
+    }),
+)
+
 export const ParkTerminal = Command.make(
   "app/ParkTerminal",
   { args: { id: Schema.Number, terminal: Schema.String, title: Schema.String } },

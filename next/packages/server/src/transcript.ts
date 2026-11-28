@@ -161,7 +161,11 @@ export class Transcripts {
         }
       }
     }
-    // An older Claude Code keeps no such record: the newest transcript of its folder.
+    // An older Claude Code keeps no such record: the newest transcript of its
+    // folder, if this process wrote it. A new Claude Code writes its record a
+    // moment after it starts, and the folder's newest transcript is then
+    // another session's (a one-shot `claude -p` run there, say), so one older
+    // than the process is not its.
     if (record.foreground?.name !== "claude") return undefined
     const folder = record.foreground.cwd ?? record.cwd
     if (!folder) return undefined
@@ -169,9 +173,10 @@ export class Transcripts {
     const listed = await this.exec(machine, [
       "sh",
       "-c",
-      'cd "$1" 2>/dev/null && ls -t -- *.jsonl 2>/dev/null | head -n 1',
+      'cd "$1" 2>/dev/null && f=$(ls -t -- *.jsonl 2>/dev/null | head -n 1) && { [ -z "$2" ] || [ "$f" -nt "/proc/$2" ]; } && printf %s "$f"',
       "sh",
       dir,
+      typeof pid === "number" && Number.isInteger(pid) ? String(pid) : "",
     ])
     const name = listed.trim()
     const id = safeSessionId(name.replace(/\.jsonl$/, ""))

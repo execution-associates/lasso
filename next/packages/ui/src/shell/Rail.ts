@@ -16,7 +16,6 @@ import {
   needsCount,
   statusLine,
   rowTitleOf,
-  titleOf,
   unreadOf,
 } from "../domain/fleet.ts"
 import { ago, elapsed } from "../domain/time.ts"
