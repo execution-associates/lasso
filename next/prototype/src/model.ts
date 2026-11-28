@@ -79,8 +79,16 @@ export const AppModel = Schema.Struct({
    */
   splits: Schema.Record(
     Schema.String,
-    Schema.Struct({ size: Schema.Number, tab: Schema.Number, pane: Schema.Number }),
+    Schema.Struct({
+      size: Schema.Number,
+      tab: Schema.Number,
+      pane: Schema.Number,
+      /** The pane filling the work area, by terminal address: a child, or the agent over its children. */
+      expanded: Schema.NullOr(Schema.String),
+    }),
   ),
+  /** The pane of an agent's page that last held focus, by terminal address: what ⌘⇧Enter expands. */
+  focusedPane: Schema.NullOr(Schema.String),
   /** A divider being dragged, and the box it divides, measured when the drag began. */
   drag: Schema.NullOr(
     Schema.Struct({

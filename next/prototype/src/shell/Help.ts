@@ -10,6 +10,7 @@ const groups: ReadonlyArray<{ readonly title: string; readonly keys: ReadonlyArr
       ["⌘⇧O", "New Scratch agent"],
       ["⌘I", "New terminal"],
       ["⌘D", "Split: a shell beside the agent on screen"],
+      ["⌘⇧Enter", "Expand the focused split over the others, or restore"],
       ["Alt J", "Next thing that needs you"],
       ["⌘B", "Hide or show the sidebar"],
       ["?", "These keys"],

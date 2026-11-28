@@ -108,8 +108,27 @@ async function run() {
     press("d", { ctrlKey: true }); await wait(300)
     log($$(".pane-tab").length === 3, "Ctrl D adds a third child; the column becomes tabs")
     log(document.activeElement?.classList.contains("tp-field") && !!document.activeElement.closest(".pane"), "and focuses the new shell")
-    $(".pane .pane-close").click(); await wait(200)
+    $(".pane .pane-close:not(.pane-expand)").click(); await wait(200)
     log($$(".split .pane").length === 2 && $$(".pane-tab").length === 0, "closing a child leaves two stacked")
+    // Expand a child over the work area, and back.
+    const child = $$(".split .pane")[0]
+    $(".pane-expand", child).click(); await wait(200)
+    log(!!$(".split-expanded") && getComputedStyle($(".split-main")).display === "none" && !!$(".pane-back"), "Expand fills the work area with the child; the agent stays mounted")
+    log($(".pane-expanded .pane-expand")?.getAttribute("aria-label") === "Restore split", "its control now restores")
+    $(".pane-expanded .pane-strip").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await wait(200)
+    log(!$(".split-expanded"), "Esc on its strip restores the split")
+    $(".pane-strip", $$(".split .pane")[1]).dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); await wait(200)
+    log(!!$(".split-expanded"), "a double click on a strip expands it")
+    $(".pane-back").click(); await wait(200)
+    log(!$(".split-expanded"), "the link back to the agent restores it")
+    // Ctrl Shift Enter with focus in the agent's terminal maximizes the agent over its children.
+    $(".split-main .tp-field").focus(); $(".split-main .tp-field").dispatchEvent(new FocusEvent("focusin", { bubbles: true })); await wait(100)
+    press("Enter", { ctrlKey: true, shiftKey: true }, $(".split-main .tp-field")); await wait(200)
+    log(!!$(".split-parent-expanded") && getComputedStyle($(".split-kids")).display === "none", "Ctrl Shift Enter maximizes the agent over its children")
+    location.hash = "#/agent/isb-3"; await wait(250); location.hash = "#/agent/lasso-7"; await wait(300)
+    log(!!$(".split-parent-expanded"), "the expanded state is kept for the agent")
+    press("Enter", { ctrlKey: true, shiftKey: true }); await wait(200)
+    log(!$(".split-expanded"), "and toggles back")
     // The arrangement is kept per agent.
     location.hash = "#/agent/isb-3"; await wait(250); location.hash = "#/agent/lasso-7"; await wait(300)
     log(Number($(".split-divider").getAttribute("aria-valuenow")) > before, "the split size is remembered")
