@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lasso.orangecountyai.com/schemas/models.schema.json",
+  "title": "lasso models.json",
+  "description": "~/.config/lasso/models.json: the gateway, the model profiles, the profile in force and the agents. The lasso server and the lasso Claude Code mod both read and write it. Keys this schema does not name are kept by the mod when it writes.",
+  "type": "object",
+  "properties": {
+    "gateway": {
+      "type": "object",
+      "description": "The gateway that serves the models that are not Claude's.",
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://[^/\\s]+",
+          "default": "https://llm-gateway.execution.associates",
+          "description": "Its base URL: the hosted gateway, or one you run. The environment variable LASSO_GATEWAY_URL overrides it for one session."
+        }
+      },
+      "additionalProperties": true
+    },
+    "profiles": {
+      "type": "object",
+      "description": "Named profiles. Each gives the session, its subagents and the small/fast model a chain.",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/profile" }
+    },
+    "active": {
+      "type": "string",
+      "description": "The name of the profile in force. Empty, missing or naming no profile: none is, and every model is as Claude Code has it."
+    },
+    "agents": {
+      "type": "array",
+      "description": "Subagent types offered to the model as lasso:<name>.",
+      "items": { "$ref": "#/$defs/agent" }
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "model": {
+      "type": "string",
+      "pattern": "^[^\\s\"\\\\]{1,200}$",
+      "description": "A model id. One Claude Code knows (claude-fable-5-2, or an alias such as haiku) goes to Anthropic on the session's own login. A <provider>/<model> id (deepseek/deepseek-v4-flash) goes to the gateway.",
+      "examples": ["claude-fable-5-2", "claude-opus-5-5", "deepseek/deepseek-v4-flash"]
+    },
+    "chain": {
+      "type": "array",
+      "description": "Models in order of preference. The first is the one asked; each later one is asked when the one before it fails in a way another model could survive. An empty chain changes nothing. A model listed twice counts once.",
+      "items": { "$ref": "#/$defs/model" },
+      "default": []
+    },
+    "profile": {
+      "type": "object",
+      "properties": {
+        "session": { "$ref": "#/$defs/chain", "description": "The main conversation's chain." },
+        "subagent": { "$ref": "#/$defs/chain", "description": "The chain of every subagent that is not a lasso:<name> agent, and the fallbacks of those that are." },
+        "fast": { "$ref": "#/$defs/chain", "description": "The chain of requests for the small/fast model (titles, summaries)." }
+      },
+      "additionalProperties": true
+    },
+    "agent": {
+      "type": "object",
+      "required": ["name", "model"],
+      "properties": {
+        "name": { "$ref": "#/$defs/name", "description": "The agent is offered as lasso:<name>." },
+        "model": { "$ref": "#/$defs/model", "description": "The model the agent runs on." },
+        "description": { "type": "string", "description": "When the model should delegate to it. Left out, a general-purpose line naming the model." },
+        "prompt": { "type": "string", "description": "The agent's system prompt. Left out, the general-purpose agent's." },
+        "effort": { "enum": ["low", "medium", "high", "xhigh", "max"], "description": "How hard the agent's requests ask the model to think. Left out, the model's default." }
+      },
+      "additionalProperties": true
+    }
+  }
+}
