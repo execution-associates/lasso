@@ -11,7 +11,6 @@ import { Button, ButtonLink } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { foldClass, unfoldClass } from "../ui/HeaderBar.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
-import { Segmented } from "../ui/Segmented.ts"
 import { Counts, DiffTable } from "./Chat.ts"
 import { AgentWork, mainIsWide } from "./Splits.ts"
 
