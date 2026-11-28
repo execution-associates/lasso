@@ -301,12 +301,18 @@ kbd {
   text-transform: uppercase;
 }
 
+/* Stays at the right edge while the terminals scroll under it. */
 .strip-end {
+  position: sticky;
+  right: -12px;
   display: flex;
   flex: none;
   align-items: center;
   gap: 14px;
-  margin-left: auto;
+  margin: -6px -12px -6px auto;
+  padding: 6px 12px 6px 14px;
+  background: var(--raised);
+  box-shadow: -10px 0 10px -6px var(--raised);
 }
 
 .strip-link {
@@ -814,6 +820,307 @@ kbd {
   color: var(--muted);
 }
 
+/* The quieter screens: bots and machines. */
+.stage-page {
+  height: 100%;
+  overflow-y: auto;
+}
+
+.page {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 28px 20px 40px;
+}
+
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  margin-bottom: 12px;
+}
+
+.page-title {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.page-note {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+
+.page-note a,
+.bot-back {
+  color: var(--muted);
+}
+
+.page-note a:hover,
+.bot-back:hover {
+  color: var(--ink);
+}
+
+.panel {
+  margin-bottom: 20px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+}
+
+.panel-title {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.list {
+  margin: 0 0 20px;
+  padding: 0;
+  list-style: none;
+}
+
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.list-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 6px;
+  border-radius: 6px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+a.list-open:hover {
+  background: var(--raised);
+}
+
+.list-name {
+  flex: none;
+  min-width: 120px;
+  font-weight: 600;
+}
+
+.list-where {
+  flex: none;
+  min-width: 100px;
+  color: var(--muted);
+}
+
+.list-text {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-mono {
+  font: 12px var(--font-mono);
+}
+
+.action-danger {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.form-inline {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  align-items: end;
+  margin-bottom: 24px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.field-label {
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.field-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.field-input {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+
+.field-input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.field-input[readonly] {
+  color: var(--muted);
+}
+
+.field-input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+.field-mono {
+  font-family: var(--font-mono);
+}
+
+.field-check {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.field-check input {
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.field-env,
+.field-wide,
+.form-error,
+.form-actions {
+  grid-column: 1 / -1;
+}
+
+.field-env {
+  gap: 8px;
+}
+
+.env-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  gap: 8px;
+}
+
+.env-add {
+  align-self: flex-start;
+}
+
+.env-remove {
+  margin-left: 0;
+}
+
+.form-error {
+  margin: 0;
+  color: var(--error);
+}
+
+.form-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* One bot: a head, its settings when asked for, and its terminal. */
+.botpage {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  height: 100%;
+}
+
+.bot-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.bot-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.bot-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.bot-actions .action-quiet {
+  margin-left: 0;
+}
+
+.bot-confirm {
+  color: var(--ink);
+}
+
+.bot-error {
+  margin: 0;
+  padding: 8px 14px;
+  color: var(--error);
+}
+
+.bot-settings {
+  max-height: 60vh;
+  padding: 14px 16px 16px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+}
+
+.bot-settings .form {
+  max-width: 820px;
+}
+
+.bot-stage {
+  grid-row: 4;
+  min-height: 0;
+}
+
+.bot-stage .page-note {
+  padding: 20px 14px;
+}
+
 /* One thumb: full-width cards, 44px targets, a launcher that stacks. */
 @media (max-width: 640px) {
   body {
@@ -829,6 +1136,21 @@ kbd {
   .chip {
     min-height: 44px;
     padding: 0 12px;
+  }
+
+  .strip-end {
+    right: -8px;
+    margin: -4px -8px -4px auto;
+    padding: 0 8px 0 12px;
+  }
+
+  /* The machine's name is the first thing to go where room is short. */
+  .strip-core {
+    display: none;
+  }
+
+  .strip-core-down {
+    display: inline;
   }
 
   .strip-link {
@@ -919,6 +1241,112 @@ kbd {
 
   kbd {
     display: none;
+  }
+
+  .page {
+    padding: 16px 12px 32px;
+  }
+
+  .page-head .action,
+  .list-row .action,
+  .bot-actions .action,
+  .form .action {
+    min-height: 44px;
+  }
+
+  .list-row {
+    flex-wrap: wrap;
+  }
+
+  .list-open {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    min-height: 44px;
+    row-gap: 0;
+  }
+
+  .list-name,
+  .list-where {
+    min-width: 0;
+  }
+
+  .list-text {
+    flex-basis: 100%;
+    padding-left: 17px;
+  }
+
+  .list-row > .action,
+  .list-row > .bot-confirm {
+    margin: 0 0 8px;
+  }
+
+  .list-row > .action:first-of-type,
+  .list-row > .bot-confirm {
+    margin-left: auto;
+  }
+
+  .form,
+  .form-inline {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .field-input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .field-check {
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .field-check input {
+    width: 20px;
+    height: 20px;
+  }
+
+  .env-row {
+    grid-template-columns: minmax(0, 1fr);
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .form-actions {
+    flex-direction: column;
+  }
+
+  .bot-head {
+    padding: 8px 12px;
+  }
+
+  .bot-back {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .bot-text {
+    flex-basis: 100%;
+    order: 5;
+  }
+
+  .bot-actions {
+    order: 6;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .bot-actions .action {
+    flex: 1;
+  }
+
+  .bot-confirm {
+    flex-basis: 100%;
+  }
+
+  .bot-settings {
+    max-height: 70vh;
+    padding: 12px;
   }
 
   .deck-body-peeks {

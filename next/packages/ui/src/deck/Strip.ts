@@ -1,5 +1,5 @@
 import type { Html } from "@effect/ui/html"
-import { attention, byProject, type Terminal, titleOf } from "../domain/fleet.ts"
+import { attention, botOf, byProject, type Terminal, titleOf } from "../domain/fleet.ts"
 import { AppRoute, botsRoute, machinesRoute } from "../routes.ts"
 
 /**
@@ -35,7 +35,7 @@ export const Strip = <M>(
             .class(terminal.address === options.focused ? "chip chip-focused" : "chip")
             .attr("data-attention", attention(terminal))
             .on("click", options.onTerminal(terminal.address))
-            .children(h.span.class("dot"), titleOf(terminal)),
+            .children(h.span.class("dot"), botOf(terminal) ?? titleOf(terminal)),
         ),
       ),
     ),

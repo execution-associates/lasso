@@ -5,6 +5,9 @@ import { Deck } from "./deck/Deck.ts"
 import { Strip } from "./deck/Strip.ts"
 import { Fleet, look, nextNeedingYou, queue, type Terminal, terminalOfBot } from "./domain/fleet.ts"
 import { Now } from "./now/Now.ts"
+import { BotPage } from "./pages/bots/BotPage.ts"
+import { BotsPage } from "./pages/bots/BotsPage.ts"
+import { MachinesPage } from "./pages/machines/MachinesPage.ts"
 import { AppRoute, nowRoute, routeOf, terminalRoute } from "./routes.ts"
 
 /** Where an address is shown; one the fleet does not list goes on the stage. */
@@ -226,6 +229,14 @@ export const App = Html.component({
               RequestedFocus: ({ address }) => AppMessage.RequestedFocusDeck({ address }),
             },
           }),
+        route._tag === "Bots" &&
+          h.div.class("stage-page").children(BotsPage(h, { props: { terminals } })),
+        route._tag === "Bot" &&
+          BotPage(h, {
+            key: route.params.name,
+            props: { name: route.params.name, terminals },
+          }),
+        route._tag === "Machines" && h.div.class("stage-page").children(MachinesPage(h, {})),
       ),
     )
   },

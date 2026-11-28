@@ -5,6 +5,8 @@ import {
   asking,
   asksTrust,
   attention,
+  botOf,
+  botsRunning,
   finished,
   projectOf,
   questionOf,
@@ -386,11 +388,13 @@ export const Now = Html.component({
     const cards = [...questions, ...done]
     const busy = working(terminals)
     const idle = quiet(terminals, seen)
+    const bots = botsRunning(terminals)
     const keyed = questions.find((terminal) => questionOf(terminal))
     const choices = choicesOf(model)
     const folder = folderOf(model, terminals)
     const checkout = checkoutOf(model, folder)
-    const who = (terminal: Terminal) => `${projectOf(terminal)} · ${titleOf(terminal)}`
+    const who = (terminal: Terminal) =>
+      `${projectOf(terminal)} · ${botOf(terminal) ?? titleOf(terminal)}`
 
     const card = (terminal: Terminal, first: boolean) => {
       const question = questionOf(terminal)
@@ -489,6 +493,9 @@ export const Now = Html.component({
         busy.map((terminal) => row(terminal, false)),
         h.h3.class("now-sub").children(`Quiet · ${idle.length}`),
         idle.map((terminal) => row(terminal, true)),
+        // Silent until there is a bot to list.
+        bots.length > 0 && h.h3.class("now-sub").children(`Bots · ${bots.length}`),
+        bots.map((terminal) => row(terminal, false)),
       ),
       h.form
         .class("launch")
