@@ -2,25 +2,71 @@
 
 The next major version of lasso: a single-user cockpit over
 [herdr-core](https://github.com/herdrdev/herdr-core). The code outside this
-directory is the current release and is reference only.
+directory is the current release and is reference only. `TASKS.md` says what
+is done and what is left.
+
+Lasso has two companions, each its own repository: **parley** (the bot inbox:
+people, threads, asks, the Claude Code channel) and **gate** (the MCP gateway:
+which bot sees which servers, tools and skills). Lasso reaches both through
+doors on its own server, so their tokens never reach a browser.
+
+## Layout
 
 - `packages/protocol`: the wire types the server and the UI share, as Effect Schemas.
-- `packages/server`: a Bun server on loopback. It speaks herdr-core's framed
-  socket protocol (`hc.ts`), keeps the live list of terminals (`fleet.ts`), and
-  bridges each terminal to a websocket. `guard.ts` refuses unknown hosts and
-  cross-site requests before anything else runs. It has no runtime dependencies.
+- `packages/server`: a Bun server with no runtime dependencies. It runs on the
+  host, where herdr-core's socket is.
+  - `hc.ts`, `fleet.ts`: herdr-core's framed protocol and the live list of terminals.
+  - `main.ts`: the listeners and routes. `guard.ts` refuses unknown hosts and
+    cross-site requests first; `access.ts` verifies Cloudflare Access on the
+    listener a tunnel points at.
+  - `launch.ts`: sessions start from the person's interactive login shell, so
+    they have the environment of a terminal the person opened.
+  - `checkouts.ts`: an agent's own git worktree, removed only when it holds nothing.
+  - `bots.ts`, `sandboxes.ts`, `secrets.ts`: bots and the supervisor that keeps
+    them running; a bot's isb sandbox; secret references resolved at launch.
+  - `parked.ts`, `changes.ts`, `projects.ts`, `models.ts`, `upstream.ts`:
+    parking and seen marks, a folder's changes, the project list, the model
+    settings the mod reads, and the doors to parley and gate.
 - `packages/ui`: the web UI on [Effect UI](https://github.com/Effect-TS/ui),
   with xterm.js mounted for terminals. Effect UI is installed from a pinned
   snapshot commit; its guide is `node_modules/@effect/ui/AGENTS.md`.
+- `mod`: the lasso mod for Claude Code: model profiles with fallbacks and
+  subagents on other models. `mod/README.md` describes it.
+- `docs/spikes`: measurements behind decisions.
 
-Installs, type checks and builds run in the sandbox, never on the host:
+## Working on it
+
+Installs, checks, tests and builds run in this directory's isb sandbox
+(`isb.yaml`), never on the host. The server runs on the host.
 
 ```sh
-isb up -d
-isb exec dev -- bun install
-isb exec dev -- bash -lc 'cd packages/ui && bunx tsc -p . && bunx vite build'
-LASSO_PORT=8290 bun run packages/server/src/main.ts   # on the host: it needs herdr-core's socket
+mise run install
+mise run check      # tsc, oxlint, oxfmt --check
+mise run test       # the server's tests and the UI's
+mise run build      # the UI, then one binary with the UI inside: dist/lasso
+LASSO_PORT=8290 bun run packages/server/src/main.ts   # a dev server on the host
+mise run deploy     # build, install and restart lasso-next.service on this host
 ```
 
-`LASSO_HOSTNAMES` (comma-separated) names the extra hosts the guard accepts,
-such as a tailnet name in front of the server.
+## Settings
+
+All from the environment.
+
+| variable | |
+| --- | --- |
+| `LASSO_PORT` | the local listener's port (default 8290). It trusts loopback. |
+| `LASSO_HOSTNAMES` | extra host names the local listener answers to, comma-separated |
+| `LASSO_LISTEN_ACCESS` | a second loopback listener for a tunnel, where every request must carry a verified Cloudflare Access assertion |
+| `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD` | the Access team and application audiences that are accepted |
+| `LASSO_ACCESS_EMAILS` | when set, only these people are admitted, and no service token |
+| `LASSO_STATE_DIR` | lasso's own state (default `~/.lasso/next`) |
+| `LASSO_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.lasso/checkouts`) |
+| `LASSO_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`) |
+| `LASSO_MODELS_FILE` | the model settings file (default `~/.config/lasso/models.json`) |
+| `LASSO_PARLEY_URL`, `LASSO_PARLEY_TOKEN` | parley's people API on loopback and a secret reference for the owner's device token |
+| `LASSO_GATE_URL`, `LASSO_GATE_TOKEN` | gate's admin API on loopback and a secret reference for its admin token |
+| `LASSO_LAUNCH_SHELL` | `0` starts programs with herdr-core's own environment instead of the login shell |
+| `LASSO_UI_DIR` | serve the UI from a folder; a release binary carries it inside |
+
+A secret reference is `op://vault/item/field`, `env:NAME`, or, for a bot's own
+environment, `fnox:NAME` from the fnox store in the bot's folder.
