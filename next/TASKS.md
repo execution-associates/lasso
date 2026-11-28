@@ -17,6 +17,7 @@ The work spans three repositories:
 - UI on Effect UI, web first, desktop and phone as webview shells. Nothing bends for native; state and update logic stay host-neutral so a React Native phone app can come later.
 - A mod's hooks module reaches the session's terminal through `$.process.run` and `/dev/tty` (verified), should lasso ever need to write to it.
 - Lasso is single-user. Everything multi-user lives in parley.
+- Bots on the host: jessica, stub, clem, ledger and exa. Every other bot (fitty, flaco, homebody, luna, mdm, norm, olivia, ragnar) runs in its own sandbox.
 - The server runs on the host with no runtime dependencies. Installs and builds run in the isb sandbox.
 
 ## Lasso
@@ -64,6 +65,7 @@ The work spans three repositories:
 - [x] Live peeks of the other terminals that need you or are working: up to four, watch only, in a column that collapses
 - [x] Jump to the next terminal that needs you (`Alt+J`), and to Now (`Alt+N`), from inside a terminal too
 - [x] Phone width: thumb-sized cards and targets on Now, a strip that scrolls, no peeks
+- [x] Changes API: branch, changed files and diff for a terminal's folder, on any machine (`GET /api/changes`)
 - [ ] Changes, Files and Browser faces beside Terminal
 - [ ] Layouts beyond focus and peek (tiles), kept per project
 
@@ -91,7 +93,7 @@ The work spans three repositories:
 - [ ] Relaunch after a reboot: `lasso-next.service` starts after the user session and the supervisor does the rest (not yet tried with a real reboot)
 - [ ] Bot page: threads in front, terminal behind, setup
 - [ ] Liveness and alerts
-- [ ] Migrate the running bots (jessica, exa, flaco, ragnar and the rest)
+- [ ] Migrate the running bots, one at a time with a way back: host bots first (jessica, stub, clem, ledger, exa), then the sandboxed ones. Each needs its parley bot and token, its gate agent and grants, its jobs moved to parley, and its secrets reachable at launch (today they are in each bot's fnox store)
 
 ### Access
 
