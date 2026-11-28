@@ -227,6 +227,7 @@ describe("migrations", () => {
       { version: 2 },
       { version: 3 },
       { version: 4 },
+      { version: 5 },
     ])
     expect(second.query("SELECT name FROM chat_people").all()).toEqual([{ name: "Ann" }])
     for (const table of [
