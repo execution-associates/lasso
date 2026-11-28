@@ -82,7 +82,7 @@ describe("checkJob", () => {
     zone: " America/Los_Angeles ",
   }
 
-  it("turns a draft into the job parley takes", () => {
+  it("turns a draft into the job chat takes", () => {
     expect(checkJob(draft)).toEqual({
       ok: true,
       job: {

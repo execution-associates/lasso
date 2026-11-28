@@ -6,7 +6,7 @@ It does four things:
 
 - **Model profiles with fallbacks.** A profile gives the session, its subagents and the small/fast model each an ordered chain of fallback models. A request always asks the model Claude Code was about to ask; when that fails in a way another model could survive, the same step is asked of the next model in the chain.
 - **Agents on other models.** Each agent in the config is offered to the model as the subagent type `lasso:<name>`, on the model the config gives it. A request for a model id of the form `<provider>/<model>` goes to lasso's model gateway, which answers in Anthropic's Messages format.
-- **Lasso's channel tools stay in front.** Every tool named `mcp__parley__*` is described to the model not deferred (`isDeferred: false`), because a deferred reply tool is not called.
+- **Lasso's channel tools stay in front.** Every tool named `mcp__lasso-chat__*` is described to the model not deferred (`isDeferred: false`), because a deferred reply tool is not called.
 - **Skills before the first reply, on gateway models.** A main-loop request to a model that is not Anthropic's carries one extra line of system prompt asking it to load the skills that cover a task before replying.
 
 Anthropic does not support routing Claude Code to non-Claude models through a gateway. This mod does it anyway; expect rough edges on models that handle tool use or long prompts differently from Claude.

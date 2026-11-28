@@ -15,7 +15,7 @@ import {
 } from "@lasso/protocol"
 import { Schema } from "effect"
 import { type Answer, reasonOf, request } from "./api.ts"
-import { Ask, AsksAnswer, Thread, ThreadsAnswer } from "./domain/parley.ts"
+import { Ask, AsksAnswer, Thread, ThreadsAnswer } from "./domain/chat.ts"
 import { TranscriptPage } from "./domain/transcript.ts"
 import { UsageProvider } from "./domain/world.ts"
 
@@ -89,11 +89,10 @@ export const loadChanges = (address: string) =>
   read(Schema.decodeUnknownSync(Changes))("GET", `/api/changes?t=${encodeURIComponent(address)}`)
 
 const asksOf = Schema.decodeUnknownSync(AsksAnswer)
-export const loadAsks = () => read((body) => asksOf(body).asks)("GET", "/api/parley/asks")
+export const loadAsks = () => read((body) => asksOf(body).asks)("GET", "/api/chat/asks")
 
 const threadsOf = Schema.decodeUnknownSync(ThreadsAnswer)
-export const loadThreads = () =>
-  read((body) => threadsOf(body).threads)("GET", "/api/parley/threads")
+export const loadThreads = () => read((body) => threadsOf(body).threads)("GET", "/api/chat/threads")
 
 /**
  * OWED: `GET /api/usage` answers `{providers: UsageProvider[]}`, as the
@@ -250,17 +249,17 @@ export const stopBot = (name: string) => done("POST", `/api/bots/${path(name)}/s
 
 const askOf = Schema.decodeUnknownSync(Schema.Struct({ ask: Ask }))
 export const answerAsk = (id: string, answer: { choice: string } | { other: string }) =>
-  read((body) => askOf(body).ask)("POST", `/api/parley/asks/${path(id)}/answer`, answer)
+  read((body) => askOf(body).ask)("POST", `/api/chat/asks/${path(id)}/answer`, answer)
 export const dropAsk = (id: string) =>
-  read((body) => askOf(body).ask)("POST", `/api/parley/asks/${path(id)}/drop`)
+  read((body) => askOf(body).ask)("POST", `/api/chat/asks/${path(id)}/drop`)
 export const reopenAsk = (id: string) =>
-  read((body) => askOf(body).ask)("POST", `/api/parley/asks/${path(id)}/reopen`)
+  read((body) => askOf(body).ask)("POST", `/api/chat/asks/${path(id)}/reopen`)
 
 const threadOf = Schema.decodeUnknownSync(Schema.Struct({ thread: Thread }))
 export const newThread = (bot: string, title: string) =>
   read((body) => threadOf(body).thread)(
     "POST",
-    "/api/parley/threads",
+    "/api/chat/threads",
     title === "" ? { bot } : { bot, title },
   )
 

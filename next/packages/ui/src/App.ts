@@ -72,8 +72,8 @@ import {
   reachOf,
 } from "./domain/fleet.ts"
 import { ago } from "./domain/time.ts"
-import { openAsks, withAsk, withOpenAsks } from "./domain/parley.ts"
-import { parleyEvents } from "./parley/stream.ts"
+import { openAsks, withAsk, withOpenAsks } from "./domain/chat.ts"
+import { chatEvents } from "./chat/stream.ts"
 import { builtInThemes, parseTheme, type ThemeDef, themeVars, xtermTheme } from "./domain/themes.ts"
 import { emptyWorld, type World } from "./domain/world.ts"
 import { AppMessage } from "./messages.ts"
@@ -820,7 +820,7 @@ export const App = Html.component({
           .run(LoadSeen.make({ marks: model.marks }))
           .run(LoadBots.make())
           .run(LoadParked.make())
-        return world.parley === "absent" ? back : back.run(LoadAsks.make())
+        return world.chat === "absent" ? back : back.run(LoadAsks.make())
       }
       case "ToggledRail":
         return $.set({ ...model, railOpen: !model.railOpen })
@@ -1089,7 +1089,7 @@ export const App = Html.component({
           .run(LoadSeen.make({ marks: model.marks }))
           .run(LoadBots.make())
           .run(LoadParked.make())
-        const asks = world.parley === "absent" ? reads : reads.run(LoadAsks.make())
+        const asks = world.chat === "absent" ? reads : reads.run(LoadAsks.make())
         return world.usageAvailable === "absent" ? asks : asks.run(LoadUsage.make())
       }
       // An answer asked for before a mark landed may not hold it; the next one will.
@@ -1128,21 +1128,21 @@ export const App = Html.component({
       case "LoadedAsks": {
         const next = $.set(
           withWorld({
-            parley: "present",
+            chat: "present",
             asks: withOpenAsks(world.asks, message.asks, message.now),
           }),
         )
-        return world.parley === "present" ? next : next.run(LoadThreads.make())
+        return world.chat === "present" ? next : next.run(LoadThreads.make())
       }
-      // No parley, no asks, and nothing to say about it.
+      // No chat, no asks, and nothing to say about it.
       case "LostAsks":
-        return message.absent && world.parley === "unknown"
-          ? $.set(withWorld({ parley: "absent", asks: [] }))
+        return message.absent && world.chat === "unknown"
+          ? $.set(withWorld({ chat: "absent", asks: [] }))
           : model
       case "LoadedThreads":
         return $.set(withWorld({ threads: message.threads }))
       // A stream that opened again may have missed an ask.
-      case "OpenedParleyStream":
+      case "OpenedChatStream":
         return $.run(LoadAsks.make())
       case "ChangedAsk":
         return $.set(withWorld({ asks: withAsk(world.asks, message.ask, message.now) }))
@@ -1735,7 +1735,7 @@ export const App = Html.component({
       case "ToggledQuiet":
         return $.set({ ...model, quietOpen: !model.quietOpen })
 
-      // Bots and parley.
+      // Bots and chat.
       case "AnsweredAsk":
         return answerAsk(message.ask, message.option, null)
       case "SentAskReply": {
@@ -1930,16 +1930,16 @@ export const App = Html.component({
           Stream.map(() => AppMessage.TickedReads()),
         ),
       ),
-    model.world.parley === "present" &&
+    model.world.chat === "present" &&
       Subscription.make("asks", "live", () =>
-        parleyEvents.pipe(
+        chatEvents.pipe(
           Stream.map((event) =>
             event.type === "ask"
               ? AppMessage.ChangedAsk({ ask: event.ask, now: Date.now() })
               : event.type === "thread"
                 ? AppMessage.ChangedThread({ thread: event.thread })
                 : event.type === "hello"
-                  ? AppMessage.OpenedParleyStream()
+                  ? AppMessage.OpenedChatStream()
                   : null,
           ),
           Stream.filter((one) => one !== null),

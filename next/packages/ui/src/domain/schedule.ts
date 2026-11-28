@@ -1,5 +1,5 @@
 // A job's schedule as the person builds it, and the five-field cron
-// expression parley takes. The time zone is the job's own and is required:
+// expression chat takes. The time zone is the job's own and is required:
 // nothing is ever read in UTC by default.
 
 export type ScheduleKind = "minutes" | "hours" | "daily" | "weekdays" | "cron"
@@ -147,7 +147,7 @@ export type CheckedJob =
 
 /**
  * The job a draft asks for, or the first thing wrong with it. A job with no
- * time zone is never sent: parley would refuse it, and guessing one is how a
+ * time zone is never sent: chat would refuse it, and guessing one is how a
  * job fires at the wrong hour.
  */
 export const checkJob = (draft: JobDraft): CheckedJob => {

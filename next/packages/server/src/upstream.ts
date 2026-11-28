@@ -1,7 +1,7 @@
 // Lasso's door to gate. The browser talks to lasso only; lasso adds the
 // credential and passes the request on, so a token never reaches a page. A
 // door is a fixed base URL on loopback and a bearer token named by a secret
-// reference. (Parley is not behind a door: it runs inside lasso.)
+// reference. (Chat is not behind a door: it runs inside lasso.)
 import { resolveRef } from "./secrets.ts"
 
 export interface Upstream {

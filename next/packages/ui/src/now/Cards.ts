@@ -1,6 +1,6 @@
 import { Html } from "@effect/ui/html"
 import type { Terminal } from "@lasso/protocol"
-import type { Ask } from "../domain/parley.ts"
+import type { Ask } from "../domain/chat.ts"
 import { asksTrust, idOf, permissionOf, projectOf, questionsOf, titleOf } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
@@ -295,7 +295,7 @@ const categoryLabel: Record<Ask["category"], string> = {
 }
 
 /**
- * A bot's ask from parley: its options, and its own words where the bot
+ * A bot's ask from chat: its options, and its own words where the bot
  * takes them. `linked` names the bot and its thread, as Now does; inside the
  * conversation it would only repeat what is around it.
  */
@@ -331,7 +331,7 @@ export const AskCard = (
       Head(h, {
         kind: categoryLabel[ask.category],
         who: linked ? ask.bot : `${ask.bot} asks`,
-        where: linked ? (thread?.title ?? "Parley") : "",
+        where: linked ? (thread?.title ?? "Chat") : "",
         link: linked ? href(thread ? threadRoute(ask.bot, thread.id) : botRoute(ask.bot)) : null,
         age: elapsed(model.now - Date.parse(ask.created_at)),
       }),

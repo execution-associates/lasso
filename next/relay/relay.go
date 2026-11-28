@@ -1,8 +1,8 @@
 package main
 
-// parley-relay: the small program Claude Code spawns as a bot's stdio MCP
+// lasso-chat-relay: the small program Claude Code spawns as a bot's stdio MCP
 // server. It holds no MCP logic. Each JSON-RPC message it reads on stdin is
-// posted to the Parley server, whose answer it writes to stdout; and it holds
+// posted to the Chat server, whose answer it writes to stdout; and it holds
 // one stream on which the server pushes what the session should be told and
 // the three things that can only be done where the bot lives (ops.go).
 //
@@ -79,7 +79,7 @@ type ack struct {
 }
 
 func logf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "parley-relay: "+format+"\n", args...)
+	fmt.Fprintf(os.Stderr, "lasso-chat-relay: "+format+"\n", args...)
 }
 
 func newSession() string {
@@ -124,8 +124,8 @@ func (r *relay) request(ctx context.Context, method, path string, body io.Reader
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+r.cfg.token)
-	req.Header.Set("Parley-Relay-Protocol", protocol)
-	req.Header.Set("Parley-Relay-Session", r.cfg.session)
+	req.Header.Set("Lasso-Chat-Relay-Protocol", protocol)
+	req.Header.Set("Lasso-Chat-Relay-Session", r.cfg.session)
 	return req, nil
 }
 
@@ -225,11 +225,11 @@ func (r *relay) handle(ctx context.Context, line []byte) {
 	id := string(msg.ID)
 	switch {
 	case msg.Method == "tools/call":
-		r.write([]byte(`{"jsonrpc":"2.0","id":` + id + `,"result":{"content":[{"type":"text","text":"Parley is not reachable right now, so nothing was sent. Try again shortly."}],"isError":true}}`))
+		r.write([]byte(`{"jsonrpc":"2.0","id":` + id + `,"result":{"content":[{"type":"text","text":"Lasso is not reachable right now, so nothing was sent. Try again shortly."}],"isError":true}}`))
 	case r.cached(msg.Method) != nil:
 		r.write([]byte(`{"jsonrpc":"2.0","id":` + id + `,"result":` + string(r.cached(msg.Method)) + `}`))
 	default:
-		r.write([]byte(`{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32000,"message":"Parley is not reachable"}}`))
+		r.write([]byte(`{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32000,"message":"Lasso is not reachable"}}`))
 	}
 }
 
@@ -274,7 +274,7 @@ type closed struct {
 
 var (
 	errStop  = errors.New("stop")
-	errToken = errors.New("the server refused this bot's token (check PARLEY_BOT_TOKEN)")
+	errToken = errors.New("the server refused this bot's token (check LASSO_CHAT_TOKEN)")
 )
 
 // stream holds the server's stream open for as long as ctx lives, opening it
@@ -334,7 +334,7 @@ func (r *relay) streamOnce(ctx context.Context) (greeted bool, pause time.Durati
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusUnauthorized {
-		logf("the server refused this bot's token (check PARLEY_BOT_TOKEN)")
+		logf("the server refused this bot's token (check LASSO_CHAT_TOKEN)")
 		return false, r.cfg.backoffMax, nil
 	}
 	if res.StatusCode != http.StatusOK {
@@ -394,7 +394,7 @@ func (r *relay) frame(ctx context.Context, f frame) (time.Duration, error) {
 		var c closed
 		json.Unmarshal(f.data, &c)
 		if c.Reason == "too_old" {
-			logf("this relay is not one the server can speak to: update parley-relay (or the server)")
+			logf("this relay is not one the server can speak to: update lasso-chat-relay (or the server)")
 			return 0, errStop
 		}
 		logf("another session for this bot connected; asking again in %s", replacedWait)
@@ -604,7 +604,7 @@ func (r *relay) report(ctx context.Context, opID, status, contentType string, bo
 		}
 		req.ContentLength = size
 		req.Header.Set("Content-Type", contentType)
-		req.Header.Set("Parley-Op-Status", status)
+		req.Header.Set("Lasso-Chat-Op-Status", status)
 		if name != "" {
 			req.Header.Set("X-Filename", url.PathEscape(name))
 		}

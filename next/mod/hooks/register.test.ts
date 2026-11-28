@@ -297,14 +297,14 @@ describe("lasso's channel tools", () => {
       provider: { plugin: "mcp:x", tier: "user" },
     })
 
-  test("an mcp__parley__ tool is described not deferred; any other tool stays where the engine put it", async ($, on) => {
+  test("an mcp__lasso-chat__ tool is described not deferred; any other tool stays where the engine put it", async ($, on) => {
     world(on)
     await start($)
-    expect(await describeTool($, "mcp__parley__reply")).toEqual({
+    expect(await describeTool($, "mcp__lasso-chat__reply")).toEqual({
       description: "d",
       isDeferred: false,
     })
-    expect(await describeTool($, "mcp__parley__ask")).toEqual({
+    expect(await describeTool($, "mcp__lasso-chat__ask")).toEqual({
       description: "d",
       isDeferred: false,
     })
@@ -312,7 +312,10 @@ describe("lasso's channel tools", () => {
       description: "d",
       isDeferred: true,
     })
-    expect(await describeTool($, "mcp__parleyx")).toEqual({ description: "d", isDeferred: true })
+    expect(await describeTool($, "mcp__lasso-chatx")).toEqual({
+      description: "d",
+      isDeferred: true,
+    })
   })
 })
 

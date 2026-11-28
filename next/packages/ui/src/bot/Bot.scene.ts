@@ -5,9 +5,9 @@ import type { Bot } from "@lasso/protocol"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { terminal } from "../domain/fleet.fixtures.ts"
-import { ask, epoch } from "../domain/parley.fixtures.ts"
-import { JobsFace, JobsFaceEvents } from "../parley/JobsFace.ts"
-import { ThreadsFace, ThreadsFaceEvents } from "../parley/ThreadsFace.ts"
+import { ask, epoch } from "../domain/chat.fixtures.ts"
+import { JobsFace, JobsFaceEvents } from "../chat/JobsFace.ts"
+import { ThreadsFace, ThreadsFaceEvents } from "../chat/ThreadsFace.ts"
 import { AppRoute, botsRoute } from "../routes.ts"
 import {
   BotPage,
@@ -15,7 +15,7 @@ import {
   BotPageMessage,
   ConnectBot,
   DeleteBot,
-  LoadParleyBots,
+  LoadChatBots,
   SaveBot,
   StartBot,
 } from "./Bot.ts"
@@ -27,7 +27,7 @@ export const bot = (name: string, fields: Partial<Bot> = {}): Bot => ({
   machine: null,
   model: null,
   profile: null,
-  channel: "parley",
+  channel: "chat",
   channels: ["gmail-push"],
   args: [],
   ownMcpOnly: true,
@@ -55,14 +55,14 @@ const props = (fields: Partial<Props> = {}): Props => ({
   ...fields,
 })
 
-const inbox = BotPageMessage.SucceededLoadParleyBots({
+const inbox = BotPageMessage.SucceededLoadChatBots({
   bots: [{ name: "stub", connected: true }],
 })
 
-const noParley = BotPageMessage.FailedLoadParleyBots({ absent: true })
+const noChat = BotPageMessage.FailedLoadChatBots({ absent: true })
 
-const page = (fields: Partial<Props> = {}, parley: typeof inbox | typeof noParley = inbox) =>
-  Effect.map(HtmlScene.make(BotPage, props(fields)), (s) => s.resolve(LoadParleyBots, parley))
+const page = (fields: Partial<Props> = {}, chat: typeof inbox | typeof noChat = inbox) =>
+  Effect.map(HtmlScene.make(BotPage, props(fields)), (s) => s.resolve(LoadChatBots, chat))
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 const link = (name: string) => HtmlLocator.role("link", { name })
@@ -147,25 +147,25 @@ describe("BotPage", () => {
 
   it.effect("a bot not connected to lasso's chat shows Connect in place of its chat and jobs", () =>
     Effect.gen(function* () {
-      const s = yield* page({}, BotPageMessage.SucceededLoadParleyBots({ bots: [] }))
+      const s = yield* page({}, BotPageMessage.SucceededLoadChatBots({ bots: [] }))
       s.expect(Locator.text("stub is not connected to lasso's chat yet", { exact: false }))
         .toExist()
         .click(button("Connect"))
         .expectExact(ConnectBot)
       s.expect(button("Connecting…"))
         .toBeDisabled()
-        .resolve(ConnectBot, BotPageMessage.SucceededConnectBot({ parley: true }))
+        .resolve(ConnectBot, BotPageMessage.SucceededConnectBot({ chat: true }))
         .emitted(
           BotPageEvents.ChangedBot(),
           BotPageEvents.Noticed({
             text: "stub is connected to lasso's chat. It loads it at its next start.",
           }),
         )
-        .expectExact(LoadParleyBots)
-        .resolve(LoadParleyBots, inbox)
+        .expectExact(LoadChatBots)
+        .resolve(LoadChatBots, inbox)
         .childEmit(ThreadsFace, "stub", ThreadsFaceEvents.ToggledThreads())
         .emitted(BotPageEvents.ToggledThreads())
-      const bare = yield* page({ tab: "jobs" }, noParley)
+      const bare = yield* page({ tab: "jobs" }, noChat)
       bare
         .expect(Locator.text("This lasso has no chat for bots, so stub has no jobs."))
         .toExist()

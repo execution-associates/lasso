@@ -66,19 +66,19 @@ describe("the skills note", () => {
 describe("the first-reply check", () => {
   test("a gateway model's first reply is refused once, and the retry goes through", () => {
     const s = freshReplyCheck()
-    expect(checkReply(s, "mcp__parley__reply", true)).toBe(REPLY_CHECK)
-    expect(checkReply(s, "mcp__parley__reply", true)).toBe(null)
-    expect(checkReply(s, "mcp__parley__reply", true)).toBe(null)
+    expect(checkReply(s, "mcp__lasso-chat__reply", true)).toBe(REPLY_CHECK)
+    expect(checkReply(s, "mcp__lasso-chat__reply", true)).toBe(null)
+    expect(checkReply(s, "mcp__lasso-chat__reply", true)).toBe(null)
   })
   test("a skill loaded first lets the first reply through", () => {
     const s = freshReplyCheck()
     expect(checkReply(s, "Skill", true)).toBe(null)
-    expect(checkReply(s, "mcp__parley__reply", true)).toBe(null)
+    expect(checkReply(s, "mcp__lasso-chat__reply", true)).toBe(null)
   })
   test("a Claude model and other tools are never refused", () => {
     const s = freshReplyCheck()
-    expect(checkReply(s, "mcp__parley__reply", false)).toBe(null)
-    expect(checkReply(s, "mcp__parley__ask", true)).toBe(null)
+    expect(checkReply(s, "mcp__lasso-chat__reply", false)).toBe(null)
+    expect(checkReply(s, "mcp__lasso-chat__ask", true)).toBe(null)
     expect(checkReply(s, "Bash", true)).toBe(null)
     expect(s.checked).toBe(false)
   })

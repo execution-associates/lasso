@@ -36,7 +36,7 @@ func save(root, message, name, content string) (string, error) {
 func TestInboxSavesUnderTheMessageFolder(t *testing.T) {
 	root := tempRoot(t)
 	path, err := save(root, "m_abc123", "report.pdf", "hello")
-	if err != nil || path != ".parley/inbox/m_abc123/report.pdf" {
+	if err != nil || path != ".lasso-chat/inbox/m_abc123/report.pdf" {
 		t.Fatalf("got %q, %v", path, err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(root, path)); string(got) != "hello" {
@@ -44,7 +44,7 @@ func TestInboxSavesUnderTheMessageFolder(t *testing.T) {
 	}
 	// A second file of the same name is kept beside the first, never over it.
 	again, err := save(root, "m_abc123", "report.pdf", "second")
-	if err != nil || again != ".parley/inbox/m_abc123/1-report.pdf" {
+	if err != nil || again != ".lasso-chat/inbox/m_abc123/1-report.pdf" {
 		t.Fatalf("got %q, %v", again, err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(root, path)); string(got) != "hello" {
@@ -68,7 +68,7 @@ func TestInboxNameCannotNameAnotherFolder(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: %v", name, err)
 		}
-		if !strings.HasPrefix(path, ".parley/inbox/m_1/") || !strings.HasSuffix(path, kept) {
+		if !strings.HasPrefix(path, ".lasso-chat/inbox/m_1/") || !strings.HasSuffix(path, kept) {
 			t.Fatalf("%q was saved as %q", name, path)
 		}
 	}
@@ -77,7 +77,7 @@ func TestInboxNameCannotNameAnotherFolder(t *testing.T) {
 	}
 	// Nothing was written anywhere else under the root.
 	top, _ := os.ReadDir(root)
-	if len(top) != 1 || top[0].Name() != ".parley" {
+	if len(top) != 1 || top[0].Name() != ".lasso-chat" {
 		t.Fatalf("the root holds %v", top)
 	}
 }
@@ -89,30 +89,30 @@ func TestInboxRefusesWhatIsNotAMessageID(t *testing.T) {
 			t.Fatalf("message id %q was accepted", id)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(root, ".parley")); err == nil {
+	if _, err := os.Stat(filepath.Join(root, ".lasso-chat")); err == nil {
 		t.Fatal("a folder was made for a refused id")
 	}
 }
 
 func TestInboxRefusesAFolderThatLeadsElsewhere(t *testing.T) {
 	outside := tempRoot(t)
-	// .parley/inbox is a link out.
+	// .lasso-chat/inbox is a link out.
 	root := tempRoot(t)
-	os.Mkdir(filepath.Join(root, ".parley"), 0o755)
-	os.Symlink(outside, filepath.Join(root, ".parley", "inbox"))
+	os.Mkdir(filepath.Join(root, ".lasso-chat"), 0o755)
+	os.Symlink(outside, filepath.Join(root, ".lasso-chat", "inbox"))
 	if _, err := save(root, "m_1", "f.txt", "x"); err == nil {
 		t.Fatal("a linked inbox was written through")
 	}
-	// .parley itself is a link out.
+	// .lasso-chat itself is a link out.
 	root = tempRoot(t)
-	os.Symlink(outside, filepath.Join(root, ".parley"))
+	os.Symlink(outside, filepath.Join(root, ".lasso-chat"))
 	if _, err := save(root, "m_2", "f.txt", "x"); err == nil {
-		t.Fatal("a linked .parley was written through")
+		t.Fatal("a linked .lasso-chat was written through")
 	}
 	// The message's own folder is a link out.
 	root = tempRoot(t)
-	os.MkdirAll(filepath.Join(root, ".parley", "inbox"), 0o755)
-	os.Symlink(outside, filepath.Join(root, ".parley", "inbox", "m_3"))
+	os.MkdirAll(filepath.Join(root, ".lasso-chat", "inbox"), 0o755)
+	os.Symlink(outside, filepath.Join(root, ".lasso-chat", "inbox", "m_3"))
 	if _, err := save(root, "m_3", "f.txt", "x"); err == nil {
 		t.Fatal("a linked message folder was written through")
 	}
@@ -132,11 +132,11 @@ func TestInboxDoesNotWriteThroughALinkLeftWhereAFileWouldGo(t *testing.T) {
 	root, outside := tempRoot(t), tempRoot(t)
 	victim := filepath.Join(outside, "victim.txt")
 	mustWrite(t, victim, "untouched")
-	dir := filepath.Join(root, ".parley", "inbox", "m_1")
+	dir := filepath.Join(root, ".lasso-chat", "inbox", "m_1")
 	os.MkdirAll(dir, 0o755)
 	os.Symlink(victim, filepath.Join(dir, "f.txt"))
 	path, err := save(root, "m_1", "f.txt", "new")
-	if err != nil || path != ".parley/inbox/m_1/1-f.txt" {
+	if err != nil || path != ".lasso-chat/inbox/m_1/1-f.txt" {
 		t.Fatalf("got %q, %v", path, err)
 	}
 	if got, _ := os.ReadFile(victim); string(got) != "untouched" {
@@ -149,7 +149,7 @@ func TestInboxRemovesAFileThatDidNotArriveWhole(t *testing.T) {
 	if _, err := saveInbox(root, "m_1", "f.txt", strings.NewReader("short"), 100); err == nil {
 		t.Fatal("a short file was kept")
 	}
-	left, _ := os.ReadDir(filepath.Join(root, ".parley", "inbox", "m_1"))
+	left, _ := os.ReadDir(filepath.Join(root, ".lasso-chat", "inbox", "m_1"))
 	if len(left) != 0 {
 		t.Fatalf("left behind: %v", left)
 	}
@@ -165,8 +165,8 @@ func TestInboxRemovesAFileThatDidNotArriveWhole(t *testing.T) {
 
 func outboxRoot(t *testing.T) (string, string) {
 	root, outside := tempRoot(t), tempRoot(t)
-	mustWrite(t, filepath.Join(root, ".parley", "outbox", "report.pdf"), "pdf")
-	mustWrite(t, filepath.Join(root, ".parley", "outbox", "sub", "deep.txt"), "deep")
+	mustWrite(t, filepath.Join(root, ".lasso-chat", "outbox", "report.pdf"), "pdf")
+	mustWrite(t, filepath.Join(root, ".lasso-chat", "outbox", "sub", "deep.txt"), "deep")
 	mustWrite(t, filepath.Join(root, "secret.env"), "TOKEN=x")
 	mustWrite(t, filepath.Join(outside, "theirs.txt"), "theirs")
 	return root, outside
@@ -174,8 +174,8 @@ func outboxRoot(t *testing.T) (string, string) {
 
 func TestOutboxNamesAFileHoweverItIsSpelled(t *testing.T) {
 	root, _ := outboxRoot(t)
-	want := filepath.Join(root, ".parley", "outbox", "report.pdf")
-	for _, path := range []string{"report.pdf", ".parley/outbox/report.pdf", "./.parley/outbox/report.pdf", want, "sub/../report.pdf"} {
+	want := filepath.Join(root, ".lasso-chat", "outbox", "report.pdf")
+	for _, path := range []string{"report.pdf", ".lasso-chat/outbox/report.pdf", "./.lasso-chat/outbox/report.pdf", want, "sub/../report.pdf"} {
 		f, size, err := outboxFile(root, path, 0)
 		if err != nil {
 			t.Fatalf("%q: %v", path, err)
@@ -194,8 +194,8 @@ func TestOutboxNamesAFileHoweverItIsSpelled(t *testing.T) {
 
 func TestOutboxRefusesEverythingOutsideIt(t *testing.T) {
 	root, outside := outboxRoot(t)
-	os.Symlink(filepath.Join(root, "secret.env"), filepath.Join(root, ".parley", "outbox", "link.env"))
-	os.Symlink(outside, filepath.Join(root, ".parley", "outbox", "linkdir"))
+	os.Symlink(filepath.Join(root, "secret.env"), filepath.Join(root, ".lasso-chat", "outbox", "link.env"))
+	os.Symlink(outside, filepath.Join(root, ".lasso-chat", "outbox", "linkdir"))
 	for _, path := range []string{
 		"../../secret.env",
 		"../outbox/../../secret.env",
@@ -205,7 +205,7 @@ func TestOutboxRefusesEverythingOutsideIt(t *testing.T) {
 		"/etc/passwd",
 		"link.env",           // a link out of the outbox
 		"linkdir/theirs.txt", // through a linked folder
-		".parley/outbox/../../secret.env",
+		".lasso-chat/outbox/../../secret.env",
 		"secret.env",
 		"sub", // a folder is not a file
 		"",
@@ -227,12 +227,12 @@ func TestOutboxRefusesEverythingOutsideIt(t *testing.T) {
 
 func TestOutboxMissingOrLinkedElsewhereAttachesNothing(t *testing.T) {
 	root, outside := outboxRoot(t)
-	os.RemoveAll(filepath.Join(root, ".parley"))
+	os.RemoveAll(filepath.Join(root, ".lasso-chat"))
 	if _, _, err := outboxFile(root, "report.pdf", 0); err == nil || !strings.Contains(err.Error(), "create it") {
 		t.Fatalf("got %v", err)
 	}
-	os.Mkdir(filepath.Join(root, ".parley"), 0o755)
-	os.Symlink(outside, filepath.Join(root, ".parley", "outbox"))
+	os.Mkdir(filepath.Join(root, ".lasso-chat"), 0o755)
+	os.Symlink(outside, filepath.Join(root, ".lasso-chat", "outbox"))
 	if f, _, err := outboxFile(root, "theirs.txt", 0); err == nil {
 		f.Close()
 		t.Fatal("a linked outbox was read through")
@@ -280,8 +280,8 @@ func TestCommandGetsAMinimalEnvironment(t *testing.T) {
 		"HOME":                    "/home/bot",
 		"LANG":                    "en_US.UTF-8",
 		"TZ":                      "America/Los_Angeles",
-		"PARLEY_BOT_TOKEN":        "pb_canary-token",
-		"PARLEY_URL":              "http://127.0.0.1:8787",
+		"LASSO_CHAT_TOKEN":        "pb_canary-token",
+		"LASSO_CHAT_URL":          "http://127.0.0.1:8787",
 		"CANARY_SECRET":           "canary-value",
 		"ANTHROPIC_API_KEY":       "sk-canary",
 		"CLAUDE_CODE_OAUTH_TOKEN": "canary-oauth",
@@ -299,7 +299,7 @@ func TestCommandGetsAMinimalEnvironment(t *testing.T) {
 	}
 	want := map[string]string{
 		"PATH": relays["PATH"], "HOME": "/home/bot", "LANG": "en_US.UTF-8", "TZ": "America/Los_Angeles",
-		"PARLEY_JOB": "disk", "PARLEY_BOT": "jess",
+		"LASSO_JOB": "disk", "LASSO_BOT": "jess",
 	}
 	if len(seen) != len(want) {
 		t.Fatalf("the command saw %v", seen)
@@ -314,14 +314,14 @@ func TestCommandGetsAMinimalEnvironment(t *testing.T) {
 	}
 
 	// And from the process's real environment.
-	t.Setenv("PARLEY_BOT_TOKEN", "pb_canary-token")
+	t.Setenv("LASSO_CHAT_TOKEN", "pb_canary-token")
 	t.Setenv("CANARY_SECRET", "canary-value")
-	real := runCommand(`echo "token=${PARLEY_BOT_TOKEN:-unset} canary=${CANARY_SECRET:-unset}"; env`, tempRoot(t), 10*time.Second, env(t))
+	real := runCommand(`echo "token=${LASSO_CHAT_TOKEN:-unset} canary=${CANARY_SECRET:-unset}"; env`, tempRoot(t), 10*time.Second, env(t))
 	if !strings.Contains(real.Output, "token=unset canary=unset") || strings.Contains(real.Output, "canary-") {
 		t.Fatalf("output %q", real.Output)
 	}
 	bare := commandEnv(func(string) string { return "" }, "j", "b")
-	if strings.Join(bare, " ") != "PATH="+defaultPath+" PARLEY_JOB=j PARLEY_BOT=b" {
+	if strings.Join(bare, " ") != "PATH="+defaultPath+" LASSO_JOB=j LASSO_BOT=b" {
 		t.Fatalf("%v", bare)
 	}
 }

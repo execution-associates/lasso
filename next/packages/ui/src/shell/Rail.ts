@@ -3,7 +3,7 @@ import type { View } from "@effect/ui"
 import { Icon, modeIcon } from "../icons.ts"
 import type { Html } from "@effect/ui/html"
 import type { Bot, Terminal } from "@lasso/protocol"
-import { openAsks } from "../domain/parley.ts"
+import { openAsks } from "../domain/chat.ts"
 import {
   agents,
   attention,

@@ -508,10 +508,10 @@ async function onAgentOffer($: EngineInterface, e: any, next: any) {
   return config.agents.some((a) => a.name === name) ? next(e) : { isOffered: false }
 }
 
-/** A deferred channel tool is not called: lasso's (`mcp__parley__*`) stay in the prompt's own list. */
+/** A deferred channel tool is not called: lasso's (`mcp__lasso-chat__*`) stay in the prompt's own list. */
 async function onToolDescribe($: EngineInterface, e: any, next: any) {
   const described = await next(e)
-  return typeof e.tool === "string" && e.tool.startsWith("mcp__parley__")
+  return typeof e.tool === "string" && e.tool.startsWith("mcp__lasso-chat__")
     ? { ...described, isDeferred: false }
     : described
 }
@@ -976,13 +976,13 @@ export const register: Register = (on) => {
   on("session.start", onSessionStart)
   on("command.run", { command: COMMAND }, onCommand)
   on("agent.offer", onAgentOffer)
-  on("tool.describe", { tool: /^mcp__parley__/ }, onToolDescribe)
+  on("tool.describe", { tool: /^mcp__lasso-chat__/ }, onToolDescribe)
   on("prompt.compose", onPromptCompose)
   on("turn.start", onTurnStart)
   on("turn.step", onTurnStep)
   on("turn.complete", onTurnComplete)
   // A guard that fails is skipped and the tool runs.
-  on("tool.call", { tool: /^(Skill|mcp__parley__reply)$/ }, onToolCall)
+  on("tool.call", { tool: /^(Skill|mcp__lasso-chat__reply)$/ }, onToolCall)
   on("session.stop", onSessionStop)
   on("http.fetch", onHttpFetch).catch(onHttpFetchFailed)
   on("ui.render", { component: "Pane", requestId: PANE }, onPane)

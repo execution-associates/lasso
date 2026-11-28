@@ -16,17 +16,17 @@ func main() {
 	debug.SetMemoryLimit(12 << 20)
 
 	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "version") {
-		os.Stdout.WriteString("parley-relay, relay protocol " + protocol + "\n")
+		os.Stdout.WriteString("lasso-chat-relay, relay protocol " + protocol + "\n")
 		return
 	}
 	cfg := config{
-		url:     strings.TrimRight(os.Getenv("PARLEY_URL"), "/"),
-		token:   os.Getenv("PARLEY_BOT_TOKEN"),
-		dir:     os.Getenv("PARLEY_BOT_DIR"),
+		url:     strings.TrimRight(envOr("LASSO_CHAT_URL", "PARLEY_URL"), "/"),
+		token:   envOr("LASSO_CHAT_TOKEN", "PARLEY_BOT_TOKEN"),
+		dir:     envOr("LASSO_CHAT_BOT_DIR", "PARLEY_BOT_DIR"),
 		session: newSession(),
 	}
 	if cfg.url == "" || cfg.token == "" {
-		logf("set PARLEY_URL and PARLEY_BOT_TOKEN. Claude Code runs this from a bot's .mcp.json, not you.")
+		logf("set LASSO_CHAT_URL and LASSO_CHAT_TOKEN. Claude Code runs this from a bot's .mcp.json, not you.")
 		os.Exit(2)
 	}
 	if cfg.dir == "" {
@@ -46,4 +46,13 @@ func main() {
 	case <-done:
 	case <-ctx.Done():
 	}
+}
+
+// envOr reads a setting, or its former name: a bot's .mcp.json written
+// before the chat's variables had these names, until lasso connects it again.
+func envOr(name, former string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return os.Getenv(former)
 }

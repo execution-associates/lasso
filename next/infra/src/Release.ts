@@ -226,7 +226,7 @@ const builtFrom = (drop: string, source: string): string | undefined =>
     return manifest?.sourceHash === source && verifies(join(drop, name), name)
   })
 
-/** Writes `<drop>/<version>/` from a build output (`lasso`, `parley-relay`, `mod/`). */
+/** Writes `<drop>/<version>/` from a build output (`lasso`, `lasso-chat-relay`, `mod/`). */
 const assemble = (options: {
   drop: string
   version: string
@@ -240,7 +240,7 @@ const assemble = (options: {
   const partial = join(drop, `.partial-${version}`)
   rmSync(partial, { recursive: true, force: true })
   mkdirSync(partial, { recursive: true })
-  for (const bin of ["lasso", "parley-relay"]) {
+  for (const bin of ["lasso", "lasso-chat-relay"]) {
     copyFileSync(join(options.binaries, bin), join(partial, bin))
     chmodSync(join(partial, bin), 0o755)
   }

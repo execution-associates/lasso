@@ -120,7 +120,7 @@ test("the launch resumes only a bot that has run, and carries model, channel and
     machine: null,
     model: "opus",
     profile: null,
-    channel: "parley",
+    channel: "lasso-chat",
     args: ["--verbose"],
     autostart: true,
     ownMcpOnly: false,
@@ -130,7 +130,7 @@ test("the launch resumes only a bot that has run, and carries model, channel and
     "--model",
     "opus",
     "--dangerously-load-development-channels",
-    "server:parley",
+    "server:lasso-chat",
     "--verbose",
   ])
   expect(botArgv(full, true)[1]).toBe("--continue")
@@ -345,14 +345,14 @@ test("a bot with several channels loads them all, its main one first, each once"
   const saved = bots.save({
     name: "many",
     folder: "/bots/many",
-    channel: "parley",
-    channels: ["gmail-channel", "parley", "hotline"],
+    channel: "lasso-chat",
+    channels: ["gmail-channel", "lasso-chat", "hotline"],
     ownMcpOnly: false,
   })
   expect(botArgv(saved, false)).toEqual([
     "claude",
     "--dangerously-load-development-channels",
-    "server:parley",
+    "server:lasso-chat",
     "server:gmail-channel",
     "server:hotline",
   ])

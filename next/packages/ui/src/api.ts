@@ -24,7 +24,7 @@ export const request = async (method: string, path: string, body?: unknown): Pro
 
 /**
  * Why a request was refused, in the server's own words. Lasso says
- * `{error: "…"}`; parley and gate, behind their doors, say
+ * `{error: "…"}`; chat and gate, behind their doors, say
  * `{error: {code, message}}`.
  */
 export const reasonOf = (answer: unknown, status: number): string => {

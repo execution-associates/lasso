@@ -77,8 +77,8 @@ func TestStreamResumesWithoutLossOrRepeat(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Header.Get("Authorization") != "Bearer pb_test-token" ||
-			req.Header.Get("Parley-Relay-Protocol") != protocol ||
-			req.Header.Get("Parley-Relay-Session") != "test-session-1" {
+			req.Header.Get("Lasso-Chat-Relay-Protocol") != protocol ||
+			req.Header.Get("Lasso-Chat-Relay-Session") != "test-session-1" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -310,8 +310,8 @@ func TestServerAwayKeepsTheStdioSideAlive(t *testing.T) {
 	for i, want := range []string{
 		`{"jsonrpc":"2.0","id":3,"result":{"from":"server","method":"initialize"}}`,
 		`{"jsonrpc":"2.0","id":"four","result":{"from":"server","method":"tools/list"}}`,
-		`"id":5,"result":{"content":[{"type":"text","text":"Parley is not reachable`,
-		`{"jsonrpc":"2.0","id":6,"error":{"code":-32000,"message":"Parley is not reachable"}}`,
+		`"id":5,"result":{"content":[{"type":"text","text":"Lasso is not reachable`,
+		`{"jsonrpc":"2.0","id":6,"error":{"code":-32000,"message":"Lasso is not reachable"}}`,
 	} {
 		if !strings.Contains(got[i+2], want) {
 			t.Fatalf("line %d is %s, want %s", i+2, got[i+2], want)
@@ -349,7 +349,7 @@ func TestARefusedTokenIsSaidOnceAndNotRetried(t *testing.T) {
 // The three operations, as the server asks for them, and the refusal of any other.
 func TestOperationsAreTheThreeAndNoOther(t *testing.T) {
 	root := tempRoot(t)
-	mustWrite(t, filepath.Join(root, ".parley", "outbox", "report.pdf"), "%PDF signed")
+	mustWrite(t, filepath.Join(root, ".lasso-chat", "outbox", "report.pdf"), "%PDF signed")
 	mustWrite(t, filepath.Join(root, "secret.env"), "TOKEN=hunter2")
 
 	type result struct {
@@ -370,13 +370,13 @@ func TestOperationsAreTheThreeAndNoOther(t *testing.T) {
 		}
 		body, _ := io.ReadAll(req.Body)
 		mu.Lock()
-		results[id] = result{req.Header.Get("Parley-Op-Status"), req.Header.Get("Content-Type"), req.Header.Get("X-Filename"), body}
+		results[id] = result{req.Header.Get("Lasso-Chat-Op-Status"), req.Header.Get("Content-Type"), req.Header.Get("X-Filename"), body}
 		mu.Unlock()
 	}))
 	defer server.Close()
 	r := testRelay(server.URL, root, io.Discard)
 	r.cfg.environ = func(k string) string {
-		return map[string]string{"PATH": os.Getenv("PATH"), "PARLEY_BOT_TOKEN": "pb_canary", "HOME": "/home/bot"}[k]
+		return map[string]string{"PATH": os.Getenv("PATH"), "LASSO_CHAT_TOKEN": "pb_canary", "HOME": "/home/bot"}[k]
 	}
 	ctx := context.Background()
 	get := func(id string) result {
@@ -385,7 +385,7 @@ func TestOperationsAreTheThreeAndNoOther(t *testing.T) {
 		return results[id]
 	}
 
-	r.operate(ctx, []byte(`{"op_id":"op_w","kind":"watch","run_id":"run_1","command":"echo \"$PARLEY_JOB/$PARLEY_BOT/${PARLEY_BOT_TOKEN:-unset}\"; pwd","timeout_seconds":5,"job":"disk","bot":"jess"}`))
+	r.operate(ctx, []byte(`{"op_id":"op_w","kind":"watch","run_id":"run_1","command":"echo \"$LASSO_JOB/$LASSO_BOT/${LASSO_CHAT_TOKEN:-unset}\"; pwd","timeout_seconds":5,"job":"disk","bot":"jess"}`))
 	var watch struct {
 		RunID    string `json:"run_id"`
 		ExitCode int    `json:"exit_code"`
@@ -398,10 +398,10 @@ func TestOperationsAreTheThreeAndNoOther(t *testing.T) {
 	}
 
 	r.operate(ctx, []byte(`{"op_id":"op_in","kind":"write","message_id":"m_abc","name":"../../notes.txt","size":14}`))
-	if got := get("op_in"); got.status != "ok" || string(got.body) != `{"path":".parley/inbox/m_abc/notes.txt"}` {
+	if got := get("op_in"); got.status != "ok" || string(got.body) != `{"path":".lasso-chat/inbox/m_abc/notes.txt"}` {
 		t.Fatalf("write: %s %s", got.status, got.body)
 	}
-	if saved, _ := os.ReadFile(filepath.Join(root, ".parley/inbox/m_abc/notes.txt")); string(saved) != "incoming bytes" {
+	if saved, _ := os.ReadFile(filepath.Join(root, ".lasso-chat/inbox/m_abc/notes.txt")); string(saved) != "incoming bytes" {
 		t.Fatalf("saved %q", saved)
 	}
 	r.operate(ctx, []byte(`{"op_id":"op_bad","kind":"write","message_id":"../../etc","name":"x","size":14}`))

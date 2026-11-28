@@ -165,7 +165,7 @@ take() {
   [ -d "$DROP/$version" ] || die "$DROP/$version does not exist"
   as_user rm -rf "$incoming"
   as_user cp -R --no-dereference --preserve=mode "$DROP/$version" "$incoming"
-  if ! verify "$incoming" "$version" || [ ! -f "$incoming/parley-relay" ]; then
+  if ! verify "$incoming" "$version" || [ ! -f "$incoming/lasso-chat-relay" ]; then
     as_user rm -rf "$incoming"
     die "release $version did not verify; nothing was installed"
   fi
@@ -187,7 +187,7 @@ keep_running() {
   }
   as_user mkdir -p "$dir.partial"
   as_user cp --preserve=mode "$DEST/lasso" "$dir.partial/lasso"
-  [ -f "$DEST/parley-relay" ] && as_user cp --preserve=mode "$DEST/parley-relay" "$dir.partial/parley-relay"
+  [ -f "$DEST/lasso-chat-relay" ] && as_user cp --preserve=mode "$DEST/lasso-chat-relay" "$dir.partial/lasso-chat-relay"
   [ -d "$DEST/mod" ] && as_user rsync -a --exclude .claude-plugin/types "$DEST/mod/" "$dir.partial/mod/"
   as_user sh -c 'cd "$1" && find . -type f -printf "%P\n" | LC_ALL=C sort | while read -r f; do
       printf "%s\t%s\n" "$f" "$(sha256sum "$f" | cut -d" " -f1)"; done' _ "$dir.partial" |
@@ -278,9 +278,9 @@ put_in_place() {
   as_user mkdir -p "$DEST"
   as_user install -m 755 "$rel/lasso" "$DEST/lasso.new"
   as_user mv "$DEST/lasso.new" "$DEST/lasso"
-  if [ -f "$rel/parley-relay" ]; then
-    as_user install -m 755 "$rel/parley-relay" "$DEST/parley-relay.new"
-    as_user mv "$DEST/parley-relay.new" "$DEST/parley-relay"
+  if [ -f "$rel/lasso-chat-relay" ]; then
+    as_user install -m 755 "$rel/lasso-chat-relay" "$DEST/lasso-chat-relay.new"
+    as_user mv "$DEST/lasso-chat-relay.new" "$DEST/lasso-chat-relay"
   fi
   if [ -d "$rel/mod" ]; then
     as_user rsync -a --delete --exclude .claude-plugin/types "$rel/mod/" "$DEST/mod/"

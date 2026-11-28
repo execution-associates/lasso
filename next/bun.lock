@@ -11,36 +11,36 @@
         "typescript": "^5.9.0",
       },
     },
-    "packages/parley/cli": {
-      "name": "@parley/cli",
+    "packages/chat/cli": {
+      "name": "@lasso/chat-cli",
       "version": "0.1.0",
       "bin": {
-        "parley": "./src/main.ts",
+        "chat": "./src/main.ts",
       },
       "dependencies": {
-        "@parley/server": "workspace:*",
+        "@lasso/chat-server": "workspace:*",
       },
     },
-    "packages/parley/e2e": {
-      "name": "@parley/e2e",
+    "packages/chat/e2e": {
+      "name": "@lasso/chat-e2e",
       "version": "0.3.0",
       "devDependencies": {
+        "@lasso/chat-server": "workspace:*",
         "@modelcontextprotocol/sdk": "^1.20.0",
-        "@parley/server": "workspace:*",
       },
     },
-    "packages/parley/protocol": {
-      "name": "@parley/protocol",
+    "packages/chat/protocol": {
+      "name": "@lasso/chat-protocol",
       "version": "0.1.0",
       "dependencies": {
         "effect": "^4.1.7",
       },
     },
-    "packages/parley/server": {
-      "name": "@parley/server",
+    "packages/chat/server": {
+      "name": "@lasso/chat-server",
       "version": "0.1.0",
       "dependencies": {
-        "@parley/protocol": "workspace:*",
+        "@lasso/chat-protocol": "workspace:*",
         "effect": "^4.1.7",
       },
     },
@@ -53,8 +53,8 @@
     "packages/server": {
       "name": "@lasso/server",
       "dependencies": {
+        "@lasso/chat-server": "workspace:*",
         "@lasso/protocol": "workspace:*",
-        "@parley/server": "workspace:*",
         "effect": "^4.1.7",
       },
     },
@@ -94,6 +94,14 @@
     "@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.6.0", "", {}, "sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw=="],
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
+
+    "@lasso/chat-cli": ["@lasso/chat-cli@workspace:packages/chat/cli"],
+
+    "@lasso/chat-e2e": ["@lasso/chat-e2e@workspace:packages/chat/e2e"],
+
+    "@lasso/chat-protocol": ["@lasso/chat-protocol@workspace:packages/chat/protocol"],
+
+    "@lasso/chat-server": ["@lasso/chat-server@workspace:packages/chat/server"],
 
     "@lasso/protocol": ["@lasso/protocol@workspace:packages/protocol"],
 
@@ -180,14 +188,6 @@
     "@oxlint/binding-win32-ia32-msvc": ["@oxlint/binding-win32-ia32-msvc@1.95.0", "", { "os": "win32", "cpu": "ia32" }, "sha512-54MeQvLRXkJqF1nEFs7wb73SrnurZJQy9fVK4NdEwumNKVwyUUxpGHhvfDMIY2NqJZS7kz0pY9uVty5664Gt1Q=="],
 
     "@oxlint/binding-win32-x64-msvc": ["@oxlint/binding-win32-x64-msvc@1.95.0", "", { "os": "win32", "cpu": "x64" }, "sha512-I/Fn+Fed1qzb1k2uRjMe2VRtRN1+ZObyU+E76B6v/Ul3Z6JdeAW5zBHSe0n5d8a0ZyU4iorzVy0Rw9LYgo3MSQ=="],
-
-    "@parley/cli": ["@parley/cli@workspace:packages/parley/cli"],
-
-    "@parley/e2e": ["@parley/e2e@workspace:packages/parley/e2e"],
-
-    "@parley/protocol": ["@parley/protocol@workspace:packages/parley/protocol"],
-
-    "@parley/server": ["@parley/server@workspace:packages/parley/server"],
 
     "@rolldown/binding-android-arm-eabi": ["@rolldown/binding-android-arm-eabi@1.3.4", "", { "os": "android", "cpu": "arm" }, "sha512-xCW8CkL/ualx/SbYqeG9iK87lJCZGDQ0soE+kaORJ0Bd+pHALyE4qK7BStmEAyYWLEzZ3/biSIpA6/7GDFvzIg=="],
 

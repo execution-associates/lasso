@@ -14,7 +14,7 @@ export interface SettingsDeps {
   readonly store: Database
   readonly usage: Usage
   readonly projectList: Projects
-  /** Undefined while parley is not there, which holds the push system. */
+  /** Undefined while chat is not there, which holds the push system. */
   readonly push?: AdminPush | undefined
   readonly access: Access
 }
@@ -60,7 +60,7 @@ const refusing = async <A>(run: () => A | Promise<A>): Promise<A> => {
 export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> {
   const { store, access } = deps
   const push = (): AdminPush => {
-    if (!deps.push) throw new ActionError("Web Push needs parley, which is not running", 503)
+    if (!deps.push) throw new ActionError("Web Push needs chat, which is not running", 503)
     return deps.push
   }
 

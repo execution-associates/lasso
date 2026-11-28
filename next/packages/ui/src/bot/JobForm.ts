@@ -2,7 +2,7 @@ import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
-import { clockIn, PreviewAnswer } from "../domain/parley.ts"
+import { clockIn, PreviewAnswer } from "../domain/chat.ts"
 import { browserZone, zoneKnown } from "../domain/schedule.ts"
 import { cronOfWords, describeCron } from "../domain/time.ts"
 import { Button } from "../ui/Button.ts"
@@ -11,7 +11,7 @@ import { Form, FormRow } from "../ui/FormRow.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Switch } from "../ui/Switch.ts"
 
-/** A job as parley lists it, with the command a watch runs when parley keeps one. */
+/** A job as chat lists it, with the command a watch runs when chat keeps one. */
 export const JobRow = Schema.Struct({
   id: Schema.String,
   bot: Schema.String,
@@ -42,24 +42,24 @@ export const JobFormMessage = UiSchema.TaggedEnum({
 })
 
 export const JobFormEvents = UiSchema.TaggedEnum({
-  /** Parley has the job. */
+  /** Chat has the job. */
   Created: { job: JobRow },
 })
 
-const nonsense = "parley's answer made no sense"
+const nonsense = "lasso's answer made no sense"
 const decodePreview = Schema.decodeUnknownSync(PreviewAnswer)
 const decodeJob = Schema.decodeUnknownSync(Schema.Struct({ job: JobRow }))
 
 export const previewKey = (cron: string, zone: string) => `${cron}\n${zone}`
 
-/** Asks parley when a schedule would next fire, before anything is saved. */
+/** Asks chat when a schedule would next fire, before anything is saved. */
 export const PreviewSchedule = Command.make(
   "jobs/PreviewSchedule",
   { args: { cron: Schema.String, zone: Schema.String } },
   ({ cron, zone }) =>
     Effect.promise(async () => {
       const key = previewKey(cron, zone)
-      const answer = await request("POST", "/api/parley/jobs/preview", {
+      const answer = await request("POST", "/api/chat/jobs/preview", {
         cron,
         time_zone: zone,
         count: 5,
@@ -76,7 +76,7 @@ export const PreviewSchedule = Command.make(
     }),
 )
 
-/** Adds a job to the bot. A watch's command goes along; a parley that has no watches ignores it. */
+/** Adds a job to the bot. A watch's command goes along; a chat that has no watches ignores it. */
 export const CreateJob = Command.make(
   "jobs/CreateJob",
   {
@@ -93,7 +93,7 @@ export const CreateJob = Command.make(
     Effect.promise(async () => {
       const answer = await request(
         "POST",
-        `/api/parley/bots/${encodeURIComponent(bot)}/jobs`,
+        `/api/chat/bots/${encodeURIComponent(bot)}/jobs`,
         command === null ? job : { ...job, command },
       )
       if (!answer.ok) return JobFormMessage.FailedCreateJob({ reason: answer.reason })
@@ -110,12 +110,12 @@ const JobFormModel = Schema.Struct({
   name: Schema.String,
   /** When it runs, in plain words or five cron fields. */
   schedule: Schema.String,
-  /** The IANA zone the schedule is read on. Required: parley reads nothing in UTC by default. */
+  /** The IANA zone the schedule is read on. Required: chat reads nothing in UTC by default. */
   zone: Schema.String,
   message: Schema.String,
   watch: Schema.Boolean,
   command: Schema.String,
-  /** The next fire times parley gave for one schedule and zone, or why it gave none. */
+  /** The next fire times chat gave for one schedule and zone, or why it gave none. */
   preview: Schema.NullOr(
     Schema.Struct({
       key: Schema.String,
@@ -128,7 +128,7 @@ const JobFormModel = Schema.Struct({
 })
 type JobFormModel = typeof JobFormModel.Type
 
-/** The schedule and zone to ask parley about, when both make sense so far. */
+/** The schedule and zone to ask chat about, when both make sense so far. */
 const wanted = (model: Pick<JobFormModel, "schedule" | "zone">) => {
   const cron = cronOfWords(model.schedule)
   const zone = model.zone.trim()
@@ -157,7 +157,7 @@ const JobFormProps = Schema.Struct({ bot: Schema.String })
 /**
  * The form that adds a job: a name, when it runs in plain words or cron and
  * on which clock, what the bot is told, and for a watch, the command whose
- * output it reads. Parley says back when the schedule fires next.
+ * output it reads. Chat says back when the schedule fires next.
  */
 export const JobForm = Html.component({
   name: "JobForm",
@@ -180,7 +180,7 @@ export const JobForm = Html.component({
       const typed = $.set({ ...next, error: null })
       const before = wanted($.model)
       const ask = wanted(next)
-      // Only a change to when it fires is worth asking parley again.
+      // Only a change to when it fires is worth asking chat again.
       return ask && (before?.cron !== ask.cron || before.zone !== ask.zone)
         ? typed.run(PreviewSchedule.make(ask))
         : typed
@@ -281,7 +281,7 @@ export const JobForm = Html.component({
                         ask === null
                           ? ", once the time zone is one this browser knows"
                           : preview === null
-                            ? ", asking parley…"
+                            ? ", asking lasso…"
                             : preview.reason !== null
                               ? `: ${preview.reason}`
                               : preview.times[0] === undefined

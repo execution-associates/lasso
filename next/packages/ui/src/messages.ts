@@ -10,7 +10,7 @@ import {
   Provider,
 } from "@lasso/protocol"
 import { Schema } from "effect"
-import { Ask, Thread } from "./domain/parley.ts"
+import { Ask, Thread } from "./domain/chat.ts"
 import { ThemeDef } from "./domain/themes.ts"
 import { UsageProvider } from "./domain/world.ts"
 import { Appearance } from "./model.ts"
@@ -76,7 +76,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   LoadedAsks: { asks: Schema.Array(Ask), now: Schema.Number },
   LostAsks: { absent: Schema.Boolean },
   LoadedThreads: { threads: Schema.Array(Thread) },
-  OpenedParleyStream: {},
+  OpenedChatStream: {},
   ChangedAsk: { ask: Ask, now: Schema.Number },
   ChangedThread: { thread: Thread },
   LoadedAppearance: { appearance: Appearance, themes: Schema.Array(ThemeDef) },
@@ -200,7 +200,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedFile: { id: Schema.String, path: Schema.String },
   ToggledQuiet: {},
 
-  // Bots and parley.
+  // Bots and chat.
   AnsweredAsk: { ask: Schema.String, option: Schema.String },
   SentAskReply: { ask: Schema.String },
   SettledAsk: { ask: Ask },
