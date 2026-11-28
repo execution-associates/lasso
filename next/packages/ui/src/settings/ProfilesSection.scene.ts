@@ -54,7 +54,7 @@ describe("Settings › Profiles", () => {
       s.click(button("Add a variable"))
       s.type(field("Variable 1 name"), "FOO").type(field("Variable 1 value"), "bar")
       s.click(button("Add profile")).expectExact(SaveProfile)
-      const { draft } = s.pending[0]?.command.args as { draft: Parameters<typeof bodyOf>[0] }
+      const { draft } = s.pending[0]!.command.args as { draft: Parameters<typeof bodyOf>[0] }
       assert.deepStrictEqual(bodyOf(draft), {
         baseUrl: "lasso",
         model: "refuseless/glm-5.3-abliterated",
