@@ -10,6 +10,7 @@ import {
   CreatorMessage,
   LoadAgentDefaults,
   LoadBranches,
+  LoadBrowsers,
 } from "./Creator.ts"
 
 const projects = [
@@ -56,10 +57,14 @@ const settled = <
   for (;;) {
     const run = s.pending.find(
       (one) =>
-        one.command.name === HtmlCommand.Focus.name || one.command.name === LoadBranches.name,
+        one.command.name === HtmlCommand.Focus.name ||
+        one.command.name === LoadBranches.name ||
+        one.command.name === LoadBrowsers.name,
     )
     if (run === undefined) return s
     if (run.command.name === HtmlCommand.Focus.name) s.resolve(HtmlCommand.Focus, { found: true })
+    else if (run.command.name === LoadBrowsers.name)
+      s.resolve(LoadBrowsers, CreatorMessage.LoadedBrowsers({ browsers: [] }))
     else {
       const { project } = run.command.args as { project: string }
       s.resolve(
@@ -98,6 +103,7 @@ describe("the new-agent dialog", () => {
           command: "",
           prefix: "you",
           pickedProfile: "cyber",
+          browser: "",
         }),
       )
     }),
@@ -142,6 +148,7 @@ describe("the new-agent dialog", () => {
           command: "",
           prefix: "api",
           pickedProfile: "cyber",
+          browser: "",
         }),
       )
     }),

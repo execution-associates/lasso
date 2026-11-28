@@ -316,6 +316,7 @@ describe("the app", () => {
         command: "",
         prefix: "you",
         pickedProfile: "",
+        browser: "",
       })
       s.send(created)
       assert.strictEqual(s.model.creator.busy, true)

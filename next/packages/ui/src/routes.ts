@@ -11,6 +11,7 @@ export const SettingsSection = Schema.Literals([
   "appearance",
   "models",
   "machines",
+  "browsers",
   "projects",
   "notifications",
 ])

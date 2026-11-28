@@ -6,6 +6,7 @@ import { href, type SettingsSection, settingsRoute } from "../routes.ts"
 import { Bar } from "../ui.ts"
 import { cx } from "../ui/cx.ts"
 import { Appearance } from "./Appearance.ts"
+import { BrowsersSection } from "./BrowsersSection.ts"
 import { MachinesSection } from "./MachinesSection.ts"
 import { ModelsSection } from "./ModelsSection.ts"
 import { NotificationsSection } from "./NotificationsSection.ts"
@@ -19,6 +20,7 @@ const sections: ReadonlyArray<{
   { id: "appearance", label: "Appearance", blurb: "Themes, texture, backdrop" },
   { id: "models", label: "Models", blurb: "Profiles and providers" },
   { id: "machines", label: "Machines", blurb: "This machine and those ssh reaches" },
+  { id: "browsers", label: "Browsers", blurb: "Chromiums for agents and bots" },
   { id: "projects", label: "Projects", blurb: "Where to look for repositories" },
   { id: "notifications", label: "Notifications", blurb: "Web Push to your devices" },
 ]
@@ -63,6 +65,11 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
       })
     case "machines":
       return MachinesSection(h, { props: { core: world.core, runs: runsByMachine(model) }, onEmit })
+    case "browsers":
+      return BrowsersSection(h, {
+        props: { bots: world.bots.map((bot) => bot.name) },
+        onEmit,
+      })
     case "projects":
       return ProjectsSection(h, {
         props: { projects: world.projects },
