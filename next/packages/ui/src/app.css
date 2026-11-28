@@ -1496,6 +1496,61 @@ a.bar-face {
   background: transparent;
 }
 
+/* Setup: what the bot is connected to, then its settings. */
+.connect {
+  max-width: 820px;
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.connect-list {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.connect-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 3px 0;
+}
+
+.connect-list .dot {
+  align-self: center;
+}
+
+.connect-list [data-on="true"] .dot {
+  background: var(--done);
+  opacity: 1;
+}
+
+.connect-what {
+  flex: none;
+  min-width: 110px;
+}
+
+.connect-how {
+  color: var(--muted);
+}
+
+.connect-how a {
+  color: var(--ink);
+}
+
+.connect-act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.connect-done {
+  margin: 10px 0 0;
+  color: var(--done);
+}
+
 /* Threads: the list, and beside it the open one. */
 .threads {
   display: grid;
@@ -2191,5 +2246,14 @@ a.bar-face {
   .composer-text {
     min-height: 44px;
     font-size: 16px;
+  }
+
+  .connect-list li {
+    flex-wrap: wrap;
+  }
+
+  .connect-how {
+    flex-basis: 100%;
+    padding-left: 17px;
   }
 }

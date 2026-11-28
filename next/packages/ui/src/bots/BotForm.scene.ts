@@ -3,11 +3,19 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { Machine } from "@lasso/protocol"
 import type { BotSpec } from "../domain/bots.ts"
-import { BotForm, BotFormEvents, BotFormMessage, ListMachines, SaveBot } from "./BotForm.ts"
+import {
+  BotForm,
+  BotFormEvents,
+  BotFormMessage,
+  ListMachines,
+  ListProfiles,
+  SaveBot,
+} from "./BotForm.ts"
 
 const field = (name: string) => HtmlLocator.role("textbox", { name })
 const create = HtmlLocator.role("button", { name: "Create bot" })
 const machinePicker = HtmlLocator.role("combobox", { name: "Machine" })
+const profilePicker = HtmlLocator.role("combobox", { name: "Model profile" })
 const checkbox = (name: string) => HtmlLocator.role("checkbox", { name })
 
 const machine = (name: string, fields: Partial<Machine> = {}): Machine => ({
@@ -22,12 +30,17 @@ const machine = (name: string, fields: Partial<Machine> = {}): Machine => ({
 /** The form once the machines have answered: one ssh machine, and another bot's sandbox. */
 const form = (initial: BotSpec | null = null) =>
   Effect.map(HtmlScene.make(BotForm, { initial }), (s) =>
-    s.resolve(
-      ListMachines,
-      BotFormMessage.SucceededListMachines({
-        machines: [machine("citadel"), machine("lasso-bot-other", { via: true })],
-      }),
-    ),
+    s
+      .resolve(
+        ListMachines,
+        BotFormMessage.SucceededListMachines({
+          machines: [machine("citadel"), machine("lasso-bot-other", { via: true })],
+        }),
+      )
+      .resolve(
+        ListProfiles,
+        BotFormMessage.SucceededListProfiles({ names: ["day", "cheap"], active: "day" }),
+      ),
   )
 
 describe("BotForm", () => {
@@ -52,6 +65,7 @@ describe("BotForm", () => {
           folder: "/home/me/bots/x",
           machine: null,
           model: null,
+          profile: null,
           channel: null,
           args: [],
           ownMcpOnly: true,
@@ -96,6 +110,7 @@ describe("BotForm", () => {
           folder: "/b",
           machine: null,
           model: null,
+          profile: null,
           channel: null,
           args: [],
           ownMcpOnly: true,
@@ -166,6 +181,7 @@ describe("BotForm", () => {
         folder: "/b",
         machine: "box",
         model: "opus",
+        profile: "night",
         channel: null,
         args: ["--verbose"],
         ownMcpOnly: true,
@@ -181,6 +197,14 @@ describe("BotForm", () => {
         .expect(field("Variable 1"))
         .toHaveValue("A")
         .type(field("Model"), "sonnet")
+        // Its own profile is offered even though the settings no longer hold it.
+        .expect(profilePicker)
+        .toHaveValue("night")
+        .expect(profilePicker)
+        .toHaveText(
+          /Active profile \(day now\).*No fallbacks.*day.*cheap.*night \(not in the settings\)/s,
+        )
+        .change(profilePicker, "cheap")
         .click("Save")
         .expectExact(SaveBot)
       assert.deepStrictEqual(
@@ -190,6 +214,7 @@ describe("BotForm", () => {
           folder: "/b",
           machine: "box",
           model: "sonnet",
+          profile: "cheap",
           channel: null,
           args: ["--verbose"],
           ownMcpOnly: true,

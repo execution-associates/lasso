@@ -10,6 +10,7 @@ import {
   draftOf,
   emptyDraft,
   machineChoices,
+  profileChoices,
 } from "../domain/bots.ts"
 
 const TextField = Schema.Literals([
@@ -25,6 +26,12 @@ const TextField = Schema.Literals([
 export const BotFormMessage = UiSchema.TaggedEnum({
   UpdatedText: { field: TextField, value: Schema.String },
   PickedMachine: { value: Schema.String },
+  PickedProfile: { value: Schema.String },
+  SucceededListProfiles: {
+    names: Schema.Array(Schema.String),
+    active: Schema.NullOr(Schema.String),
+  },
+  FailedListProfiles: {},
   SucceededListMachines: { machines: Schema.Array(Machine) },
   FailedListMachines: {},
   ToggledSandbox: { checked: Schema.Boolean },
@@ -72,6 +79,30 @@ export const ListMachines = Command.make("bots/ListMachines", {}, () =>
   }),
 )
 
+const decodeProfiles = Schema.decodeUnknownSync(
+  Schema.Struct({
+    profiles: Schema.Record(Schema.String, Schema.Unknown),
+    active: Schema.NullOr(Schema.String),
+  }),
+)
+
+/** Reads the model profiles a bot's fallbacks can come from, for the picker. */
+export const ListProfiles = Command.make("bots/ListProfiles", {}, () =>
+  Effect.promise(async () => {
+    const answer = await request("GET", "/api/models")
+    if (!answer.ok) return BotFormMessage.FailedListProfiles()
+    try {
+      const settings = decodeProfiles(answer.body)
+      return BotFormMessage.SucceededListProfiles({
+        names: Object.keys(settings.profiles),
+        active: settings.active,
+      })
+    } catch {
+      return BotFormMessage.FailedListProfiles()
+    }
+  }),
+)
+
 const BotFormProps = Schema.Struct({
   /** The bot whose settings are changed, or null for a new one. Read once. */
   initial: Schema.NullOr(BotSpec),
@@ -84,6 +115,10 @@ const BotFormModel = Schema.Struct({
   /** The machines herdr-core reaches; empty until the list answers. */
   machines: Schema.Array(Machine),
   model: Schema.String,
+  profile: Schema.String,
+  /** The model profiles the settings hold, and the one in force; empty until they answer. */
+  profiles: Schema.Array(Schema.String),
+  activeProfile: Schema.NullOr(Schema.String),
   channel: Schema.String,
   sandbox: Schema.Boolean,
   ownMcpOnly: Schema.Boolean,
@@ -114,9 +149,13 @@ export const BotForm = Html.component({
     $.set({
       ...($.props.initial ? draftOf($.props.initial) : emptyDraft),
       machines: [],
+      profiles: [],
+      activeProfile: null,
       saving: false,
       wrong: null,
-    }).run(ListMachines.make()),
+    })
+      .run(ListMachines.make())
+      .run(ListProfiles.make()),
   update: {
     UpdatedText: ($, { field, value }) =>
       $.set({
@@ -125,6 +164,11 @@ export const BotForm = Html.component({
         wrong: $.model.wrong?.field === field ? null : $.model.wrong,
       }),
     PickedMachine: ($, { value }) => ($.model.sandbox ? $.model : $.evolve({ machine: value })),
+    PickedProfile: ($, { value }) => $.evolve({ profile: value }),
+    SucceededListProfiles: ($, { names, active }) =>
+      $.evolve({ profiles: names, activeProfile: active }),
+    // The picker keeps what it has: the active profile, none, and the bot's own.
+    FailedListProfiles: ($) => $.model,
     SucceededListMachines: ($, { machines }) => $.evolve({ machines }),
     // The picker keeps what it has: this machine, and the bot's own.
     FailedListMachines: ($) => $.model,
@@ -242,6 +286,27 @@ export const BotForm = Html.component({
             ),
         ),
         text("model", "Model", { placeholder: "Claude Code's own choice" }),
+        h.div.class("field").children(
+          h.label.class("field-label").attr("for", h.id("profile")).children("Model profile"),
+          h.select
+            .class("field-input")
+            .id(h.id("profile"))
+            .attr("name", "profile")
+            .attr("aria-describedby", h.id("profile-hint"))
+            .value(model.profile)
+            .on("change", ({ value }) => BotFormMessage.PickedProfile({ value }))
+            .children(
+              profileChoices(model.profiles, model.activeProfile, model.profile).map((choice) =>
+                h.option.key(choice.value).attr("value", choice.value).children(choice.label),
+              ),
+            ),
+          h.span
+            .class("field-hint")
+            .id(h.id("profile-hint"))
+            .children(
+              "Its own model is always asked first. The profile is what it falls back to when that model cannot serve.",
+            ),
+        ),
         text("channel", "Channel", {
           placeholder: "none",
           hint: "The server in the bot's .mcp.json that is its channel, such as parley.",
@@ -275,7 +340,7 @@ export const BotForm = Html.component({
         check(
           "ownMcpOnly",
           "Only its own MCP servers",
-          "Loads the servers in the folder's .mcp.json and no others. Off, the bot gets every connector of the person who runs lasso.",
+          "The bot sees the MCP servers named in its folder's .mcp.json and nothing else. Turn this off and it also gets every connector you are signed in to.",
           model.ownMcpOnly,
           (checked) => BotFormMessage.ToggledOwnMcpOnly({ checked }),
         ),

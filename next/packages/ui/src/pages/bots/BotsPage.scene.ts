@@ -14,7 +14,9 @@ import {
   BotPageEvents,
   BotPageMessage,
   DeleteBot,
+  ConnectBot,
   LoadBot,
+  LoadGateAgent,
   LoadParleyBot,
 } from "./BotPage.ts"
 import { BotsPage, BotsPageMessage, ListBots, StartBot, StopBot } from "./BotsPage.ts"
@@ -136,8 +138,15 @@ describe("BotsPage", () => {
   )
 })
 
-const page = (name: string, face: "threads" | "terminal" | "setup" | null = null) =>
-  HtmlScene.make(BotPage, { name, terminals: [], face, thread: null, asks: [] })
+/** The page of a lasso with no gate, unless the test brings one. */
+const page = (
+  name: string,
+  face: "threads" | "terminal" | "setup" | null = null,
+  gate: ReturnType<typeof BotPageMessage.SucceededLoadGateAgent> | null = null,
+) =>
+  Effect.map(HtmlScene.make(BotPage, { name, terminals: [], face, thread: null, asks: [] }), (s) =>
+    s.resolve(LoadGateAgent, gate ?? BotPageMessage.FailedLoadGateAgent({ absent: true })),
+  )
 
 const noParley = BotPageMessage.FailedLoadParleyBot({ absent: true })
 const inbox = (connected: boolean, last_seen_at?: string) =>
@@ -234,9 +243,72 @@ describe("BotPage", () => {
         .resolve(LoadParleyBot, inbox(true))
         .expect(link("Setup"))
         .toHaveAttribute("aria-current", "page")
-        .childEmit(BotForm, "stub:0", BotFormEvents.Saved({ name: "stub" }))
+        .childEmit(BotForm, "stub:0:", BotFormEvents.Saved({ name: "stub" }))
         .expectExact(LoadBot)
         .resolve(LoadBot, BotPageMessage.SucceededLoadBot({ bot: bot("stub") }))
+    }),
+  )
+
+  it.effect("Connect makes what is missing and says what the bot now has", () =>
+    Effect.gen(function* () {
+      const s = yield* page(
+        "stub",
+        "setup",
+        BotPageMessage.SucceededLoadGateAgent({ present: false }),
+      )
+      s.resolve(LoadBot, BotPageMessage.SucceededLoadBot({ bot: bot("stub", { terminal: "t1" }) }))
+        .resolve(LoadParleyBot, BotPageMessage.SucceededLoadParleyBot({ bot: null, now: epoch }))
+        .expect(HtmlLocator.role("list"))
+        .toHaveText(/Parley inbox.*None yet\..*Gate agent.*None yet\./s)
+        .click(button("Connect"))
+        .expectExact(ConnectBot)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { name: "stub" })
+      s.expect(button("Connecting…"))
+        .toBeDisabled()
+        .resolve(ConnectBot, BotPageMessage.SucceededConnectBot({ parley: true, gate: true }))
+        // Everything the connection touched is read again.
+        .resolve(
+          LoadBot,
+          BotPageMessage.SucceededLoadBot({
+            bot: bot("stub", { terminal: "t1", channel: "parley" }),
+          }),
+        )
+        .resolve(LoadParleyBot, inbox(false))
+        .resolve(LoadGateAgent, BotPageMessage.SucceededLoadGateAgent({ present: true }))
+        .expect(
+          Locator.text(
+            "Connected: it has a parley inbox and a gate agent. It loads them at its next start.",
+          ),
+        )
+        .toExist()
+        .expect(button("Connect"))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("link", { name: "Access" }))
+        .toHaveAttribute("href", "/access")
+    }),
+  )
+
+  it.effect("a refused Connect says why, and a lasso with neither service offers none", () =>
+    Effect.gen(function* () {
+      const s = yield* page(
+        "stub",
+        "setup",
+        BotPageMessage.SucceededLoadGateAgent({ present: false }),
+      )
+      s.resolve(LoadBot, BotPageMessage.SucceededLoadBot({ bot: bot("stub") }))
+        .resolve(LoadParleyBot, noParley)
+        .click(button("Connect"))
+        .resolve(ConnectBot, BotPageMessage.FailedConnectBot({ reason: "gate did not answer" }))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("gate did not answer")
+      const bare = yield* page("stub", "setup")
+      bare
+        .resolve(LoadBot, BotPageMessage.SucceededLoadBot({ bot: bot("stub") }))
+        .resolve(LoadParleyBot, noParley)
+        .expect(button("Connect"))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("list"))
+        .toHaveText(/This lasso has no parley\..*This lasso has no gate\./s)
     }),
   )
 })

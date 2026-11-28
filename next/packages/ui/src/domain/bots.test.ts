@@ -7,6 +7,7 @@ import {
   emptyDraft,
   machineChoices,
   stateOf,
+  profileChoices,
   whereOf,
 } from "./bots.ts"
 import { blocked, bot as botTerminal, working } from "./fleet.fixtures.ts"
@@ -52,6 +53,7 @@ describe("checkDraft", () => {
         folder: "/home/me/bots/stub",
         machine: null,
         model: "opus",
+        profile: null,
         channel: "parley",
         args: ["--verbose", "--add-dir /tmp/a b"],
         ownMcpOnly: true,
@@ -112,6 +114,7 @@ describe("checkDraft", () => {
       folder: "/b",
       machine: "box",
       model: "opus",
+      profile: "cheap",
       channel: "parley",
       args: ["--a", "--b c"],
       ownMcpOnly: false,
@@ -207,5 +210,25 @@ describe("a bot's state", () => {
     const asking = botTerminal("stub", "t5", blocked("t5", 1, "answer: Ship it? (Yes · No)"))
     expect(stateOf(stale, [asking])).toMatchObject({ attention: "needs-you", text: "Ship it?" })
     expect(stateOf(stale, [])).toMatchObject({ attention: "quiet", running: true, text: "Running" })
+  })
+})
+
+describe("profileChoices", () => {
+  it("offers the active profile, none, each by name, and the bot's own when it is gone", () => {
+    expect(profileChoices(["day", "cheap"], "day", "night")).toEqual([
+      { value: "", label: "Active profile (day now)" },
+      { value: "none", label: "No fallbacks" },
+      { value: "day", label: "day" },
+      { value: "cheap", label: "cheap" },
+      { value: "night", label: "night (not in the settings)" },
+    ])
+    expect(profileChoices([], null, "none").map((choice) => choice.value)).toEqual(["", "none"])
+  })
+
+  it("a draft's profile is null to follow the active one, else as picked", () => {
+    expect(checkDraft({ ...draft, profile: "" })).toMatchObject({ spec: { profile: null } })
+    expect(checkDraft({ ...draft, profile: "none" })).toMatchObject({ spec: { profile: "none" } })
+    expect(draftOf({ ...bot(), profile: "cheap" }).profile).toBe("cheap")
+    expect(draftOf(bot()).profile).toBe("")
   })
 })
