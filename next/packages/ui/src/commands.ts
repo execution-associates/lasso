@@ -323,6 +323,18 @@ export const ResumeParked = Command.make(
     }),
 )
 
+export const ResumeAgent = Command.make(
+  "app/ResumeAgent",
+  { args: { address: Schema.String, title: Schema.String } },
+  ({ address, title }) =>
+    Effect.promise(async () => {
+      const read = await client.resumeAgent(address)
+      return read.ok
+        ? AppMessage.Resumed({ address: read.value, title })
+        : message(`Could not resume ${title}: ${read.reason}`, true)
+    }),
+)
+
 export const ForgetParked = Command.make(
   "app/ForgetParked",
   { args: { id: Schema.Number, title: Schema.String } },
