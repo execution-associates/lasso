@@ -563,6 +563,57 @@ test("subagents, fallbacks and a model switched off, over the actions", async ()
   }
 })
 
+test("an API-credits agent needs the key set, runs lasso's runner in its folder, and is labelled so", async () => {
+  const { tool, runs } = world()
+  process.env.LASSO_SDK_DIR = mkdtempSync(join(tmpdir(), "lasso-sdk-actions-"))
+  const refused = await tool("create_agent", {
+    project: "lasso",
+    prompt: "go",
+    harness: "claude-sdk",
+    checkout: "none",
+  })
+  expect(refused.text).toContain("Claude API key")
+  expect((await tool("set_claude_api", { key: "op://v/item/x y" })).error).toBe(false)
+  expect((await tool("set_claude_api", { key: "not a ref!" })).error).toBe(true)
+  process.env.LASSO_TEST_CLAUDE_KEY = "sk-ant-test"
+  await tool("set_claude_api", { key: "env:LASSO_TEST_CLAUDE_KEY" })
+  expect((await tool("get_claude_api")).json()).toMatchObject({
+    key: "env:LASSO_TEST_CLAUDE_KEY",
+    grantUsd: 200,
+    cycleDay: 3,
+  })
+  const started = await tool("create_agent", {
+    project: "lasso",
+    prompt: "go",
+    harness: "claude-sdk",
+    model: "sonnet",
+    checkout: "none",
+  })
+  expect(started.json()).toMatchObject({ address: "t9" })
+  const run = runs.at(-1) as { argv: Array<string>; labels: Record<string, string> }
+  expect(run.argv.at(-2)).toBe("sdk-run")
+  const dir = run.argv.at(-1)!
+  expect(JSON.parse(readFileSync(join(dir, "spec.json"), "utf8"))).toEqual({
+    cwd: "/p/exa/lasso",
+    prompt: "go",
+    model: "sonnet",
+  })
+  expect(readFileSync(join(dir, "key"), "utf8")).toBe("sk-ant-test")
+  expect(run.labels).toMatchObject({ "lasso.kind": "agent", "lasso.harness": "claude-sdk" })
+  expect(run.labels["lasso.sdk"]).toMatch(/^[a-f0-9]{16}$/)
+  expect(
+    (
+      await tool("create_agent", {
+        project: "lasso",
+        prompt: "go",
+        harness: "claude-sdk",
+        profile: "cyber",
+      })
+    ).error,
+  ).toBe(true)
+  delete process.env.LASSO_TEST_CLAUDE_KEY
+})
+
 test("a route takes the UI's names, and refuses what its schema does not", async () => {
   const { http } = world()
   const started = await http("POST", "agents", { cwd: "/p/exa/lasso", prompt: "go" })

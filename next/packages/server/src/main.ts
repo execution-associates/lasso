@@ -40,6 +40,13 @@ import { Usage } from "./usage.ts"
 import type { HcClient } from "./hc.ts"
 import type { ServerWebSocket } from "bun"
 
+// `lasso sdk-run <dir>`: an agent on the Claude Agent SDK (sdk/runner.ts), in
+// its own terminal, never the server.
+if (process.argv[2] === "sdk-run") {
+  const { runSdkAgent } = await import("./sdk/runner.ts")
+  process.exit(await runSdkAgent(process.argv[3] ?? ""))
+}
+
 /** A terminal viewer's socket, or a browser's DevTools socket (cdp.ts). */
 type Socket = Viewer | CdpSocket
 
@@ -339,6 +346,10 @@ const deps: ApiDeps = {
   naming: new Namer({ store, log: (line) => console.log(line) }),
   browsers: { ...cdpDeps, localBase: () => `http://127.0.0.1:${server.port}` },
   gatewayUrl,
+  // The runner is this very program: the compiled binary, or bun with this file.
+  sdkRunner: process.argv[1]?.startsWith("/$bunfs")
+    ? [process.execPath, "sdk-run"]
+    : [process.execPath, process.argv[1] ?? "", "sdk-run"],
 }
 const actions = lassoActions(deps)
 // A bot's own tools at /bot-mcp: botAccess over the same actions.
