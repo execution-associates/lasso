@@ -141,7 +141,7 @@ import { AgentsList, BotsList } from "./shell/Lists.ts"
 import { RowMenu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
 import { Rail, RailStrip, TabBar } from "./shell/Rail.ts"
-import { UsageFooter } from "./shell/Usage.ts"
+import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
 import { agentOverflow, botOverflow } from "./shell/header.ts"
 import { Modal } from "./ui/Modal.ts"
@@ -2504,7 +2504,7 @@ export const App = Html.component({
               profiles: Object.keys(world.models?.profiles ?? {}),
               painting: xtermTheme(theme),
             },
-            slots: { session },
+            slots: { session, usage: model.narrow ? UsageStrip(h, model) : false },
             onEmit: {
               OpenedMenu: ({ x, y, folded }) =>
                 AppMessage.OpenedMenu({ target: `${folded ? "botf" : "bot"}:${bot.name}`, x, y }),
