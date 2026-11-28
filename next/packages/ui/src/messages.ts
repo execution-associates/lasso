@@ -188,6 +188,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedSplitTab: { id: Schema.String, tab: Schema.Number },
   /** On a phone one pane shows at a time: 0 is the agent, then its children. */
   PickedPane: { id: Schema.String, pane: Schema.Number },
+  /** The children of an agent's page put beside it or below it. */
+  FlippedSplit: { id: Schema.String, orientation: Schema.Literals(["beside", "below"]) },
   ToggledPaneExpand: { id: Schema.String, address: Schema.String },
   RestoredSplit: { id: Schema.String },
   FocusedPane: { address: Schema.String },

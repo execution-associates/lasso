@@ -7,6 +7,7 @@ import { type AppModel, viewOf } from "../model.ts"
 import { Screen } from "./Screen.ts"
 import { ChatView } from "./Chat.ts"
 import { cx } from "../ui/cx.ts"
+import { Icon } from "../icons.ts"
 
 // herdr-core has no layout: a terminal started from inside another is its
 // child. The agent's page draws its children as splits beside it: to the
@@ -34,29 +35,9 @@ export const splitBox = (id: string) => {
   return made
 }
 
-/** A 16px stroke glyph in the text colour, drawn inside a 10px square like the strip's others. */
-const stroke = (h: Html.H<AppMessage>, name: string, d: string) =>
-  h.svg
-    .class("glyph", `glyph-${name}`)
-    .attrs({
-      viewBox: "0 0 16 16",
-      width: "16",
-      height: "16",
-      fill: "none",
-      stroke: "currentColor",
-      "stroke-width": "1.5",
-      "aria-hidden": "true",
-    })
-    .children(h.path.attr("d", d))
-
-/** The square that expands a pane, or the two that restore the split: drawn, not typed. */
+/** Expand a pane over the split, or restore the split: Lucide's maximize and minimize. */
 const ExpandGlyph = (h: Html.H<AppMessage>, expanded: boolean) =>
-  expanded
-    ? stroke(h, "restore", "M6.25 3.25h6.5v6.5M3.25 6.25h6.5v6.5h-6.5Z")
-    : stroke(h, "expand", "M3.25 3.25h9.5v9.5h-9.5Z")
-
-/** A cross, for a pane's close. */
-const Cross = (h: Html.H<AppMessage>) => stroke(h, "cross", "M4 4l8 8M12 4l-8 8")
+  Icon(h, expanded ? "restore" : "expand")
 
 /** A pane's 28px strip: deep surface, hairline under it, 12px in from the left; its buttons 24px squares. */
 const stripClass =
@@ -84,6 +65,8 @@ const Strip = (
   parent: Terminal,
   child: Terminal,
   expanded: boolean,
+  /** Whether the children sit beside the agent (else below it). */
+  horizontal: boolean,
 ) => {
   const id = idOf(parent)
   const toggle = AppMessage.ToggledPaneExpand({ id, address: child.address })
@@ -115,6 +98,18 @@ const Strip = (
           h.span.class("sep mx-1").attr("aria-hidden", "true").children("·"),
           `running ${ago(model.now, child.createdMs)}`,
         ),
+      // Beside or below the agent: the icon shows where it goes on a click.
+      !expanded &&
+        h.button
+          .class("pane-flip", stripButtonClass, "max-md:hidden")
+          .attr("type", "button")
+          .attr("aria-label", horizontal ? "Put the terminals below" : "Put the terminals beside")
+          .attr("title", horizontal ? "Put below the agent" : "Put beside the agent")
+          .on(
+            "click",
+            AppMessage.FlippedSplit({ id, orientation: horizontal ? "below" : "beside" }),
+          )
+          .children(Icon(h, horizontal ? "below" : "beside")),
       h.button
         .class("pane-close pane-expand", stripButtonClass, "max-md:hidden")
         .attr("type", "button")
@@ -129,7 +124,7 @@ const Strip = (
         .attr("type", "button")
         .attr("aria-label", `Close ${titleOf(child)}`)
         .on("click", AppMessage.ClosedChild({ address: child.address }))
-        .children(Cross(h)),
+        .children(Icon(h, "close")),
     )
 }
 
@@ -146,6 +141,7 @@ const Pane = (
   expanded: string | null,
   /** The hairline from the pane before it: above when they stack, at the left side by side. */
   divided: "top" | "left" | "none" = "none",
+  horizontal = false,
 ) =>
   h.section
     .key(child.address)
@@ -158,7 +154,10 @@ const Pane = (
     )
     .attr("aria-label", titleOf(child))
     .on("focusin", () => AppMessage.FocusedPane({ address: child.address }))
-    .children(Strip(h, model, parent, child, expanded === child.address), Screen(h, model, child))
+    .children(
+      Strip(h, model, parent, child, expanded === child.address, horizontal),
+      Screen(h, model, child),
+    )
 
 /** Whether the main area is at least 1200px wide: the rail's width decides which viewport query that is. */
 export const mainIsWide = (model: AppModel): boolean =>
@@ -179,8 +178,10 @@ export const AgentWork = (
   const id = idOf(terminal)
   const kids = childrenOf(model.world, terminal.address)
   const wide = mainIsWide(model)
-  // To the right where the main area is at least 1200px wide.
-  const horizontal = side === false && wide
+  const chosen = model.splits[id]?.orientation
+  // Where the person put them; else to the right where the main area is at
+  // least 1200px wide. With Changes open they always go below.
+  const horizontal = side === false && (chosen === undefined ? wide : chosen === "beside")
   // Below, the agent keeps a little more, so its dialog fits.
   const arrangement = model.splits[id] ?? {
     size: horizontal ? splitDefault : splitDefaultBelow,
@@ -340,7 +341,15 @@ export const AgentWork = (
           .children(
             kids.length <= 2
               ? kids.map((child) =>
-                  Pane(h, model, terminal, child, expanded, horizontal ? "top" : "left"),
+                  Pane(
+                    h,
+                    model,
+                    terminal,
+                    child,
+                    expanded,
+                    horizontal ? "top" : "left",
+                    horizontal,
+                  ),
                 )
               : [
                   h.div
@@ -367,7 +376,15 @@ export const AgentWork = (
                           .children(titleOf(child)),
                       ),
                     ),
-                  Pane(h, model, terminal, kids[expandedKid >= 0 ? expandedKid : tab]!, expanded),
+                  Pane(
+                    h,
+                    model,
+                    terminal,
+                    kids[expandedKid >= 0 ? expandedKid : tab]!,
+                    expanded,
+                    "none",
+                    horizontal,
+                  ),
                 ],
           ),
       ),

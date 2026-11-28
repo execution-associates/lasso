@@ -204,8 +204,11 @@ export const AgentView = (
           ...(kids > 0 ? { badge: { text: String(kids) } } : {}),
         })
           .attr("aria-keyshortcuts", "Meta+D Control+D")
-          .attr("title", "Open a shell beside this terminal (⌘D)")
-          .on("click", AppMessage.ClickedSplit({ id })),
+          .attr("title", "Open a shell beside this terminal (⌘D). Right click: right or down")
+          .on("click", AppMessage.ClickedSplit({ id }))
+          .on("contextmenu", ({ x, y }) => AppMessage.OpenedMenu({ target: `split:${id}`, x, y }), {
+            preventDefault: true,
+          }),
         // The wide ⋯ carries the menu; folded below 520px, its twin also carries Changes and Split.
         MoreButton(
           h,

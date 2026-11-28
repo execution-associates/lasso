@@ -10,7 +10,18 @@ export const MenuItem = Schema.Struct({
   danger: Schema.Boolean,
   /** An icon before the label (one of icons.ts). */
   icon: Schema.optional(
-    Schema.Literals(["sun", "moon", "system", "check", "settings", "threads", "chevron", "prompt"]),
+    Schema.Literals([
+      "sun",
+      "moon",
+      "system",
+      "check",
+      "settings",
+      "threads",
+      "chevron",
+      "prompt",
+      "beside",
+      "below",
+    ]),
   ),
   /** Set on a group of choices: the item is a radio, with a check when it is the current one. */
   checked: Schema.optional(Schema.Boolean),

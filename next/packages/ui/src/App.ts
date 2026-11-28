@@ -311,6 +311,16 @@ const menuItemsOf = (
       ],
     }
   }
+  if (kind === "split") {
+    // The Split button's right click: which way the new shell goes.
+    return {
+      label: "Split",
+      items: [
+        { id: "beside", label: "Split right", danger: false, icon: "beside" },
+        { id: "below", label: "Split down", danger: false, icon: "below" },
+      ],
+    }
+  }
   if (kind === "parked") {
     const parked = model.world.parked.find((one) => String(one.id) === id)
     if (!parked) return { label: id, items: [] }
@@ -636,7 +646,13 @@ export const App = Html.component({
     const arrange = (
       base: AppModel,
       id: string,
-      change: Partial<{ size: number; tab: number; pane: number; expanded: string | null }>,
+      change: Partial<{
+        size: number
+        tab: number
+        pane: number
+        expanded: string | null
+        orientation: "beside" | "below"
+      }>,
     ): AppModel => ({
       ...base,
       splits: {
@@ -867,6 +883,23 @@ export const App = Html.component({
             default:
               return close(id, false)
           }
+        }
+        if (kind === "split") {
+          const orientation = message.id === "beside" ? "beside" : "below"
+          const next = arrange(model, id, { orientation })
+          const parent = agentById(world, id)
+          if (!parent || parentOf(parent) !== undefined) return $.set(next)
+          return $.set(next).run(
+            StartTerminal.make({
+              cwd: parent.cwd ?? "",
+              command: "",
+              title: "shell",
+              machine: parent.address.includes("/")
+                ? parent.address.slice(0, parent.address.lastIndexOf("/"))
+                : null,
+              parent: parent.address,
+            }),
+          )
         }
         if (kind === "parked") {
           const parked = world.parked.find((one) => String(one.id) === id)
@@ -1548,6 +1581,8 @@ export const App = Html.component({
       }
       case "RestoredSplit":
         return $.set(arrange(model, message.id, { expanded: null }))
+      case "FlippedSplit":
+        return $.set(arrange(model, message.id, { orientation: message.orientation }))
       case "FocusedPane":
         return model.focusedPane === message.address
           ? model
