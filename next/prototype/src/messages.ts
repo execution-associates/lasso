@@ -30,6 +30,25 @@ export const AppMessage = UiSchema.TaggedEnum({
   TickedNotice: { n: Schema.Number },
   ClickedUndo: {},
 
+  // Keys on Now, and the shortcuts overlay.
+  MovedCardFocus: { by: Schema.Number },
+  PickedFocused: { n: Schema.Number },
+  PressedYes: {},
+  PressedNo: {},
+  PressedOpenFocused: {},
+  PressedSlash: {},
+  OpenedHelp: {},
+  ClosedHelp: {},
+  ToggledExpand: { key: Schema.String },
+  ToggledThreads: {},
+  ToggledRailSection: { section: Schema.String },
+  HidNote: {},
+  FocusedTerminal: {},
+  /** In a multi-question card: the person's own words become that question's answer. */
+  CommittedAnswerText: { id: Schema.String, q: Schema.Number },
+  /** Takes back an answer to one question of several, to answer it again. */
+  ClearedPick: { id: Schema.String, q: Schema.Number },
+
   // Agents.
   AnsweredQuestion: { id: Schema.String, choice: Schema.Number },
   /** A pick in a dialog of several questions: one for a single-select question, a toggle for a multi-select one. */

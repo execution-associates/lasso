@@ -113,6 +113,15 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
     h.div.class("usage-metrics").children(model.world.usage.map((provider) => Provider(h, provider, model.now))),
     h.div.class("usage-end").children(
       !model.world.connected && h.span.class("usage-down").attr("role", "status").children("herdr-core is not connected"),
-      h.span.class("usage-note").children("Prototype with sample data"),
+      !model.noteHidden &&
+        h.span.class("usage-note").children(
+          "Prototype with sample data",
+          h.button
+            .class("link-button usage-note-hide")
+            .attr("type", "button")
+            .attr("aria-label", "Hide the prototype note")
+            .on("click", AppMessage.HidNote())
+            .children("Hide"),
+        ),
     ),
   )

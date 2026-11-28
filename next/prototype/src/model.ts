@@ -47,6 +47,18 @@ export const AppModel = Schema.Struct({
   /** The project the launcher opens on, and how many times it was asked to, so each is fresh. */
   preset: Schema.String,
   presets: Schema.Number,
+  /** The Now card the keyboard is on (j/k move it). */
+  focusCard: Schema.Number,
+  /** Collapsed commands on cards that the person expanded, by card. */
+  expanded: Schema.Record(Schema.String, Schema.Boolean),
+  /** The threads drawer, where the main area is too narrow for the sidebar. */
+  threadsOpen: Schema.Boolean,
+  /** Rail sections folded away: bots, agents, parked. */
+  folded: Schema.Record(Schema.String, Schema.Boolean),
+  /** Whether the footer's prototype note was dismissed. */
+  noteHidden: Schema.Boolean,
+  /** The keyboard shortcuts overlay. */
+  help: Schema.Boolean,
   /** Counts everything the mock makes, so each gets a fresh id. */
   made: Schema.Number,
 })

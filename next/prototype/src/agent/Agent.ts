@@ -1,12 +1,11 @@
 import type { Html } from "@effect/ui/html"
 import type { Terminal } from "../protocol.ts"
-import { attention, idOf, machineOf, parkable, projectOf, statusLine, titleOf } from "../domain/fleet.ts"
+import { idOf, machineOf, projectOf, titleOf } from "../domain/fleet.ts"
 import type { AgentDetail, FileChange } from "../domain/world.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { agentRoute, agentsRoute, type AgentTab, href } from "../routes.ts"
-import { stepOf, timeOf } from "../shell/Rail.ts"
-import { Mark, Tabs, ViewHead } from "../ui.ts"
+import { Bar, MoreButton } from "../ui.ts"
 import { Screen } from "./Screen.ts"
 
 const statusText: Record<FileChange["status"], string> = {
@@ -88,56 +87,44 @@ export const Changes = (h: Html.H<AppMessage>, model: AppModel, terminal: Termin
   )
 }
 
-/** An agent's page: who and where, its status, and its terminal or its changes. */
+/**
+ * An agent's page is its terminal. The header is one row: title, where it
+ * runs, a "Changes" toggle and the menu. The changes open beside the
+ * terminal where there is room (a container query), else in its place.
+ */
 export const AgentView = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, tab: AgentTab) => {
   const id = idOf(terminal)
   const detail = model.world.details[terminal.address]
-  const kind = attention(terminal)
   const machine = machineOf(terminal.address) ?? "titan"
   const branch = terminal.labels["lasso.branch"]
+  const files = detail?.files.length ?? 0
+  const changes = tab === "changes" && files > 0
   const meta = [
     projectOf(terminal).split(" · ")[0] ?? "",
     ...(branch ? [branch] : []),
     machine,
     ...(detail && detail.model !== "" ? [detail.model] : []),
   ]
-  return h.div.class("view agent").children(
-    ViewHead(h, {
+  return h.div.class("view view-work view-agent").children(
+    Bar(h, {
       title: titleOf(terminal),
       meta,
-      back: model.narrow ? { href: href(agentsRoute), label: "All agents" } : null,
-      status: h.p.class("view-status").attr("data-kind", kind).children(
-        Mark(h, kind),
-        h.span.children(statusLine(terminal, stepOf(model, terminal))),
-        h.span.class("view-status-time").children(timeOf(model, terminal)),
-      ),
-      actions: [
-        parkable(terminal) &&
-          h.button
-            .class("button")
-            .attr("type", "button")
-            .on("click", AppMessage.ClickedPark({ id }))
-            .children("Park"),
-        h.button
-          .class("button")
-          .attr("type", "button")
-          .on("click", AppMessage.ClickedClose({ id }))
-          .children("Close"),
-        h.button
-          .class("button button-icon")
-          .attr("type", "button")
-          .attr("aria-label", `More for ${titleOf(terminal)}`)
-          .on("click", ({ x, y }) => AppMessage.OpenedMenu({ target: `agent:${id}`, x, y }))
-          .children("⋯"),
+      back: model.narrow ? { href: href(agentsRoute), label: "Agents" } : null,
+      controls: [
+        terminal.program === "claude" &&
+          files > 0 &&
+          h.a
+            .class("toggle", changes && "toggle-on")
+            .attr("href", href(agentRoute(id, changes ? "terminal" : "changes")))
+            .attr("aria-pressed", changes ? "true" : "false")
+            .attr("role", "button")
+            .children("Changes", h.span.class("toggle-count").children(String(files))),
+        MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) => AppMessage.OpenedMenu({ target: `agent:${id}`, x, y })),
       ],
     }),
-    terminal.program === "claude" &&
-      Tabs(h, "Agent", [
-        { href: href(agentRoute(id)), label: "Terminal", on: tab === "terminal" },
-        { href: href(agentRoute(id, "changes")), label: "Changes", on: tab === "changes", count: detail?.files.length ?? 0 },
-      ]),
-    h.div.class("view-body").children(
-      tab === "changes" ? Changes(h, model, terminal, detail) : Screen(h, model, terminal, detail),
+    h.div.class("work", changes && "work-split").children(
+      h.div.class("work-main").children(Screen(h, model, terminal, detail)),
+      changes && h.aside.class("work-side").attr("aria-label", "Changes").children(Changes(h, model, terminal, detail)),
     ),
   )
 }
