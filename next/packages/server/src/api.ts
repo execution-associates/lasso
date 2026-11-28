@@ -523,7 +523,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (found.status?.state === "working") {
           throw new ActionError("it is working; park it when it stops", 409)
         }
-        const parked = deps.parked.park(found)
+        const session = await deps.terminals.transcripts
+          .session(found.address)
+          .catch(() => undefined)
+        const parked = deps.parked.park(found, session)
         if (!parked) throw new ActionError("only an agent lasso started can be parked")
         try {
           await call("terminal.kill", { terminal: found.address })
@@ -545,12 +548,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "resume_parked",
       description:
-        "Bring a parked agent back: `claude --continue` in its folder, on its machine. Returns its new terminal.",
+        "Bring a parked agent back: its own session (`claude --resume`) in its folder, on its machine. A message, when given, is its first turn. Returns its new terminal.",
       method: "POST",
       path: "parked/:id/resume",
-      input: S.Struct({ id: S.String }),
-      run: async ({ id }) => {
-        const taken = deps.parked.take(Number(id))
+      input: S.Struct({ id: S.String, message: optional(S.String) }),
+      run: async ({ id, message }) => {
+        const taken = deps.parked.take(Number(id), message?.trim() || undefined)
         if (!taken) throw new ActionError("not found", 404)
         try {
           const ran = await deps.runProgram(taken.params)
@@ -561,15 +564,43 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             const address = ran.address
             setTimeout(() => {
               if (!fleet().terminals.some((one) => one.address === address && one.live)) {
-                deps.parked.restore(taken.parked)
+                deps.parked.restore(taken.row)
               }
             }, 8000)
           }
           return { address: ran.address ?? null }
         } catch (error) {
-          deps.parked.restore(taken.parked)
+          deps.parked.restore(taken.row)
           throw error
         }
+      },
+    }),
+    action({
+      name: "read_parked_transcript",
+      description:
+        "A parked agent's conversation, as read_transcript reads a running one's: a page of its transcript's records after a cursor. 409 when lasso did not keep its session.",
+      method: "GET",
+      path: "parked/:id/transcript",
+      input: S.Struct({ id: S.String, after: optional(S.String) }),
+      run: ({ id, after }) => {
+        const session = deps.parked.sessionOf(Number(id))
+        if (!session) throw new ActionError("lasso did not keep this agent's session", 409)
+        return deps.terminals.transcripts.page(session, after ?? "")
+      },
+    }),
+    action({
+      name: "rename_parked",
+      description: "Give a parked agent another title.",
+      method: "POST",
+      path: "parked/:id/rename",
+      input: S.Struct({ id: S.String, title: S.String }),
+      run: ({ id, title }) => {
+        const plain = title.replace(/\s+/g, " ").trim()
+        if (plain === "" || plain.length > 80)
+          throw new ActionError("a title is 1 to 80 characters")
+        const parked = deps.parked.rename(Number(id), plain)
+        if (!parked) throw new ActionError("not found", 404)
+        return { parked }
       },
     }),
     action({

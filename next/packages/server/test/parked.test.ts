@@ -43,9 +43,29 @@ test("only lasso's own agents park, and one that could not start is put back", (
   expect(parked.park(agent({ labels: { "lasso.kind": "bot" } }))).toBeUndefined()
   const one = parked.park(agent())
   const taken = parked.take(one?.id ?? 0)
-  if (taken) parked.restore(taken.parked)
+  if (taken) parked.restore(taken.row)
   expect(parked.list().map((entry) => entry.title)).toEqual(["Fix the inbox"])
+  expect(parked.list()[0]?.id).toBe(one?.id)
   expect(parked.forget(parked.list()[0]?.id ?? 0)).toBe(true)
+})
+
+test("a parked agent keeps its session: resumed by it, a message as its first turn, renamed, read", () => {
+  const parked = new ParkedAgents(openStore(":memory:"))
+  const session = {
+    id: "2657f1c0-0454-4ce7-a400-4e758407793b",
+    path: "/h/.claude/projects/-w/x.jsonl",
+    machine: null,
+  }
+  const one = parked.park(agent(), session)
+  expect(one?.session).toBe(session.id)
+  expect(parked.sessionOf(one?.id ?? 0)).toEqual(session)
+  expect(parked.rename(one?.id ?? 0, "Inbox fix")?.title).toBe("Inbox fix")
+  expect(parked.take(one?.id ?? 0, "carry on")?.params.argv).toEqual([
+    "claude",
+    "--resume",
+    session.id,
+    "carry on",
+  ])
 })
 
 test("seen marks are shared, and marks for terminals that are gone are dropped", () => {
