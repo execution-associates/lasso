@@ -187,29 +187,38 @@ export const MachinesPage = Html.component({
         .attr("aria-label", "Add a machine")
         .on("submit", MachinesPageMessage.SubmittedMachine(), { preventDefault: true })
         .children(
-          h.label.class("field").children(
-            h.span.class("field-label").children("ssh target"),
+          h.div.class("field").children(
+            h.label.class("field-label").attr("for", h.id("target")).children("ssh target"),
             h.input
               .class("field-input field-mono")
+              .id(h.id("target"))
               .attr("name", "target")
               .attr("autocomplete", "off")
               .attr("autocapitalize", "none")
               .attr("spellcheck", "false")
-              .attr("placeholder", "a Host from ~/.ssh/config, or user@host")
+              .attr("placeholder", "Host or user@host")
+              .attr("aria-describedby", h.id("target-hint"))
               .value(model.target)
               .on("input", ({ value }) => MachinesPageMessage.UpdatedTarget({ value })),
+            h.span
+              .class("field-hint")
+              .id(h.id("target-hint"))
+              .children("A Host from ~/.ssh/config, or user@host."),
           ),
-          h.label.class("field").children(
-            h.span.class("field-label").children("Name"),
+          h.div.class("field").children(
+            h.label.class("field-label").attr("for", h.id("name")).children("Name"),
             h.input
               .class("field-input field-mono")
+              .id(h.id("name"))
               .attr("name", "name")
               .attr("autocomplete", "off")
               .attr("autocapitalize", "none")
               .attr("spellcheck", "false")
               .attr("placeholder", "the target's own")
+              .attr("aria-describedby", h.id("name-hint"))
               .value(model.name)
               .on("input", ({ value }) => MachinesPageMessage.UpdatedName({ value })),
+            h.span.class("field-hint").id(h.id("name-hint")).children("Optional."),
           ),
           h.button
             .class("action action-primary")

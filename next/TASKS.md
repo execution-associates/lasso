@@ -31,7 +31,8 @@ The work spans three repositories:
 - [x] Effect UI app with a fleet strip and a live xterm.js terminal
 - [x] Watch terminals lasso did not start, scaled to fit, until the person takes one over, so looking never resizes them
 - [x] Reconnect a terminal when its stream drops or the terminal restarts, 0.5s to 5s apart; the fleet stream recovers and says when herdr-core is not connected
-- [x] UI split into `App`, `now/Now`, `deck/Deck` and `deck/Strip`, the queue's rules pure in `domain/` (27 UI tests: `bun run test` in `packages/ui`, vitest with happy-dom)
+- [x] UI split into `App`, `now/Now`, `deck/Deck`, `deck/Strip` and one file per route under `pages/`, the rules pure in `domain/` (74 UI tests: `bun run test` in `packages/ui`, vitest with happy-dom)
+- [x] URLs on Effect UI's router: `/` Now, `/t/<address>` a terminal, `/bots`, `/bots/<name>`, `/machines`; reload, Back and Forward work
 - [x] Tests for the frame codec, the fleet's event handling and the guard (32 server tests in all)
 - [x] oxlint and oxfmt for lint and format
 - [x] mise tasks: install, check, test, format, build, deploy
@@ -51,7 +52,9 @@ The work spans three repositories:
 ### Now (home screen)
 
 - [x] One queue for what needs you: agent questions and finished work, from herdr-core's status
-- [ ] Permission prompts and bot asks in the same queue
+- [x] Permission prompts in the same queue: the folder-trust dialog as a card with Trust, any other with its message and Open
+- [x] A bot that is blocked raises a card; bots stay out of Working and Quiet and have a list of their own
+- [ ] Bot asks from parley in the same queue
 - [x] Answer a question from its card: one button per option, refused when the question is no longer on screen
 - [x] Keys on Now: `1`-`9` for the first question's options, `Enter` opens the first card, `d` dismisses the first finished one, `/` goes to the prompt
 - [ ] Multi-question dialogs
@@ -60,7 +63,7 @@ The work spans three repositories:
 - [ ] Park for idle agents; "seen" kept on the server, not per browser
 - [x] Start an agent from a folder and a prompt
 - [x] Pick the project by name from a filtered list, or type a path; the last one is remembered per browser
-- [ ] Start in a fresh checkout
+- [x] Start in the repository or in a worktree of its own, remembered per project; a close that keeps the worktree says why
 
 ### Deck (terminals)
 
@@ -70,7 +73,9 @@ The work spans three repositories:
 - [x] Jump to the next terminal that needs you (`Alt+J`), and to Now (`Alt+N`), from inside a terminal too
 - [x] Phone width: thumb-sized cards and targets on Now, a strip that scrolls, no peeks
 - [x] Changes API: branch, changed files and diff for a terminal's folder, on any machine (`GET /api/changes`)
-- [ ] Changes, Files and Browser faces beside Terminal
+- [x] Changes face beside Terminal (`Alt+C`): branch, files and diff, read again after each turn, the terminal still connected underneath
+- [ ] `GET /api/changes` answers `diff` and the file list base64-encoded on the dev server, so the face shows nothing readable until the server decodes them
+- [ ] Files and Browser faces
 - [ ] Layouts beyond focus and peek (tiles), kept per project
 
 ### Agents and checkouts
@@ -84,7 +89,8 @@ The work spans three repositories:
 - [x] Park and resume on the server: a parked agent's terminal ends and it comes back with `claude --continue` in its folder, on its machine (`/api/terminals/park`, `/api/parked`); seen marks shared by every browser (`/api/seen`). 42 server tests
 - [ ] Park, resume and shared seen marks in the UI
 - [x] Machines API: list, add an ssh machine, remove
-- [ ] Start agents on another machine; a Machines screen
+- [x] Machines screen: list with state, add by ssh target, remove; sandboxes listed apart
+- [ ] Start agents on another machine
 
 ### Bots
 
@@ -99,7 +105,8 @@ The work spans three repositories:
 - [x] A bot can be marked `shellSandbox`: its shell commands run in Claude Code's own sandbox with a strict host allowlist, credential folders unreadable, its env secrets removed, and no retry outside it (it wraps shell commands only; file tools, MCP servers and the process are outside it)
 - [ ] The native sandbox does not start on titan: "nested userns is capability-restricted", which is Ubuntu's AppArmor limit on unprivileged user namespaces. It fails closed (every command errors, nothing runs unsandboxed). It needs an AppArmor profile for bubblewrap before any bot can use it
 - [ ] Relaunch after a reboot: `lasso-next.service` starts after the user session and the supervisor does the rest (not yet tried with a real reboot)
-- [ ] Bot page: threads in front, terminal behind, setup
+- [x] Bots screen and bot page: state, where it runs, Start, Stop, Delete, a form for a new bot and for its settings, its terminal on stage
+- [ ] Bot page: threads in front of the terminal
 - [ ] Liveness and alerts
 - [ ] Migrate the running bots, one at a time with a way back: host bots first (jessica, stub, clem, ledger, exa), then the sandboxed ones. Each needs its parley bot and token, its gate agent and grants, its jobs moved to parley, and its secrets reachable at launch (today they are in each bot's fnox store)
 

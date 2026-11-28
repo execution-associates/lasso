@@ -22,7 +22,7 @@ type AppStory = Effect.Success<ReturnType<typeof story>>
  */
 const follow = (s: AppStory, kind: typeof Router.Push | typeof Router.Replace = Router.Push) => {
   assert.strictEqual(s.pending.length, 1)
-  const route = (s.pending[0]?.command.args as { readonly route: AppRoute }).route
+  const route = (s.pending[0]!.command.args as { readonly route: AppRoute }).route
   s.resolve(kind, "navigated").send(AppMessage.ChangedRoute({ route }))
   return AppRoute.print(route)
 }

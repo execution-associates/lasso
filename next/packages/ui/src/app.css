@@ -244,12 +244,10 @@ kbd {
 
 .diff-hunk {
   margin-top: 4px;
-  padding-left: 3ch;
   color: var(--working);
 }
 
 .diff-note {
-  padding-left: 3ch;
   color: var(--muted);
   font-style: italic;
 }
@@ -946,8 +944,13 @@ a.list-open:hover {
 
 .form-inline {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
-  align-items: end;
+  align-items: start;
   margin-bottom: 24px;
+}
+
+/* Level with the fields, which sit under their labels. */
+.form-inline > .action {
+  margin-top: 21px;
 }
 
 .field {
@@ -1288,6 +1291,10 @@ a.list-open:hover {
   .form,
   .form-inline {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .form-inline > .action {
+    margin-top: 0;
   }
 
   .field-input {
