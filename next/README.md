@@ -32,6 +32,18 @@ a door on lasso's server so its token never reaches a browser.
   - `fnox.ts`, `botmcp.ts`: a bot's environment, its folder's fnox store (its
     own age key, values on stdin, the session under `fnox exec`); its MCP
     servers, its `.mcp.json`, where a credential is a `${NAME}` of its store.
+  - `browsers.ts`, `cdp.ts`, `handoff.ts`, `api-browsers.ts`: browsers for
+    agents and bots, each launched by lasso with a profile of its own
+    (`LASSO_STATE_DIR/browsers/<id>`, optionally through a socks5 or http
+    proxy) or a remote one at its DevTools address. Each is reached at
+    `/cdp/b/<id>/<token>/`, which answers like Chromium's own DevTools port
+    (its JSON rewritten to lasso's websocket addresses, the sockets piped
+    unparsed) on the local and bots listeners, never behind Access. The token
+    names its holder (a bot, one agent's launch, the admin) and is signed with
+    `LASSO_STATE_DIR/browser-token.key`; it works while that holder's grant
+    stands. A granted bot gets `LASSO_BROWSER_URL` and a chrome-devtools-mcp
+    server in its `.mcp.json` at each start; an agent started with one gets
+    `LASSO_BROWSER_URL` and a note appended to its system prompt.
   - `secrets.ts`: references for lasso's own secrets (`op://…`, `env:NAME`).
   - `naming.ts`: new agents and terminals named from their prompt or command,
     by a gateway model or `claude -p` with no tools, in the background.
@@ -142,27 +154,29 @@ read fail before it is sent, for proving that a deploy writes nothing there.
 
 All from the environment.
 
-| variable                                |                                                                                                                                                   |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LASSO_PORT`                            | the local listener's port (default 8290). It trusts loopback.                                                                                     |
-| `LASSO_HOSTNAMES`                       | extra host names the local listener answers to, comma-separated                                                                                   |
-| `LASSO_LISTEN_ACCESS`                   | a second loopback listener for a tunnel, where every request must carry a verified Cloudflare Access assertion                                    |
-| `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD` | the Access team and application audiences that are accepted                                                                                       |
-| `LASSO_ACCESS_EMAILS`                   | the admins: only they are admitted, and no service token; `/mcp` there is served to them only. Settings › Access adds more                        |
-| `LASSO_STATE_DIR`                       | lasso's own state (default `~/.lasso/next`)                                                                                                       |
-| `LASSO_CHECKOUTS_DIR`                   | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                         |
-| `LASSO_PROJECT_ROOTS`                   | folders searched for repositories, colon-separated (default `~/projects`)                                                                         |
-| `LASSO_MODELS_FILE`                     | the model settings file (default `~/.config/lasso/models.json`)                                                                                   |
-| `LASSO_LISTEN_BOTS`                     | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward` |
-| `LASSO_RELAY`                           | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                        |
-| `LASSO_ADMIN_PERSON`                    | the chat person the administrator is, by id or name, when several people own bots                                                                 |
-| `LASSO_VAPID_SUBJECT`                   | the contact Web Push services are given, a `mailto:` or `https:` URL                                                                              |
-| `LASSO_GATE_URL`, `LASSO_GATE_TOKEN`    | gate's admin API on loopback and a secret reference for its admin token                                                                           |
-| `LASSO_PUBLIC_HOSTNAME`                 | the hostname bots are served under, `<hostname>/b/<bot>/` (default: the first of `LASSO_HOSTNAMES`)                                               |
-| `LASSO_CLOUDFLARE_API_TOKEN`            | lasso's token for its bots' Access apps and policies; without it Access reads as not connected                                                    |
-| `LASSO_CLOUDFLARE_ACCOUNT_ID`           | the Cloudflare account those apps are in                                                                                                          |
-| `LASSO_LAUNCH_SHELL`                    | `0` starts programs with herdr-core's own environment instead of the login shell                                                                  |
-| `LASSO_UI_DIR`                          | serve the UI from a folder; a release binary carries it inside                                                                                    |
+| variable                                 |                                                                                                                                                        |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `LASSO_PORT`                             | the local listener's port (default 8290). It trusts loopback.                                                                                          |
+| `LASSO_HOSTNAMES`                        | extra host names the local listener answers to, comma-separated                                                                                        |
+| `LASSO_LISTEN_ACCESS`                    | a second loopback listener for a tunnel, where every request must carry a verified Cloudflare Access assertion                                         |
+| `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD`  | the Access team and application audiences that are accepted                                                                                            |
+| `LASSO_ACCESS_EMAILS`                    | the admins: only they are admitted, and no service token; `/mcp` there is served to them only. Settings › Access adds more                             |
+| `LASSO_STATE_DIR`                        | lasso's own state (default `~/.lasso/next`)                                                                                                            |
+| `LASSO_CHECKOUTS_DIR`                    | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                              |
+| `LASSO_PROJECT_ROOTS`                    | folders searched for repositories, colon-separated (default `~/projects`)                                                                              |
+| `LASSO_MODELS_FILE`                      | the model settings file (default `~/.config/lasso/models.json`)                                                                                        |
+| `LASSO_LISTEN_BOTS`                      | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`      |
+| `LASSO_RELAY`                            | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                             |
+| `LASSO_ADMIN_PERSON`                     | the chat person the administrator is, by id or name, when several people own bots                                                                      |
+| `LASSO_VAPID_SUBJECT`                    | the contact Web Push services are given, a `mailto:` or `https:` URL                                                                                   |
+| `LASSO_GATE_URL`, `LASSO_GATE_TOKEN`     | gate's admin API on loopback and a secret reference for its admin token                                                                                |
+| `LASSO_PUBLIC_HOSTNAME`                  | the hostname bots are served under, `<hostname>/b/<bot>/` (default: the first of `LASSO_HOSTNAMES`)                                                    |
+| `LASSO_CLOUDFLARE_API_TOKEN`             | lasso's token for its bots' Access apps and policies; without it Access reads as not connected                                                         |
+| `LASSO_CLOUDFLARE_ACCOUNT_ID`            | the Cloudflare account those apps are in                                                                                                               |
+| `LASSO_LAUNCH_SHELL`                     | `0` starts programs with herdr-core's own environment instead of the login shell                                                                       |
+| `LASSO_CHROME`                           | the Chromium lasso launches for its browsers (default: the first of chromium, chromium-browser, google-chrome-stable, google-chrome, chrome on `PATH`) |
+| `LASSO_BROWSER_CPU`, `LASSO_BROWSER_MEM` | the CPUQuota and MemoryHigh of the systemd user scope each launched browser runs in (default `200%`, `2G`; both empty: no scope)                       |
+| `LASSO_UI_DIR`                           | serve the UI from a folder; a release binary carries it inside                                                                                         |
 
 A secret reference, for lasso's own secrets, is `op://vault/item/field` or
 `env:NAME`. A bot's environment is its folder's fnox store, set with

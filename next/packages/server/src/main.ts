@@ -11,6 +11,9 @@ import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions } from "./api-terminals.ts"
 import { Access, publicHostname } from "./cloudflare.ts"
 import { Bots } from "./bots.ts"
+import { BrowserManager, BrowserStore, BrowserTokens } from "./browsers.ts"
+import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } from "./cdp.ts"
+import { writeBotBrowsers } from "./handoff.ts"
 import { FleetWatch } from "./fleet.ts"
 import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
 import { refuse } from "./guard.ts"
@@ -31,6 +34,10 @@ import { embedded } from "./ui.generated.ts"
 import { Usage } from "./usage.ts"
 import { passThrough, upstreamsFromEnv } from "./upstream.ts"
 import type { HcClient } from "./hc.ts"
+import type { ServerWebSocket } from "bun"
+
+/** A terminal viewer's socket, or a browser's DevTools socket (cdp.ts). */
+type Socket = Viewer | CdpSocket
 
 interface Viewer {
   readonly terminal: string
@@ -106,6 +113,24 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
   })
 
 const store = openStore()
+// Browsers for agents and bots (browsers.ts), reached at /cdp/b/<id>/<token>/.
+const browserStore = new BrowserStore(store)
+const browserTokens = new BrowserTokens(join(stateDir(), "browser-token.key"))
+const browserManager = new BrowserManager(browserStore, {
+  dir: join(stateDir(), "browsers"),
+  executable: process.env.LASSO_CHROME || undefined,
+  cap: {
+    cpu: process.env.LASSO_BROWSER_CPU ?? "200%",
+    mem: process.env.LASSO_BROWSER_MEM ?? "2G",
+  },
+  log: (line) => console.log(line),
+})
+const cdpDeps = { store: browserStore, manager: browserManager, tokens: browserTokens }
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => {
+    void browserManager.stopAll().finally(() => process.exit(0))
+  })
+}
 // The chat between people and bots lives in lasso's database.
 const chat: Chat = new Chat({
   db: store,
@@ -185,6 +210,25 @@ const bots = new Bots(store, {
   },
   environment: environmentOf,
   resolveOnce: resolveRef,
+  // Its granted browsers: chrome-devtools-mcp servers in its .mcp.json, and
+  // the first as LASSO_BROWSER_URL. Elsewhere, through its bots listener.
+  browsers: async (bot: BotSpec): Promise<Record<string, string>> => {
+    const granted = browserStore.forBot(bot.name)
+    const base: string | undefined =
+      bot.machine === null
+        ? `http://127.0.0.1:${server.port}`
+        : botsServer
+          ? `http://127.0.0.1:${botsServer.port}`
+          : undefined
+    if (base === undefined) return {}
+    const handed: ReadonlyArray<{ id: string; url: string }> = granted.map((one) => ({
+      id: one.id,
+      url: cdpAddress(base, one.id, browserTokens.token(one.id, `bot-${bot.name}`)),
+    }))
+    const installed = bot.machine === null ? Bun.which("chrome-devtools-mcp") : null
+    await writeBotBrowsers(folderOf(bot), handed, installed)
+    return handed[0] ? { LASSO_BROWSER_URL: handed[0].url } : {}
+  },
 })
 // The supervisor: every five seconds, start whatever should be running.
 setInterval(() => void bots.tick(), 5000)
@@ -265,6 +309,7 @@ const deps: ApiDeps = {
   settings: { usage: new Usage(), projectList, push: adminPush, access: frontDoor },
   // New agents and terminals named from their prompt or command.
   naming: new Namer({ store, log: (line) => console.log(line) }),
+  browsers: { ...cdpDeps, localBase: () => `http://127.0.0.1:${server.port}` },
 }
 const actions = lassoActions(deps)
 // One tool per action: lasso's, then chat's, served through /api/chat.
@@ -361,7 +406,7 @@ const access = accessFromEnv(process.env, () => frontDoor.admins())
 const doors = upstreamsFromEnv(process.env)
 
 const listen = (role: Role, hostname: string, listenPort: number) =>
-  Bun.serve<Viewer>({
+  Bun.serve<Socket>({
     hostname,
     port: listenPort,
     // Streams and terminal sockets stay open for hours and may say nothing
@@ -379,6 +424,11 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         if (!caller) return new Response("forbidden", { status: 403 })
       }
       const url = new URL(request.url)
+      // A browser's DevTools, for whoever holds its address (cdp.ts): on this
+      // machine's listeners, the bots one included, never behind Access.
+      if (role !== "access" && url.pathname.startsWith("/cdp/b/")) {
+        return serveCdp(request, url, cdpDeps, (data) => bunServer.upgrade(request, { data }))
+      }
       // What a bot reaches with its own token, on this machine's listeners.
       if (role !== "access") {
         const forBot = chat.serveBot(request, url)
@@ -446,6 +496,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
     },
     websocket: {
       async open(ws) {
+        if ("cdp" in ws.data) return cdpOpen(ws as ServerWebSocket<CdpSocket>)
         const viewer = ws.data
         const hc = fleet.client()
         const closed = (reason: string) => {
@@ -485,9 +536,11 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         }
       },
       message(ws, message) {
+        if ("cdp" in ws.data) return cdpMessage(ws as ServerWebSocket<CdpSocket>, message)
         onViewerMessage(ws.data, message)
       },
       close(ws) {
+        if ("cdp" in ws.data) return cdpClose(ws as ServerWebSocket<CdpSocket>)
         const { hc, channel } = ws.data
         if (hc && channel !== undefined) hc.close(channel)
       },

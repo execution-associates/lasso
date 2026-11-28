@@ -381,3 +381,35 @@ export const NamingSettings = Schema.Struct({
   terminals: Schema.Boolean,
 })
 export type NamingSettings = typeof NamingSettings.Type
+
+/**
+ * A browser lasso keeps for agents and bots, as `GET /api/browsers` lists it:
+ * launched by lasso with a profile of its own (optionally through a proxy),
+ * or a remote one at its DevTools address. Its address is never listed; a
+ * holder gets it as LASSO_BROWSER_URL, the admin from `browser_address`.
+ */
+export const Browser = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  kind: Schema.Literals(["launch", "remote"]),
+  /** A remote browser's DevTools address, http(s)://host:port. */
+  cdpUrl: Schema.NullOr(Schema.String),
+  /** socks5://, socks4://, http:// or https:// host:port, without credentials. */
+  proxy: Schema.NullOr(Schema.String),
+  /** Chromium's --proxy-bypass-list, such as "localhost;*.internal". */
+  proxyBypass: Schema.NullOr(Schema.String),
+  headless: Schema.Boolean,
+  /** More Chromium flags, each --name or --name=value. */
+  extraArgs: Schema.Array(Schema.String),
+  /** Stopped after this long with no client; 0 keeps it running. */
+  idleStopMinutes: Schema.Number,
+  /** Bot names, and "agents" for agents started with it. */
+  grants: Schema.Array(Schema.String),
+  /** Given to every new agent that names no browser. */
+  defaultForAgents: Schema.Boolean,
+  running: Schema.Boolean,
+  pid: Schema.NullOr(Schema.Number),
+  /** Why the last launch failed. */
+  error: Schema.NullOr(Schema.String),
+})
+export type Browser = typeof Browser.Type
