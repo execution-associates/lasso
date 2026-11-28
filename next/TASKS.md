@@ -18,6 +18,7 @@ The work spans three repositories:
 - A mod's hooks module reaches the session's terminal through `$.process.run` and `/dev/tty` (verified), should lasso ever need to write to it.
 - Splits are herdr-core child terminals (`hc run --bg` from inside a terminal), which lasso lays out beside their parent. Not tmux: it would hide each pane's status from herdr-core and pin the layout to one terminal's grid.
 - One system: Parley folds into lasso (one process, one database, one deploy); the Go relay beside each bot talks to lasso. Gate retires.
+- Everything the UI can do, lasso's MCP server can do: one set of actions with one schema each, served both as `/api` routes and as MCP tools, under the same roles (the admin gets every tool; a client's tools reach only their bot). A test fails when a route has no tool. People mostly drive lasso by telling Claude to create, change or remove bots and agents.
 - Two roles. The admin (LASSO_ACCESS_EMAILS) reaches everything. A client reaches only `/b/<bot>/` of the bots granted to them: that bot's threads, messages, asks and attachments, never settings, terminals or jobs. Enforced by the server on every route.
 - Each bot is served at `/b/<bot>/` behind its own Cloudflare Access application, which lasso creates and updates through the Cloudflare API when a bot or its people change. Lasso maps each application's audience tag to its bot and takes identity only from the verified token.
 - A bot path is an installable web app (its own manifest and service worker, named and pictured as the bot). Web Push goes only to the devices of that bot's people and the admin.
@@ -156,6 +157,8 @@ The work spans three repositories:
 - [ ] Liveness and alerts
 - [x] A bot can have several channels (`channels`), as the running bots do (mail, chat bridges, the hotline)
 - [x] Lasso is an MCP server for agents (`/mcp` on the local listener only): list_agents, list_projects, create_agent, send_agent, read_agent, wait_agent, close_agent. Driven for real: an agent started in a worktree, waited on and closed
+- [ ] MCP parity with the UI: bots (create, read, update, delete, start, stop, restart, connect, people, environment, MCP servers), threads, messages and asks, jobs and watches, parked agents, terminals and splits, projects, machines, models and profiles, appearance and themes, Access and notifications; plus the parity test
+- [ ] `/mcp` behind the admin's Access identity on the Access listener, so claude.ai and Claude apps can drive lasso remotely
 - [x] Gate upstreams registered: `lasso` (the agent tools) and `browser` (the current lasso's `/mcp`, of which a bot is granted the `browser_*` tools). The current lasso stays up as the browser service until that is split out
 - [x] A migration dry-run (`bun scripts/migrate-bots.ts`): for each of the 12 running bots, where it would run, its channels, the servers it keeps, its env names, its jobs, and what needs attention. It changes nothing
 - [x] Watch jobs in parley (206 tests), deployed: parley schedules, the bot's channel runs the command in the bot's own environment with a minimal environment and a timeout, silence delivers nothing, output of several runs is appended to one event, failures are damped. Not yet seen with a real session
