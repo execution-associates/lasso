@@ -1,6 +1,6 @@
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
-import { kindLabel, parseQuestion } from "@lasso/protocol"
+import { parseQuestion } from "@lasso/protocol"
 import { Effect, Schema, Stream } from "effect"
 import {
   attention,
@@ -331,12 +331,7 @@ export const App = Html.component({
         focused
           ? TerminalPane(h, {
               key: focused.address,
-              props: {
-                address: focused.address,
-                own: focused.labels[kindLabel] !== undefined,
-                cols: focused.cols,
-                rows: focused.rows,
-              },
+              props: { address: focused.address },
             })
           : now,
       ),
