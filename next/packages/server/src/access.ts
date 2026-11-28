@@ -25,10 +25,16 @@ export interface AccessOptions {
   readonly team: string
   readonly audiences: ReadonlyArray<string>
   /**
-   * When set and not empty, only these people are admitted; a service token
-   * never is. A function is read on every request, so a change takes at once.
+   * When set and not empty, only these people are admitted, and a service
+   * token only when it is one of `serviceTokens`. A function is read on every request, so a change takes at once.
    */
   readonly emails?: ReadonlyArray<string> | (() => ReadonlyArray<string>)
+  /**
+   * Service tokens admitted beside those people, by client id
+   * (LASSO_ACCESS_SERVICE_TOKENS): how an agent's headless browser verifies the
+   * deployed UI. Only read while `emails` limits who is admitted.
+   */
+  readonly serviceTokens?: ReadonlyArray<string>
   readonly fetchKeys?: (url: string) => Promise<unknown>
   readonly now?: () => number
 }
@@ -64,6 +70,7 @@ export class AccessVerifier {
   private readonly certsUrl: string
   private readonly audiences: ReadonlySet<string>
   private readonly emails: () => ReadonlySet<string> | undefined
+  private readonly serviceTokens: ReadonlySet<string>
   private readonly fetchKeys: (url: string) => Promise<unknown>
   private readonly now: () => number
   private keys = new Map<string, CryptoKey>()
@@ -74,6 +81,7 @@ export class AccessVerifier {
     this.issuer = `https://${options.team}.cloudflareaccess.com`
     this.certsUrl = `${this.issuer}/cdn-cgi/access/certs`
     this.audiences = new Set(options.audiences)
+    this.serviceTokens = new Set(options.serviceTokens ?? [])
     const emails = options.emails
     this.emails = () => {
       const list = typeof emails === "function" ? emails() : emails
@@ -125,7 +133,11 @@ export class AccessVerifier {
     const commonName = typeof payload.common_name === "string" ? payload.common_name : ""
     if (email === "" && commonName === "") return undefined
     const admitted = this.emails()
-    if (admitted && !admitted.has(email.toLowerCase())) return undefined
+    if (admitted) {
+      const ok =
+        email !== "" ? admitted.has(email.toLowerCase()) : this.serviceTokens.has(commonName)
+      if (!ok) return undefined
+    }
     return { email, commonName }
   }
 
@@ -176,5 +188,10 @@ export function accessFromEnv(
       .filter((one) => one !== "")
   const audiences = list(env.LASSO_ACCESS_AUD)
   if (!team || audiences.length === 0) return undefined
-  return new AccessVerifier({ team, audiences, emails: emails ?? list(env.LASSO_ACCESS_EMAILS) })
+  return new AccessVerifier({
+    team,
+    audiences,
+    emails: emails ?? list(env.LASSO_ACCESS_EMAILS),
+    serviceTokens: list(env.LASSO_ACCESS_SERVICE_TOKENS),
+  })
 }

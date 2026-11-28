@@ -76,6 +76,17 @@ const send = (method: string, params: object = {}) =>
     ws.send(JSON.stringify({ id, method, params }))
   })
 await send("Runtime.enable")
+// The deployed lasso is behind Cloudflare Access: scripts/live-shots.sh hands
+// over the verify service token, sent on every request (websockets included).
+if (process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET) {
+  await send("Network.enable")
+  await send("Network.setExtraHTTPHeaders", {
+    headers: {
+      "CF-Access-Client-Id": process.env.CF_ACCESS_CLIENT_ID,
+      "CF-Access-Client-Secret": process.env.CF_ACCESS_CLIENT_SECRET,
+    },
+  })
+}
 await send("Emulation.setEmulatedMedia", {
   features: [{ name: "prefers-color-scheme", value: scheme }],
 })
