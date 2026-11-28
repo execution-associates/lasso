@@ -2,7 +2,7 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { at, epoch } from "../domain/parley.fixtures.ts"
+import { at, epoch } from "../domain/chat.fixtures.ts"
 import {
   BotEnv,
   BotEnvEvents,
@@ -96,7 +96,7 @@ describe("Setup sections", () => {
         BotMcpMessage.SucceededLoadMcp({
           servers: [
             {
-              name: "parley",
+              name: "chat",
               kind: "stdio",
               command: "lasso",
               args: ["channel", "--bot", "stub"],
@@ -119,7 +119,7 @@ describe("Setup sections", () => {
         }),
       )
         .expect(HtmlLocator.role("list"))
-        .toHaveText(/parley.*stdio.*lasso channel --bot stub.*written by lasso/s)
+        .toHaveText(/chat.*stdio.*lasso channel --bot stub.*written by lasso/s)
         .expect(HtmlLocator.role("list"))
         .toHaveText(/todoist.*http.*https:\/\/ai\.todoist\.net\/mcp.*Authorization.*the bot's own/s)
         .expect(HtmlLocator.role("link", { name: "Ask the bot to change it" }))

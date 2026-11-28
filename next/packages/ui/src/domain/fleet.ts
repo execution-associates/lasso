@@ -1,7 +1,7 @@
 // The rules over terminals and bots that every view shares: what needs the
 // person, what works, what is quiet, how a terminal is named and grouped.
 import { type Bot, Fleet, kindLabel, parseQuestion, type Question, Terminal } from "@lasso/protocol"
-import { type Ask, askMs, openAsks, pressing } from "./parley.ts"
+import { type Ask, askMs, openAsks, pressing } from "./chat.ts"
 import type { AskQuestion } from "./world.ts"
 
 export { Fleet, Terminal }

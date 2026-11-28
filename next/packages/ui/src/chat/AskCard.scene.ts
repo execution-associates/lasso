@@ -1,0 +1,153 @@
+import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
+import { Locator } from "@effect/ui/testing"
+import { assert, describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { ask, at } from "../domain/chat.fixtures.ts"
+import type { Ask } from "../domain/chat.ts"
+import { AnswerAsk, AskCard, AskCardEvents, AskCardMessage, DropAsk, ReopenAsk } from "./AskCard.ts"
+
+const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
+
+const scene = (shown: Ask, keyed = false, linked = true) =>
+  HtmlScene.make(AskCard, { ask: shown, first: true, keyed, linked })
+
+describe("AskCard", () => {
+  it.effect("an option answers with its id, and the card reports what chat said", () =>
+    Effect.gen(function* () {
+      const shown = ask("a1", 1, { why: "It unblocks the invoice." })
+      const s = yield* scene(shown)
+      s.expect(HtmlLocator.role("article"))
+        .toHaveText(/Ask.*stub.*Question a1\?.*It unblocks the invoice\./s)
+        .expect(HtmlLocator.role("link", { name: "stub" }))
+        .toHaveAttribute("href", "/bot/stub/threads/t_main")
+        .click(button("No"))
+        .expectExact(AnswerAsk)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { id: "a1", choice: "no", other: null })
+      const answered = { ...shown, state: "answered" as const, revision: 2 }
+      s.resolve(AnswerAsk, AskCardMessage.SucceededAnswerAsk({ ask: answered })).emitted(
+        AskCardEvents.Settled({ ask: answered }),
+      )
+    }),
+  )
+
+  it.effect("the digits press the options of the keyed card only", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(ask("a1", 1), true)
+      s.fireDocument("keydown", { key: "1" }).expectExact(AnswerAsk)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { id: "a1", choice: "yes", other: null })
+      s.resolve(AnswerAsk, AskCardMessage.FailedAnswerAsk({ reason: "the ask is closed" }))
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("the ask is closed")
+      // No third option, so nothing is sent.
+      s.fireDocument("keydown", { key: "3" })
+      assert.strictEqual(s.pending.length, 0)
+      const unkeyed = yield* scene(ask("a2", 1))
+      assert.throws(() => unkeyed.fireDocument("keydown", { key: "1" }))
+    }),
+  )
+
+  it.effect(
+    "the own-words line answers in the person's words; inside its thread the card sits inline",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene(ask("a1", 1), false, false)
+        const line = HtmlLocator.role("textbox", { name: "Answer stub in your own words" })
+        s.expect(HtmlLocator.role("article"))
+          .toHaveText(/stub asks/)
+          .expect(HtmlLocator.role("link"))
+          .toBeAbsent()
+          .expect(button("Send"))
+          .toBeDisabled()
+          .type(line, "  Thursday instead  ")
+          .submit(Locator.tag("form"))
+          .keepPending(AnswerAsk)
+        assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+          id: "a1",
+          choice: null,
+          other: "Thursday instead",
+        })
+        s.resolve(AnswerAsk, AskCardMessage.FailedAnswerAsk({ reason: "refused" }))
+        const closed = yield* scene(ask("a2", 1, { allow_other: false }))
+        closed.expect(line).toBeAbsent()
+      }),
+  )
+
+  it.effect("Drop leaves one quiet line, and Undo brings the ask back", () =>
+    Effect.gen(function* () {
+      const shown = ask("a1", 1)
+      const s = yield* scene(shown)
+      s.click(button("Drop stub's question")).expectExact(DropAsk)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { id: "a1" })
+      const dropped: Ask = { ...shown, state: "dropped", revision: 2, reopen_until: at(61) }
+      s.resolve(DropAsk, AskCardMessage.SucceededDropAsk({ ask: dropped })).emitted(
+        AskCardEvents.Settled({ ask: dropped }),
+      )
+      // The owner of the asks hands the dropped one back.
+      s.props({ ask: dropped, first: false, keyed: false, linked: true })
+        .expect(HtmlLocator.role("status"))
+        .toHaveText(/Dropped\..*Undo.*stub: Question a1\?/s)
+        .expect(HtmlLocator.role("article"))
+        .toBeAbsent()
+        .click(button("Undo"))
+        .expectExact(ReopenAsk)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { id: "a1" })
+      const reopened: Ask = { ...shown, revision: 3 }
+      s.resolve(ReopenAsk, AskCardMessage.SucceededReopenAsk({ ask: reopened })).emitted(
+        AskCardEvents.Settled({ ask: reopened }),
+      )
+    }),
+  )
+
+  it.effect("the Undo line goes once chat no longer takes the drop back", () =>
+    Effect.gen(function* () {
+      const dropped = ask("a1", 1, { state: "dropped", reopen_until: at(61) })
+      const s = yield* scene(dropped)
+      s.subscription(`undo:"5 seconds"`, AskCardMessage.Ticked({ now: Date.parse(at(30)) }))
+        .expect(button("Undo"))
+        .toExist()
+        .subscription(`undo:"5 seconds"`, AskCardMessage.Ticked({ now: Date.parse(at(62)) }))
+        .expect(button("Undo"))
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect("a permission ask shows the tool and its input as text, never as markup", () =>
+    Effect.gen(function* () {
+      const hostile = '<img src=x onerror="alert(1)"><script>alert(2)</script>'
+      const s = yield* scene(
+        ask("p1", 1, {
+          category: "permission",
+          question: "Allow Bash?",
+          allow_other: false,
+          options: [
+            { id: "allow", label: "Allow" },
+            { id: "deny", label: "Deny" },
+          ],
+          permission: {
+            tool_name: "Bash <b>bold</b>",
+            description: "Runs <i>a command</i>",
+            input_preview: hostile,
+          },
+        }),
+      )
+      s.expect(Locator.tag("pre"))
+        .toHaveText(hostile)
+        .expect(Locator.tag("img"))
+        .toBeAbsent()
+        .expect(Locator.tag("script"))
+        .toBeAbsent()
+        .expect(Locator.tag("b"))
+        .toBeAbsent()
+        .expect(Locator.tag("i"))
+        .toBeAbsent()
+        .expect(button("Allow"))
+        .toExist()
+        .expect(button("Deny"))
+        .toExist()
+        .click(button("Deny"))
+        .keepPending(AnswerAsk)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { id: "p1", choice: "deny", other: null })
+      s.resolve(AnswerAsk, AskCardMessage.FailedAnswerAsk({ reason: "refused" }))
+    }),
+  )
+})

@@ -61,7 +61,7 @@ test("the upstream's status comes through, other paths are not a door's", async 
 test("a door that is not configured is absent, and one off loopback is refused", () => {
   expect(upstreamsFromEnv({ LASSO_GATE_URL: "http://127.0.0.1:1/v1" })).toEqual([])
   expect(
-    upstreamsFromEnv({ LASSO_PARLEY_URL: "http://127.0.0.1:1/v1", LASSO_PARLEY_TOKEN: "env:X" }),
+    upstreamsFromEnv({ LASSO_LASSO_CHAT_URL: "http://127.0.0.1:1/v1", LASSO_CHAT_TOKEN: "env:X" }),
   ).toEqual([])
   expect(() =>
     upstreamsFromEnv({ LASSO_GATE_URL: "https://example.com/admin", LASSO_GATE_TOKEN: "env:X" }),

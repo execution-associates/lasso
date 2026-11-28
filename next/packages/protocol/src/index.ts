@@ -171,7 +171,7 @@ export const BotSpec = Schema.Struct({
    * name, `none` for no fallbacks, or null to follow the active profile.
    */
   profile: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The server in the bot's `.mcp.json` that is its channel, such as `parley`. */
+  /** The server in the bot's `.mcp.json` that is its channel, such as `chat`. */
   channel: Schema.NullOr(Schema.String),
   /**
    * Further servers in the bot's `.mcp.json` that are channels too: a mail
@@ -231,7 +231,7 @@ export const BotMcpServer = Schema.Struct({
   url: Schema.NullOr(Schema.String),
   env: Schema.Record(Schema.String, Schema.String),
   headers: Schema.Record(Schema.String, Schema.String),
-  /** Written by lasso when the bot was connected (parley, gate); changed only by connecting. */
+  /** Written by lasso when the bot was connected (chat, gate); changed only by connecting. */
   managed: Schema.Boolean,
 })
 export type BotMcpServer = typeof BotMcpServer.Type

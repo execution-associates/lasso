@@ -29,7 +29,7 @@ import {
 } from "./commands.ts"
 import { blocked, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
 import { type Fleet, waiting } from "./domain/fleet.ts"
-import { ask } from "./domain/parley.fixtures.ts"
+import { ask } from "./domain/chat.fixtures.ts"
 import { AppMessage } from "./messages.ts"
 import { shownWorld, viewOf } from "./model.ts"
 import { agentRoute, AppRoute, botRoute, nowRoute, settingsRoute, threadRoute } from "./routes.ts"
@@ -42,7 +42,7 @@ const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
 
 const parse = (url: string): AppRoute => Option.getOrThrow(AppRoute.parse(url))
 
-/** The app once the server has answered its first reads: no parley, no usage, no stored appearance. */
+/** The app once the server has answered its first reads: no chat, no usage, no stored appearance. */
 const story = (route: AppRoute = nowRoute, seen: Record<string, number> = {}) =>
   Effect.map(Story.make(App, { route, now: 0 }), (s) => {
     s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen }))
@@ -107,7 +107,7 @@ describe("the app", () => {
     }),
   )
 
-  it.effect("counts what needs the person from the fleet and parley together", () =>
+  it.effect("counts what needs the person from the fleet and chat together", () =>
     Effect.gen(function* () {
       const s = yield* story()
       s.send(
@@ -115,7 +115,7 @@ describe("the app", () => {
       )
       s.send(AppMessage.LoadedAsks({ asks: [ask("a1", 0)], now: 0 }))
       assert.strictEqual(waiting(shownWorld(s.model)).length, 2)
-      // Parley answered, so its threads are read too.
+      // Chat answered, so its threads are read too.
       s.resolve(LoadThreads, Component.noop)
       s.expectNone()
     }),
@@ -335,7 +335,7 @@ describe("the app", () => {
     }),
   )
 
-  it.effect("answers a bot's ask and keeps it hidden until parley says what became of it", () =>
+  it.effect("answers a bot's ask and keeps it hidden until chat says what became of it", () =>
     Effect.gen(function* () {
       const s = yield* story()
       s.send(AppMessage.LoadedAsks({ asks: [ask("a1", 0)], now: 0 }))

@@ -27,7 +27,7 @@ const steps = (src: string): readonly Step[] => [
   { name: "typecheck ui", cwd: join(src, "packages/ui"), argv: ["bunx", "tsc", "-p", "."] },
   { name: "build ui", cwd: join(src, "packages/ui"), argv: ["bunx", "vite", "build"] },
   { name: "test server", cwd: src, argv: ["bun", "test", "packages/server"] },
-  { name: "test parley", cwd: src, argv: ["bun", "test", "packages/parley"] },
+  { name: "test chat", cwd: src, argv: ["bun", "test", "packages/chat"] },
   { name: "test ui", cwd: join(src, "packages/ui"), argv: ["bun", "run", "test"] },
   { name: "embed ui", cwd: src, argv: ["bun", "scripts/embed-ui.ts"] },
   {
@@ -44,9 +44,9 @@ const steps = (src: string): readonly Step[] => [
     ],
   },
   {
-    name: "build parley-relay",
+    name: "build lasso-chat-relay",
     cwd: join(src, "relay"),
-    argv: ["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", "../dist/parley-relay", "."],
+    argv: ["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", "../dist/lasso-chat-relay", "."],
     env: { CGO_ENABLED: "0" },
   },
 ]
@@ -82,7 +82,7 @@ const run = (step: Step, logPath: string) =>
   })
 
 /**
- * Builds the snapshot at `src` into `src/dist/lasso` and `src/dist/parley-relay`.
+ * Builds the snapshot at `src` into `src/dist/lasso` and `src/dist/lasso-chat-relay`.
  * `note` reports each step as it starts.
  */
 export const build = (src: string, logPath: string, note: (step: string) => Effect.Effect<void>) =>

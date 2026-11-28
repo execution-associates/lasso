@@ -6,8 +6,8 @@
     "check": "tsc -p ."
   },
   "dependencies": {
+    "@lasso/chat-server": "workspace:*",
     "@lasso/protocol": "workspace:*",
-    "@parley/server": "workspace:*",
     "effect": "^4.1.7"
   }
 }

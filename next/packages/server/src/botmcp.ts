@@ -2,7 +2,7 @@
 // which its session loads (and, with `ownMcpOnly`, only those). Lasso lists,
 // adds, changes and removes entries; every other key of the file and every
 // other entry is kept as it was. The entries lasso writes when a bot is
-// connected (parley, gate) hold tokens and change only by connecting.
+// connected (chat, gate) hold tokens and change only by connecting.
 //
 // A credential never goes into the file: an env or header value names an
 // entry of the bot's environment as `${NAME}`, which Claude Code expands from
@@ -12,9 +12,10 @@
 import type { BotMcpServer } from "@lasso/protocol"
 import { ActionError } from "./actions.ts"
 import type { BotFolder } from "./folder.ts"
+import { chatServer } from "./provision.ts"
 
 /** The entries lasso writes when it connects a bot. */
-export const managedServers = new Set(["parley", "gate"])
+export const managedServers = new Set([chatServer, "gate"])
 
 export const serverNameRule = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/
 

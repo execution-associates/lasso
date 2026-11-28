@@ -2,7 +2,7 @@ package main
 
 // The three things the server may ask to have done where the bot lives, and
 // nothing else: run a watch's command, save an incoming file under
-// .parley/inbox/<message_id>/, and read an outgoing one from .parley/outbox/.
+// .lasso-chat/inbox/<message_id>/, and read an outgoing one from .lasso-chat/outbox/.
 // Each is confined here, whatever the server sends.
 
 import (
@@ -60,7 +60,7 @@ func localName(raw string) string {
 }
 
 // inboxFile makes and opens a new file for one incoming attachment under
-// root/.parley/inbox/<messageID>/ and returns it with its path relative to
+// root/.lasso-chat/inbox/<messageID>/ and returns it with its path relative to
 // root. It never overwrites, and refuses a message id that is not one and a
 // folder that, once every symlink is resolved, is not where it should be.
 func inboxFile(root, message, name string) (*os.File, string, error) {
@@ -71,14 +71,14 @@ func inboxFile(root, message, name string) (*os.File, string, error) {
 	if err != nil {
 		return nil, "", errConfined{"the bot's folder could not be read"}
 	}
-	dir := filepath.Join(realRoot, ".parley", "inbox", message)
+	dir := filepath.Join(realRoot, ".lasso-chat", "inbox", message)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, "", errConfined{"the inbox folder could not be made"}
 	}
 	// Where the folder really is: a link anywhere along the way must not lead out.
 	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil || realDir != dir {
-		return nil, "", errConfined{".parley/inbox does not lead where it should"}
+		return nil, "", errConfined{".lasso-chat/inbox does not lead where it should"}
 	}
 	clean := localName(name)
 	for i := 0; i < 1000; i++ {
@@ -120,20 +120,20 @@ func saveInbox(root, message, name string, body io.Reader, size int64) (string, 
 }
 
 // outboxFile opens a file the bot wants to attach. Once every symlink is
-// resolved it must be a regular file inside root/.parley/outbox/; "report.pdf",
-// ".parley/outbox/report.pdf" and the absolute path all name the same file.
+// resolved it must be a regular file inside root/.lasso-chat/outbox/; "report.pdf",
+// ".lasso-chat/outbox/report.pdf" and the absolute path all name the same file.
 func outboxFile(root, path string, maxBytes int64) (*os.File, int64, error) {
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, 0, errConfined{"the bot's folder could not be read"}
 	}
-	base := filepath.Join(realRoot, ".parley", "outbox")
+	base := filepath.Join(realRoot, ".lasso-chat", "outbox")
 	realBase, err := filepath.EvalSymlinks(base)
 	if err != nil {
-		return nil, 0, errConfined{"there is no .parley/outbox/ folder: create it and put the file there first"}
+		return nil, 0, errConfined{"there is no .lasso-chat/outbox/ folder: create it and put the file there first"}
 	}
 	if realBase != base {
-		return nil, 0, errConfined{".parley/outbox does not lead where it should"}
+		return nil, 0, errConfined{".lasso-chat/outbox does not lead where it should"}
 	}
 	if path == "" {
 		return nil, 0, errConfined{"no file was named"}
@@ -142,15 +142,15 @@ func outboxFile(root, path string, maxBytes int64) (*os.File, int64, error) {
 	switch {
 	case filepath.IsAbs(path):
 		candidate = filepath.Clean(path)
-	case strings.HasPrefix(path, ".parley/outbox/"), strings.HasPrefix(path, "./.parley/outbox/"):
+	case strings.HasPrefix(path, ".lasso-chat/outbox/"), strings.HasPrefix(path, "./.lasso-chat/outbox/"):
 		candidate = filepath.Join(realRoot, path)
 	}
 	real, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
-		return nil, 0, errConfined{"no such file in .parley/outbox/: " + localName(path)}
+		return nil, 0, errConfined{"no such file in .lasso-chat/outbox/: " + localName(path)}
 	}
 	if !strings.HasPrefix(real, base+string(filepath.Separator)) {
-		return nil, 0, errConfined{"only files inside .parley/outbox/ can be attached"}
+		return nil, 0, errConfined{"only files inside .lasso-chat/outbox/ can be attached"}
 	}
 	f, err := os.Open(real)
 	if err != nil {
@@ -184,7 +184,7 @@ func commandEnv(lookup func(string) string, job, bot string) []string {
 			env = append(env, key+"="+v)
 		}
 	}
-	return append(env, "PARLEY_JOB="+job, "PARLEY_BOT="+bot)
+	return append(env, "LASSO_JOB="+job, "LASSO_BOT="+bot)
 }
 
 type runResult struct {

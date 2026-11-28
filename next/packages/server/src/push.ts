@@ -1,7 +1,7 @@
-// Web Push for the admin, on parley's one push system: each browser the admin
-// turns notifications on in is a parley device of the admin's person with a
-// push subscription, sent with parley's VAPID key. Each device chooses which
-// kinds reach it. Bot asks come from parley's own notifier, which asks
+// Web Push for the admin, on chat's one push system: each browser the admin
+// turns notifications on in is a chat device of the admin's person with a
+// push subscription, sent with chat's VAPID key. Each device chooses which
+// kinds reach it. Bot asks come from chat's own notifier, which asks
 // `accepts` per device; an agent's question, permission request or finished
 // turn comes from herdr-core's status, which `AgentNotices` watches.
 //
@@ -9,7 +9,7 @@
 // it is never returned to a client and never logged.
 import type { Fleet, Terminal } from "@lasso/protocol"
 import { parseQuestion } from "@lasso/protocol"
-import type { Parley } from "./parley.ts"
+import type { Chat } from "./chat.ts"
 
 export const pushKinds = ["agent_question", "agent_permission", "bot_ask", "agent_done"] as const
 export type PushKind = (typeof pushKinds)[number]
@@ -58,18 +58,15 @@ interface Sub {
 const kindsKey = "lasso_push_kinds"
 
 export class AdminPush {
-  constructor(private readonly parley: Parley) {}
+  constructor(private readonly chat: Chat) {}
 
   private get db() {
-    return this.parley.store.db
+    return this.chat.store.db
   }
 
   private allKinds(): Record<string, Partial<Kinds>> {
     try {
-      return JSON.parse(this.parley.store.setting(kindsKey) ?? "{}") as Record<
-        string,
-        Partial<Kinds>
-      >
+      return JSON.parse(this.chat.store.setting(kindsKey) ?? "{}") as Record<string, Partial<Kinds>>
     } catch {
       return {}
     }
@@ -78,7 +75,7 @@ export class AdminPush {
   private saveKinds(all: Record<string, Partial<Kinds>>): void {
     this.db
       .query(
-        "INSERT INTO parley_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        "INSERT INTO chat_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       )
       .run(kindsKey, JSON.stringify(all))
   }
@@ -91,11 +88,11 @@ export class AdminPush {
 
   /** The admin's devices with a push subscription, oldest first. */
   devices(): ReadonlyArray<PushDevice> {
-    const person = this.parley.adminPersonId()
+    const person = this.chat.adminPersonId()
     const rows = this.db
       .query<{ id: string; label: string; created_at: string }, [string]>(
-        `SELECT d.id, d.label, d.created_at FROM parley_devices d
-         JOIN parley_push_subscriptions s ON s.device_id = d.id
+        `SELECT d.id, d.label, d.created_at FROM chat_devices d
+         JOIN chat_push_subscriptions s ON s.device_id = d.id
          WHERE d.person_id = ? AND d.revoked_at IS NULL ORDER BY d.created_at`,
       )
       .all(person)
@@ -109,7 +106,7 @@ export class AdminPush {
 
   /** The key a browser subscribes with; made the first time it is asked for. */
   publicKey(): Promise<string> {
-    return this.parley.notifier.webpush.publicKey()
+    return this.chat.notifier.webpush.publicKey()
   }
 
   /**
@@ -121,7 +118,7 @@ export class AdminPush {
     keys: { p256dh: string; auth: string }
     name?: string | undefined
   }): PushDevice {
-    const person = this.parley.adminPersonId()
+    const person = this.chat.adminPersonId()
     const name =
       (input.name ?? "")
         .replace(/[<>"\\`\n\r\t]/g, "")
@@ -129,18 +126,18 @@ export class AdminPush {
         .slice(0, 64) || "browser"
     const same = this.db
       .query<{ id: string }, [string, string]>(
-        `SELECT d.id FROM parley_push_subscriptions s JOIN parley_devices d ON d.id = s.device_id
+        `SELECT d.id FROM chat_push_subscriptions s JOIN chat_devices d ON d.id = s.device_id
          WHERE s.endpoint = ? AND d.person_id = ? AND d.revoked_at IS NULL`,
       )
       .get(input.endpoint, person)
-    const id = same?.id ?? this.parley.store.addDevice(person, name).id
+    const id = same?.id ?? this.chat.store.addDevice(person, name).id
     try {
-      this.parley.notifier.subscribe({ personId: person, deviceId: id }, input)
+      this.chat.notifier.subscribe({ personId: person, deviceId: id }, input)
     } catch (error) {
-      if (!same) this.parley.store.revokeDevice(id)
+      if (!same) this.chat.store.revokeDevice(id)
       throw new PushError(error instanceof Error ? error.message : "not a push subscription")
     }
-    if (same) this.db.query("UPDATE parley_devices SET label = ? WHERE id = ?").run(name, id)
+    if (same) this.db.query("UPDATE chat_devices SET label = ? WHERE id = ?").run(name, id)
     const all = this.allKinds()
     all[id] ??= { ...defaultKinds }
     this.saveKinds(all)
@@ -168,17 +165,17 @@ export class AdminPush {
   /** Forgets a device: its subscription and its kinds go. */
   remove(id: string): void {
     this.device(id)
-    this.db.query("DELETE FROM parley_push_subscriptions WHERE device_id = ?").run(id)
-    this.parley.store.revokeDevice(id)
+    this.db.query("DELETE FROM chat_push_subscriptions WHERE device_id = ?").run(id)
+    this.chat.store.revokeDevice(id)
     const all = this.allKinds()
     delete all[id]
     this.saveKinds(all)
   }
 
   /**
-   * Whether parley's notifier sends this to a device: a device of lasso's
-   * takes a bot's ask when it chose `bot_ask`, and nothing else parley sends
-   * (replies have no kind here). Anyone else's device takes what parley sends.
+   * Whether chat's notifier sends this to a device: a device of lasso's
+   * takes a bot's ask when it chose `bot_ask`, and nothing else chat sends
+   * (replies have no kind here). Anyone else's device takes what chat sends.
    */
   accepts(deviceId: string, payload: { readonly type: string }): boolean {
     const kinds = this.kindsOf(deviceId)
@@ -188,11 +185,11 @@ export class AdminPush {
 
   /** Sends a notice to every device that chose its kind; how many took it. */
   async send(kind: PushKind | "test", notice: Notice, only?: string): Promise<number> {
-    const person = this.parley.adminPersonId()
+    const person = this.chat.adminPersonId()
     const subs = this.db
       .query<Sub, [string]>(
-        `SELECT s.device_id, s.endpoint, s.p256dh, s.auth FROM parley_push_subscriptions s
-         JOIN parley_devices d ON d.id = s.device_id WHERE d.person_id = ? AND d.revoked_at IS NULL`,
+        `SELECT s.device_id, s.endpoint, s.p256dh, s.auth FROM chat_push_subscriptions s
+         JOIN chat_devices d ON d.id = s.device_id WHERE d.person_id = ? AND d.revoked_at IS NULL`,
       )
       .all(person)
       .filter(
@@ -201,16 +198,14 @@ export class AdminPush {
       .filter((sub) => kind === "test" || this.kindsOf(sub.device_id)?.[kind])
     let sent = 0
     for (const sub of subs) {
-      const result = await this.parley.notifier.webpush.send(sub, JSON.stringify(notice), {
+      const result = await this.chat.notifier.webpush.send(sub, JSON.stringify(notice), {
         ttl: kind === "agent_permission" ? 600 : 24 * 60 * 60,
         urgent: kind !== "agent_done",
       })
       if (result === "sent") sent++
       // Only a push service saying the subscription is gone removes it.
       if (result === "gone") {
-        this.db
-          .query("DELETE FROM parley_push_subscriptions WHERE device_id = ?")
-          .run(sub.device_id)
+        this.db.query("DELETE FROM chat_push_subscriptions WHERE device_id = ?").run(sub.device_id)
       }
     }
     return sent

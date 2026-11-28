@@ -28,7 +28,7 @@ import {
   reachOf,
   whereOf,
 } from "./fleet.ts"
-import { ask, at } from "./parley.fixtures.ts"
+import { ask, at } from "./chat.fixtures.ts"
 
 const world = (...terminals: Parameters<typeof agents>[0]["terminals"]) => ({ terminals, asks: [] })
 const addresses = (list: ReadonlyArray<{ readonly address: string }>) =>
@@ -126,7 +126,7 @@ describe("an agent's dialog", () => {
 describe("names and groups", () => {
   it("groups by the project label, else the folder, ~ for a home", () => {
     expect(projectOf(terminal("t1", { labels: { "lasso.project": "lasso" } }))).toBe("lasso")
-    expect(projectOf(terminal("t1", { cwd: "/home/stephan/projects/parley" }))).toBe("parley")
+    expect(projectOf(terminal("t1", { cwd: "/home/stephan/projects/chat" }))).toBe("chat")
     expect(folderName("/home/stephan")).toBe("~")
     expect(folderName("/home/stephan/x")).toBe("x")
   })
@@ -203,7 +203,7 @@ describe("bots in the fleet", () => {
     folder: "/home/s/bots/stub",
     machine: null,
     model: null,
-    channel: "parley",
+    channel: "chat",
     args: [],
     ownMcpOnly: true,
     shellSandbox: false,

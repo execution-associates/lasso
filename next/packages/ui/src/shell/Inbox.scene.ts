@@ -19,7 +19,7 @@ import {
   RenderTexture,
 } from "../commands.ts"
 import { blocked } from "../domain/fleet.fixtures.ts"
-import { ask } from "../domain/parley.fixtures.ts"
+import { ask } from "../domain/chat.fixtures.ts"
 import { AppMessage } from "../messages.ts"
 import { nowRoute } from "../routes.ts"
 import { swipeOf } from "./Inbox.ts"

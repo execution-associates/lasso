@@ -82,7 +82,7 @@ export const AppModel = Schema.Struct({
   picks: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   /** Cards answered here whose terminal has not yet moved on: hidden meanwhile, by address and the status they answered. */
   answered: Schema.Record(Schema.String, Schema.String),
-  /** Asks answered here, hidden until parley's word on them arrives. */
+  /** Asks answered here, hidden until chat's word on them arrives. */
   answeredAsks: Schema.Record(Schema.String, Schema.Boolean),
   quietOpen: Schema.Boolean,
   notice: Schema.NullOr(Notice),
@@ -229,7 +229,7 @@ export const heldTerminals = (model: AppModel): ReadonlySet<string> =>
 /**
  * The world as the screen shows it: terminals whose close or park is held
  * are gone already, cards answered here are gone until the terminal moves
- * on, and asks answered here are gone until parley says so.
+ * on, and asks answered here are gone until chat says so.
  */
 export const shownWorld = (model: AppModel): World => {
   const hidden = heldTerminals(model)

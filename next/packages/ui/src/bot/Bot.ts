@@ -2,13 +2,13 @@ import { Command, Router, Subscription, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Bot, BotSpec, Terminal } from "@lasso/protocol"
 import { Effect, Schema, Stream } from "effect"
-import { Ask, BotInfo } from "../domain/parley.ts"
-import { JobsFace } from "../parley/JobsFace.ts"
-import { parleyEvents } from "../parley/stream.ts"
-import { ThreadsFace } from "../parley/ThreadsFace.ts"
+import { Ask, BotInfo } from "../domain/chat.ts"
+import { JobsFace } from "../chat/JobsFace.ts"
+import { chatEvents } from "../chat/stream.ts"
+import { ThreadsFace } from "../chat/ThreadsFace.ts"
 import { AppRoute, BotTab, botRoute, botsRoute, href } from "../routes.ts"
 import { TerminalPane } from "../terminal/TerminalPane.ts"
-import { connectBot, deleteBot, loadParleyBots, saveBot, specOf, startBot } from "./client.ts"
+import { connectBot, deleteBot, loadChatBots, saveBot, specOf, startBot } from "./client.ts"
 import { Button } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { fieldClass } from "../ui/Field.ts"
@@ -24,11 +24,11 @@ export const BotState = Schema.Literals(["running", "stopped", "needs-you", "sta
 export type BotState = typeof BotState.Type
 
 export const BotPageMessage = UiSchema.TaggedEnum({
-  SucceededLoadParleyBots: { bots: Schema.Array(BotInfo) },
-  FailedLoadParleyBots: { absent: Schema.Boolean },
+  SucceededLoadChatBots: { bots: Schema.Array(BotInfo) },
+  FailedLoadChatBots: { absent: Schema.Boolean },
   ChangedPresence: { connected: Schema.Boolean, lastSeen: Schema.NullOr(Schema.String) },
   ClickedConnect: {},
-  SucceededConnectBot: { parley: Schema.Boolean },
+  SucceededConnectBot: { chat: Schema.Boolean },
   FailedConnectBot: { reason: Schema.String },
   ClickedStart: {},
   CompletedStartBot: { reason: Schema.NullOr(Schema.String) },
@@ -57,7 +57,7 @@ export const BotPageEvents = UiSchema.TaggedEnum({
   OpenedMenu: { x: Schema.Number, y: Schema.Number, folded: Schema.Boolean },
   /** The Threads toggle, or the drawer's Close or scrim. */
   ToggledThreads: {},
-  /** Parley's word on an ask the person acted on here, so Now updates. */
+  /** Chat's word on an ask the person acted on here, so Now updates. */
   SettledAsk: { ask: Ask },
   /** The bot was saved, started, restarted or deleted: the shell reads /api/bots again. */
   ChangedBot: {},
@@ -65,17 +65,17 @@ export const BotPageEvents = UiSchema.TaggedEnum({
   Noticed: { text: Schema.String },
 })
 
-/** Reads which bots have an inbox in parley. A lasso with no parley answers 404. */
-export const LoadParleyBots = Command.make("bot/LoadParleyBots", {}, () =>
+/** Reads which bots have an inbox in chat. A lasso with no chat answers 404. */
+export const LoadChatBots = Command.make("bot/LoadChatBots", {}, () =>
   Effect.promise(async () => {
-    const read = await loadParleyBots()
+    const read = await loadChatBots()
     return read.ok
-      ? BotPageMessage.SucceededLoadParleyBots({ bots: read.value })
-      : BotPageMessage.FailedLoadParleyBots({ absent: read.absent })
+      ? BotPageMessage.SucceededLoadChatBots({ bots: read.value })
+      : BotPageMessage.FailedLoadChatBots({ absent: read.absent })
   }),
 )
 
-/** Has lasso make the bot's parley inbox and write it into the folder's `.mcp.json`. */
+/** Has lasso make the bot's chat inbox and write it into the folder's `.mcp.json`. */
 export const ConnectBot = Command.make(
   "bot/ConnectBot",
   { args: { name: Schema.String } },
@@ -83,7 +83,7 @@ export const ConnectBot = Command.make(
     Effect.promise(async () => {
       const done = await connectBot(name)
       return done.ok
-        ? BotPageMessage.SucceededConnectBot({ parley: done.value.parley })
+        ? BotPageMessage.SucceededConnectBot({ chat: done.value.chat })
         : BotPageMessage.FailedConnectBot({ reason: done.reason })
     }),
 )
@@ -144,9 +144,9 @@ const BotPageProps = Schema.Struct({
 })
 
 const BotPageModel = Schema.Struct({
-  /** Whether lasso has a parley at all; not known until it first answers. */
-  parley: Schema.Literals(["unknown", "absent", "present"]),
-  /** The bot's inbox in parley, when it has one. */
+  /** Whether lasso has a chat at all; not known until it first answers. */
+  chat: Schema.Literals(["unknown", "absent", "present"]),
+  /** The bot's inbox in chat, when it has one. */
   inbox: Schema.NullOr(BotInfo),
   connecting: Schema.Boolean,
   starting: Schema.Boolean,
@@ -183,23 +183,23 @@ export const BotPage = Html.component({
 }).make({
   init: ($) =>
     $.set({
-      parley: "unknown",
+      chat: "unknown",
       inbox: null,
       connecting: false,
       starting: false,
       saving: null,
       confirming: null,
       error: null,
-    }).run(LoadParleyBots.make()),
+    }).run(LoadChatBots.make()),
   update: {
-    SucceededLoadParleyBots: ($, { bots }) =>
+    SucceededLoadChatBots: ($, { bots }) =>
       $.evolve({
-        parley: "present",
+        chat: "present",
         inbox: bots.find((one) => one.name === $.props.bot.name) ?? null,
       }),
-    // No parley, or one that is not answering: either way there is no chat to show now.
-    FailedLoadParleyBots: ($, { absent }) =>
-      $.evolve({ parley: (was) => (absent ? "absent" : was === "unknown" ? "present" : was) }),
+    // No chat, or one that is not answering: either way there is no chat to show now.
+    FailedLoadChatBots: ($, { absent }) =>
+      $.evolve({ chat: (was) => (absent ? "absent" : was === "unknown" ? "present" : was) }),
     ChangedPresence: ($, { connected, lastSeen }) =>
       $.evolve({
         inbox: (inbox) =>
@@ -215,13 +215,13 @@ export const BotPage = Html.component({
         : $.evolve({ connecting: true, error: null }).run(
             ConnectBot.make({ name: $.props.bot.name }),
           ),
-    SucceededConnectBot: ($, { parley }) =>
+    SucceededConnectBot: ($, { chat }) =>
       $.evolve({ connecting: false })
-        .run(LoadParleyBots.make())
+        .run(LoadChatBots.make())
         .emit(BotPageEvents.ChangedBot())
         .emit(
           BotPageEvents.Noticed({
-            text: parley
+            text: chat
               ? `${$.props.bot.name} is connected to lasso's chat. It loads it at its next start.`
               : "Nothing was connected: this lasso has no chat for bots.",
           }),
@@ -306,7 +306,7 @@ export const BotPage = Html.component({
   subscriptions: ({ props, model }) => [
     model.inbox !== null &&
       Subscription.make("presence", props.bot.name, (name) =>
-        parleyEvents.pipe(
+        chatEvents.pipe(
           Stream.map((event) =>
             event.type === "bot_presence" && event.bot === name
               ? BotPageMessage.ChangedPresence({
@@ -335,9 +335,9 @@ export const BotPage = Html.component({
           "empty work-empty no-inbox flex max-w-prose flex-col items-start gap-3 text-13 text-muted",
         )
         .children(
-          model.parley === "unknown"
+          model.chat === "unknown"
             ? h.p.children("Reading…")
-            : model.parley === "absent"
+            : model.chat === "absent"
               ? h.p.children(`This lasso has no chat for bots, so ${name} has no ${what}.`)
               : [
                   h.p.children(
@@ -487,7 +487,7 @@ export const BotPage = Html.component({
                       .children("No fallbacks"),
                   ),
               ),
-              model.parley === "present" &&
+              model.chat === "present" &&
                 !hasInbox &&
                 FormRow(
                   h,

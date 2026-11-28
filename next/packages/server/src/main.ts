@@ -6,7 +6,7 @@ import { stat } from "node:fs/promises"
 import { dirname } from "node:path"
 import type { BotSpec, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
-import { actionTools, parleyTools, serveAction } from "./actions.ts"
+import { actionTools, chatTools, serveAction } from "./actions.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions } from "./api-terminals.ts"
 import { Access, publicHostname } from "./cloudflare.ts"
@@ -19,7 +19,7 @@ import { serveLlm } from "./llm/gateway.ts"
 import { Namer } from "./naming.ts"
 import { mcpAdmitted, serveMcp } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
-import { Parley } from "./parley.ts"
+import { Chat } from "./chat.ts"
 import { Projects } from "./projects.ts"
 import { AdminPush, AgentNotices } from "./push.ts"
 import { ProvisionError, type ProvisionSettings } from "./provision.ts"
@@ -106,20 +106,17 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
   })
 
 const store = openStore()
-// Parley lives in lasso's database. A deployed parley's file is imported once,
-// at the first start that names it.
-const parley: Parley = new Parley({
+// The chat between people and bots lives in lasso's database.
+const chat: Chat = new Chat({
   db: store,
   dataDir: stateDir(),
-  importFrom: process.env.LASSO_IMPORT_PARLEY_DB || undefined,
-  importData: process.env.LASSO_IMPORT_PARLEY_DATA || undefined,
   adminPerson: process.env.LASSO_ADMIN_PERSON || undefined,
   ...(process.env.LASSO_VAPID_SUBJECT ? { vapidSubject: process.env.LASSO_VAPID_SUBJECT } : {}),
   // The admin's devices choose by kind; a bot's ask is `bot_ask`.
   deviceAccepts: (deviceId, payload): boolean => adminPush.accepts(deviceId, payload),
   log: (line) => console.log(line),
 })
-const adminPush: AdminPush = new AdminPush(parley)
+const adminPush: AdminPush = new AdminPush(chat)
 const parkedAgents = new ParkedAgents(store)
 const seen = new Seen(store)
 
@@ -193,16 +190,16 @@ const bots = new Bots(store, {
 setInterval(() => void bots.tick(), 5000)
 
 /**
- * `parley-relay`, which a bot's `.mcp.json` runs: `LASSO_RELAY`, else beside a
+ * `lasso-chat-relay`, which a bot's `.mcp.json` runs: `LASSO_RELAY`, else beside a
  * release binary, else what `mise run build` left in this checkout's `dist/`.
  */
 const relayPath = (): string => {
   if (process.env.LASSO_RELAY) return process.env.LASSO_RELAY
-  const beside = join(dirname(process.execPath), "parley-relay")
-  return existsSync(beside) ? beside : join(import.meta.dir, "../../../dist/parley-relay")
+  const beside = join(dirname(process.execPath), "lasso-chat-relay")
+  return existsSync(beside) ? beside : join(import.meta.dir, "../../../dist/lasso-chat-relay")
 }
 
-// What connecting a bot needs, read when it is asked for: parley's inbox,
+// What connecting a bot needs, read when it is asked for: chat's inbox,
 // made here, and where the bot's relay reaches this lasso; gate's admin API
 // and token, and where a bot's own session reaches gate.
 async function provisionSettings(): Promise<ProvisionSettings> {
@@ -210,12 +207,12 @@ async function provisionSettings(): Promise<ProvisionSettings> {
   const relay = relayPath()
   if (!existsSync(relay)) {
     throw new ProvisionError(
-      `no parley-relay at ${relay}: build it (mise run build) or set LASSO_RELAY`,
+      `no lasso-chat-relay at ${relay}: build it (mise run build) or set LASSO_RELAY`,
     )
   }
-  const settings: { parley: ProvisionSettings["parley"]; gate?: ProvisionSettings["gate"] } = {
-    parley: {
-      inbox: (name, keep) => parley.inbox(name, keep),
+  const settings: { chat: ProvisionSettings["chat"]; gate?: ProvisionSettings["gate"] } = {
+    chat: {
+      inbox: (name, keep) => chat.inbox(name, keep),
       url: `http://127.0.0.1:${server.port}`,
       // On another machine, its ssh connection's RemoteForward of the bots listener.
       remoteUrl: botsServer ? `http://127.0.0.1:${botsServer.port}` : undefined,
@@ -270,10 +267,10 @@ const deps: ApiDeps = {
   naming: new Namer({ store, log: (line) => console.log(line) }),
 }
 const actions = lassoActions(deps)
-// One tool per action: lasso's, then parley's, served through /api/parley.
+// One tool per action: lasso's, then chat's, served through /api/chat.
 const mcpTools = [
   ...actionTools(actions),
-  ...parleyTools((request, rest) => parley.serveAdmin(request, rest)),
+  ...chatTools((request, rest) => chat.serveAdmin(request, rest)),
 ]
 
 // A question dialog's questions, read from the session's transcript once
@@ -356,7 +353,7 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
 // at: every request there must carry an assertion Cloudflare Access signed.
 // `bots` is the one port a bot on another machine reaches (its ssh
 // connection forwards it back here): it serves only what
-// a bot reaches with its own token (parley's relay wire, its MCP, its API and
+// a bot reaches with its own token (chat's relay wire, its MCP, its API and
 // jobs' webhooks), so a bot elsewhere never reaches the rest of lasso.
 // The role comes from the socket a request arrived on, never from a header.
 type Role = "local" | "access" | "bots"
@@ -384,13 +381,13 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       const url = new URL(request.url)
       // What a bot reaches with its own token, on this machine's listeners.
       if (role !== "access") {
-        const forBot = parley.serveBot(request, url)
+        const forBot = chat.serveBot(request, url)
         if (forBot) return forBot
       }
       if (role === "bots") return new Response("not found", { status: 404 })
-      // Parley's People API, as lasso's administrator: whoever this listener admits.
-      if (url.pathname === "/api/parley" || url.pathname.startsWith("/api/parley/")) {
-        return parley.serveAdmin(request, url.pathname.slice("/api/parley".length))
+      // Chat's People API, as lasso's administrator: whoever this listener admits.
+      if (url.pathname === "/api/chat" || url.pathname.startsWith("/api/chat/")) {
+        return chat.serveAdmin(request, url.pathname.slice("/api/chat".length))
       }
 
       if (url.pathname === "/ws/term") {

@@ -18,7 +18,7 @@ const bot = (folder: string, more: Partial<BotSpec> = {}): BotSpec => ({
   ...more,
 })
 
-/** Gate's admin API, faked; parley's inbox, an in-process function. */
+/** Gate's admin API, faked; chat's inbox, an in-process function. */
 function services() {
   const calls: Array<string> = []
   const known = new Set<string>()
@@ -58,7 +58,7 @@ const settings = (
   inbox: (name: string, keep?: string) => string,
   remoteUrl?: string,
 ): ProvisionSettings => ({
-  parley: { inbox, url: "http://127.0.0.1:8390", remoteUrl, relay },
+  chat: { inbox, url: "http://127.0.0.1:8390", remoteUrl, relay },
   gate: {
     admin: "http://127.0.0.1:8731/admin/v1",
     token: "ga_admin",
@@ -75,19 +75,19 @@ test("connecting writes both entries, keeps the bot's own, and points the relay 
   const { calls, fetcher, inbox, inboxes } = services()
   const done = await connectBot(
     bot(folder),
-    settings("/opt/lasso/parley-relay", inbox),
+    settings("/opt/lasso/lasso-chat-relay", inbox),
     localFolder(folder),
     fetcher,
   )
-  expect(done).toEqual({ parley: true, gate: true })
+  expect(done).toEqual({ chat: true, gate: true })
 
   const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
   expect(file.other).toBe(1)
   expect(file.mcpServers.mine).toEqual({ command: "x" })
-  expect(file.mcpServers.parley).toEqual({
-    command: "/opt/lasso/parley-relay",
+  expect(file.mcpServers["lasso-chat"]).toEqual({
+    command: "/opt/lasso/lasso-chat-relay",
     args: [],
-    env: { PARLEY_URL: "http://127.0.0.1:8390", PARLEY_BOT_TOKEN: "pb_1" },
+    env: { LASSO_CHAT_URL: "http://127.0.0.1:8390", LASSO_CHAT_TOKEN: "pb_1" },
   })
   expect(file.mcpServers.gate).toEqual({
     type: "http",
@@ -111,32 +111,35 @@ test("connecting again keeps both tokens and changes nothing", async () => {
   expect(inboxes.at(-1)).toEqual({ name: "jess", keep: "pb_1" })
 })
 
-test("a relay that pointed at a standalone parley is moved to lasso, with its token", async () => {
+test("an entry under the chat's former name is moved to lasso-chat, with its token", async () => {
   const folder = await mkdtemp(join(tmpdir(), "lasso-provision-"))
   const { fetcher, inbox, valid } = services()
-  valid.add("pb_imported")
+  valid.add("pb_kept")
   await writeFile(
     join(folder, ".mcp.json"),
     JSON.stringify({
       mcpServers: {
         parley: {
           command: "/usr/local/bin/parley-relay",
-          env: { PARLEY_URL: "http://127.0.0.1:8787", PARLEY_BOT_TOKEN: "pb_imported" },
+          env: { PARLEY_URL: "http://127.0.0.1:8787", PARLEY_BOT_TOKEN: "pb_kept" },
         },
+        mine: { command: "my-server" },
       },
     }),
   )
   await connectBot(
     bot(folder),
-    settings("/opt/lasso/parley-relay", inbox),
+    settings("/opt/lasso/lasso-chat-relay", inbox),
     localFolder(folder),
     fetcher,
   )
   const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
-  expect(file.mcpServers.parley).toEqual({
-    command: "/opt/lasso/parley-relay",
+  expect(file.mcpServers.parley).toBeUndefined()
+  expect(file.mcpServers.mine).toEqual({ command: "my-server" })
+  expect(file.mcpServers["lasso-chat"]).toEqual({
+    command: "/opt/lasso/lasso-chat-relay",
     args: [],
-    env: { PARLEY_URL: "http://127.0.0.1:8390", PARLEY_BOT_TOKEN: "pb_imported" },
+    env: { LASSO_CHAT_URL: "http://127.0.0.1:8390", LASSO_CHAT_TOKEN: "pb_kept" },
   })
 })
 
@@ -146,11 +149,11 @@ test("a token that is no longer the bot's is replaced, and gate's too when its e
   known.add("8731:jess")
   await writeFile(
     join(folder, ".mcp.json"),
-    JSON.stringify({ mcpServers: { parley: { env: { PARLEY_BOT_TOKEN: "pb_stale" } } } }),
+    JSON.stringify({ mcpServers: { "lasso-chat": { env: { LASSO_CHAT_TOKEN: "pb_stale" } } } }),
   )
   await connectBot(bot(folder), settings("/x", inbox), localFolder(folder), fetcher)
   const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
-  expect(file.mcpServers.parley.env.PARLEY_BOT_TOKEN).toBe("pb_1")
+  expect(file.mcpServers["lasso-chat"].env.LASSO_CHAT_TOKEN).toBe("pb_1")
   expect(file.mcpServers.gate.headers.Authorization).toBe("Bearer gtok-1")
 })
 
@@ -167,11 +170,11 @@ test("a bot on another machine carries the relay in its folder there and reaches
     there,
     fetcher,
   )
-  expect(done).toEqual({ parley: true, gate: true })
+  expect(done).toEqual({ chat: true, gate: true })
   const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
-  expect(file.mcpServers.parley.command).toBe(`${folder}/.lasso/parley-relay`)
-  expect(file.mcpServers.parley.env.PARLEY_URL).toBe("http://127.0.0.1:8397")
-  expect((await stat(join(folder, ".lasso", "parley-relay"))).mode & 0o111).not.toBe(0)
+  expect(file.mcpServers["lasso-chat"].command).toBe(`${folder}/.lasso/lasso-chat-relay`)
+  expect(file.mcpServers["lasso-chat"].env.LASSO_CHAT_URL).toBe("http://127.0.0.1:8397")
+  expect((await stat(join(folder, ".lasso", "lasso-chat-relay"))).mode & 0o111).not.toBe(0)
   expect((await stat(join(folder, ".mcp.json"))).mode & 0o777).toBe(0o600)
 })
 
@@ -194,7 +197,7 @@ test("only what is configured is connected", async () => {
   const { fetcher, inbox } = services()
   const { gate } = settings("/x", inbox)
   expect(await connectBot(bot(folder), { gate }, localFolder(folder), fetcher)).toEqual({
-    parley: false,
+    chat: false,
     gate: true,
   })
 })

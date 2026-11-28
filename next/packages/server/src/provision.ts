@@ -1,4 +1,4 @@
-// Connecting a bot: its inbox in parley (lasso's own, in-process), its agent
+// Connecting a bot: its inbox in chat (lasso's own, in-process), its agent
 // in gate, and the two entries in its folder's `.mcp.json` that make its
 // session use them. A token is given once, at creation; lasso writes it into
 // the bot's own `.mcp.json` (mode 600) and keeps no copy. When the entry is
@@ -19,7 +19,7 @@ export interface Service {
 }
 
 export interface ProvisionSettings {
-  readonly parley?:
+  readonly chat?:
     | {
         /**
          * Makes the bot's inbox, owned by lasso's administrator, and answers
@@ -34,7 +34,7 @@ export interface ProvisionSettings {
          * Absent when there is none.
          */
         readonly remoteUrl?: string | undefined
-        /** `parley-relay` on this machine. */
+        /** `lasso-chat-relay` on this machine. */
         readonly relay: string
       }
     | undefined
@@ -120,14 +120,24 @@ const readMcp = async (folder: BotFolder): Promise<McpFile> => {
   }
 }
 
+/** The MCP server a bot's chat is in its `.mcp.json`, and the channel its session loads. */
+export const chatServer = "lasso-chat"
+/**
+ * The name the same server had before it was lasso-chat. An entry of that
+ * name that lasso wrote (its relay, its token) is moved over on the next
+ * connect, keeping its token; anything else of that name is the bot's own.
+ */
+const formerChatServer = "parley"
+const formerTokenVar = "PARLEY_BOT_TOKEN"
+
 export interface Connected {
-  readonly parley: boolean
+  readonly chat: boolean
   readonly gate: boolean
 }
 
 /**
- * Connects a bot to parley and gate, whichever are configured. A gate entry
- * already in the bot's `.mcp.json` is left as it is; a parley entry is
+ * Connects a bot to chat and gate, whichever are configured. A gate entry
+ * already in the bot's `.mcp.json` is left as it is; a chat entry is
  * written again with the token it holds, while that token is still the bot's,
  * so connecting twice replaces no token and moves a relay to this lasso.
  * Every other entry of the file is the bot's own and is kept.
@@ -142,9 +152,9 @@ export async function connectBot(
   const servers = { ...file.mcpServers }
   const remote = bot.machine !== null
 
-  if (settings.parley) {
-    const parley = settings.parley
-    const url = remote ? parley.remoteUrl : parley.url
+  if (settings.chat) {
+    const chat = settings.chat
+    const url = remote ? chat.remoteUrl : chat.url
     if (!url) {
       throw new ProvisionError(
         "a bot on another machine reaches lasso through its bots listener: set LASSO_LISTEN_BOTS",
@@ -152,19 +162,30 @@ export async function connectBot(
     }
     // An entry already there keeps its token while that is still the bot's,
     // and is pointed at this lasso: connecting again is how a relay moves.
-    const had = servers.parley?.env as Record<string, unknown> | undefined
-    const held = typeof had?.PARLEY_BOT_TOKEN === "string" ? had.PARLEY_BOT_TOKEN : undefined
-    const token = parley.inbox(bot.name, held)
-    let command = parley.relay
+    const former = servers[formerChatServer] as { command?: unknown; env?: unknown } | undefined
+    const formerIsOurs =
+      typeof former?.command === "string" && /(parley|lasso-chat)-relay$/.test(former.command)
+    const had = (servers[chatServer]?.env ?? (formerIsOurs ? former?.env : undefined)) as
+      | Record<string, unknown>
+      | undefined
+    const heldToken = had?.LASSO_CHAT_TOKEN ?? had?.[formerTokenVar]
+    const held = typeof heldToken === "string" ? heldToken : undefined
+    if (formerIsOurs) delete servers[formerChatServer]
+    const token = chat.inbox(bot.name, held)
+    let command = chat.relay
     if (remote) {
       // The relay is this machine's build; on another machine it travels in the bot's folder.
-      await folder.write(".lasso/parley-relay", new Uint8Array(await readFile(parley.relay)), 0o755)
-      command = `${folder.path.replace(/\/+$/, "")}/.lasso/parley-relay`
+      await folder.write(
+        ".lasso/lasso-chat-relay",
+        new Uint8Array(await readFile(chat.relay)),
+        0o755,
+      )
+      command = `${folder.path.replace(/\/+$/, "")}/.lasso/lasso-chat-relay`
     }
-    servers.parley = {
+    servers[chatServer] = {
       command,
       args: [],
-      env: { PARLEY_URL: url, PARLEY_BOT_TOKEN: token },
+      env: { LASSO_CHAT_URL: url, LASSO_CHAT_TOKEN: token },
     }
   }
 
@@ -185,5 +206,5 @@ export async function connectBot(
     `${JSON.stringify({ ...file, mcpServers: servers }, null, 2)}\n`,
     0o600,
   )
-  return { parley: servers.parley !== undefined, gate: servers.gate !== undefined }
+  return { chat: servers[chatServer] !== undefined, gate: servers.gate !== undefined }
 }

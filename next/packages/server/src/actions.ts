@@ -2,14 +2,14 @@
 // sentence, the `/api` route it is served at, the schema of its arguments,
 // and a plain function. The same table is served as `/api` routes and as
 // lasso's MCP tools, so a tool does exactly what the route does: the same
-// checks, the same refusals. Parley's actions are its own table
-// (`@parley/server`'s `personActions`), served the same two ways.
+// checks, the same refusals. Chat's actions are its own table
+// (`@lasso/chat-server`'s `personActions`), served the same two ways.
 //
 // A route's arguments are its path parameters, its query and its JSON body,
 // as one object; a tool's are that object. Streams and file bytes are not
 // actions (they are not one answer to one call) and stay routes of their own,
 // each named in `notActions` with the reason.
-import { personActions } from "@parley/server"
+import { personActions } from "@lasso/chat-server"
 import { Schema } from "effect"
 import type { Tool } from "./mcp.ts"
 
@@ -69,8 +69,8 @@ export function action(spec: LassoAction): LassoAction {
  */
 export const notActions: ReadonlyArray<{ readonly path: string; readonly why: string }> = [
   { path: "fleet", why: "with Accept: text/event-stream it is the fleet's live stream" },
-  { path: "parley/stream", why: "parley's live stream of events" },
-  { path: "parley/attachments", why: "a file's bytes, up or down" },
+  { path: "chat/stream", why: "chat's live stream of events" },
+  { path: "chat/attachments", why: "a file's bytes, up or down" },
   { path: "gate", why: "gate's own admin API, passed through; gate retires (TASKS Decisions)" },
 ]
 
@@ -190,18 +190,18 @@ export function actionTools(actions: ReadonlyArray<LassoAction>): ReadonlyArray<
   }))
 }
 
-/** Parley's People API, below `/api/parley/`, as lasso's administrator. */
-export type ParleyDoor = (request: Request, rest: string) => Promise<Response>
+/** Chat's People API, below `/api/chat/`, as lasso's administrator. */
+export type ChatDoor = (request: Request, rest: string) => Promise<Response>
 
-/** The tool name of one of parley's actions. */
-export const parleyToolName = (name: string): string => `parley_${name}`
+/** The tool name of one of chat's actions. */
+export const chatToolName = (name: string): string => `chat_${name}`
 
 /**
- * Parley's person actions as tools, each served through `/api/parley` itself,
+ * Chat's person actions as tools, each served through `/api/chat` itself,
  * so a tool and the route are one code path. A tool's arguments are the
  * route's path parameters, its query and its body's fields.
  */
-export function parleyTools(door: ParleyDoor): ReadonlyArray<Tool> {
+export function chatTools(door: ChatDoor): ReadonlyArray<Tool> {
   return personActions.map((one) => {
     const params = one.path
       .split("/")
@@ -216,8 +216,8 @@ export function parleyTools(door: ParleyDoor): ReadonlyArray<Tool> {
       ...bodyFields,
     })
     return {
-      name: parleyToolName(one.name),
-      description: `Parley, as lasso's administrator: ${one.description}`,
+      name: chatToolName(one.name),
+      description: `Chat, as lasso's administrator: ${one.description}`,
       inputSchema: inputSchema(input),
       run: async (args) => {
         const path = one.path
@@ -235,7 +235,7 @@ export function parleyTools(door: ParleyDoor): ReadonlyArray<Tool> {
           if (!params.includes(key) && !query.includes(key)) sent[key] = value
         }
         const payload = body && !body.fields ? sent.body : sent
-        const url = `http://lasso.internal/api/parley/${path}${search.size > 0 ? `?${search}` : ""}`
+        const url = `http://lasso.internal/api/chat/${path}${search.size > 0 ? `?${search}` : ""}`
         const answer = await door(
           new Request(url, {
             method: one.method,

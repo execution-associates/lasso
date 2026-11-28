@@ -12,9 +12,9 @@ set -euo pipefail
 withdraw=0
 if [ "${1:-}" = "--withdraw" ]; then withdraw=1; shift; fi
 folder=${1:-$HOME/bots/eba}
-url=${PARLEY_URL:-http://127.0.0.1:8397}
-token=$(jq -r '.mcpServers.parley.env.PARLEY_BOT_TOKEN // empty' "$folder/.mcp.json")
-[ -n "$token" ] || { echo "no parley token in $folder/.mcp.json" >&2; exit 1; }
+url=${LASSO_CHAT_URL:-http://127.0.0.1:8397}
+token=$(jq -r '.mcpServers.chat.env.LASSO_CHAT_TOKEN // empty' "$folder/.mcp.json")
+[ -n "$token" ] || { echo "no chat token in $folder/.mcp.json" >&2; exit 1; }
 
 post() {
   curl -fsS -X POST "$url/bot/v1/$1" -H 'content-type: application/json' \

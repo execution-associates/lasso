@@ -18,7 +18,7 @@ type Preview = { readonly cron: string; readonly zone: string }
 
 type Scene = Effect.Success<ReturnType<typeof HtmlScene.make<typeof JobForm>>>
 
-/** Answers every preview parley was asked for, and returns what the last one asked. */
+/** Answers every preview chat was asked for, and returns what the last one asked. */
 const previews = (s: Scene): Preview | undefined => {
   let last: Preview | undefined
   while (s.pending.some((run) => run.command.name === PreviewSchedule.name)) {
@@ -46,7 +46,7 @@ const made: JobRow = {
 }
 
 describe("JobForm", () => {
-  it.effect("plain words become cron, and parley says when it fires next on the job's clock", () =>
+  it.effect("plain words become cron, and chat says when it fires next on the job's clock", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(JobForm, { bot: "stub" })
       s.click(button("Add a job"))
@@ -65,7 +65,7 @@ describe("JobForm", () => {
     }),
   )
 
-  it.effect("a watch sends its command; the form closes once parley has the job", () =>
+  it.effect("a watch sends its command; the form closes once chat has the job", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(JobForm, { bot: "stub" })
       s.click(button("Add a job"))

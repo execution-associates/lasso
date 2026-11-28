@@ -1,5 +1,5 @@
 // The bot page's requests that the shared client does not make: saving a
-// bot's settings, connecting it to parley, restarting it, and the Setup
+// bot's settings, connecting it to chat, restarting it, and the Setup
 // sections the server does not serve yet. Functions marked OWED call an
 // endpoint the server will have; until it does they answer `absent` (a 404)
 // and the section says "not available yet".
@@ -8,7 +8,7 @@ import { BotEnvEntry, BotMcpServer, BotSpec } from "@lasso/protocol"
 export { BotEnvEntry, BotMcpServer }
 import { Schema } from "effect"
 import { type Answer, request } from "../api.ts"
-import { BotsAnswer } from "../domain/parley.ts"
+import { BotsAnswer } from "../domain/chat.ts"
 
 /** What a request came back as: its value, nothing because the endpoint is not there, or why not. */
 export type Reply<A> =
@@ -69,12 +69,12 @@ export const restartBot = async (name: string): Promise<Reply<undefined>> => {
 export const deleteBot = (name: string) => call(ignore)("DELETE", bot(name))
 
 const Connected = Schema.Struct({
-  connected: Schema.Struct({ parley: Schema.Boolean, gate: Schema.Boolean }),
+  connected: Schema.Struct({ chat: Schema.Boolean, gate: Schema.Boolean }),
 })
 
 /**
- * POST /api/bots/:name/connect -> {connected: {parley, gate}}: lasso makes
- * the bot's parley inbox and writes it into the folder's `.mcp.json`.
+ * POST /api/bots/:name/connect -> {connected: {chat, gate}}: lasso makes
+ * the bot's chat inbox and writes it into the folder's `.mcp.json`.
  */
 export const connectBot = (name: string) =>
   call((body) => Schema.decodeUnknownSync(Connected)(body).connected)(
@@ -82,9 +82,9 @@ export const connectBot = (name: string) =>
     `${bot(name)}/connect`,
   )
 
-/** GET /api/parley/bots -> {bots: [{name, connected, last_seen_at?}]}: the bots with an inbox. 404 when lasso has no parley. */
-export const loadParleyBots = () =>
-  call((body) => Schema.decodeUnknownSync(BotsAnswer)(body).bots)("GET", "/api/parley/bots")
+/** GET /api/chat/bots -> {bots: [{name, connected, last_seen_at?}]}: the bots with an inbox. 404 when lasso has no chat. */
+export const loadChatBots = () =>
+  call((body) => Schema.decodeUnknownSync(BotsAnswer)(body).bots)("GET", "/api/chat/bots")
 
 // ------------------------------------------------------------ environment
 

@@ -1,0 +1,361 @@
+/**
+ * What is the relay's own: reconnecting, a server that goes away and comes
+ * back, a second relay taking over, version skew, and Claude Code connecting
+ * over HTTP with no relay at all.
+ */
+import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { type Harness, harness, world } from "../../server/test/helpers.ts"
+import { type ChannelEvent, relayBinary, spawnChannel } from "./spawn.ts"
+
+// Built once before the first test starts its clock: a cold Go cache takes longer than a test may.
+beforeAll(() => void relayBinary(), 180_000)
+
+let h: Harness
+let w: ReturnType<typeof world>
+let botDir: string
+const channels: { close(): Promise<void> }[] = []
+beforeEach(() => {
+  h = harness()
+  w = world(h)
+  botDir = mkdtempSync(join(tmpdir(), "chat-bot-"))
+})
+afterEach(async () => {
+  for (const c of channels.splice(0)) await c.close().catch(() => {})
+  await h.close()
+  rmSync(botDir, { recursive: true, force: true })
+})
+const relay = async (start: { list?: boolean } = {}) => {
+  const c = await spawnChannel(h.url, w.jess.token, botDir, start)
+  channels.push(c)
+  return c
+}
+const until = async (check: () => boolean | Promise<boolean>, ms = 8000) => {
+  const deadline = Date.now() + ms
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error("that did not happen in time")
+    await Bun.sleep(25)
+  }
+}
+const states = async (thread: string) =>
+  (await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)).json.messages
+    .filter((m: any) => m.role === "person")
+    .map((m: any) => `${m.text}:${m.state}`)
+/** Everything a relay hands over in `ms`, in order. */
+async function drain(c: { next(ms?: number): Promise<ChannelEvent> }, ms: number) {
+  const got: string[] = []
+  for (;;) {
+    try {
+      got.push((await c.next(ms)).content)
+    } catch {
+      return got
+    }
+  }
+}
+const raw = (
+  path: string,
+  { relay, session, ...init }: RequestInit & { relay?: string; session?: string } = {},
+) =>
+  fetch(h.url + path, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${w.jess.token}`,
+      "Lasso-Chat-Relay-Protocol": relay ?? "1.0",
+      "Lasso-Chat-Relay-Session": session ?? "raw-session-1",
+      ...(init.headers as Record<string, string> | undefined),
+    },
+  })
+const rpc = (method: string, params: unknown, more: { relay?: string; session?: string } = {}) =>
+  raw("/relay/v1/rpc", {
+    method: "POST",
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    ...more,
+  }).then(async (r) => ({ status: r.status, json: (await r.json()) as any }))
+
+describe("a relay that comes and goes", () => {
+  test("what was sent while no relay was there arrives when one connects", async () => {
+    const thread = await w.mainThread(w.annToken, "jess")
+    await w.send(w.annToken, thread, "one")
+    await w.send(w.annToken, thread, "two")
+    expect(await states(thread)).toEqual(["one:queued", "two:queued"])
+    const c = await relay()
+    expect(await drain(c, 1500)).toEqual(["one", "two"])
+    expect(await states(thread)).toEqual(["one:delivered", "two:delivered"])
+  })
+
+  test("an event a dead relay was handed and never confirmed is delivered again by the next one", async () => {
+    const thread = await w.mainThread(w.annToken, "jess")
+    await w.send(w.annToken, thread, "held by the dead one")
+    // A session that took the event and died before it said so.
+    const lost = await h.claim(w.jess.token, "session-that-died")
+    expect(lost?.content).toBe("held by the dead one")
+
+    const first = await relay()
+    const again = await first.next()
+    expect(again.content).toBe("held by the dead one")
+    // A fresh key: the dead session's no longer opens the thread.
+    expect(again.meta.reply_token).not.toBe(lost?.meta.reply_token)
+    expect(
+      (
+        await first.tool("reply", {
+          thread_id: thread,
+          reply_token: lost?.meta.reply_token,
+          text: "x",
+        })
+      ).isError,
+    ).toBe(true)
+
+    // The relay itself is restarted mid-conversation: what comes next reaches the new one, once.
+    await first.close()
+    channels.length = 0
+    await w.send(w.annToken, thread, "after the restart")
+    const second = await relay()
+    expect(await drain(second, 1500)).toEqual(["after the restart"])
+    const reply = await second.tool("reply", {
+      thread_id: thread,
+      reply_token: again.meta.reply_token,
+      text: "Still here.",
+    })
+    expect(reply.isError).toBe(false)
+  })
+
+  test("a second relay for the same bot takes over, as a restarted channel does", async () => {
+    const thread = await w.mainThread(w.annToken, "jess")
+    const first = await relay()
+    await w.send(w.annToken, thread, "to the first")
+    expect((await first.next()).content).toBe("to the first")
+
+    const second = await relay()
+    await until(() => first.stderr().includes("another session for this bot connected"))
+    await w.send(w.annToken, thread, "to whoever holds the bot")
+    expect((await second.next()).content).toBe("to whoever holds the bot")
+    await expect(first.next(500)).rejects.toThrow()
+    // The one that was replaced still answers its session's tool calls.
+    expect((await first.tool("job_list", {})).isError).toBe(false)
+  })
+})
+
+describe("a server that goes away and comes back", () => {
+  test("the stdio side stays alive, and no event is lost or delivered twice", async () => {
+    const thread = await w.mainThread(w.annToken, "jess")
+    const c = await relay()
+    await w.send(w.annToken, thread, "before")
+    const before = await c.next()
+    expect(before.content).toBe("before")
+    await until(async () => (await states(thread))[0] === "before:delivered")
+
+    await h.down()
+    // Claude Code keeps talking to the relay: the handshake's answers are remembered…
+    const listed = await c.client.listTools()
+    expect(listed.tools.map((t) => t.name)).toContain("reply")
+    expect(listed.tools[0]?.["_meta"]).toEqual({ "anthropic/alwaysLoad": true })
+    // …and a tool call says plainly that nothing happened.
+    const offline = await c.tool("reply", {
+      thread_id: thread,
+      reply_token: before.meta.reply_token,
+      text: "Are you there?",
+    })
+    expect(offline.isError).toBe(true)
+    expect(offline.text).toContain("Lasso is not reachable")
+    await Bun.sleep(1200)
+
+    h.up()
+    // Sent the moment it is back, before the relay has found it again.
+    await w.send(w.annToken, thread, "after one")
+    await w.send(w.annToken, thread, "after two")
+    expect(await drain(c, 6000)).toEqual(["after one", "after two"])
+    expect(await states(thread)).toEqual([
+      "before:delivered",
+      "after one:delivered",
+      "after two:delivered",
+    ])
+    // The reply that failed was never stored; the same key still answers.
+    const retried = await c.tool("reply", {
+      thread_id: thread,
+      reply_token: before.meta.reply_token,
+      text: "Back now.",
+    })
+    expect(retried.isError).toBe(false)
+    const bots = (await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)).json.messages
+      .filter((m: any) => m.role === "bot")
+      .map((m: any) => m.text)
+    expect(bots).toEqual(["Back now."])
+  }, 30_000)
+
+  test("an event in flight when the server died is delivered once it is back, exactly once", async () => {
+    const thread = await w.mainThread(w.annToken, "jess")
+    // The relay is connected but Claude Code has not listed the tools: nothing is handed over yet.
+    const c = await relay({ list: false })
+    await w.send(w.annToken, thread, "caught in the restart")
+    await h.down()
+    h.up()
+    await c.client.listTools()
+    expect(await drain(c, 6000)).toEqual(["caught in the restart"])
+    expect(await states(thread)).toEqual(["caught in the restart:delivered"])
+    // And a watch's run still works on the new server, with the same relay.
+    const job = await c.tool("job_create", {
+      name: "echo",
+      cron: "0 3 * * *",
+      time_zone: "UTC",
+      command: "echo alive after the restart",
+    })
+    expect((await h.call(w.annToken, "POST", `/v1/jobs/${job.json.job.id}/run`)).status).toBe(202)
+    expect((await c.next()).content).toContain("alive after the restart")
+  }, 30_000)
+})
+
+describe("version skew", () => {
+  const init = {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "t", version: "0" },
+  }
+
+  test("a relay of the same major protocol is accepted, whatever its minor", async () => {
+    for (const protocol of ["1.0", "1.7", "1.0"]) {
+      const made = await rpc("tools/call", { name: "job_list", arguments: {} }, { relay: protocol })
+      expect(made.json.result.isError).toBeUndefined()
+    }
+  })
+
+  test("a relay too old still shakes hands, and every tool says to update it", async () => {
+    for (const protocol of ["0.9", "", "banana"]) {
+      const hello = await rpc("initialize", init, { relay: protocol })
+      expect(hello.json.result.serverInfo.name).toBe("chat")
+      expect(
+        (await rpc("tools/list", {}, { relay: protocol })).json.result.tools.length,
+      ).toBeGreaterThan(5)
+      const call = await rpc("tools/call", { name: "job_list", arguments: {} }, { relay: protocol })
+      expect(call.json.result.isError).toBe(true)
+      expect(call.json.result.content[0].text).toContain("lasso-chat-relay needs updating")
+      const stream = await raw("/relay/v1/stream", { relay: protocol })
+      const text = await stream.text()
+      expect(text).toContain("event: closed")
+      expect(text).toContain('"reason":"too_old"')
+    }
+    // Nothing was done for it, and nothing is handed to it.
+    expect(h.store.jobs.list(w.jess.id)).toEqual([])
+    const newer = await rpc("tools/call", { name: "job_list", arguments: {} }, { relay: "2.0" })
+    expect(newer.json.result.content[0].text).toContain("the server needs updating")
+  })
+
+  test("the relay endpoints take the bot's token and nothing else", async () => {
+    for (const token of ["", "pb_wrong", w.annToken]) {
+      for (const [method, path] of [
+        ["POST", "/relay/v1/rpc"],
+        ["GET", "/relay/v1/stream"],
+        ["POST", "/relay/v1/ack"],
+        ["POST", "/relay/v1/ops/op_x"],
+        ["GET", "/relay/v1/ops/op_x/data"],
+        ["POST", "/mcp"],
+      ] as const) {
+        const r = await raw(path, {
+          method,
+          headers: { Authorization: `Bearer ${token}` },
+          ...(method === "POST" ? { body: "{}" } : {}),
+        })
+        expect(r.status).toBe(401)
+      }
+    }
+    // Another bot cannot answer, or read, an operation that is not its own.
+    const other = { Authorization: `Bearer ${w.other.token}` }
+    expect((await raw("/relay/v1/ops/op_unknown/data", { headers: other })).status).toBe(404)
+    expect(
+      (await raw("/relay/v1/ops/op_unknown", { method: "POST", headers: other, body: "{}" }))
+        .status,
+    ).toBe(404)
+    // A session id is a short opaque word.
+    expect((await rpc("ping", {}, { session: "x" })).status).toBe(400)
+  })
+})
+
+describe("Claude Code over HTTP, with no relay", () => {
+  async function connect() {
+    const transport = new StreamableHTTPClientTransport(new URL(`${h.url}/mcp`), {
+      requestInit: { headers: { Authorization: `Bearer ${w.jess.token}` } },
+    })
+    const client = new Client({ name: "claude-code-stand-in", version: "0" })
+    const received: ChannelEvent[] = []
+    client.fallbackNotificationHandler = async (n) => {
+      if (n.method === "notifications/claude/channel")
+        received.push(n.params as unknown as ChannelEvent)
+    }
+    await client.connect(transport)
+    await client.listTools()
+    channels.push({ close: () => client.close() })
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const r = (await client.callTool({ name, arguments: args })) as {
+        isError?: boolean
+        content: { text: string }[]
+      }
+      return { isError: r.isError === true, text: r.content[0]?.text ?? "" }
+    }
+    return { client, received, tool }
+  }
+
+  test("a message arrives as a channel event and reply answers it", async () => {
+    const thread = await w.mainThread(w.annToken, "jess")
+    const c = await connect()
+    expect(c.client.getServerCapabilities()?.experimental?.["claude/channel"]).toEqual({})
+    expect(c.client.getInstructions()).toContain("reply_token")
+    await w.send(w.annToken, thread, "over http")
+    await until(() => c.received.length === 1)
+    const e = c.received[0] as ChannelEvent
+    expect(e.content).toBe("over http")
+    expect(e.meta).toMatchObject({ event: "message", person: "Ann", is_owner: "true" })
+    const reply = await c.tool("reply", {
+      thread_id: e.meta.thread_id,
+      reply_token: e.meta.reply_token,
+      text: "Got it.",
+    })
+    expect(reply.isError).toBe(false)
+    expect(await states(thread)).toEqual(["over http:delivered"])
+    expect((await h.call(w.annToken, "GET", "/v1/bots")).json.bots[0].connected).toBe(true)
+  })
+
+  test("with nothing beside the bot, files stay where they are and a watch does not run", async () => {
+    const thread = await w.mainThread(w.annToken, "jess")
+    const c = await connect()
+    const up = await fetch(`${h.url}/v1/attachments`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${w.annToken}`, "X-Filename": "notes.txt" },
+      body: "some notes",
+    })
+    const id = ((await up.json()) as any).attachment.id
+    await h.call(w.annToken, "POST", `/v1/threads/${thread}/messages`, {
+      text: "see file",
+      attachments: [id],
+    })
+    await until(() => c.received.length === 1)
+    const e = c.received[0] as ChannelEvent
+    expect(e.meta).toMatchObject({ attachments: "1", attachment_1_error: "not saved" })
+    const sent = await c.tool("reply", {
+      thread_id: e.meta.thread_id,
+      reply_token: e.meta.reply_token,
+      text: "here",
+      attachments: ["report.pdf"],
+    })
+    expect(sent.isError).toBe(true)
+    expect(sent.text).toContain("without lasso-chat-relay")
+
+    const job = JSON.parse(
+      (
+        await c.tool("job_create", {
+          name: "w",
+          cron: "0 3 * * *",
+          time_zone: "UTC",
+          command: "echo hi",
+        })
+      ).text,
+    ).job
+    expect((await h.call(w.annToken, "POST", `/v1/jobs/${job.id}/run`)).status).toBe(202)
+    await Bun.sleep(400)
+    // Queued for a relay that is not there; never handed to the session.
+    expect(h.store.jobs.get(w.jess.id, "w").running).toBe(true)
+    expect(c.received).toHaveLength(1)
+  })
+})

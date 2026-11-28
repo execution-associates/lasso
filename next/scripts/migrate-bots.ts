@@ -79,9 +79,9 @@ async function plan(bot: OldBot) {
     )
   }
   if (jobList.some((job) => job.command))
-    attention.push("has watch jobs (a command run on a schedule): parley has no watches yet")
+    attention.push("has watch jobs (a command run on a schedule): chat has no watches yet")
   if (jobList.some((job) => !job.timezone && job.cron))
-    attention.push("has a job with no time zone: parley requires one")
+    attention.push("has a job with no time zone: chat requires one")
   if (sandbox) attention.push("needs a Claude credential inside its sandbox")
   if (!(await text(join(folder, "CLAUDE.md"))) && !(await text(join(folder, "AGENTS.md")))) {
     attention.push("has no CLAUDE.md or AGENTS.md")
@@ -96,12 +96,12 @@ async function plan(bot: OldBot) {
       model,
       modelRoute: gateway ? "the model gateway, through the lasso mod" : "Anthropic",
       channels: [
-        "parley",
+        "chat",
         ...servers.filter((name) => !lassoOwn.has(name) && /channel|hotline|mattermost/.test(name)),
       ],
       keeps: servers.filter((name) => !lassoOwn.has(name)),
       drops: servers.filter((name) => lassoOwn.has(name)),
-      adds: ["parley", "gate"],
+      adds: ["chat", "gate"],
       env: Object.fromEntries([
         ...names.map((name) => [name, `fnox:${name}`] as const),
         ...(gateway ? ([["LASSO_GATEWAY_URL", "http://127.0.0.1:8110"]] as const) : []),

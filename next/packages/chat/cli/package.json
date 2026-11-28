@@ -1,0 +1,12 @@
+{
+  "name": "@lasso/chat-cli",
+  "version": "0.1.0",
+  "private": true,
+  "bin": {
+    "chat": "./src/main.ts"
+  },
+  "type": "module",
+  "dependencies": {
+    "@lasso/chat-server": "workspace:*"
+  }
+}

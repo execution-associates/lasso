@@ -1,0 +1,10 @@
+{
+  "name": "@lasso/chat-e2e",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@lasso/chat-server": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.20.0"
+  }
+}

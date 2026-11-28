@@ -72,7 +72,7 @@ export function checkReply(state: ReplyCheck, tool: string, onGateway: boolean):
     state.skillLoaded = true
     return null
   }
-  if (!/^mcp__parley__reply$/.test(tool) || !onGateway) return null
+  if (!/^mcp__lasso-chat__reply$/.test(tool) || !onGateway) return null
   if (state.skillLoaded || state.checked) return null
   state.checked = true
   return REPLY_CHECK

@@ -27,7 +27,7 @@ import { listProviders, saveProviders } from "./llm/providers.ts"
 import { ModelsError, readModels, validateModels, writeModels } from "./models.ts"
 import { Namer, namingActions } from "./naming.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
-import { connectBot, type ProvisionSettings } from "./provision.ts"
+import { chatServer, connectBot, type ProvisionSettings } from "./provision.ts"
 import { listSkills } from "./skills.ts"
 
 export interface ApiDeps {
@@ -102,8 +102,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     const connected = await connectBot(bot, settings ?? (await deps.provision()), folderOf(name))
     // Its channel is now lasso's own.
     const spec = bots.spec(name)
-    const saved = bots.save({ ...spec, channel: connected.parley ? "parley" : spec.channel })
-    return { bot: saved, connected: { parley: connected.parley, gate: connected.gate } }
+    const saved = bots.save({ ...spec, channel: connected.chat ? chatServer : spec.channel })
+    return { bot: saved, connected: { chat: connected.chat, gate: connected.gate } }
   }
 
   const botFields = {
@@ -636,7 +636,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "delete_bot",
       description:
-        "Stop a bot and delete it from lasso. Its folder, its fnox store and its parley inbox are left as they are.",
+        "Stop a bot and delete it from lasso. Its folder, its fnox store and its chat inbox are left as they are.",
       method: "DELETE",
       path: "bots/:name",
       input: S.Struct({ name: S.String }),
@@ -676,7 +676,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "connect_bot",
       description:
-        "Connect a bot to parley (its inbox, owned by the admin) and to gate, whichever lasso is configured for: writes their entries into its .mcp.json, where their tokens live and nowhere else. Connecting again keeps a token that is still the bot's.",
+        "Connect a bot to chat (its inbox, owned by the admin) and to gate, whichever lasso is configured for: writes their entries into its .mcp.json, where their tokens live and nowhere else. Connecting again keeps a token that is still the bot's.",
       method: "POST",
       path: "bots/:name/connect",
       input: S.Struct({ name: S.String }),
@@ -779,7 +779,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "remove_bot_mcp_server",
       description:
-        "Remove one MCP server from a bot's .mcp.json. Lasso's own entries (parley, gate) are not removed this way.",
+        "Remove one MCP server from a bot's .mcp.json. Lasso's own entries (chat, gate) are not removed this way.",
       method: "DELETE",
       path: "bots/:name/mcp/:server",
       input: S.Struct({ name: S.String, server: S.String }),

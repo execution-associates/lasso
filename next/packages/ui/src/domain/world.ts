@@ -14,7 +14,7 @@ import {
   Terminal,
 } from "@lasso/protocol"
 import { Schema } from "effect"
-import { Ask, Thread } from "./parley.ts"
+import { Ask, Thread } from "./chat.ts"
 import { ChatEvent } from "./transcript.ts"
 
 /** One quota window, as `GET /api/usage` reports it (the current lasso's src/usage.go). */
@@ -80,11 +80,11 @@ export const World = Schema.Struct({
   botsLoaded: Schema.Boolean,
   /** Every bot's threads, for the asks' titles and the palette; a bot's page reads its own. */
   threads: Schema.Array(Thread),
-  /** Unread messages per thread. Parley keeps no read marks yet, so this stays empty. */
+  /** Unread messages per thread. Chat keeps no read marks yet, so this stays empty. */
   unread: Schema.Record(Schema.String, Schema.Number),
-  /** The bots' asks parley holds for the person: open, or dropped a moment ago. */
+  /** The bots' asks chat holds for the person: open, or dropped a moment ago. */
   asks: Schema.Array(Ask),
-  parley: Availability,
+  chat: Availability,
   parked: Schema.Array(Parked),
   models: Schema.NullOr(ModelSettings),
   providers: Schema.Array(Provider),
@@ -109,7 +109,7 @@ export const emptyWorld: World = {
   threads: [],
   unread: {},
   asks: [],
-  parley: "unknown",
+  chat: "unknown",
   parked: [],
   models: null,
   providers: [],

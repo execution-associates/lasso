@@ -1,6 +1,6 @@
 // Lasso's own state: one SQLite file. The schema is additive and its
-// migrations are idempotent, run at every start. Parley's tables are in the
-// same file, named parley_…, with migrations of their own (parley.ts).
+// migrations are idempotent, run at every start. Chat's tables are in the
+// same file, named chat_…, with migrations of their own (chat.ts).
 import { Database } from "bun:sqlite"
 import { mkdirSync } from "node:fs"
 import { homedir } from "node:os"
@@ -15,7 +15,7 @@ export function openStore(path?: string): Database {
   const db = new Database(file, { create: true, strict: true })
   db.exec("PRAGMA journal_mode = WAL")
   db.exec("PRAGMA busy_timeout = 5000")
-  // Parley's tables, in this file too, delete what was a bot's by cascade.
+  // Chat's tables, in this file too, delete what was a bot's by cascade.
   db.exec("PRAGMA foreign_keys = ON")
   db.exec(`
     CREATE TABLE IF NOT EXISTS bots (
@@ -54,5 +54,10 @@ export function openStore(path?: string): Database {
       // Already there.
     }
   }
+  // A bot's chat channel is lasso-chat; one saved under its former name follows.
+  db.exec("UPDATE bots SET channel = 'lasso-chat' WHERE channel = 'parley'")
+  db.exec(
+    `UPDATE bots SET channels = replace(channels, '"parley"', '"lasso-chat"') WHERE channels LIKE '%"parley"%'`,
+  )
   return db
 }

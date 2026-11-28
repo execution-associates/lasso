@@ -96,7 +96,7 @@ export const LoadUsage = Command.make("app/LoadUsage", {}, () =>
   }),
 )
 
-/** The asks parley holds open. A lasso with no parley answers 404: no asks, and nothing to say. */
+/** The asks chat holds open. A lasso with no chat answers 404: no asks, and nothing to say. */
 export const LoadAsks = Command.make("app/LoadAsks", {}, () =>
   Effect.promise(async () => {
     const read = await client.loadAsks()

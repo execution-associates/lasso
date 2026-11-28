@@ -6,16 +6,16 @@ import type { Fleet, Terminal } from "@lasso/protocol"
 import { serveAction } from "../src/actions.ts"
 import { settingsActions } from "../src/api-settings.ts"
 import { Access } from "../src/cloudflare.ts"
-import { Parley } from "../src/parley.ts"
+import { Chat } from "../src/chat.ts"
 import { Projects } from "../src/projects.ts"
 import { AdminPush, AgentNotices, noticeOf } from "../src/push.ts"
 import { openStore } from "../src/store.ts"
 import { Usage } from "../src/usage.ts"
 
-const made: Array<{ parley: Parley; dir: string }> = []
+const made: Array<{ chat: Chat; dir: string }> = []
 afterEach(() => {
   for (const one of made.splice(0)) {
-    one.parley.close()
+    one.chat.close()
     rmSync(one.dir, { recursive: true, force: true })
   }
 })
@@ -40,7 +40,7 @@ function world() {
   const db = openStore(join(dir, "lasso.db"))
   const posted: Array<string> = []
   let push: AdminPush | undefined
-  const parley = new Parley({
+  const chat = new Chat({
     db,
     dataDir: dir,
     runnerTickMs: 0,
@@ -50,8 +50,8 @@ function world() {
     }) as unknown as typeof fetch,
     deviceAccepts: (id, payload) => push?.accepts(id, payload) ?? true,
   })
-  made.push({ parley, dir })
-  push = new AdminPush(parley)
+  made.push({ chat, dir })
+  push = new AdminPush(chat)
   const actions = settingsActions({
     store: db,
     usage: new Usage({ credentials: async () => undefined }),
@@ -73,7 +73,7 @@ function world() {
     )
     return { status: answer?.status ?? 404, text: (await answer?.text()) ?? "" }
   }
-  return { parley, push, posted, http }
+  return { chat, push, posted, http }
 }
 
 test("devices: added from a subscription, listed without their endpoint, kinds chosen, tested, removed", async () => {
@@ -138,7 +138,7 @@ test("a push service that says the subscription is gone loses it", async () => {
   expect(JSON.parse((await w.http("GET", "push")).text).devices).toEqual([])
 })
 
-test("parley's bot asks reach a device of lasso's only when it chose bot_ask; replies do not", async () => {
+test("chat's bot asks reach a device of lasso's only when it chose bot_ask; replies do not", async () => {
   const w = world()
   const added = JSON.parse(
     (await w.http("POST", "push/devices", await subscription("https://push.example.com/a"))).text,
@@ -148,7 +148,7 @@ test("parley's bot asks reach a device of lasso's only when it chose bot_ask; re
   expect(w.push.accepts(id, { type: "message" })).toBe(false)
   w.push.setKinds(id, { bot_ask: false })
   expect(w.push.accepts(id, { type: "ask" })).toBe(false)
-  // Someone else's device is parley's business.
+  // Someone else's device is chat's business.
   expect(w.push.accepts("d_other", { type: "message" })).toBe(true)
 })
 
