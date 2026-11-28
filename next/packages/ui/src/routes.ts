@@ -12,6 +12,7 @@ export const AppRoute = Route.union({
   Bots: Route.make("/bots"),
   Bot: Route.make("/bots/:name", { params: { name: Schema.String } }),
   Machines: Route.make("/machines"),
+  Models: Route.make("/models"),
   NotFound: Route.make("/*"),
 })
 export type AppRoute = typeof AppRoute.Type
@@ -19,6 +20,7 @@ export type AppRoute = typeof AppRoute.Type
 export const nowRoute = AppRoute.Now()
 export const botsRoute = AppRoute.Bots()
 export const machinesRoute = AppRoute.Machines()
+export const modelsRoute = AppRoute.Models()
 
 export const terminalRoute = (address: string): AppRoute =>
   AppRoute.Terminal({ params: { "*": address } })
