@@ -5,7 +5,10 @@ import type { Html } from "@effect/ui/html"
 import type { Attention, BotState } from "./domain/fleet.ts"
 import { AppMessage } from "./messages.ts"
 
-const markWords: Record<Attention | BotState, string> = {
+/** What a mark can say: an agent's attention, a bot's state, or a plain terminal. */
+export type MarkKind = Attention | BotState | "terminal"
+
+const markWords: Record<MarkKind, string> = {
   "needs-you": "needs you",
   working: "working",
   done: "done",
@@ -14,13 +17,14 @@ const markWords: Record<Attention | BotState, string> = {
   running: "running",
   stopped: "stopped",
   starting: "starting",
+  terminal: "terminal",
 }
 
 /**
  * A status mark: a small square drawn in CSS, its colour and motion from
  * `kind`, with its meaning as hidden text for a screen reader.
  */
-export const Mark = <M>(h: Html.H<M>, kind: Attention | BotState, spoken = true) =>
+export const Mark = <M>(h: Html.H<M>, kind: MarkKind, spoken = true) =>
   h.span
     .class("mark")
     .attr("data-kind", kind)

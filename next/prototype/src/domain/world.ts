@@ -78,6 +78,8 @@ export const AgentDetail = Schema.Struct({
   steps: Schema.Array(Schema.String),
   /** Its one-line summary once its turn ends. */
   finish: Schema.String,
+  /** A command the agent starts as a child terminal once it is let go on (`hc run --bg`). */
+  spawn: Schema.optionalKey(Schema.String),
   /** The questions of its open AskUserQuestion, when it asks more than one. */
   questions: Schema.optionalKey(Schema.Array(AskQuestion)),
 })

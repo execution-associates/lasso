@@ -17,6 +17,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedGo: { route: AppRoute },
   Ticked: { now: Schema.Number },
   ChangedNarrow: { narrow: Schema.Boolean },
+  ChangedWide: { at: Schema.Literals(["1440", "1248"]), on: Schema.Boolean },
   ToggledRail: {},
   OpenedPalette: {},
   DismissedPalette: {},
@@ -42,7 +43,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledThreads: {},
   ToggledRailSection: { section: Schema.String },
   HidNote: {},
-  FocusedTerminal: {},
+  FocusedTerminal: { address: Schema.String },
   /** In a multi-question card: the person's own words become that question's answer. */
   CommittedAnswerText: { id: Schema.String, q: Schema.Number },
   /** Takes back an answer to one question of several, to answer it again. */
@@ -70,11 +71,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** "+ New agent": Now's launcher, on that project when one is named. */
   ClickedNewAgent: { path: Schema.String },
   /** "New agent", ⌘O (Git), ⌘⇧O (Scratch) or n on Now; `last` keeps the kind this browser last used. */
-  OpenedCreator: { kind: Schema.Literals(["git", "scratch", "last"]), path: Schema.String },
-  ChoseCreatorKind: { kind: Schema.Literals(["git", "scratch"]) },
+  OpenedCreator: { kind: Schema.Literals(["git", "scratch", "terminal", "last"]), path: Schema.String },
+  ChoseCreatorKind: { kind: Schema.Literals(["git", "scratch", "terminal"]) },
   ClosedCreator: {},
   CreatedAgent: {
-    kind: Schema.Literals(["git", "scratch"]),
+    kind: Schema.Literals(["git", "scratch", "terminal"]),
     title: Schema.String,
     prompt: Schema.String,
     project: Schema.String,
@@ -82,7 +83,32 @@ export const AppMessage = UiSchema.TaggedEnum({
     branch: Schema.NullOr(Schema.String),
     machine: Schema.String,
     profile: Schema.String,
+    command: Schema.String,
   },
+
+  // Splits: an agent's child terminals beside it.
+  /** Split, ⌘D or the menu: a shell child in the agent's folder, focused. */
+  ClickedSplit: { id: Schema.String },
+  PressedSplit: {},
+  ClosedChild: { address: Schema.String },
+  /** The agent started a child of its own (`hc run --bg`). */
+  LaterAgentSpawned: { address: Schema.String },
+  StartedDrag: { id: Schema.String, horizontal: Schema.Boolean },
+  MeasuredSplit: {
+    id: Schema.String,
+    horizontal: Schema.Boolean,
+    left: Schema.Number,
+    top: Schema.Number,
+    width: Schema.Number,
+    height: Schema.Number,
+  },
+  DraggedSplit: { x: Schema.Number, y: Schema.Number },
+  EndedDrag: {},
+  NudgedSplit: { id: Schema.String, by: Schema.Number },
+  PickedSplitTab: { id: Schema.String, tab: Schema.Number },
+  /** On a phone one pane shows at a time: 0 is the agent, then its children. */
+  PickedPane: { id: Schema.String, pane: Schema.Number },
+  ConfirmedCloseOnly: { id: Schema.String },
   LaterFinishedTurn: { address: Schema.String },
   UpdatedDraft: { key: Schema.String, value: Schema.String },
   SentToAgent: { id: Schema.String },

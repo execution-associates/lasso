@@ -28,8 +28,21 @@ const LineView = (h: Html.H<AppMessage>, line: Line, index: number) =>
           h.span.class("tl-text").children(line.text),
         )
 
-/** The terminal's own prompt line, which "Type something." and a click on the terminal focus. */
-export const TermInput = Html.ref("Screen.input", "input")
+const inputs = new Map<string, ReturnType<typeof makeInput>>()
+const makeInput = (address: string) => Html.ref(`Screen.input.${address}`, "input")
+
+/**
+ * A terminal's own prompt line, one per terminal, since an agent and its
+ * splits are on screen together. "Type something.", a click on the terminal
+ * and Split focus it.
+ */
+export const termInput = (address: string) => {
+  const held = inputs.get(address)
+  if (held) return held
+  const made = makeInput(address)
+  inputs.set(address, made)
+  return made
+}
 
 type Option = { readonly label: string; readonly message: AppMessage; readonly on?: boolean; readonly note?: string }
 
@@ -107,6 +120,13 @@ const QuestionDialog = (h: Html.H<AppMessage>, model: AppModel, terminal: Termin
   )
 }
 
+/** A folder as a shell prompt shows it: home as ~, and only the last part of a deep path. */
+const shortPath = (cwd: string | null): string => {
+  const path = (cwd ?? "~").replace(/^\/home\/stephan/, "~")
+  const parts = path.split("/")
+  return parts.length > 3 ? `~/…/${parts.at(-1)}` : path
+}
+
 const verbs = ["Percolating", "Reticulating", "Considering", "Brewing", "Pondering"]
 
 /**
@@ -123,6 +143,8 @@ export const Screen = (h: Html.H<AppMessage>, model: AppModel, terminal: Termina
   const permission = permissionOf(terminal)
   const trust = asksTrust(terminal)
   const shell = terminal.program !== "claude"
+  /** A command such as a test watcher takes no prompt line; a shell does. */
+  const command = shell && terminal.program !== "bash"
   const since = terminal.statusMs ?? model.now
   const draftKey = `agent:${id}`
   const draft = draftOf(model, draftKey)
@@ -135,9 +157,12 @@ export const Screen = (h: Html.H<AppMessage>, model: AppModel, terminal: Termina
     .children(
       asked ? h.div.class("tp-answering").children(`Answering: ${asked.text}`) : false,
       h.div.class("tp-row").children(
-        h.span.class("tp-mark").attr("aria-hidden", "true").children(shell ? "stephan@titan:~$" : ">"),
+        h.span
+          .class("tp-mark")
+          .attr("aria-hidden", "true")
+          .children(shell ? `stephan@titan:${shortPath(terminal.cwd)}$` : ">"),
         h.input
-          .ref(TermInput)
+          .ref(termInput(terminal.address))
           .class("tp-field")
           .attr("type", "text")
           .attr("aria-label", asked ? `Answer: ${asked.text}` : `Type to ${terminal.title}`)
@@ -152,24 +177,19 @@ export const Screen = (h: Html.H<AppMessage>, model: AppModel, terminal: Termina
     .class("term")
     .attr("role", "region")
     .attr("aria-label", `Terminal of ${terminal.title}`)
-    .on("click", AppMessage.FocusedTerminal())
+    .on("click", AppMessage.FocusedTerminal({ address: terminal.address }))
     .children(
       h.div.class("term-scroll").attr("role", "log").children(
         // column-reverse over one block: the box opens at its foot.
         h.div.class("term-inner").children(
           shell
             ? [
-                h.div.class("tl-plain tl-dim").children("Last login: Fri Nov 28 08:02:11 2026 from 100.79.171.47"),
-                h.div.class("tl-plain").children(h.span.class("tl-shell").children("stephan@titan:~$ "), "uptime"),
-                h.div.class("tl-plain").children(" 21:14:03 up 23 days,  4:51,  3 users,  load average: 2.14, 1.88, 1.73"),
-                h.div.class("tl-plain").children(
-                  h.span.class("tl-shell").children("stephan@titan:~$ "),
-                  "systemctl --user is-active herdr lasso-desktop-tunnel",
-                ),
-                h.div.class("tl-plain").children("active"),
-                h.div.class("tl-plain").children("active"),
                 ...(detail?.screen ?? []).map((line, index) => LineView(h, line, index)),
-                prompt,
+                command
+                  ? h.div.class("tl-plain tl-faint").children(
+                      `Watching for changes · last run ${elapsed((model.now - (terminal.createdMs ?? model.now)) % 47000)} ago`,
+                    )
+                  : prompt,
               ]
             : [
                 h.div.class("tb").children(

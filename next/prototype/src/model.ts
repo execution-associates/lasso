@@ -22,6 +22,9 @@ export const AppModel = Schema.Struct({
   /** Below 860px the rail is a tab bar and a list opens a full-screen view. */
   narrow: Schema.Boolean,
   railOpen: Schema.Boolean,
+  /** Whether the viewport is 1440px or 1248px wide: with the rail open or folded, a main area of 1200px. */
+  atLeast1440: Schema.Boolean,
+  atLeast1248: Schema.Boolean,
   palette: Schema.Boolean,
   menu: Schema.NullOr(MenuAt),
   menus: Schema.Number,
@@ -52,7 +55,7 @@ export const AppModel = Schema.Struct({
    */
   creator: Schema.Struct({
     open: Schema.Boolean,
-    kind: Schema.Literals(["git", "scratch"]),
+    kind: Schema.Literals(["git", "scratch", "terminal"]),
     preset: Schema.String,
     n: Schema.Number,
     opened: Schema.Number,
@@ -69,6 +72,26 @@ export const AppModel = Schema.Struct({
   noteHidden: Schema.Boolean,
   /** The keyboard shortcuts overlay. */
   help: Schema.Boolean,
+  /**
+   * How each agent's splits are arranged, by agent id: the agent's share of
+   * the width or height, the child tab on top of a stack, and on a phone
+   * which pane shows.
+   */
+  splits: Schema.Record(
+    Schema.String,
+    Schema.Struct({ size: Schema.Number, tab: Schema.Number, pane: Schema.Number }),
+  ),
+  /** A divider being dragged, and the box it divides, measured when the drag began. */
+  drag: Schema.NullOr(
+    Schema.Struct({
+      id: Schema.String,
+      horizontal: Schema.Boolean,
+      left: Schema.Number,
+      top: Schema.Number,
+      width: Schema.Number,
+      height: Schema.Number,
+    }),
+  ),
   /** Counts everything the mock makes, so each gets a fresh id. */
   made: Schema.Number,
 })

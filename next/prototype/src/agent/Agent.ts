@@ -1,12 +1,12 @@
 import type { Html } from "@effect/ui/html"
 import type { Terminal } from "../protocol.ts"
-import { idOf, machineOf, projectOf, titleOf } from "../domain/fleet.ts"
+import { childrenOf, idOf, machineOf, projectOf, titleOf } from "../domain/fleet.ts"
 import type { AgentDetail, FileChange } from "../domain/world.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { agentRoute, agentsRoute, type AgentTab, href } from "../routes.ts"
 import { Bar, MoreButton } from "../ui.ts"
-import { Screen } from "./Screen.ts"
+import { AgentWork } from "./Splits.ts"
 
 const statusText: Record<FileChange["status"], string> = {
   modified: "M",
@@ -98,6 +98,7 @@ export const AgentView = (h: Html.H<AppMessage>, model: AppModel, terminal: Term
   const machine = machineOf(terminal.address) ?? "titan"
   const branch = terminal.labels["lasso.branch"]
   const files = detail?.files.length ?? 0
+  const kids = childrenOf(model.world, terminal.address).length
   const changes = tab === "changes" && files > 0
   const meta = [
     projectOf(terminal).split(" · ")[0] ?? "",
@@ -119,11 +120,20 @@ export const AgentView = (h: Html.H<AppMessage>, model: AppModel, terminal: Term
             .attr("aria-pressed", changes ? "true" : "false")
             .attr("role", "button")
             .children("Changes", h.span.class("toggle-count").children(String(files))),
+        h.button
+          .class("toggle split-toggle")
+          .attr("type", "button")
+          .attr("aria-keyshortcuts", "Meta+D Control+D")
+          .attr("title", "Open a shell beside this terminal (⌘D)")
+          .on("click", AppMessage.ClickedSplit({ id }))
+          .children("Split", kids > 0 ? h.span.class("toggle-count").children(String(kids)) : false),
         MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) => AppMessage.OpenedMenu({ target: `agent:${id}`, x, y })),
       ],
     }),
-    h.div.class("work", changes && "work-split").children(
-      h.div.class("work-main").children(Screen(h, model, terminal, detail)),
+    AgentWork(
+      h,
+      model,
+      terminal,
       changes && h.aside.class("work-side").attr("aria-label", "Changes").children(Changes(h, model, terminal, detail)),
     ),
   )

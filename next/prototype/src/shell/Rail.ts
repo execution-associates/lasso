@@ -4,6 +4,9 @@ import type { Bot, Terminal } from "../protocol.ts"
 import {
   agents,
   attention,
+  childrenOf,
+  isTerminal,
+  starterOf,
   botState,
   byProject,
   idOf,
@@ -61,15 +64,34 @@ const Row = (
     readonly ask: string | undefined
     readonly here: boolean
     readonly target: string
+    /** A parent's fold for its child terminals, and how many it holds. */
+    readonly fold?: { readonly open: boolean; readonly count: number; readonly section: string }
+    readonly child?: boolean
   },
 ) =>
   h.li
     .key(options.key)
-    .class("row", options.here && "row-here", options.ask !== undefined && "row-asks")
+    .class(
+      "row",
+      options.here && "row-here",
+      options.ask !== undefined && "row-asks",
+      options.child && "row-child",
+      options.kind === "terminal" && "row-terminal",
+      options.fold && "row-parent",
+    )
     .on("contextmenu", ({ x, y }) => AppMessage.OpenedMenu({ target: options.target, x, y }), {
       preventDefault: true,
     })
     .children(
+      options.fold
+        ? h.button
+            .class("row-fold")
+            .attr("type", "button")
+            .attr("aria-expanded", options.fold.open ? "true" : "false")
+            .attr("aria-label", `${options.fold.open ? "Hide" : "Show"} the terminals of ${options.title}`)
+            .on("click", AppMessage.ToggledRailSection({ section: options.fold.section }))
+            .children(h.span.class("caret", options.fold.open && "caret-open").attr("aria-hidden", "true"))
+        : false,
       h.a
         .class("row-link")
         .attr("href", options.href)
@@ -77,7 +99,12 @@ const Row = (
         .attr("title", options.title)
         .children(
           Mark(h, options.kind),
-          h.span.class("row-title").children(options.title),
+          h.span.class("row-title").children(
+            options.title,
+            options.fold && !options.fold.open
+              ? h.span.class("row-kids").attr("aria-label", `${options.fold.count} terminals`).children(String(options.fold.count))
+              : false,
+          ),
           options.end !== ""
             ? h.span.class(options.count ? "row-count" : "row-time").children(options.end)
             : false,
@@ -92,20 +119,48 @@ const Row = (
         .children(Dots(h)),
     )
 
-/** An agent's row: one line, and a second only for what it asks. */
-export const AgentRow = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, here: boolean) => {
-  const kind = attention(terminal)
-  return Row(h, {
+/**
+ * An agent's row: one line, and a second only for what it asks. Its child
+ * terminals nest beneath it, folded with a count, as herdr-core's
+ * parent/child model has them.
+ */
+export const AgentRow = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, place: Place) => {
+  const kind = isTerminal(terminal) ? "terminal" : attention(terminal)
+  const kids = childrenOf(model.world, terminal.address)
+  const section = `kids:${terminal.address}`
+  const open = model.folded[section] !== true
+  const id = idOf(terminal)
+  const row = Row(h, {
     key: terminal.address,
-    href: href(agentRoute(idOf(terminal))),
+    href: href(agentRoute(id)),
     kind,
     title: titleOf(terminal),
-    end: timeOf(model, terminal),
+    end: isTerminal(terminal) ? "" : timeOf(model, terminal),
     count: false,
     ask: kind === "needs-you" ? statusLine(terminal, undefined) : undefined,
-    here,
-    target: `agent:${idOf(terminal)}`,
+    here: place.kind === "agent" && place.id === id,
+    target: `agent:${id}`,
+    ...(kids.length > 0 ? { fold: { open, count: kids.length, section } } : {}),
   })
+  if (kids.length === 0 || !open) return [row]
+  return [
+    row,
+    ...kids.map((child) =>
+      Row(h, {
+        key: child.address,
+        // A child opens as a split on its parent's page.
+        href: href(agentRoute(id)),
+        kind: "terminal",
+        title: titleOf(child),
+        end: starterOf(child) === "agent" ? "agent" : "you",
+        count: false,
+        ask: undefined,
+        here: false,
+        target: `agent:${idOf(child)}`,
+        child: true,
+      }),
+    ),
+  ]
 }
 
 const needsFirst = <A>(items: ReadonlyArray<A>, needs: (a: A) => boolean): ReadonlyArray<A> =>
@@ -132,11 +187,7 @@ export const AgentGroups = (h: Html.H<AppMessage>, model: AppModel, place: Place
               .on("click", AppMessage.ClickedNewAgent({ path: project.path }))
               .children("New"),
         ),
-        h.ul.class("rows").children(
-          needsFirst(group.terminals, asks).map((terminal) =>
-            AgentRow(h, model, terminal, place.kind === "agent" && place.id === idOf(terminal)),
-          ),
-        ),
+        h.ul.class("rows").children(needsFirst(group.terminals, asks).flatMap((terminal) => AgentRow(h, model, terminal, place))),
       )
   })
 }
