@@ -1551,9 +1551,14 @@ export const App = Html.component({
           `Started ${message.title}`,
           { open: message.address },
         )
-        return picks === null
-          ? $.set(next)
-          : $.set(next).run(SaveAgentDefaults.make({ change: picks }))
+        // A Create from the dialog goes to what it made, as a history entry.
+        const created = picks !== null && message.address !== null
+        const there = created ? { ...next, awaiting: message.address } : next
+        const saved =
+          picks === null
+            ? $.set(there)
+            : $.set(there).run(SaveAgentDefaults.make({ change: picks }))
+        return created ? saved.run(go(agentRoute(message.address!.replaceAll("/", "~")))) : saved
       }
       case "FailedStart":
         return $.set({
@@ -2221,7 +2226,16 @@ export const App = Html.component({
         }
         case "agent": {
           const terminal = agentById(world, place.id)
-          return terminal ? AgentView(h, model, terminal, place.tab) : gone("This agent")
+          // Just created: its page waits for the fleet to list it rather than saying it is gone.
+          const starting =
+            model.awaiting !== null && model.awaiting.replaceAll("/", "~") === place.id
+          return terminal
+            ? AgentView(h, model, terminal, place.tab)
+            : starting
+              ? h.div
+                  .class("view ground flex min-h-full flex-col p-6")
+                  .children(h.p.class("starting text-13 text-muted").children("Starting…"))
+              : gone("This agent")
         }
         case "bot": {
           const bot = world.bots.find((one) => one.name === place.name)
@@ -2385,7 +2399,6 @@ export const App = Html.component({
                 })),
               ],
               profiles: Object.keys(world.models?.profiles ?? {}),
-              defaultProfile: world.models?.active ?? "",
               opened: model.creator.opened,
               refused: model.creator.problem,
               busy: model.creator.busy,
