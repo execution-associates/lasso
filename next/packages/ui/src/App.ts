@@ -120,6 +120,7 @@ import {
   placeOf,
   type SettingsSection,
   settingsRoute,
+  askRoute,
   threadRoute,
 } from "./routes.ts"
 import { SettingsView } from "./settings/Settings.ts"
@@ -901,7 +902,7 @@ export const App = Html.component({
             return $.set(closed).run(go(settingsRoute(rest as SettingsSection)))
           case "ask": {
             const ask = world.asks.find((one) => one.id === rest)
-            return ask ? $.set(closed).run(go(threadRoute(ask.bot, ask.thread_id))) : $.set(closed)
+            return ask ? $.set(closed).run(go(askRoute(ask))) : $.set(closed)
           }
           case "new":
             return openCreator(closed, "git", rest)
@@ -926,11 +927,7 @@ export const App = Html.component({
         )
         const next = all[(at + 1) % all.length]!
         return $.run(
-          go(
-            next.kind === "agent"
-              ? agentRoute(idOf(next.terminal))
-              : threadRoute(next.ask.bot, next.ask.thread_id),
-          ),
+          go(next.kind === "agent" ? agentRoute(idOf(next.terminal)) : askRoute(next.ask)),
         )
       }
       case "OpenedMenu":
@@ -1281,13 +1278,7 @@ export const App = Html.component({
       case "PressedOpenFocused": {
         const one = waiting(shownWorld(model))[model.focusCard]
         if (!one) return model
-        return $.run(
-          go(
-            one.kind === "agent"
-              ? agentRoute(idOf(one.terminal))
-              : threadRoute(one.ask.bot, one.ask.thread_id),
-          ),
-        )
+        return $.run(go(one.kind === "agent" ? agentRoute(idOf(one.terminal)) : askRoute(one.ask)))
       }
       case "OpenedHelp":
         return $.set({ ...model, help: true, inbox: false, palette: false, menu: null })

@@ -3,6 +3,7 @@ import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { ask, at } from "../domain/chat.fixtures.ts"
+import { askRoute, href } from "../routes.ts"
 import type { Ask } from "../domain/chat.ts"
 import { AnswerAsk, AskCard, AskCardEvents, AskCardMessage, DropAsk, ReopenAsk } from "./AskCard.ts"
 
@@ -19,7 +20,7 @@ describe("AskCard", () => {
       s.expect(HtmlLocator.role("article"))
         .toHaveText(/Ask.*stub.*Question a1\?.*It unblocks the invoice\./s)
         .expect(HtmlLocator.role("link", { name: "stub" }))
-        .toHaveAttribute("href", "/bot/stub/threads/t_main")
+        .toHaveAttribute("href", href(askRoute({ bot: "stub" })))
         .click(button("No"))
         .expectExact(AnswerAsk)
       assert.deepStrictEqual(s.pending[0]?.command.args, { id: "a1", choice: "no", other: null })
