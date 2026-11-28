@@ -11,6 +11,7 @@ import {
   LoadBots,
   LoadMachines,
   LoadModels,
+  LoadProviders,
   LoadParked,
   LoadProjects,
   LoadUiState,
@@ -60,6 +61,7 @@ const scene = (asks = examples) =>
       .resolve(LoadProjects, AppMessage.LoadedProjects({ projects: [] }))
       .resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null }))
       .resolve(LoadModels, Component.noop)
+      .resolve(LoadProviders, Component.noop)
       .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))

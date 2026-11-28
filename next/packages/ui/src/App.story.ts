@@ -15,6 +15,7 @@ import {
   LoadChanges,
   LoadMachines,
   LoadModels,
+  LoadProviders,
   LoadParked,
   LoadProjects,
   LoadUiState,
@@ -57,6 +58,7 @@ const story = (route: AppRoute = nowRoute, seen: Record<string, number> = {}) =>
       .resolve(LoadProjects, AppMessage.LoadedProjects({ projects: [] }))
       .resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null }))
       .resolve(LoadModels, Component.noop)
+      .resolve(LoadProviders, Component.noop)
       .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
