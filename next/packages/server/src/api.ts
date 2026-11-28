@@ -16,6 +16,8 @@ import {
 } from "@lasso/protocol"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
+import { settingsActions, type SettingsDeps } from "./api-settings.ts"
+import { type TerminalDeps, terminalActions } from "./api-terminals.ts"
 import { listServers, readMcpFile, referencesIn, removeServer, setServer } from "./botmcp.ts"
 import type { Bots } from "./bots.ts"
 import { readChanges } from "./changes.ts"
@@ -24,6 +26,7 @@ import { listProviders, saveProviders } from "./llm/providers.ts"
 import { ModelsError, readModels, validateModels, writeModels } from "./models.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
 import { connectBot, type ProvisionSettings } from "./provision.ts"
+import { listSkills } from "./skills.ts"
 
 export interface ApiDeps {
   readonly fleet: () => Fleet
@@ -38,6 +41,10 @@ export interface ApiDeps {
   /** What connecting a bot needs, read when it is asked for. */
   readonly provision: () => Promise<ProvisionSettings>
   readonly projects: () => Promise<ReadonlyArray<Project>>
+  /** Makes an isb sandbox with a folder of its own and adds it as a machine; its name. */
+  readonly addSandbox?: (name: string) => Promise<string>
+  readonly terminals: Omit<TerminalDeps, "fleet" | "call" | "runProgram">
+  readonly settings: Omit<SettingsDeps, "store">
 }
 
 const S = Schema
@@ -131,6 +138,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   }
 
   return [
+    ...terminalActions({ ...deps.terminals, fleet, call, runProgram: deps.runProgram }),
+    ...settingsActions({ ...deps.settings, store: deps.store }),
     // ---- agents and terminals ------------------------------------------------
     action({
       name: "get_fleet",
@@ -182,10 +191,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           }),
         ),
         cwd: optional(
-          S.String.annotate({ description: "An absolute folder, in place of project." }),
+          S.String.annotate({
+            description:
+              "An absolute folder, in place of project; with scratch, the new folder's name.",
+          }),
         ),
         prompt: S.String.annotate({
-          description: "What the agent should do, complete enough to act on alone.",
+          description:
+            "What the agent should do, complete enough to act on alone. Empty starts it waiting for one.",
         }),
         checkout: optional(
           S.Literals(["worktree", "none"]).annotate({
@@ -193,15 +206,84 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               "worktree (default for a project): its own worktree and branch. none: the repository itself.",
           }),
         ),
+        title: optional(S.String.annotate({ description: "Its title in lasso." })),
+        machine: optional(
+          S.NullOr(S.String.annotate({ description: "Another machine herdr-core knows." })),
+        ),
+        profile: optional(
+          S.NullOr(S.String.annotate({ description: "The model profile its session follows." })),
+        ),
+        branch: optional(
+          S.NullOr(S.String.annotate({ description: "The worktree's new branch." })),
+        ),
+        base: optional(
+          S.NullOr(S.String.annotate({ description: "What the worktree's branch starts from." })),
+        ),
+        scratch: optional(
+          S.Boolean.annotate({
+            description:
+              "Start it in a new folder ~/scratch/<cwd> on its machine, not a repository.",
+          }),
+        ),
       }),
       run: async (args) => {
         const prompt = args.prompt.trim()
-        if (prompt === "") throw new ActionError("prompt is required")
+        const title = (args.title ?? "").trim()
+        const machine = args.machine ?? null
+        if (machine !== null && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(machine)) {
+          throw new ActionError("no such machine")
+        }
+        const labels: Record<string, string> = { "lasso.kind": "agent" }
+        if (title !== "") labels["lasso.title"] = title
+        const env: Record<string, string> = {}
+        if (args.profile) {
+          if (!/^[A-Za-z0-9._-]{1,64}$/.test(args.profile)) throw new ActionError("no such profile")
+          env.LASSO_MODEL_PROFILE = args.profile
+        }
+        const launch = async (cwd: string) => {
+          const ran = await deps.runProgram({
+            argv: prompt === "" ? ["claude"] : ["claude", prompt],
+            cwd,
+            labels,
+            ...(machine === null ? {} : { on: machine }),
+            ...(Object.keys(env).length > 0 ? { env } : {}),
+          })
+          return ran.address ?? null
+        }
+
+        if (args.scratch) {
+          const name = (args.cwd ?? args.project ?? "").trim()
+          if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) {
+            throw new ActionError("a scratch folder is named with letters, digits and ._-")
+          }
+          // Made on the agent's own machine, under its home.
+          const made = await call<{ code: number | null; stdout: string }>("machine.exec", {
+            argv: [
+              "sh",
+              "-c",
+              'mkdir -p "$HOME/scratch/$1" && cd "$HOME/scratch/$1" && pwd',
+              "sh",
+              name,
+            ],
+            timeout: 20,
+            ...(machine === null ? {} : { on: machine }),
+          })
+          const folder = Buffer.from(made.stdout, "base64").toString("utf8").trim()
+          if (made.code !== 0 || !isAbsolute(folder)) {
+            throw new ActionError("could not make the scratch folder")
+          }
+          labels["lasso.project"] = "scratch"
+          labels["lasso.scratch"] = folder
+          return { address: await launch(folder), checkout: folder }
+        }
+
         const project = (args.project ?? args.cwd ?? "").trim()
         if (project === "") throw new ActionError("project is required")
         let cwd = project
         if (!isAbsolute(project)) {
-          if (args.cwd !== undefined) throw new ActionError("the folder must be an absolute path")
+          if (args.cwd !== undefined || machine !== null) {
+            throw new ActionError("the folder must be an absolute path")
+          }
           const found = (await deps.projects()).filter(
             (one) => one.name === project || one.name.endsWith(`/${project}`),
           )
@@ -216,23 +298,25 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         }
         // The UI's default is the repository itself; an agent's is a worktree.
         const kind = (args.checkout ?? (args.project ? "worktree" : "none")) as "worktree" | "none"
-        try {
-          const checkout = await createCheckout(kind, cwd, checkoutName(prompt))
-          const labels: Record<string, string> = {
-            "lasso.kind": "agent",
-            "lasso.project": basename(checkout.repo),
-            "lasso.repo": checkout.repo,
+        if (machine !== null) {
+          // Lasso makes worktrees on this machine only.
+          if (kind === "worktree") {
+            throw new ActionError("a worktree is made on this machine only; start it in the folder")
           }
+          labels["lasso.project"] = basename(cwd)
+          return { address: await launch(cwd), checkout: cwd }
+        }
+        try {
+          const name = args.branch?.trim() || checkoutName(title || prompt)
+          const base = args.base?.trim() || undefined
+          const checkout = await createCheckout(kind, cwd, name, undefined, undefined, base)
+          labels["lasso.project"] = basename(checkout.repo)
+          labels["lasso.repo"] = checkout.repo
           if (checkout.kind === "worktree") {
             labels["lasso.checkout"] = checkout.path
             if (checkout.branch) labels["lasso.branch"] = checkout.branch
           }
-          const ran = await deps.runProgram({
-            argv: ["claude", prompt],
-            cwd: checkout.path,
-            labels,
-          })
-          return { address: ran.address ?? null, checkout: checkout.path }
+          return { address: await launch(checkout.path), checkout: checkout.path }
         } catch (error) {
           if (error instanceof CheckoutError) throw new ActionError(error.message)
           throw error
@@ -321,36 +405,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       input: S.Struct(agentArg),
       aliases: { terminal: "agent" },
       run: ({ agent }) => close(agent),
-    }),
-    action({
-      name: "answer_question",
-      description:
-        "Answer the question an agent is blocked on by its option's number (1-9), only while that very question is still on screen.",
-      method: "POST",
-      path: "answer",
-      input: S.Struct({
-        ...agentArg,
-        choice: S.Number,
-        expect: S.String.annotate({ description: "The question's text, as list_agents shows it." }),
-      }),
-      aliases: { terminal: "agent" },
-      run: async ({ agent, choice, expect }) => {
-        if (!Number.isInteger(choice) || choice < 1 || choice > 9) {
-          throw new ActionError("no such option")
-        }
-        const found = terminal(agent)
-        const status = found?.status
-        if (
-          !found?.live ||
-          status?.state !== "blocked" ||
-          status.kind !== "question" ||
-          status.msg !== expect
-        ) {
-          throw new ActionError("that question is no longer on screen", 409)
-        }
-        await call("terminal.keys", { terminal: found.address, keys: [String(choice)] })
-        return { ok: true }
-      },
     }),
     action({
       name: "trust_folder",
@@ -700,6 +754,16 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
 
+    action({
+      name: "list_bot_skills",
+      description:
+        "The skills in a bot's folder (.claude/skills/<skill>/SKILL.md), each with its name and description.",
+      method: "GET",
+      path: "bots/:name/skills",
+      input: S.Struct({ name: S.String }),
+      run: async ({ name }) => ({ skills: await listSkills(folderOf(name)) }),
+    }),
+
     // ---- machines -------------------------------------------------------------------
     action({
       name: "list_machines",
@@ -722,12 +786,25 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     }),
     action({
       name: "add_machine",
-      description: "Add a machine herdr-core reaches over ssh, by host or user@host.",
+      description:
+        "Add a machine: one herdr-core reaches over ssh (target: a host or user@host), or a new isb sandbox of lasso's with only a folder of its own (sandbox: its name).",
       method: "POST",
       path: "machines",
-      input: S.Struct({ target: S.String, name: optional(S.String) }),
-      run: async ({ target, name }) => {
-        const clean = target.trim()
+      input: S.Struct({
+        target: optional(S.String),
+        name: optional(S.String),
+        sandbox: optional(S.String),
+      }),
+      run: async ({ target, name, sandbox }) => {
+        if (sandbox !== undefined) {
+          if (target !== undefined) throw new ActionError("a machine is a target or a sandbox")
+          if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(sandbox)) {
+            throw new ActionError("a sandbox's name is lowercase letters, digits and -")
+          }
+          if (!deps.addSandbox) throw new ActionError("lasso cannot make sandboxes here", 503)
+          return { machine: { name: await deps.addSandbox(sandbox) } }
+        }
+        const clean = (target ?? "").trim()
         // An ssh target only: a letter-led host or user@host, never an option
         // and never a command. A machine reached through a command is lasso's
         // to make, as a bot's sandbox is.

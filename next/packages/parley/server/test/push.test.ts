@@ -118,6 +118,24 @@ const reply = (key: { thread_id: string; reply_token: string }, text: string, do
   h.call(w.jess.token, "POST", "/bot/v1/reply", { ...key, text, done })
 
 describe("Web Push", () => {
+  test("a host that says a device does not take a push keeps it from that device", async () => {
+    h.close()
+    const asked: Array<string> = []
+    h = harness({
+      deviceAccepts: (deviceId, payload) => {
+        asked.push(`${deviceId === "" ? "none" : "device"} ${payload.type}`)
+        return false
+      },
+    })
+    w = world(h)
+    await subscribe()
+    await ask({ category: "money" })
+    await flush()
+    expect(h.pushes).toHaveLength(0)
+    expect(asked).toEqual(["device ask"])
+    expect(outbox()).toEqual(["ask:skipped"])
+  })
+
   test("a push is VAPID-signed and readable only by the device it is for", async () => {
     const d = await subscribe()
     const id = (await ask({ category: "money" })).json.ask_id

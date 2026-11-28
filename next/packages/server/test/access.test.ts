@@ -108,6 +108,24 @@ test("an email allowlist admits only those people, and never a service token", a
   expect(await strict.verify(await sign(service))).toBeUndefined()
 })
 
+test("a list of admins given as a function is read on every request", async () => {
+  const { sign, good, pair } = await setup()
+  const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey)
+  const admins: Array<string> = []
+  const live = new AccessVerifier({
+    team,
+    audiences: [audience],
+    emails: () => admins,
+    fetchKeys: async () => ({ keys: [{ ...jwk, kid: "k1" }] }),
+    now: () => 1_800_000_000_000,
+  })
+  // None yet: whoever Access admitted, as without a list.
+  expect(await live.verify(await sign({ ...good, email: "b@example.com" }))).toBeDefined()
+  admins.push("a@example.com")
+  expect(await live.verify(await sign({ ...good, email: "b@example.com" }))).toBeUndefined()
+  expect(await live.verify(await sign({ ...good, email: "A@example.com" }))).toBeDefined()
+})
+
 test("unknown key ids refetch at most once a minute", async () => {
   const { verifier, sign, good, fetches, advance } = await setup()
   await verifier.verify(await sign(good))

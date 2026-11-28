@@ -1,0 +1,304 @@
+// Settings as actions: the appearance, Claude Code's usage, the project
+// list, the admin's Web Push devices, Access (the Cloudflare connection,
+// admins, session length, each bot's application) and a bot's people. Each
+// is an `/api` route and an MCP tool of the same name (`actions.ts`).
+import type { Database } from "bun:sqlite"
+import { Schema } from "effect"
+import { action, ActionError, type LassoAction } from "./actions.ts"
+import { type Access, AccessError } from "./cloudflare.ts"
+import { ProjectError, type Projects } from "./projects.ts"
+import { type AdminPush, PushError } from "./push.ts"
+import type { Usage } from "./usage.ts"
+
+export interface SettingsDeps {
+  readonly store: Database
+  readonly usage: Usage
+  readonly projectList: Projects
+  /** Undefined while parley is not there, which holds the push system. */
+  readonly push?: AdminPush | undefined
+  readonly access: Access
+}
+
+const S = Schema
+const optional = Schema.optionalKey
+
+/** The appearance a lasso that was never told one starts with: the UI's own default. */
+export const defaultAppearance = {
+  mode: "system",
+  light: "ocai",
+  dark: "execution-associates",
+  prefs: {},
+} as const
+
+const Appearance = S.Struct({
+  mode: S.Literals(["system", "light", "dark"]),
+  light: S.String,
+  dark: S.String,
+  prefs: S.Record(S.String, S.Struct({ texture: S.String, backdrop: S.String, dim: S.Number })),
+})
+
+/** A theme of the person's own: the UI's ThemeDef, kept as the UI sent it. */
+const Theme = S.Record(S.String, S.Unknown)
+
+const appearanceKey = "appearance"
+const themesLimit = 64
+const storedLimit = 512 * 1024
+
+/** Turns a module's own refusal into the action's. */
+const refusing = async <A>(run: () => A | Promise<A>): Promise<A> => {
+  try {
+    return await run()
+  } catch (error) {
+    if (error instanceof AccessError || error instanceof PushError) {
+      throw new ActionError(error.message, error.status)
+    }
+    if (error instanceof ProjectError) throw new ActionError(error.message)
+    throw error
+  }
+}
+
+export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> {
+  const { store, access } = deps
+  const push = (): AdminPush => {
+    if (!deps.push) throw new ActionError("Web Push needs parley, which is not running", 503)
+    return deps.push
+  }
+
+  return [
+    // ---- appearance ---------------------------------------------------------------
+    action({
+      name: "get_appearance",
+      description:
+        "The UI's appearance, kept by lasso for every browser: the mode (system, light, dark), the theme for each scheme, each theme's texture, backdrop and dim, and the person's own themes.",
+      method: "GET",
+      path: "appearance",
+      run: () => {
+        const row = store
+          .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
+          .get(appearanceKey)
+        if (!row) return { appearance: defaultAppearance, themes: [] }
+        try {
+          return JSON.parse(row.value) as unknown
+        } catch {
+          return { appearance: defaultAppearance, themes: [] }
+        }
+      },
+    }),
+    action({
+      name: "update_appearance",
+      description:
+        "Replace the UI's appearance whole: the mode, the light and dark themes, each theme's preferences, and the person's own themes (each with an id and a name).",
+      method: "PUT",
+      path: "appearance",
+      input: S.Struct({ appearance: Appearance, themes: S.Array(Theme) }),
+      run: ({ appearance, themes }) => {
+        if (themes.length > themesLimit) throw new ActionError(`at most ${themesLimit} themes`)
+        const ids = new Set<string>()
+        for (const theme of themes) {
+          const id = theme.id
+          if (
+            typeof id !== "string" ||
+            !/^[A-Za-z0-9_-]{1,64}$/.test(id) ||
+            typeof theme.name !== "string"
+          ) {
+            throw new ActionError("a theme has an id (letters, digits, _ and -) and a name")
+          }
+          if (ids.has(id)) throw new ActionError(`two themes are ${id}`)
+          ids.add(id)
+        }
+        const value = JSON.stringify({ appearance, themes })
+        if (value.length > storedLimit) throw new ActionError("the themes are too large to keep")
+        store
+          .query(
+            "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          )
+          .run(appearanceKey, value)
+        return { appearance, themes }
+      },
+    }),
+
+    // ---- usage ---------------------------------------------------------------------
+    action({
+      name: "get_usage",
+      description:
+        "Claude Code's usage windows on this machine's sign-in: the 5-hour block, the 7-day window and a model's weekly limit, each with its percent used, when it resets and how far through it is.",
+      method: "GET",
+      path: "usage",
+      run: async () => ({ providers: await deps.usage.read() }),
+    }),
+
+    // ---- projects ------------------------------------------------------------------
+    action({
+      name: "add_project",
+      description:
+        "Add a folder on this machine to the projects an agent can be started in. Returns the list.",
+      method: "POST",
+      path: "projects",
+      input: S.Struct({ path: S.String }),
+      run: ({ path }) => refusing(async () => ({ projects: await deps.projectList.add(path) })),
+    }),
+    action({
+      name: "remove_project",
+      description:
+        "Take a folder off the projects list. The folder itself is not touched. Returns the list.",
+      method: "DELETE",
+      path: "projects",
+      input: S.Struct({ path: S.String }),
+      run: ({ path }) => refusing(async () => ({ projects: await deps.projectList.remove(path) })),
+    }),
+
+    // ---- notifications ------------------------------------------------------------
+    action({
+      name: "get_push",
+      description:
+        "The admin's Web Push: this lasso's public key, and each device that takes notifications with the kinds it chose (agent_question, agent_permission, bot_ask, agent_done).",
+      method: "GET",
+      path: "push",
+      run: async () => {
+        const one = push()
+        const key = await one.publicKey()
+        return { key: key !== "", public_key: key, devices: one.devices() }
+      },
+    }),
+    action({
+      name: "add_push_device",
+      description:
+        "Add a browser that takes the admin's notifications, from its Web Push subscription (endpoint and keys). It starts with questions, permissions and bot asks, not finished work.",
+      method: "POST",
+      path: "push/devices",
+      input: S.Struct({
+        endpoint: S.String,
+        keys: S.Struct({ p256dh: S.String, auth: S.String }),
+        name: optional(S.String),
+      }),
+      run: (args) => refusing(() => ({ device: push().add(args) })),
+    }),
+    action({
+      name: "set_push_kinds",
+      description:
+        "Choose which kinds of notification a device takes, as the whole map: agent_question, agent_permission, bot_ask, agent_done. A kind left out is off.",
+      method: "PUT",
+      path: "push/devices/:id",
+      input: S.Struct({ id: S.String, kinds: S.Record(S.String, S.Boolean) }),
+      run: ({ id, kinds }) => refusing(() => ({ device: push().setKinds(id, kinds) })),
+    }),
+    action({
+      name: "test_push_device",
+      description: "Send one device a test notification. Answers how many took it.",
+      method: "POST",
+      path: "push/devices/:id/test",
+      input: S.Struct({ id: S.String }),
+      run: ({ id }) => refusing(async () => ({ sent: await push().test(id) })),
+    }),
+    action({
+      name: "remove_push_device",
+      description: "Forget a device: it takes no more notifications.",
+      method: "DELETE",
+      path: "push/devices/:id",
+      input: S.Struct({ id: S.String }),
+      run: ({ id }) =>
+        refusing(() => {
+          push().remove(id)
+          return { ok: true }
+        }),
+    }),
+
+    // ---- access ------------------------------------------------------------------------
+    action({
+      name: "get_access",
+      description:
+        "Lasso's front door in Cloudflare Access: whether its API token works, the team, the public hostname, the admins, how long a bot's client stays signed in, and each bot's application with whether it drifted from what lasso would set.",
+      method: "GET",
+      path: "access",
+      run: () => refusing(() => access.state()),
+    }),
+    action({
+      name: "reconnect_access",
+      description: "Check lasso's Cloudflare API token again.",
+      method: "POST",
+      path: "access/reconnect",
+      run: () => refusing(() => access.reconnect()),
+    }),
+    action({
+      name: "add_access_admin",
+      description:
+        "Add an admin, who reaches everything (and lasso's tools behind Access); every bot's application admits them too.",
+      method: "POST",
+      path: "access/admins",
+      input: S.Struct({ email: S.String }),
+      run: ({ email }) => refusing(async () => ({ admins: await access.addAdmin(email) })),
+    }),
+    action({
+      name: "remove_access_admin",
+      description:
+        "Remove an admin added here. The last admin stays, and one named in LASSO_ACCESS_EMAILS is removed there.",
+      method: "DELETE",
+      path: "access/admins/:email",
+      input: S.Struct({ email: S.String }),
+      run: ({ email }) => refusing(async () => ({ admins: await access.removeAdmin(email) })),
+    }),
+    action({
+      name: "update_access",
+      description:
+        "Set how long a bot's client stays signed in, in hours (1-720); every bot's application follows.",
+      method: "PUT",
+      path: "access",
+      input: S.Struct({ sessionHours: S.Number }),
+      run: ({ sessionHours }) =>
+        refusing(async () => ({ sessionHours: await access.setSessionHours(sessionHours) })),
+    }),
+    action({
+      name: "fix_bot_access",
+      description:
+        "Make a bot's Cloudflare Access application at <hostname>/b/<bot>, or set it back in step: its session length and one policy admitting its people and the admins.",
+      method: "POST",
+      path: "access/bots/:name/fix",
+      input: S.Struct({ name: S.String }),
+      run: ({ name }) => refusing(() => access.fix(name)),
+    }),
+
+    // ---- a bot's people ------------------------------------------------------------
+    action({
+      name: "list_bot_people",
+      description:
+        "Who may use a bot besides the admins, where they open it, and its Access application with whether it drifted.",
+      method: "GET",
+      path: "bots/:name/people",
+      input: S.Struct({ name: S.String }),
+      run: ({ name }) =>
+        refusing(async () => ({
+          people: access.people(name),
+          url: access.urlOf(name),
+          access: await access.botAccess(name),
+        })),
+    }),
+    action({
+      name: "invite_bot_person",
+      description:
+        "Invite someone to a bot by email: lasso adds them to the bot's Access application, so they can sign in at its page.",
+      method: "POST",
+      path: "bots/:name/people",
+      input: S.Struct({ name: S.String, email: S.String }),
+      run: ({ name, email }) =>
+        refusing(async () => ({ people: await access.invite(name, email) })),
+    }),
+    action({
+      name: "remove_bot_person",
+      description:
+        "Remove someone from a bot: its Access application stops admitting them at once.",
+      method: "DELETE",
+      path: "bots/:name/people/:email",
+      input: S.Struct({ name: S.String, email: S.String }),
+      run: ({ name, email }) =>
+        refusing(async () => ({ people: await access.uninvite(name, email) })),
+    }),
+    action({
+      name: "fix_bot_people",
+      description: "Set a bot's Access application back in step with its people.",
+      method: "POST",
+      path: "bots/:name/people/fix",
+      input: S.Struct({ name: S.String }),
+      run: ({ name }) => refusing(() => access.fix(name)),
+    }),
+  ]
+}

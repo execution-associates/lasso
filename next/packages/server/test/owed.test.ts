@@ -1,0 +1,505 @@
+// The routes the UI's port calls, as actions: terminals and splits, the
+// transcript, sending, interrupting, dialogs, starting agents, appearance,
+// usage, projects, machines and skills. Push and Access have files of their own.
+import { afterEach, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { Fleet, Terminal } from "@lasso/protocol"
+import { serveAction } from "../src/actions.ts"
+import { type ApiDeps, lassoActions } from "../src/api.ts"
+import { Bots, type Core } from "../src/bots.ts"
+import { Access } from "../src/cloudflare.ts"
+import { ParkedAgents, Seen } from "../src/parked.ts"
+import { Projects } from "../src/projects.ts"
+import { frontmatter, listSkills } from "../src/skills.ts"
+import { openStore } from "../src/store.ts"
+import { Transcripts } from "../src/transcript.ts"
+import { claudeLimits, Usage } from "../src/usage.ts"
+
+const dirs: Array<string> = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+const temp = () => {
+  const dir = mkdtempSync(join(tmpdir(), "lasso-owed-"))
+  dirs.push(dir)
+  return dir
+}
+
+const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
+  address,
+  name: null,
+  title: "",
+  cwd: "/p/lasso",
+  program: "claude",
+  live: true,
+  status: null,
+  statusMs: null,
+  turn: 1,
+  labels: { "lasso.kind": "agent" },
+  cols: 80,
+  rows: 24,
+  createdMs: 0,
+  ...more,
+})
+
+function world(
+  options: { usage?: Usage; scan?: () => Promise<Array<{ name: string; path: string }>> } = {},
+) {
+  const db = openStore(":memory:")
+  const terminals: Array<Terminal> = [terminal("t1"), terminal("box/t2", { cwd: "/r" })]
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = []
+  const runs: Array<Record<string, unknown>> = []
+  let screen = ""
+  const fleet = (): Fleet => ({ core: "test", connected: true, terminals })
+  const call = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+    calls.push({ method, params })
+    if (method === "terminal.read") return { text: screen } as T
+    if (method === "terminal.interrupt") return { outcome: "stopped", key: "esc" } as T
+    if (method === "machine.exec") {
+      return {
+        code: 0,
+        stdout: Buffer.from(`/home/u/scratch/${(params.argv as string[])[4]}\n`).toString("base64"),
+      } as T
+    }
+    return { status: "idle", started: true, turn: 1 } as T
+  }
+  const core: Core = {
+    connected: () => true,
+    fleet,
+    run: async () => ({ address: "t5" }),
+    kill: async () => {},
+    read: async () => "",
+    keys: async () => {},
+    sandbox: async (bot) => `lasso-bot-${bot.name}`,
+    mod: async () => null,
+    environment: () => undefined,
+    resolveOnce: async (reference) => reference,
+  }
+  const bots = new Bots(db, core, Date.now, 5)
+  const projectList = new Projects(
+    db,
+    options.scan ?? (async () => [{ name: "lasso", path: "/p/lasso" }]),
+  )
+  const sandboxes: Array<string> = []
+  const deps: ApiDeps = {
+    fleet,
+    call,
+    runProgram: async (params) => {
+      runs.push(params)
+      return { address: "t9" }
+    },
+    bots,
+    parked: new ParkedAgents(db),
+    seen: new Seen(db),
+    store: db,
+    provision: async () => ({}),
+    projects: () => projectList.list(),
+    addSandbox: async (name) => {
+      sandboxes.push(name)
+      return `lasso-machine-${name}`
+    },
+    terminals: { transcripts: new Transcripts(call, () => "/home/u"), sleep: async () => {} },
+    settings: {
+      usage: options.usage ?? new Usage({ credentials: async () => undefined }),
+      projectList,
+      access: new Access(
+        db,
+        { token: undefined, account: undefined, hostname: "", envAdmins: [] },
+        () => [],
+      ),
+    },
+  }
+  const actions = lassoActions(deps)
+  const http = async (method: string, path: string, body?: unknown) => {
+    const url = new URL(`http://lasso.test/api/${path}`)
+    const answer = await serveAction(
+      new Request(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
+      url,
+      url.pathname.slice(5).split("/").filter(Boolean).map(decodeURIComponent),
+      actions,
+    )
+    return { status: answer?.status ?? 404, json: (await answer?.json()) as any }
+  }
+  return {
+    http,
+    calls,
+    runs,
+    terminals,
+    db,
+    bots,
+    sandboxes,
+    setScreen: (text: string) => (screen = text),
+  }
+}
+
+test("a plain terminal: a login shell or a command, labelled as lasso's", async () => {
+  const w = world()
+  const shell = await w.http("POST", "terminals", {
+    cwd: "/p/lasso",
+    command: "",
+    title: "Shell",
+    machine: null,
+    parent: null,
+  })
+  expect(shell).toMatchObject({ status: 200, json: { address: "t9" } })
+  expect(w.runs[0]).toEqual({
+    labels: { "lasso.kind": "terminal", "lasso.by": "you", "lasso.title": "Shell" },
+    cwd: "/p/lasso",
+    argv: ["bash", "-l"],
+  })
+  await w.http("POST", "terminals", {
+    cwd: "/r",
+    command: "htop",
+    title: "",
+    machine: "box",
+    parent: null,
+  })
+  expect(w.runs[1]).toMatchObject({
+    on: "box",
+    argv: ["sh", "-c", "htop"],
+    labels: { "lasso.command": "htop" },
+  })
+  expect((await w.http("POST", "terminals", { cwd: "relative" })).status).toBe(400)
+  expect((await w.http("POST", "terminals", { machine: "-oProxy" })).status).toBe(400)
+})
+
+test("a split runs beside its parent, on its machine, ends with it, and types no notes into it", async () => {
+  const w = world()
+  await w.http("POST", "terminals", {
+    cwd: "/r",
+    command: "",
+    title: "",
+    machine: "box",
+    parent: "box/t2",
+  })
+  expect(w.runs[0]).toMatchObject({
+    on: "box",
+    parent: "t2",
+    no_notify: true,
+    labels: { "lasso.parent": "box/t2", "lasso.by": "you" },
+    argv: [],
+  })
+  await w.http("POST", "terminals", { cwd: "/p", parent: "t1" })
+  expect(w.runs[1]).toMatchObject({ parent: "t1", argv: ["bash", "-l"] })
+  expect((await w.http("POST", "terminals", { parent: "t1", machine: "box" })).status).toBe(400)
+  expect((await w.http("POST", "terminals", { parent: "t404" })).status).toBe(404)
+})
+
+test("send pastes and submits; refused while a dialog is up. Interrupt only while it works", async () => {
+  const w = world()
+  expect(await w.http("POST", "terminals/t1/send", { text: "hello" })).toMatchObject({
+    status: 200,
+    json: { ok: true },
+  })
+  expect(w.calls.at(-1)).toEqual({
+    method: "terminal.send",
+    params: { terminal: "t1", text: "hello" },
+  })
+  expect((await w.http("POST", "terminals/t1/send", { text: " " })).status).toBe(400)
+  w.terminals[0] = terminal("t1", {
+    status: { state: "blocked", kind: "question", msg: "answer: Q? (A · B)" },
+  })
+  expect((await w.http("POST", "terminals/t1/send", { text: "hi" })).status).toBe(409)
+  expect((await w.http("POST", "terminals/t1/interrupt")).status).toBe(409)
+  w.terminals[0] = terminal("t1", { status: { state: "working", kind: null, msg: null } })
+  expect(await w.http("POST", "terminals/t1/interrupt")).toMatchObject({
+    json: { outcome: "stopped" },
+  })
+  // A terminal on another machine is one path segment, its slash escaped.
+  expect(
+    (await w.http("POST", `terminals/${encodeURIComponent("box/t2")}/send`, { text: "x" })).status,
+  ).toBe(200)
+  expect((await w.http("POST", "terminals/t404/send", { text: "x" })).status).toBe(404)
+})
+
+test("the transcript route pages the session's records", async () => {
+  const w = world()
+  // No Claude Code record for its process, and no newest log: no session.
+  expect((await w.http("GET", "terminals/t1/transcript")).status).toBe(409)
+  expect((await w.http("GET", "terminals/t404/transcript")).status).toBe(404)
+})
+
+test("a permission is allowed or denied only while that very dialog is on screen", async () => {
+  const w = world()
+  const msg = "approve Bash: echo hi > out.txt"
+  expect(
+    (await w.http("POST", "permission", { terminal: "t1", allow: true, expect: msg })).status,
+  ).toBe(409)
+  w.terminals[0] = terminal("t1", { status: { state: "blocked", kind: "permission", msg } })
+  expect(
+    (await w.http("POST", "permission", { terminal: "t1", allow: true, expect: "other" })).status,
+  ).toBe(409)
+  expect(
+    (await w.http("POST", "permission", { terminal: "t1", allow: true, expect: msg })).status,
+  ).toBe(200)
+  expect(w.calls.at(-1)).toEqual({
+    method: "terminal.keys",
+    params: { terminal: "t1", keys: ["1"] },
+  })
+  w.setScreen(" ❯ 1. Yes\n   2. Yes, and always\n   3. No\n")
+  await w.http("POST", "permission", { terminal: "t1", allow: false, expect: msg })
+  expect(w.calls.at(-1)?.params).toEqual({ terminal: "t1", keys: ["3"] })
+  // The trust dialog is trust_folder's.
+  w.terminals[0] = terminal("t1", {
+    status: { state: "blocked", kind: "permission", msg: "trust this folder" },
+  })
+  expect(
+    (
+      await w.http("POST", "permission", {
+        terminal: "t1",
+        allow: true,
+        expect: "trust this folder",
+      })
+    ).status,
+  ).toBe(409)
+})
+
+test("a question by its number, in the person's own words, or every question at once", async () => {
+  const w = world()
+  const msg = "answer: Which color? (Red · Green · Blue)"
+  w.terminals[0] = terminal("t1", { status: { state: "blocked", kind: "question", msg } })
+  expect((await w.http("POST", "answer", { terminal: "t1", choice: 2, expect: msg })).status).toBe(
+    200,
+  )
+  expect(w.calls.at(-1)?.params).toEqual({ terminal: "t1", keys: ["2"] })
+  expect((await w.http("POST", "answer", { terminal: "t1", choice: 7, expect: msg })).status).toBe(
+    400,
+  )
+  expect(
+    (await w.http("POST", "answer", { terminal: "t1", text: "Teal", expect: msg })).status,
+  ).toBe(200)
+  expect(w.calls.slice(-2).map((one) => one.params)).toEqual([
+    { terminal: "t1", keys: ["4"] },
+    { terminal: "t1", text: "Teal", force: true },
+  ])
+  expect(
+    (await w.http("POST", "answer", { terminal: "t1", choice: 1, text: "x", expect: msg })).status,
+  ).toBe(400)
+  expect(
+    (await w.http("POST", "answer", { terminal: "t1", choice: 1, expect: "gone" })).status,
+  ).toBe(409)
+
+  // Two questions, as the transcript reported them on the status.
+  const questions = [
+    { header: "Color", text: "Which color?", options: ["Red", "Green", "Blue"], multi: false },
+    { header: "Fruits", text: "Which fruits?", options: ["Apple", "Pear"], multi: true },
+  ]
+  w.terminals[0] = terminal("t1", {
+    status: { state: "blocked", kind: "question", msg, questions },
+  })
+  expect((await w.http("POST", "answer", { terminal: "t1", choice: 1, expect: msg })).status).toBe(
+    409,
+  )
+  const before = w.calls.length
+  const answered = await w.http("POST", "answers", {
+    terminal: "t1",
+    answers: [["Blue"], ["Apple", "Pear"]],
+    expect: msg,
+  })
+  expect(answered.status).toBe(200)
+  expect(w.calls.slice(before).map((one) => (one.params.keys as string[])[0])).toEqual([
+    "3",
+    "1",
+    "2",
+    "right",
+    "1",
+  ])
+  expect(
+    (await w.http("POST", "answers", { terminal: "t1", answers: [["Blue"]], expect: msg })).status,
+  ).toBe(400)
+})
+
+test("an agent starts with its title, machine, profile, branch, base, in a scratch folder, or with no prompt", async () => {
+  const w = world()
+  const started = await w.http("POST", "agents", {
+    cwd: "/p/lasso",
+    prompt: "",
+    checkout: "none",
+    title: "Look around",
+    profile: "cheap",
+  })
+  expect(started).toMatchObject({ status: 200, json: { address: "t9" } })
+  expect(w.runs[0]).toMatchObject({
+    argv: ["claude"],
+    cwd: "/p/lasso",
+    labels: { "lasso.kind": "agent", "lasso.title": "Look around", "lasso.project": "lasso" },
+    env: { LASSO_MODEL_PROFILE: "cheap" },
+  })
+  await w.http("POST", "agents", {
+    cwd: "fix-it-3f",
+    prompt: "fix it",
+    scratch: true,
+    machine: "box",
+  })
+  expect(w.calls.at(-1)).toMatchObject({ method: "machine.exec", params: { on: "box" } })
+  expect(w.runs[1]).toMatchObject({
+    on: "box",
+    cwd: "/home/u/scratch/fix-it-3f",
+    labels: { "lasso.project": "scratch" },
+  })
+  expect((await w.http("POST", "agents", { cwd: "../x", prompt: "", scratch: true })).status).toBe(
+    400,
+  )
+  // A worktree is made here only.
+  expect(
+    (
+      await w.http("POST", "agents", {
+        cwd: "/r",
+        prompt: "x",
+        checkout: "worktree",
+        machine: "box",
+      })
+    ).status,
+  ).toBe(400)
+  await w.http("POST", "agents", { cwd: "/r", prompt: "x", machine: "box" })
+  expect(w.runs[2]).toMatchObject({ on: "box", cwd: "/r", argv: ["claude", "x"] })
+  expect((await w.http("POST", "agents", { cwd: "/p", prompt: "x", profile: "../x" })).status).toBe(
+    400,
+  )
+  // A branch lasso will not hand to git.
+  expect(
+    (
+      await w.http("POST", "agents", {
+        cwd: "/p",
+        prompt: "x",
+        checkout: "worktree",
+        branch: "--force",
+      })
+    ).status,
+  ).toBe(400)
+})
+
+test("the appearance is kept for every browser, and checked", async () => {
+  const w = world()
+  expect((await w.http("GET", "appearance")).json).toEqual({
+    appearance: { mode: "system", light: "ocai", dark: "execution-associates", prefs: {} },
+    themes: [],
+  })
+  const appearance = {
+    mode: "dark",
+    light: "ocai",
+    dark: "mine",
+    prefs: { mine: { texture: "grain", backdrop: "none", dim: 0.2 } },
+  }
+  const themes = [{ id: "mine", name: "Mine", scheme: "dark", ui: {} }]
+  expect((await w.http("PUT", "appearance", { appearance, themes })).status).toBe(200)
+  expect((await w.http("GET", "appearance")).json).toEqual({ appearance, themes })
+  expect(
+    (await w.http("PUT", "appearance", { appearance: { ...appearance, mode: "loud" }, themes }))
+      .status,
+  ).toBe(400)
+  expect(
+    (await w.http("PUT", "appearance", { appearance, themes: [{ id: "a b", name: "x" }] })).status,
+  ).toBe(400)
+  expect(
+    (await w.http("PUT", "appearance", { appearance, themes: [themes[0], themes[0]] })).status,
+  ).toBe(400)
+})
+
+test("usage: Claude Code's windows, cached, and the last good reading through a 429", async () => {
+  let now = Date.parse("2026-11-28T10:00:00Z")
+  const answers: Array<Response> = []
+  const seen: Array<Headers> = []
+  const usage = new Usage({
+    credentials: async () => "sk-ant-oat-test",
+    now: () => now,
+    fetch: (async (_url: string, init: RequestInit) => {
+      seen.push(new Headers(init.headers))
+      return answers.shift() ?? new Response("", { status: 500 })
+    }) as unknown as typeof fetch,
+  })
+  answers.push(
+    Response.json({
+      five_hour: { utilization: 41.6, resets_at: "2026-11-28T12:30:00Z" },
+      seven_day: { utilization: "12", resets_at: "2026-12-01T10:00:00Z" },
+      limits: [
+        {
+          kind: "weekly_scoped",
+          percent: 7,
+          scope: { model: { display_name: "Fable" } },
+          resets_at: "2026-12-01T10:00:00Z",
+        },
+      ],
+    }),
+  )
+  const w = world({ usage })
+  const first = (await w.http("GET", "usage")).json
+  expect(first.providers[0]).toMatchObject({ name: "Claude Code" })
+  expect(
+    first.providers[0].limits.map((one: { label: string; percent: number }) => [
+      one.label,
+      one.percent,
+    ]),
+  ).toEqual([
+    ["5-Hour Block", 42],
+    ["7-Day Rolling", 12],
+    ["Fable Weekly", 7],
+  ])
+  expect(first.providers[0].limits[0]).toMatchObject({
+    countdown: true,
+    elapsedPct: 50,
+    resetsAt: "2026-11-28T12:30:00.000Z",
+  })
+  expect(seen[0]?.get("authorization")).toBe("Bearer sk-ant-oat-test")
+  expect(seen[0]?.get("anthropic-beta")).toBe("oauth-2025-04-20")
+  await w.http("GET", "usage")
+  expect(seen.length).toBe(1)
+  now += 30_000
+  answers.push(new Response("", { status: 429 }))
+  expect((await w.http("GET", "usage")).json).toEqual(first)
+  now += 30_000
+  // Cooling down: nobody is asked, the last reading stands.
+  expect((await w.http("GET", "usage")).json).toEqual(first)
+  expect(seen.length).toBe(2)
+  // Not signed in: no provider at all.
+  expect((await world().http("GET", "usage")).json).toEqual({ providers: [] })
+  expect(claudeLimits({}, now)).toEqual([])
+})
+
+test("projects: a folder added, one found taken off, both kept", async () => {
+  const dir = temp()
+  const w = world({ scan: async () => [{ name: "lasso", path: "/p/lasso" }] })
+  const added = await w.http("POST", "projects", { path: dir })
+  expect(added.json.projects.map((one: { path: string }) => one.path)).toEqual(["/p/lasso", dir])
+  expect((await w.http("POST", "projects", { path: join(dir, "missing") })).status).toBe(400)
+  expect((await w.http("POST", "projects", { path: "relative" })).status).toBe(400)
+  const removed = await w.http("DELETE", `projects?path=${encodeURIComponent("/p/lasso")}`)
+  expect(removed.json.projects).toEqual([{ name: dir.split("/").at(-1), path: dir }])
+  expect((await w.http("GET", "projects")).json.projects.length).toBe(1)
+})
+
+test("a sandbox as a machine, by a name of its own; a target stays an ssh host", async () => {
+  const w = world()
+  expect(await w.http("POST", "machines", { sandbox: "scratch-1" })).toMatchObject({
+    status: 200,
+    json: { machine: { name: "lasso-machine-scratch-1" } },
+  })
+  expect(w.sandboxes).toEqual(["scratch-1"])
+  expect((await w.http("POST", "machines", { sandbox: "Bad Name" })).status).toBe(400)
+  expect((await w.http("POST", "machines", { sandbox: "x", target: "host" })).status).toBe(400)
+  expect((await w.http("POST", "machines", { target: "-oProxyCommand=x" })).status).toBe(400)
+})
+
+test("a bot's skills from its folder's SKILL.md frontmatter", async () => {
+  const folder = temp()
+  const skill = (name: string, text: string) => {
+    mkdirSync(join(folder, ".claude", "skills", name), { recursive: true })
+    writeFileSync(join(folder, ".claude", "skills", name, "SKILL.md"), text)
+  }
+  skill("greet", '---\nname: greet\ndescription: "Say hello: warmly"\n---\nBody')
+  skill("long", "---\nname: long-one\ndescription: >\n  Folded over\n  two lines.\n---\n")
+  skill("bare", "No frontmatter here")
+  mkdirSync(join(folder, ".claude", "skills", "empty"), { recursive: true })
+  expect(await listSkills(folder)).toEqual([
+    { name: "bare", description: "" },
+    { name: "greet", description: "Say hello: warmly" },
+    { name: "long-one", description: "Folded over two lines." },
+  ])
+  expect(frontmatter("---\ndescription: |\n  a\n  b\n---")).toEqual({ description: "a\nb" })
+  const w = world()
+  w.bots.save({ name: "jess", folder, autostart: false })
+  expect((await w.http("GET", "bots/jess/skills")).json.skills.length).toBe(3)
+  expect((await w.http("GET", "bots/nobody/skills")).status).toBe(404)
+})
