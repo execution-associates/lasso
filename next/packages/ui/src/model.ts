@@ -131,6 +131,8 @@ export const AppModel = Schema.Struct({
       pane: Schema.Number,
       /** The pane filling the work area, by terminal address: a child, or the agent over its children. */
       expanded: Schema.NullOr(Schema.String),
+      /** Where the children sit, as the person last chose: beside the agent or below it. Absent: by the width. */
+      orientation: Schema.optionalKey(Schema.Literals(["beside", "below"])),
     }),
   ),
   /** The pane of an agent's page that last held focus, by terminal address: what ⌘⇧Enter expands. */

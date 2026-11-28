@@ -21,6 +21,8 @@ const sizes = option("sizes", "1440x900,1000x800,400x860")
   .split(",")
   .map((one) => one.split("x").map(Number) as [number, number])
 const wait = Number(option("wait", "3500"))
+// --click "<css selector>": clicked once the page has settled, then shot again as <name>-click.
+const click = option("click", "")
 const views = args.length > 0 ? args : ["now:/now"]
 mkdirSync(out, { recursive: true })
 
@@ -103,6 +105,14 @@ for (const [width, height] of sizes) {
     await Bun.sleep(wait)
     const shot = await send("Page.captureScreenshot", { format: "png" })
     writeFileSync(`${out}/${name}-${width}.png`, Buffer.from(shot.data, "base64"))
+    if (click !== "") {
+      await send("Runtime.evaluate", {
+        expression: `document.querySelector(${JSON.stringify(click)})?.click()`,
+      })
+      await Bun.sleep(800)
+      const after = await send("Page.captureScreenshot", { format: "png" })
+      writeFileSync(`${out}/${name}-click-${width}.png`, Buffer.from(after.data, "base64"))
+    }
   }
 }
 proc.kill()
