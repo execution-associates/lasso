@@ -436,7 +436,14 @@ export const ModelsSection = Html.component({
                         h.h3
                           .class("provider-name font-mono text-13 font-medium text-strong")
                           .children(provider.name),
-                        Tag(h, provider.api === "anthropic" ? "Anthropic API" : "OpenAI chat"),
+                        Tag(
+                          h,
+                          provider.api === "codex"
+                            ? "ChatGPT login · found on this machine"
+                            : provider.api === "anthropic"
+                              ? "Anthropic API"
+                              : "OpenAI chat",
+                        ),
                       ),
                     Form(
                       h,

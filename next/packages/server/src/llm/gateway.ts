@@ -34,8 +34,17 @@ import {
   type Usage,
   usageFrom,
 } from "./openai.ts"
+import {
+  CodexError,
+  type CodexOptions,
+  codexHeaders,
+  codexInstructions,
+  codexProvider,
+  codexToken,
+} from "./codex.ts"
 import { findModel, forgetKeys, listProviders, providerKey } from "./providers.ts"
-import { parseSse, sseFrame, sseHeaders } from "./sse.ts"
+import { codexFailure, gatherMessage, ResponsesStream, toResponsesRequest } from "./responses.ts"
+import { parseSse, type SseEvent, sseFrame, sseHeaders } from "./sse.ts"
 
 /** Everything here has a default; `main.ts` passes its store, tests pass the rest. */
 export interface LlmOptions {
@@ -54,6 +63,8 @@ export interface LlmOptions {
   readonly answerMs?: number
   /** How long a provider's stream may say nothing before it is given up on. */
   readonly idleMs?: number
+  /** Where Codex's login is, and the backend it is used with; this machine's when not given. */
+  readonly codex?: CodexOptions
 }
 
 let ownStore: Database | undefined
@@ -270,6 +281,62 @@ async function viaOpenAi(
   }
 
   const translator = new ChatStream(context, provider.name)
+  return relay(
+    response,
+    abort,
+    {
+      start: () => translator.start(),
+      feed: (event) => {
+        if (event.data === "[DONE]") return "done"
+        let chunk: unknown
+        try {
+          chunk = JSON.parse(event.data)
+        } catch {
+          return []
+        }
+        if (event.event === "error" && isObject(chunk) && chunk.error === undefined) {
+          chunk = { error: chunk }
+        }
+        return translator.push(chunk)
+      },
+      end: (complete) => translator.end(complete),
+      fail: (type, message) => translator.fail(type, message),
+      failed: () => translator.failed,
+      usage: () => translator.usage,
+    },
+    provider.name,
+    key,
+    entry,
+    options,
+  )
+}
+
+/** One provider's stream as Anthropic's, whatever the provider speaks. */
+interface Translator {
+  readonly start: () => ReadonlyArray<StreamEvent>
+  /** The events for one of the provider's; "done" when it says it has finished. */
+  readonly feed: (event: SseEvent) => ReadonlyArray<StreamEvent> | "done"
+  readonly end: (complete: boolean) => ReadonlyArray<StreamEvent>
+  readonly fail: (type: string, message: string) => ReadonlyArray<StreamEvent>
+  readonly failed: () => string | undefined
+  readonly usage: () => Usage | undefined
+}
+
+/**
+ * Streams a provider's answer to the caller through a translator: a `ping`
+ * when nothing was sent for a while, given up on when the provider says
+ * nothing for too long, stopped when the caller goes away. `key` is scrubbed
+ * from every frame.
+ */
+function relay(
+  response: Response,
+  abort: AbortController,
+  translator: Translator,
+  providerName: string,
+  key: string,
+  entry: Entry,
+  options: LlmOptions,
+): Response {
   const encoder = new TextEncoder()
   const pingMs = options.pingMs ?? 15_000
   const idleMs = options.idleMs ?? 300_000
@@ -311,21 +378,13 @@ async function viaOpenAi(
           if (response.body) {
             for await (const event of parseSse(response.body)) {
               lastIn = Date.now()
-              if (event.data === "[DONE]") {
+              const events = translator.feed(event)
+              if (events === "done") {
                 complete = true
                 break
               }
-              let chunk: unknown
-              try {
-                chunk = JSON.parse(event.data)
-              } catch {
-                continue
-              }
-              if (event.event === "error" && isObject(chunk) && chunk.error === undefined) {
-                chunk = { error: chunk }
-              }
-              write(translator.push(chunk))
-              if (translator.failed !== undefined) break
+              write(events)
+              if (translator.failed() !== undefined) break
             }
           }
           write(translator.end(complete))
@@ -333,12 +392,12 @@ async function viaOpenAi(
           write(
             translator.fail(
               "overloaded_error",
-              idle ? `${provider.name} stopped answering` : `${provider.name}'s answer broke off`,
+              idle ? `${providerName} stopped answering` : `${providerName}'s answer broke off`,
             ),
           )
         } finally {
           clearInterval(timer)
-          logLine(options, entry, translator.failed ?? 200, translator.usage)
+          logLine(options, entry, translator.failed() ?? 200, translator.usage())
           if (!closed) {
             closed = true
             try {
@@ -357,6 +416,122 @@ async function viaOpenAi(
     },
   })
   return new Response(stream, { headers: sseHeaders })
+}
+
+/**
+ * The `codex` provider: Codex's login, Codex's instructions for the model,
+ * and the Responses API, always streamed. A caller that asked for one whole
+ * message gets the stream gathered into it.
+ */
+async function viaCodex(
+  request: Request,
+  body: Json,
+  provider: Provider,
+  model: ProviderModel,
+  entry: Entry,
+  options: LlmOptions,
+): Promise<Response> {
+  const codex = options.codex ?? {}
+  let login: { token: string; account: string }
+  try {
+    login = await codexToken(codex)
+  } catch (error) {
+    throw new CallFailed(
+      error instanceof CodexError
+        ? { status: error.status, type: error.type, message: error.message }
+        : {
+            status: 502,
+            type: "authentication_error",
+            message: "lasso could not read Codex's login",
+          },
+    )
+  }
+  const key = login.token
+  try {
+    const translated = toResponsesRequest(body, model, await codexInstructions(model.id, codex))
+    await capture(entry, "sent", translated.body, key)
+    const { response, abort } = await call(
+      provider,
+      `${provider.baseUrl}/responses`,
+      await codexHeaders(key, login.account, translated.cacheKey, codex),
+      JSON.stringify(translated.body),
+      request.signal,
+      codex.fetch ? { ...options, fetch: codex.fetch } : options,
+    )
+    if (!response.ok) {
+      const text = scrub(await response.text().catch(() => ""), key)
+      throw new CallFailed(codexFailure(response.status, text, response.headers.get("retry-after")))
+    }
+    const translator = new ResponsesStream({
+      model: `${provider.name}/${model.id}`,
+      backendModel: model.id,
+      inputEstimate: estimateRequest(body),
+      names: translated.names,
+    })
+    const feed = (event: SseEvent): ReadonlyArray<StreamEvent> | "done" => {
+      if (event.data === "[DONE]") return "done"
+      let chunk: unknown
+      try {
+        chunk = JSON.parse(event.data)
+      } catch {
+        return []
+      }
+      return translator.push(event.event, chunk)
+    }
+    if (!entry.stream) {
+      const events = [...translator.start()]
+      try {
+        if (response.body) {
+          for await (const event of parseSse(response.body)) {
+            const more = feed(event)
+            if (more === "done") break
+            events.push(...more)
+            if (translator.failed !== undefined) break
+          }
+        }
+        events.push(...translator.end())
+      } catch {
+        events.push(...translator.fail("overloaded_error", "codex's answer broke off"))
+      } finally {
+        abort.abort()
+      }
+      const message = gatherMessage(events)
+      if ("error" in message && isObject(message.error)) {
+        const type = String(message.error.type ?? "overloaded_error")
+        throw new CallFailed({
+          status: statusOf[type] ?? (type === "permission_error" ? 403 : 529),
+          type,
+          message: scrub(String(message.error.message ?? "codex failed"), key),
+        })
+      }
+      logLine(options, entry, 200, translator.usage)
+      return new Response(scrub(JSON.stringify(message), key), {
+        headers: { "content-type": "application/json" },
+      })
+    }
+    return relay(
+      response,
+      abort,
+      {
+        start: () => translator.start(),
+        feed,
+        // The Responses stream says it is finished with response.completed, not [DONE].
+        end: () => translator.end(),
+        fail: (type, message) => translator.fail(type, message),
+        failed: () => translator.failed,
+        usage: () => translator.usage,
+      },
+      provider.name,
+      key,
+      entry,
+      options,
+    )
+  } catch (error) {
+    if (error instanceof CallFailed) {
+      throw new CallFailed({ ...error.failure, message: scrub(error.failure.message, key) })
+    }
+    throw error
+  }
 }
 
 /** Reads the usage out of an Anthropic answer, whole or streamed, for the access log. */
@@ -475,6 +650,20 @@ const threadRefusal = (): Response =>
   )
 
 /**
+ * Every provider the gateway serves: those saved, then the `codex` provider
+ * when this machine has a ChatGPT login for Codex. A saved provider of that
+ * name is never made, so the name is the detected one's.
+ */
+export async function gatewayProviders(
+  db: Database,
+  options: LlmOptions = {},
+): Promise<Array<Provider>> {
+  const saved = listProviders(db)
+  const codex = await codexProvider(options.codex).catch(() => undefined)
+  return codex ? [...saved.filter((one) => one.name !== codex.name), codex] : saved
+}
+
+/**
  * The gateway's one entry point. `path` is what follows `/llm` in the URL:
  * `POST /v1/messages`, `POST /v1/messages/count_tokens`, `GET /v1/models`
  * and `GET /v1/models/<provider>/<model>`. It always answers, never throws,
@@ -500,7 +689,7 @@ export async function serveLlm(
   if (route === "/v1/models" || route.startsWith("/v1/models/")) {
     if (request.method !== "GET")
       return refusal(405, "invalid_request_error", "models are read with GET")
-    const entries = listProviders(db).flatMap((provider) =>
+    const entries = (await gatewayProviders(db, options)).flatMap((provider) =>
       provider.models.map((model) => modelEntry(`${provider.name}/${model.id}`, model)),
     )
     if (route === "/v1/models") {
@@ -543,7 +732,7 @@ export async function serveLlm(
       `messages: the tool_result for ${orphan.slice(0, 80)} has no tool_use before it; send the whole conversation`,
     )
   }
-  const found = findModel(listProviders(db), body.model)
+  const found = findModel(await gatewayProviders(db, options), body.model)
   if (!found) {
     return refusal(
       404,
@@ -565,6 +754,19 @@ export async function serveLlm(
     stream: body.stream === true,
     startedMs: Date.now(),
     capture: `${new Date().toISOString().replace(/[:.]/g, "-")}-${String((captured += 1)).padStart(4, "0")}`,
+  }
+  if (provider.api === "codex") {
+    await capture(entry, "received", body)
+    try {
+      return await viaCodex(request, body, provider, model, entry, options)
+    } catch (error) {
+      const failure: Failure =
+        error instanceof CallFailed
+          ? error.failure
+          : { status: 500, type: "api_error", message: "the model gateway failed" }
+      logLine(options, entry, failure.status)
+      return errorResponse(failure)
+    }
   }
   let key: string
   try {

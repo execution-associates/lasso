@@ -34,7 +34,8 @@ import {
   createCheckout,
   removeCheckout,
 } from "./checkouts.ts"
-import { listProviders, saveProviders } from "./llm/providers.ts"
+import { gatewayProviders } from "./llm/gateway.ts"
+import { saveProviders } from "./llm/providers.ts"
 import { ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
 import { Namer, namingActions } from "./naming.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
@@ -1142,10 +1143,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_providers",
       description:
-        "The model gateway's providers: each one's base URL, API kind, key reference (never the key) and models.",
+        "The model gateway's providers: each one's base URL, API kind, key reference (never the key) and models. `codex` (detected: true) is this machine's ChatGPT login for Codex, found rather than set up, read-only; its models are named codex/<model>.",
       method: "GET",
       path: "providers",
-      run: () => ({ providers: listProviders(deps.store) }),
+      run: async () => ({ providers: await gatewayProviders(deps.store) }),
     }),
     action({
       name: "update_providers",
