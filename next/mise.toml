@@ -5,6 +5,10 @@
 description = "Install dependencies in the sandbox"
 run = "isb up -d && isb exec dev -- bun install"
 
+[tasks.dev]
+description = "The UI with hot reload over HTTPS on the tailnet (tailscale serve), talking to the lasso on 127.0.0.1:8390 (LASSO_DEV_BACKEND=<port> for another); server changes still need a deploy"
+run = "scripts/dev.sh"
+
 [tasks.check]
 description = "Typecheck, lint and format check"
 run = "isb up -d && isb exec dev -- bash -lc '(cd packages/server && bunx tsc -p .) && (cd packages/ui && bunx tsc -p . && bun scripts/classes.ts) && (cd packages/chat && bunx tsc -p .) && bunx oxlint && bunx oxfmt --check && test -z \"$(gofmt -l relay)\" && (cd relay && go vet ./...)'"
