@@ -543,6 +543,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             .attr("href", href(settingsRoute()))
             .attr("aria-current", place.kind === "settings" ? "page" : undefined)
             .children("Settings"),
+          KeysButton(h, model),
           AppearanceToggle(h, model),
           NewAgentButton(h, model.tip, "rail"),
         ),
@@ -550,6 +551,24 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
 }
 
 const modeWords = { system: "System", light: "Light", dark: "Dark" } as const
+
+/** The keyboard shortcuts, beside the appearance in the rail's foot; ? and ⌘? open them too. */
+export const KeysButton = (h: Html.H<AppMessage>, model: AppModel) =>
+  Tip(h, {
+    id: "keys",
+    shown: model.tip,
+    onOpen: AppMessage.OpenedTip({ id: "keys" }),
+    onClose: AppMessage.ClosedTip({ id: "keys" }),
+    trigger: (tooltip) =>
+      tooltip
+        .trigger(h.button.class("icon keys-button", buttonClass("icon")))
+        .attr("type", "button")
+        .attr("aria-label", "Keyboard shortcuts · ⌘?")
+        .attr("aria-keyshortcuts", "Meta+Shift+? Control+Shift+?")
+        .on("click", AppMessage.OpenedHelp())
+        .children(Icon(h, "keys")),
+    content: ["Keyboard shortcuts · ", h.kbd.children("⌘?")],
+  })
 
 /**
  * The appearance in the rail's foot: an icon of the mode it is in now (a sun,
