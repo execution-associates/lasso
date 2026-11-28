@@ -38,6 +38,8 @@ export function openStore(path?: string): Database {
     "sandbox INTEGER NOT NULL DEFAULT 0",
     "forwards TEXT NOT NULL DEFAULT '[]'",
     "env TEXT NOT NULL DEFAULT '{}'",
+    "shell_sandbox INTEGER NOT NULL DEFAULT 0",
+    "shell_hosts TEXT NOT NULL DEFAULT '[]'",
   ]) {
     try {
       db.exec(`ALTER TABLE bots ADD COLUMN ${column}`)

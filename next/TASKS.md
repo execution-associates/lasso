@@ -95,6 +95,8 @@ The work spans three repositories:
 - [x] A bot's `env` holds references (`op://…`, `env:NAME`), resolved at each launch and never stored, logged or returned
 - [ ] A sandboxed bot signed in: it needs `CLAUDE_CODE_OAUTH_TOKEN` (or another credential) as an `env` reference; without one it stops at Claude Code's first-run screens
 - [ ] Narrow a bot sandbox's egress to what it needs
+- [x] A bot can be marked `shellSandbox`: its shell commands run in Claude Code's own sandbox with a strict host allowlist, credential folders unreadable, its env secrets removed, and no retry outside it (it wraps shell commands only; file tools, MCP servers and the process are outside it)
+- [ ] The native sandbox does not start on titan: "nested userns is capability-restricted", which is Ubuntu's AppArmor limit on unprivileged user namespaces. It fails closed (every command errors, nothing runs unsandboxed). It needs an AppArmor profile for bubblewrap before any bot can use it
 - [ ] Relaunch after a reboot: `lasso-next.service` starts after the user session and the supervisor does the rest (not yet tried with a real reboot)
 - [ ] Bot page: threads in front, terminal behind, setup
 - [ ] Liveness and alerts
