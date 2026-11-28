@@ -52,6 +52,14 @@ a door on lasso's server so its token never reaches a browser.
     stands. A granted bot gets `LASSO_BROWSER_URL` and a chrome-devtools-mcp
     server in its `.mcp.json` at each start; an agent started with one gets
     `LASSO_BROWSER_URL` and a note appended to its system prompt.
+  - `llm/`: lasso's model gateway at `/llm/` on the local listener, for
+    `<provider>/<model>` ids: saved providers (OpenAI chat or Anthropic
+    format, keys by reference) and `codex`, found when this machine's Codex
+    keeps a ChatGPT login (`~/.codex/auth.json`). Its models (`codex/<slug>`,
+    from Codex's own list) are asked of ChatGPT's Codex backend as Codex CLI
+    asks them and count against the plan's Codex allowance; lasso reads
+    Codex's token fresh each time and refreshes it only once it has expired,
+    under Codex's `auth.lock`.
   - `secrets.ts`: references for lasso's own secrets (`op://…`, `env:NAME`).
   - `naming.ts`: new agents and terminals named from their prompt or command,
     by a gateway model or `claude -p` with no tools, in the background.

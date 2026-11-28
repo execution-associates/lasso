@@ -370,15 +370,18 @@ export type ProviderModel = typeof ProviderModel.Type
 /**
  * A model provider behind lasso's model gateway (`/llm`). A session asks for
  * `<name>/<model id>`. `key` is a secret reference (`op://vault/item/field` or
- * `env:NAME`), never the key.
+ * `env:NAME`), never the key. The `codex` provider is detected, not saved.
  */
 export const Provider = Schema.Struct({
   name: Schema.String,
   baseUrl: Schema.String,
-  api: Schema.Literals(["openai-chat", "anthropic"]),
+  /** `codex`: ChatGPT's Codex backend, through this machine's Codex login. */
+  api: Schema.Literals(["openai-chat", "anthropic", "codex"]),
   key: Schema.String,
   headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   models: Schema.Array(ProviderModel),
+  /** Found on this machine (the Codex login), not set up: read-only, never saved. */
+  detected: Schema.optional(Schema.Boolean),
 })
 export type Provider = typeof Provider.Type
 

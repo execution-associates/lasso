@@ -126,10 +126,24 @@ const validateProvider = (input: unknown): Provider => {
   }
 }
 
-/** Checks what a person sent and answers it in the stored shape. */
+/** The detected Codex provider's name, which no saved provider may take. */
+const detectedName = "codex"
+
+/**
+ * Checks what a person sent and answers it in the stored shape. A detected
+ * provider sent back with the rest (the list as it was read) is left out: it
+ * is found on this machine, never saved.
+ */
 export function validateProviders(input: unknown): Array<Provider> {
   if (!Array.isArray(input)) throw new ProviderError("the providers are a list")
-  const providers = input.map(validateProvider)
+  const providers = input
+    .filter((one) => !(record(one)?.detected === true || record(one)?.api === "codex"))
+    .map(validateProvider)
+  if (providers.some((provider) => provider.name === detectedName)) {
+    throw new ProviderError(
+      `${detectedName} is the name of the provider lasso finds from this machine's Codex login`,
+    )
+  }
   const names = new Set(providers.map((provider) => provider.name))
   if (names.size !== providers.length) throw new ProviderError("two providers share a name")
   return providers
