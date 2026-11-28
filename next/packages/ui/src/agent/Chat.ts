@@ -1,6 +1,6 @@
 import { Html, Markdown, MarkdownParser } from "@effect/ui/html"
 import type { Terminal } from "@lasso/protocol"
-import { asksTrust, attention, idOf, permissionOf, questionOf } from "../domain/fleet.ts"
+import { asksTrust, attention, botOf, idOf, permissionOf, questionOf } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
 import type { ChatEvent, Todo } from "../domain/transcript.ts"
 import { AppMessage } from "../messages.ts"
@@ -680,7 +680,7 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
                       ? "Queue a message · Esc interrupts"
                       : terminal.address.startsWith("parked:")
                         ? "Message it to resume it · Enter sends"
-                        : "Message the agent · / for commands · Enter sends",
+                        : `Message ${botOf(terminal) ?? "the agent"} · / for commands · Enter sends`,
                 )
                 .disabled(blocked)
                 .value(draft)

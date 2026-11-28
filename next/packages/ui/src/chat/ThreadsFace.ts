@@ -309,6 +309,13 @@ export const ThreadsFace = Html.component({
           )
       }
       return h.div.class("chat-head", bandClass, "px-4").children(
+        // On a phone the way back to the session is right here, before the title.
+        h.a
+          .class(
+            "thread-back flex-none text-13 text-muted no-underline hover:text-accent md:hidden",
+          )
+          .attr("href", href(botRoute(bot)))
+          .children("‹ Session"),
         h.h2
           .class("chat-title min-w-0 truncate-1 text-13 font-medium text-ink")
           .attr("title", titleOfThread(thread))
@@ -366,35 +373,39 @@ export const ThreadsFace = Html.component({
             )
         : h.props.thread === null
           ? // The session: what the bot asks pinned above its conversation, answerable here.
+            // One scrolling column: the asks, the conversation, the composer docked
+            // at its foot (app.css). Reversed, so it opens on the newest message.
             h.section
-              .class("chat-main chat-session flex min-h-0 min-w-0 flex-1 flex-col")
+              .class(
+                "chat-main chat-session flex min-h-0 min-w-0 flex-1 flex-col-reverse overflow-y-auto",
+              )
               .attr("aria-label", `${bot}'s session`)
               .children(
-                error,
-                openAsks.length > 0 &&
-                  h.div
-                    .class(
-                      "session-asks flex max-h-1/2 flex-none flex-col gap-3 overflow-y-auto border-b border-line p-4",
-                    )
-                    .attr(
-                      "aria-label",
-                      `${openAsks.length} ${openAsks.length === 1 ? "ask" : "asks"}`,
-                    )
-                    .children(
-                      openAsks.map((ask) =>
-                        AskCard(h, {
-                          key: ask.id,
-                          props: { ask, first: false, keyed: false, linked: false },
-                          onEmit: {
-                            Settled: ({ ask: settled }) =>
-                              ThreadsFaceMessage.SettledAskPane({ ask: settled }),
-                          },
-                        }),
+                h.div.class("session-column flex min-h-full min-w-0 flex-none flex-col").children(
+                  error,
+                  openAsks.length > 0 &&
+                    h.div
+                      .class("session-asks flex flex-none flex-col gap-3 border-b border-line p-4")
+                      .attr(
+                        "aria-label",
+                        `${openAsks.length} ${openAsks.length === 1 ? "ask" : "asks"}`,
+                      )
+                      .children(
+                        openAsks.map((ask) =>
+                          AskCard(h, {
+                            key: ask.id,
+                            props: { ask, first: false, keyed: false, linked: false },
+                            onEmit: {
+                              Settled: ({ ask: settled }) =>
+                                ThreadsFaceMessage.SettledAskPane({ ask: settled }),
+                            },
+                          }),
+                        ),
                       ),
-                    ),
-                h.div
-                  .class("session-chat flex min-h-0 min-w-0 flex-1 flex-col")
-                  .children(h.slots.session),
+                  h.div
+                    .class("session-chat flex min-w-0 flex-1 flex-col")
+                    .children(h.slots.session),
+                ),
               )
           : h.div.class("chat-main flex min-w-0 flex-1 flex-col").children(
               error,
@@ -413,26 +424,28 @@ export const ThreadsFace = Html.component({
       // The threads: a sidebar from 1200px, a drawer below it.
       h.aside
         .class(
-          "threads min-h-0 w-rail max-w-full flex-col border-l border-line bg-plate-deep",
-          threadsOpen ? "threads-open absolute inset-y-0 right-0 z-20 flex shadow-float" : "hidden",
+          // Its own solid ground (app.css), never the see-through plate; a whole sheet on a phone.
+          "threads min-h-0 w-rail max-w-full flex-col border-l border-line",
+          threadsOpen
+            ? "threads-open absolute inset-y-0 right-0 z-20 flex shadow-float max-md:inset-0 max-md:w-full max-md:border-l-0"
+            : "hidden",
           "lg:static lg:z-auto lg:flex lg:flex-none lg:shadow-none",
         )
         .attr("aria-label", `${bot}'s threads`)
         .children(
-          h.div
-            .class("threads-head", bandClass, "pl-3 pr-2")
-            .children(
-              h.h2
-                .class("threads-title min-w-0 flex-1 truncate-1 text-13 font-medium text-ink")
-                .children("Threads"),
-              Button(h, { kind: "quiet", label: "New thread" })
-                .disabled(model.busy)
-                .on("click", ThreadsFaceMessage.ClickedNew()),
-              Button(h, { kind: "quiet", label: "Close", hook: "threads-close lg:hidden" }).on(
-                "click",
-                ThreadsFaceMessage.ClickedToggleThreads(),
-              ),
-            ),
+          h.div.class("threads-head", bandClass, "pl-3 pr-2").children(
+            h.h2
+              .class("threads-title min-w-0 flex-1 truncate-1 text-13 font-medium text-ink")
+              .children("Threads"),
+            Button(h, { kind: "quiet", label: "New thread" })
+              .disabled(model.busy)
+              .on("click", ThreadsFaceMessage.ClickedNew()),
+            Button(h, {
+              kind: "quiet",
+              label: "Back to chat",
+              hook: "threads-close lg:hidden",
+            }).on("click", ThreadsFaceMessage.ClickedToggleThreads()),
+          ),
           List(
             h,
             { divided: true, hook: "threads-list min-h-0 flex-1 overflow-y-auto" },

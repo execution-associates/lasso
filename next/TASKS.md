@@ -24,6 +24,7 @@ Everything the owner has asked for that is not finished, with where it stands. A
 - [~] Paste as in the current lasso, in a terminal and in the new-agent prompt: a pasted or dropped image (or file) is uploaded to the machine and its path is put where the cursor is (`~/.lasso/uploads/dropped-files/<stamp>-<name>`, the agent reads it from there). Built (ef0ac9f9, `POST /api/paste-file`, `paste.ts`, `terminal/clipboard.ts`), tested; waiting on a deploy and a live paste
 - [ ] Phone: agents and bots show Chat only, no Terminal (it doesn't work well there yet)
 - [ ] Phone: the Threads panel is opaque (never see-through over the chat), and a bot's chat is clear on a phone: its pinned asks aren't a clipped box above an empty conversation
+- [ ] A bot's picture and name in its header open its session from anywhere on its page, and a thread has a way back to the session on a phone
 - [x] A bot's Threads list holds only threads: no Session row (the bot's row in the rail already opens its session)
 - [x] Every ask card has "Open thread": the ask's own discussion thread, made with the ask as its start the first time (current lasso's `POST /asks/{id}/thread`, `discussion_thread_id`), then opened; inside it the ask is its live card
 - [x] Bot pictures: a bot's row in the rail, its header and its settings show its picture as the current lasso does (jessica's), picked in bot settings › General (raster only, sniffed by content)

@@ -235,16 +235,26 @@ export const viewOf = (
     readonly labels: Readonly<Record<string, string>>
   },
 ): "chat" | "terminal" =>
-  model.agentView[terminal.name ?? terminal.address.replaceAll("/", "~")] ??
-  // An API-credits agent opens on its Chat everywhere: its terminal is a plain render.
-  (isSdkAgent(terminal) ||
-  // A phone opens a Claude Code agent on its Chat; a desktop on its Terminal.
-  (model.narrow &&
-    terminal.program === "claude" &&
-    terminal.labels["lasso.kind"] !== "terminal" &&
-    model.world.transcripts[terminal.address]?.state !== "absent")
+  // A phone shows an agent only as its Chat: a terminal does not work well there.
+  model.narrow && terminal.labels["lasso.kind"] !== "terminal" && agentLike(terminal)
     ? "chat"
-    : "terminal")
+    : (model.agentView[terminal.name ?? terminal.address.replaceAll("/", "~")] ??
+      // An API-credits agent opens on its Chat everywhere: its terminal is a plain render.
+      (isSdkAgent(terminal) ||
+      // A phone opens a Claude Code agent on its Chat; a desktop on its Terminal.
+      (model.narrow &&
+        terminal.program === "claude" &&
+        terminal.labels["lasso.kind"] !== "terminal" &&
+        model.world.transcripts[terminal.address]?.state !== "absent")
+        ? "chat"
+        : "terminal"))
+
+/** An agent, not a plain terminal: claude in it, or lasso started it as one (its shell after claude counts). */
+const agentLike = (terminal: {
+  readonly program: string | null
+  readonly labels: Readonly<Record<string, string>>
+}) =>
+  terminal.program === "claude" || terminal.labels["lasso.kind"] === "agent" || isSdkAgent(terminal)
 
 /** An agent on the Claude Agent SDK, billed to the API credits: its runner, not `claude`, is its program. */
 export const isSdkAgent = (terminal: { readonly labels: Readonly<Record<string, string>> }) =>

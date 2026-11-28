@@ -119,7 +119,7 @@ describe("ThreadsFace", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true })
       s.resolve(ListThreads, listed)
-        .click(button("Close"))
+        .click(button("Back to chat"))
         .emitted(ThreadsFaceEvents.ToggledThreads())
     }),
   )
