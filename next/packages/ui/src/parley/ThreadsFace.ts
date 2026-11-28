@@ -12,6 +12,11 @@ import {
 } from "../domain/parley.ts"
 import { ago } from "../domain/time.ts"
 import { AppRoute, botRoute, href, threadRoute } from "../routes.ts"
+import { Mark } from "../bot/parts.ts"
+import { Button } from "../ui/Button.ts"
+import { cx } from "../ui/cx.ts"
+import { fieldClass } from "../ui/Field.ts"
+import { List, Row } from "../ui/Row.ts"
 import { parleyEvents } from "./stream.ts"
 import { ThreadPane } from "./ThreadPane.ts"
 
@@ -145,6 +150,9 @@ const upsert = (threads: ReadonlyArray<Thread> | null, thread: Thread): Readonly
       : [...threads, thread]
 
 const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
+
+/** The 36px band over the conversation and over the threads: a title, and 28px buttons. */
+const bandClass = "flex h-menu-item flex-none items-center gap-2 border-b border-line"
 
 /** A message's words on one line, with Markdown's marks taken out. */
 const plain = (text: string) =>
@@ -283,76 +291,75 @@ export const ThreadsFace = Html.component({
     const open = openThreadOf(threads, asks, h.props.thread)
     const asking = (thread: Thread) =>
       asks.find((ask) => ask.state === "open" && ask.thread_id === thread.id)
+    const error =
+      model.error !== null &&
+      h.p
+        .class("chat-error flex-none px-4 py-2 text-13 text-bad")
+        .attr("role", "alert")
+        .children(model.error)
 
     const head = (thread: Thread) => {
       if (model.renaming?.id === thread.id) {
         return h.form
-          .class("chat-head chat-head-edit")
+          .class("chat-head chat-head-edit", bandClass, "px-4")
           .on("submit", ThreadsFaceMessage.SubmittedRename(), { preventDefault: true })
           .children(
             h.input
-              .class("field field-inline")
+              .class(fieldClass("flex-1"))
               .attr("aria-label", `New title for ${titleOfThread(thread)}`)
               .attr("maxlength", "120")
               .value(model.renaming.title)
               .on("input", ({ value }) => ThreadsFaceMessage.UpdatedRename({ value })),
-            h.button
-              .class("button button-small button-primary")
-              .attr("type", "submit")
-              .children("Save"),
-            h.button
-              .class("button button-small button-quiet")
-              .attr("type", "button")
-              .on("click", ThreadsFaceMessage.ClickedCancelRename())
-              .children("Cancel"),
+            Button(h, { kind: "primary", type: "submit", label: "Save" }),
+            Button(h, { kind: "quiet", label: "Cancel" }).on(
+              "click",
+              ThreadsFaceMessage.ClickedCancelRename(),
+            ),
           )
       }
-      return h.div.class("chat-head").children(
+      return h.div.class("chat-head", bandClass, "px-4").children(
         h.h2
-          .class("chat-title")
+          .class("chat-title min-w-0 truncate-1 text-13 font-medium text-ink")
           .attr("title", titleOfThread(thread))
           .children(titleOfThread(thread)),
         thread.kind !== "main" &&
           (model.archiving === thread.id
-            ? h.span.class("inline-confirm chat-head-actions").children(
-                `Archive ${titleOfThread(thread)}?`,
-                h.button
-                  .class("button button-small button-primary")
-                  .attr("type", "button")
-                  .on("click", ThreadsFaceMessage.ClickedConfirmArchive({ id: thread.id }))
-                  .children("Archive"),
-                h.button
-                  .class("button button-small button-quiet")
-                  .attr("type", "button")
-                  .on("click", ThreadsFaceMessage.ClickedKeep())
-                  .children("Keep"),
-              )
-            : h.span.class("chat-head-actions").children(
-                h.button
-                  .class("link-button")
-                  .attr("type", "button")
-                  .attr("aria-label", `Rename ${titleOfThread(thread)}`)
-                  .on("click", ThreadsFaceMessage.ClickedRename())
-                  .children("Rename"),
-                h.button
-                  .class("link-button")
-                  .attr("type", "button")
-                  .attr("aria-label", `Archive ${titleOfThread(thread)}`)
-                  .on("click", ThreadsFaceMessage.ClickedArchive())
-                  .children("Archive"),
+            ? h.span
+                .class("inline-confirm chat-head-actions ml-auto flex flex-none items-center gap-2")
+                .children(
+                  h.span.class("text-12 text-ink").children(`Archive ${titleOfThread(thread)}?`),
+                  Button(h, { kind: "primary", label: "Archive" }).on(
+                    "click",
+                    ThreadsFaceMessage.ClickedConfirmArchive({ id: thread.id }),
+                  ),
+                  Button(h, { kind: "quiet", label: "Keep" }).on(
+                    "click",
+                    ThreadsFaceMessage.ClickedKeep(),
+                  ),
+                )
+            : h.span.class("chat-head-actions ml-auto flex flex-none items-center gap-3").children(
+                Button(h, {
+                  kind: "link",
+                  label: "Rename",
+                  ariaLabel: `Rename ${titleOfThread(thread)}`,
+                }).on("click", ThreadsFaceMessage.ClickedRename()),
+                Button(h, {
+                  kind: "link",
+                  label: "Archive",
+                  ariaLabel: `Archive ${titleOfThread(thread)}`,
+                }).on("click", ThreadsFaceMessage.ClickedArchive()),
               )),
       )
     }
 
-    return h.div.class("work chat").children(
+    return h.div.class("work chat relative flex min-h-0 flex-1 bg-plate").children(
       open !== undefined
         ? h.section
-            .class("chat-main")
+            .class("chat-main flex min-h-0 min-w-0 flex-1 flex-col")
             .attr("aria-label", titleOfThread(open))
             .children(
               head(open),
-              model.error !== null &&
-                h.p.class("chat-error text-error").attr("role", "alert").children(model.error),
+              error,
               ThreadPane(h, {
                 key: open.id,
                 props: {
@@ -364,81 +371,87 @@ export const ThreadsFace = Html.component({
                 onEmit: { SettledAsk: ({ ask }) => ThreadsFaceMessage.SettledAskPane({ ask }) },
               }),
             )
-        : h.div
-            .class("chat-main")
-            .children(
-              model.error !== null &&
-                h.p.class("chat-error text-error").attr("role", "alert").children(model.error),
-              h.p
-                .class("empty chat-empty")
-                .children(
-                  model.threads === null
-                    ? "Reading the threads…"
-                    : h.props.thread !== null
-                      ? [
-                          "That thread is not here: archived, or another bot's. ",
-                          h.a.attr("href", href(botRoute(bot))).children("Back to the chat"),
-                        ]
-                      : "No threads yet. Start one from Threads.",
-                ),
+        : h.div.class("chat-main flex min-w-0 flex-1 flex-col").children(
+            error,
+            h.p.class("empty chat-empty px-4 py-6 text-13 text-muted").children(
+              model.threads === null
+                ? "Reading the threads…"
+                : h.props.thread !== null
+                  ? [
+                      "That thread is not here: archived, or another bot's. ",
+                      h.a
+                        .class("underline decoration-faint underline-offset-4 hover:text-accent")
+                        .attr("href", href(botRoute(bot)))
+                        .children("Back to the chat"),
+                    ]
+                  : "No threads yet. Start one from Threads.",
             ),
+          ),
+      // The threads: a sidebar from 1200px, a drawer below it.
       h.aside
-        .class("threads", threadsOpen && "threads-open")
+        .class(
+          "threads min-h-0 w-rail max-w-full flex-col border-l border-line bg-plate-deep",
+          threadsOpen ? "threads-open absolute inset-y-0 right-0 z-20 flex shadow-float" : "hidden",
+          "lg:static lg:z-auto lg:flex lg:flex-none lg:shadow-none",
+        )
         .attr("aria-label", `${bot}'s threads`)
         .children(
           h.div
-            .class("threads-head")
+            .class("threads-head", bandClass, "pl-3 pr-2")
             .children(
-              h.h2.class("threads-title").children("Threads"),
-              h.button
-                .class("button button-small button-quiet")
-                .attr("type", "button")
+              h.h2
+                .class("threads-title min-w-0 flex-1 truncate-1 text-13 font-medium text-ink")
+                .children("Threads"),
+              Button(h, { kind: "quiet", label: "New thread" })
                 .disabled(model.busy)
-                .on("click", ThreadsFaceMessage.ClickedNew())
-                .children("New thread"),
-              h.button
-                .class("button button-small button-quiet threads-close")
-                .attr("type", "button")
-                .on("click", ThreadsFaceMessage.ClickedToggleThreads())
-                .children("Close"),
+                .on("click", ThreadsFaceMessage.ClickedNew()),
+              Button(h, { kind: "quiet", label: "Close", hook: "threads-close lg:hidden" }).on(
+                "click",
+                ThreadsFaceMessage.ClickedToggleThreads(),
+              ),
             ),
-          h.ul.class("threads-list").children(
-            threads.map((thread) => {
+          List(
+            h,
+            { divided: true, hook: "threads-list min-h-0 flex-1 overflow-y-auto" },
+            ...threads.map((thread) => {
               const asked = asking(thread)
               const seen = model.activity[thread.id]
               const on = thread.id === open?.id
-              return h.li.key(thread.id).children(
-                h.a
-                  .class("thread", on && "thread-on", asked !== undefined && "thread-unread")
-                  .attr("href", href(threadRoute(bot, thread.id)))
-                  .attr("aria-current", on ? "page" : undefined)
+              return Row(h, {
+                key: thread.id,
+                href: href(threadRoute(bot, thread.id)),
+                inset: "page",
+                here: on,
+                hook: cx("thread", on && "thread-on", asked !== undefined && "thread-unread"),
+                ...(asked !== undefined ? { mark: Mark(h, "needs-you") } : {}),
+                title: titleOfThread(thread),
+                titleText: titleOfThread(thread),
+                titleTone: on || asked !== undefined ? "strong" : "ink",
+                second: h.span
+                  .class("thread-last")
                   .children(
                     asked !== undefined
-                      ? h.span.class("thread-dot").attr("aria-label", "asks you")
-                      : h.span.class("thread-dot-none"),
-                    h.span.class("thread-title").children(titleOfThread(thread)),
-                    h.span
-                      .class("thread-time")
-                      .children(ago(now, seen?.at ?? Date.parse(thread.created_at))),
-                    h.span
-                      .class("thread-last")
-                      .children(
-                        asked !== undefined
-                          ? [h.span.class("thread-asks").children("Asks you: "), asked.question]
-                          : seen !== undefined
-                            ? plain(seen.text)
-                            : thread.kind === "main"
-                              ? "The main thread"
-                              : "",
-                      ),
+                      ? [
+                          h.span.class("thread-asks text-accent").children("Asks you: "),
+                          asked.question,
+                        ]
+                      : seen !== undefined
+                        ? plain(seen.text)
+                        : thread.kind === "main"
+                          ? "The main thread"
+                          : "",
                   ),
-              )
+                secondTone: "muted",
+                meta: h.span
+                  .class("thread-time")
+                  .children(ago(now, seen?.at ?? Date.parse(thread.created_at))),
+              })
             }),
           ),
         ),
       threadsOpen &&
         h.div
-          .class("threads-scrim")
+          .class("threads-scrim absolute inset-0 z-10 bg-surface-deep opacity-50 lg:hidden")
           .attr("aria-hidden", "true")
           .on("click", ThreadsFaceMessage.ClickedToggleThreads()),
     )

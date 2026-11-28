@@ -75,7 +75,7 @@ describe("JobForm", () => {
       s.type(field("When"), "every hour")
       previews(s)
       s.type(field("Tell the bot"), "Tell me about new invoices.")
-        .fire(HtmlLocator.role("checkbox"), "change", { checked: true })
+        .fire(HtmlLocator.role("switch"), "change", { checked: true })
         .expect(button("Add job"))
         .toBeDisabled()
         .type(field("Command, in the bot's folder"), "bin/invoices --new")

@@ -23,7 +23,20 @@ import {
   revealEnv,
   Skill,
 } from "./client.ts"
-import { Mark, NotYet } from "./parts.ts"
+import { Tag } from "../ui/Badge.ts"
+import { Button, buttonClass } from "../ui/Button.ts"
+import { codeClass, codeTextClass } from "../ui/Card.ts"
+import { fieldClass } from "../ui/Field.ts"
+import { Form, FormRow } from "../ui/FormRow.ts"
+import { Intro, Panel } from "../ui/Panel.ts"
+import { List } from "../ui/Row.ts"
+import { Switch } from "../ui/Switch.ts"
+import { Trunc } from "../ui/Table.ts"
+import { emptyClass, errorClass, Mark, NotYet, Sep } from "./parts.ts"
+
+/** A row of a setup list: 8px top and bottom inside the panel's padding, its end at the right. */
+const plainRow = "plain-row flex min-h-row-2 flex-wrap items-center gap-x-3 gap-y-1 py-2 text-13"
+const plainEnd = "plain-end ml-auto flex flex-wrap items-center justify-end gap-3"
 
 /** How a section's read went: still reading, no such endpoint yet, refused, or here. */
 const Reading = Schema.Literals(["reading", "absent", "failed", "ready"])
@@ -166,132 +179,143 @@ export const BotPeople = Html.component({
   view: (h, model) => {
     const { bot, now } = h.props
     const data = model.people
-    return h.section
-      .class("setup-section")
-      .attr("aria-label", "People")
-      .children(
-        h.div
-          .class("section-head")
-          .children(
-            h.h2.class("section-label").children("People"),
-            data !== null &&
-              (data.access.drifted
-                ? h.span
-                    .class("state small text-error")
-                    .children(
-                      "Access app drifted ",
-                      h.button
-                        .class("link-button")
-                        .attr("type", "button")
-                        .disabled(model.busy)
-                        .on("click", BotPeopleMessage.ClickedFix())
-                        .children("Fix"),
-                    )
-                : h.span.class("state small").children(Mark(h, "running"), "Access app in step")),
-          ),
-        model.reading === "reading" && h.p.class("empty").children("Reading…"),
-        model.reading === "absent" && NotYet(h, "Inviting people to a bot"),
-        model.reading === "failed" &&
-          h.p
-            .class("text-error")
-            .attr("role", "alert")
-            .children(model.error ?? ""),
-        data !== null && [
-          h.ul.class("plain-list").children(
-            h.li
-              .key("you")
-              .class("plain-row")
-              .children(
-                h.span.children("you"),
-                h.span.class("tag").children("admin"),
-                h.span.class("muted small").children("everything"),
-              ),
-            data.people.map((person) =>
-              h.li
-                .key(person.email)
-                .class("plain-row")
-                .children(
-                  h.span.class("mono").children(person.email),
-                  h.span.class("tag").children("client"),
-                  model.removing === person.email
-                    ? h.span.class("inline-confirm").children(
-                        `Remove ${person.email}? They lose ${bot} at once.`,
-                        h.button
-                          .class("button button-small button-primary")
-                          .attr("type", "button")
-                          .on(
-                            "click",
-                            BotPeopleMessage.ClickedConfirmRemove({ email: person.email }),
-                          )
-                          .children("Remove"),
-                        h.button
-                          .class("button button-small button-quiet")
-                          .attr("type", "button")
-                          .on("click", BotPeopleMessage.ClickedCancelRemove())
-                          .children("Cancel"),
+    return Panel(
+      h,
+      {
+        title: "People",
+        actions:
+          data === null
+            ? []
+            : [
+                data.access.drifted
+                  ? h.span
+                      .class("state flex items-center gap-2 text-12 text-bad")
+                      .children(
+                        "Access app drifted",
+                        Button(h, { kind: "link", label: "Fix" })
+                          .disabled(model.busy)
+                          .on("click", BotPeopleMessage.ClickedFix()),
                       )
-                    : h.span.class("plain-end").children(
-                        h.span
-                          .class("muted small")
-                          .children(`invited ${agoLong(now, Date.parse(person.invited_at))}`),
-                        h.button
-                          .class("link-button")
-                          .attr("type", "button")
-                          .attr("aria-label", `Remove ${person.email}`)
-                          .on("click", BotPeopleMessage.ClickedRemove({ email: person.email }))
-                          .children("Remove"),
+                  : h.span
+                      .class("state flex items-center gap-2 text-12 text-muted")
+                      .children(Mark(h, "running"), "Access app in step"),
+              ],
+      },
+      model.reading === "reading" && h.p.class(emptyClass).children("Reading…"),
+      model.reading === "absent" && NotYet(h, "Inviting people to a bot"),
+      model.reading === "failed" &&
+        h.p
+          .class(errorClass)
+          .attr("role", "alert")
+          .children(model.error ?? ""),
+      ...(data === null
+        ? []
+        : [
+            List(
+              h,
+              { divided: true, hook: "plain-list" },
+              h.li
+                .key("you")
+                .class(plainRow)
+                .children(
+                  h.span.class("text-strong").children("you"),
+                  Tag(h, "admin"),
+                  h.span.class(plainEnd, "text-12 text-muted").children("everything"),
+                ),
+              ...data.people.map((person) =>
+                h.li
+                  .key(person.email)
+                  .class(plainRow)
+                  .children(
+                    h.span.class("min-w-0 font-mono text-strong break-all").children(person.email),
+                    Tag(h, "client"),
+                    model.removing === person.email
+                      ? h.span
+                          .class("inline-confirm", plainEnd)
+                          .children(
+                            h.span
+                              .class("text-13 text-ink")
+                              .children(`Remove ${person.email}? They lose ${bot} at once.`),
+                            Button(h, { kind: "primary", label: "Remove" }).on(
+                              "click",
+                              BotPeopleMessage.ClickedConfirmRemove({ email: person.email }),
+                            ),
+                            Button(h, { kind: "quiet", label: "Cancel" }).on(
+                              "click",
+                              BotPeopleMessage.ClickedCancelRemove(),
+                            ),
+                          )
+                      : h.span.class(plainEnd).children(
+                          h.span
+                            .class("text-12 text-muted")
+                            .children(`invited ${agoLong(now, Date.parse(person.invited_at))}`),
+                          Button(h, {
+                            kind: "link",
+                            label: "Remove",
+                            ariaLabel: `Remove ${person.email}`,
+                          }).on("click", BotPeopleMessage.ClickedRemove({ email: person.email })),
+                        ),
+                  ),
+              ),
+            ),
+            data.people.length === 0 &&
+              h.p
+                .class("hint text-12 text-muted")
+                .children(
+                  `Only you use ${bot}. Invite someone to give them its chat, and nothing else.`,
+                ),
+            model.error !== null &&
+              h.p.class(errorClass).attr("role", "alert").children(model.error),
+            h.form
+              // `inline-form` is also Tailwind's inline-size utility (480px): max-w-full keeps it inside the panel.
+              .class("inline-form max-w-full border-t border-line pt-3")
+              .on("submit", BotPeopleMessage.SubmittedInvite(), { preventDefault: true })
+              .children(
+                Form(
+                  h,
+                  FormRow(
+                    h,
+                    { label: "Invite by email", for: h.id("invite") },
+                    h.div.class("inline-form-row flex min-w-0 max-w-field flex-1 gap-2").children(
+                      h.input
+                        .id(h.id("invite"))
+                        .class(fieldClass("flex-1"))
+                        .attr("type", "email")
+                        .attr("autocomplete", "off")
+                        .attr("placeholder", "name@example.com")
+                        .value(model.invite)
+                        .on("input", ({ value }) => BotPeopleMessage.UpdatedInvite({ value })),
+                      Button(h, { type: "submit", label: "Invite" }).disabled(
+                        model.busy || !emailShape.test(model.invite.trim()),
                       ),
-                ),
-            ),
-          ),
-          data.people.length === 0 &&
-            h.p
-              .class("hint")
-              .children(
-                `Only you use ${bot}. Invite someone to give them its chat, and nothing else.`,
-              ),
-          model.error !== null &&
-            h.p.class("text-error").attr("role", "alert").children(model.error),
-          h.form
-            .class("inline-form")
-            .on("submit", BotPeopleMessage.SubmittedInvite(), { preventDefault: true })
-            .children(
-              h.label.class("field-label").attr("for", h.id("invite")).children("Invite by email"),
-              h.div.class("inline-form-row").children(
-                h.input
-                  .id(h.id("invite"))
-                  .class("field")
-                  .attr("type", "email")
-                  .attr("autocomplete", "off")
-                  .attr("placeholder", "name@example.com")
-                  .value(model.invite)
-                  .on("input", ({ value }) => BotPeopleMessage.UpdatedInvite({ value })),
-                h.button
-                  .class("button")
-                  .attr("type", "submit")
-                  .disabled(model.busy || !emailShape.test(model.invite.trim()))
-                  .children("Invite"),
-              ),
-            ),
-          model.invited !== null &&
-            h.div
-              .class("invite-link")
-              .attr("role", "status")
-              .children(
-                h.p.children(
-                  `Send ${model.invited} this link. They sign in with this email, and see only ${bot}.`,
-                ),
-                h.div.class("invite-link-row").children(
-                  h.code.class("code-text").children(data.url),
-                  h.button
-                    .class("button button-small")
-                    .attr("type", "button")
-                    .on("click", BotPeopleMessage.ClickedCopy({ url: data.url }))
-                    .children("Copy"),
+                    ),
+                  ),
                 ),
               ),
-        ],
-      )
+            model.invited !== null &&
+              h.div
+                .class("invite-link flex flex-col gap-2 border border-line bg-plate-deep p-3")
+                .attr("role", "status")
+                .children(
+                  h.p
+                    .class("text-13 text-ink")
+                    .children(
+                      `Send ${model.invited} this link. They sign in with this email, and see only ${bot}.`,
+                    ),
+                  h.div
+                    .class("invite-link-row flex min-w-0 items-center gap-2")
+                    .children(
+                      h.div
+                        .class(codeClass, "flex-1")
+                        .children(h.code.class(codeTextClass).children(data.url)),
+                      Button(h, { label: "Copy" }).on(
+                        "click",
+                        BotPeopleMessage.ClickedCopy({ url: data.url }),
+                      ),
+                    ),
+                ),
+          ]),
+    )
   },
 })
 
@@ -343,60 +367,55 @@ export const BotMcp = Html.component({
   },
   view: (h, model) => {
     const { bot } = h.props
-    return h.section
-      .class("setup-section")
-      .attr("aria-label", "MCP servers")
-      .children(
-        h.div.class("section-head").children(
-          h.h2.class("section-label").children("MCP servers"),
-          h.span.class("section-actions").children(
-            h.a
-              .class("link-button")
-              .attr("href", href(botRoute(bot)))
-              .children("Ask the bot to change it"),
-          ),
-        ),
+    return Panel(
+      h,
+      {
+        title: "MCP servers",
+        actions: [
+          h.a
+            .class("link-button", buttonClass("link"))
+            .attr("href", href(botRoute(bot)))
+            .children("Ask the bot to change it"),
+        ],
+      },
+      Intro(h, `${bot} adds and changes these itself, in its folder's .mcp.json.`),
+      model.reading === "reading" && h.p.class(emptyClass).children("Reading…"),
+      model.reading === "absent" && NotYet(h, "The bot's MCP servers"),
+      model.reading === "failed" &&
         h.p
-          .class("section-intro")
-          .children(`${bot} adds and changes these itself, in its folder's .mcp.json.`),
-        model.reading === "reading" && h.p.class("empty").children("Reading…"),
-        model.reading === "absent" && NotYet(h, "The bot's MCP servers"),
-        model.reading === "failed" &&
-          h.p
-            .class("text-error")
-            .attr("role", "alert")
-            .children(model.error ?? ""),
-        model.reading === "ready" &&
-          (model.servers.length === 0
-            ? h.p.class("empty").children("No servers in its .mcp.json.")
-            : h.ul.class("plain-list").children(
-                model.servers.map((server) =>
-                  h.li
-                    .key(server.name)
-                    .class("plain-row mcp-row")
-                    .children(
-                      h.span.class("mono mcp-name").children(server.name),
-                      h.span.class("tag").children(server.kind),
-                      h.span
-                        .class("mono small muted mcp-target")
-                        .attr("title", targetOf(server))
-                        .children(targetOf(server)),
-                      h.span
-                        .class("plain-end")
-                        .children(
-                          namesOf(server) !== "" &&
-                            h.span
-                              .class("small muted mono")
-                              .attr("title", "What it takes from the environment")
-                              .children(namesOf(server)),
+          .class(errorClass)
+          .attr("role", "alert")
+          .children(model.error ?? ""),
+      model.reading === "ready" &&
+        (model.servers.length === 0
+          ? h.p.class(emptyClass).children("No servers in its .mcp.json.")
+          : List(
+              h,
+              { divided: true, hook: "plain-list" },
+              ...model.servers.map((server) =>
+                h.li
+                  .key(server.name)
+                  .class(plainRow, "mcp-row")
+                  .children(
+                    h.span.class("mcp-name font-mono text-strong").children(server.name),
+                    Tag(h, server.kind),
+                    Trunc(h, targetOf(server), "mcp-target font-mono text-12 text-muted"),
+                    h.span
+                      .class(plainEnd)
+                      .children(
+                        namesOf(server) !== "" &&
                           h.span
-                            .class("small muted")
-                            .children(server.managed ? "written by lasso" : "the bot's own"),
-                        ),
-                    ),
-                ),
-              )),
-      )
+                            .class("font-mono text-12 text-muted")
+                            .attr("title", "What it takes from the environment")
+                            .children(namesOf(server)),
+                        h.span
+                          .class("text-12 text-muted")
+                          .children(server.managed ? "written by lasso" : "the bot's own"),
+                      ),
+                  ),
+              ),
+            )),
+    )
   },
 })
 
@@ -441,35 +460,38 @@ export const BotSkills = Html.component({
       $.evolve({ reading: absent ? "absent" : "failed", error: reason }),
   },
   view: (h, model) =>
-    h.section
-      .class("setup-section")
-      .attr("aria-label", "Skills")
-      .children(
-        h.div.class("section-head").children(h.h2.class("section-label").children("Skills")),
-        model.reading === "reading" && h.p.class("empty").children("Reading…"),
-        model.reading === "absent" && NotYet(h, "The bot's skills"),
-        model.reading === "failed" &&
-          h.p
-            .class("text-error")
-            .attr("role", "alert")
-            .children(model.error ?? ""),
-        model.reading === "ready" &&
-          (model.skills.length === 0
-            ? h.p.class("empty").children("No skills in its folder.")
-            : h.ul
-                .class("plain-list")
-                .children(
-                  model.skills.map((skill) =>
-                    h.li
-                      .key(skill.name)
-                      .class("plain-row skill-row")
-                      .children(
-                        h.span.class("mono skill-name").children(skill.name),
-                        h.span.class("skill-desc").children(skill.description),
-                      ),
+    Panel(
+      h,
+      { title: "Skills" },
+      model.reading === "reading" && h.p.class(emptyClass).children("Reading…"),
+      model.reading === "absent" && NotYet(h, "The bot's skills"),
+      model.reading === "failed" &&
+        h.p
+          .class(errorClass)
+          .attr("role", "alert")
+          .children(model.error ?? ""),
+      model.reading === "ready" &&
+        (model.skills.length === 0
+          ? h.p.class(emptyClass).children("No skills in its folder.")
+          : List(
+              h,
+              { divided: true, hook: "plain-list" },
+              ...model.skills.map((skill) =>
+                h.li
+                  .key(skill.name)
+                  .class(
+                    "plain-row skill-row grid grid-form gap-x-4 gap-y-1 py-2 text-13 @max-narrow/panel:grid-cols-1",
+                  )
+                  .children(
+                    h.span
+                      .class("skill-name truncate-1 font-mono text-strong")
+                      .attr("title", skill.name)
+                      .children(skill.name),
+                    h.span.class("skill-desc text-muted").children(skill.description),
                   ),
-                )),
-      ),
+              ),
+            )),
+    ),
 })
 
 // ================================================================ Environment
@@ -721,20 +743,21 @@ export const BotEnv = Html.component({
     const providers = [
       ...new Set((env ?? []).flatMap((one) => (one.provider === null ? [] : [one.provider]))),
     ]
-    const Form = (f: EnvForm) =>
+    const fieldLabel = "field-label text-12 text-muted"
+    const EnvFormView = (f: EnvForm) =>
       h.form
         .key(`form-${f.original}`)
-        .class("env-form")
+        .class("env-form flex flex-col gap-3 border border-faint bg-plate-deep p-3")
         .attr("aria-label", f.original === "" ? "Add a variable" : `Edit ${f.original}`)
         .on("submit", BotEnvMessage.SubmittedForm(), { preventDefault: true })
         .on("keydown", ({ key }) => (key === "Escape" ? BotEnvMessage.ClickedCancel() : undefined))
         .children(
-          h.div.class("env-form-row").children(
-            h.div.class("env-form-field").children(
-              h.label.class("field-label").attr("for", h.id("env-name")).children("Name"),
+          h.div.class("env-form-row grid grid-cols-2 gap-3 @max-narrow/panel:grid-cols-1").children(
+            h.div.class("env-form-field flex min-w-0 flex-col gap-1").children(
+              h.label.class(fieldLabel).attr("for", h.id("env-name")).children("Name"),
               h.input
                 .id(h.id("env-name"))
-                .class("field mono")
+                .class(fieldClass("font-mono"))
                 .attr("autocomplete", "off")
                 .attr("spellcheck", "false")
                 .attr("placeholder", "GITHUB_TOKEN")
@@ -742,146 +765,145 @@ export const BotEnv = Html.component({
                 .value(f.name)
                 .on("input", ({ value }) => BotEnvMessage.UpdatedFormName({ value })),
             ),
-            h.div.class("env-form-field env-form-value").children(
-              h.label.class("field-label").attr("for", h.id("env-value")).children("Value"),
-              h.div.class("env-secret-box").children(
+            h.div.class("env-form-field env-form-value flex min-w-0 flex-col gap-1").children(
+              h.label.class(fieldLabel).attr("for", h.id("env-value")).children("Value"),
+              h.div.class("env-secret-box flex gap-2").children(
                 h.input
                   .id(h.id("env-value"))
-                  .class("field mono")
+                  .class(fieldClass("flex-1 font-mono"))
                   .attr("type", f.show ? "text" : "password")
                   .attr("autocomplete", "off")
                   .attr("spellcheck", "false")
                   .attr("placeholder", f.original !== "" ? "Type the new value" : undefined)
                   .value(f.value)
                   .on("input", ({ value }) => BotEnvMessage.UpdatedFormValue({ value })),
-                h.button
-                  .class("button button-small button-quiet")
-                  .attr("type", "button")
-                  .attr("aria-pressed", f.show ? "true" : "false")
-                  .on("click", BotEnvMessage.ClickedShowValue())
-                  .children(f.show ? "Hide" : "Show"),
+                Button(h, { kind: "quiet", label: f.show ? "Hide" : "Show", pressed: f.show }).on(
+                  "click",
+                  BotEnvMessage.ClickedShowValue(),
+                ),
               ),
             ),
           ),
-          h.div.class("env-form-row env-form-foot").children(
-            h.label.class("check").children(
-              h.input
-                .attr("type", "checkbox")
-                .class("check-box")
-                .checked(f.secret)
-                .on("change", ({ checked }) => BotEnvMessage.ToggledFormSecret({ on: checked })),
-              h.span.children("Secret"),
+          h.div.class("env-form-row env-form-foot flex flex-wrap items-center gap-2").children(
+            h.div.class("mr-auto").children(
+              Switch(h, {
+                on: f.secret,
+                label: "Secret",
+                message: BotEnvMessage.ToggledFormSecret({ on: !f.secret }),
+              }),
             ),
-            f.problem !== null
-              ? h.p.class("env-problem").attr("role", "alert").children(f.problem)
-              : h.span.class("bar-spacer"),
-            h.button
-              .class("button button-small button-quiet")
-              .attr("type", "button")
-              .on("click", BotEnvMessage.ClickedCancel())
-              .children("Cancel"),
-            h.button
-              .class("button button-small button-primary")
-              .attr("type", "submit")
-              .disabled(f.name.trim() === "" || model.busy)
-              .children(f.original === "" ? "Add" : "Save"),
+            f.problem !== null &&
+              h.p.class("env-problem text-12 text-bad").attr("role", "alert").children(f.problem),
+            Button(h, { kind: "quiet", label: "Cancel" }).on(
+              "click",
+              BotEnvMessage.ClickedCancel(),
+            ),
+            Button(h, {
+              kind: "primary",
+              type: "submit",
+              label: f.original === "" ? "Add" : "Save",
+            }).disabled(f.name.trim() === "" || model.busy),
           ),
         )
-    return h.section
-      .class("setup-section")
-      .attr("aria-label", "Environment")
-      .children(
-        h.div
-          .class("section-head")
-          .children(
-            h.h2.class("section-label").children("Environment"),
-            env !== null &&
-              (form === null || form.original !== "") &&
-              h.button
-                .class("button button-small")
-                .attr("type", "button")
-                .on("click", BotEnvMessage.ClickedAdd())
-                .children("Add variable"),
-          ),
-        env !== null &&
-          h.p
-            .class("section-intro")
-            .children(
-              "Stored with fnox in the bot's folder",
-              providers.length > 0 && [
-                h.span.class("sep").attr("aria-hidden", "true").children("·"),
-                `provider: ${providers.join(", ")}`,
-              ],
-            ),
-        model.reading === "reading" && h.p.class("empty").children("Reading…"),
-        model.reading === "absent" && NotYet(h, "The bot's environment"),
-        model.error !== null && h.p.class("text-error").attr("role", "alert").children(model.error),
-        form !== null && form.original === "" && Form(form),
-        env !== null &&
-          (env.length === 0
-            ? h.p.class("empty").children("No variables yet.")
-            : h.ul.class("env-list").children(
-                env.map((one) => {
-                  if (form !== null && form.original === one.name) {
-                    return h.li.key(one.name).children(Form(form))
-                  }
-                  const shown = model.revealed[one.name]
-                  const left = shown === undefined ? 0 : shown.at + revealMs - now
-                  const visible = shown !== undefined && left > 0
-                  return h.li
-                    .key(one.name)
-                    .class("env-row")
-                    .children(
-                      h.span.class("env-name mono").children(one.name),
-                      h.span
-                        .class("env-value mono", visible && "env-shown")
-                        .children(visible ? shown.value : "••••••"),
-                      h.span
-                        .class("tag", one.secret && "tag-secret")
-                        .children(one.secret ? "secret" : "plain"),
-                      h.span.class("env-actions").children(
-                        h.button
-                          .class("link-button")
-                          .attr("type", "button")
-                          .attr("aria-label", `${visible ? "Hide" : "Reveal"} ${one.name}`)
+    return Panel(
+      h,
+      {
+        title: "Environment",
+        actions:
+          env !== null && (form === null || form.original !== "")
+            ? [Button(h, { label: "Add variable" }).on("click", BotEnvMessage.ClickedAdd())]
+            : [],
+      },
+      env !== null &&
+        Intro(
+          h,
+          "Stored with fnox in the bot's folder",
+          ...(providers.length > 0 ? [Sep(h), `provider: ${providers.join(", ")}`] : []),
+        ),
+      model.reading === "reading" && h.p.class(emptyClass).children("Reading…"),
+      model.reading === "absent" && NotYet(h, "The bot's environment"),
+      model.error !== null && h.p.class(errorClass).attr("role", "alert").children(model.error),
+      form !== null && form.original === "" && EnvFormView(form),
+      env !== null &&
+        (env.length === 0
+          ? h.p.class(emptyClass).children("No variables yet.")
+          : List(
+              h,
+              { divided: true, hook: "env-list" },
+              ...env.map((one) => {
+                if (form !== null && form.original === one.name) {
+                  return h.li.key(one.name).class("py-2").children(EnvFormView(form))
+                }
+                const shown = model.revealed[one.name]
+                const left = shown === undefined ? 0 : shown.at + revealMs - now
+                const visible = shown !== undefined && left > 0
+                return h.li
+                  .key(one.name)
+                  .class(
+                    "env-row flex min-h-row-2 flex-wrap items-center gap-x-3 gap-y-1 py-2 text-13",
+                  )
+                  .children(
+                    h.span
+                      .class(
+                        "env-name w-label truncate-1 font-mono text-strong @max-narrow/panel:w-auto",
+                      )
+                      .attr("title", one.name)
+                      .children(one.name),
+                    h.span
+                      .class(
+                        "env-value flex-1 font-mono",
+                        visible
+                          ? "env-shown min-w-0 text-strong break-all"
+                          : "whitespace-nowrap text-muted",
+                      )
+                      .children(visible ? shown.value : "••••••"),
+                    // The tag and the actions wrap as one, at the right.
+                    h.span.class("ml-auto flex flex-none items-center gap-3").children(
+                      Tag(
+                        h,
+                        one.secret ? "secret" : "plain",
+                        one.secret ? { hook: "tag tag-secret", tone: "accent" } : {},
+                      ),
+                      h.span.class("env-actions flex items-center gap-3").children(
+                        Button(h, {
+                          kind: "link",
+                          label: visible ? `Hide (${Math.ceil(left / 1000)}s)` : "Reveal",
+                          ariaLabel: `${visible ? "Hide" : "Reveal"} ${one.name}`,
+                        })
                           .attr("title", visible ? undefined : "Shows the value for ten seconds")
                           .on(
                             "click",
                             visible
                               ? BotEnvMessage.ClickedHide({ name: one.name })
                               : BotEnvMessage.ClickedReveal({ name: one.name }),
-                          )
-                          .children(visible ? `Hide (${Math.ceil(left / 1000)}s)` : "Reveal"),
-                        h.button
-                          .class("link-button")
-                          .attr("type", "button")
-                          .attr("aria-label", `Edit ${one.name}`)
-                          .on("click", BotEnvMessage.ClickedEdit({ name: one.name }))
-                          .children("Edit"),
-                        h.button
-                          .class("link-button")
-                          .attr("type", "button")
-                          .attr("aria-label", `Remove ${one.name}`)
+                          ),
+                        Button(h, {
+                          kind: "link",
+                          label: "Edit",
+                          ariaLabel: `Edit ${one.name}`,
+                        }).on("click", BotEnvMessage.ClickedEdit({ name: one.name })),
+                        Button(h, {
+                          kind: "link",
+                          label: "Remove",
+                          ariaLabel: `Remove ${one.name}`,
+                        })
                           .disabled(model.busy)
-                          .on("click", BotEnvMessage.ClickedRemove({ name: one.name }))
-                          .children("Remove"),
+                          .on("click", BotEnvMessage.ClickedRemove({ name: one.name })),
                       ),
-                    )
-                }),
-              )),
-        env !== null &&
-          h.p
-            .class("env-note")
-            .children(
-              "Changes apply when the bot restarts. ",
-              running &&
-                h.button
-                  .class("link-button")
-                  .attr("type", "button")
-                  .disabled(model.busy)
-                  .on("click", BotEnvMessage.ClickedRestart())
-                  .children("Restart now"),
-            ),
-      )
+                    ),
+                  )
+              }),
+            )),
+      env !== null &&
+        h.p
+          .class("env-note flex flex-wrap items-center gap-2 text-12 text-muted")
+          .children(
+            "Changes apply when the bot restarts.",
+            running &&
+              Button(h, { kind: "link", label: "Restart now" })
+                .disabled(model.busy)
+                .on("click", BotEnvMessage.ClickedRestart()),
+          ),
+    )
   },
 })

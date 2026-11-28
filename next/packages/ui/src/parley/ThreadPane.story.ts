@@ -205,7 +205,7 @@ describe("ThreadPane", () => {
           .expect(Locator.tag("strong"))
           .toHaveText("done")
           // The thread's ask sits in the conversation, after its messages, as its card.
-          .expect(Locator.attr("class", "msg msg-ask"))
+          .expect(Locator.attr("data-ask", "a1"))
           .toExist()
           .type(box, "one")
           .expectExact(RememberDraft)
