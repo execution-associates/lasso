@@ -95,7 +95,7 @@ const NamingPanelModel = Schema.Struct({
 
 /** Who a Test asks first, in words: the model, the first CLI, or nobody. */
 const askedBy = (naming: NamingSettings) =>
-  naming.model !== "" ? naming.model : naming.fallback === "clis" ? "claude -p" : ""
+  naming.model !== "" ? naming.model : naming.fallback === "claude" ? "claude -p" : ""
 
 const duration = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`)
 
@@ -209,9 +209,9 @@ export const NamingPanel = Html.component({
     const choices =
       naming.model === "" || known.includes(naming.model) ? known : [naming.model, ...known]
     const fallbacks: ReadonlyArray<readonly [string, string]> = [
-      ["clis", "claude -p, then codex, opencode, omp, pi"],
+      ["claude", "claude -p, with no tools"],
       ["none", "Nothing: leave the default name"],
-      ...(naming.fallback === "clis" || naming.fallback === "none"
+      ...(naming.fallback === "claude" || naming.fallback === "none"
         ? []
         : [[naming.fallback, naming.fallback] as const]),
     ]

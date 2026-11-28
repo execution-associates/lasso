@@ -197,7 +197,7 @@ for (const [width, height] of sizes) {
   }
 }
 proc.kill()
-for (const error of [...new Set(errors)]) all.push(`page error: ${error}`)
+for (const error of new Set(errors)) all.push(`page error: ${error}`)
 console.log(
   `layout check over ${totals.views} views: ${totals.controls} header controls, ${totals.rows} action rows, ${totals.texts} text boxes in ${totals.panels} panels and cards`,
 )

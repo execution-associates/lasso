@@ -140,7 +140,7 @@ export const testDevice = (id: string) => ignored("POST", `/api/push/devices/${s
 export const NamingSettings = Schema.Struct({
   /** The model asked first, as `<provider>/<model>`; empty asks none. */
   model: Schema.String,
-  /** What serves when the model cannot: `clis` (claude -p, then codex, opencode, omp, pi) or `none`. */
+  /** What serves when the model cannot: `claude` (`claude -p` with no tools) or `none`. */
   fallback: Schema.String,
   /** Whether new agents are named from their prompt. */
   agents: Schema.Boolean,
@@ -153,14 +153,29 @@ export type NamingSettings = typeof NamingSettings.Type
 export const NamingTest = Schema.Struct({ title: Schema.String, ms: Schema.Number })
 export type NamingTest = typeof NamingTest.Type
 
-/** OWED: `GET /api/naming` answers a `NamingSettings`. */
-export const loadNaming = () => send(Schema.decodeUnknownSync(NamingSettings))("GET", "/api/naming")
+/** The wire's shape: the server says no model as null. */
+const NamingWire = Schema.Struct({
+  model: Schema.NullOr(Schema.String),
+  fallback: Schema.String,
+  agents: Schema.Boolean,
+  terminals: Schema.Boolean,
+})
+const fromWire = (body: unknown): NamingSettings => {
+  const wire = Schema.decodeUnknownSync(NamingWire)(body)
+  return { ...wire, model: wire.model ?? "" }
+}
 
-/** OWED: `PUT /api/naming` with a whole `NamingSettings`; answers the `NamingSettings` it kept. */
+/** `GET /api/naming` (get_naming) answers the settings; a model of null is "". */
+export const loadNaming = () => send(fromWire)("GET", "/api/naming")
+
+/** `PUT /api/naming` (update_naming) with the whole settings; answers what it kept. */
 export const saveNaming = (naming: NamingSettings) =>
-  send(Schema.decodeUnknownSync(NamingSettings))("PUT", "/api/naming", naming)
+  send(fromWire)("PUT", "/api/naming", {
+    ...naming,
+    model: naming.model === "" ? null : naming.model,
+  })
 
-/** OWED: `POST /api/naming/test {prompt}` names that prompt as a new agent would be; answers `{title, ms}`. */
+/** `POST /api/naming/test {prompt}` (test_naming) names that prompt as a new agent would be; answers `{title, ms}`. */
 export const testNaming = (prompt: string) =>
   send(Schema.decodeUnknownSync(NamingTest))("POST", "/api/naming/test", { prompt })
 
