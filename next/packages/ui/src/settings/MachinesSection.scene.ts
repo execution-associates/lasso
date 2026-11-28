@@ -10,6 +10,8 @@ import {
   MachinesSection,
   MachinesSectionMessage,
   RemoveMachine,
+  LoadRoots,
+  SaveRoots,
 } from "./MachinesSection.ts"
 
 const machine = (name: string, fields: Partial<Machine> = {}): Machine => ({
@@ -31,12 +33,21 @@ const table = HtmlLocator.role("table", { name: "Machines" })
 const listed = (machines: ReadonlyArray<Machine>) =>
   MachinesSectionMessage.SucceededListMachines({ machines })
 
+/** The section, its folders read: ~/projects. */
+const opened = () =>
+  Effect.map(HtmlScene.make(MachinesSection, props), (s) =>
+    s.resolve(
+      LoadRoots,
+      MachinesSectionMessage.SucceededLoadRoots({ roots: ["/home/you/projects"] }),
+    ),
+  )
+
 describe("MachinesSection", () => {
   it.effect(
     "lists this machine first, then the ssh machines with their state and what runs on them",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(MachinesSection, props)
+        const s = yield* opened()
         s.expect(Locator.text("Reading the machines…")).toExist()
         s.resolve(
           ListMachines,
@@ -62,7 +73,7 @@ describe("MachinesSection", () => {
 
   it.effect("Remove asks once, inline, before it removes, and the shell hears of it", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(MachinesSection, props)
+      const s = yield* opened()
       s.resolve(ListMachines, listed([machine("server"), machine("laptop")]))
       s.click(button("Remove server")).expectNone()
       s.click(button("Keep")).expectNone()
@@ -83,7 +94,7 @@ describe("MachinesSection", () => {
     Effect.gen(function* () {
       const target = HtmlLocator.role("textbox", { name: "ssh target" })
       const name = HtmlLocator.role("textbox", { name: "Name" })
-      const s = yield* HtmlScene.make(MachinesSection, props)
+      const s = yield* opened()
       s.resolve(ListMachines, listed([]))
       s.click(button("Add machine")).expectNone()
       s.type(target, " you@buildbox ").submit(target).expectExact(AddMachine)
@@ -111,6 +122,31 @@ describe("MachinesSection", () => {
         .toHaveValue("")
         .expect(button("Remove giga"))
         .toExist()
+    }),
+  )
+
+  it.effect("the folders to look in are one field, a folder a line, saved when it is left", () =>
+    Effect.gen(function* () {
+      const s = yield* opened()
+      s.resolve(ListMachines, listed([]))
+      const roots = HtmlLocator.role("textbox", { name: "Git repos directories" })
+      s.expect(roots).toHaveValue("/home/you/projects")
+      s.type(roots, "/home/you/projects\n~/code\n")
+      s.blur(roots).expectExact(SaveRoots)
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        roots: ["/home/you/projects", "~/code"],
+      })
+      s.resolve(
+        SaveRoots,
+        MachinesSectionMessage.SucceededSaveRoots({
+          roots: ["/home/you/projects", "/home/you/code"],
+        }),
+      ).emitted(
+        SettingsSectionEvents.Changed({ what: "projects" }),
+        SettingsSectionEvents.Noticed({ text: "Saved the folders to look in" }),
+      )
+      // Left again unchanged, nothing is saved.
+      s.blur(roots).expectNone()
     }),
   )
 })

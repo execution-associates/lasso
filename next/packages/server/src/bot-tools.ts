@@ -42,7 +42,6 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   browser_address: "browsers",
   // The rest is the admin's.
   add_machine: "admin",
-  add_project_root: "admin",
   add_push_device: "admin",
   answer_permission: "admin",
   answer_question: "admin",
@@ -85,7 +84,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   remove_bot_mcp_server: "admin",
   remove_bot_person: "admin",
   remove_machine: "admin",
-  remove_project_root: "admin",
+  set_project_roots: "admin",
   remove_push_device: "admin",
   rename_agent: "admin",
   rename_parked: "admin",

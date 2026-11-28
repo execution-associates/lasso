@@ -3,7 +3,7 @@
 // usage, projects, machines and skills. Push and Access have files of their own.
 import { afterEach, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Fleet, Terminal } from "@lasso/protocol"
 import { serveAction } from "../src/actions.ts"
@@ -492,12 +492,11 @@ test("projects: the folders looked in are the whole setting, and the repositorie
       return roots.map((root) => ({ name: root.split("/").at(-1) ?? root, path: `${root}/repo` }))
     },
   })
-  const initial = (await w.http("GET", "projects/roots")).json.roots as Array<string>
-  const added = await w.http("POST", "projects/roots", { path: dir })
-  expect(added.json.roots).toEqual([...initial, dir])
-  expect((await w.http("POST", "projects/roots", { path: join(dir, "missing") })).status).toBe(400)
-  expect((await w.http("POST", "projects/roots", { path: "relative" })).status).toBe(400)
-  for (const root of initial) await w.http("DELETE", "projects/roots", { path: root })
+  const set = await w.http("PUT", "projects/roots", { roots: [` ${dir}/ `, "", dir, "~/code"] })
+  expect(set.json.roots).toEqual([dir, join(homedir(), "code")])
+  expect((await w.http("PUT", "projects/roots", { roots: ["relative"] })).status).toBe(400)
+  expect((await w.http("PUT", "projects/roots", { roots: ["/a/../b"] })).status).toBe(400)
+  expect((await w.http("PUT", "projects/roots", { roots: [dir] })).json.roots).toEqual([dir])
   expect((await w.http("GET", "projects/roots")).json.roots).toEqual([dir])
   expect((await w.http("GET", "projects")).json.projects).toEqual([
     { name: dir.split("/").at(-1), path: `${dir}/repo` },
