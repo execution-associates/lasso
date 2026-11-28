@@ -65,7 +65,7 @@ describe("BotForm", () => {
         .click(create)
         .expectExact(SaveBot)
       assert.deepStrictEqual(
-        (s.pending[0]?.command.args as { spec: Record<string, unknown> }).spec,
+        (s.pending[0]!.command.args as { spec: Record<string, unknown> }).spec,
         {
           name: "boxed",
           folder: "/b",
@@ -113,7 +113,7 @@ describe("BotForm", () => {
         .click("Save")
         .expectExact(SaveBot)
       assert.deepStrictEqual(
-        (s.pending[0]?.command.args as { spec: Record<string, unknown> }).spec,
+        (s.pending[0]!.command.args as { spec: Record<string, unknown> }).spec,
         {
           name: "stub",
           folder: "/b",

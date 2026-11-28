@@ -141,7 +141,7 @@ describe("BotPage", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, { name: "stub" })
       s.resolve(DeleteBot, BotPageMessage.SucceededDeleteBot()).expectExact(Router.Push)
       assert.deepStrictEqual(
-        AppRoute.print((s.pending[0]?.command.args as { route: AppRoute }).route),
+        AppRoute.print((s.pending[0]!.command.args as { route: AppRoute }).route),
         AppRoute.print(botsRoute),
       )
       s.resolve(Router.Push, "navigated")

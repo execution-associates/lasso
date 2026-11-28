@@ -164,7 +164,7 @@ export const BotForm = Html.component({
             .attr("name", name)
             .attr("aria-describedby", h.id(`${name}-hint`))
             .checked(checked)
-            .on("change", ({ checked }) => onChange(checked)),
+            .on("change", (payload) => onChange(payload.checked)),
           label,
         ),
         h.span
