@@ -73,6 +73,35 @@ export const LoadBranches = Command.make(
     }),
 )
 
+const BrowsersAnswer = Schema.Struct({
+  browsers: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      grants: Schema.Array(Schema.String),
+      defaultForAgents: Schema.Boolean,
+    }),
+  ),
+})
+
+/** The browsers an agent may be given: those granted to agents, and the default. */
+export const LoadBrowsers = Command.make("creator/LoadBrowsers", {}, () =>
+  Effect.promise(async () => {
+    const answer = await request("GET", "/api/browsers")
+    if (!answer.ok) return Component.noop
+    try {
+      const { browsers } = Schema.decodeUnknownSync(BrowsersAnswer)(answer.body)
+      return CreatorMessage.LoadedBrowsers({
+        browsers: browsers
+          .filter((one) => one.grants.includes("agents") || one.defaultForAgents)
+          .map((one) => ({ id: one.id, name: one.name, isDefault: one.defaultForAgents })),
+      })
+    } catch {
+      return Component.noop
+    }
+  }),
+)
+
 /** Reads lasso's defaults as the dialog opens, so one set over MCP shows here too. */
 export const LoadAgentDefaults = Command.make("creator/LoadAgentDefaults", {}, () =>
   Effect.promise(async () => {
@@ -149,6 +178,11 @@ const CreatorModel = Schema.Struct({
   /** The picked project's branches, newest first, and the one it is on. */
   branches: Schema.Array(Schema.String),
   current: Schema.String,
+  /** The browsers an agent may be given, and the one picked; empty is none. */
+  browsers: Schema.Array(
+    Schema.Struct({ id: Schema.String, name: Schema.String, isDefault: Schema.Boolean }),
+  ),
+  browser: Schema.String,
   /** What the person set by hand before the defaults came: those stay. */
   touched: Schema.Array(Schema.String),
 })
@@ -175,6 +209,12 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   UpdatedName: { value: Schema.String },
   Submitted: {},
   LoadedDefaults: { defaults: client.AgentDefaults },
+  LoadedBrowsers: {
+    browsers: Schema.Array(
+      Schema.Struct({ id: Schema.String, name: Schema.String, isDefault: Schema.Boolean }),
+    ),
+  },
+  PickedBrowser: { value: Schema.String },
   LoadedBranches: {
     project: Schema.String,
     current: Schema.String,
@@ -204,6 +244,8 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     prefix: Schema.String,
     /** The profile picked; empty for the default one. */
     pickedProfile: Schema.String,
+    /** The browser given to it; empty for none. */
+    browser: Schema.String,
   },
 })
 
@@ -288,6 +330,8 @@ export const Creator = Html.component({
       touched: [],
       branches: [],
       current: "",
+      browsers: [],
+      browser: "",
     })
     // As today: a Git agent with no project yet starts on the picker; a terminal on its command; else the prompt.
     const focused = start
@@ -297,6 +341,7 @@ export const Creator = Html.component({
           : HtmlCommand.focus(Prompt, () => Component.noop),
       )
       .run(LoadAgentDefaults.make())
+      .run(LoadBrowsers.make())
     return project === "" ? focused : focused.run(LoadBranches.make({ project }))
   },
   update: {
@@ -305,6 +350,15 @@ export const Creator = Html.component({
       $.evolve({ problem: null, touched: touch($.model, "kind") }).emit(
         CreatorEvents.ChoseKind({ kind }),
       ),
+    LoadedBrowsers: ($, { browsers }) =>
+      $.evolve({
+        browsers: [...browsers],
+        browser: $.model.touched.includes("browser")
+          ? $.model.browser
+          : (browsers.find((one) => one.isDefault)?.id ?? ""),
+      }),
+    PickedBrowser: ($, { value }) =>
+      $.evolve({ browser: value, touched: touch($.model, "browser") }),
     LoadedBranches: ($, { project, current, branches }) =>
       project !== $.model.project ? $.model : $.evolve({ current, branches: [...branches] }),
     LoadedDefaults: ($, { defaults }) => {
@@ -450,6 +504,7 @@ export const Creator = Html.component({
             command,
             prefix: "",
             pickedProfile: "",
+            browser: "",
           }),
         )
       }
@@ -480,6 +535,7 @@ export const Creator = Html.component({
           command: "",
           prefix: git ? model.prefix.trim() : "",
           pickedProfile: model.profile,
+          browser: model.browser,
         }),
       )
     },
@@ -720,6 +776,29 @@ export const Creator = Html.component({
               .attr("spellcheck", "false")
               .value(model.branch)
               .on("input", ({ value }) => CreatorMessage.UpdatedBranch({ value })),
+          ),
+        model.browsers.length > 0 &&
+          row(
+            "browser",
+            "Browser",
+            h.select
+              .id(h.id("browser"))
+              .class(fieldClass())
+              .on("change", ({ value }) => CreatorMessage.PickedBrowser({ value }))
+              .children(
+                h.option
+                  .key("")
+                  .attr("value", "")
+                  .selected(model.browser === "")
+                  .children("None"),
+                model.browsers.map((one) =>
+                  h.option
+                    .key(one.id)
+                    .attr("value", one.id)
+                    .selected(model.browser === one.id)
+                    .children(one.name),
+                ),
+              ),
           ),
         preview !== "" &&
           h.p

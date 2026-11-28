@@ -182,6 +182,8 @@ export const startAgent = (body: {
   readonly branch?: string | null
   readonly base?: string | null
   readonly scratch?: boolean
+  /** A browser's id: create_agent gives the agent that browser. */
+  readonly browser?: string | null
 }) =>
   read(
     Schema.decodeUnknownSync(

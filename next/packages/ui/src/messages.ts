@@ -154,6 +154,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     command: Schema.String,
     prefix: Schema.String,
     pickedProfile: Schema.String,
+    browser: Schema.String,
   },
   Started: { address: Schema.NullOr(Schema.String), title: Schema.String, open: Schema.Boolean },
   FailedStart: { reason: Schema.String },

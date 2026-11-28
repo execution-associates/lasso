@@ -1532,6 +1532,7 @@ export const App = Html.component({
             branch: message.branch,
             base: message.base === "" ? null : message.base,
             scratch: message.kind === "scratch",
+            browser: message.browser === "" ? null : message.browser,
           }),
         )
       }

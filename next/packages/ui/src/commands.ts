@@ -348,6 +348,7 @@ export const StartAgent = Command.make(
       branch: Schema.NullOr(Schema.String),
       base: Schema.NullOr(Schema.String),
       scratch: Schema.Boolean,
+      browser: Schema.NullOr(Schema.String),
     },
   },
   (args) =>
