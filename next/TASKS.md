@@ -3,10 +3,22 @@
 What the next major version of lasso needs, and where each piece stands.
 Status: `[x]` done and verified, `[~]` in progress, `[ ]` not started.
 
-The work spans two repositories:
+The work lives in one repository:
 
 - **lasso** (this directory, `next/`): the cockpit over herdr-core, with **chat**, the bot inbox (people, threads, asks, jobs and the Claude Code channel), inside it: `packages/chat` and `relay/`.
-- **gate** (`~/projects/exa/gate`, private): the MCP gateway. Which bot sees which servers, tools and skills.
+
+## Owner's open requests
+
+Everything the owner has asked for that is not finished, with where it stands. A request goes here the moment it is made, and moves to its section below once it is done and verified live.
+
+- [~] Bot settings with the same layout and information architecture as the current lasso's `BotSettings.tsx`: its header (picture, "<bot> settings", state, close), its tabs in its order (General, Connections, Jobs, Talk, People, Skills, Instructions, Environment, Launch), labels above fields, and the footer that stays (Delete bot…, Save & restart, Save). Jobs live in it; the bot's mode menu is Chat / Terminal / Settings
+- [ ] Models as one Settings view: providers (the Claude Code subscription and a ChatGPT/Codex login found with no setup, plus added endpoints), subagents that replace subagent-models (`lasso:<name>`, launchable from any Claude Code session with the mod, terminal or claude.ai and desktop), profiles (None first and the default) and naming. Iterating on the unstyled mock https://claude.ai/artifact/G31Gxax4qvasZgFayhQqB3 before building
+- [ ] Fallbacks set once per model and inherited wherever that model is chosen (profiles, subagents, naming): omp's chains, triggers, retries and return to the primary; magpie's hold-until-passing (never switch mid-answer) and rests kept across restarts. Designed in the mock, not built
+- [ ] Bot migration per https://claude.ai/artifact/Se7sQm6tk88Rvr29WL4tjG. Waiting on the owner's decisions (omp conversation history, the DeepSeek bots' models, who owns each webhook sender, when the current lasso retires). Gaps first: liveness alerts and health checks, the daily Claude Code update restart, the phone app's API and push, and `scripts/migrate-bots.ts` still planning per-bot sandboxes and gate
+- [ ] jessica gets the minime browser when she moves
+- [ ] Owner's call: text over the whole-window backdrop is held to WCAG AA (4.5:1, muted 3:1); stricter contrast dims the picture
+- [ ] gate's unit file and data are still on the host (stopped and disabled); delete on the owner's word
+- [ ] Claude Code's `fullscreenAutoDisabled` in `~/.claude.json` turns mouse tracking off for every new session after two failed fullscreen starts; it was cleared once by hand. Consider a warning when it appears, or find what kills those starts
 
 ## Decisions
 
@@ -53,7 +65,7 @@ The work spans two repositories:
 - [x] Tests for the frame codec, the fleet's event handling and the guard (161 server tests in all)
 - [x] oxlint and oxfmt for lint and format
 - [x] mise tasks: install, check, test, format, build, deploy
-- [ ] Vite dev server with hot reload, proxied to the host server (for now: `vite build` in the sandbox and a lasso in the sandbox with `LASSO_UI_DIR` and `LASSO_HC_SOCKET` pointing at the sandbox's own herdr-core)
+- [x] `mise run dev`: Vite with hot reload in a sandbox of its own, on the tailnet over HTTPS (`tailscale serve`, the first free port from 5173), proxied to the running lasso-next; server changes still need a deploy
 - [ ] The server cuts an idle event stream after about ten seconds (`/api/fleet` when the fleet is quiet; `/api/chat/stream` did always while it was proxied, and is not yet checked now that lasso serves it itself): the browser reopens it three seconds later and nothing is lost, but each stream needs a heartbeat or no idle timeout. Until then the UI waits six seconds before it says herdr-core is not connected
 
 ### Mod (`lasso` Claude Code mod)
@@ -191,7 +203,7 @@ The work spans two repositories:
 ### Browsers
 
 - [x] Browsers for agents and bots (`browsers.ts`, `cdp.ts`, `handoff.ts`, `api-browsers.ts`; tools `list_browsers`, `create_browser`, `update_browser`, `delete_browser`, `start_browser`, `stop_browser`, `browser_address`): launched by lasso (own profile, headless by default, the anti-automation flag off and a regular Chrome user agent, a socks5 proxy with `--host-resolver-rules` so nothing resolves past it, a systemd scope capping CPU and memory, a stale Chromium from a gone lasso reclaimed, stopped when idle) or remote at a DevTools address. Reached at `/cdp/b/<id>/<token>/` with per-holder signed tokens that stop working when a grant goes; a foreign Origin is refused. A granted bot gets `LASSO_BROWSER_URL` and a chrome-devtools-mcp server in its `.mcp.json` at each start (its own `browser` entry wins); `create_agent` gives an agent the browser asked for or the default for agents, as `LASSO_BROWSER_URL` plus a note in `--append-system-prompt`. Chosen from a smoke test of fresh Claude Code sessions (bare CDP address, chrome-devtools-mcp, the current lasso's bridged tools): a bridge writes screenshots on lasso's machine rather than the session's, so lasso hands out addresses and the session drives
-- [ ] Settings › Browsers in the UI: list, create (launch or remote), edit proxy, bypass, headless, flags, idle stop, grants and the default for agents, start, stop, delete, copy the admin's address
+- [x] Settings › Browsers in the UI: list (a remote one shows Reachable or Not answering), create (launch or remote), edit proxy, bypass, headless, flags, idle stop, grants and the default for agents, start, stop, delete, copy the admin's address; a Browser choice in the new-agent dialog. minime, local and kitesurf are set up as remote browsers, minime granted to eba
 - [ ] An agent on another machine gets no browser yet: lasso's address reaches this machine's sessions and bots (through their ssh forward) only
 
 ### Access
