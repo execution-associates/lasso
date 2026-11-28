@@ -3,25 +3,24 @@
 import { existsSync } from "node:fs"
 import { join, normalize } from "node:path"
 import { cp, stat } from "node:fs/promises"
-import { basename, dirname, isAbsolute } from "node:path"
-import type { AnswerQuestion, StartAgent, TerminalControl, TerminalNotice } from "@lasso/protocol"
-import { accessFromEnv, accessHeader } from "./access.ts"
-import { BotError, Bots } from "./bots.ts"
-import { readChanges } from "./changes.ts"
-import { CheckoutError, checkoutName, createCheckout, removeCheckout } from "./checkouts.ts"
+import { dirname } from "node:path"
+import type { BotSpec, TerminalControl, TerminalNotice } from "@lasso/protocol"
+import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
+import { actionTools, parleyTools, serveAction } from "./actions.ts"
+import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
+import { Bots } from "./bots.ts"
 import { FleetWatch } from "./fleet.ts"
+import { BotEnvironment, BotKeys, hostPlace } from "./fnox.ts"
 import { refuse } from "./guard.ts"
 import { fromLoginShell } from "./launch.ts"
 import { serveLlm } from "./llm/gateway.ts"
-import { listProviders, saveProviders } from "./llm/providers.ts"
-import { agentTools, serveMcp } from "./mcp.ts"
-import { ModelsError, readModels, validateModels, writeModels } from "./models.ts"
+import { mcpAdmitted, serveMcp } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { Parley } from "./parley.ts"
 import { listProjects } from "./projects.ts"
-import { connectBot, ProvisionError, type ProvisionSettings } from "./provision.ts"
-import { ensureSandbox } from "./sandboxes.ts"
-import { resolveEnv, resolveRef } from "./secrets.ts"
+import { ProvisionError, type ProvisionSettings } from "./provision.ts"
+import { ensureSandbox, sandboxPlace } from "./sandboxes.ts"
+import { resolveRef } from "./secrets.ts"
 import { openStore, stateDir } from "./store.ts"
 import { embedded } from "./ui.generated.ts"
 import { passThrough, upstreamsFromEnv } from "./upstream.ts"
@@ -115,61 +114,58 @@ const parley = new Parley({
 const parkedAgents = new ParkedAgents(store)
 const seen = new Seen(store)
 
-async function parkedRoutes(request: Request, path: string): Promise<Response> {
-  const [idText, action] = path.split("/").filter((part) => part !== "")
-  if (idText === undefined && request.method === "GET") {
-    return json({ parked: parkedAgents.list() })
-  }
-  const id = Number(idText)
-  if (!Number.isInteger(id)) return json({ error: "not found" }, 404)
-  if (action === "resume" && request.method === "POST") {
-    const taken = parkedAgents.take(id)
-    if (!taken) return json({ error: "not found" }, 404)
-    try {
-      const ran = await runProgram(taken.params)
-      // A resume with no conversation to continue exits at once. The agent
-      // must not vanish with it: if its terminal is gone within a few
-      // seconds, it goes back on the parked list.
-      if (ran.address) {
-        const address = ran.address
-        setTimeout(() => {
-          const alive = fleet
-            .snapshot()
-            .terminals.some((one) => one.address === address && one.live)
-          if (!alive) parkedAgents.restore(taken.parked)
-        }, 8000)
-      }
-      return json({ address: ran.address ?? null })
-    } catch (error) {
-      parkedAgents.restore(taken.parked)
-      return json({ error: error instanceof Error ? error.message : "could not start" }, 502)
-    }
-  }
-  if (action === undefined && request.method === "DELETE") {
-    return parkedAgents.forget(id) ? json({ ok: true }) : json({ error: "not found" }, 404)
-  }
-  return json({ error: "not found" }, 404)
+// Each bot's own age key, for the fnox store lasso makes when it has none.
+const botKeys = new BotKeys(join(stateDir(), "bot-keys"))
+
+// A bot's sandbox, brought up (and its key and fnox installed) at most once a
+// minute however often its store is driven.
+const sandboxes = new Map<string, { at: number; ready: Promise<string> }>()
+const ensureBotSandbox = (bot: BotSpec): Promise<string> => {
+  const known = sandboxes.get(bot.name)
+  if (known && Date.now() - known.at < 60_000) return known.ready
+  const ready = botKeys.ensure(bot.name).then((key) =>
+    ensureSandbox({
+      name: bot.name,
+      folder: bot.folder,
+      forwards: bot.forwards,
+      ageIdentity: key.identity,
+    }),
+  )
+  sandboxes.set(bot.name, { at: Date.now(), ready })
+  ready.catch(() => sandboxes.delete(bot.name))
+  return ready
 }
 
-// Parks an agent: what it was is recorded first, then its terminal ends. Its
-// checkout stays, since the conversation and the work are both in it.
-async function parkTerminal(request: Request): Promise<Response> {
-  const body = (await request.json().catch(() => ({}))) as { terminal?: unknown }
-  const terminal = fleet.snapshot().terminals.find((one) => one.address === body.terminal)
-  if (!terminal?.live) return json({ error: "no such terminal" }, 404)
-  if (terminal.status?.state === "working") {
-    return json({ error: "it is working; park it when it stops" }, 409)
+/**
+ * A bot's environment, its folder's fnox store: driven on this machine for a
+ * bot here, inside its sandbox for a sandboxed one, where whatever the bot
+ * wrote into its fnox.toml runs. A bot on another machine keeps its own.
+ */
+const environmentOf = (bot: BotSpec): BotEnvironment | undefined => {
+  const recipient = async () => (await botKeys.ensure(bot.name)).recipient
+  if (bot.sandbox) {
+    return new BotEnvironment(
+      sandboxPlace(bot.name, bot.folder, () => ensureBotSandbox(bot)),
+      recipient,
+    )
   }
-  const parked = parkedAgents.park(terminal)
-  if (!parked) return json({ error: "only an agent lasso started can be parked" }, 400)
-  try {
-    await call("terminal.kill", { terminal: terminal.address })
-    await call("terminal.rm", { terminal: terminal.address }).catch(() => undefined)
-    return json({ parked })
-  } catch (error) {
-    parkedAgents.forget(parked.id)
-    return json({ error: error instanceof Error ? error.message : "could not park" }, 502)
-  }
+  if (bot.machine !== null) return undefined
+  const place = hostPlace({
+    folder: bot.folder,
+    keyFile: botKeys.path(bot.name),
+    // No global fnox config of the person who runs lasso: its secrets are not the bot's.
+    configDir: join(stateDir(), "fnox-config"),
+  })
+  return new BotEnvironment(
+    {
+      ...place,
+      prepare: async () => {
+        await botKeys.ensure(bot.name)
+        await place.prepare?.()
+      },
+    },
+    recipient,
+  )
 }
 
 const bots = new Bots(store, {
@@ -186,7 +182,7 @@ const bots = new Bots(store, {
   keys: async (terminal, keys) => {
     await call("terminal.keys", { terminal, keys })
   },
-  sandbox: (bot) => ensureSandbox({ name: bot.name, folder: bot.folder, forwards: bot.forwards }),
+  sandbox: (bot) => ensureBotSandbox(bot),
   mod: async (bot) => {
     // A release keeps the mod beside the binary; a checkout has it in mod/.
     const installed = process.env.LASSO_MOD_DIR ?? join(import.meta.dir, "../../../mod")
@@ -197,7 +193,8 @@ const bots = new Bots(store, {
     await cp(installed, join(bot.folder, ".lasso", "mod"), { recursive: true, force: true })
     return "/home/dev/bot/.lasso/mod"
   },
-  resolve: resolveEnv,
+  environment: environmentOf,
+  resolveOnce: resolveRef,
 })
 // The supervisor: every five seconds, start whatever should be running.
 setInterval(() => void bots.tick(), 5000)
@@ -242,172 +239,23 @@ async function provisionSettings(): Promise<ProvisionSettings> {
   return settings
 }
 
-async function botRoutes(request: Request, path: string): Promise<Response> {
-  try {
-    const [name, action] = path.split("/").filter((part) => part !== "")
-    if (name !== undefined && action === "connect" && request.method === "POST") {
-      const bot = bots.list().find((one) => one.name === name)
-      if (!bot) return json({ error: "no such bot" }, 404)
-      const connected = await connectBot(bot, await provisionSettings())
-      // Its channel is now parley's, and a sandbox must reach what was connected.
-      const { held: _held, terminal: _terminal, status: _status, ...spec } = bot
-      const saved = bots.save({
-        ...spec,
-        channel: connected.parley ? "parley" : spec.channel,
-        forwards: [...new Set([...spec.forwards, ...(spec.sandbox ? connected.forwards : [])])],
-      })
-      return json({ bot: saved, connected: { parley: connected.parley, gate: connected.gate } })
-    }
-    if (name === undefined) {
-      if (request.method === "GET") return json({ bots: bots.list() })
-      if (request.method === "POST") return json({ bot: bots.save(await request.json()) })
-    } else if (action === undefined && request.method === "DELETE") {
-      await bots.remove(name)
-      return json({ ok: true })
-    } else if (action === "start" && request.method === "POST") {
-      return json({ terminal: await bots.start(name) })
-    } else if (action === "stop" && request.method === "POST") {
-      await bots.stop(name)
-      return json({ ok: true })
-    }
-    return json({ error: "not found" }, 404)
-  } catch (error) {
-    if (error instanceof BotError) return json({ error: error.message }, error.status)
-    if (error instanceof ProvisionError) return json({ error: error.message }, 502)
-    return json({ error: error instanceof Error ? error.message : "failed" }, 502)
-  }
+const deps: ApiDeps = {
+  fleet: () => fleet.snapshot(),
+  call,
+  runProgram,
+  bots,
+  parked: parkedAgents,
+  seen,
+  store,
+  provision: provisionSettings,
+  projects: () => listProjects(),
 }
-
-async function machineRoutes(request: Request, path: string): Promise<Response> {
-  try {
-    const name = path.split("/").find((part) => part !== "")
-    if (name === undefined && request.method === "GET") {
-      const listed = await call<{ machines: Array<Record<string, unknown>> }>("machine.list", {})
-      return json({
-        machines: listed.machines.map((machine) => ({
-          name: String(machine.name),
-          state: String(machine.state ?? ""),
-          target: String(machine.target ?? ""),
-          via: machine.via === true,
-          temporary: machine.temporary === true,
-        })),
-      })
-    }
-    if (name === undefined && request.method === "POST") {
-      const body = (await request.json()) as { target?: unknown; name?: unknown }
-      const target = typeof body.target === "string" ? body.target.trim() : ""
-      // An ssh target only: a letter-led host or user@host, never an option
-      // and never a command. A machine reached through a command is lasso's to
-      // make, as a bot's sandbox is.
-      if (!/^[A-Za-z0-9][A-Za-z0-9._@-]{0,252}$/.test(target)) {
-        return json({ error: "a target is an ssh host or user@host" }, 400)
-      }
-      const params: Record<string, unknown> = { target }
-      if (typeof body.name === "string" && body.name !== "") params.name = body.name
-      return json({ machine: await call("machine.add", params) })
-    }
-    if (name !== undefined && request.method === "DELETE") {
-      await call("machine.rm", { machine: name })
-      return json({ ok: true })
-    }
-    return json({ error: "not found" }, 404)
-  } catch (error) {
-    return json({ error: error instanceof Error ? error.message : "failed" }, 502)
-  }
-}
-
-// Starts Claude Code in a terminal of its own. The label is what marks the
-// terminal as lasso's, so lasso may size it and tidy it up later.
-async function startAgent(request: Request): Promise<Response> {
-  let body: Partial<StartAgent>
-  try {
-    body = await request.json()
-  } catch {
-    return json({ error: "expected JSON" }, 400)
-  }
-  const cwd = typeof body.cwd === "string" ? body.cwd.trim() : ""
-  const prompt = typeof body.prompt === "string" ? body.prompt.trim() : ""
-  if (!isAbsolute(cwd)) return json({ error: "the folder must be an absolute path" }, 400)
-  if (prompt === "") return json({ error: "the prompt is empty" }, 400)
-  const hc = fleet.client()
-  if (!hc) return json({ error: "herdr-core is not connected" }, 503)
-  const kind = body.checkout === "worktree" ? "worktree" : "none"
-  try {
-    const checkout = await createCheckout(kind, cwd, checkoutName(prompt))
-    const labels: Record<string, string> = {
-      "lasso.kind": "agent",
-      "lasso.project": basename(checkout.repo),
-      "lasso.repo": checkout.repo,
-    }
-    if (checkout.kind === "worktree") {
-      labels["lasso.checkout"] = checkout.path
-      if (checkout.branch) labels["lasso.branch"] = checkout.branch
-    }
-    const ran = await runProgram({
-      argv: ["claude", prompt],
-      cwd: checkout.path,
-      labels,
-    })
-    return json({ address: ran.address ?? null, checkout: checkout.path })
-  } catch (error) {
-    const status = error instanceof CheckoutError ? 400 : 502
-    return json({ error: error instanceof Error ? error.message : "could not start" }, status)
-  }
-}
-
-// Presses an option's number key in a question dialog, and only while the
-// terminal is still blocked on the very question the card showed.
-async function answerQuestion(request: Request): Promise<Response> {
-  let body: Partial<AnswerQuestion>
-  try {
-    body = await request.json()
-  } catch {
-    return json({ error: "expected JSON" }, 400)
-  }
-  const choice = Number(body.choice)
-  if (!Number.isInteger(choice) || choice < 1 || choice > 9) {
-    return json({ error: "no such option" }, 400)
-  }
-  const terminal = fleet.snapshot().terminals.find((one) => one.address === body.terminal)
-  const status = terminal?.status
-  if (
-    !terminal?.live ||
-    status?.state !== "blocked" ||
-    status.kind !== "question" ||
-    status.msg !== body.expect
-  ) {
-    return json({ error: "that question is no longer on screen" }, 409)
-  }
-  const hc = fleet.client()
-  if (!hc) return json({ error: "herdr-core is not connected" }, 503)
-  try {
-    await hc.call("terminal.keys", { terminal: terminal.address, keys: [String(choice)] })
-    return json({ ok: true })
-  } catch (error) {
-    return json({ error: error instanceof Error ? error.message : "could not answer" }, 502)
-  }
-}
-
-// Claude Code asks whether to trust a folder it has not run in before, with
-// "No, exit" selected. Down then Enter picks "Yes, I trust this folder", and
-// only while the terminal is blocked on exactly that dialog.
-const trustMessage = "trust this folder"
-
-async function trustFolder(address: string): Promise<{ ok: boolean; error?: string }> {
-  const terminal = fleet.snapshot().terminals.find((one) => one.address === address)
-  const status = terminal?.status
-  if (!terminal?.live || status?.state !== "blocked" || status.msg !== trustMessage) {
-    return { ok: false, error: "that dialog is no longer on screen" }
-  }
-  const hc = fleet.client()
-  if (!hc) return { ok: false, error: "herdr-core is not connected" }
-  try {
-    await hc.call("terminal.keys", { terminal: address, keys: ["down", "enter"] })
-    return { ok: true }
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "could not answer" }
-  }
-}
+const actions = lassoActions(deps)
+// One tool per action: lasso's, then parley's, served through /api/parley.
+const mcpTools = [
+  ...actionTools(actions),
+  ...parleyTools((request, rest) => parley.serveAdmin(request, rest)),
+]
 
 // A worktree lasso made is a copy of a repository the person chose to start an
 // agent on, so lasso answers the trust dialog there itself, once per terminal.
@@ -425,119 +273,16 @@ fleet.watch((current) => {
       tries < 3
     ) {
       trustTries.set(terminal.address, tries + 1)
+      const answer = () => void trustFolder(deps, terminal.address).catch(() => undefined)
       // The dialog is reported a moment before it takes keys, and a key sent
       // too early is lost, so wait, and look again in case it was.
-      setTimeout(() => void trustFolder(terminal.address), 600)
+      setTimeout(answer, 600)
       setTimeout(() => {
         const still = fleet.snapshot().terminals.find((one) => one.address === terminal.address)
-        if (still?.status?.msg === trustMessage) void trustFolder(terminal.address)
+        if (still?.status?.msg === trustMessage) answer()
       }, 3000)
     }
   }
-})
-
-// Ends a terminal's program and removes its record. A terminal that has
-// already finished is only removed.
-async function closeTerminal(request: Request): Promise<Response> {
-  let body: { terminal?: unknown }
-  try {
-    body = await request.json()
-  } catch {
-    return json({ error: "expected JSON" }, 400)
-  }
-  const terminal = fleet.snapshot().terminals.find((one) => one.address === body.terminal)
-  if (!terminal) return json({ error: "no such terminal" }, 404)
-  const hc = fleet.client()
-  if (!hc) return json({ error: "herdr-core is not connected" }, 503)
-  try {
-    if (terminal.live) await hc.call("terminal.kill", { terminal: terminal.address })
-    await hc.call("terminal.rm", { terminal: terminal.address }).catch(() => undefined)
-    // Its worktree goes with it only when nothing would be lost; otherwise it
-    // stays and the answer says what it still holds.
-    const path = terminal.labels["lasso.checkout"]
-    const repo = terminal.labels["lasso.repo"]
-    if (!path || !repo) return json({ ok: true })
-    const checkout = await removeCheckout({
-      path,
-      repo,
-      branch: terminal.labels["lasso.branch"] ?? null,
-    }).catch((error: unknown) => ({
-      removed: false,
-      reason: error instanceof Error ? error.message : "could not check the checkout",
-    }))
-    return json({ ok: true, checkout: { path, ...checkout } })
-  } catch (error) {
-    return json({ error: error instanceof Error ? error.message : "could not close" }, 502)
-  }
-}
-
-// The MCP tools go through the same handlers the UI's routes do, so an agent
-// started by a bot is started exactly as one the person starts.
-const through = async (
-  handler: (request: Request) => Promise<Response>,
-  body: unknown,
-): Promise<Record<string, unknown>> => {
-  const answer = await handler(
-    new Request("http://lasso.internal/", { method: "POST", body: JSON.stringify(body) }),
-  )
-  const parsed = (await answer.json()) as Record<string, unknown>
-  if (!answer.ok) throw new Error(String(parsed.error ?? `failed (${answer.status})`))
-  return parsed
-}
-
-const mcpTools = agentTools({
-  list: () =>
-    fleet
-      .snapshot()
-      .terminals.filter((terminal) => terminal.live)
-      .map((terminal) => ({
-        address: terminal.address,
-        kind: terminal.labels["lasso.kind"] ?? "terminal",
-        project: terminal.labels["lasso.project"] ?? null,
-        bot: terminal.labels["lasso.bot"] ?? null,
-        title: terminal.name ?? terminal.title,
-        cwd: terminal.cwd,
-        program: terminal.program,
-        status: terminal.status?.state ?? null,
-        waiting_on: terminal.status?.kind ?? null,
-        summary: terminal.status?.msg ?? null,
-      })),
-  projects: () => listProjects(),
-  create: async (input) => {
-    const made = await through(startAgent, input)
-    return { address: (made.address as string | null) ?? null, checkout: String(made.checkout) }
-  },
-  send: async (terminal, message) => {
-    const sent = await call<{ status?: string }>("terminal.send", { terminal, text: message })
-    return `sent; the agent is ${sent.status ?? "working"}`
-  },
-  read: async (terminal, lines) =>
-    (await call<{ text?: string }>("terminal.read", { terminal, lines })).text ?? "",
-  wait: async (terminal, seconds) => {
-    const deadline = Date.now() + seconds * 1000
-    const find = () => fleet.snapshot().terminals.find((one) => one.address === terminal)
-    for (;;) {
-      const left = Math.max(1, Math.ceil((deadline - Date.now()) / 1000))
-      const waited = await call<{ status?: string; reason?: string }>("terminal.wait", {
-        terminal,
-        timeout: left,
-      })
-      const now = find()
-      const status = waited.status ?? now?.status?.state ?? null
-      // A new agent is idle before its first turn starts: that is not the
-      // stop the caller is waiting for.
-      const notStarted = (status === "idle" || status === null) && (now?.turn ?? 0) === 0
-      if (!notStarted || !now?.live || Date.now() + 2000 >= deadline) {
-        return JSON.stringify({
-          status,
-          reason: waited.reason ?? null,
-          summary: now?.status?.msg ?? null,
-        })
-      }
-      await new Promise((resolve) => setTimeout(resolve, 2000))
-    }
-  },
-  close: async (terminal) => JSON.stringify(await through(closeTerminal, { terminal })),
 })
 
 function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
@@ -571,6 +316,11 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
 type Role = "local" | "access" | "bots"
 const access = accessFromEnv(process.env)
 const doors = upstreamsFromEnv(process.env)
+// The admin: the people `/mcp` is served to on the Access listener.
+const adminEmails = (process.env.LASSO_ACCESS_EMAILS ?? "")
+  .split(",")
+  .map((one) => one.trim())
+  .filter((one) => one !== "")
 
 const listen = (role: Role, hostname: string, listenPort: number) =>
   Bun.serve<Viewer>({
@@ -585,8 +335,9 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (request.headers.get("accept")?.includes("text/event-stream")) {
         bunServer.timeout(request, 0)
       }
+      let caller: AccessIdentity | undefined
       if (role === "access") {
-        const caller = await access?.verify(request.headers.get(accessHeader))
+        caller = await access?.verify(request.headers.get(accessHeader))
         if (!caller) return new Response("forbidden", { status: 403 })
       }
       const url = new URL(request.url)
@@ -614,14 +365,11 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         if (bunServer.upgrade(request, { data })) return undefined as unknown as Response
         return new Response("expected a websocket", { status: 400 })
       }
-      if (url.pathname === "/api/fleet") {
-        if (request.headers.get("accept")?.includes("text/event-stream")) {
-          return fleetStream(request)
-        }
-        return json(fleet.snapshot())
-      }
-      if (url.pathname === "/api/agents" && request.method === "POST") {
-        return startAgent(request)
+      if (
+        url.pathname === "/api/fleet" &&
+        request.headers.get("accept")?.includes("text/event-stream")
+      ) {
+        return fleetStream(request)
       }
       // The model gateway: a session's requests for a model that is not
       // Anthropic's. Local only, like every door that spends a provider's key.
@@ -630,101 +378,31 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
           ? serveLlm(request, url.pathname.slice(4), { db: store })
           : new Response("not found", { status: 404 })
       }
-      if (url.pathname === "/api/providers") {
-        try {
-          if (request.method === "GET") return json({ providers: listProviders(store) })
-          if (request.method === "PUT") {
-            const body = (await request.json()) as { providers?: unknown }
-            return json({ providers: saveProviders(store, body.providers ?? body) })
-          }
-        } catch (error) {
-          return json({ error: error instanceof Error ? error.message : "could not save" }, 400)
-        }
-      }
-      // For agents, on the local listener only: a bot reaches it through gate,
-      // which decides which bot may use which tool.
+      // Every action as a tool, for the admin: on the local listener, and
+      // behind Access to the people LASSO_ACCESS_EMAILS names, verified. A
+      // bot reaches lasso's tools through gate, never with its own token here.
       if (url.pathname === "/mcp") {
-        return role === "local"
+        if (role === "local") return serveMcp(request, mcpTools)
+        return mcpAdmitted(caller, adminEmails, request.headers.get("authorization"))
           ? serveMcp(request, mcpTools)
-          : new Response("not found", { status: 404 })
+          : new Response("forbidden", { status: 403 })
       }
       const passed = await passThrough(request, doors)
       if (passed) return passed
-      if (url.pathname === "/api/bots" || url.pathname.startsWith("/api/bots/")) {
-        return botRoutes(request, url.pathname.slice("/api/bots".length))
-      }
-      if (url.pathname === "/api/machines" || url.pathname.startsWith("/api/machines/")) {
-        return machineRoutes(request, url.pathname.slice("/api/machines".length))
-      }
-      if (url.pathname === "/api/changes" && request.method === "GET") {
-        const address = url.searchParams.get("t") ?? ""
-        const terminal = fleet.snapshot().terminals.find((one) => one.address === address)
-        if (!terminal?.cwd) return json({ error: "no such terminal" }, 404)
+      if (url.pathname.startsWith("/api/")) {
+        const segments = url.pathname
+          .slice("/api/".length)
+          .split("/")
+          .filter((part) => part !== "")
+        let decoded: Array<string>
         try {
-          return json(
-            await readChanges(
-              async (params) => {
-                // herdr-core answers what a command wrote as base64.
-                const ran = await call<{
-                  code: number | null
-                  stdout: string
-                  truncated?: boolean
-                }>("machine.exec", { ...params, timeout: 20 })
-                return { ...ran, stdout: Buffer.from(ran.stdout, "base64").toString("utf8") }
-              },
-              terminal.address,
-              terminal.cwd,
-            ),
-          )
-        } catch (error) {
-          return json({ error: error instanceof Error ? error.message : "failed" }, 502)
+          decoded = segments.map(decodeURIComponent)
+        } catch {
+          return json({ error: "not found" }, 404)
         }
+        const served = await serveAction(request, url, decoded, actions)
+        return served ?? json({ error: "not found" }, 404)
       }
-      if (url.pathname === "/api/parked" || url.pathname.startsWith("/api/parked/")) {
-        return parkedRoutes(request, url.pathname.slice("/api/parked".length))
-      }
-      if (url.pathname === "/api/terminals/park" && request.method === "POST") {
-        return parkTerminal(request)
-      }
-      if (url.pathname === "/api/seen") {
-        if (request.method === "GET") return json({ seen: seen.all() })
-        if (request.method === "POST") {
-          const body = (await request.json().catch(() => ({}))) as {
-            terminal?: unknown
-            turn?: unknown
-          }
-          const turn = Number(body.turn)
-          if (typeof body.terminal !== "string" || !Number.isInteger(turn)) {
-            return json({ error: "expected {terminal, turn}" }, 400)
-          }
-          const live = new Set(fleet.snapshot().terminals.map((one) => one.address))
-          return json({ seen: seen.mark(body.terminal, turn, live) })
-        }
-      }
-      if (url.pathname === "/api/models") {
-        try {
-          if (request.method === "GET") return json(validateModels(await readModels()))
-          if (request.method === "PUT") return json(await writeModels(await request.json()))
-        } catch (error) {
-          if (error instanceof ModelsError) return json({ error: error.message }, 400)
-          return json({ error: "could not read or write the model settings" }, 500)
-        }
-      }
-      if (url.pathname === "/api/projects" && request.method === "GET") {
-        return json({ projects: await listProjects() })
-      }
-      if (url.pathname === "/api/terminals/close" && request.method === "POST") {
-        return closeTerminal(request)
-      }
-      if (url.pathname === "/api/trust" && request.method === "POST") {
-        const body = (await request.json().catch(() => ({}))) as { terminal?: unknown }
-        const answer = await trustFolder(String(body.terminal ?? ""))
-        return json(answer, answer.ok ? 200 : 409)
-      }
-      if (url.pathname === "/api/answer" && request.method === "POST") {
-        return answerQuestion(request)
-      }
-      if (url.pathname.startsWith("/api/")) return json({ error: "not found" }, 404)
       return staticFile(url.pathname)
     },
     websocket: {

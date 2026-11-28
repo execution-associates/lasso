@@ -1,0 +1,358 @@
+import { afterEach, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { Fleet, Terminal } from "@lasso/protocol"
+import { personActions } from "@parley/server"
+import {
+  actionTools,
+  type LassoAction,
+  notActions,
+  parleyToolName,
+  parleyTools,
+  serveAction,
+} from "../src/actions.ts"
+import { type ApiDeps, lassoActions } from "../src/api.ts"
+import { Bots, type Core, type Environment } from "../src/bots.ts"
+import { handleRpc } from "../src/mcp.ts"
+import { ParkedAgents, Seen } from "../src/parked.ts"
+import { Parley } from "../src/parley.ts"
+import { openStore } from "../src/store.ts"
+
+const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
+  address,
+  name: null,
+  title: "",
+  cwd: "/p/exa/lasso",
+  program: "claude",
+  live: true,
+  status: null,
+  statusMs: null,
+  turn: 1,
+  labels: { "lasso.kind": "agent", "lasso.project": "lasso" },
+  cols: 80,
+  rows: 24,
+  createdMs: 0,
+  ...more,
+})
+
+/** Lasso's actions over fakes: herdr-core's calls are recorded, a bot's store is a map. */
+function world() {
+  const db = openStore(":memory:")
+  const terminals: Array<Terminal> = [terminal("t1")]
+  const calls: Array<string> = []
+  const runs: Array<Record<string, unknown>> = []
+  const stores = new Map<string, Map<string, string>>()
+  const environment = (name: string): Environment => {
+    const entries = () => stores.get(name) ?? stores.set(name, new Map()).get(name)!
+    return {
+      exists: () => stores.has(name),
+      list: async () =>
+        [...entries().keys()].map((key) => ({ name: key, secret: true, provider: "lasso" })),
+      set: async (key, value) => {
+        entries().set(key, value)
+        return { name: key, secret: true, provider: "lasso" }
+      },
+      get: async (key) => entries().get(key) ?? "",
+      remove: async (key) => void entries().delete(key),
+      launch: async () => undefined,
+      portable: async () => undefined,
+    }
+  }
+  const fleet = (): Fleet => ({ core: "test", connected: true, terminals })
+  const core: Core = {
+    connected: () => true,
+    fleet,
+    run: async () => ({ address: "t5" }),
+    kill: async () => {},
+    read: async () => "",
+    keys: async () => {},
+    sandbox: async (bot) => `lasso-bot-${bot.name}`,
+    mod: async () => null,
+    environment: (spec) =>
+      spec.machine !== null && !spec.sandbox ? undefined : environment(spec.name),
+    resolveOnce: async (reference) => reference,
+  }
+  const deps: ApiDeps = {
+    fleet,
+    call: async <T>(method: string, params: Record<string, unknown>) => {
+      calls.push(`${method} ${JSON.stringify(params)}`)
+      return { status: "working", text: "screen" } as T
+    },
+    runProgram: async (params) => {
+      runs.push(params)
+      return { address: "t9" }
+    },
+    bots: new Bots(db, core, Date.now, 5),
+    parked: new ParkedAgents(db),
+    seen: new Seen(db),
+    store: db,
+    provision: async () => ({}),
+    projects: async () => [
+      { name: "exa/lasso", path: "/p/exa/lasso" },
+      { name: "exa/gate", path: "/p/exa/gate" },
+      { name: "ocai/gate", path: "/p/ocai/gate" },
+    ],
+  }
+  const actions = lassoActions(deps)
+  const tools = actionTools(actions)
+  const tool = async (name: string, args: Record<string, unknown> = {}) => {
+    const answer = (await handleRpc(
+      { id: 1, method: "tools/call", params: { name, arguments: args } },
+      tools,
+    )) as { result?: { content: Array<{ text: string }>; isError?: boolean }; error?: unknown }
+    const text = answer.result?.content[0]?.text ?? ""
+    return { text, error: answer.result?.isError === true, json: () => JSON.parse(text) }
+  }
+  const http = async (method: string, path: string, body?: unknown) => {
+    const url = new URL(`http://lasso.test/api/${path}`)
+    const answer = await serveAction(
+      new Request(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
+      url,
+      url.pathname.slice(5).split("/").filter(Boolean).map(decodeURIComponent),
+      actions,
+    )
+    return { status: answer?.status ?? 404, json: (await answer?.json()) as any }
+  }
+  return { actions, tools, tool, http, calls, runs, stores, terminals, deps }
+}
+
+// ---- parity -------------------------------------------------------------------
+
+test("every action is a tool, and every name is one tool", () => {
+  const { actions, tools } = world()
+  const parley = parleyTools(async () => Response.json({}))
+  const names = [...tools, ...parley].map((one) => one.name)
+  expect(new Set(names).size).toBe(names.length)
+  expect(tools.map((one) => one.name)).toEqual(actions.map((one) => one.name))
+  // The tools agents had keep their names.
+  for (const name of [
+    "list_agents",
+    "list_projects",
+    "create_agent",
+    "send_agent",
+    "read_agent",
+    "wait_agent",
+    "close_agent",
+  ]) {
+    expect(names).toContain(name)
+  }
+  for (const one of personActions) expect(names).toContain(parleyToolName(one.name))
+  for (const one of [...tools, ...parley]) {
+    expect(one.inputSchema).toMatchObject({ type: "object", additionalProperties: false })
+    expect(one.description.length).toBeGreaterThan(10)
+  }
+})
+
+test("each route is one action, and its path parameters are its arguments", () => {
+  const { actions } = world()
+  const routes = actions.map((one) => `${one.method} ${one.path.replace(/:[a-z]+/g, ":")}`)
+  expect(new Set(routes).size).toBe(routes.length)
+  for (const one of actions as ReadonlyArray<LassoAction>) {
+    const params = one.path.split("/").filter((part) => part.startsWith(":"))
+    const schema = actionTools([one])[0]?.inputSchema as { properties?: object } | undefined
+    const properties = Object.keys(schema?.properties ?? {})
+    for (const param of params) expect(properties).toContain(param.slice(1))
+  }
+})
+
+test("no /api route is served by hand: each is an action, parley's, or named in notActions", async () => {
+  const exempt = new Set(notActions.map((one) => one.path))
+  const sources = ["main.ts", "upstream.ts", "api.ts"].map((file) =>
+    readFile(join(import.meta.dir, "../src", file), "utf8"),
+  )
+  for (const source of await Promise.all(sources)) {
+    for (const [, path] of source.matchAll(/["'`]\/api\/([^"'`?]*)["'`]/g)) {
+      const clean = (path ?? "").replace(/\/$/, "")
+      // "" is the dispatcher; parley's People API is its own table of actions.
+      if (clean === "" || clean === "parley") continue
+      expect({ path: clean, exempt: exempt.has(clean) }).toEqual({ path: clean, exempt: true })
+    }
+  }
+  // Parley's People API serves only actions, except the routes named here.
+  const app = await readFile(join(import.meta.dir, "../../parley/server/src/app.ts"), "utf8")
+  const person = app.slice(
+    app.indexOf("async function personRoute"),
+    app.indexOf("function stream("),
+  )
+  for (const [, segment] of person.matchAll(/a === "([a-z_]+)"/g)) {
+    expect(exempt.has(`parley/${segment}`)).toBe(true)
+  }
+})
+
+// ---- the same action, as a route and as a tool --------------------------------
+
+test("the agent tools keep their arguments and bounds", async () => {
+  const { tool, calls, runs } = world()
+  expect(
+    (await tool("create_agent", { project: "lasso", prompt: "fix it", checkout: "none" })).json(),
+  ).toEqual({ address: "t9", checkout: "/p/exa/lasso" })
+  expect(runs[0]).toMatchObject({ argv: ["claude", "fix it"], cwd: "/p/exa/lasso" })
+  const vague = await tool("create_agent", { project: "gate", prompt: "x" })
+  expect(vague).toMatchObject({ error: true })
+  expect(vague.text).toContain("names 2 projects")
+  expect((await tool("create_agent", { project: "missing", prompt: "x" })).error).toBe(true)
+  expect((await tool("create_agent", { project: "lasso" })).error).toBe(true)
+  expect((await tool("send_agent", { agent: "t1", message: "hi" })).text).toBe(
+    "sent; the agent is working",
+  )
+  expect((await tool("read_agent", { agent: "t1", lines: 9999 })).text).toBe("screen")
+  expect(calls.at(-1)).toBe('terminal.read {"terminal":"t1","lines":400}')
+  expect((await tool("list_agents")).json()[0]).toMatchObject({ address: "t1", project: "lasso" })
+  expect((await tool("list_projects")).json().projects.length).toBe(3)
+})
+
+test("a route takes the UI's names, and refuses what its schema does not", async () => {
+  const { http } = world()
+  const started = await http("POST", "agents", { cwd: "/p/exa/lasso", prompt: "go" })
+  expect(started).toMatchObject({ status: 200, json: { address: "t9", checkout: "/p/exa/lasso" } })
+  expect((await http("POST", "agents", { cwd: "relative", prompt: "go" })).status).toBe(400)
+  expect((await http("POST", "agents", { prompt: 5 })).status).toBe(400)
+  expect((await http("POST", "trust", { terminal: "t1" })).status).toBe(409)
+  expect((await http("GET", "changes?t=nope")).status).toBe(404)
+  expect((await http("GET", "nothing-here")).status).toBe(404)
+})
+
+test("bots, their environment and their MCP servers, the same over /api and MCP", async () => {
+  const { http, tool, stores } = world()
+  const folder = await mkdtemp(join(tmpdir(), "lasso-actions-"))
+  await writeFile(
+    join(folder, ".mcp.json"),
+    JSON.stringify({
+      keep: true,
+      mcpServers: {
+        parley: { command: "relay", env: { PARLEY_BOT_TOKEN: "pb_secret" } },
+        mine: { command: "x", env: { API_KEY: "literal-secret", MODE: "fast" } },
+      },
+    }),
+  )
+  expect((await tool("create_bot", { name: "jess", folder, autostart: false })).error).toBe(false)
+  expect((await http("PATCH", "bots/jess", { model: "opus" })).json.bot).toMatchObject({
+    model: "opus",
+    folder,
+  })
+  expect((await tool("update_bot", { name: "jess", sandbox: true })).text).toContain(
+    "move_bot_to_sandbox",
+  )
+  expect((await tool("get_bot", { name: "jess" })).json().bot).toMatchObject({ held: false })
+
+  // The environment: set over MCP, listed over HTTP, never a value but by reveal.
+  await tool("set_bot_env", { name: "jess", key: "ISB_TOKEN", value: "tok" })
+  expect((await http("GET", "bots/jess/env")).json).toEqual({
+    env: [{ name: "ISB_TOKEN", secret: true, provider: "lasso" }],
+  })
+  expect((await http("GET", "bots/jess/env/ISB_TOKEN")).json).toEqual({
+    name: "ISB_TOKEN",
+    value: "tok",
+  })
+  expect(stores.get("jess")?.get("ISB_TOKEN")).toBe("tok")
+
+  // MCP servers: a header names the store, a literal credential is refused.
+  const listed = (await tool("list_bot_mcp_servers", { name: "jess" })).json().servers
+  expect(JSON.stringify(listed)).not.toContain("pb_secret")
+  expect(JSON.stringify(listed)).not.toContain("literal-secret")
+  expect(listed.find((one: { name: string }) => one.name === "mine").env).toEqual({
+    API_KEY: "(set)",
+    MODE: "fast",
+  })
+  expect(listed.find((one: { name: string }) => one.name === "parley").managed).toBe(true)
+  const isb = await http("PUT", "bots/jess/mcp/isb", {
+    url: "https://isb.example/mcp",
+    headers: { Authorization: "Bearer ${ISB_TOKEN}" },
+  })
+  expect(isb.json.server).toMatchObject({
+    kind: "http",
+    headers: { Authorization: "Bearer ${ISB_TOKEN}" },
+  })
+  expect(
+    (
+      await tool("set_bot_mcp_server", {
+        name: "jess",
+        server: "bad",
+        url: "https://x.example",
+        headers: { Authorization: "Bearer abc" },
+      })
+    ).text,
+  ).toContain("looks like a credential")
+  expect(
+    (
+      await tool("set_bot_mcp_server", {
+        name: "jess",
+        server: "missing",
+        url: "https://x.example",
+        headers: { "X-Api-Key": "${NOT_SET}" },
+      })
+    ).text,
+  ).toContain("has no NOT_SET")
+  expect(
+    (await tool("set_bot_mcp_server", { name: "jess", server: "parley", command: "x" })).error,
+  ).toBe(true)
+  const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
+  expect(file.keep).toBe(true)
+  expect(file.mcpServers.parley.env.PARLEY_BOT_TOKEN).toBe("pb_secret")
+  expect(file.mcpServers.isb).toEqual({
+    type: "http",
+    url: "https://isb.example/mcp",
+    headers: { Authorization: "Bearer ${ISB_TOKEN}" },
+  })
+  expect((await http("DELETE", "bots/jess/mcp/isb")).status).toBe(200)
+  expect((await http("DELETE", "bots/jess/mcp/isb")).status).toBe(404)
+  expect((await http("DELETE", "bots/jess/env/ISB_TOKEN")).status).toBe(200)
+  expect((await http("DELETE", "bots/jess")).status).toBe(200)
+  expect((await http("GET", "bots/jess")).status).toBe(404)
+})
+
+test("a bot elsewhere keeps its own store and .mcp.json", async () => {
+  const { tool } = world()
+  await tool("create_bot", {
+    name: "far",
+    folder: "/home/me/far",
+    machine: "box",
+    autostart: false,
+  })
+  expect((await tool("list_bot_env", { name: "far" })).text).toContain("keeps its own fnox store")
+  expect((await tool("list_bot_mcp_servers", { name: "far" })).text).toContain("does not reach")
+})
+
+// ---- parley's actions as tools ------------------------------------------------
+
+const dirs: Array<string> = []
+const parleys: Array<Parley> = []
+afterEach(() => {
+  for (const one of parleys.splice(0)) one.close()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+test("parley's tools go through /api/parley as the administrator", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lasso-actions-parley-"))
+  dirs.push(dir)
+  const parley = new Parley({ db: openStore(join(dir, "lasso.db")), dataDir: dir, runnerTickMs: 0 })
+  parleys.push(parley)
+  parley.inbox("jess")
+  const tools = parleyTools((request, rest) => parley.serveAdmin(request, rest))
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const answer = (await handleRpc(
+      { id: 1, method: "tools/call", params: { name: parleyToolName(name), arguments: args } },
+      tools,
+    )) as { result: { content: Array<{ text: string }>; isError?: boolean } }
+    return { text: answer.result.content[0]?.text ?? "", error: answer.result.isError === true }
+  }
+  const threads = JSON.parse((await call("thread_list", {})).text).threads
+  expect(threads.length).toBe(1)
+  const made = JSON.parse((await call("thread_create", { bot: "jess", title: "plans" })).text)
+  expect(made.thread.title).toBe("plans")
+  const sent = await call("message_send", {
+    thread: made.thread.id,
+    text: "hello",
+    client_id: "c1",
+  })
+  expect(sent.error).toBe(false)
+  const page = JSON.parse(
+    (await call("message_list", { thread: made.thread.id, limit: "10" })).text,
+  )
+  expect(page.messages.map((one: { text: string }) => one.text)).toContain("hello")
+  expect(JSON.parse((await call("job_list", { bot: "jess" })).text).jobs).toEqual([])
+  const missing = await call("thread_get", { thread: "nope" })
+  expect(missing.error).toBe(true)
+})

@@ -36,7 +36,8 @@ export function openStore(path?: string): Database {
     );
   `)
   // Columns added since the table was first made. Adding one twice fails, which
-  // is how an existing database says it already has it.
+  // is how an existing database says it already has it. `shell_sandbox` and
+  // `shell_hosts` are read by nothing; the schema only grows.
   for (const column of [
     "sandbox INTEGER NOT NULL DEFAULT 0",
     "forwards TEXT NOT NULL DEFAULT '[]'",

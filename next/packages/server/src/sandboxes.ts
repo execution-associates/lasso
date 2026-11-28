@@ -3,6 +3,7 @@
 // terminal then runs in there and is driven from here like any other.
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import type { FnoxPlace } from "./fnox.ts"
 import { stateDir } from "./store.ts"
 
 export interface SandboxSpec {
@@ -16,6 +17,12 @@ export interface SandboxSpec {
    * Nothing else of this machine is reachable from inside.
    */
   readonly forwards: ReadonlyArray<number>
+  /**
+   * The bot's own age identity, installed where fnox looks by default
+   * (`~/.config/fnox/age.txt` in the sandbox's home, outside the folder), so
+   * its store decrypts in there and nowhere else.
+   */
+  readonly ageIdentity?: string | undefined
 }
 
 export const sandboxName = (bot: string): string => `lasso-bot-${bot}`
@@ -63,15 +70,18 @@ export const sandboxVia = (bot: string): string =>
 
 interface Ran {
   readonly code: number
+  /** What it wrote, stdout then stderr. */
   readonly output: string
+  /** Its stdout alone, when the runner keeps it apart. */
+  readonly stdout?: string
 }
 
-export type RunCommand = (argv: ReadonlyArray<string>, cwd?: string) => Promise<Ran>
+export type RunCommand = (argv: ReadonlyArray<string>, cwd?: string, stdin?: string) => Promise<Ran>
 
-const spawn: RunCommand = async (argv, cwd) => {
+const spawn: RunCommand = async (argv, cwd, stdin) => {
   const child = Bun.spawn([...argv], {
     ...(cwd ? { cwd } : {}),
-    stdin: "ignore",
+    stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -80,7 +90,7 @@ const spawn: RunCommand = async (argv, cwd) => {
     new Response(child.stderr).text(),
     child.exited,
   ])
-  return { code, output: `${stdout}${stderr}`.trim() }
+  return { code, output: `${stdout}${stderr}`.trim(), stdout }
 }
 
 export class SandboxError extends Error {}
@@ -117,6 +127,38 @@ export async function ensureSandbox(spec: SandboxSpec, run: RunCommand = spawn):
     }
   }
 
+  // fnox, which the bot is launched under and its store is driven with, at a
+  // path that needs no login shell to find.
+  const hasFnox = await inside(`test -x ${guestFnox}`)
+  if (hasFnox.code !== 0) {
+    const installed = await inside(
+      `mise use -g fnox@latest && mkdir -p "$HOME/.local/bin" && install -m 755 "$(mise which fnox)" ${guestFnox}`,
+    )
+    if (installed.code !== 0) {
+      throw new SandboxError(`installing fnox failed: ${installed.output.split("\n").at(-1)}`)
+    }
+  }
+  if (spec.ageIdentity) {
+    // On stdin, never in an argument: the key is the bot's alone.
+    const wrote = await run(
+      [
+        "isb",
+        "exec",
+        "-T",
+        "-u",
+        "dev",
+        sandboxName(spec.name),
+        "--",
+        "sh",
+        "-c",
+        'umask 077 && mkdir -p "$HOME/.config/fnox" && cat > "$HOME/.config/fnox/age.txt"',
+      ],
+      undefined,
+      `${spec.ageIdentity}\n`,
+    )
+    if (wrote.code !== 0) throw new SandboxError("could not give the sandbox the bot's age key")
+  }
+
   // A new home has not been through Claude Code's first-run setup, which would
   // otherwise meet the bot as dialogs nobody is there to answer.
   await inside(
@@ -140,6 +182,57 @@ export async function ensureSandbox(spec: SandboxSpec, run: RunCommand = spawn):
     ])
   }
   return machine
+}
+
+/** fnox in a bot's sandbox. */
+export const guestFnox = "/home/dev/.local/bin/fnox"
+
+/**
+ * A bot's fnox store driven inside its sandbox, where the store's key is and
+ * where whatever the bot wrote into its own fnox.toml runs: never on this
+ * machine. `ensure` brings the sandbox up first.
+ */
+export function sandboxPlace(
+  bot: string,
+  folder: string,
+  ensure: () => Promise<unknown>,
+  run: RunCommand = spawn,
+): FnoxPlace {
+  return {
+    file: join(folder, "fnox.toml"),
+    config: `${guestFolder}/fnox.toml`,
+    fnox: guestFnox,
+    env: {},
+    prepare: async () => {
+      await ensure()
+    },
+    run: async (args, stdin) => {
+      const ran = await run(
+        [
+          "isb",
+          "exec",
+          stdin === undefined ? "-n" : "-T",
+          "-q",
+          "-u",
+          "dev",
+          "-w",
+          guestFolder,
+          "-e",
+          "FNOX_NON_INTERACTIVE=1",
+          sandboxName(bot),
+          "--",
+          guestFnox,
+          ...args,
+        ],
+        undefined,
+        stdin,
+      )
+      // isb puts the command's output together; fnox's errors are its last line.
+      return ran.code === 0
+        ? { code: 0, stdout: ran.stdout ?? ran.output, stderr: "" }
+        : { code: ran.code, stdout: "", stderr: ran.output }
+    },
+  }
 }
 
 /** Removes the machine and deletes the sandbox. The bot's folder is untouched. */
