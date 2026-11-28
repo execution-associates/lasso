@@ -712,18 +712,16 @@ export const Creator = Html.component({
                   })
                     .attr("aria-expanded", model.advanced ? "true" : "false")
                     .on("click", CreatorMessage.ToggledAdvanced()),
-                h.div
-                  .class("ml-auto flex items-center gap-3")
-                  .children(
-                    h.span
-                      .class("creator-hint text-12 text-muted max-md:hidden")
-                      .children(h.kbd.children("⌘ Enter"), terminal ? " opens it" : " creates"),
-                    Button(h, {
-                      kind: "primary",
-                      label: terminal ? "Open terminal" : "Create agent",
-                      type: "submit",
-                    }),
-                  ),
+                h.div.class("ml-auto flex items-center gap-3").children(
+                  h.span
+                    .class("creator-hint text-12 text-muted max-md:hidden")
+                    .children(h.kbd.children("⌘ Enter"), terminal ? " opens it" : " creates"),
+                  Button(h, {
+                    kind: "primary",
+                    label: terminal ? "Open terminal" : "Create agent",
+                    type: "submit",
+                  }),
+                ),
               ),
           ),
       )
