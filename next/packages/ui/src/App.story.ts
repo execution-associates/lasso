@@ -361,6 +361,9 @@ describe("the app", () => {
         prefix: "you",
         pickedProfile: "",
         browser: "",
+        harness: "claude",
+        model: "",
+        effort: "",
       })
       s.send(created)
       assert.strictEqual(s.model.creator.busy, true)
@@ -392,6 +395,7 @@ describe("the app", () => {
             kind: "git",
             machine: null,
             profile: null,
+            harness: "claude",
             project: "/w/app",
             for_project: "/w/app",
             base: "origin/main",

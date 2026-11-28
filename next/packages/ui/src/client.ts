@@ -80,6 +80,10 @@ export const AgentDefaults = Schema.Struct({
   project: Schema.optionalKey(Schema.String),
   machine: Schema.optionalKey(Schema.String),
   profile: Schema.optionalKey(Schema.String),
+  /** What the agent runs (absent: claude), and omp's model and thinking level picked last. */
+  harness: Schema.optionalKey(Schema.Literals(["claude", "omp"])),
+  ompModel: Schema.optionalKey(Schema.String),
+  ompEffort: Schema.optionalKey(Schema.String),
   /** Each project's own: what its worktrees start from, what its branches are prefixed with. */
   projects: Schema.Record(
     Schema.String,
@@ -97,6 +101,9 @@ export const AgentDefaultsChange = Schema.Struct({
   project: Schema.optionalKey(Schema.NullOr(Schema.String)),
   machine: Schema.optionalKey(Schema.NullOr(Schema.String)),
   profile: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  harness: Schema.optionalKey(Schema.NullOr(Schema.Literals(["claude", "omp"]))),
+  ompModel: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  ompEffort: Schema.optionalKey(Schema.NullOr(Schema.String)),
   for_project: Schema.optionalKey(Schema.String),
   base: Schema.optionalKey(Schema.NullOr(Schema.String)),
   prefix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -107,6 +114,22 @@ const decodeDefaults = Schema.decodeUnknownSync(AgentDefaults)
 export const loadAgentDefaults = () => read(decodeDefaults)("GET", "/api/agents/defaults")
 export const saveAgentDefaults = (change: AgentDefaultsChange) =>
   read(decodeDefaults)("POST", "/api/agents/defaults", change)
+
+/** What an agent can run: Claude Code, and omp with its thinking levels and that machine's models. */
+export const Harness = Schema.Struct({
+  id: Schema.Literals(["claude", "omp"]),
+  label: Schema.String,
+  effortLevels: Schema.Array(Schema.String),
+  models: Schema.Array(Schema.String),
+  aliases: Schema.Record(Schema.String, Schema.String),
+})
+export type Harness = typeof Harness.Type
+const harnessesOf = Schema.decodeUnknownSync(Schema.Struct({ harnesses: Schema.Array(Harness) }))
+export const loadHarnesses = (machine: string) =>
+  read((body) => harnessesOf(body).harnesses)(
+    "GET",
+    machine === "" ? "/api/harnesses" : `/api/harnesses?machine=${encodeURIComponent(machine)}`,
+  )
 
 export const loadProjects = () => read((body) => projectsOf(body).projects)("GET", "/api/projects")
 
@@ -184,6 +207,10 @@ export const startAgent = (body: {
   readonly scratch?: boolean
   /** A browser's id: create_agent gives the agent that browser. */
   readonly browser?: string | null
+  /** What it runs: claude (absent) or omp, with omp's model and thinking level. */
+  readonly harness?: "claude" | "omp"
+  readonly model?: string
+  readonly effort?: string
 }) =>
   read(
     Schema.decodeUnknownSync(

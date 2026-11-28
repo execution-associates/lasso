@@ -11,6 +11,7 @@ import {
   LoadAgentDefaults,
   LoadBranches,
   LoadBrowsers,
+  LoadHarnesses,
   PromptPaste,
 } from "./Creator.ts"
 
@@ -60,7 +61,8 @@ const settled = <
       (one) =>
         one.command.name === HtmlCommand.Focus.name ||
         one.command.name === LoadBranches.name ||
-        one.command.name === LoadBrowsers.name,
+        one.command.name === LoadBrowsers.name ||
+        one.command.name === LoadHarnesses.name,
     )
     if (run === undefined) {
       // The prompt's paste handler runs while the prompt is shown: acknowledge it.
@@ -78,7 +80,17 @@ const settled = <
     if (run.command.name === HtmlCommand.Focus.name) s.resolve(HtmlCommand.Focus, { found: true })
     else if (run.command.name === LoadBrowsers.name)
       s.resolve(LoadBrowsers, CreatorMessage.LoadedBrowsers({ browsers: [] }))
-    else {
+    else if (run.command.name === LoadHarnesses.name) {
+      const { machine } = run.command.args as { machine: string }
+      s.resolve(
+        LoadHarnesses,
+        CreatorMessage.LoadedHarnesses({
+          machine,
+          models: ["@slow", "openai-codex/gpt-5.6-sol"],
+          efforts: ["off", "low", "high", "auto"],
+        }),
+      )
+    } else {
       const { project } = run.command.args as { project: string }
       s.resolve(
         LoadBranches,
@@ -95,6 +107,49 @@ const settled = <
 const field = (name: string) => HtmlLocator.role("textbox", { name })
 
 describe("the new-agent dialog", () => {
+  it.effect("an omp agent takes its model and thinking level in place of a profile", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      settled(
+        s.resolve(
+          LoadAgentDefaults,
+          CreatorMessage.LoadedDefaults({
+            defaults: { ...defaults, harness: "omp", ompModel: "@slow", ompEffort: "high" },
+          }),
+        ),
+      )
+      s.expect(HtmlLocator.role("combobox", { name: "AI agent" })).toHaveValue("omp")
+      s.expect(HtmlLocator.role("combobox", { name: "Model" })).toHaveValue("@slow")
+      s.expect(HtmlLocator.role("combobox", { name: "Thinking effort" })).toHaveValue("high")
+      // No model profile for omp: it brings its own providers.
+      s.expect(HtmlLocator.role("combobox", { name: "Model profile" })).toBeAbsent()
+      s.change(HtmlLocator.role("combobox", { name: "Thinking effort" }), "auto")
+      s.type(field("Prompt (optional)"), "Say hi")
+      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "git",
+          title: "Say hi",
+          prompt: "Say hi",
+          project: "lasso",
+          cwd: "/w/lasso",
+          branch: "you/say-hi-0001",
+          base: "origin/main",
+          worktree: true,
+          machine: "laptop",
+          profile: "",
+          command: "",
+          prefix: "you",
+          pickedProfile: "cyber",
+          browser: "",
+          harness: "omp",
+          model: "@slow",
+          effort: "auto",
+        }),
+      )
+    }),
+  )
+
   it.effect("starts on lasso's default project, with that project's own base", () =>
     Effect.gen(function* () {
       const s = yield* open()
@@ -117,6 +172,9 @@ describe("the new-agent dialog", () => {
           prefix: "you",
           pickedProfile: "cyber",
           browser: "",
+          harness: "claude",
+          model: "",
+          effort: "",
         }),
       )
     }),
@@ -162,6 +220,9 @@ describe("the new-agent dialog", () => {
           prefix: "api",
           pickedProfile: "cyber",
           browser: "",
+          harness: "claude",
+          model: "",
+          effort: "",
         }),
       )
     }),
