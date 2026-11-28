@@ -122,7 +122,8 @@ export class FleetWatch {
         this.records.delete(address)
         break
       case "finished":
-        if (current) this.records.set(address, { ...current, ...data, state: "finished", foreground: null })
+        if (current)
+          this.records.set(address, { ...current, ...data, state: "finished", foreground: null })
         break
       case "lost":
         if (current) this.records.set(address, { ...current, ...data, pid: null, foreground: null })
@@ -134,8 +135,15 @@ export class FleetWatch {
       case "foreground":
         if (current) this.records.set(address, { ...current, foreground: params.data ?? null })
         break
+      case "status":
+        if (current) this.records.set(address, { ...current, ...data, status_ms: Date.now() })
+        break
+      case "turn":
+        // Its `state` is the word the turn ended on, not the terminal's state.
+        if (current) this.records.set(address, { ...current, turn: data.turn })
+        break
       default:
-        // status, turn, title, size, keep: the data's fields replace the record's.
+        // title, size, keep: the data's fields replace the record's.
         if (current) this.records.set(address, { ...current, ...data })
     }
     this.changed()
@@ -164,6 +172,8 @@ function toTerminal(raw: Raw): Terminal {
     status: status?.state
       ? { state: status.state, kind: status.kind ?? null, msg: status.msg ?? null }
       : null,
+    statusMs: typeof raw.status_ms === "number" ? raw.status_ms : null,
+    turn: Number(raw.turn ?? 0),
     labels: (raw.labels as Record<string, string> | undefined) ?? {},
     cols: Number(raw.cols ?? 0),
     rows: Number(raw.rows ?? 0),

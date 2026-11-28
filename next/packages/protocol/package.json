@@ -1,1 +1,14 @@
-{ "name": "@lasso/protocol", "private": true, "type": "module", "exports": { ".": "./src/index.ts" }, "scripts": { "check": "tsc -p ." }, "dependencies": { "effect": "^4.1.7" } }
+{
+  "name": "@lasso/protocol",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsc -p ."
+  },
+  "dependencies": {
+    "effect": "^4.1.7"
+  }
+}

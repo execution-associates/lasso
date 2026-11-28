@@ -41,8 +41,7 @@ export interface HcHello {
 export function defaultSocketPath(): string {
   const explicit = process.env.LASSO_HC_SOCKET
   if (explicit) return explicit
-  const runtime =
-    process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.() ?? 0}`
+  const runtime = process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.() ?? 0}`
   return `${runtime}/herdr-core/default.sock`
 }
 
@@ -105,9 +104,7 @@ export class HcClient {
   call<T = unknown>(method: string, params: object = {}): Promise<T> {
     if (this.closed) return Promise.reject(new Error("herdr-core is not connected"))
     const id = this.nextId++
-    const message = Buffer.from(
-      JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-    )
+    const message = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params }))
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject })
       this.send(0, Kind.Data, message)
@@ -201,7 +198,11 @@ export class HcClient {
 
   private onMessage(payload: Uint8Array): void {
     const message = parseJson(payload) as
-      | { id?: number; result?: unknown; error?: { message: string; data?: { kind?: string; hint?: string } } }
+      | {
+          id?: number
+          result?: unknown
+          error?: { message: string; data?: { kind?: string; hint?: string } }
+        }
       | undefined
     if (!message || typeof message.id !== "number") return
     const pending = this.pending.get(message.id)

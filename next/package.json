@@ -1,16 +1,21 @@
 {
   "name": "lasso-next",
   "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
   "type": "module",
-  "workspaces": ["packages/*"],
   "scripts": {
     "check": "bun run --filter '*' check",
-    "test": "bun test",
-    "lint": "biome check ."
+    "lint": "oxlint",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "test": "bun test"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.0.0",
     "@types/bun": "latest",
+    "oxfmt": "latest",
+    "oxlint": "latest",
     "typescript": "^5.9.0"
   }
 }
