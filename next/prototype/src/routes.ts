@@ -1,0 +1,91 @@
+import { Route } from "@effect/ui"
+import { Schema } from "effect"
+
+export const AgentTab = Schema.Literals(["terminal", "changes"])
+export type AgentTab = typeof AgentTab.Type
+
+export const BotTab = Schema.Literals(["threads", "jobs", "terminal", "setup"])
+export type BotTab = typeof BotTab.Type
+
+export const SettingsSection = Schema.Literals(["models", "machines", "access", "projects"])
+export type SettingsSection = typeof SettingsSection.Type
+
+/**
+ * The app's URLs. The prototype keeps them in the fragment (`#/now`), as a
+ * static host needs; the real app keeps the same paths in the URL's path.
+ */
+export const AppRoute = Route.union({
+  Home: Route.make("/"),
+  Now: Route.make("/now"),
+  Agents: Route.make("/agents"),
+  Agent: Route.make("/agent/:id", { params: { id: Schema.String } }),
+  AgentTab: Route.make("/agent/:id/:tab", { params: { id: Schema.String, tab: AgentTab } }),
+  Bots: Route.make("/bots"),
+  Bot: Route.make("/bot/:name", { params: { name: Schema.String } }),
+  BotThread: Route.make("/bot/:name/threads/:thread", {
+    params: { name: Schema.String, thread: Schema.String },
+  }),
+  BotTab: Route.make("/bot/:name/:tab", { params: { name: Schema.String, tab: BotTab } }),
+  Settings: Route.make("/settings"),
+  SettingsAt: Route.make("/settings/:section", { params: { section: SettingsSection } }),
+  NotFound: Route.make("/*"),
+})
+export type AppRoute = typeof AppRoute.Type
+
+export const nowRoute: AppRoute = AppRoute.Now()
+export const agentsRoute: AppRoute = AppRoute.Agents()
+export const botsRoute: AppRoute = AppRoute.Bots()
+
+export const agentRoute = (id: string, tab: AgentTab = "terminal"): AppRoute =>
+  tab === "terminal" ? AppRoute.Agent({ params: { id } }) : AppRoute.AgentTab({ params: { id, tab } })
+
+export const botRoute = (name: string, tab: BotTab = "threads"): AppRoute =>
+  AppRoute.BotTab({ params: { name, tab } })
+
+export const threadRoute = (name: string, thread: string): AppRoute =>
+  AppRoute.BotThread({ params: { name, thread } })
+
+export const settingsRoute = (section: SettingsSection = "models"): AppRoute =>
+  AppRoute.SettingsAt({ params: { section } })
+
+/** The printed href of a route, for links. */
+export const href = (route: AppRoute): string => AppRoute.print(route)
+
+/** Where the person is, as the rail and the tab bar mark it. */
+export type Place =
+  | { readonly kind: "now" }
+  | { readonly kind: "agents" }
+  | { readonly kind: "agent"; readonly id: string; readonly tab: AgentTab }
+  | { readonly kind: "bots" }
+  | {
+      readonly kind: "bot"
+      readonly name: string
+      readonly tab: BotTab
+      readonly thread: string | null
+    }
+  | { readonly kind: "settings"; readonly section: SettingsSection }
+
+export const placeOf = (route: AppRoute): Place => {
+  switch (route._tag) {
+    case "Agents":
+      return { kind: "agents" }
+    case "Agent":
+      return { kind: "agent", id: route.params.id, tab: "terminal" }
+    case "AgentTab":
+      return { kind: "agent", id: route.params.id, tab: route.params.tab }
+    case "Bots":
+      return { kind: "bots" }
+    case "Bot":
+      return { kind: "bot", name: route.params.name, tab: "threads", thread: null }
+    case "BotThread":
+      return { kind: "bot", name: route.params.name, tab: "threads", thread: route.params.thread }
+    case "BotTab":
+      return { kind: "bot", name: route.params.name, tab: route.params.tab, thread: null }
+    case "Settings":
+      return { kind: "settings", section: "models" }
+    case "SettingsAt":
+      return { kind: "settings", section: route.params.section }
+    default:
+      return { kind: "now" }
+  }
+}

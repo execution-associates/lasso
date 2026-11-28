@@ -1,0 +1,1010 @@
+import { Command, Router, Subscription } from "@effect/ui"
+import { Html, HtmlSubscription } from "@effect/ui/html"
+import { Effect, Schema, Stream } from "effect"
+import type { Terminal } from "./protocol.ts"
+import { AgentView } from "./agent/Agent.ts"
+import { BotView } from "./bot/Bot.ts"
+import {
+  agentById,
+  agents,
+  finished,
+  idOf,
+  isBot,
+  parkable,
+  projectOf,
+  questionOf,
+  quiet,
+  statusLine,
+  titleOf,
+  waiting,
+} from "./domain/fleet.ts"
+import type { Grant } from "./domain/gate.ts"
+import type { Message } from "./domain/parley.ts"
+import { cannedReply, seed } from "./domain/seed.ts"
+import type { AgentDetail, Line, World } from "./domain/world.ts"
+import { AppMessage } from "./messages.ts"
+import { AppModel, draftOf } from "./model.ts"
+import { NowView } from "./now/Now.ts"
+import {
+  agentRoute,
+  AppRoute,
+  botRoute,
+  nowRoute,
+  placeOf,
+  type SettingsSection,
+  settingsRoute,
+  threadRoute,
+} from "./routes.ts"
+import { SettingsView } from "./settings/Settings.ts"
+import { AgentsList, BotsList } from "./shell/Lists.ts"
+import { Menu, type MenuItem } from "./shell/Menu.ts"
+import { Palette, type PaletteItem } from "./shell/Palette.ts"
+import { Rail, RailStrip, TabBar } from "./shell/Rail.ts"
+
+/** Sends `message` back after `ms`: the mock's stand-in for a server answering later. */
+export const Later = Command.make(
+  "app/Later",
+  { args: { ms: Schema.Number, message: AppMessage } },
+  ({ ms, message }) => Effect.sleep(ms).pipe(Effect.as(message)),
+)
+
+const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
+const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop)
+
+/** How long a notice stays at the foot of the screen. */
+const noticeFor = "8 seconds"
+
+// ---------------------------------------------------------------------------
+// The world, changed. Each helper returns a new world.
+
+const withTerminal = (world: World, address: string, f: (terminal: Terminal) => Terminal): World => ({
+  ...world,
+  terminals: world.terminals.map((terminal) => (terminal.address === address ? f(terminal) : terminal)),
+})
+
+const withDetail = (world: World, address: string, f: (detail: AgentDetail) => AgentDetail): World => {
+  const detail = world.details[address]
+  return detail ? { ...world, details: { ...world.details, [address]: f(detail) } } : world
+}
+
+const withLines = (world: World, address: string, lines: ReadonlyArray<Line>): World =>
+  withDetail(world, address, (detail) => ({ ...detail, screen: [...detail.screen, ...lines] }))
+
+const working = (now: number) => (terminal: Terminal): Terminal => ({
+  ...terminal,
+  status: { state: "working", kind: null, msg: null },
+  statusMs: now,
+})
+
+const withoutTerminal = (world: World, address: string): World => ({
+  ...world,
+  terminals: world.terminals.filter((terminal) => terminal.address !== address),
+})
+
+/** A parked record of an agent, its terminal gone. */
+const parked = (world: World, terminal: Terminal, id: number, now: number): World => ({
+  ...withoutTerminal(world, terminal.address),
+  parked: [
+    {
+      id,
+      title: titleOf(terminal),
+      cwd: terminal.cwd ?? "",
+      machine: null,
+      labels: terminal.labels,
+      summary: statusLine(terminal, undefined),
+      parkedMs: now,
+    },
+    ...world.parked,
+  ],
+})
+
+const slug = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 24)
+
+/** A title from a prompt: its first sentence, short. */
+const titleFrom = (prompt: string) => {
+  const first = prompt.split(/(?<=[.!?])\s/)[0] ?? prompt
+  const clean = first.replace(/[.!?]$/, "")
+  return clean.length > 56 ? `${clean.slice(0, 53).trimEnd()}…` : clean
+}
+
+/** What a bot says after the person answered one of its asks. */
+const afterAsk = (bot: string, option: string, question: string): string => {
+  if (option === "approve") return "Paid **$42.18** from the EXA card. The receipt is filed in Odoo under *EXA · Cloudflare*."
+  if (option === "decline") return "Okay, I won't pay it. I'll remind you on December 2, a day before it's due."
+  if (option === "allow") return "Thanks. Five runs this week, 31 km in all. The plan is in `meals/week-49.md`."
+  if (option === "deny") return "Understood. I'll plan from last week's load instead and mark it as an estimate."
+  return cannedReply(bot, `${question} ${option}`)
+}
+
+const withGrant = (grants: ReadonlyArray<Grant>, bot: string, upstream: string, f: (grant: Grant | undefined) => Grant | undefined) => {
+  const found = grants.find((grant) => grant.agent === bot && grant.upstream === upstream)
+  const rest = grants.filter((grant) => grant !== found)
+  const next = f(found)
+  return next ? [...rest, next] : rest
+}
+
+// ---------------------------------------------------------------------------
+
+/** Every agent, bot and section the palette can reach, and its actions. */
+const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
+  const world = model.world
+  const items: Array<PaletteItem> = []
+  for (const one of waiting(world)) {
+    if (one.kind === "agent") {
+      const question = questionOf(one.terminal)
+      items.push({
+        id: `agent:${idOf(one.terminal)}`,
+        label: question ? `Answer ${titleOf(one.terminal)}` : `Review ${titleOf(one.terminal)}`,
+        hint: question?.text ?? statusLine(one.terminal, undefined),
+        group: "Needs you",
+      })
+    } else {
+      items.push({ id: `ask:${one.ask.id}`, label: `Answer ${one.ask.bot}`, hint: one.ask.question, group: "Needs you" })
+    }
+  }
+  for (const terminal of agents(world)) {
+    items.push({ id: `agent:${idOf(terminal)}`, label: titleOf(terminal), hint: projectOf(terminal), group: "Agents" })
+  }
+  for (const bot of world.bots) {
+    items.push({ id: `bot:${bot.name}`, label: bot.name, hint: world.roles[bot.name] ?? "", group: "Bots" })
+  }
+  const sections: ReadonlyArray<[SettingsSection, string]> = [
+    ["models", "Models: profiles and providers"],
+    ["machines", "Machines"],
+    ["access", "Access: Gate grants"],
+    ["projects", "Projects"],
+  ]
+  for (const [section, label] of sections) {
+    items.push({ id: `settings:${section}`, label, hint: "Settings", group: "Settings" })
+  }
+  items.push({ id: "now", label: "Go to Now", hint: "Home", group: "Actions" })
+  for (const project of world.projects) {
+    items.push({ id: `new:${project.path}`, label: `New agent in ${project.name}`, hint: project.path, group: "Actions" })
+  }
+  items.push({ id: "park-quiet", label: "Park all quiet", hint: `${quiet(world, model.seen).filter(parkable).length} agents`, group: "Actions" })
+  items.push({ id: "park-done", label: "Park all done", hint: `${finished(world, model.seen).filter(parkable).length} agents`, group: "Actions" })
+  return items
+}
+
+const menuItemsOf = (model: AppModel, target: string): { label: string; items: ReadonlyArray<MenuItem> } => {
+  const [kind, id = ""] = target.split(/:(.*)/s)
+  if (kind === "agent") {
+    const terminal = agentById(model.world, id)
+    if (!terminal) return { label: id, items: [] }
+    return {
+      label: titleOf(terminal),
+      items: [
+        { id: "open", label: "Open", danger: false },
+        ...(parkable(terminal) ? [{ id: "park", label: "Park", danger: false }] : []),
+        { id: "close", label: "Close", danger: true },
+      ],
+    }
+  }
+  const bot = model.world.bots.find((one) => one.name === id)
+  if (!bot) return { label: id, items: [] }
+  const running = bot.terminal !== null && !bot.held
+  return {
+    label: bot.name,
+    items: [
+      { id: "open", label: "Open", danger: false },
+      running ? { id: "stop", label: "Stop", danger: true } : { id: "start", label: "Start", danger: false },
+      ...(running ? [{ id: "restart", label: "Restart", danger: false }] : []),
+    ],
+  }
+}
+
+export const AppProps = Schema.Struct({ route: AppRoute, now: Schema.Number })
+
+/**
+ * The prototype's root: it holds the whole mock world and the person's
+ * place in it, and picks the screen the route names. Child components keep
+ * only what is theirs alone: the launcher's fields, the palette's query,
+ * a menu's focus, the job form.
+ */
+export const App = Html.component({
+  name: "App",
+  props: AppProps,
+  model: AppModel,
+  message: AppMessage,
+  // The world is the mock's and the route is the URL's: neither comes from history.
+  restore: false,
+}).make({
+  init: ($) => {
+    const start = $.set({
+      world: seed($.props.now),
+      route: $.props.route,
+      now: $.props.now,
+      narrow: false,
+      railOpen: true,
+      palette: false,
+      menu: null,
+      menus: 0,
+      confirm: null,
+      seen: {},
+      drafts: {},
+      files: {},
+      typing: {},
+      replying: {},
+      revealed: {},
+      quietOpen: true,
+      parkedOpen: false,
+      notice: null,
+      preset: "",
+      presets: 0,
+      made: 100,
+    })
+    const tag = $.props.route._tag
+    return tag === "Home" || tag === "NotFound" ? start.run(replace(nowRoute)) : start
+  },
+  update: ($, message) => {
+    // A menu's choice acts on the model with the menu already gone.
+    const model = message._tag === "ChoseMenu" ? { ...$.model, menu: null } : $.model
+    const world = model.world
+    const now = model.now
+
+    /** The model with a notice at the foot; with `undo`, the world it can go back to. */
+    const notice = (next: AppModel, text: string, undo: World | null = null): AppModel => ({
+      ...next,
+      notice: { text, n: next.made + 1, undo },
+      made: next.made + 1,
+    })
+
+    const leaveIfOn = (id: string) => {
+      const place = placeOf(model.route)
+      return place.kind === "agent" && place.id === id
+    }
+
+    const park = (ids: ReadonlyArray<string>) => {
+      let next = world
+      let made = model.made
+      const names: Array<string> = []
+      for (const id of ids) {
+        const terminal = agentById(next, id)
+        if (!terminal || !parkable(terminal)) continue
+        made += 1
+        next = parked(next, terminal, made, now)
+        names.push(titleOf(terminal))
+      }
+      if (names.length === 0) return model
+      const text =
+        names.length === 1 ? `Parked ${names[0]}. Resume it from Parked.` : `Parked ${names.length} agents. Resume them from Parked.`
+      const updated = notice({ ...model, world: next, made }, text, world)
+      return ids.some(leaveIfOn) ? $.set(updated).run(go(nowRoute)) : updated
+    }
+
+    const close = (id: string, confirmed: boolean) => {
+      const terminal = agentById(world, id)
+      if (!terminal) return $.set({ ...model, confirm: null })
+      const detail = world.details[terminal.address]
+      if (detail?.dirty && !confirmed) return $.set({ ...model, confirm: id, menu: null })
+      const kept = terminal.labels["lasso.checkout"]
+      const text = terminal.program !== "claude"
+        ? `Closed the shell ${titleOf(terminal)}.`
+        : detail?.dirty
+          ? `Closed ${titleOf(terminal)}. Its worktree has uncommitted changes, so it stays at ${kept ?? terminal.cwd}.`
+          : kept
+            ? `Closed ${titleOf(terminal)} and removed its clean, merged worktree.`
+            : `Closed ${titleOf(terminal)}.`
+      // Closing is for good: no undo, unlike parking.
+      const updated = notice({ ...model, world: withoutTerminal(world, terminal.address), confirm: null }, text)
+      return leaveIfOn(id) ? $.set(updated).run(go(nowRoute)) : $.set(updated)
+    }
+
+    const finishLater = (address: string, ms: number) =>
+      Later.make({ ms, message: AppMessage.LaterFinishedTurn({ address }) })
+
+    /** Changes a blocked agent's dialog into work, with a line on its screen saying what was chosen. */
+    const resume = (id: string, lines: ReadonlyArray<Line>, ms: number) => {
+      const terminal = agentById(world, id)
+      if (!terminal) return model
+      const next = withLines(withTerminal(world, terminal.address, working(now)), terminal.address, lines)
+      return $.set({ ...model, world: next }).run(finishLater(terminal.address, ms))
+    }
+
+    const startBot = (name: string) => {
+      const next = {
+        ...world,
+        bots: world.bots.map((bot) =>
+          bot.name === name ? { ...bot, held: false, terminal: null, status: { state: "starting", kind: null, msg: null } } : bot,
+        ),
+      }
+      return $.set({ ...model, world: next }).run(Later.make({ ms: 2400, message: AppMessage.LaterBotUp({ name }) }))
+    }
+
+    const stopBot = (name: string) => {
+      const bot = world.bots.find((one) => one.name === name)
+      if (!bot) return $.set(model)
+      const next: World = {
+        ...world,
+        bots: world.bots.map((one) => (one.name === bot.name ? { ...one, held: true, terminal: null, status: null } : one)),
+        terminals: world.terminals.map((t) => (t.address === bot.terminal ? { ...t, live: false } : t)),
+      }
+      return $.set(notice({ ...model, world: next }, `Stopped ${bot.name}. Lasso leaves it alone until you start it.`))
+    }
+
+    const reply = (thread: string, text: string, ms = 1500) =>
+      Later.make({ ms, message: AppMessage.LaterBotReplied({ thread, text }) })
+
+    const person = (thread: string, text: string): Message => ({
+      id: `m${model.made + 1}`,
+      thread_id: thread,
+      cursor: String(model.made + 1),
+      role: "person",
+      text,
+      done: true,
+      created_at: new Date(now).toISOString(),
+    })
+
+    const answerAsk = (askId: string, option: string, words: string) => {
+      const ask = world.asks.find((one) => one.id === askId)
+      if (!ask) return model
+      const label = ask.options.find((one) => one.id === option)?.label ?? words
+      const next: World = {
+        ...world,
+        asks: world.asks.map((one) => (one.id === askId ? { ...one, state: "answered" as const } : one)),
+        messages: [...world.messages, person(ask.thread_id, label)],
+      }
+      const updated = notice(
+        {
+          ...model,
+          world: next,
+          made: model.made + 1,
+          typing: { ...model.typing, [ask.thread_id]: true },
+          replying: { ...model.replying, [askId]: false },
+          drafts: { ...model.drafts, [`ask:${askId}`]: "" },
+        },
+        `Answered ${ask.bot}: ${label}`,
+      )
+      return $.set(updated).run(reply(ask.thread_id, afterAsk(ask.bot, option, label), 1800))
+    }
+
+    switch (message._tag) {
+      case "ChangedRoute": {
+        const route = message.route
+        if (route._tag === "Home" || route._tag === "NotFound") {
+          return $.set({ ...model, route }).run(replace(nowRoute))
+        }
+        const place = placeOf(route)
+        let seen = model.seen
+        let unread = world.unread
+        if (place.kind === "agent") {
+          const terminal = agentById(world, place.id)
+          if (terminal) seen = { ...seen, [terminal.address]: terminal.turn }
+        }
+        if (place.kind === "bot" && place.tab === "threads") {
+          const open =
+            place.thread ??
+            (model.narrow
+              ? null
+              : (world.threads.filter((thread) => thread.bot === place.name && !thread.archived).at(0)?.id ?? null))
+          if (open !== null) unread = { ...unread, [open]: 0 }
+        }
+        return $.set({ ...model, route, seen, world: { ...world, unread }, menu: null, palette: false })
+      }
+      case "ClickedGo":
+        return $.run(go(message.route))
+      case "Ticked":
+        return $.set({ ...model, now: message.now })
+      case "ChangedNarrow":
+        return $.set({ ...model, narrow: message.narrow })
+      case "ToggledRail":
+        return $.set({ ...model, railOpen: !model.railOpen })
+      case "OpenedPalette":
+        return $.set({ ...model, palette: true, menu: null })
+      case "DismissedPalette":
+        return $.set({ ...model, palette: false })
+      case "ChosePalette": {
+        const closed = { ...model, palette: false }
+        const [kind, rest = ""] = message.id.split(/:(.*)/s)
+        switch (kind) {
+          case "agent":
+            return $.set(closed).run(go(agentRoute(rest)))
+          case "bot":
+            return $.set(closed).run(go(botRoute(rest)))
+          case "settings":
+            return $.set(closed).run(go(settingsRoute(rest as SettingsSection)))
+          case "ask": {
+            const ask = world.asks.find((one) => one.id === rest)
+            return ask ? $.set(closed).run(go(threadRoute(ask.bot, ask.thread_id))) : $.set(closed)
+          }
+          case "new":
+            return $.set({ ...closed, preset: rest, presets: model.presets + 1 }).run(go(nowRoute))
+          case "park-quiet":
+            return park(quiet(world, model.seen).map(idOf))
+          case "park-done":
+            return park(finished(world, model.seen).map(idOf))
+          default:
+            return $.set(closed).run(go(nowRoute))
+        }
+      }
+      case "PressedNext": {
+        const all = waiting(world)
+        if (all.length === 0) return $.run(go(nowRoute))
+        const place = placeOf(model.route)
+        const at = all.findIndex((one) =>
+          one.kind === "agent"
+            ? place.kind === "agent" && place.id === idOf(one.terminal)
+            : place.kind === "bot" && place.thread === one.ask.thread_id,
+        )
+        const next = all[(at + 1) % all.length]!
+        return $.run(
+          go(next.kind === "agent" ? agentRoute(idOf(next.terminal)) : threadRoute(next.ask.bot, next.ask.thread_id)),
+        )
+      }
+      case "OpenedMenu":
+        return $.set({
+          ...model,
+          menu: { target: message.target, x: message.x, y: message.y, n: model.menus + 1 },
+          menus: model.menus + 1,
+        })
+      case "DismissedMenu":
+        return model.menu?.n === message.n ? $.set({ ...model, menu: null }) : model
+      case "ChoseMenu": {
+        const [kind, id = ""] = message.target.split(/:(.*)/s)
+        const closed = { ...model, menu: null }
+        if (kind === "agent") {
+          switch (message.id) {
+            case "open":
+              return $.set(closed).run(go(agentRoute(id)))
+            case "park":
+              return park([id])
+            default:
+              return close(id, false)
+          }
+        }
+        switch (message.id) {
+          case "open":
+            return $.set(closed).run(go(botRoute(id)))
+          case "start":
+          case "restart":
+            return startBot(id)
+          default:
+            return stopBot(id)
+        }
+      }
+      case "ConfirmedClose":
+        return close(message.id, true)
+      case "CancelledConfirm":
+        return $.set({ ...model, confirm: null })
+      case "TickedNotice":
+        return model.notice?.n === message.n ? $.set({ ...model, notice: null }) : model
+      case "ClickedUndo":
+        return model.notice?.undo ? $.set({ ...model, world: model.notice.undo, notice: null }) : model
+
+      // Agents.
+      case "AnsweredQuestion": {
+        const terminal = agentById(world, message.id)
+        const option = terminal ? questionOf(terminal)?.options[message.choice - 1] : undefined
+        return resume(message.id, [{ kind: "prompt", text: option ?? String(message.choice) }, { kind: "say", text: "Going with that. Updating the handlers and their tests." }], 9000)
+      }
+      case "AllowedPermission":
+        return resume(message.id, [{ kind: "ok", text: "Allowed once" }], 8000)
+      case "DeniedPermission":
+        return resume(message.id, [{ kind: "err", text: "Denied. I'll run the tests without clearing the cache." }], 8000)
+      case "TrustedFolder":
+        return resume(message.id, [{ kind: "ok", text: "Trusted this folder" }, { kind: "say", text: "Reading the tunnel config and the cloudflared unit." }], 10000)
+      case "DeclinedTrust": {
+        const terminal = agentById(world, message.id)
+        if (!terminal) return model
+        const updated = notice({ ...model, world: withoutTerminal(world, terminal.address) }, `Closed ${titleOf(terminal)} without trusting its folder.`, world)
+        return leaveIfOn(message.id) ? $.set(updated).run(go(nowRoute)) : updated
+      }
+      case "ClickedPark":
+        return park([message.id])
+      case "ClickedClose":
+        return close(message.id, false)
+      case "ClickedParkAllDone":
+        return park(finished(world, model.seen).map(idOf))
+      case "ClickedParkAllQuiet":
+        return park(quiet(world, model.seen).map(idOf))
+      case "ClickedResume": {
+        const record = world.parked.find((one) => one.id === message.id)
+        if (!record) return model
+        const made = model.made + 1
+        const address = `t${made}`
+        const project = record.labels["lasso.project"] ?? "~"
+        const name = `${slug(project)}-${made}`
+        const terminal: Terminal = {
+          address,
+          name,
+          title: record.title,
+          cwd: record.cwd,
+          program: "claude",
+          live: true,
+          status: { state: "idle", kind: null, msg: null },
+          statusMs: now,
+          turn: 1,
+          labels: record.labels,
+          cols: 120,
+          rows: 40,
+          createdMs: now,
+        }
+        const next: World = {
+          ...world,
+          parked: world.parked.filter((one) => one.id !== record.id),
+          terminals: [...world.terminals, terminal],
+          details: {
+            ...world.details,
+            [address]: {
+              model: "claude-opus-5-5",
+              profile: world.models.active ?? "default",
+              screen: [
+                { kind: "dim", text: `claude --continue  (in ${record.cwd})` },
+                { kind: "dim", text: "Resumed the conversation from its folder." },
+                { kind: "say", text: record.summary ?? "Back where we left off." },
+              ],
+              files: [],
+              dirty: false,
+              steps: [],
+              finish: "Finished.",
+            },
+          },
+        }
+        return $.set(notice({ ...model, world: next, made, seen: { ...model.seen, [address]: 1 } }, `Resumed ${record.title}.`)).run(go(agentRoute(name)))
+      }
+      case "ClickedNewAgent":
+        return $.set({ ...model, preset: message.path, presets: model.presets + 1 }).run(go(nowRoute))
+      case "StartedAgent": {
+        const made = model.made + 1
+        const address = `t${made}`
+        const name = `${slug(message.project)}-${made}`
+        const title = titleFrom(message.prompt)
+        const branch = message.worktree ? `${message.project}/${slug(title)}` : null
+        const terminal: Terminal = {
+          address,
+          name,
+          title,
+          cwd: branch ? `/home/stephan/.lasso/worktrees/${message.project}/${slug(title)}` : message.cwd,
+          program: "claude",
+          live: true,
+          status: { state: "working", kind: null, msg: null },
+          statusMs: now,
+          turn: 0,
+          labels: {
+            "lasso.kind": "agent",
+            "lasso.project": message.project,
+            ...(branch ? { "lasso.branch": branch, "lasso.checkout": `/home/stephan/.lasso/worktrees/${message.project}/${slug(title)}` } : {}),
+          },
+          cols: 120,
+          rows: 40,
+          createdMs: now,
+        }
+        const next: World = {
+          ...world,
+          terminals: [...world.terminals, terminal],
+          details: {
+            ...world.details,
+            [address]: {
+              model: "claude-opus-5-5",
+              profile: message.profile,
+              screen: [{ kind: "prompt", text: message.prompt }, { kind: "say", text: "I'll start by reading how this part of the code is laid out." }],
+              files: [],
+              dirty: false,
+              steps: ["Reading the codebase", "Searching for the relevant code", "Editing files", "Running the tests"],
+              finish: `${title}: done, and the tests pass.`,
+            },
+          },
+        }
+        return $.set(notice({ ...model, world: next, made }, `Started ${title} in ${message.project}${branch ? ` on ${branch}` : ""}.`)).run(
+          finishLater(address, 14000),
+        )
+      }
+      case "LaterFinishedTurn": {
+        const terminal = world.terminals.find((one) => one.address === message.address)
+        const detail = world.details[message.address]
+        if (!terminal || terminal.status?.state !== "working") return model
+        const finish = detail?.finish ?? "Finished."
+        const next = withLines(
+          withTerminal(world, message.address, (t) => ({
+            ...t,
+            status: { state: "done", kind: null, msg: finish },
+            statusMs: now,
+            turn: t.turn + 1,
+          })),
+          message.address,
+          [{ kind: "say", text: finish }],
+        )
+        return $.set({ ...model, world: next })
+      }
+      case "UpdatedDraft":
+        return $.set({ ...model, drafts: { ...model.drafts, [message.key]: message.value } })
+      case "SentToAgent": {
+        const terminal = agentById(world, message.id) ?? world.terminals.find((one) => isBot(one) && idOf(one) === message.id)
+        const key = `agent:${message.id}`
+        const text = draftOf(model, key).trim()
+        if (!terminal || text === "") return model
+        const drafts = { ...model.drafts, [key]: "" }
+        if (terminal.program !== "claude") {
+          const next = withLines(world, terminal.address, [
+            { kind: "dim", text: `stephan@titan:~$ ${text}` },
+            { kind: "out", text: "(sample output)" },
+          ])
+          return $.set({ ...model, world: next, drafts })
+        }
+        const next = withLines(withTerminal(world, terminal.address, working(now)), terminal.address, [{ kind: "prompt", text }])
+        return $.set({ ...model, world: next, drafts }).run(finishLater(terminal.address, 10000))
+      }
+      case "PickedFile":
+        return $.set({ ...model, files: { ...model.files, [message.id]: message.path } })
+      case "ToggledQuiet":
+        return $.set({ ...model, quietOpen: !model.quietOpen })
+      case "ToggledParked":
+        return $.set({ ...model, parkedOpen: !model.parkedOpen })
+
+      // Bots and parley.
+      case "AnsweredAsk":
+        return answerAsk(message.ask, message.option, message.option)
+      case "ClickedReplyAsk":
+        return $.set({ ...model, replying: { ...model.replying, [message.ask]: true } })
+      case "SentAskReply": {
+        const text = draftOf(model, `ask:${message.ask}`).trim()
+        return text === "" ? model : answerAsk(message.ask, text, text)
+      }
+      case "SentThread": {
+        const key = `thread:${message.thread}`
+        const text = draftOf(model, key).trim()
+        const thread = world.threads.find((one) => one.id === message.thread)
+        if (!thread || text === "") return model
+        const first = !world.messages.some((one) => one.thread_id === thread.id)
+        const next: World = {
+          ...world,
+          messages: [...world.messages, person(thread.id, text)],
+          threads: first && thread.title === "New thread"
+            ? world.threads.map((one) => (one.id === thread.id ? { ...one, title: titleFrom(text).slice(0, 40) } : one))
+            : world.threads,
+        }
+        return $.set({
+          ...model,
+          world: next,
+          made: model.made + 1,
+          drafts: { ...model.drafts, [key]: "" },
+          typing: { ...model.typing, [thread.id]: true },
+        }).run(reply(thread.id, cannedReply(thread.bot, text)))
+      }
+      case "LaterBotReplied": {
+        const made = model.made + 1
+        const answer: Message = {
+          id: `m${made}`,
+          thread_id: message.thread,
+          cursor: String(made),
+          role: "bot",
+          text: message.text,
+          done: true,
+          created_at: new Date(now).toISOString(),
+        }
+        return $.set({
+          ...model,
+          made,
+          world: { ...world, messages: [...world.messages, answer] },
+          typing: { ...model.typing, [message.thread]: false },
+        })
+      }
+      case "ClickedNewThread": {
+        const made = model.made + 1
+        const id = `new-${made}`
+        const next: World = {
+          ...world,
+          threads: [{ id, bot: message.bot, kind: "thread", title: "New thread", archived: false, created_at: new Date(now).toISOString() }, ...world.threads],
+        }
+        return $.set({ ...model, world: next, made }).run(go(threadRoute(message.bot, id)))
+      }
+      case "ClickedStartBot":
+      case "ClickedRestartBot":
+        return startBot(message.name)
+      case "ClickedStopBot":
+        return stopBot(message.name)
+      case "LaterBotUp": {
+        const bot = world.bots.find((one) => one.name === message.name)
+        if (!bot) return model
+        const existing = world.terminals.find((t) => isBot(t) && t.labels["lasso.bot"] === bot.name)
+        const address = existing?.address ?? `t${model.made + 1}`
+        const terminals = existing
+          ? world.terminals.map((t) => (t.address === address ? { ...t, live: true, statusMs: now } : t))
+          : [
+              ...world.terminals,
+              {
+                address,
+                name: bot.name,
+                title: bot.name,
+                cwd: bot.folder,
+                program: "claude",
+                live: true,
+                status: { state: "idle", kind: null, msg: null },
+                statusMs: now,
+                turn: 0,
+                labels: { "lasso.kind": "bot", "lasso.bot": bot.name },
+                cols: 120,
+                rows: 40,
+                createdMs: now,
+              } satisfies Terminal,
+            ]
+        const details = world.details[address]
+          ? world.details
+          : {
+              ...world.details,
+              [address]: {
+                model: bot.model ?? "claude-opus-5-5",
+                profile: bot.profile ?? "default",
+                screen: [{ kind: "dim" as const, text: "Connected to parley. Waiting for the next event." }],
+                files: [],
+                dirty: false,
+                steps: [],
+                finish: "",
+              },
+            }
+        const next: World = {
+          ...world,
+          terminals,
+          details,
+          bots: world.bots.map((one) =>
+            one.name === bot.name ? { ...one, held: false, terminal: address, status: { state: "idle", kind: null, msg: null } } : one,
+          ),
+        }
+        return $.set(notice({ ...model, world: next, made: model.made + 1 }, `${bot.name} is running.`))
+      }
+      case "ToggledJob":
+        return $.set({ ...model, world: { ...world, jobs: world.jobs.map((job) => (job.id === message.id ? { ...job, enabled: !job.enabled } : job)) } })
+      case "ClickedRunJob":
+        return $.set({
+          ...model,
+          world: { ...world, jobs: world.jobs.map((job) => (job.id === message.id ? { ...job, last_status: "running" } : job)) },
+        }).run(Later.make({ ms: 2600, message: AppMessage.LaterJobRan({ id: message.id }) }))
+      case "LaterJobRan":
+        return $.set({
+          ...model,
+          world: {
+            ...world,
+            jobs: world.jobs.map((job) =>
+              job.id === message.id ? { ...job, last_status: "ok · run by hand", last_run: new Date(now).toISOString() } : job,
+            ),
+          },
+        })
+      case "AddedJob": {
+        const made = model.made + 1
+        const job = {
+          id: `job-${made}`,
+          bot: message.bot,
+          name: message.name,
+          message: message.message,
+          cron: message.cron,
+          time_zone: "America/Los_Angeles",
+          enabled: true,
+          ...(message.command === "" ? {} : { command: message.command }),
+        }
+        return $.set(notice({ ...model, made, world: { ...world, jobs: [...world.jobs, job] } }, `Added ${message.name} to ${message.bot}.`))
+      }
+      case "ToggledGrant":
+        return $.set({
+          ...model,
+          world: {
+            ...world,
+            grants: withGrant(world.grants, message.bot, message.upstream, (grant) =>
+              grant ? undefined : { agent: message.bot, upstream: message.upstream, access: { mode: "all" }, skills: { mode: "all" } },
+            ),
+          },
+        })
+      case "ToggledSkill": {
+        const upstream = world.upstreams.find((one) => one.name === message.upstream)
+        if (!upstream) return model
+        const names = upstream.skills.map((skill) => skill.name)
+        const grants = withGrant(world.grants, message.bot, message.upstream, (grant) => {
+          if (!grant) return grant
+          const held =
+            grant.skills.mode === "all" ? names : grant.skills.mode === "named" ? grant.skills.names : []
+          const toggled = held.includes(message.skill) ? held.filter((one) => one !== message.skill) : [...held, message.skill]
+          const skills: Grant["skills"] =
+            toggled.length === names.length
+              ? { mode: "all" }
+              : toggled.length === 0
+                ? { mode: "none" }
+                : { mode: "named", names: names.filter((one) => toggled.includes(one)) }
+          return { ...grant, skills }
+        })
+        return $.set({ ...model, world: { ...world, grants } })
+      }
+      case "ToggledOwnMcp":
+      case "ToggledShellSandbox":
+      case "ToggledAutostart": {
+        const field = message._tag === "ToggledOwnMcp" ? "ownMcpOnly" : message._tag === "ToggledShellSandbox" ? "shellSandbox" : "autostart"
+        return $.set({
+          ...model,
+          world: { ...world, bots: world.bots.map((bot) => (bot.name === message.name ? { ...bot, [field]: !bot[field] } : bot)) },
+        })
+      }
+      case "ToggledReveal":
+        return $.set({ ...model, revealed: { ...model.revealed, [message.key]: !model.revealed[message.key] } })
+      case "PickedBotProfile":
+        return $.set({
+          ...model,
+          world: {
+            ...world,
+            bots: world.bots.map((bot) => (bot.name === message.name ? { ...bot, profile: message.profile === "" ? null : message.profile } : bot)),
+          },
+        })
+
+      // Settings.
+      case "MovedModel":
+      case "RemovedModel":
+      case "AddedModel": {
+        const profile = world.models.profiles[message.profile]
+        if (!profile) return model
+        const list = [...profile[message.chain]]
+        if (message._tag === "MovedModel") {
+          const to = message.index + message.by
+          if (to < 0 || to >= list.length) return model
+          ;[list[message.index], list[to]] = [list[to]!, list[message.index]!]
+        } else if (message._tag === "RemovedModel") {
+          if (list.length === 1) return model
+          list.splice(message.index, 1)
+        } else if (!list.includes(message.model)) {
+          list.push(message.model)
+        }
+        return $.set({
+          ...model,
+          world: {
+            ...world,
+            models: { ...world.models, profiles: { ...world.models.profiles, [message.profile]: { ...profile, [message.chain]: list } } },
+          },
+        })
+      }
+      case "MadeDefault":
+        return $.set(notice({ ...model, world: { ...world, models: { ...world.models, active: message.profile } } }, `${message.profile} is the default profile. Sessions pick it up at their next turn.`))
+      case "ClickedAddSandbox": {
+        const name = draftOf(model, "sandbox").trim()
+        if (!/^[a-z][a-z0-9-]{1,30}$/.test(name) || world.machines.some((one) => one.name === name)) return model
+        return $.set({
+          ...model,
+          drafts: { ...model.drafts, sandbox: "" },
+          world: { ...world, machines: [...world.machines, { name, state: "connecting", target: `isb exec ${name}`, via: true, temporary: false }] },
+        }).run(Later.make({ ms: 2800, message: AppMessage.LaterMachineUp({ name }) }))
+      }
+      case "LaterMachineUp":
+        return $.set(
+          notice(
+            {
+              ...model,
+              world: { ...world, machines: world.machines.map((one) => (one.name === message.name ? { ...one, state: "connected" } : one)) },
+            },
+            `The sandbox ${message.name} is up.`,
+          ),
+        )
+      case "ClickedRemoveMachine":
+        return $.set(notice({ ...model, world: { ...world, machines: world.machines.filter((one) => one.name !== message.name) } }, `Removed ${message.name}.`, world))
+      case "ClickedAddProject": {
+        const path = draftOf(model, "project").trim().replace(/\/+$/, "")
+        if (!path.startsWith("/") || world.projects.some((one) => one.path === path)) return model
+        const name = path.split("/").at(-1) ?? path
+        return $.set({ ...model, drafts: { ...model.drafts, project: "" }, world: { ...world, projects: [...world.projects, { name, path }] } })
+      }
+      case "ClickedRemoveProject":
+        return $.set(notice({ ...model, world: { ...world, projects: world.projects.filter((one) => one.path !== message.path) } }, "Removed the project from the launcher.", world))
+    }
+  },
+  subscriptions: ({ model }) => [
+    Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+    Subscription.make("clock", "1 second", (every) =>
+      Stream.tick(every).pipe(Stream.map(() => AppMessage.Ticked({ now: Date.now() }))),
+    ),
+    HtmlSubscription.onMediaQuery("(max-width: 859.98px)", (narrow) => AppMessage.ChangedNarrow({ narrow })),
+    HtmlSubscription.shortcuts([
+      { key: "k", mod: true, whileTyping: true, whileModal: true, message: model.palette ? AppMessage.DismissedPalette() : AppMessage.OpenedPalette() },
+      { key: "b", mod: true, whileTyping: true, message: AppMessage.ToggledRail() },
+    ]),
+    // In the capture phase, so the key works while a field has focus.
+    // Matched by position: Alt changes what a key types on a Mac.
+    HtmlSubscription.onDocument(
+      "keydown",
+      ({ alt, code, ctrl, meta, repeat }) =>
+        alt && !ctrl && !meta && !repeat && code === "KeyJ" ? AppMessage.PressedNext() : undefined,
+      { capture: true, preventDefault: true },
+    ),
+    model.notice !== null &&
+      Subscription.make("notice", model.notice.n, (n) =>
+        Stream.tick(noticeFor).pipe(
+          Stream.drop(1),
+          Stream.take(1),
+          Stream.map(() => AppMessage.TickedNotice({ n })),
+        ),
+      ),
+  ],
+  view: (h, model) => {
+    const place = placeOf(model.route)
+    const world = model.world
+    const menu = model.menu
+    const menuFor = menu === null ? null : menuItemsOf(model, menu.target)
+    const confirming = model.confirm === null ? undefined : agentById(world, model.confirm)
+    const gone = (what: string) =>
+      h.div.class("view").children(
+        h.div.class("gone").children(
+          h.h1.class("view-title").children(`${what} is gone`),
+          h.p.class("muted").children("It was closed or parked, or the link is old."),
+          h.a.class("button").attr("href", AppRoute.print(nowRoute)).children("Back to Now"),
+        ),
+      )
+    const screen = (() => {
+      switch (place.kind) {
+        case "now":
+          return NowView(h, model)
+        case "agents":
+          return AgentsList(h, model, place)
+        case "bots":
+          return BotsList(h, model, place)
+        case "agent": {
+          const terminal = agentById(world, place.id)
+          return terminal ? AgentView(h, model, terminal, place.tab) : gone("This agent")
+        }
+        case "bot": {
+          const bot = world.bots.find((one) => one.name === place.name)
+          return bot ? BotView(h, model, bot, place.tab, place.thread) : gone("This bot")
+        }
+        case "settings":
+          return SettingsView(h, model, place.section)
+      }
+    })()
+    return h.div.class("app", !model.railOpen && "app-rail-closed").children(
+      model.railOpen ? Rail(h, model, place) : RailStrip(h, model),
+      h.main.class("main").attr("id", "main").children(screen),
+      TabBar(h, model, place),
+      menu !== null &&
+        menuFor !== null &&
+        menuFor.items.length > 0 &&
+        Menu(h, {
+          key: `menu-${menu.n}`,
+          props: { x: menu.x, y: menu.y, label: menuFor.label, items: menuFor.items },
+          onEmit: {
+            Chose: ({ id }) => AppMessage.ChoseMenu({ target: menu.target, id }),
+            Dismissed: () => AppMessage.DismissedMenu({ n: menu.n }),
+          },
+        }),
+      model.palette &&
+        Palette(h, {
+          key: "palette",
+          props: { items: paletteItems(model) },
+          onEmit: {
+            Chose: ({ id }) => AppMessage.ChosePalette({ id }),
+            Dismissed: () => AppMessage.DismissedPalette(),
+          },
+        }),
+      confirming !== undefined &&
+        h.dialog
+          .class("confirm")
+          .attr("aria-labelledby", "confirm-title")
+          .modal(true)
+          .on("cancel", AppMessage.CancelledConfirm())
+          .children(
+            h.h2.id("confirm-title").class("confirm-title").children(`Close ${titleOf(confirming)}?`),
+            h.p.class("confirm-text").children(
+              `Its worktree has uncommitted changes in ${world.details[confirming.address]?.files.length ?? 0} files. Closing ends the agent; the worktree stays at `,
+              h.span.class("mono").children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
+              " so nothing is lost.",
+            ),
+            h.div.class("confirm-actions").children(
+              h.button
+                .class("button button-primary")
+                .attr("type", "button")
+                .on("click", AppMessage.ConfirmedClose({ id: idOf(confirming) }))
+                .children("Close, keep the worktree"),
+              h.button
+                .class("button")
+                .attr("type", "button")
+                .attr("autofocus", "")
+                .on("click", AppMessage.CancelledConfirm())
+                .children("Cancel"),
+            ),
+          ),
+      h.div.class("notice-region").attr("role", "status").attr("aria-live", "polite").children(
+        model.notice !== null &&
+          h.div.class("notice").children(
+            h.span.class("notice-text").children(model.notice.text),
+            model.notice.undo !== null &&
+              h.button.class("text-button notice-undo").attr("type", "button").on("click", AppMessage.ClickedUndo()).children("Undo"),
+          ),
+      ),
+    )
+  },
+})

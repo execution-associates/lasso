@@ -1,0 +1,51 @@
+import { Schema } from "effect"
+import { MenuAt } from "./shell/Menu.ts"
+import { AppRoute } from "./routes.ts"
+import { World } from "./domain/world.ts"
+
+/** A line at the foot of the screen about what just happened, with an undo when there is one. */
+export const Notice = Schema.Struct({
+  text: Schema.String,
+  n: Schema.Number,
+  /** The world before the action, while it can be undone. */
+  undo: Schema.NullOr(World),
+})
+export type Notice = typeof Notice.Type
+
+export const AppModel = Schema.Struct({
+  world: World,
+  route: AppRoute,
+  /** The clock the elapsed counters read, ticked every second. */
+  now: Schema.Number,
+  /** Below 860px the rail is a tab bar and a list opens a full-screen view. */
+  narrow: Schema.Boolean,
+  railOpen: Schema.Boolean,
+  palette: Schema.Boolean,
+  menu: Schema.NullOr(MenuAt),
+  menus: Schema.Number,
+  /** The agent whose Close waits for a second word, because its worktree has changes. */
+  confirm: Schema.NullOr(Schema.String),
+  /** The turn of each agent the person has looked at. */
+  seen: Schema.Record(Schema.String, Schema.Number),
+  /** Unsent text, by field: `agent:<id>`, `thread:<id>`, `ask:<id>`, `sandbox`, `project`. */
+  drafts: Schema.Record(Schema.String, Schema.String),
+  /** The file each agent's Changes tab shows. */
+  files: Schema.Record(Schema.String, Schema.String),
+  /** Threads whose bot is writing a reply. */
+  typing: Schema.Record(Schema.String, Schema.Boolean),
+  /** Asks whose "Reply…" field is open. */
+  replying: Schema.Record(Schema.String, Schema.Boolean),
+  /** Env values shown in full, by `<bot>.<key>`. */
+  revealed: Schema.Record(Schema.String, Schema.Boolean),
+  quietOpen: Schema.Boolean,
+  parkedOpen: Schema.Boolean,
+  notice: Schema.NullOr(Notice),
+  /** The project the launcher opens on, and how many times it was asked to, so each is fresh. */
+  preset: Schema.String,
+  presets: Schema.Number,
+  /** Counts everything the mock makes, so each gets a fresh id. */
+  made: Schema.Number,
+})
+export type AppModel = typeof AppModel.Type
+
+export const draftOf = (model: AppModel, key: string): string => model.drafts[key] ?? ""

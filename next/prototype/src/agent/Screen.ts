@@ -1,0 +1,183 @@
+import type { Html } from "@effect/ui/html"
+import type { Terminal } from "../protocol.ts"
+import { asksTrust, attention, idOf, permissionOf, questionOf } from "../domain/fleet.ts"
+import { elapsed } from "../domain/time.ts"
+import type { AgentDetail, Line } from "../domain/world.ts"
+import { AppMessage } from "../messages.ts"
+import { type AppModel, draftOf } from "../model.ts"
+
+const marks: Record<Line["kind"], string> = {
+  prompt: ">",
+  say: "●",
+  tool: "●",
+  out: "  └",
+  dim: "",
+  ok: "  └",
+  err: "  └",
+}
+
+const LineView = (h: Html.H<AppMessage>, line: Line, index: number) =>
+  h.div
+    .key(String(index))
+    .class("tl", `tl-${line.kind}`)
+    .children(
+      marks[line.kind] !== "" ? h.span.class("tl-mark").attr("aria-hidden", "true").children(marks[line.kind]) : false,
+      h.span.class("tl-text").children(line.text),
+    )
+
+/** A dialog drawn as Claude Code draws it; each option is a button. */
+const Dialog = (
+  h: Html.H<AppMessage>,
+  title: string,
+  body: ReadonlyArray<string>,
+  options: ReadonlyArray<{ readonly label: string; readonly message: AppMessage }>,
+) =>
+  h.div.class("td").attr("role", "group").attr("aria-label", title).children(
+    h.div.class("td-title").children(title),
+    body.map((text) => h.div.class("td-body").children(text)),
+    h.ol.class("td-options").children(
+      options.map((option, index) =>
+        h.li.children(
+          h.button
+            .class("td-option", index === 0 && "td-option-first")
+            .attr("type", "button")
+            .on("click", option.message)
+            .children(
+              h.span.class("td-cursor").attr("aria-hidden", "true").children(index === 0 ? "❯" : " "),
+              `${index + 1}. ${option.label}`,
+            ),
+        ),
+      ),
+    ),
+  )
+
+const verbs = ["Percolating", "Reticulating", "Considering", "Brewing", "Pondering"]
+
+/**
+ * A terminal, drawn as text: Claude Code's banner, the conversation so far,
+ * the dialog it is blocked on, and its status line. It wraps inside its
+ * pane and never pushes the page sideways. The real app mounts xterm here
+ * (terminal/TerminalPane.ts); the mock keeps the same frame and input bar.
+ */
+export const Screen = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  terminal: Terminal,
+  detail: AgentDetail | undefined,
+) => {
+  const id = idOf(terminal)
+  const kind = attention(terminal)
+  const question = questionOf(terminal)
+  const permission = permissionOf(terminal)
+  const trust = asksTrust(terminal)
+  const shell = terminal.program !== "claude"
+  const since = terminal.statusMs ?? model.now
+  const draftKey = `agent:${id}`
+  const draft = draftOf(model, draftKey)
+  const branch = terminal.labels["lasso.branch"]
+  const verb = verbs[Math.floor((model.now - since) / 11000) % verbs.length] ?? "Working"
+  return h.div.class("term-wrap").children(
+    h.div
+      .class("term")
+      .attr("role", "log")
+      .attr("aria-label", `Terminal of ${terminal.title}`)
+      .attr("tabindex", "0")
+      .children(
+        // The box scrolls from its foot, as a terminal does: column-reverse
+        // over one inner block keeps the newest line in view.
+        h.div.class("term-inner").children(
+        shell
+          ? [
+              h.div.class("tl tl-dim").children("Last login: Fri Nov 28 08:02:11 2026 from 100.79.171.47"),
+              h.div.class("tl").children(h.span.class("tl-shell").children("stephan@titan:~$ "), "uptime"),
+              h.div.class("tl").children(" 21:14:03 up 23 days,  4:51,  3 users,  load average: 2.14, 1.88, 1.73"),
+              h.div.class("tl").children(h.span.class("tl-shell").children("stephan@titan:~$ "), "systemctl --user is-active herdr lasso-desktop-tunnel"),
+              h.div.class("tl").children("active"),
+              h.div.class("tl").children("active"),
+              ...(detail?.screen ?? []).map((line, index) => LineView(h, line, index)),
+              h.div.class("tl").children(h.span.class("tl-shell").children("stephan@titan:~$ "), h.span.class("tl-caret").attr("aria-hidden", "true")),
+            ]
+          : [
+              h.div.class("tb").children(
+                h.div.class("tb-title").children(h.span.class("tb-star").attr("aria-hidden", "true").children("✻"), " Welcome to Claude Code"),
+                h.div.class("tb-line").children("/help for help, /status for your current setup"),
+                h.div.class("tb-line").children(`cwd: ${terminal.cwd ?? "~"}`),
+              ),
+              ...(detail?.screen ?? []).map((line, index) => LineView(h, line, index)),
+              question &&
+                Dialog(
+                  h,
+                  question.text,
+                  [],
+                  [
+                    ...question.options.map((label, index) => ({
+                      label,
+                      message: AppMessage.AnsweredQuestion({ id, choice: index + 1 }),
+                    })),
+                  ],
+                ),
+              permission &&
+                Dialog(
+                  h,
+                  "Bash command",
+                  [permission.replace(/^Bash\((.*)\)$/, "$1"), "Do you want to proceed?"],
+                  [
+                    { label: "Yes", message: AppMessage.AllowedPermission({ id }) },
+                    {
+                      label: "No, and tell Claude what to do differently",
+                      message: AppMessage.DeniedPermission({ id }),
+                    },
+                  ],
+                ),
+              trust &&
+                Dialog(
+                  h,
+                  "Do you trust the files in this folder?",
+                  [
+                    terminal.cwd ?? "",
+                    "Claude Code may read, write or run files here. Only trust folders you know.",
+                  ],
+                  [
+                    { label: "Yes, proceed", message: AppMessage.TrustedFolder({ id }) },
+                    { label: "No, exit", message: AppMessage.DeclinedTrust({ id }) },
+                  ],
+                ),
+              kind === "working" &&
+                h.div.class("tl tl-spin").children(
+                  h.span.class("tl-mark tl-star").attr("aria-hidden", "true").children("✻"),
+                  h.span.class("tl-text").children(
+                    `${verb}… `,
+                    h.span.class("tl-faint").children(`(${elapsed(model.now - since)} · esc to interrupt)`),
+                  ),
+                ),
+              kind !== "needs-you" &&
+                h.div.class("tp").children(h.span.class("tp-mark").children(">"), h.span.class("tl-caret").attr("aria-hidden", "true")),
+              h.div.class("ts").children(
+                h.span.children(detail?.model ?? "claude"),
+                branch ? h.span.children(branch) : false,
+                h.span.children(kind === "working" ? "esc to interrupt" : "? for shortcuts"),
+              ),
+            ],
+        ),
+      ),
+    h.form
+      .class("term-input")
+      .on("submit", AppMessage.SentToAgent({ id }), { preventDefault: true })
+      .children(
+        h.input
+          .class("term-field")
+          .attr("type", "text")
+          .attr("aria-label", `Type to ${terminal.title}`)
+          .attr("placeholder", shell ? "Type a command…" : "Type to the agent…")
+          .attr("autocomplete", "off")
+          .attr("spellcheck", "false")
+          .value(draft)
+          .on("input", ({ value }) => AppMessage.UpdatedDraft({ key: draftKey, value })),
+        h.button
+          .class("button button-small")
+          .attr("type", "submit")
+          .disabled(draft.trim() === "")
+          .children("Send"),
+      ),
+  )
+}

@@ -1,0 +1,100 @@
+import { UiSchema } from "@effect/ui"
+import { Schema } from "effect"
+import { AppRoute } from "./routes.ts"
+
+export const Chain = Schema.Literals(["session", "subagent", "fast"])
+export type Chain = typeof Chain.Type
+
+/**
+ * Everything that can happen in the app. Named for what happened, past
+ * tense, as the real app's messages are. In the real app most of these send
+ * a request and a `Succeeded…`/`Failed…` pair comes back; the mock changes
+ * the world at once, and a few answers come back later through `Later…`.
+ */
+export const AppMessage = UiSchema.TaggedEnum({
+  // Where the person is.
+  ChangedRoute: { route: AppRoute },
+  ClickedGo: { route: AppRoute },
+  Ticked: { now: Schema.Number },
+  ChangedNarrow: { narrow: Schema.Boolean },
+  ToggledRail: {},
+  OpenedPalette: {},
+  DismissedPalette: {},
+  ChosePalette: { id: Schema.String },
+  PressedNext: {},
+  OpenedMenu: { target: Schema.String, x: Schema.Number, y: Schema.Number },
+  ChoseMenu: { target: Schema.String, id: Schema.String },
+  DismissedMenu: { n: Schema.Number },
+  ConfirmedClose: { id: Schema.String },
+  CancelledConfirm: {},
+  TickedNotice: { n: Schema.Number },
+  ClickedUndo: {},
+
+  // Agents.
+  AnsweredQuestion: { id: Schema.String, choice: Schema.Number },
+  AllowedPermission: { id: Schema.String },
+  DeniedPermission: { id: Schema.String },
+  TrustedFolder: { id: Schema.String },
+  DeclinedTrust: { id: Schema.String },
+  ClickedPark: { id: Schema.String },
+  ClickedClose: { id: Schema.String },
+  ClickedParkAllDone: {},
+  ClickedParkAllQuiet: {},
+  ClickedResume: { id: Schema.Number },
+  /** "+ New agent": Now's launcher, on that project when one is named. */
+  ClickedNewAgent: { path: Schema.String },
+  StartedAgent: {
+    cwd: Schema.String,
+    project: Schema.String,
+    prompt: Schema.String,
+    worktree: Schema.Boolean,
+    profile: Schema.String,
+  },
+  LaterFinishedTurn: { address: Schema.String },
+  UpdatedDraft: { key: Schema.String, value: Schema.String },
+  SentToAgent: { id: Schema.String },
+  PickedFile: { id: Schema.String, path: Schema.String },
+  ToggledQuiet: {},
+  ToggledParked: {},
+
+  // Bots and parley.
+  AnsweredAsk: { ask: Schema.String, option: Schema.String },
+  ClickedReplyAsk: { ask: Schema.String },
+  SentAskReply: { ask: Schema.String },
+  SentThread: { thread: Schema.String },
+  LaterBotReplied: { thread: Schema.String, text: Schema.String },
+  ClickedNewThread: { bot: Schema.String },
+  ClickedStartBot: { name: Schema.String },
+  ClickedStopBot: { name: Schema.String },
+  ClickedRestartBot: { name: Schema.String },
+  LaterBotUp: { name: Schema.String },
+  ToggledJob: { id: Schema.String },
+  ClickedRunJob: { id: Schema.String },
+  LaterJobRan: { id: Schema.String },
+  AddedJob: {
+    bot: Schema.String,
+    name: Schema.String,
+    cron: Schema.String,
+    message: Schema.String,
+    command: Schema.String,
+  },
+  ToggledGrant: { bot: Schema.String, upstream: Schema.String },
+  ToggledSkill: { bot: Schema.String, upstream: Schema.String, skill: Schema.String },
+  ToggledOwnMcp: { name: Schema.String },
+  ToggledShellSandbox: { name: Schema.String },
+  ToggledAutostart: { name: Schema.String },
+  ToggledReveal: { key: Schema.String },
+  PickedBotProfile: { name: Schema.String, profile: Schema.String },
+
+  // Settings.
+  MovedModel: { profile: Schema.String, chain: Chain, index: Schema.Number, by: Schema.Number },
+  RemovedModel: { profile: Schema.String, chain: Chain, index: Schema.Number },
+  AddedModel: { profile: Schema.String, chain: Chain, model: Schema.String },
+  MadeDefault: { profile: Schema.String },
+  ClickedAddSandbox: {},
+  LaterMachineUp: { name: Schema.String },
+  ClickedRemoveMachine: { name: Schema.String },
+  ClickedAddProject: {},
+  ClickedRemoveProject: { path: Schema.String },
+})
+export type AppMessage = typeof AppMessage.Type
