@@ -262,7 +262,9 @@ export class BotEnvironment {
       )
     }
     // The value is read from stdin verbatim; a piped value fnox would trim.
-    await this.fnox(["set", name, "--provider", provider, "--from-file", "/dev/stdin"], value)
+    // fnox reads the value from stdin when none is given. Not `--from-file /dev/stdin`:
+    // inside an isb sandbox the pipe cannot be opened again by path.
+    await this.fnox(["set", name, "--provider", provider], value)
     return { name, secret: providers[provider]?.type !== "plain", provider }
   }
 

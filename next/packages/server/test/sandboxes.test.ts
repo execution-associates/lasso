@@ -80,11 +80,11 @@ test("a sandboxed bot's store is driven inside its sandbox, the value on stdin",
   expect(place.file).toBe("/home/x/bots/jess/fnox.toml")
   expect(place.config).toBe("/home/dev/bot/fnox.toml")
   await place.prepare?.()
-  const ran = await place.run(["set", "A", "--from-file", "/dev/stdin"], "v")
+  const ran = await place.run(["set", "A"], "v")
   expect(ensured).toBe(1)
   expect(ran.stdout).toBe("{}")
   expect(calls[0]?.line).toBe(
-    `isb exec -T -q -u dev -w /home/dev/bot -e FNOX_NON_INTERACTIVE=1 lasso-bot-jess -- ${guestFnox} set A --from-file /dev/stdin`,
+    `isb exec -T -q -u dev -w /home/dev/bot -e FNOX_NON_INTERACTIVE=1 lasso-bot-jess -- ${guestFnox} set A`,
   )
   expect(calls[0]?.stdin).toBe("v")
   await place.run(["list"])
