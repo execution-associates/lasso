@@ -229,3 +229,31 @@ export type Parked = typeof Parked.Type
  */
 export const SeenMark = Schema.Struct({ terminal: Schema.String, turn: Schema.Number })
 export type SeenMark = typeof SeenMark.Type
+
+/** A chain of model ids: the first is asked, the next when it cannot serve. */
+const ModelChain = Schema.Array(Schema.String)
+
+export const ModelProfile = Schema.Struct({
+  session: ModelChain,
+  subagent: ModelChain,
+  fast: ModelChain,
+})
+export type ModelProfile = typeof ModelProfile.Type
+
+/**
+ * `GET /api/models` and `PUT /api/models`: the model settings the lasso mod
+ * follows. Sessions pick a change up at their next turn.
+ */
+export const ModelSettings = Schema.Struct({
+  gateway: Schema.Struct({ url: Schema.String }),
+  profiles: Schema.Record(Schema.String, ModelProfile),
+  active: Schema.NullOr(Schema.String),
+  agents: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      model: Schema.String,
+      description: Schema.optional(Schema.String),
+    }),
+  ),
+})
+export type ModelSettings = typeof ModelSettings.Type
