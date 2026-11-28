@@ -17,6 +17,14 @@ import {
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { AgentDefaultsStore } from "./agent-defaults.ts"
+import {
+  claudeHarness,
+  ompArgv,
+  ompEffortLevel,
+  ompEffortLevels,
+  ompHarness,
+  ompPlanOverlay,
+} from "./harness.ts"
 import { browserActions, type BrowserDeps } from "./api-browsers.ts"
 import { BrowserTokens } from "./browsers.ts"
 import { cdpAddress } from "./cdp.ts"
@@ -89,6 +97,41 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const naming = deps.naming ?? new Namer({ store: deps.store, askClaude: null })
   const profiles = new Profiles(deps.store)
   const agentDefaults = new AgentDefaultsStore(deps.store)
+
+  /** Runs a shell line on a machine (this one when null), its output as text; exit status kept. */
+  const shellOn = async (
+    machine: string | null,
+    line: ReadonlyArray<string>,
+    input?: string,
+  ): Promise<{ code: number; stdout: string }> => {
+    const ran = await call<{ code: number | null; stdout?: string }>("machine.exec", {
+      argv: line,
+      timeout: 20,
+      ...(input === undefined ? {} : { input: Buffer.from(input).toString("base64") }),
+      ...(machine === null ? {} : { on: machine }),
+    })
+    return { code: ran.code ?? 1, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
+  }
+
+  /** Writes an omp config overlay on this machine and answers its path. */
+  const writeOmpOverlay = async (body: string): Promise<string> => {
+    const name = crypto.randomUUID()
+    const made = await shellOn(
+      null,
+      [
+        "sh",
+        "-c",
+        'umask 077 && mkdir -p "$HOME/.lasso/next/omp" && cat > "$HOME/.lasso/next/omp/$1.yml" && printf %s "$HOME/.lasso/next/omp/$1.yml"',
+        "sh",
+        name,
+      ],
+      body,
+    )
+    if (made.code !== 0 || !isAbsolute(made.stdout.trim())) {
+      throw new ActionError("could not write omp's plan-mode overlay")
+    }
+    return made.stdout.trim()
+  }
 
   /** A project's repository path from its name in list_projects, or an absolute path as it is. */
   const projectPath = async (project: string): Promise<string> => {
@@ -286,15 +329,49 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             }),
           ),
         ),
+        harness: optional(
+          S.Literals(["claude", "omp"]).annotate({
+            description:
+              "What it runs: claude (Claude Code, the default) or omp (Oh My Pi, with its own providers; list_harnesses has its models and thinking levels).",
+          }),
+        ),
+        model: optional(
+          S.String.annotate({
+            description: "omp only: its --model, a provider/id selector or a role alias (@slow).",
+          }),
+        ),
+        effort: optional(
+          S.String.annotate({ description: "omp only: its --thinking level (list_harnesses)." }),
+        ),
+        planMode: optional(
+          S.Boolean.annotate({ description: "omp only: start in plan mode (this machine only)." }),
+        ),
+        advisor: optional(S.Boolean.annotate({ description: "omp only: run with --advisor." })),
       }),
       run: async (args) => {
         const prompt = args.prompt.trim()
+        const harness = args.harness ?? "claude"
+        const omp = harness === "omp"
+        if (!omp && (args.model || args.effort || args.planMode || args.advisor)) {
+          throw new ActionError(
+            "model, effort, planMode and advisor are omp's; claude takes a profile",
+          )
+        }
+        if (omp && args.profile) {
+          throw new ActionError(
+            "a model profile is Claude Code's environment; omp uses its own providers: choose its model instead",
+          )
+        }
+        if (omp && args.effort && !ompEffortLevel(args.effort)) {
+          throw new ActionError(`omp's thinking levels: ${ompEffortLevels.join(", ")}`)
+        }
         const title = (args.title ?? "").trim()
         const machine = args.machine ?? null
         if (machine !== null && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(machine)) {
           throw new ActionError("no such machine")
         }
         const labels: Record<string, string> = { "lasso.kind": "agent" }
+        if (omp) labels["lasso.harness"] = "omp"
         if (title !== "") labels["lasso.title"] = title
         const env: Record<string, string> = {}
         if (args.profile) {
@@ -341,15 +418,33 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (browsers && browser) {
           const token = browsers.tokens.token(browser.id, BrowserTokens.agentHolder())
           env.LASSO_BROWSER_URL = cdpAddress(browsers.localBase(), browser.id, token)
-          claude.push("--append-system-prompt", browserNote)
+          // omp reads the address from its environment; the note is Claude Code's flag.
+          if (!omp) claude.push("--append-system-prompt", browserNote)
           labels["lasso.browser"] = browser.id
         }
+        // omp's plan mode rides on a config overlay merged for this run alone.
+        if (omp && args.planMode && machine !== null) {
+          throw new ActionError("omp's plan mode is set up on this machine only")
+        }
+        const overlay = omp && args.planMode ? await writeOmpOverlay(ompPlanOverlay) : undefined
+        const argvFor = (): ReadonlyArray<string> =>
+          omp
+            ? ompArgv({
+                prompt,
+                model: args.model,
+                effort: args.effort,
+                advisor: args.advisor,
+                overlay,
+              })
+            : prompt === ""
+              ? claude
+              : [...claude, prompt]
         const launch = async (cwd: string) => {
           const ran = await deps.runProgram({
-            argv: prompt === "" ? claude : [...claude, prompt],
+            argv: argvFor(),
             cwd,
             labels,
-            // Its terminal outlives claude: ctrl+c leaves a prompt for `claude -c`.
+            // Its terminal outlives the agent: ctrl+c leaves a prompt for `claude -c` or `omp -c`.
             stay: true,
             ...(machine === null ? {} : { on: machine }),
             ...(Object.keys(env).length > 0 ? { env } : {}),
@@ -477,6 +572,26 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
     action({
+      name: "list_harnesses",
+      description:
+        "What an agent can run, for create_agent's harness: Claude Code, and Oh My Pi (omp) with its thinking levels and the models that machine's omp is configured to use (its role aliases such as @slow first, then provider/id selectors; any id may be typed).",
+      method: "GET",
+      path: "harnesses",
+      input: S.Struct({
+        machine: optional(S.String.annotate({ description: "Another machine; absent: this one." })),
+      }),
+      run: async ({ machine }) => {
+        const on = machine?.trim() || null
+        if (on !== null && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(on)) {
+          throw new ActionError("no such machine")
+        }
+        const read = await shellOn(on, ["sh", "-c", 'cat "$HOME/.omp/agent/config.yml"']).catch(
+          () => ({ code: 1, stdout: "" }),
+        )
+        return { harnesses: [claudeHarness, ompHarness(read.code === 0 ? read.stdout : undefined)] }
+      },
+    }),
+    action({
       name: "get_agent_defaults",
       description:
         "What the new-agent dialog starts on: the kind (git, scratch or terminal), the project, machine and model profile picked last, and each project's own defaults (the base its worktrees start from, the prefix of its branches), keyed by repository path. create_agent uses a project's base and prefix when it is not given them.",
@@ -487,7 +602,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "set_agent_defaults",
       description:
-        "Change what the new-agent dialog starts on; what is not given stays, and null clears a field. With for_project (a name from list_projects, or a repository path), base and prefix set that project's own defaults: base is what its worktrees start from, such as origin/main (fetched first when it names a remote branch), prefix goes before each new branch's name, such as alice. Returns every default.",
+        "Change what the new-agent dialog starts on (the kind, project, machine, profile, harness, and omp's model and thinking level); what is not given stays, and null clears a field. With for_project (a name from list_projects, or a repository path), base and prefix set that project's own defaults: base is what its worktrees start from, such as origin/main (fetched first when it names a remote branch), prefix goes before each new branch's name, such as alice. Returns every default.",
       method: "POST",
       path: "agents/defaults",
       input: S.Struct({
@@ -497,11 +612,32 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ),
         machine: optional(S.NullOr(S.String)),
         profile: optional(S.NullOr(S.String)),
+        harness: optional(S.NullOr(S.Literals(["claude", "omp"]))),
+        ompModel: optional(S.NullOr(S.String)),
+        ompEffort: optional(S.NullOr(S.String)),
         for_project: optional(S.String),
         base: optional(S.NullOr(S.String)),
         prefix: optional(S.NullOr(S.String)),
       }),
-      run: async ({ kind, project, machine, profile, for_project, base, prefix }) => {
+      run: async ({
+        kind,
+        project,
+        machine,
+        profile,
+        harness,
+        ompModel,
+        ompEffort,
+        for_project,
+        base,
+        prefix,
+      }) => {
+        if (
+          typeof ompEffort === "string" &&
+          ompEffort.trim() !== "" &&
+          !ompEffortLevel(ompEffort)
+        ) {
+          throw new ActionError(`omp's thinking levels: ${ompEffortLevels.join(", ")}`)
+        }
         if (typeof base === "string" && base.trim() !== "" && !branchName(base.trim())) {
           throw new ActionError(`${base} is not a commit to start from`)
         }
@@ -522,6 +658,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             : { project: project === null ? null : await projectPath(project) }),
           ...(machine === undefined ? {} : { machine }),
           ...(profile === undefined ? {} : { profile }),
+          ...(harness === undefined ? {} : { harness }),
+          ...(ompModel === undefined ? {} : { ompModel }),
+          ...(ompEffort === undefined ? {} : { ompEffort }),
         }
         const forProject =
           for_project === undefined
