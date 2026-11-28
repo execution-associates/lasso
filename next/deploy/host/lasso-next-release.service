@@ -1,0 +1,12 @@
+# Installs the release the drop folder's `current` names, verifying its
+# manifest first, then restarts lasso-next.service. Started by
+# lasso-next-release.path. The script is root's own copy, never the one in
+# the sandbox-writable tree.
+[Unit]
+Description=Install the lasso (next) release the drop folder names
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/lasso-next/install-release.sh
+TimeoutStartSec=600

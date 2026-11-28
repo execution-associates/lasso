@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Installs the host side of lasso-next's Alchemy deploys, as root:
+#
+#   /usr/local/lib/lasso-next/install-release.sh   root's own copy of the installer
+#   /etc/lasso-next-release.conf                   where the drop folder is, and whose it is
+#   /etc/systemd/system/lasso-next-release.path    watches <drop>/current
+#   /etc/systemd/system/lasso-next-release.service runs the installer
+#
+#   sudo deploy/host/install-host.sh [--drop DIR] [--no-enable]
+#   sudo deploy/host/install-host.sh --uninstall
+#
+# The drop folder defaults to releases/ beside this checkout's infra/. Run it
+# again after changing install-release.sh or moving the checkout: the units
+# and the installer are copies. Enabling the path unit installs nothing by
+# itself; the next pointer change does.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+drop=$(cd "$here/../.." && pwd)/releases
+user=${SUDO_USER:-stephan}
+enable=1
+uninstall=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --drop)
+      drop=$2
+      shift
+      ;;
+    --no-enable) enable=0 ;;
+    --uninstall) uninstall=1 ;;
+    *)
+      echo "unknown argument: $1" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+[ "$(id -u)" = 0 ] || {
+  echo "run with sudo" >&2
+  exit 1
+}
+
+units=/etc/systemd/system
+if [ "$uninstall" = 1 ]; then
+  systemctl disable --now lasso-next-release.path 2>/dev/null || true
+  rm -f "$units/lasso-next-release.path" "$units/lasso-next-release.service" \
+    /etc/lasso-next-release.conf /usr/local/lib/lasso-next/install-release.sh
+  rmdir /usr/local/lib/lasso-next 2>/dev/null || true
+  systemctl daemon-reload
+  echo "removed the lasso-next release units and installer"
+  exit 0
+fi
+
+case $drop in /*) ;; *)
+  echo "--drop must be absolute" >&2
+  exit 2
+  ;;
+esac
+runuser -u "$user" -- mkdir -p "$drop"
+
+install -d -o root -g root -m 755 /usr/local/lib/lasso-next
+install -o root -g root -m 755 "$here/install-release.sh" /usr/local/lib/lasso-next/install-release.sh
+printf 'DROP=%q\nRUN_AS=%q\n' "$drop" "$user" >/etc/lasso-next-release.conf.new
+chmod 644 /etc/lasso-next-release.conf.new
+mv /etc/lasso-next-release.conf.new /etc/lasso-next-release.conf
+sed "s|@DROP@|$drop|g" "$here/lasso-next-release.path.in" >"$units/lasso-next-release.path"
+install -o root -g root -m 644 "$here/lasso-next-release.service" "$units/lasso-next-release.service"
+chmod 644 "$units/lasso-next-release.path"
+systemd-analyze verify "$units/lasso-next-release.path" "$units/lasso-next-release.service"
+systemctl daemon-reload
+if [ "$enable" = 1 ]; then
+  systemctl enable --now lasso-next-release.path
+fi
+echo "installed: drop folder $drop, release user $user, path unit $(systemctl is-active lasso-next-release.path)"
