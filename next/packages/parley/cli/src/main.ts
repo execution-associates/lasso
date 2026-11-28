@@ -1,14 +1,22 @@
 #!/usr/bin/env bun
 /**
- * `parley`: the admin CLI. It opens the server's SQLite file directly
- * (`PARLEY_DB`, default `parley.db`), so whoever can run it against that file
- * is the administrator; there is no admin route to guard. A running server
- * sees every change on its next request.
+ * `parley`: the admin CLI. It opens the SQLite file directly (`PARLEY_DB`,
+ * default lasso's own `lasso.db`, where parley's tables live), so whoever
+ * can run it against that file is the administrator; there is no admin route
+ * to guard. A running lasso sees every change on its next request.
  *
  * A token is printed once, on stdout, when it is made. Nothing else ever
  * shows one.
  */
+import { homedir } from "node:os"
+import { dirname, join } from "node:path"
 import { ApiError, openDatabase, Store } from "@parley/server"
+
+/** Lasso's database, where parley's tables are: the same default lasso uses. */
+const DEFAULT_DB = join(
+  process.env.LASSO_STATE_DIR ?? join(homedir(), ".lasso", "next"),
+  "lasso.db",
+)
 
 const USAGE = `usage: parley <command>
 
@@ -30,11 +38,12 @@ const USAGE = `usage: parley <command>
   job rm <bot> <job>                    delete a job, by name or id
   job run <bot> <job>                   fire a job now (the bot's channel must be connected)
   admin-token                           make or replace the Admin API's token; prints it ONCE
+                                        (lasso serves no Admin API: it calls parley in-process)
   list                                  people, bots, grants and devices (never tokens)
 
 <person> is a person's id, or their name when it is unique.
-The database is $PARLEY_DB (default: parley.db in the current directory);
-attachments are in $PARLEY_DATA (default: parley-data beside the database).`
+The database is $PARLEY_DB (default: lasso's, $LASSO_STATE_DIR/lasso.db, ~/.lasso/next/lasso.db);
+attachments are in $PARLEY_DATA (default: the database's folder, as lasso keeps them).`
 
 function main(argv: string[]): number {
   // These take the next argument; every other flag stands alone.
@@ -62,8 +71,9 @@ function main(argv: string[]): number {
     if (!value) throw new UsageError()
     return value
   }
-  const db = openDatabase(process.env.PARLEY_DB ?? "parley.db")
-  const store = new Store(db, process.env.PARLEY_DATA ? { dataDir: process.env.PARLEY_DATA } : {})
+  const path = process.env.PARLEY_DB ?? DEFAULT_DB
+  const db = openDatabase(path)
+  const store = new Store(db, { dataDir: process.env.PARLEY_DATA ?? dirname(path) })
   try {
     switch (`${a} ${ONE_WORD.has(a) ? "" : (b ?? "")}`.trim()) {
       case "person add": {
