@@ -5,11 +5,15 @@ import type { AgentEntry } from "./config";
 import { classify } from "./chain";
 
 /**
- * The signature the gateway puts on the `thinking` blocks it makes from a provider's
- * reasoning. It is the gateway's placeholder, not Anthropic's: Anthropic refuses it,
- * so such blocks are removed from a request on its way there.
+ * How the signature begins on the `thinking` blocks the gateway makes from a
+ * provider's reasoning: `lasso-llm:<provider>/<model>`. It is the gateway's
+ * placeholder, not Anthropic's: Anthropic refuses it, so such blocks are removed
+ * from a request on its way there.
  */
-export const GATEWAY_THINKING_SIGNATURE = "lasso-gateway";
+export const GATEWAY_THINKING_PREFIX = "lasso-llm:";
+
+const signedByGateway = (b: any) =>
+  b && (b.type === "thinking" || b.type === "redacted_thinking") && typeof b.signature === "string" && b.signature.startsWith(GATEWAY_THINKING_PREFIX);
 
 /** `/v1/messages` or `/v1/messages/count_tokens` with its query, or null for any other URL. */
 export function messagesPath(url: string): string | null {
@@ -65,11 +69,11 @@ export function gatewayHeaders(h: Record<string, string> | undefined, key: strin
   return out;
 }
 
-const SIGNED_BY_GATEWAY = `"signature":"${GATEWAY_THINKING_SIGNATURE}"`;
+const SIGNED_BY_GATEWAY = `"signature":"${GATEWAY_THINKING_PREFIX}`;
 
 /**
  * A body on its way to Anthropic. A conversation that ran a step on a gateway model
- * holds thinking blocks under the gateway's placeholder signature; they are removed,
+ * holds thinking blocks whose signature begins with the gateway's prefix; they are removed,
  * and a body without any goes on as the same string.
  */
 export function anthropicBody(body: string): string {
@@ -79,7 +83,7 @@ export function anthropicBody(body: string): string {
     if (!Array.isArray(j.messages)) return body;
     j.messages = j.messages.map((m: any) => {
       if (!m || !Array.isArray(m.content)) return m;
-      let content = m.content.filter((b: any) => !(b && (b.type === "thinking" || b.type === "redacted_thinking") && b.signature === GATEWAY_THINKING_SIGNATURE));
+      let content = m.content.filter((b: any) => !signedByGateway(b));
       if (content.length === m.content.length) return m;
       if (m.role === "assistant" && content.length === 0) content = [{ type: "text", text: "(no content)" }];
       return { ...m, content };
@@ -116,21 +120,47 @@ Guidelines:
 - NEVER create files unless they're absolutely necessary for achieving your goal. ALWAYS prefer editing an existing file to creating a new one.
 - NEVER proactively create documentation files (*.md) or README files. Only create documentation files if explicitly requested.`;
 
-/** The `$.agent.register` spec for a configured agent. */
-export function agentSpec(a: AgentEntry): Record<string, unknown> {
+/**
+ * The token count a conversation on a model with this context window compacts at,
+ * or null to leave Claude Code's own: an unknown window, or one no smaller than the
+ * 1M Claude Code gives a model it does not know. Claude Code takes 100K at least.
+ */
+export function compactWindow(contextWindow: number | null | undefined): number | null {
+  if (typeof contextWindow !== "number" || !Number.isFinite(contextWindow) || contextWindow <= 0 || contextWindow >= 1_000_000) return null;
+  return Math.max(100_000, Math.floor(contextWindow));
+}
+
+/** The `$.agent.register` spec for a configured agent; `contextWindow` is its model's, where the gateway told it. */
+export function agentSpec(a: AgentEntry, contextWindow?: number | null): Record<string, unknown> {
   const spec: Record<string, unknown> = { name: a.name, description: a.description, prompt: a.prompt ?? GENERAL_PURPOSE_PROMPT, model: a.model };
   if (a.effort) spec.effort = a.effort;
+  // A subagent on an id Claude Code does not know gets a 1M window; autoCompactWindow
+  // can only lower that, so a model with a smaller window compacts at its own size.
+  const win = compactWindow(contextWindow);
+  if (win !== null) spec.autoCompactWindow = win;
   return spec;
 }
 
-/** The ids in the gateway's `GET /v1/models` answer: `{ data: [{ id }] }`, as Anthropic lists models. */
-export function parseModelList(text: string): string[] | null {
+export type GatewayModel = { id: string; contextWindow: number | null; maxOutputTokens: number | null };
+
+const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
+
+/**
+ * The models in the gateway's `GET /v1/models` answer, `{ data: [{ id, context_window?,
+ * max_output_tokens? }] }` as Anthropic lists models, sorted by id; null when it is no list.
+ */
+export function parseModelList(text: string): GatewayModel[] | null {
   try {
     const j = JSON.parse(text);
     const list = Array.isArray(j) ? j : Array.isArray(j?.data) ? j.data : Array.isArray(j?.models) ? j.models : null;
     if (!list) return null;
-    const ids = list.map((m: any) => (typeof m === "string" ? m : m?.id)).filter((id: unknown): id is string => typeof id === "string" && id !== "");
-    return [...new Set<string>(ids)].sort();
+    const out = new Map<string, GatewayModel>();
+    for (const m of list) {
+      const id = typeof m === "string" ? m : m?.id;
+      if (typeof id !== "string" || id === "" || out.has(id)) continue;
+      out.set(id, { id, contextWindow: count(m?.context_window), maxOutputTokens: count(m?.max_output_tokens) });
+    }
+    return [...out.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
   } catch { return null; }
 }
 

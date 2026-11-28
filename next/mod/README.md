@@ -91,9 +91,16 @@ Lasso's own server runs a model gateway on loopback that speaks plain Anthropic 
 
 **When it cannot be reached.** The request fails loudly and nothing is sent to Claude in its place; a chain with a later model then moves on to it.
 
-**Thinking blocks.** The gateway returns a provider's reasoning as `thinking` blocks under a placeholder signature. A later request to the gateway keeps them. A later request to Anthropic, which would refuse that signature, has them removed.
+**Thinking blocks.** The gateway returns a provider's reasoning as `thinking` blocks whose signature begins `lasso-llm:` (`lasso-llm:<provider>/<model>`). A later request to the gateway keeps them. A later request to Anthropic, which would refuse that signature, has every block with that prefix removed.
 
-**Which models it serves.** `GET <gateway>/v1/models` lists the configured ids. The mod asks it to say whether the gateway answers and to offer the ids as suggestions in the pane; nothing routes by that list.
+**Which models it serves.** `GET <gateway>/v1/models` lists the configured ids, each with its `context_window` and `max_output_tokens` where lasso knows them. The mod reads the list at session start, each time `models.json` is reloaded, and at most once a minute at a turn's start. It uses it to say whether the gateway answers, to offer the ids as suggestions in the pane, and for the context windows below; nothing routes by that list.
+
+**Context windows.** Claude Code gives a model it does not know a 1M window, so a conversation on a smaller gateway model would overrun it before compacting. Where the list gives a model's `context_window` and it is under 1M, the conversation compacts at that window (100K at least, Claude Code's floor):
+
+- A `lasso:<name>` agent is registered with `autoCompactWindow` set to its model's window.
+- A session whose own model is a gateway model gets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set in its process environment, checked again at each turn's start and removed when the session's model is Claude's or has no known window. A value the mod did not put there is the person's and is left alone. The variable is the session's, so its subagents on Claude models compact at that window too.
+
+When the gateway does not answer, or a model has no window in the list, nothing is set and Claude Code's own window stands.
 
 | Variable | Meaning |
 | --- | --- |
@@ -126,3 +133,5 @@ The mod has no dependencies and nothing to build. `hooks/register.tsx` holds the
 - A 529 from a model with a fallback after it is still sent twice by Claude Code before the step moves on.
 - The system prompt names the session's own model, also while a step runs on a fallback.
 - Requests Claude Code makes outside a turn's steps (prompt suggestions, summaries) fall back only when they ask for the small/fast model, along the `fast` chain.
+- The gateway refuses a Message Threads continuation with a 400. Claude Code answers by resending the turn whole, once per session; the mod does nothing about it.
+- A Claude session's turn that fell back to a gateway model keeps the session's own compaction window for that turn.
