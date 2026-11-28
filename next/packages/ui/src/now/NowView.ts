@@ -9,6 +9,7 @@ import {
   projectOf,
   quiet,
   statusLine,
+  rowTitleOf,
   titleOf,
   waiting,
   working,
@@ -68,7 +69,7 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
   const kind = attention(terminal)
   const since = terminal.statusMs ?? terminal.createdMs
   const time = kind === "working" ? elapsed(model.now - since) : ago(model.now, since)
-  const title = titleOf(terminal)
+  const title = rowTitleOf(terminal)
   const park = done && parkable(terminal)
   const said = done ? (terminal.status?.msg ?? "Finished") : statusLine(terminal)
   // A shell's status is its command, often its title again; then it has one line.

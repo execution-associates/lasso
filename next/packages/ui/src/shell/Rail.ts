@@ -15,6 +15,7 @@ import {
   idOf,
   needsCount,
   statusLine,
+  rowTitleOf,
   titleOf,
   unreadOf,
 } from "../domain/fleet.ts"
@@ -88,7 +89,7 @@ export const AgentRow = (
   const section = `kids:${terminal.address}`
   const open = model.folded[section] !== true
   const id = idOf(terminal)
-  const title = titleOf(terminal)
+  const title = rowTitleOf(terminal)
   const target = `agent:${id}`
   const here = place.kind === "agent" && place.id === id
   const asks = kind === "needs-you"
@@ -141,7 +142,7 @@ export const AgentRow = (
   return [
     row,
     ...kids.map((child) => {
-      const childTitle = titleOf(child)
+      const childTitle = rowTitleOf(child)
       const childTarget = `agent:${idOf(child)}`
       return Row(h, {
         key: child.address,
