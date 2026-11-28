@@ -156,6 +156,13 @@ export const agents = (world: Fleetish): ReadonlyArray<Terminal> =>
     (terminal) => terminal.live && !isBot(terminal) && parentOf(terminal) === undefined,
   )
 
+/** The top-level terminals with an agent in them (Claude Code and the like). */
+export const runningAgents = (world: Fleetish): ReadonlyArray<Terminal> =>
+  agents(world).filter((terminal) => !isTerminal(terminal))
+
+/** The top-level terminals with no agent in them: shells and commands. */
+export const shells = (world: Fleetish): ReadonlyArray<Terminal> => agents(world).filter(isTerminal)
+
 /** Any live terminal that is not a bot's, children included, by its id. */
 export const agentById = (world: Fleetish, id: string): Terminal | undefined =>
   world.terminals.find((terminal) => terminal.live && !isBot(terminal) && idOf(terminal) === id)
