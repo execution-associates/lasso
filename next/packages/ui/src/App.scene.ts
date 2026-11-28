@@ -14,11 +14,12 @@ import {
   LoadModels,
   LoadParked,
   LoadProjects,
+  LoadUiState,
   LoadSeen,
   LoadTranscript,
   LoadUsage,
   MarkSeen,
-  RememberAgentOrder,
+  SaveUiState,
   RenderTexture,
 } from "./commands.ts"
 import { blocked, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
@@ -41,6 +42,7 @@ const scene = (route = nowRoute) =>
       .resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
       .resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
       .resolve(LoadProjects, AppMessage.LoadedProjects({ projects: [] }))
+      .resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null }))
       .resolve(LoadModels, Component.noop)
       .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
@@ -124,12 +126,12 @@ describe("the app on screen", () => {
         const flat = HtmlLocator.role("region", { name: "By priority" })
         s.expect(flat).toHaveText(/Asking one.*Busy one.*Idle one/s)
         s.expect(flat).toHaveText(/api/)
-        s.click(button("Agents by priority; list them by project")).expectHas(RememberAgentOrder)
+        s.click(button("Agents by priority; list them by project")).expectHas(SaveUiState)
         assert.deepStrictEqual(
-          s.pending.find((run) => run.command.name === RememberAgentOrder.name)?.command.args,
-          { order: "grouped" },
+          s.pending.find((run) => run.command.name === SaveUiState.name)?.command.args,
+          { agentOrder: "grouped" },
         )
-        s.resolve(RememberAgentOrder, Component.noop)
+        s.resolve(SaveUiState, Component.noop)
         s.expect(flat).toBeAbsent()
         s.expect(button("Agents by project; list them by priority")).toExist()
       }),

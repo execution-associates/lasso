@@ -333,11 +333,17 @@ export const byPriority = (
       (b.statusMs ?? b.createdMs) - (a.statusMs ?? a.createdMs),
   )
 
-/** Agents by project, in the order their projects first appear; home shells last. */
+/**
+ * Agents by project, in the order their projects first appear, home shells
+ * last; this machine's groups first, then each other machine's, by name.
+ * Every group names its machine, this one as `core` (its hostname).
+ */
 export const byProject = (
   terminals: ReadonlyArray<Terminal>,
+  core = "",
 ): ReadonlyArray<{
   readonly name: string
+  readonly machine: string | null
   readonly terminals: ReadonlyArray<Terminal>
 }> => {
   const groups = new Map<string, Array<Terminal>>()
@@ -348,9 +354,33 @@ export const byProject = (
     else groups.set(name, [terminal])
   }
   return [...groups]
-    .map(([name, list]) => ({ name, terminals: list }))
-    .toSorted((a, b) => Number(a.name === "~") - Number(b.name === "~"))
+    .map(([name, list]) => {
+      const machine = machineOf(list[0]!.address)
+      return {
+        name: machine === null && core !== "" ? `${name} · ${core}` : name,
+        machine,
+        home: name === "~" || name.startsWith("~ · "),
+        terminals: list,
+      }
+    })
+    .toSorted(
+      (a, b) =>
+        Number(a.machine !== null) - Number(b.machine !== null) ||
+        (a.machine ?? "").localeCompare(b.machine ?? "") ||
+        Number(a.home) - Number(b.home),
+    )
+    .map(({ name, machine, terminals: list }) => ({ name, machine, terminals: list }))
 }
+
+/** Groups in machine order, this machine's first, keeping their order within each. */
+export const byMachine = <G extends { readonly machine: string | null }>(
+  groups: ReadonlyArray<G>,
+): ReadonlyArray<G> =>
+  groups.toSorted(
+    (a, b) =>
+      Number(a.machine !== null) - Number(b.machine !== null) ||
+      (a.machine ?? "").localeCompare(b.machine ?? ""),
+  )
 
 export type BotState = "running" | "stopped" | "needs-you" | "starting"
 

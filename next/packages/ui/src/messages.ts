@@ -93,6 +93,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedHelp: {},
   ClosedHelp: {},
   ToggledAgentOrder: {},
+  LoadedUiState: {
+    folded: Schema.Record(Schema.String, Schema.Boolean),
+    agentOrder: Schema.NullOr(Schema.Literals(["priority", "grouped"])),
+  },
+  TickedUiState: {},
   OpenedTip: { id: Schema.String },
   ClosedTip: { id: Schema.String },
   /** The Inbox carousel: opened, closed, moved by a button, a key or a swipe. */

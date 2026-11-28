@@ -125,12 +125,14 @@ export const AppModel = Schema.Struct({
   expanded: Schema.Record(Schema.String, Schema.Boolean),
   /** The threads drawer, where the main area is too narrow for the sidebar. */
   threadsOpen: Schema.Boolean,
-  /** Rail sections folded away: bots, agents, parked, and `kids:<address>`. */
+  /** Rail sections folded away: bots, agents, parked, and `kids:<address>`. Kept by lasso. */
   folded: Schema.Record(Schema.String, Schema.Boolean),
   /** The keyboard shortcuts overlay. */
   help: Schema.Boolean,
-  /** The rail's and the Agents page's agents: most urgent first, or by project. Per browser. */
+  /** The rail's and the Agents page's agents: most urgent first, or by project. Kept by lasso. */
   agentOrder: Schema.Literals(["priority", "grouped"]),
+  /** Whether lasso's kept UI state has been read once (seeding it from this browser if empty). */
+  uiStateRead: Schema.Boolean,
   /** The tooltip that shows, by its id: one at a time. */
   tip: Schema.NullOr(Schema.String),
   /** The Inbox carousel, opened from the footer: one waiting thing at a time, at `focusCard`. */

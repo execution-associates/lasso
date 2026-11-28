@@ -17,6 +17,7 @@ import {
   LoadModels,
   LoadParked,
   LoadProjects,
+  LoadUiState,
   LoadSeen,
   LoadThreads,
   LoadTranscript,
@@ -27,6 +28,7 @@ import {
   StartAgent,
   TrustFolder,
   SaveAgentDefaults,
+  SaveUiState,
 } from "./commands.ts"
 import { blocked, bot, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
 import { type Fleet, waiting } from "./domain/fleet.ts"
@@ -51,6 +53,7 @@ const story = (route: AppRoute = nowRoute, seen: Record<string, number> = {}) =>
       .resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
       .resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
       .resolve(LoadProjects, AppMessage.LoadedProjects({ projects: [] }))
+      .resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null }))
       .resolve(LoadModels, Component.noop)
       .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
@@ -379,6 +382,27 @@ describe("the app", () => {
           { address: "t5" },
         )
         s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t5", absent: true }))
+      }),
+  )
+
+  it.effect(
+    "the sidebar's folds and order are lasso's: read, written a field at a time, seeded once from this browser",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story()
+        s.send(AppMessage.LoadedUiState({ folded: { bots: true }, agentOrder: "grouped" }))
+        assert.deepStrictEqual(s.model.folded, { bots: true })
+        assert.strictEqual(s.model.agentOrder, "grouped")
+        s.send(AppMessage.ToggledRailSection({ section: "agents" }))
+        assert.deepStrictEqual(
+          s.pending.find((one) => one.command.name === SaveUiState.name)?.command.args,
+          { folded: { agents: true } },
+        )
+        s.resolve(SaveUiState, Component.noop)
+        // Another tab's change arrives with the next read; the last write wins.
+        s.send(AppMessage.LoadedUiState({ folded: {}, agentOrder: "priority" }))
+        assert.deepStrictEqual(s.model.folded, {})
+        assert.strictEqual(s.model.agentOrder, "priority")
       }),
   )
 

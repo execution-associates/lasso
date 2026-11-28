@@ -4,12 +4,12 @@
 import { Command, Component } from "@effect/ui"
 import { Fleet } from "@lasso/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
+import { request } from "./api.ts"
 import * as client from "./client.ts"
 import { drawGlow, drawGrain } from "./domain/character.ts"
 import { ThemeDef } from "./domain/themes.ts"
 import { AppMessage } from "./messages.ts"
 import { Appearance } from "./model.ts"
-import { remember } from "./storage.ts"
 
 const message = (text: string, error = false) => AppMessage.Answered({ text, error })
 
@@ -530,17 +530,47 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
   }),
 )
 
-/** Where this browser keeps how the agents are listed. */
+/** Where this browser kept how the agents are listed, before lasso kept it: read once, to seed lasso's. */
 export const agentOrderKey = "lasso.agent-order"
 
-/** Remembers how the agents are listed, in this browser. */
-export const RememberAgentOrder = Command.make(
-  "rail/RememberAgentOrder",
-  { args: { order: Schema.Literals(["priority", "grouped"]) } },
-  ({ order }) =>
-    Effect.sync(() => {
-      remember(agentOrderKey, order)
+const UiState = Schema.Struct({
+  folded: Schema.Record(Schema.String, Schema.Boolean),
+  agentOrder: Schema.optionalKey(Schema.Literals(["priority", "grouped"])),
+})
+const decodeUiState = Schema.decodeUnknownSync(UiState)
+
+/** The UI's state lasso keeps: the folded sidebar sections and how the agents are listed. */
+export const LoadUiState = Command.make("app/LoadUiState", {}, () =>
+  Effect.promise(async () => {
+    const answer = await request("GET", "/api/ui-state")
+    if (!answer.ok) return Component.noop
+    try {
+      const state = decodeUiState(answer.body)
+      return AppMessage.LoadedUiState({
+        folded: state.folded,
+        agentOrder: state.agentOrder ?? null,
+      })
+    } catch {
       return Component.noop
+    }
+  }),
+)
+
+/** Changes it, a field at a time; the last write wins, and every tab reads it within seconds. */
+export const SaveUiState = Command.make(
+  "app/SaveUiState",
+  {
+    args: {
+      folded: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+      agentOrder: Schema.optionalKey(Schema.Literals(["priority", "grouped"])),
+    },
+  },
+  (change) =>
+    Effect.promise(async () => {
+      const answer = await request("PATCH", "/api/ui-state", change)
+      return answer.ok
+        ? Component.noop
+        : AppMessage.Noticed({ text: `The sidebar's state was not kept: ${answer.reason}` })
     }),
 )
 

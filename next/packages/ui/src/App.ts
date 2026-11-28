@@ -44,7 +44,8 @@ import {
   StartTerminal,
   TrustFolder,
   agentOrderKey,
-  RememberAgentOrder,
+  LoadUiState,
+  SaveUiState,
   SaveAgentDefaults,
 } from "./commands.ts"
 import { remembered } from "./storage.ts"
@@ -491,7 +492,8 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   threadsOpen: false,
   folded: {},
   help: false,
-  agentOrder: remembered(agentOrderKey) === "grouped" ? "grouped" : "priority",
+  agentOrder: "priority",
+  uiStateRead: false,
   tip: null,
   inbox: false,
   splits: {},
@@ -530,6 +532,7 @@ export const App = Html.component({
       .run(LoadBots.make())
       .run(LoadParked.make())
       .run(LoadProjects.make())
+      .run(LoadUiState.make())
       .run(LoadModels.make())
       .run(LoadMachines.make())
       .run(LoadUsage.make())
@@ -1300,7 +1303,7 @@ export const App = Html.component({
       }
       case "ToggledAgentOrder": {
         const order = model.agentOrder === "priority" ? "grouped" : "priority"
-        return $.set({ ...model, agentOrder: order }).run(RememberAgentOrder.make({ order }))
+        return $.set({ ...model, agentOrder: order }).run(SaveUiState.make({ agentOrder: order }))
       }
       case "OpenedTip":
         return $.set({ ...model, tip: message.id })
@@ -1315,11 +1318,31 @@ export const App = Html.component({
         })
       case "ToggledThreads":
         return $.set({ ...model, threadsOpen: !model.threadsOpen })
-      case "ToggledRailSection":
+      case "ToggledRailSection": {
+        const folded = !model.folded[message.section]
         return $.set({
           ...model,
-          folded: { ...model.folded, [message.section]: !model.folded[message.section] },
+          folded: { ...model.folded, [message.section]: folded },
+        }).run(SaveUiState.make({ folded: { [message.section]: folded } }))
+      }
+      case "TickedUiState":
+        return $.run(LoadUiState.make())
+      // Lasso's is the one state; the first read seeds an empty one from what this browser kept.
+      case "LoadedUiState": {
+        const empty = Object.keys(message.folded).length === 0 && message.agentOrder === null
+        const kept = remembered(agentOrderKey)
+        if (!model.uiStateRead && empty && (kept === "grouped" || kept === "priority")) {
+          return $.set({ ...model, uiStateRead: true, agentOrder: kept }).run(
+            SaveUiState.make({ agentOrder: kept }),
+          )
+        }
+        return $.set({
+          ...model,
+          uiStateRead: true,
+          folded: message.folded,
+          agentOrder: message.agentOrder ?? "priority",
         })
+      }
       case "CommittedAnswerText": {
         const key = `answer:${message.id}:${message.q}`
         const text = draftOf(model, key).trim()
@@ -2029,6 +2052,14 @@ export const App = Html.component({
         ),
       ),
     HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
+    // Another tab's or device's change to the sidebar's state arrives within five seconds.
+    model.visible &&
+      Subscription.make("ui-state", "5 seconds", (every) =>
+        Stream.tick(every).pipe(
+          Stream.drop(1),
+          Stream.map(() => AppMessage.TickedUiState()),
+        ),
+      ),
     HtmlSubscription.onMediaQuery("(max-width: 859.98px)", (narrow) =>
       AppMessage.ChangedNarrow({ narrow }),
     ),
