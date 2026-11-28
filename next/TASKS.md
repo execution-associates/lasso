@@ -144,12 +144,16 @@ The work spans three repositories:
 - [x] Slice 1: agents, upstreams, grants, per-token tool lists, live `list_changed`, secret references, admin API and CLI
 - [x] Slice 2 (31 tests): an admin token on every admin request; pinned tools (`anthropic/alwaysLoad`); the Skills extension over a local library and upstreams, granted per agent; code mode (`search` and `execute`) in QuickJS-in-WASM in a process of its own per call; a stdio upstream stopped as a process group
 - [x] Verified with Claude Code as the client: a granted call, a grant change reaching a live session with no restart, and code mode returning results from one `execute`
-- [~] Upstream skill URIs as `skill://<upstream>/<name>/…`; a behavioural test of the code sandbox's empty environment; an opt-in request log; a systemd unit
-- [ ] Skills reaching Claude Code: in the check it reported seeing none, and whether it asks for them at all is not known yet
+- [x] Upstream skill URIs as `skill://<upstream>/<name>/…`; a behavioural test of the code sandbox's empty environment; an opt-in request log; a systemd unit (34 tests; one test failed twice in full runs and was not identified)
+- [x] Known from the request log: Claude Code 2.1.332 never asks for `skills/list`. It lists and reads skill resources only when told to
+- [~] An export of an agent's granted skills, for lasso to sync into a bot's `.claude/skills/`
+- [ ] Lasso syncs a bot's granted skills into its folder at launch and when grants change
 - [ ] `op://` secret references exercised; a real third-party upstream
 - [ ] An OS-level jail around the code sandbox; per-agent rate limits; OAuth to upstreams
 - [ ] Browser and computer use as upstream servers, split out of lasso
-- [ ] Deploy on titan as a service, with lasso's Access screen over its admin API
+- [x] Deployed on titan: `gate.service` as its own user, data in `/var/lib/gate`, `/mcp` on loopback 8730 and the admin API on 8731, reached from lasso through `/api/gate`
+- [ ] Lasso's Access screen over the admin API
+- [ ] `/mcp` reachable by sandboxed bots (a forward) and by bots elsewhere (a tunnel)
 
 ## Open questions
 
