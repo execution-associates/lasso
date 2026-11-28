@@ -187,8 +187,13 @@ export const BotSpec = Schema.Struct({
    * sandbox and sets `machine` itself. This is a bot's isolation.
    */
   sandbox: Schema.Boolean,
-  /** Loopback ports of this machine the sandbox may reach: its channel, its gateway. */
-  forwards: Schema.Array(Schema.Number),
+  /**
+   * What the sandbox may reach on this machine. A port number is that loopback
+   * port (its channel, its gateway); `"PORT:HOST:HOSTPORT"` opens 127.0.0.1:PORT
+   * in the sandbox onto HOST:HOSTPORT as this machine reaches it, such as an isb
+   * org's API on its bridge address.
+   */
+  forwards: Schema.Array(Schema.Union([Schema.Number, Schema.String])),
 })
 export type BotSpec = typeof BotSpec.Type
 

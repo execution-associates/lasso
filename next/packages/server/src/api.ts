@@ -115,7 +115,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     args: optional(S.Array(S.String)),
     autostart: optional(S.Boolean),
     sandbox: optional(S.Boolean),
-    forwards: optional(S.Array(S.Number)),
+    forwards: optional(S.Array(S.Union([S.Number, S.String]))),
     ownMcpOnly: optional(S.Boolean),
   }
   type BotInput = Partial<BotSpec> & { name: string }

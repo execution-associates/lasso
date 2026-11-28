@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import {
   ensureSandbox,
+  parseForward,
   guestFnox,
   type RunCommand,
   sandboxPlace,
@@ -89,4 +90,18 @@ test("a sandboxed bot's store is driven inside its sandbox, the value on stdin",
   expect(calls[0]?.stdin).toBe("v")
   await place.run(["list"])
   expect(calls[1]?.line.startsWith("isb exec -n -q")).toBe(true)
+})
+
+test("a forward can open a sandbox port onto another address this machine reaches", () => {
+  const yaml = sandboxYaml({ ...spec, forwards: [8397, "8481:10.83.115.1:8481"] })
+  expect(yaml).toContain("listen: tcp:127.0.0.1:8397\n        connect: tcp:127.0.0.1:8397")
+  expect(yaml).toContain("listen: tcp:127.0.0.1:8481\n        connect: tcp:10.83.115.1:8481")
+  expect(parseForward("8481:10.83.115.1:8481")).toEqual({
+    port: 8481,
+    host: "10.83.115.1",
+    hostPort: 8481,
+  })
+  expect(parseForward("nope")).toBeNull()
+  expect(parseForward("1:host:99999")).toBeNull()
+  expect(parseForward(0)).toBeNull()
 })

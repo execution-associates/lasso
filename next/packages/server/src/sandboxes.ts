@@ -16,7 +16,7 @@ export interface SandboxSpec {
    * loopback at the same number: the bot's channel server and its gateway.
    * Nothing else of this machine is reachable from inside.
    */
-  readonly forwards: ReadonlyArray<number>
+  readonly forwards: ReadonlyArray<number | string>
   /**
    * The bot's own age identity, installed where fnox looks by default
    * (`~/.config/fnox/age.txt` in the sandbox's home, outside the folder), so
@@ -61,12 +61,14 @@ export function sandboxYaml(spec: SandboxSpec): string {
   ]
   if (spec.forwards.length > 0) {
     lines.push("    ports:")
-    for (const port of spec.forwards) {
+    for (const one of spec.forwards) {
+      const forward = parseForward(one)
+      if (!forward) continue
       lines.push(
-        `      - name: forward-${port}`,
+        `      - name: forward-${forward.port}`,
         "        bind: guest",
-        `        listen: tcp:127.0.0.1:${port}`,
-        `        connect: tcp:127.0.0.1:${port}`,
+        `        listen: tcp:127.0.0.1:${forward.port}`,
+        `        connect: tcp:${forward.host}:${forward.hostPort}`,
       )
     }
   }
@@ -250,4 +252,22 @@ export function sandboxPlace(
 export async function removeSandbox(bot: string, run: RunCommand = spawn): Promise<void> {
   await run(["hc", "machine", "rm", sandboxName(bot)])
   await must(run, ["isb", "rm", "-f", sandboxName(bot)])
+}
+
+/**
+ * A bot's forward: a loopback port of this machine, or `PORT:HOST:HOSTPORT`,
+ * which opens 127.0.0.1:PORT in the sandbox onto HOST:HOSTPORT. The proxy runs
+ * on this machine, so HOST is any address this machine reaches. Null when malformed.
+ */
+export function parseForward(
+  one: number | string,
+): { port: number; host: string; hostPort: number } | null {
+  const valid = (port: number) => Number.isInteger(port) && port >= 1 && port <= 65535
+  if (typeof one === "number")
+    return valid(one) ? { port: one, host: "127.0.0.1", hostPort: one } : null
+  const match = /^(\d+):([A-Za-z0-9.-]+):(\d+)$/.exec(one)
+  if (!match) return null
+  const port = Number(match[1])
+  const hostPort = Number(match[3])
+  return valid(port) && valid(hostPort) ? { port, host: match[2] ?? "", hostPort } : null
 }

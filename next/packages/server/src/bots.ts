@@ -1,3 +1,4 @@
+import { parseForward } from "./sandboxes.ts"
 // Bots: long-lived Claude Code sessions lasso keeps running. A bot is a row
 // (its folder, its machine, how to launch it) and, while it runs, a terminal
 // carrying its name as a label. herdr-core never reruns a program, so lasso
@@ -90,7 +91,7 @@ const specOf = (row: Row): BotSpec => ({
   args: JSON.parse(row.args) as ReadonlyArray<string>,
   autostart: row.autostart === 1,
   sandbox: row.sandbox === 1,
-  forwards: JSON.parse(row.forwards) as ReadonlyArray<number>,
+  forwards: JSON.parse(row.forwards) as ReadonlyArray<number | string>,
   ownMcpOnly: row.own_mcp_only === 1,
 })
 
@@ -203,9 +204,11 @@ export class Bots {
     }
     const args = Array.isArray(input.args) ? input.args.map(String) : []
     const sandbox = input.sandbox === true
-    const forwards = (Array.isArray(input.forwards) ? input.forwards : []).map(Number)
-    if (forwards.some((port) => !Number.isInteger(port) || port < 1 || port > 65535)) {
-      throw new BotError("a forward is a port number", 400)
+    const forwards = (Array.isArray(input.forwards) ? input.forwards : []).map((one) =>
+      typeof one === "string" && !/^\d+$/.test(one) ? one : Number(one),
+    )
+    if (forwards.some((one) => parseForward(one) === null)) {
+      throw new BotError("a forward is a port number, or PORT:HOST:HOSTPORT", 400)
     }
     const profile = input.profile ? String(input.profile) : null
     if (profile !== null && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(profile)) {
