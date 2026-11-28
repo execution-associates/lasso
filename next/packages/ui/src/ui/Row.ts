@@ -46,7 +46,10 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
         ? cx("min-h-row-2 max-md:min-h-touch-2", page ? "py-2" : "py-1")
         : "min-h-row max-md:min-h-touch",
     page ? "px-page" : "px-2",
-    hasActions && "pointer-coarse:pr-actions max-md:pr-actions",
+    // The actions float over the row's end; whenever they show, the row gives up
+    // their width so the title is cut before them, never under them.
+    hasActions &&
+      "pointer-coarse:pr-actions max-md:pr-actions group-hover/row:pr-actions group-focus-within/row:pr-actions",
     o.here ? "bg-here text-strong" : "text-ink hover:bg-hover",
   )
   const cells: ReadonlyArray<View.Input<M, never>> = [

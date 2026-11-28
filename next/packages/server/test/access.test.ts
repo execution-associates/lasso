@@ -108,6 +108,31 @@ test("an email allowlist admits only those people, and never a service token", a
   expect(await strict.verify(await sign(service))).toBeUndefined()
 })
 
+test("a named service token is admitted beside the allowlist, and only that one", async () => {
+  const { sign, good, pair } = await setup()
+  const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey)
+  const strict = new AccessVerifier({
+    team,
+    audiences: [audience],
+    emails: ["a@example.com"],
+    serviceTokens: ["verify.access"],
+    fetchKeys: async () => ({ keys: [{ ...jwk, kid: "k1" }] }),
+    now: () => 1_800_000_000_000,
+  })
+  const service = (name: string) => ({
+    iss: issuer,
+    aud: [audience],
+    exp: good.exp,
+    common_name: name,
+  })
+  expect(await strict.verify(await sign(service("verify.access")))).toEqual({
+    email: "",
+    commonName: "verify.access",
+  })
+  expect(await strict.verify(await sign(service("other.access")))).toBeUndefined()
+  expect(await strict.verify(await sign(good))).toBeDefined()
+})
+
 test("a list of admins given as a function is read on every request", async () => {
   const { sign, good, pair } = await setup()
   const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey)
