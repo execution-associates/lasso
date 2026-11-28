@@ -116,6 +116,8 @@ The work spans three repositories:
 - [x] Bots screen and bot page: state, where it runs, Start, Stop, Delete, a form for a new bot and for its settings, its terminal on stage
 - [x] Bot form: a machine picker (this machine or one herdr-core reaches, off while sandboxed), the shell sandbox and its hosts, and whether it loads only its own folder's MCP servers
 - [x] Bot page: Threads, Terminal and Setup as faces in the URL (`/bots/<name>/threads/<id>`), threads first for a bot with a parley inbox: the list (main first, new, rename, archive), the open thread with earlier messages on scroll up, a composer whose draft is kept per thread, sends shown at once and reconciled by `client_id`, each message's state, the thread's asks as cards, and the inbox's presence in the head. Seen with a real session: a question sent, its ask answered from Now, the answer back in the thread
+- [x] Jobs face for a bot with an inbox: each job's schedule in words and its next run on the job's own clock, on/off, Run now, Delete after asking once, and a form with a schedule builder (every N minutes or hours, daily or weekdays at a time, raw cron), a required IANA time zone that starts as the browser's, and parley's next five fire times before saving
+- [ ] Change a job's prompt or schedule from the Jobs face (today: delete and make it again), and its webhook
 - [ ] Threads list by last activity needs a `last_message_at` on parley's thread; until then the order is by what this page has seen arrive, else by creation
 - [ ] Render a bot's Markdown in a thread (shown as written today)
 - [ ] Liveness and alerts

@@ -1551,6 +1551,75 @@ a.bar-face {
   color: var(--done);
 }
 
+/* Jobs: what the bot is handed on a schedule. */
+.bot-scroll {
+  height: 100%;
+  overflow-y: auto;
+}
+
+.jobs-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.job {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.job-what {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 200px;
+}
+
+.job-name {
+  font-weight: 600;
+}
+
+.job-paused .job-name {
+  color: var(--muted);
+}
+
+.job-when,
+.job-next {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.job:not(.job-paused) .job-next {
+  color: var(--ink);
+}
+
+.job-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.job-actions .action-quiet {
+  margin-left: 0;
+}
+
+.job-times {
+  margin: 0;
+  padding: 0;
+  font: 13px/1.6 var(--font-mono);
+  list-style: none;
+}
+
+.job-preview-error {
+  color: var(--error);
+}
+
 /* Threads: the list, and beside it the open one. */
 .threads {
   display: grid;
@@ -2255,5 +2324,18 @@ a.bar-face {
   .connect-how {
     flex-basis: 100%;
     padding-left: 17px;
+  }
+
+  .job-actions {
+    width: 100%;
+  }
+
+  .job-actions .action {
+    flex: 1;
+    min-height: 44px;
+  }
+
+  .job-enabled {
+    min-height: 44px;
   }
 }
