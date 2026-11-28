@@ -7,8 +7,11 @@ import { blocked, bot, done, terminal } from "./domain/fleet.fixtures.ts"
 import { type Fleet, queue } from "./domain/fleet.ts"
 import { ask, at, epoch } from "./domain/parley.fixtures.ts"
 import {
+  accessRoute,
   AppRoute,
+  botFaceRoute,
   botRoute,
+  botThreadRoute,
   botsRoute,
   machinesRoute,
   modelsRoute,
@@ -83,6 +86,10 @@ describe("App", () => {
         [terminalRoute("box/t7"), "/t/box/t7"],
         [botsRoute, "/bots"],
         [botRoute("stub"), "/bots/stub"],
+        [botFaceRoute("stub", "threads"), "/bots/stub/threads"],
+        [botFaceRoute("stub", "jobs"), "/bots/stub/jobs"],
+        [botThreadRoute("stub", "t_9"), "/bots/stub/threads/t_9"],
+        [accessRoute, "/access"],
         [machinesRoute, "/machines"],
         [modelsRoute, "/models"],
       ] as const
@@ -91,6 +98,8 @@ describe("App", () => {
         assert.deepStrictEqual(parse(url), route)
       }
       assert.strictEqual(parse("/nowhere/at/all")._tag, "NotFound")
+      // A bot's page has four faces and no others.
+      assert.strictEqual(parse("/bots/stub/secrets")._tag, "NotFound")
     }),
   )
 

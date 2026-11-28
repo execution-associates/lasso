@@ -606,7 +606,7 @@ export const Now = Html.component({
 
     const card = (terminal: Terminal, first: boolean) => {
       const question = questionOf(terminal)
-      const asks = attention(terminal) === "needs-you"
+      const waits = attention(terminal) === "needs-you"
       const trust = asksTrust(terminal)
       return h.article
         .class(first ? "card card-first" : "card")
@@ -619,7 +619,7 @@ export const Now = Html.component({
               h.span.class("card-who").children(who(terminal)),
               h.span
                 .class("card-kind")
-                .children(asks ? (terminal.status?.kind ?? "question") : attention(terminal)),
+                .children(waits ? (terminal.status?.kind ?? "question") : attention(terminal)),
             ),
           h.p
             .class("card-text")
@@ -648,19 +648,19 @@ export const Now = Html.component({
               .class(question || trust ? "action" : "action action-primary")
               .on("click", NowMessage.ClickedOpen({ address: terminal.address }))
               .children("Open", first && h.kbd.children("⏎")),
-            !asks &&
+            !waits &&
               h.button
                 .class("action")
                 .on("click", NowMessage.ClickedDismiss({ address: terminal.address }))
                 .children("Dismiss", terminal === done[0] && h.kbd.children("d")),
-            !asks &&
+            !waits &&
               parkable(terminal) &&
               h.button
                 .class("action action-quiet")
                 .attr("aria-label", `Park ${titleOf(terminal)}`)
                 .on("click", NowMessage.ClickedPark({ address: terminal.address }))
                 .children("Park"),
-            !asks &&
+            !waits &&
               startedByLasso(terminal) &&
               h.button
                 .class("action action-quiet")

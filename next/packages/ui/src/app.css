@@ -46,6 +46,8 @@ kbd {
 
 .app {
   display: grid;
+  /* One column no wider than the screen, whatever a row's longest line is. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   height: 100dvh;
 }
@@ -2563,5 +2565,17 @@ a.bar-face {
 
   .page-aside {
     display: none;
+  }
+
+  /* An open thread has the screen: the way back to the list is in its own head. */
+  .botpage:has(.threads-at-thread) .bot-actions,
+  .botpage:has(.threads-at-thread) .bot-faces {
+    display: none;
+  }
+
+  /* Why a server is down is worth its whole line. */
+  .access .list-text {
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 }

@@ -32,7 +32,7 @@ The work spans three repositories:
 - [x] Effect UI app with a fleet strip and a live xterm.js terminal
 - [x] Watch terminals lasso did not start, scaled to fit, until the person takes one over, so looking never resizes them
 - [x] Reconnect a terminal when its stream drops or the terminal restarts, 0.5s to 5s apart; the fleet stream recovers and says when herdr-core is not connected
-- [x] UI split into `App`, `now/Now`, `deck/Deck`, `deck/Strip` and one file per route under `pages/`, the rules pure in `domain/` (109 UI tests: `bun run test` in `packages/ui`, vitest with happy-dom)
+- [x] UI split into `App`, `now/Now`, `deck/Deck`, `deck/Strip`, `parley/` (asks, threads, jobs and the one shared stream) and one file per route under `pages/`, the rules pure in `domain/` (180 UI tests: `bun run test` in `packages/ui`, vitest with happy-dom)
 - [x] URLs on Effect UI's router: `/` Now, `/t/<address>` a terminal, `/bots`, `/bots/<name>` and its faces, `/machines`, `/models`; reload, Back and Forward work
 - [x] Tests for the frame codec, the fleet's event handling and the guard (32 server tests in all)
 - [x] oxlint and oxfmt for lint and format
@@ -93,6 +93,7 @@ The work spans three repositories:
 - [x] Live peeks of the other terminals that need you or are working: up to four, watch only, in a column that collapses
 - [x] Jump to the next terminal that needs you (`Alt+J`), and to Now (`Alt+N`), from inside a terminal too
 - [x] Phone width: thumb-sized cards and targets on Now, a strip that scrolls, no peeks
+- [x] Phone width for asks, a bot's faces, Access and Jobs: the thread list and the open thread are two screens, an open thread has the whole screen, the matrix scrolls sideways under its own bot names, and nothing makes the page wider than the screen
 - [x] Changes API: branch, changed files and diff for a terminal's folder, on any machine (`GET /api/changes`)
 - [x] Changes face beside Terminal (`Alt+C`): branch, files and diff, read again after each turn, the terminal still connected underneath
 - [ ] Files and Browser faces
