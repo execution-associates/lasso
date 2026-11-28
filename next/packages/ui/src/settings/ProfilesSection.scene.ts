@@ -1,0 +1,89 @@
+import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
+import { Locator } from "@effect/ui/testing"
+import { assert, describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { SettingsSectionEvents } from "./events.ts"
+import {
+  bodyOf,
+  DeleteProfile,
+  ListProfiles,
+  ProfilesSection,
+  ProfilesSectionMessage,
+  SaveProfile,
+} from "./ProfilesSection.ts"
+
+const cyber = {
+  name: "cyber",
+  baseUrl: "lasso",
+  model: "refuseless/deepseek-v4.1-flash-abliterated",
+  opus: "refuseless/glm-5.3-abliterated",
+  sonnet: "",
+  haiku: "",
+  subagent: "",
+  authToken: "",
+  env: { CLAUDE_CODE_MAX_OUTPUT_TOKENS: "32000" },
+}
+
+const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
+const field = (name: string) => HtmlLocator.role("textbox", { name })
+
+describe("Settings › Profiles", () => {
+  it.effect("says what a profile is, and lists each with where it goes and its main model", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ProfilesSection, { providers: [] })
+      s.resolve(ListProfiles, ProfilesSectionMessage.SucceededList({ profiles: [cyber] }))
+        .expect(
+          Locator.text(
+            "A profile is a set of environment variables for agents or bots that shouldn't use your Claude Code subscription. None runs plain claude.",
+          ),
+        )
+        .toExist()
+        .expect(HtmlLocator.role("table", { name: "Profiles" }))
+        .toHaveText(/cyber.*lasso's gateway.*refuseless\/deepseek-v4\.1-flash-abliterated/s)
+    }),
+  )
+
+  it.effect("on the gateway a profile needs its main model; a saved one sends its variables", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ProfilesSection, { providers: [] })
+      s.resolve(ListProfiles, ProfilesSectionMessage.SucceededList({ profiles: [] }))
+      s.click(button("Add a profile")).type(field("Name"), "night")
+      s.click(button("Add profile")).expectNone()
+      s.expect(HtmlLocator.role("alert")).toHaveText(/needs its main model/)
+      s.type(HtmlLocator.role("combobox", { name: "Main model" }), "refuseless/glm-5.3-abliterated")
+      s.click(button("Add a variable"))
+      s.type(field("Variable 1 name"), "FOO").type(field("Variable 1 value"), "bar")
+      s.click(button("Add profile")).expectExact(SaveProfile)
+      const { draft } = s.pending[0]?.command.args as { draft: Parameters<typeof bodyOf>[0] }
+      assert.deepStrictEqual(bodyOf(draft), {
+        baseUrl: "lasso",
+        model: "refuseless/glm-5.3-abliterated",
+        opus: "",
+        sonnet: "",
+        haiku: "",
+        subagent: "",
+        authToken: "",
+        env: { FOO: "bar" },
+      })
+      s.resolve(SaveProfile, ProfilesSectionMessage.SucceededSave({ name: "night" })).emitted(
+        SettingsSectionEvents.Changed({ what: "models" }),
+        SettingsSectionEvents.Noticed({ text: "Saved night" }),
+      )
+      s.resolve(ListProfiles, ProfilesSectionMessage.SucceededList({ profiles: [] }))
+    }),
+  )
+
+  it.effect("removing one asks once", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ProfilesSection, { providers: [] })
+      s.resolve(ListProfiles, ProfilesSectionMessage.SucceededList({ profiles: [cyber] }))
+      s.click(button("Remove cyber")).expectNone()
+      s.click(button("Remove")).expectExact(DeleteProfile)
+      s.resolve(DeleteProfile, ProfilesSectionMessage.SucceededDelete({ name: "cyber" })).emitted(
+        SettingsSectionEvents.Changed({ what: "models" }),
+        SettingsSectionEvents.Noticed({ text: "Removed cyber" }),
+      )
+      s.resolve(ListProfiles, ProfilesSectionMessage.SucceededList({ profiles: [] }))
+    }),
+  )
+})

@@ -10,6 +10,7 @@ export type BotTab = typeof BotTab.Type
 export const SettingsSection = Schema.Literals([
   "appearance",
   "models",
+  "profiles",
   "machines",
   "browsers",
   "projects",
