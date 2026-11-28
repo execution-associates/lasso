@@ -1,3 +1,4 @@
+import { GroupName, Kicker } from "../ui/Kicker.ts"
 import type { View } from "@effect/ui"
 import { Icon, modeIcon } from "../icons.ts"
 import type { Html } from "@effect/ui/html"
@@ -179,9 +180,7 @@ const GroupHead = (
     .class("group-head flex h-8 items-center gap-2", inset === "page" ? "px-page" : "px-2")
     .children(
       h.span.class("w-gutter flex-none").attr("aria-hidden", "true"),
-      h.span
-        .class("group-name min-w-0 flex-1 truncate-1 font-mono text-11 tracking-label text-muted")
-        .children(name),
+      h.span.class("min-w-0 flex-1").children(GroupName(h, name)),
       action ?? false,
     )
 
@@ -322,7 +321,7 @@ const SectionHead = (
   return h.div.class("rail-head flex h-8 items-center gap-2 pr-2").children(
     h.button
       .class(
-        "rail-fold flex h-control min-w-0 flex-1 cursor-pointer items-center gap-2 pl-2 text-12 font-medium text-muted hover:text-strong",
+        "rail-fold flex h-control min-w-0 flex-1 cursor-pointer items-center gap-2 pl-2 text-muted hover:text-strong",
       )
       .attr("type", "button")
       .attr("aria-expanded", open ? "true" : "false")
@@ -335,8 +334,7 @@ const SectionHead = (
           )
           .attr("aria-hidden", "true")
           .children(Icon(h, "chevron")),
-        h.span.class("rail-head-label text-ink").children(label),
-        h.span.class("rail-head-count font-mono text-11 text-muted").children(String(count)),
+        Kicker(h, label, count, "rail-head-label"),
       ),
     extra ?? false,
   )

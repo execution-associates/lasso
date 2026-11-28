@@ -85,7 +85,22 @@ export const idOf = (terminal: Terminal): string =>
   terminal.name ?? terminal.address.replaceAll("/", "~")
 
 export const titleOf = (terminal: Terminal): string =>
-  terminal.title !== "" ? terminal.title : (terminal.name ?? terminal.program ?? terminal.address)
+  terminal.title !== ""
+    ? shellTitle(terminal.title)
+    : (terminal.name ?? terminal.program ?? terminal.address)
+
+/**
+ * A shell's own title, "user@host: /some/long/path", is mostly noise: the
+ * project and machine are shown beside it already. It reads as its path,
+ * long ones by their last two folders.
+ */
+export const shellTitle = (title: string): string => {
+  const prompt = /^[\w.-]+@[\w.-]+:\s*(.+)$/.exec(title)
+  if (!prompt) return title
+  const path = (prompt[1] ?? "").trim()
+  const parts = path.split("/").filter((one) => one !== "")
+  return path.length > 24 && parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : path
+}
 
 /** A plain terminal: a command or a shell, no agent in it. */
 export const isTerminal = (terminal: Terminal): boolean =>
@@ -197,7 +212,14 @@ export const questionsOf = (terminal: Terminal): ReadonlyArray<AskQuestion> => {
   if (all && all.length > 0) return all
   const question = questionOf(terminal)
   return question
-    ? [{ header: "Question", text: question.text, options: question.options, multi: false }]
+    ? [
+        {
+          header: "Question",
+          text: question.text,
+          options: question.options,
+          multi: false,
+        },
+      ]
     : []
 }
 
@@ -253,7 +275,10 @@ export const statusLine = (terminal: Terminal): string => {
 /** Agents by project, in the order their projects first appear; home shells last. */
 export const byProject = (
   terminals: ReadonlyArray<Terminal>,
-): ReadonlyArray<{ readonly name: string; readonly terminals: ReadonlyArray<Terminal> }> => {
+): ReadonlyArray<{
+  readonly name: string
+  readonly terminals: ReadonlyArray<Terminal>
+}> => {
   const groups = new Map<string, Array<Terminal>>()
   for (const terminal of terminals) {
     const name = projectOf(terminal)

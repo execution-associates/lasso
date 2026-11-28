@@ -43,7 +43,7 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
     o.child
       ? "min-h-child max-md:min-h-touch"
       : two
-        ? "min-h-row-2 py-1 max-md:min-h-touch-2"
+        ? cx("min-h-row-2 max-md:min-h-touch-2", page ? "py-2" : "py-1")
         : "min-h-row max-md:min-h-touch",
     page ? "px-page" : "px-2",
     hasActions && "pointer-coarse:pr-actions max-md:pr-actions",
@@ -55,7 +55,7 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
     h.span
       .class(
         "row-title truncate-1",
-        o.mono || o.child ? "font-mono text-12" : "text-13",
+        o.mono || o.child ? "font-mono text-12" : page ? "text-14" : "text-13",
         o.child
           ? "flex items-center gap-1 text-muted"
           : o.titleTone === "strong"
@@ -77,7 +77,8 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
     two
       ? h.span
           .class(
-            "row-ask truncate-1 text-12",
+            "row-ask truncate-1",
+            page ? "text-13" : "text-12",
             gutter ? "col-start-3" : "col-start-2",
             o.secondTone === "muted" ? "text-muted" : "text-accent",
           )
@@ -115,14 +116,20 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
         : false,
     )
   return o.context
-    ? li.on("contextmenu", ({ x, y }) => o.context!(x, y), { preventDefault: true })
+    ? li.on("contextmenu", ({ x, y }) => o.context!(x, y), {
+        preventDefault: true,
+      })
     : li
 }
 
 /** Rows under one another; `divided` draws a hairline between them. */
 export const List = <M>(
   h: Html.H<M>,
-  options: { readonly divided?: boolean; readonly hook?: string; readonly label?: string },
+  options: {
+    readonly divided?: boolean
+    readonly hook?: string
+    readonly label?: string
+  },
   ...rows: View.Children<M, never>
 ) =>
   h.ul

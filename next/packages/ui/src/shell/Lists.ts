@@ -1,3 +1,4 @@
+import { Kicker } from "../ui/Kicker.ts"
 import type { Html } from "@effect/ui/html"
 import { agents } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
@@ -31,9 +32,7 @@ export const AgentsList = (h: Html.H<AppMessage>, model: AppModel, place: Place)
               .class("group-head flex h-8 items-center gap-2 px-page")
               .children(
                 h.span.class("w-gutter flex-none").attr("aria-hidden", "true"),
-                h.span
-                  .class("group-name font-mono text-11 tracking-label text-muted")
-                  .children("Parked"),
+                Kicker(h, "Parked", model.world.parked.length),
               ),
             ParkedRows(h, model, "page"),
           ),
