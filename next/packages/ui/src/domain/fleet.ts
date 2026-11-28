@@ -75,7 +75,11 @@ export const groupName = (
 
 /** A group's name: the project, and the machine when it is not this one. */
 export const projectOf = (terminal: Terminal): string =>
-  groupName(machineOf(terminal.address), terminal.labels["lasso.project"], terminal.cwd)
+  groupName(
+    machineOf(terminal.address),
+    terminal.labels["lasso.project"] || terminal.project || undefined,
+    terminal.cwd,
+  )
 
 /**
  * The agent's id in URLs: its herdr name, else its address with the
