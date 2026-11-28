@@ -14,6 +14,7 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 import type { DialogQuestion } from "@lasso/protocol"
+import { ompSessionId, ompSessionPath, ompSessionScript, ompToClaude } from "./omp-transcript.ts"
 
 export type Call = <T>(method: string, params: Record<string, unknown>) => Promise<T>
 
@@ -34,6 +35,8 @@ export interface Session {
    * (`https://claude.ai/code/<bridgeSessionId>`); absent while it is off.
    */
   readonly remote?: string
+  /** An omp (Oh My Pi) session, whose records are read as Claude Code's. */
+  readonly kind?: "omp"
 }
 
 export interface TranscriptPage {
@@ -160,6 +163,32 @@ export class Transcripts {
               .split("\n")[0],
           )
         : Number.NaN
+    // No claude there: an omp agent, omp itself in the foreground or under the shell lasso starts it in.
+    if (
+      !(Number.isInteger(wrapped) && wrapped > 0) &&
+      typeof foreground === "number" &&
+      Number.isInteger(foreground) &&
+      record.foreground?.name !== "claude"
+    ) {
+      const omp =
+        record.foreground?.name === "omp"
+          ? foreground
+          : Number(
+              (
+                await this.exec(machine, ["pgrep", "-P", String(foreground), "-x", "omp"]).catch(
+                  () => "",
+                )
+              )
+                .trim()
+                .split("\n")[0],
+            )
+      if (Number.isInteger(omp) && omp > 0) {
+        const path = ompSessionPath(
+          (await this.exec(machine, ["sh", "-c", ompSessionScript, "sh", String(omp)])).trim(),
+        )
+        return path ? { id: ompSessionId(path), path, machine, kind: "omp" } : undefined
+      }
+    }
     const pid = Number.isInteger(wrapped) && wrapped > 0 ? wrapped : foreground
     if (typeof pid === "number" && Number.isInteger(pid)) {
       // Claude Code's own record of the process: its session and where it began.
@@ -248,9 +277,13 @@ export class Transcripts {
       next += 1
       if (line.trim() === "") continue
       try {
-        const record = elide(JSON.parse(line))
-        bytes += Math.min(line.length, JSON.stringify(record).length)
-        records.push(record)
+        const parsed: unknown = JSON.parse(line)
+        // An omp session's records are read as Claude Code's, which the chat renders.
+        for (const one of session.kind === "omp" ? ompToClaude(parsed) : [parsed]) {
+          const record = elide(one)
+          bytes += Math.min(line.length, JSON.stringify(record).length)
+          records.push(record)
+        }
       } catch {
         // A line that is not JSON carries nothing to show.
       }
@@ -264,6 +297,7 @@ export class Transcripts {
    * none.
    */
   async pendingQuestions(session: Session): Promise<ReadonlyArray<DialogQuestion> | undefined> {
+    if (session.kind === "omp") return undefined
     const head = await this.read(session, 1, 1).catch(() => undefined)
     if (!head) return undefined
     const tail = await this.read(session, Math.max(1, head.lines - 80), 81).catch(() => undefined)

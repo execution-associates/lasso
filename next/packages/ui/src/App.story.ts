@@ -37,7 +37,7 @@ import { blocked, bot, done, lassos, terminal, working } from "./domain/fleet.fi
 import { type Fleet, waiting } from "./domain/fleet.ts"
 import { ask } from "./domain/chat.fixtures.ts"
 import { AppMessage } from "./messages.ts"
-import { shownWorld, viewOf } from "./model.ts"
+import { hasClaudeSession, shownWorld, viewOf } from "./model.ts"
 import { groupMenuTarget } from "./shell/Rail.ts"
 import { agentRoute, AppRoute, botRoute, nowRoute, settingsRoute, threadRoute } from "./routes.ts"
 
@@ -410,6 +410,22 @@ describe("the app", () => {
       )
       assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "terminal")
       // A phone opens it on its Chat; a desktop on its Terminal.
+      s.send(AppMessage.ChangedNarrow({ narrow: true }))
+      assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "chat")
+    }),
+  )
+
+  it.effect("an omp agent has a chat as a Claude Code one does, the only view on a phone", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const omp = done("t5", 5, {
+        program: "omp",
+        labels: { "lasso.kind": "agent", "lasso.harness": "omp" },
+      })
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(omp) }))
+      const shown = s.model.world.terminals[0]!
+      assert.isTrue(hasClaudeSession(shown))
+      assert.strictEqual(viewOf(s.model, shown), "terminal")
       s.send(AppMessage.ChangedNarrow({ narrow: true }))
       assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "chat")
     }),
