@@ -24,6 +24,7 @@ import { readChanges } from "./changes.ts"
 import { CheckoutError, checkoutName, createCheckout, removeCheckout } from "./checkouts.ts"
 import { listProviders, saveProviders } from "./llm/providers.ts"
 import { ModelsError, readModels, validateModels, writeModels } from "./models.ts"
+import { Namer, namingActions } from "./naming.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
 import { connectBot, type ProvisionSettings } from "./provision.ts"
 import { listSkills } from "./skills.ts"
@@ -45,6 +46,8 @@ export interface ApiDeps {
   readonly addSandbox?: (name: string) => Promise<string>
   readonly terminals: Omit<TerminalDeps, "fleet" | "call" | "runProgram">
   readonly settings: Omit<SettingsDeps, "store">
+  /** Names new agents and terminals; without one, only a gateway model can (no `claude -p`). */
+  readonly naming?: Namer
 }
 
 const S = Schema
@@ -57,6 +60,13 @@ export const trustMessage = "trust this folder"
 export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const { bots, call, fleet } = deps
   const terminal = (address: string) => fleet().terminals.find((one) => one.address === address)
+
+  /** Sets a new terminal's name, unless it has been given a title meanwhile. */
+  const nameAs = (address: string) => async (title: string) => {
+    if (terminal(address)?.labels["lasso.title"]) return
+    await call("terminal.label", { terminal: address, labels: { "lasso.title": title } })
+  }
+  const naming = deps.naming ?? new Namer({ store: deps.store, askClaude: null })
 
   const close = async (address: string) => {
     const found = terminal(address)
@@ -138,8 +148,23 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   }
 
   return [
-    ...terminalActions({ ...deps.terminals, fleet, call, runProgram: deps.runProgram }),
+    ...terminalActions({
+      ...deps.terminals,
+      fleet,
+      call,
+      runProgram: deps.runProgram,
+      naming: {
+        settings: () => naming.settings(),
+        later: (address: string, command: string, cwd: string) =>
+          naming.later(
+            `terminal ${address}`,
+            () => naming.nameTerminal(command, cwd),
+            nameAs(address),
+          ),
+      },
+    }),
     ...settingsActions({ ...deps.settings, store: deps.store }),
+    ...namingActions(naming),
     // ---- agents and terminals ------------------------------------------------
     action({
       name: "get_fleet",
@@ -248,7 +273,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ...(machine === null ? {} : { on: machine }),
             ...(Object.keys(env).length > 0 ? { env } : {}),
           })
-          return ran.address ?? null
+          const address = ran.address ?? null
+          // Named from its prompt in the background; the start never waits.
+          if (address && title === "" && prompt !== "" && naming.settings().agents) {
+            void naming.later(`agent ${address}`, () => naming.nameAgent(prompt), nameAs(address))
+          }
+          return address
         }
 
         if (args.scratch) {

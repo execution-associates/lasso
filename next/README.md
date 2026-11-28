@@ -32,6 +32,8 @@ a door on lasso's server so its token never reaches a browser.
     own age key, values on stdin, the session under `fnox exec`); its MCP
     servers, its `.mcp.json`, where a credential is a `${NAME}` of its store.
   - `secrets.ts`: references for lasso's own secrets (`op://…`, `env:NAME`).
+  - `naming.ts`: new agents and terminals named from their prompt or command,
+    by a gateway model or `claude -p` with no tools, in the background.
   - `parked.ts`, `changes.ts`, `projects.ts`, `models.ts`, `upstream.ts`:
     parking and seen marks, a folder's changes, the project list, the model
     settings the mod reads, and the door to gate.

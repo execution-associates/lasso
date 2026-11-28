@@ -139,7 +139,8 @@ The work spans two repositories:
 
 ### Naming
 
-- [ ] Lasso names new agents (from the prompt) and terminals (from the command and folder) with a model chosen in Settings › Models from the configured providers, falling back to `claude -p`; each on or off; a Test that names a sample. Port of today's lasso `llm.go`, `autotitle.go`, `terminaltitle.go`
+- [x] Lasso names new agents (from the prompt) and terminals (from the command and folder) with a gateway model (`<provider>/<model>`, asked through lasso's own gateway), falling back to `claude -p` (`--strict-mcp-config --tools "" --no-session-persistence --model haiku`, the instruction on stdin, from the home folder, its process group killed after 30 s); each on or off (`naming.ts`; `GET/PUT /api/naming`, `POST /api/naming/test` → `{title, ms, source}`, tools `get_naming`, `update_naming`, `test_naming`; kept in `lasso.db`). A start never waits: the name is set as `lasso.title` in the background, never over a title given meanwhile. A trivial command (`git status`) is its own name at once; a command that looks like it holds a credential is never sent. Port of today's lasso `llm.go`, `autotitle.go`, `terminaltitle.go` (11 tests with a fake provider and a fake claude; the claude flags seen working on titan, about 5 s)
+- [ ] Settings › Models: the naming model, the fallback, the two switches and the Test (the UI does not show them yet)
 
 ### Notifications
 

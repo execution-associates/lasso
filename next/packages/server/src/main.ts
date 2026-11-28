@@ -16,6 +16,7 @@ import { BotEnvironment, BotKeys, hostPlace } from "./fnox.ts"
 import { refuse } from "./guard.ts"
 import { fromLoginShell } from "./launch.ts"
 import { serveLlm } from "./llm/gateway.ts"
+import { Namer } from "./naming.ts"
 import { mcpAdmitted, serveMcp } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { Parley } from "./parley.ts"
@@ -287,6 +288,8 @@ const deps: ApiDeps = {
     annotate: (address, msg, questions) => fleet.annotate(address, msg, questions),
   },
   settings: { usage: new Usage(), projectList, push: adminPush, access: frontDoor },
+  // New agents and terminals named from their prompt or command.
+  naming: new Namer({ store, log: (line) => console.log(line) }),
 }
 const actions = lassoActions(deps)
 // One tool per action: lasso's, then parley's, served through /api/parley.
