@@ -201,6 +201,7 @@ The work spans two repositories:
 - [x] Cloudflare Access verified on a listener of its own, fail closed, people named in `/etc/lasso-next.env` (6 tests)
 - [x] Deployed: `lasso-next.service` on titan (local 8390, access 8396), `lasso.knowsuchagency.ai` through the titan tunnel behind the existing "Lasso" Access app. `mise run deploy` rebuilds and restarts
 - [x] Deploys with Alchemy in the sandbox (`infra/`): a `Release` resource builds into the drop folder, `lasso-next-release.path` on titan installs and reports back, and the CNAME and the "Lasso" Access app are adopted with no change to either (seen with a read-only deploy)
+- [x] `mise run deploy` fails (status 3) when Alchemy stops for approval with no terminal to ask at, where it used to exit 0 having changed nothing; `scripts/alchemy.sh` passes Alchemy's exit status through; `mise run deploy:yes` (or `--yes`, `CI=true`, `LASSO_DEPLOY_YES=1`) approves the plan up front
 - [ ] First Alchemy deploy to the running service, then retire `scripts/deploy.sh`
 - [ ] The runtime token: a deploy token with API Tokens Write in 1Password, then a deploy that creates it
 - [ ] Schema as numbered `.sql` migrations in Alchemy's format, applied by lasso at start (proposed in the deploy work)
