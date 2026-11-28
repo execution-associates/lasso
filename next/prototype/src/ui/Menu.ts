@@ -125,13 +125,13 @@ export const Menu = Html.component({
   view: (h) => {
     const { x, y, label, items } = h.props
     return h.div
-      .class("menu")
+      .class("menu fixed m-0 min-w-menu border border-faint bg-surface-deep py-1 text-ink shadow-float")
       .attr("role", "menu")
       .attr("aria-label", label)
       // Opened from the keyboard there is no pointer: it hangs from the header's right end.
       .style(
         x === 0 && y === 0
-          ? { right: "16px", top: "52px" }
+          ? { right: "16px", top: "52px", left: "auto" }
           : {
               left: `min(${x}px, calc(100vw - 13rem))`,
               top: `min(${y}px, calc(100dvh - ${items.length * 2.25 + 3}rem))`,
@@ -140,11 +140,16 @@ export const Menu = Html.component({
       .popover("auto", true)
       .on("toggle", ({ open }) => (open ? undefined : MenuMessage.ClosedPopover()))
       .children(
-        h.div.class("menu-label").children(label),
+        h.div.class("menu-label truncate-1 max-w-menu px-4 py-2 text-12 text-muted").children(label),
         items.map((item, index) => {
           const radio = item.checked !== undefined
           const button = h.button
-            .class("menu-item", item.danger && "menu-item-danger", item.apart === true && "menu-item-apart", item.icon !== undefined && "menu-item-icon")
+            .class(
+              "menu-item flex h-menu-item w-full items-center gap-3 px-4 text-left text-13 cursor-pointer",
+              "hover:bg-accent-tint hover:text-accent focus-visible:bg-accent-tint focus-visible:text-accent focus-visible:outline-none",
+              item.danger ? "menu-item-danger text-bad" : "text-strong",
+              item.apart === true && "menu-item-apart mt-1 border-t border-line",
+            )
             .attr("type", "button")
             .attr("role", radio ? "menuitemradio" : "menuitem")
             .attr("aria-checked", radio ? (item.checked ? "true" : "false") : undefined)
@@ -159,8 +164,8 @@ export const Menu = Html.component({
             )
             .children(
               item.icon !== undefined && Icon(h, item.icon as IconName),
-              h.span.class("menu-item-label").children(item.label),
-              radio && h.span.class("menu-check").children(item.checked === true && Icon(h, "check")),
+              h.span.class("menu-item-label min-w-0 flex-1 truncate-1").children(item.label),
+              radio && h.span.class("menu-check size-glyph flex-none text-accent").children(item.checked === true && Icon(h, "check")),
             )
           const ref = refs[index]
           return ref ? button.ref(ref) : button

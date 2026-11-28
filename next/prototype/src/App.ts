@@ -52,7 +52,8 @@ import {
 } from "./routes.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { AgentsList, BotsList } from "./shell/Lists.ts"
-import { Menu, type MenuItem } from "./shell/Menu.ts"
+import { Menu, type MenuItem } from "./ui/Menu.ts"
+import { buttonClass, ButtonLink } from "./ui/Button.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
 import { Rail, RailStrip, TabBar } from "./shell/Rail.ts"
 import { UsageFooter } from "./shell/Usage.ts"
@@ -125,6 +126,9 @@ export const Later = Command.make(
 
 const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
 const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop)
+
+/** A notice's Open or Undo: an accent text control, 28px. */
+const noticeActionClass = "text-button notice-undo inline-flex h-control cursor-pointer items-center px-1 text-13 text-accent underline underline-offset-4 hover:text-strong"
 
 /** How long a notice stays at the foot of the screen. */
 const noticeFor = "5 seconds"
@@ -1934,11 +1938,11 @@ export const App = Html.component({
     const confirming = model.confirm === null ? undefined : agentById(world, model.confirm)
     const confirmKids = confirming === undefined ? [] : childrenOf(world, confirming.address)
     const gone = (what: string) =>
-      h.div.class("view").children(
-        h.div.class("gone").children(
-          h.h1.class("view-title").children(`${what} is gone`),
-          h.p.class("muted").children("It was closed or parked, or the link is old."),
-          h.a.class("button").attr("href", AppRoute.print(nowRoute)).children("Back to Now"),
+      h.div.class("view ground flex min-h-full flex-col p-6 max-md:p-3").children(
+        h.div.class("gone flex max-w-field flex-col items-start gap-3 border border-line bg-plate p-6").children(
+          h.h1.class("view-title text-22 font-medium text-strong").children(`${what} is gone`),
+          h.p.class("muted text-13 text-muted").children("It was closed or parked, or the link is old."),
+          ButtonLink(h, AppRoute.print(nowRoute), { label: "Back to Now", hook: "button" }),
         ),
       )
     const screen = (() => {
@@ -1967,7 +1971,7 @@ export const App = Html.component({
     const wallpaper = prefs.backdrop === "none" ? undefined : theme.wallpapers.find((one) => one.id === prefs.backdrop)
     const scrim = `color-mix(in srgb, ${theme.ui.panelBg} ${Math.round(prefs.dim * 100)}%, transparent)`
     return h.div
-      .class("app", !model.railOpen && "app-rail-closed", inside && "app-inside")
+      .class("app", !model.railOpen && "app-rail-closed", inside && "app-inside", "flex h-dvh overflow-hidden max-md:flex-col")
       .attr("data-theme", theme.id)
       .attr("data-scheme", theme.scheme)
       .attr("data-fx", prefs.texture === "off" || model.fx.grain === "" ? undefined : prefs.texture)
@@ -1983,8 +1987,35 @@ export const App = Html.component({
       })
       .children(
       model.railOpen ? Rail(h, model, place) : RailStrip(h, model),
-      h.main.class("main").attr("id", "main").children(
-        h.div.class("main-body").children(screen),
+      h.main.class("main flex min-h-0 min-w-0 flex-1 flex-col").attr("id", "main").children(
+        h.div.class("main-stage relative min-h-0 flex-1").children(
+          h.div.class("main-body @container/main h-full overflow-auto").children(screen),
+          // Notices sit 12px above the footer (or the tab bar); inside an agent on a phone, above its composer.
+          h.div
+            .class(
+              "notice-region pointer-events-none absolute bottom-3 left-4 right-4 z-20 flex max-md:left-3 max-md:right-3",
+              inside && "max-md:bottom-8 max-md:mb-8 max-md:-translate-y-3",
+            )
+            .attr("role", "status")
+            .attr("aria-live", "polite")
+            .children(
+              model.notice !== null &&
+                h.div
+                  .class("notice pointer-events-auto flex min-w-0 max-w-dialog items-center gap-4 border border-faint bg-surface-deep py-1 pl-3 pr-2 text-13 text-strong shadow-float")
+                  .children(
+                    h.span.class("notice-text min-w-0 py-1").children(model.notice.text),
+                    h.span.class("flex flex-none items-center gap-2").children(
+                      model.notice.open !== null &&
+                        h.a
+                          .class(noticeActionClass)
+                          .attr("href", AppRoute.print(agentRoute(model.notice.open)))
+                          .children("Open"),
+                      model.notice.undo !== null &&
+                        h.button.class(noticeActionClass).attr("type", "button").on("click", AppMessage.ClickedUndo()).children("Undo"),
+                    ),
+                  ),
+            ),
+        ),
         UsageFooter(h, model),
       ),
       TabBar(h, model, place),
@@ -2040,54 +2071,44 @@ export const App = Html.component({
         }),
       confirming !== undefined &&
         h.dialog
-          .class("confirm")
+          .class("confirm dialog m-auto w-field border border-faint bg-surface-deep p-6 text-ink shadow-float backdrop:bg-surface-deep/70")
           .attr("aria-labelledby", "confirm-title")
           .modal(true)
           .on("cancel", AppMessage.CancelledConfirm())
           .children(
-            h.h2.id("confirm-title").class("confirm-title").children(`Close ${titleOf(confirming)}?`),
+            h.h2.id("confirm-title").class("confirm-title text-18 font-medium text-strong wrap-anywhere").children(`Close ${titleOf(confirming)}?`),
             world.details[confirming.address]?.dirty === true &&
-              h.p.class("confirm-text").children(
+              h.p.class("confirm-text mt-2 text-13 wrap-anywhere").children(
                 `Its worktree has uncommitted changes in ${world.details[confirming.address]?.files.length ?? 0} files. Closing ends the agent; the worktree stays at `,
-                h.span.class("mono").children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
+                h.span.class("mono font-mono text-12").children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
                 " so nothing is lost.",
               ),
             confirmKids.length > 0 &&
-              h.p.class("confirm-text").children(
+              h.p.class("confirm-text mt-2 text-13 wrap-anywhere").children(
                 `It has ${confirmKids.length === 1 ? "a terminal" : `${confirmKids.length} terminals`} running beside it: `,
-                h.span.class("mono").children(confirmKids.map(titleOf).join(", ")),
+                h.span.class("mono font-mono text-12").children(confirmKids.map(titleOf).join(", ")),
                 ". Close them too?",
               ),
-            h.div.class("confirm-actions").children(
+            h.div.class("confirm-actions mt-4 flex flex-wrap gap-2").children(
               h.button
-                .class("button button-primary")
+                .class("button button-primary", buttonClass("primary"))
                 .attr("type", "button")
                 .on("click", AppMessage.ConfirmedClose({ id: idOf(confirming) }))
                 .children(confirmKids.length > 0 ? "Close all" : "Close, keep the worktree"),
               confirmKids.length > 0 &&
                 h.button
-                  .class("button")
+                  .class("button", buttonClass("secondary"))
                   .attr("type", "button")
                   .on("click", AppMessage.ConfirmedCloseOnly({ id: idOf(confirming) }))
                   .children("Close the agent only"),
               h.button
-                .class("button")
+                .class("button", buttonClass("secondary"))
                 .attr("type", "button")
                 .attr("autofocus", "")
                 .on("click", AppMessage.CancelledConfirm())
                 .children("Cancel"),
             ),
           ),
-      h.div.class("notice-region").attr("role", "status").attr("aria-live", "polite").children(
-        model.notice !== null &&
-          h.div.class("notice").children(
-            h.span.class("notice-text").children(model.notice.text),
-            model.notice.open !== null &&
-              h.a.class("text-button notice-undo").attr("href", AppRoute.print(agentRoute(model.notice.open))).children("Open"),
-            model.notice.undo !== null &&
-              h.button.class("text-button notice-undo").attr("type", "button").on("click", AppMessage.ClickedUndo()).children("Undo"),
-          ),
-      ),
     )
   },
 })

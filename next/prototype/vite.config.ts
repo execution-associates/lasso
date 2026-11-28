@@ -1,11 +1,14 @@
+import tailwindcss from "@tailwindcss/vite"
 import { defineConfig } from "vite"
 
 // One classic script and one stylesheet, which scripts/assemble.ts inlines
 // into dist/lasso-prototype.html.
 export default defineConfig({
+  plugins: [tailwindcss()],
   build: {
     target: "es2022",
-    outDir: "build",
+    // OUT lets parallel builds keep apart (scripts/preview.sh).
+    outDir: process.env.OUT ?? "build",
     emptyOutDir: true,
     cssCodeSplit: false,
     modulePreload: false,

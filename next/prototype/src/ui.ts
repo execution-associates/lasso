@@ -4,6 +4,9 @@ import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import type { Attention, BotState } from "./domain/fleet.ts"
 import { AppMessage } from "./messages.ts"
+import { buttonClass } from "./ui/Button.ts"
+import { HeaderBar } from "./ui/HeaderBar.ts"
+import { Segmented } from "./ui/Segmented.ts"
 
 /** What a mark can say: an agent's attention, a bot's state, or a plain terminal. */
 export type MarkKind = Attention | BotState | "terminal"
@@ -38,11 +41,7 @@ const words = ["Nothing", "One", "Two", "Three", "Four", "Five", "Six", "Seven",
 /** A count as a word, capitalised, for a sentence's first beat. */
 export const countWord = (n: number): string => words[n] ?? String(n)
 
-/**
- * A view's header: one row, never two. The title takes its width and
- * ellipsizes; the mono meta after it gives way first; controls sit at the
- * right. On a phone the same row is the app bar, with its back link.
- */
+/** A view's header: the HeaderBar primitive (ui/HeaderBar.ts). */
 export const Bar = <M>(
   h: Html.H<M>,
   options: {
@@ -51,54 +50,19 @@ export const Bar = <M>(
     readonly back?: { readonly href: string; readonly label: string } | null
     readonly controls?: View.Children<M, never>
   },
-) =>
-  h.header.class("bar").children(
-    options.back
-      ? h.a
-          .class("bar-back")
-          .attr("href", options.back.href)
-          .attr("aria-label", options.back.label)
-          .children(h.span.class("bar-back-text").children(options.back.label))
-      : false,
-    // The meta shows only where it has room for a dozen characters; the title's tooltip always carries it.
-    h.h1
-      .class("bar-title")
-      .attr("title", options.meta && options.meta.length > 0 ? `${options.title} · ${options.meta.join(" · ")}` : options.title)
-      .children(options.title),
-    options.meta && options.meta.length > 0
-      ? h.p.class("bar-meta").attr("title", options.meta.join(" · ")).children(h.span.class("bar-meta-text").children(options.meta.join(" · ")))
-      : h.span.class("bar-spacer"),
-    options.controls && options.controls.length > 0
-      ? h.div.class("bar-controls").children(options.controls)
-      : false,
-  )
+) => HeaderBar(h, { title: options.title, ...(options.meta ? { meta: options.meta } : {}), back: options.back ?? null, ...(options.controls ? { controls: options.controls } : {}) })
 
 /** A small segmented toggle of links, for the views of one thing. */
 export const Seg = <M>(
   h: Html.H<M>,
   label: string,
   items: ReadonlyArray<{ readonly href: string; readonly label: string; readonly on: boolean; readonly count?: number }>,
-) =>
-  h.nav
-    .class("seg")
-    .attr("aria-label", label)
-    .children(
-      items.map((item) =>
-        h.a
-          .class("seg-item", item.on && "seg-on")
-          .attr("href", item.href)
-          .attr("aria-current", item.on ? "page" : undefined)
-          .children(
-            item.label,
-            item.count !== undefined && item.count > 0 ? h.span.class("seg-count").children(String(item.count)) : false,
-          ),
-      ),
-    )
+) => Segmented(h, { label, items })
 
-/** The "⋯" button that opens a thing's menu at the button. */
+/** The "⋯" button that opens a thing's menu at the button: a 28px square in the button family. */
 export const MoreButton = <M>(h: Html.H<M>, label: string, open: (x: number, y: number) => M, extra?: string) =>
   h.button
-    .class("icon", "more", extra)
+    .class("more", extra ?? false, buttonClass("icon"))
     .attr("type", "button")
     .attr("aria-label", label)
     .attr("aria-haspopup", "menu")
@@ -111,32 +75,15 @@ export const Plus = <M>(h: Html.H<M>) => h.span.class("plus").attr("aria-hidden"
 /**
  * The square "+" that opens the new-agent dialog, with its shortcut in a
  * tooltip. It is the same everywhere: the rail's foot, its folded strip,
- * and the app bars of Now and Agents on a phone.
+ * and the app bars of Now and Agents on a phone. 28px, the button family.
  */
 export const NewAgentButton = (h: Html.H<AppMessage>, extra?: string) =>
   h.button
-    .class("icon new-agent", extra)
+    .class("new-agent has-tip relative", extra ?? false, buttonClass("icon"), "border-outline text-strong")
     .attr("type", "button")
     .attr("aria-label", "New agent")
     .attr("aria-keyshortcuts", "Meta+O Control+O")
     .on("click", AppMessage.OpenedCreator({ kind: "last", path: "" }))
-    .children(Plus(h), h.span.class("tip tip-up").attr("aria-hidden", "true").children("New agent · ", h.kbd.children("⌘O")))
+    .children(Plus(h), h.span.class("tip tip-up right-0 left-auto").attr("aria-hidden", "true").children("New agent · ", h.kbd.children("⌘O")))
 
-/** A switch: a checkbox drawn as a track, with its label. */
-export const Switch = <M>(
-  h: Html.H<M>,
-  options: { readonly on: boolean; readonly label: string; readonly message: M; readonly hint?: string },
-) =>
-  h.label.class("switch").children(
-    h.input
-      .attr("type", "checkbox")
-      .attr("role", "switch")
-      .class("switch-input")
-      .checked(options.on)
-      .on("change", options.message),
-    h.span.class("switch-track").attr("aria-hidden", "true"),
-    h.span.class("switch-text").children(
-      h.span.class("switch-label").children(options.label),
-      options.hint ? h.span.class("switch-hint").children(options.hint) : false,
-    ),
-  )
+export { Switch } from "./ui/Switch.ts"
