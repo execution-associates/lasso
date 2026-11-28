@@ -49,15 +49,27 @@ export type TerminalNotice = {
   readonly reason: string
 }
 
-/** The body of `POST /api/agents`: start Claude Code in a folder with a prompt. */
+/**
+ * The body of `POST /api/agents`: start Claude Code on a repository with a
+ * prompt. `checkout` says where it works: in the repository itself (`none`,
+ * the default) or in a git worktree of its own on a new branch (`worktree`).
+ */
 export const StartAgent = Schema.Struct({
   cwd: Schema.String,
   prompt: Schema.String,
+  checkout: Schema.optional(Schema.Literals(["none", "worktree"])),
 })
 export type StartAgent = typeof StartAgent.Type
 
 /** A terminal lasso started carries this label; its value is the kind. */
 export const kindLabel = "lasso.kind"
+/** The repository's name, which groups its agents. */
+export const projectLabel = "lasso.project"
+/** The repository an agent's checkout was made from. */
+export const repoLabel = "lasso.repo"
+/** The agent's own worktree, when it has one, and the branch made for it. */
+export const checkoutLabel = "lasso.checkout"
+export const branchLabel = "lasso.branch"
 
 /**
  * The body of `POST /api/answer`: pick one option of the question a terminal

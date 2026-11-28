@@ -65,7 +65,9 @@ The work spans three repositories:
 ### Agents and checkouts
 
 - [ ] Start an agent: project, checkout, prompt, model profile, labels
-- [ ] Checkout providers behind one interface: git worktree, jj workspace, ovnfs
+- [x] Checkouts behind one interface, with git worktrees: an agent starts on a new branch in its own folder, and closing it removes the worktree only when it holds no uncommitted change and no unmerged commit (10 server tests)
+- [x] Lasso answers Claude Code's folder-trust dialog in worktrees it made; elsewhere `POST /api/trust` is the person's action
+- [ ] jj workspace and ovnfs providers
 - [ ] Spike ovnfs with jj on the lasso repo; measure create time and what a dependency install does to open checkouts
 - [ ] Park, resume and close; restore a parked agent's conversation
 - [ ] Machines: add, list, and start agents on another machine

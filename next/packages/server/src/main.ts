@@ -1,9 +1,10 @@
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
 import { join, normalize } from "node:path"
-import { isAbsolute } from "node:path"
+import { basename, isAbsolute } from "node:path"
 import type { AnswerQuestion, StartAgent, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { accessFromEnv, accessHeader } from "./access.ts"
+import { CheckoutError, checkoutName, createCheckout, removeCheckout } from "./checkouts.ts"
 import { FleetWatch } from "./fleet.ts"
 import { refuse } from "./guard.ts"
 import { listProjects } from "./projects.ts"
@@ -80,14 +81,27 @@ async function startAgent(request: Request): Promise<Response> {
   if (prompt === "") return json({ error: "the prompt is empty" }, 400)
   const hc = fleet.client()
   if (!hc) return json({ error: "herdr-core is not connected" }, 503)
+  const kind = body.checkout === "worktree" ? "worktree" : "none"
   try {
-    const ran = await hc.call<{ address?: string; terminal?: { address: string } }>(
-      "terminal.run",
-      { argv: ["claude", prompt], cwd, labels: { "lasso.kind": "agent" } },
-    )
-    return json({ address: ran.address ?? ran.terminal?.address ?? null })
+    const checkout = await createCheckout(kind, cwd, checkoutName(prompt))
+    const labels: Record<string, string> = {
+      "lasso.kind": "agent",
+      "lasso.project": basename(checkout.repo),
+      "lasso.repo": checkout.repo,
+    }
+    if (checkout.kind === "worktree") {
+      labels["lasso.checkout"] = checkout.path
+      if (checkout.branch) labels["lasso.branch"] = checkout.branch
+    }
+    const ran = await hc.call<{ address?: string }>("terminal.run", {
+      argv: ["claude", prompt],
+      cwd: checkout.path,
+      labels,
+    })
+    return json({ address: ran.address ?? null, checkout: checkout.path })
   } catch (error) {
-    return json({ error: error instanceof Error ? error.message : "could not start" }, 502)
+    const status = error instanceof CheckoutError ? 400 : 502
+    return json({ error: error instanceof Error ? error.message : "could not start" }, status)
   }
 }
 
@@ -124,6 +138,54 @@ async function answerQuestion(request: Request): Promise<Response> {
   }
 }
 
+// Claude Code asks whether to trust a folder it has not run in before, with
+// "No, exit" selected. Down then Enter picks "Yes, I trust this folder", and
+// only while the terminal is blocked on exactly that dialog.
+const trustMessage = "trust this folder"
+
+async function trustFolder(address: string): Promise<{ ok: boolean; error?: string }> {
+  const terminal = fleet.snapshot().terminals.find((one) => one.address === address)
+  const status = terminal?.status
+  if (!terminal?.live || status?.state !== "blocked" || status.msg !== trustMessage) {
+    return { ok: false, error: "that dialog is no longer on screen" }
+  }
+  const hc = fleet.client()
+  if (!hc) return { ok: false, error: "herdr-core is not connected" }
+  try {
+    await hc.call("terminal.keys", { terminal: address, keys: ["down", "enter"] })
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "could not answer" }
+  }
+}
+
+// A worktree lasso made is a copy of a repository the person chose to start an
+// agent on, so lasso answers the trust dialog there itself, once per terminal.
+// In any other folder the dialog waits for the person.
+const trustTries = new Map<string, number>()
+fleet.watch((current) => {
+  for (const terminal of current.terminals) {
+    const tries = trustTries.get(terminal.address) ?? 0
+    if (
+      terminal.live &&
+      terminal.status?.state === "blocked" &&
+      terminal.status.msg === trustMessage &&
+      terminal.labels["lasso.checkout"] !== undefined &&
+      terminal.cwd === terminal.labels["lasso.checkout"] &&
+      tries < 3
+    ) {
+      trustTries.set(terminal.address, tries + 1)
+      // The dialog is reported a moment before it takes keys, and a key sent
+      // too early is lost, so wait, and look again in case it was.
+      setTimeout(() => void trustFolder(terminal.address), 600)
+      setTimeout(() => {
+        const still = fleet.snapshot().terminals.find((one) => one.address === terminal.address)
+        if (still?.status?.msg === trustMessage) void trustFolder(terminal.address)
+      }, 3000)
+    }
+  }
+})
+
 // Ends a terminal's program and removes its record. A terminal that has
 // already finished is only removed.
 async function closeTerminal(request: Request): Promise<Response> {
@@ -140,7 +202,20 @@ async function closeTerminal(request: Request): Promise<Response> {
   try {
     if (terminal.live) await hc.call("terminal.kill", { terminal: terminal.address })
     await hc.call("terminal.rm", { terminal: terminal.address }).catch(() => undefined)
-    return json({ ok: true })
+    // Its worktree goes with it only when nothing would be lost; otherwise it
+    // stays and the answer says what it still holds.
+    const path = terminal.labels["lasso.checkout"]
+    const repo = terminal.labels["lasso.repo"]
+    if (!path || !repo) return json({ ok: true })
+    const checkout = await removeCheckout({
+      path,
+      repo,
+      branch: terminal.labels["lasso.branch"] ?? null,
+    }).catch((error: unknown) => ({
+      removed: false,
+      reason: error instanceof Error ? error.message : "could not check the checkout",
+    }))
+    return json({ ok: true, checkout: { path, ...checkout } })
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : "could not close" }, 502)
   }
@@ -214,6 +289,11 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       }
       if (url.pathname === "/api/terminals/close" && request.method === "POST") {
         return closeTerminal(request)
+      }
+      if (url.pathname === "/api/trust" && request.method === "POST") {
+        const body = (await request.json().catch(() => ({}))) as { terminal?: unknown }
+        const answer = await trustFolder(String(body.terminal ?? ""))
+        return json(answer, answer.ok ? 200 : 409)
       }
       if (url.pathname === "/api/answer" && request.method === "POST") {
         return answerQuestion(request)
