@@ -32,5 +32,18 @@ export function openStore(path?: string): Database {
       value TEXT NOT NULL
     );
   `)
+  // Columns added since the table was first made. Adding one twice fails, which
+  // is how an existing database says it already has it.
+  for (const column of [
+    "sandbox INTEGER NOT NULL DEFAULT 0",
+    "forwards TEXT NOT NULL DEFAULT '[]'",
+    "env TEXT NOT NULL DEFAULT '{}'",
+  ]) {
+    try {
+      db.exec(`ALTER TABLE bots ADD COLUMN ${column}`)
+    } catch {
+      // Already there.
+    }
+  }
   return db
 }

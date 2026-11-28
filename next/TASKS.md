@@ -78,7 +78,10 @@ The work spans three repositories:
 - [x] The supervisor starts bots every five seconds, resumes the conversation after a crash, starts fresh when a resume dies at once, backs off 2s to 60s, and confirms the development-channel warning. Seen with a real session: killed, back in about ten seconds with `--continue`
 - [ ] A bot's gate token and parley token: where they live and how the launch gets them
 - [x] Spike: an isb sandbox is a herdr-core machine (`hc machine add --via 'isb exec -i -u dev -l <sandbox> -- sh -c' --install`); its terminals appear in the fleet and take typing through lasso with no lasso changes
-- [ ] Run a bot in an isb sandbox with its own herdr-core, added as a machine: Claude Code signed in inside it, the channel binary, the gate token
+- [x] A bot can be marked `sandbox`: lasso makes an isb container holding only its folder, installs Claude Code and herdr-core in it, adds it as a machine and runs the bot there (39 s the first time, seen for real). Only the loopback ports named in `forwards` reach this machine
+- [x] A bot's `env` holds references (`op://…`, `env:NAME`), resolved at each launch and never stored, logged or returned
+- [ ] A sandboxed bot signed in: it needs `CLAUDE_CODE_OAUTH_TOKEN` (or another credential) as an `env` reference; without one it stops at Claude Code's first-run screens
+- [ ] Narrow a bot sandbox's egress to what it needs
 - [ ] Relaunch after a reboot: `lasso-next.service` starts after the user session and the supervisor does the rest (not yet tried with a real reboot)
 - [ ] Bot page: threads in front, terminal behind, setup
 - [ ] Liveness and alerts

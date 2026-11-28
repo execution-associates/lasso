@@ -130,6 +130,19 @@ export const BotSpec = Schema.Struct({
   args: Schema.Array(Schema.String),
   /** Whether lasso starts it and brings it back when it is gone. */
   autostart: Schema.Boolean,
+  /**
+   * Run it in an isb sandbox that holds only its folder. Lasso makes the
+   * sandbox and sets `machine` itself.
+   */
+  sandbox: Schema.Boolean,
+  /** Loopback ports of this machine the sandbox may reach: its channel, its gateway. */
+  forwards: Schema.Array(Schema.Number),
+  /**
+   * Environment for the bot's process. A value is a reference, never a secret:
+   * `op://vault/item/field` is read from 1Password at each launch, `env:NAME`
+   * comes from lasso's own environment, and anything else is taken as written.
+   */
+  env: Schema.Record(Schema.String, Schema.String),
 })
 export type BotSpec = typeof BotSpec.Type
 
