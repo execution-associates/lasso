@@ -359,3 +359,17 @@ export const Provider = Schema.Struct({
   models: Schema.Array(ProviderModel),
 })
 export type Provider = typeof Provider.Type
+
+/**
+ * `GET /api/naming` and `PUT /api/naming`: how lasso names a new agent (from
+ * its prompt) and a new terminal (from its command and folder) when no title
+ * was given. `model` is a gateway model, `<provider>/<model id>`, asked first;
+ * `fallback` is what is asked when there is none or it fails.
+ */
+export const NamingSettings = Schema.Struct({
+  model: Schema.NullOr(Schema.String),
+  fallback: Schema.Literals(["claude", "none"]),
+  agents: Schema.Boolean,
+  terminals: Schema.Boolean,
+})
+export type NamingSettings = typeof NamingSettings.Type

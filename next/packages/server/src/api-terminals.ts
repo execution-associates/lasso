@@ -14,6 +14,7 @@ import {
   DialogError,
   type DialogDeps,
 } from "./dialogs.ts"
+import { nameable, trivialCommand } from "./naming.ts"
 import { machineOf, type Transcripts } from "./transcript.ts"
 
 export interface TerminalDeps {
@@ -29,6 +30,11 @@ export interface TerminalDeps {
   ) => void
   /** Pauses between keys; tests make it instant. */
   readonly sleep?: (ms: number) => Promise<void>
+  /** Names a terminal started with a command and no title (`naming.ts`). */
+  readonly naming?: {
+    readonly settings: () => { readonly terminals: boolean }
+    readonly later: (address: string, command: string, cwd: string) => Promise<void>
+  }
 }
 
 const S = Schema
@@ -142,6 +148,11 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         const labels: Record<string, string> = { "lasso.kind": "terminal", "lasso.by": "you" }
         if (command !== "") labels["lasso.command"] = command
         if (title !== "") labels["lasso.title"] = title
+        // No title: a trivial command is its own name, any other is named in
+        // the background once it runs.
+        const naming = title === "" && deps.naming?.settings().terminals ? deps.naming : undefined
+        const plain = naming ? trivialCommand(command) : undefined
+        if (plain) labels["lasso.title"] = plain
         const params: Record<string, unknown> = { labels }
         if (args.parent) {
           const parent = find(args.parent)
@@ -164,6 +175,9 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         params.argv =
           command !== "" ? ["sh", "-c", command] : machine === null ? ["bash", "-l"] : []
         const ran = await deps.runProgram(params)
+        if (ran.address && naming && !plain && nameable(command)) {
+          void naming.later(ran.address, command, cwd)
+        }
         return { address: ran.address ?? null }
       },
     }),
