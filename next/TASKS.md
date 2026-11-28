@@ -31,8 +31,8 @@ The work spans three repositories:
 - [x] Effect UI app with a fleet strip and a live xterm.js terminal
 - [x] Watch terminals lasso did not start, scaled to fit, until the person takes one over, so looking never resizes them
 - [x] Reconnect a terminal when its stream drops or the terminal restarts, 0.5s to 5s apart; the fleet stream recovers and says when herdr-core is not connected
-- [x] UI split into `App`, `now/Now`, `deck/Deck`, `deck/Strip` and one file per route under `pages/`, the rules pure in `domain/` (74 UI tests: `bun run test` in `packages/ui`, vitest with happy-dom)
-- [x] URLs on Effect UI's router: `/` Now, `/t/<address>` a terminal, `/bots`, `/bots/<name>`, `/machines`; reload, Back and Forward work
+- [x] UI split into `App`, `now/Now`, `deck/Deck`, `deck/Strip` and one file per route under `pages/`, the rules pure in `domain/` (109 UI tests: `bun run test` in `packages/ui`, vitest with happy-dom)
+- [x] URLs on Effect UI's router: `/` Now, `/t/<address>` a terminal, `/bots`, `/bots/<name>`, `/machines`, `/models`; reload, Back and Forward work
 - [x] Tests for the frame codec, the fleet's event handling and the guard (32 server tests in all)
 - [x] oxlint and oxfmt for lint and format
 - [x] mise tasks: install, check, test, format, build, deploy
@@ -44,7 +44,8 @@ The work spans three repositories:
 - [x] Model profiles with fallbacks for the session, subagents and the small/fast model, replacing the subagent-models mod (`next/mod`, configured in `~/.config/lasso/models.json`)
 - [x] `lasso:<name>` agents on gateway models, the gateway sign-in pane and `/lasso` (`login`, `logout`, `status`, `profile <name>`)
 - [x] Channel tools (`mcp__parley__*`) described not deferred
-- [ ] Settings screen for `models.json` (schema: `next/mod/models.schema.json`)
+- [x] Models screen (`/models`) over `GET/PUT /api/models`: the profile in force, each profile's three chains (add, remove, reorder by button or Alt+Up/Alt+Down), new and delete profile, the subagent types, the gateway URL; Save sends all of it and shows the server's refusal in its own words
+- [ ] `PUT /api/models` keeps only a profile's three chains, so any other key a profile holds in `models.json` is dropped by a save
 - [ ] Try the mod against the hosted gateway and real Anthropic failures (verified against a fake gateway only)
 - [ ] Send questions and permission prompts to the Now queue and type the answer back
 - [ ] Checkouts through the mod's `vcs.isolate` and `vcs.release` hooks
@@ -60,7 +61,8 @@ The work spans three repositories:
 - [ ] Multi-question dialogs
 - [x] Working and quiet lists
 - [x] Close on finished cards and quiet rows, only for terminals lasso started
-- [ ] Park for idle agents; "seen" kept on the server, not per browser
+- [x] Seen marks kept on the server: loaded at start, marked when a terminal goes on stage or a card is dismissed (the card goes at once and comes back if the mark fails), read again every 15 s while the page is in view
+- [x] Park beside Close on finished cards and quiet rows of lasso's own agents, and Park all quiet; a Parked list under Quiet, folded with its count, with Resume and Forget
 - [x] Start an agent from a folder and a prompt
 - [x] Pick the project by name from a filtered list, or type a path; the last one is remembered per browser
 - [x] Start in the repository or in a worktree of its own, remembered per project; a close that keeps the worktree says why
@@ -74,7 +76,6 @@ The work spans three repositories:
 - [x] Phone width: thumb-sized cards and targets on Now, a strip that scrolls, no peeks
 - [x] Changes API: branch, changed files and diff for a terminal's folder, on any machine (`GET /api/changes`)
 - [x] Changes face beside Terminal (`Alt+C`): branch, files and diff, read again after each turn, the terminal still connected underneath
-- [ ] `GET /api/changes` answers `diff` and the file list base64-encoded on the dev server, so the face shows nothing readable until the server decodes them
 - [ ] Files and Browser faces
 - [ ] Layouts beyond focus and peek (tiles), kept per project
 
@@ -87,7 +88,7 @@ The work spans three repositories:
 - [ ] ovnfs as an opt-in for short, disposable work, with its rules enforced: the folder frozen while a checkout is open, the daemon supervised, work brought back with `apply --branch`
 - [x] ovnfs and jj measured in a VM (`docs/spikes/ovnfs-jj.md`). Git worktrees stay the default: 0.7 s to create, a crash loses nothing. ovnfs creates a checkout in 60 ms with dependencies shared, but killing its daemon lost the last second of writes and left every process in a checkout dead, and a dependency reinstall in the main folder emptied `node_modules` in every open checkout. jj workspaces cost the same as worktrees
 - [x] Park and resume on the server: a parked agent's terminal ends and it comes back with `claude --continue` in its folder, on its machine (`/api/terminals/park`, `/api/parked`); seen marks shared by every browser (`/api/seen`). 42 server tests
-- [ ] Park, resume and shared seen marks in the UI
+- [ ] A resume whose `claude --continue` ends at once (no conversation in the folder) has already taken the agent off the parked list, so it is lost; put it back when the new terminal dies straight away
 - [x] Machines API: list, add an ssh machine, remove
 - [x] Machines screen: list with state, add by ssh target, remove; sandboxes listed apart
 - [ ] Start agents on another machine
@@ -106,6 +107,7 @@ The work spans three repositories:
 - [ ] The native sandbox does not start on titan: "nested userns is capability-restricted", which is Ubuntu's AppArmor limit on unprivileged user namespaces. It fails closed (every command errors, nothing runs unsandboxed). It needs an AppArmor profile for bubblewrap before any bot can use it
 - [ ] Relaunch after a reboot: `lasso-next.service` starts after the user session and the supervisor does the rest (not yet tried with a real reboot)
 - [x] Bots screen and bot page: state, where it runs, Start, Stop, Delete, a form for a new bot and for its settings, its terminal on stage
+- [x] Bot form: a machine picker (this machine or one herdr-core reaches, off while sandboxed), the shell sandbox and its hosts, and whether it loads only its own folder's MCP servers
 - [ ] Bot page: threads in front of the terminal
 - [ ] Liveness and alerts
 - [ ] Migrate the running bots, one at a time with a way back: host bots first (jessica, stub, clem, ledger, exa), then the sandboxed ones. Each needs its parley bot and token, its gate agent and grants, its jobs moved to parley, and its secrets reachable at launch (today they are in each bot's fnox store)

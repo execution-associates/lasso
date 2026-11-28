@@ -211,23 +211,30 @@ kbd {
   min-width: 100%;
   padding: 4px 0;
   font: 13px/1.5 var(--font-mono);
+  tab-size: 4;
 }
 
+/* Each line is opaque, so its sign can stay put over it. */
 .diff-line {
   padding: 0 14px 0 0;
+  background: var(--surface);
   white-space: pre;
 }
 
+/* Stays at the edge while a long line scrolls, so added and removed still read. */
 .diff-sign {
+  position: sticky;
+  left: 0;
   display: inline-block;
   width: 3ch;
+  background: inherit;
   color: var(--muted);
   text-align: center;
   user-select: none;
 }
 
 .diff-added {
-  background: color-mix(in srgb, var(--done) 13%, transparent);
+  background: color-mix(in srgb, var(--done) 13%, var(--surface));
 }
 
 .diff-added .diff-sign {
@@ -235,7 +242,7 @@ kbd {
 }
 
 .diff-removed {
-  background: color-mix(in srgb, var(--error) 13%, transparent);
+  background: color-mix(in srgb, var(--error) 13%, var(--surface));
 }
 
 .diff-removed .diff-sign {
@@ -1399,10 +1406,12 @@ a.list-open:hover {
     padding: 0 12px;
   }
 
+  /* Three links would leave the terminals no room, so they scroll with them, at the end. */
   .strip-end {
-    right: -8px;
-    margin: -4px -8px -4px auto;
-    padding: 0 8px 0 12px;
+    position: static;
+    margin: 0 0 0 auto;
+    padding: 0;
+    box-shadow: none;
   }
 
   /* The machine's name is the first thing to go where room is short. */
@@ -1434,8 +1443,13 @@ a.list-open:hover {
     padding: 14px;
   }
 
-  .card-actions {
-    flex-direction: column;
+  /* Each action a row of its own, the two quiet ones sharing the last. */
+  .card-actions > .action {
+    flex: 1 1 100%;
+  }
+
+  .card-actions > .action-quiet {
+    flex: 1 1 40%;
   }
 
   .action,
@@ -1502,6 +1516,90 @@ a.list-open:hover {
 
   kbd {
     display: none;
+  }
+
+  .now-subaction,
+  .now-fold {
+    min-height: 44px;
+  }
+
+  .now-subhead {
+    align-items: center;
+  }
+
+  /* What it is on one line, what to do with it on the next. */
+  .parked-row {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    padding-bottom: 4px;
+  }
+
+  .parked-what {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    row-gap: 0;
+    min-height: 44px;
+  }
+
+  .parked-what .row-text {
+    flex-basis: 100%;
+    padding-left: 17px;
+    white-space: normal;
+  }
+
+  .parked-ago {
+    order: -1;
+  }
+
+  .parked-what .dot {
+    order: -3;
+  }
+
+  .parked-what .row-who {
+    order: -2;
+  }
+
+  .models-active,
+  .models-gateway,
+  .models-new,
+  .chain-add {
+    max-width: none;
+  }
+
+  .profile-head {
+    flex-wrap: wrap;
+  }
+
+  .profile-head > .action-quiet {
+    margin-left: auto;
+  }
+
+  /* The model on one line, what to do with it on the next. */
+  .chain-row {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    padding: 6px 0 0 4px;
+  }
+
+  .chain-id {
+    flex-basis: calc(100% - 52px);
+  }
+
+  .chain-button {
+    min-height: 44px;
+    padding: 0 14px;
+  }
+
+  .agent-row {
+    grid-template-columns: minmax(0, 1fr);
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .models-save {
+    flex-wrap: wrap;
+    margin: 0 -12px -32px;
+    padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
   }
 
   .page {

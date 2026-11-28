@@ -677,7 +677,7 @@ export const Now = Html.component({
                   .class("row-text parked-confirm")
                   .children(`Forget ${parked.title}? Its conversation stays in its folder.`)
               : [
-                  h.span.class("row-text").children(parked.summary ?? "No summary."),
+                  h.span.class("row-text").children(parked.summary ?? ""),
                   h.span.class("parked-ago").children(ago(model.now, parked.parkedMs)),
                 ],
           ),
