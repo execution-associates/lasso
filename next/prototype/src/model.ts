@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { MenuAt } from "./shell/Menu.ts"
+import { MenuAt } from "./ui/Menu.ts"
 import { AppRoute } from "./routes.ts"
 import { World } from "./domain/world.ts"
 import { builtInThemes, Texture, ThemeDef } from "./domain/themes.ts"

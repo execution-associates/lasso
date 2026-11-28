@@ -1,12 +1,19 @@
 import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { agents, isBot, machineOf } from "../domain/fleet.ts"
-import { agoLong } from "../domain/time.ts"
 import { type KindDef, notifyKinds } from "../domain/notify.ts"
 import { AppMessage, type Chain } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
 import { botRoute, href, type SettingsSection, settingsRoute } from "../routes.ts"
-import { Bar, Mark, Switch } from "../ui.ts"
+import { Bar, Mark, type MarkKind, Switch } from "../ui.ts"
+import { Tag } from "../ui/Badge.ts"
+import { Button } from "../ui/Button.ts"
+import { cx } from "../ui/cx.ts"
+import { fieldClass } from "../ui/Field.ts"
+import { Form, FormRow, Hint } from "../ui/FormRow.ts"
+import { Intro, Panel, PanelStack } from "../ui/Panel.ts"
+import { List } from "../ui/Row.ts"
+import { Table, Trunc } from "../ui/Table.ts"
 import { Appearance } from "./Appearance.ts"
 
 const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: string; readonly blurb: string }> = [
@@ -27,6 +34,44 @@ const chains: ReadonlyArray<{ readonly id: Chain; readonly label: string; readon
 const tokens = (n: number | undefined) =>
   n === undefined ? "" : n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n / 1024)}K`
 
+const muted = (h: Html.H<AppMessage>, text: string, extra?: string) => h.span.class("text-12 text-muted", extra ?? false).children(text)
+const mono = (h: Html.H<AppMessage>, text: string) => h.span.class("font-mono text-12 text-strong").children(text)
+
+/** A status: its mark, then its words, on one line. */
+const State = (h: Html.H<AppMessage>, kind: MarkKind | null, ...text: View.Children<AppMessage, never>) =>
+  h.span.class("state inline-flex items-center gap-2 whitespace-nowrap").children(kind === null ? false : Mark(h, kind), ...text)
+
+/** An add-a-thing form: one form row, the field and its button beside each other. */
+const AddForm = (
+  h: Html.H<AppMessage>,
+  options: {
+    readonly label: string
+    readonly id: string
+    readonly submit: AppMessage
+    readonly field: View.Input<AppMessage, never>
+    readonly button: string
+    readonly ok: boolean
+    readonly hint?: string
+  },
+) =>
+  h.form
+    .class("inline-form border-t border-line pt-3")
+    .on("submit", options.submit, { preventDefault: true })
+    .children(
+      Form(
+        h,
+        FormRow(
+          h,
+          { label: options.label, for: options.id },
+          h.div.class("inline-form-row flex w-full max-w-field min-w-0 items-center gap-2").children(
+            options.field,
+            Button(h, { label: options.button, type: "submit" }).disabled(!options.ok),
+          ),
+          options.hint ? Hint(h, options.hint) : false,
+        ),
+      ),
+    )
+
 /** The sample a Test names: a new agent's first prompt. */
 const namingSample = "The file viewer still follows a process-wide host. Make it per tab, like the terminal, and drop the global if nothing needs it."
 
@@ -38,66 +83,60 @@ const namingSample = "The file viewer still follows a process-wide host. Make it
 const Naming = (h: Html.H<AppMessage>, model: AppModel, known: ReadonlyArray<string>) => {
   const naming = model.world.naming
   const test = naming.test
-  return h.section.class("setup-section").attr("aria-label", "Naming").children(
-    h.div.class("section-head").children(
-      h.h2.class("section-label").children("Naming"),
-      h.span.class("muted small").children("Lasso's own errands: the titles of new agents and terminals."),
-    ),
-    h.dl.class("dl").children(
-      h.div.class("dl-row").children(
-        h.dt.children(h.label.attr("for", "naming-model").children("Ask first")),
-        h.dd.children(
-          h.select
-            .id("naming-model")
-            .class("field naming-field")
-            .on("change", ({ value }) => AppMessage.PickedNamingModel({ model: value }))
-            .children(
-              h.option.attr("value", "").selected(naming.model === "").children("No model: the CLIs only"),
-              known.map((id) => h.option.key(id).attr("value", id).selected(naming.model === id).children(id)),
-            ),
-        ),
+  return Panel(
+    h,
+    { title: "Naming", description: "Lasso's own errands: the titles of new agents and terminals." },
+    Form(
+      h,
+      FormRow(
+        h,
+        { label: "Ask first", for: "naming-model" },
+        h.select
+          .id("naming-model")
+          .class(fieldClass("naming-field max-w-field"))
+          .on("change", ({ value }) => AppMessage.PickedNamingModel({ model: value }))
+          .children(
+            h.option.attr("value", "").selected(naming.model === "").children("No model: the CLIs only"),
+            known.map((id) => h.option.key(id).attr("value", id).selected(naming.model === id).children(id)),
+          ),
       ),
-      h.div.class("dl-row").children(
-        h.dt.children(h.label.attr("for", "naming-fallback").children("Then")),
-        h.dd.children(
-          h.select
-            .id("naming-fallback")
-            .class("field naming-field")
-            .on("change", ({ value }) => AppMessage.PickedNamingFallback({ fallback: value === "none" ? "none" : "clis" }))
-            .children(
-              h.option.attr("value", "clis").selected(naming.fallback === "clis").children("claude -p, then codex, opencode, omp, pi"),
-              h.option.attr("value", "none").selected(naming.fallback === "none").children("Nothing: leave the default name"),
-            ),
-        ),
+      FormRow(
+        h,
+        { label: "Then", for: "naming-fallback" },
+        h.select
+          .id("naming-fallback")
+          .class(fieldClass("naming-field max-w-field"))
+          .on("change", ({ value }) => AppMessage.PickedNamingFallback({ fallback: value === "none" ? "none" : "clis" }))
+          .children(
+            h.option.attr("value", "clis").selected(naming.fallback === "clis").children("claude -p, then codex, opencode, omp, pi"),
+            h.option.attr("value", "none").selected(naming.fallback === "none").children("Nothing: leave the default name"),
+          ),
       ),
-      h.div.class("dl-row").children(
-        h.dt.children("Name"),
-        h.dd.class("naming-what").children(
+      FormRow(
+        h,
+        { label: "Name" },
+        h.div.class("naming-what flex flex-col gap-2 py-1").children(
           Switch(h, { on: naming.agents, label: "New agents, from their prompt", message: AppMessage.ToggledNaming({ what: "agents" }) }),
           Switch(h, { on: naming.terminals, label: "Terminals, from their command and folder", message: AppMessage.ToggledNaming({ what: "terminals" }) }),
         ),
       ),
-      h.div.class("dl-row").children(
-        h.dt.children("Test"),
-        h.dd.class("naming-test").children(
-          h.button
-            .class("button button-small")
-            .attr("type", "button")
-            .disabled(test?.running === true)
-            .on("click", AppMessage.ClickedTestNaming())
-            .children(test?.running ? "Naming…" : "Name a sample"),
-          h.span.class("naming-result").attr("role", "status").children(
-            test === null
-              ? h.span.class("muted small").attr("title", namingSample).children("Names a sample prompt and shows how long it took.")
-              : test.running
-                ? h.span.class("muted small").children(`Asking ${test.by}…`)
-                : test.by === ""
-                  ? h.span.class("muted small").children("Nothing to ask: agents keep their default names.")
-                  : [
-                      h.span.class("naming-title").children(`"${test.title}"`),
-                      h.span.class("muted small mono").children(` ${test.by} · ${test.ms < 1000 ? `${test.ms} ms` : `${(test.ms / 1000).toFixed(1)} s`}`),
-                    ],
-          ),
+      FormRow(
+        h,
+        { label: "Test", hook: "naming-test" },
+        Button(h, { label: test?.running ? "Naming…" : "Name a sample" })
+          .disabled(test?.running === true)
+          .on("click", AppMessage.ClickedTestNaming()),
+        h.span.class("naming-result flex min-w-0 flex-wrap items-baseline gap-x-2").attr("role", "status").children(
+          test === null
+            ? h.span.class("text-12 text-muted").attr("title", namingSample).children("Names a sample prompt and shows how long it took.")
+            : test.running
+              ? muted(h, `Asking ${test.by}…`)
+              : test.by === ""
+                ? muted(h, "Nothing to ask: agents keep their default names.")
+                : [
+                    h.span.class("naming-title text-13 text-strong").children(`"${test.title}"`),
+                    muted(h, ` ${test.by} · ${test.ms < 1000 ? `${test.ms} ms` : `${(test.ms / 1000).toFixed(1)} s`}`, "font-mono"),
+                  ],
         ),
       ),
     ),
@@ -109,134 +148,114 @@ const Models = (h: Html.H<AppMessage>, model: AppModel) => {
   const known = model.world.providers.flatMap((provider) =>
     provider.models.map((one) => `${provider.name}/${one.id}`),
   )
-  return h.div.class("settings-body").children(
-    h.section.class("setup-section").children(
-      h.div.class("section-head").children(
-        h.h2.class("section-label").children("Profiles"),
-        h.span.class("muted small").children("Each chain is asked in order: the next model serves when one cannot."),
-      ),
-      h.div.class("profiles").children(
+  return PanelStack(
+    h,
+    Panel(
+      h,
+      { title: "Profiles", description: "Each chain is asked in order: the next model serves when one cannot." },
+      h.div.class("profiles flex flex-col gap-3").children(
         Object.entries(settings.profiles).map(([name, profile]) => {
           const active = settings.active === name
-          return h.article.key(name).class("profile", active && "profile-on").children(
-            h.header.class("profile-head").children(
-              h.h3.class("profile-name").children(name),
-              active
-                ? h.span.class("tag tag-on").children("Default")
-                : h.button
-                    .class("link-button")
-                    .attr("type", "button")
-                    .on("click", AppMessage.MadeDefault({ profile: name }))
-                    .children("Make default"),
-              
-              h.span.class("profile-users muted small").children(
-                (() => {
-                  const users = model.world.bots.filter((bot) => (bot.profile ?? settings.active) === name)
-                  return users.length === 0 ? "No bots" : `Used by ${users.map((bot) => bot.name).join(", ")}`
-                })(),
+          const users = model.world.bots.filter((bot) => (bot.profile ?? settings.active) === name)
+          return h.article
+            .key(name)
+            .class("profile flex flex-col gap-3 border p-3", active ? "profile-on border-outline" : "border-faint")
+            .children(
+              h.header.class("profile-head flex min-h-row flex-wrap items-center gap-x-3 gap-y-1").children(
+                h.h3.class("profile-name font-mono text-13 font-medium text-strong").children(name),
+                active
+                  ? Tag(h, "Default", { hook: "tag tag-on", tone: "accent" })
+                  : Button(h, { kind: "link", label: "Make default" }).on("click", AppMessage.MadeDefault({ profile: name })),
+                muted(h, users.length === 0 ? "No bots" : `Used by ${users.map((bot) => bot.name).join(", ")}`, "profile-users ml-auto"),
               ),
-            ),
-            h.div.class("chains").children(
-              chains.map((chain) => {
-                const list = profile[chain.id]
-                return h.div.key(chain.id).class("chain").children(
-                  h.div.class("chain-head").children(
-                    h.span.class("chain-label").children(chain.label),
-                    h.span.class("chain-hint").children(chain.hint),
-                  ),
-                  h.ol.class("chain-list").children(
-                    list.map((id, index) =>
-                      h.li.key(`${id}-${index}`).class("chain-item").children(
-                        h.span.class("chain-n").children(String(index + 1)),
-                        h.span.class("chain-model mono").children(id),
-                        h.span.class("chain-tools").children(
-                          h.button
-                            .class("icon-button")
-                            .attr("type", "button")
-                            .attr("aria-label", `Move ${id} up`)
-                            .disabled(index === 0)
-                            .on("click", AppMessage.MovedModel({ profile: name, chain: chain.id, index, by: -1 }))
-                            .children("Up"),
-                          h.button
-                            .class("icon-button")
-                            .attr("type", "button")
-                            .attr("aria-label", `Move ${id} down`)
-                            .disabled(index === list.length - 1)
-                            .on("click", AppMessage.MovedModel({ profile: name, chain: chain.id, index, by: 1 }))
-                            .children("Down"),
-                          h.button
-                            .class("icon-button")
-                            .attr("type", "button")
-                            .attr("aria-label", `Remove ${id}`)
-                            .disabled(list.length === 1)
-                            .on("click", AppMessage.RemovedModel({ profile: name, chain: chain.id, index }))
-                            .children("Remove"),
-                        ),
+              h.div.class("chains grid grid-cols-3 gap-4 @max-narrow/panel:grid-cols-1").children(
+                chains.map((chain) => {
+                  const list = profile[chain.id]
+                  return h.div.key(chain.id).class("chain flex min-w-0 flex-col gap-2").children(
+                    h.div.class("chain-head flex flex-wrap items-baseline gap-x-2 border-b border-line pb-1").children(
+                      h.span.class("chain-label text-12 font-medium text-strong").children(chain.label),
+                      muted(h, chain.hint, "chain-hint"),
+                    ),
+                    h.ol.class("chain-list flex flex-col divide-y divide-line").children(
+                      list.map((id, index) =>
+                        h.li
+                          .key(`${id}-${index}`)
+                          .class("chain-item group/chain relative flex min-h-row flex-wrap items-center gap-x-2")
+                          .children(
+                            h.span.class("chain-n w-4 flex-none font-mono text-11 text-muted").children(String(index + 1)),
+                            h.span.class("chain-model mono min-w-0 flex-1 truncate-1 font-mono text-12 text-strong").attr("title", id).children(id),
+                            h.span
+                              .class(
+                                "chain-tools absolute right-0 top-px flex items-center gap-1 bg-plate opacity-0",
+                                "group-hover/chain:opacity-100 group-focus-within/chain:opacity-100",
+                                "pointer-coarse:static pointer-coarse:opacity-100 max-md:static max-md:opacity-100",
+                              )
+                              .children(
+                                Button(h, { kind: "quiet", label: "Up", hook: "icon-button", ariaLabel: `Move ${id} up` })
+                                  .disabled(index === 0)
+                                  .on("click", AppMessage.MovedModel({ profile: name, chain: chain.id, index, by: -1 })),
+                                Button(h, { kind: "quiet", label: "Down", hook: "icon-button", ariaLabel: `Move ${id} down` })
+                                  .disabled(index === list.length - 1)
+                                  .on("click", AppMessage.MovedModel({ profile: name, chain: chain.id, index, by: 1 })),
+                                Button(h, { kind: "quiet", label: "Remove", hook: "icon-button", ariaLabel: `Remove ${id}` })
+                                  .disabled(list.length === 1)
+                                  .on("click", AppMessage.RemovedModel({ profile: name, chain: chain.id, index })),
+                              ),
+                          ),
                       ),
                     ),
-                  ),
-                  h.select
-                    .class("field field-add")
-                    .attr("aria-label", `Add a model to ${name} ${chain.label}`)
-                    .on("change", ({ value }) =>
-                      value === "" ? undefined : AppMessage.AddedModel({ profile: name, chain: chain.id, model: value }),
-                    )
-                    .children(
-                      h.option.attr("value", "").selected(true).children("Add a fallback…"),
-                      known
-                        .filter((id) => !list.includes(id))
-                        .map((id) => h.option.attr("value", id).selected(false).children(id)),
-                    ),
-                )
-              }),
-            ),
-          )
+                    h.select
+                      .class(fieldClass("field-add text-12"))
+                      .attr("aria-label", `Add a model to ${name} ${chain.label}`)
+                      .on("change", ({ value }) =>
+                        value === "" ? undefined : AppMessage.AddedModel({ profile: name, chain: chain.id, model: value }),
+                      )
+                      .children(
+                        h.option.attr("value", "").selected(true).children("Add a fallback…"),
+                        known
+                          .filter((id) => !list.includes(id))
+                          .map((id) => h.option.attr("value", id).selected(false).children(id)),
+                      ),
+                  )
+                }),
+              ),
+            )
         }),
       ),
     ),
     Naming(h, model, known),
-    h.section.class("setup-section").children(
-      h.div.class("section-head").children(
-        h.h2.class("section-label").children("Providers"),
-        h.span.class("muted small mono").children(`Gateway ${settings.gateway.url}`),
-      ),
-      model.world.providers.map((provider) =>
-        h.article.key(provider.name).class("provider").children(
-          h.header.class("provider-head").children(
-            h.h3.class("provider-name").children(provider.name),
-            h.span.class("tag").children(provider.api === "anthropic" ? "Anthropic API" : "OpenAI chat"),
-          ),
-          h.dl.class("dl dl-tight").children(
-            h.div.class("dl-row").children(h.dt.children("Base URL"), h.dd.class("mono").children(provider.baseUrl)),
-            h.div.class("dl-row").children(h.dt.children("Key"), h.dd.class("mono").children(provider.key)),
-          ),
-          h.div.class("table-wrap").children(
-            h.table.class("table").children(
-              h.thead.children(
-                h.tr.children(
-                  h.th.attr("scope", "col").children("Model"),
-                  h.th.attr("scope", "col").class("num").children("Context"),
-                  h.th.attr("scope", "col").class("num").children("Output"),
-                  h.th.attr("scope", "col").children("Reasoning"),
-                ),
-              ),
-              h.tbody.children(
-                provider.models.map((one) =>
-                  h.tr.key(one.id).children(
-                    h.td.class("mono").children(one.id),
-                    h.td.class("num").children(tokens(one.contextWindow)),
-                    h.td.class("num").children(tokens(one.maxOutputTokens)),
-                    h.td.children(
-                      one.reasoning
-                        ? one.reasoningEfforts && one.reasoningEfforts.length > 0
-                          ? one.reasoningEfforts.join(", ")
-                          : "Yes"
-                        : h.span.class("muted").children("No"),
-                    ),
-                  ),
-                ),
-              ),
+    Panel(
+      h,
+      { title: "Providers", description: h.span.class("font-mono").children(`Gateway ${settings.gateway.url}`), label: "Providers" },
+      h.div.class("providers flex flex-col divide-y divide-line").children(
+        model.world.providers.map((provider) =>
+          h.article.key(provider.name).class("provider flex flex-col gap-3 py-4 first:pt-0 last:pb-0").children(
+            h.header.class("provider-head flex flex-wrap items-center gap-2").children(
+              h.h3.class("provider-name font-mono text-13 font-medium text-strong").children(provider.name),
+              Tag(h, provider.api === "anthropic" ? "Anthropic API" : "OpenAI chat"),
             ),
+            Form(
+              h,
+              FormRow(h, { label: "Base URL" }, h.span.class("min-w-0 truncate-1 font-mono text-12").attr("title", provider.baseUrl).children(provider.baseUrl)),
+              FormRow(h, { label: "Key" }, h.span.class("min-w-0 truncate-1 font-mono text-12").children(provider.key)),
+            ),
+            Table(h, {
+              label: `${provider.name} models`,
+              columns: [{ label: "Model" }, { label: "Context", num: true }, { label: "Output", num: true }, { label: "Reasoning" }],
+              rows: provider.models.map((one) => ({
+                key: one.id,
+                cells: [
+                  h.span.class("font-mono text-12").children(one.id),
+                  tokens(one.contextWindow),
+                  tokens(one.maxOutputTokens),
+                  one.reasoning
+                    ? one.reasoningEfforts && one.reasoningEfforts.length > 0
+                      ? one.reasoningEfforts.join(", ")
+                      : "Yes"
+                    : h.span.class("text-muted").children("No"),
+                ],
+              })),
+            }),
           ),
         ),
       ),
@@ -266,67 +285,52 @@ const Machines = (h: Html.H<AppMessage>, model: AppModel) => {
     })),
   ]
   const draft = draftOf(model, "sandbox")
-  return h.div.class("settings-body").children(
-    h.section.class("setup-section").children(
-      h.div.class("section-head").children(h.h2.class("section-label").children("Machines")),
-      h.div.class("table-wrap").children(
-        h.table.class("table machines").children(
-          h.thead.children(
-            h.tr.children(
-              h.th.attr("scope", "col").children("Name"),
-              h.th.attr("scope", "col").children("State"),
-              h.th.attr("scope", "col").children("Kind"),
-              h.th.attr("scope", "col").children("Runs"),
-              h.th.attr("scope", "col").children(h.span.class("visually-hidden").children("Actions")),
+  return PanelStack(
+    h,
+    Panel(
+      h,
+      { title: "Machines" },
+      Table(h, {
+        hook: "machines",
+        rowHeader: true,
+        columns: [{ label: "Name" }, { label: "State" }, { label: "Kind" }, { label: "Runs", wrap: true }, { label: "Actions", hidden: true }],
+        rows: rows.map((row) => ({
+          key: row.name,
+          cells: [
+            h.div.class("flex flex-col").children(
+              h.span.class("font-mono text-13 text-strong").children(row.name),
+              h.span.class("trunc block max-w-trunc truncate-1 font-mono text-12 text-muted").attr("title", row.target).children(row.target),
             ),
-          ),
-          h.tbody.children(
-            rows.map((row) =>
-              h.tr.key(row.name).children(
-                h.th.attr("scope", "row").children(h.div.class("mono").children(row.name), h.div.class("muted small mono").children(row.target)),
-                h.td.children(
-                  h.span.class("state").attr("data-state", row.state).children(
-                    Mark(h, row.state === "connected" ? "running" : row.state === "connecting" ? "working" : "error"),
-                    row.state === "connected" ? "Connected" : row.state === "connecting" ? "Connecting…" : row.state,
-                  ),
-                ),
-                h.td.children(row.kind),
-                h.td.class("runs cell-wrap").children(row.runs.length === 0 ? h.span.class("muted").children("Nothing") : row.runs.join(", ")),
-                h.td.class("cell-action").children(
-                  row.removable && row.runs.length === 0
-                    ? h.button
-                        .class("link-button")
-                        .attr("type", "button")
-                        .on("click", AppMessage.ClickedRemoveMachine({ name: row.name }))
-                        .children("Remove")
-                    : false,
-                ),
+            h.span.attr("data-state", row.state).children(
+              State(
+                h,
+                row.state === "connected" ? "running" : row.state === "connecting" ? "working" : "error",
+                row.state === "connected" ? "Connected" : row.state === "connecting" ? "Connecting…" : row.state,
               ),
             ),
-          ),
-        ),
-      ),
-      h.form
-        .class("inline-form")
-        .on("submit", AppMessage.ClickedAddSandbox(), { preventDefault: true })
-        .children(
-          h.label.class("field-label").attr("for", "sandbox-name").children("Add a sandbox"),
-          h.div.class("inline-form-row").children(
-            h.input
-              .id("sandbox-name")
-              .class("field mono")
-              .attr("placeholder", "lasso-scratch")
-              .attr("spellcheck", "false")
-              .value(draft)
-              .on("input", ({ value }) => AppMessage.UpdatedDraft({ key: "sandbox", value })),
-            h.button
-              .class("button")
-              .attr("type", "submit")
-              .disabled(!/^[a-z][a-z0-9-]{1,30}$/.test(draft.trim()))
-              .children("Add sandbox"),
-          ),
-          h.p.class("hint").children("An isb container with only its own folder mounted. Agents and bots can then be started on it."),
-        ),
+            row.kind,
+            h.span.class("runs").children(row.runs.length === 0 ? h.span.class("text-muted").children("Nothing") : row.runs.join(", ")),
+            row.removable && row.runs.length === 0
+              ? Button(h, { kind: "link", label: "Remove" }).on("click", AppMessage.ClickedRemoveMachine({ name: row.name }))
+              : false,
+          ],
+        })),
+      }),
+      AddForm(h, {
+        label: "Add a sandbox",
+        id: "sandbox-name",
+        submit: AppMessage.ClickedAddSandbox(),
+        field: h.input
+          .id("sandbox-name")
+          .class(fieldClass("mono flex-1 font-mono"))
+          .attr("placeholder", "lasso-scratch")
+          .attr("spellcheck", "false")
+          .value(draft)
+          .on("input", ({ value }) => AppMessage.UpdatedDraft({ key: "sandbox", value })),
+        button: "Add sandbox",
+        ok: /^[a-z][a-z0-9-]{1,30}$/.test(draft.trim()),
+        hint: "An isb container with only its own folder mounted. Agents and bots can then be started on it.",
+      }),
     ),
   )
 }
@@ -338,76 +342,78 @@ const Machines = (h: Html.H<AppMessage>, model: AppModel) => {
  */
 const Access = (h: Html.H<AppMessage>, model: AppModel) => {
   const access = model.world.access
-  const row = (term: string, value: View.Input<AppMessage>) => h.div.class("dl-row").children(h.dt.children(term), h.dd.children(value))
   const draft = draftOf(model, "admin")
   const pending = model.pending?.kind === "admin" ? model.pending.value : null
-  return h.div.class("settings-body").children(
-    h.section.class("setup-section").children(
-      h.div.class("section-head").children(h.h2.class("section-label").children("Cloudflare")),
-      h.dl.class("dl").children(
-        row("Team domain", h.span.class("mono").children(access.team)),
-        row("Account", access.account),
-        row(
-          "API token",
-          h.span.class("inline-status").children(
-            h.span.class("state").children(Mark(h, access.connected ? "running" : "error"), access.connected ? "connected · can manage Access apps" : "not connected"),
-            h.button.class("button button-small button-quiet").attr("type", "button").on("click", AppMessage.ReconnectedCloudflare()).children("Reconnect"),
+  return PanelStack(
+    h,
+    Panel(
+      h,
+      { title: "Cloudflare" },
+      Form(
+        h,
+        FormRow(h, { label: "Team domain" }, mono(h, access.team)),
+        FormRow(h, { label: "Account" }, access.account),
+        FormRow(
+          h,
+          { label: "API token" },
+          h.span.class("inline-status flex flex-wrap items-center gap-x-3 gap-y-1").children(
+            State(h, access.connected ? "running" : "error", access.connected ? "connected · can manage Access apps" : "not connected"),
+            Button(h, { kind: "secondary", label: "Reconnect" }).on("click", AppMessage.ReconnectedCloudflare()),
           ),
         ),
-        row("Public hostname", h.span.class("mono").children(access.hostname)),
-        row("Bot path", h.span.children(h.span.class("mono").children("/b/<bot>/"), h.span.class("muted").children(" · each bot behind its own Access app"))),
+        FormRow(h, { label: "Public hostname" }, mono(h, access.hostname)),
+        FormRow(h, { label: "Bot path" }, h.span.children(mono(h, "/b/<bot>/"), h.span.class("text-muted").children(" · each bot behind its own Access app"))),
       ),
     ),
-    h.section.class("setup-section").children(
-      h.div.class("section-head").children(
-        h.h2.class("section-label").children("Admins"),
-        h.span.class("muted small").children("Admins reach everything. Everyone else is a bot's client, set in that bot's Setup."),
-      ),
-      h.ul.class("plain-list").children(
-        access.admins.map((email) =>
-          h.li.key(email).class("plain-row").children(
-            h.span.class("mono").children(email),
-            h.span.class("tag").children("admin"),
+    Panel(
+      h,
+      { title: "Admins", description: "Admins reach everything. Everyone else is a bot's client, set in that bot's Setup." },
+      List(
+        h,
+        { hook: "plain-list", divided: true, label: "Admins" },
+        ...access.admins.map((email) =>
+          h.li.key(email).class("plain-row flex min-h-row flex-wrap items-center gap-x-3 gap-y-1 py-1 first:pt-0").children(
+            mono(h, email),
+            Tag(h, "admin"),
             pending === email
-              ? h.span.class("inline-confirm").children(
+              ? h.span.class("inline-confirm ml-auto flex flex-wrap items-center gap-2 text-13").children(
                   `Remove ${email} as an admin?`,
-                  h.button.class("button button-small button-primary").attr("type", "button").on("click", AppMessage.ConfirmedRemove()).children("Remove"),
-                  h.button.class("button button-small button-quiet").attr("type", "button").on("click", AppMessage.CancelledRemove()).children("Cancel"),
+                  Button(h, { kind: "primary", label: "Remove" }).on("click", AppMessage.ConfirmedRemove()),
+                  Button(h, { kind: "quiet", label: "Cancel" }).on("click", AppMessage.CancelledRemove()),
                 )
               : access.admins.length <= 1
-                ? h.span.class("muted small").children("The last admin cannot be removed")
-                : h.button
-                    .class("link-button")
-                    .attr("type", "button")
-                    .on("click", AppMessage.AskedRemove({ kind: "admin", bot: "", value: email }))
-                    .children("Remove"),
+                ? muted(h, "The last admin cannot be removed", "ml-auto")
+                : h.span.class("ml-auto").children(
+                    Button(h, { kind: "link", label: "Remove" }).on("click", AppMessage.AskedRemove({ kind: "admin", bot: "", value: email })),
+                  ),
           ),
         ),
       ),
-      h.form
-        .class("inline-form")
-        .on("submit", AppMessage.AddedAdmin(), { preventDefault: true })
-        .children(
-          h.label.class("field-label").attr("for", "admin-email").children("Add an admin"),
-          h.div.class("inline-form-row").children(
-            h.input
-              .id("admin-email")
-              .class("field")
-              .attr("type", "email")
-              .attr("placeholder", "name@knowsuchagency.com")
-              .value(draft)
-              .on("input", ({ value }) => AppMessage.UpdatedDraft({ key: "admin", value })),
-            h.button.class("button").attr("type", "submit").disabled(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(draft.trim())).children("Add admin"),
-          ),
-        ),
+      AddForm(h, {
+        label: "Add an admin",
+        id: "admin-email",
+        submit: AppMessage.AddedAdmin(),
+        field: h.input
+          .id("admin-email")
+          .class(fieldClass("flex-1"))
+          .attr("type", "email")
+          .attr("placeholder", "name@knowsuchagency.com")
+          .value(draft)
+          .on("input", ({ value }) => AppMessage.UpdatedDraft({ key: "admin", value })),
+        button: "Add admin",
+        ok: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(draft.trim()),
+      }),
     ),
-    h.section.class("setup-section").children(
-      h.div.class("section-head").children(h.h2.class("section-label").children("Client sessions")),
-      h.dl.class("dl").children(
-        row(
-          "Stay signed in for",
+    Panel(
+      h,
+      { title: "Client sessions" },
+      Form(
+        h,
+        FormRow(
+          h,
+          { label: "Stay signed in for" },
           h.select
-            .class("field field-inline")
+            .class(fieldClass("field-inline max-w-field"))
             .attr("aria-label", "Client session length")
             .on("change", ({ value }) => AppMessage.PickedSessionHours({ hours: Number(value) }))
             .children(
@@ -422,43 +428,31 @@ const Access = (h: Html.H<AppMessage>, model: AppModel) => {
         ),
       ),
     ),
-    h.section.class("setup-section").children(
-      h.div.class("section-head").children(
-        h.h2.class("section-label").children("Access applications"),
-        h.span.class("muted small").children("Lasso creates one per bot and keeps it in step. Read-only."),
-      ),
-      h.div.class("table-wrap").children(
-        h.table.class("table").children(
-          h.thead.children(
-            h.tr.children(
-              h.th.attr("scope", "col").children("Bot"),
-              h.th.attr("scope", "col").children("Application"),
-              h.th.attr("scope", "col").children("Path"),
-              h.th.attr("scope", "col").class("num").children("Clients"),
-              h.th.attr("scope", "col").children("Status"),
-            ),
-          ),
-          h.tbody.children(
-            model.world.bots.map((bot) => {
-              const drifted = model.world.drifted[bot.name] === true
-              return h.tr.key(bot.name).children(
-                h.th.attr("scope", "row").children(h.a.attr("href", href(botRoute(bot.name, "setup"))).children(bot.name)),
-                h.td.class("mono small").attr("title", `lasso · ${bot.name}`).children(h.span.class("trunc").children(`lasso · ${bot.name}`)),
-                h.td.class("mono small").attr("title", `${access.hostname}/b/${bot.name}/`).children(h.span.class("trunc").children(`${access.hostname}/b/${bot.name}/`)),
-                h.td.class("num").children(String((model.world.people[bot.name] ?? []).length)),
-                h.td.children(
-                  drifted
-                    ? h.span.class("state text-error").children(
-                        "drifted",
-                        h.button.class("link-button").attr("type", "button").on("click", AppMessage.FixedAccessApp({ bot: bot.name })).children("Fix"),
-                      )
-                    : h.span.class("state").children(Mark(h, "running"), "in step"),
-                ),
-              )
-            }),
-          ),
-        ),
-      ),
+    Panel(
+      h,
+      { title: "Access applications", description: "Lasso creates one per bot and keeps it in step. Read-only." },
+      Table(h, {
+        rowHeader: true,
+        columns: [{ label: "Bot" }, { label: "Application" }, { label: "Path" }, { label: "Clients", num: true }, { label: "Status" }],
+        rows: model.world.bots.map((bot) => {
+          const drifted = model.world.drifted[bot.name] === true
+          return {
+            key: bot.name,
+            cells: [
+              h.a.class("text-strong hover:text-accent").attr("href", href(botRoute(bot.name, "setup"))).children(bot.name),
+              Trunc(h, `lasso · ${bot.name}`, "font-mono text-12"),
+              Trunc(h, `${access.hostname}/b/${bot.name}/`, "font-mono text-12"),
+              String((model.world.people[bot.name] ?? []).length),
+              drifted
+                ? h.span.class("state inline-flex items-center gap-2 whitespace-nowrap text-bad").children(
+                    "drifted",
+                    Button(h, { kind: "link", label: "Fix" }).on("click", AppMessage.FixedAccessApp({ bot: bot.name })),
+                  )
+                : State(h, "running", "in step"),
+            ],
+          }
+        }),
+      }),
     ),
   )
 }
@@ -468,98 +462,123 @@ const addedOn = (at: number) => new Date(at).toLocaleDateString("en-US", { month
 
 /** What a kind looks like when it arrives: the app, the title, the body. */
 const Preview = (h: Html.H<AppMessage>, kind: KindDef) =>
-  h.div.class("notif-preview").attr("aria-label", `Looks like: ${kind.preview.title}. ${kind.preview.body}`).children(
-    h.span.class("notif-app").attr("aria-hidden", "true").children("L"),
-    h.span.class("notif-text").attr("aria-hidden", "true").children(
-      h.span.class("notif-title").children(kind.preview.title),
-      h.span.class("notif-body").children(kind.preview.body),
-    ),
-  )
+  h.div
+    .class("notif-preview flex max-w-field items-start gap-2 border border-faint bg-surface-deep px-3 py-2")
+    .attr("aria-label", `Looks like: ${kind.preview.title}. ${kind.preview.body}`)
+    .children(
+      h.span
+        .class("notif-app grid size-6 flex-none place-items-center bg-accent font-display text-12 font-bold text-surface")
+        .attr("aria-hidden", "true")
+        .children("L"),
+      h.span.class("notif-text flex min-w-0 flex-col").attr("aria-hidden", "true").children(
+        h.span.class("notif-title truncate-1 text-12 font-semibold text-strong").children(kind.preview.title),
+        h.span.class("notif-body text-12 text-ink").children(kind.preview.body),
+      ),
+    )
 
 type Device = AppModel["world"]["push"]["devices"][number]
 
 /** "Stephan's iPhone · Safari": the device, then the browser on a line of its own. */
 const deviceName = (device: Device) => device.name.split(" · ")[0] ?? device.name
 const deviceBrowser = (device: Device) => device.name.split(" · ").slice(1).join(" · ")
+const deviceMeta = (device: Device) => `${deviceBrowser(device)} · added ${addedOn(device.added)}`
 
+/** A kind's switch for one device: the switch's track, its own label for a screen reader. */
 const KindSwitch = (h: Html.H<AppMessage>, device: Device, kind: KindDef) =>
-  h.input
-    .attr("type", "checkbox")
-    .attr("role", "switch")
-    .class("check-box")
-    .attr("aria-label", `${kind.label} on ${device.name}`)
-    .checked(device.kinds[kind.id] === true)
-    .on("change", AppMessage.ToggledPushKind({ device: device.id, kind: kind.id }))
+  h.label.class("switch switch-bare relative inline-flex flex-none cursor-pointer").children(
+    h.input
+      .attr("type", "checkbox")
+      .attr("role", "switch")
+      .class("check-box switch-input peer absolute size-control opacity-0")
+      .attr("aria-label", `${kind.label} on ${device.name}`)
+      .checked(device.kinds[kind.id] === true)
+      .on("change", AppMessage.ToggledPushKind({ device: device.id, kind: kind.id })),
+    h.span.class("switch-track").attr("aria-hidden", "true"),
+  )
 
-const DeviceActions = (h: Html.H<AppMessage>, device: Device) =>
-  h.span.class("device-actions").children(
-    h.button.class("link-button").attr("type", "button").on("click", AppMessage.SentTestPush({ id: device.id })).children("Send a test"),
-    h.button.class("link-button").attr("type", "button").on("click", AppMessage.RemovedDevice({ id: device.id })).children("Remove"),
+const DeviceActions = (h: Html.H<AppMessage>, device: Device, center: boolean) =>
+  h.span.class("device-actions flex gap-3", center && "justify-center").children(
+    Button(h, { kind: "link", label: "Send a test" }).on("click", AppMessage.SentTestPush({ id: device.id })),
+    Button(h, { kind: "link", label: "Remove" }).on("click", AppMessage.RemovedDevice({ id: device.id })),
+  )
+
+const KindText = (h: Html.H<AppMessage>, kind: KindDef) =>
+  h.span.class("flex min-w-0 flex-col").children(
+    h.span.class("notif-kind-label text-14 font-medium text-strong").children(kind.label),
+    muted(h, kind.blurb),
   )
 
 /**
  * Notifications are kinds by devices: each browser registered for Web Push
- * picks which kinds interrupt it. A table at desktop widths (rows are kinds,
- * columns devices); on a phone, one section per device.
+ * picks which kinds interrupt it. A table while the panel has room (rows are
+ * kinds, columns devices); in a narrow panel, one section per device.
  */
 const Notifications = (h: Html.H<AppMessage>, model: AppModel) => {
   const push = model.world.push
   const devices = push.devices
   const here = devices.some((one) => one.here)
-  return h.div.class("settings-body").children(
-    h.section.class("setup-section").children(
-      h.div.class("section-head").children(
-        h.h2.class("section-label").children("Notifications"),
-        h.span.class("muted small").children("What interrupts each device. Now shows everything either way."),
-        h.span.class("bar-spacer"),
-        !here &&
-          h.button.class("button button-small button-primary").attr("type", "button").on("click", AppMessage.TurnedOnPush()).children("Turn on for this browser"),
-      ),
+  const head = "font-mono text-11 font-normal tracking-label text-muted"
+  return PanelStack(
+    h,
+    Panel(
+      h,
+      {
+        title: "Notifications",
+        description: "What interrupts each device. Now shows everything either way.",
+        actions: here ? [] : [Button(h, { kind: "primary", label: "Turn on for this browser" }).on("click", AppMessage.TurnedOnPush())],
+      },
       devices.length === 0
-        ? h.p.class("empty").children("No devices yet. Turn it on here, or open lasso on a phone and allow notifications.")
-        : h.div.class("notif-grid-wrap table-wrap").children(
-            h.table.class("table notif-grid").children(
+        ? h.p.class("empty text-13 text-muted").children("No devices yet. Turn it on here, or open lasso on a phone and allow notifications.")
+        : h.div.class("notif-grid-wrap table-wrap max-w-full overflow-x-auto @max-dialog/panel:hidden").children(
+            h.table.class("table notif-grid w-full table-fixed border-collapse text-13").children(
               h.thead.children(
-                h.tr.children(
-                  h.th.attr("scope", "col").children("Kind"),
+                h.tr.class("border-b border-line").children(
+                  h.th.attr("scope", "col").class(head, "pb-2 pr-3 text-left align-bottom").children("Kind"),
                   devices.map((device) =>
-                    h.th.key(device.id).attr("scope", "col").class("notif-device").attr("title", device.name).children(
-                      h.span.class("notif-device-name").children(deviceName(device)),
-                      h.span.class("notif-device-meta").children(`${deviceBrowser(device)} · added ${addedOn(device.added)}`),
-                      DeviceActions(h, device),
-                    ),
+                    h.th
+                      .key(device.id)
+                      .attr("scope", "col")
+                      .class("notif-device w-device px-3 pb-2 align-bottom font-normal last:pr-0")
+                      .attr("title", device.name)
+                      .children(
+                        h.div.class("flex min-w-0 flex-col items-center gap-1").children(
+                          h.span.class("notif-device-name w-full truncate-1 text-13 font-medium text-strong").children(deviceName(device)),
+                          h.span.class("notif-device-meta w-full truncate-1 text-12 text-muted").children(deviceMeta(device)),
+                          DeviceActions(h, device, true),
+                        ),
+                      ),
                   ),
                 ),
               ),
-              h.tbody.children(
+              h.tbody.class("divide-y divide-line").children(
                 notifyKinds.map((kind) =>
                   h.tr.key(kind.id).children(
-                    h.th.attr("scope", "row").class("notif-kind").children(
-                      h.span.class("notif-kind-label").children(kind.label),
-                      h.span.class("muted small").children(kind.blurb),
-                      Preview(h, kind),
+                    h.th
+                      .attr("scope", "row")
+                      .class("notif-kind py-3 pr-3 text-left align-top font-normal")
+                      .children(h.div.class("flex flex-col gap-2").children(KindText(h, kind), Preview(h, kind))),
+                    devices.map((device) =>
+                      h.td.key(device.id).class("notif-cell px-3 py-3 text-center align-top last:pr-0").children(KindSwitch(h, device, kind)),
                     ),
-                    devices.map((device) => h.td.key(device.id).class("notif-cell").children(KindSwitch(h, device, kind))),
                   ),
                 ),
               ),
             ),
           ),
-      // On a phone: a section per device.
-      h.div.class("notif-phone").children(
+      // In a narrow panel: a section per device.
+      h.div.class("notif-phone hidden flex-col gap-6 @max-dialog/panel:flex").children(
         devices.map((device) =>
-          h.section.key(device.id).class("notif-phone-device").attr("aria-label", device.name).children(
-            h.div.class("notif-phone-head").children(
-              h.h3.class("notif-device-name").children(deviceName(device)),
-              h.span.class("notif-device-meta").children(`${deviceBrowser(device)} · added ${addedOn(device.added)}`),
-              DeviceActions(h, device),
+          h.section.key(device.id).class("notif-phone-device flex min-w-0 flex-col gap-2").attr("aria-label", device.name).children(
+            h.div.class("notif-phone-head flex min-w-0 flex-col gap-1").children(
+              h.h3.class("notif-device-name truncate-1 text-14 font-medium text-strong").children(deviceName(device)),
+              h.span.class("notif-device-meta truncate-1 text-12 text-muted").children(deviceMeta(device)),
+              DeviceActions(h, device, false),
             ),
-            h.ul.class("plain-list").children(
+            h.ul.class("plain-list flex flex-col divide-y divide-line border-t border-line").children(
               notifyKinds.map((kind) =>
-                h.li.key(kind.id).class("notif-phone-kind").children(
-                  h.label.class("notif-phone-label").children(
-                    h.span.class("notif-kind-label").children(kind.label),
-                    h.span.class("muted small").children(kind.blurb),
+                h.li.key(kind.id).class("notif-phone-kind flex flex-col gap-2 py-3").children(
+                  h.div.class("notif-phone-label flex items-center gap-3").children(
+                    h.span.class("min-w-0 flex-1").children(KindText(h, kind)),
                     KindSwitch(h, device, kind),
                   ),
                   Preview(h, kind),
@@ -569,105 +588,110 @@ const Notifications = (h: Html.H<AppMessage>, model: AppModel) => {
           ),
         ),
       ),
-      h.dl.class("dl").children(
-        h.div.class("dl-row").children(
-          h.dt.children("Push key"),
-          h.dd.children(h.span.class("state").children(Mark(h, push.key ? "running" : "error"), push.key ? "this lasso's key is set; it never changes" : "missing")),
+      h.div.class("border-t border-line pt-3").children(
+        Form(
+          h,
+          FormRow(
+            h,
+            { label: "Push key" },
+            State(h, push.key ? "running" : "error", push.key ? "this lasso's key is set; it never changes" : "missing"),
+          ),
         ),
       ),
-      h.p.class("section-intro").children("A client's device gets push only for their bot, and is not listed here."),
+      Intro(h, "A client's device gets push only for their bot, and is not listed here."),
     ),
   )
 }
 
 const Projects = (h: Html.H<AppMessage>, model: AppModel) => {
   const name = draftOf(model, "project")
-  return h.div.class("settings-body").children(
-    h.section.class("setup-section").children(
-      h.div.class("section-head").children(
-        h.h2.class("section-label").children("Projects"),
-        h.span.class("muted small").children("The folders Now's launcher offers."),
-      ),
-      h.div.class("table-wrap").children(
-        h.table.class("table").children(
-          h.thead.children(
-            h.tr.children(
-              h.th.attr("scope", "col").children("Name"),
-              h.th.attr("scope", "col").children("Folder"),
-              h.th.attr("scope", "col").class("num").children("Agents"),
-              h.th.attr("scope", "col").children(h.span.class("visually-hidden").children("Actions")),
-            ),
-          ),
-          h.tbody.children(
-            model.world.projects.map((project) => {
-              const count = model.world.terminals.filter(
-                (t) => t.live && !isBot(t) && (t.labels["lasso.project"] ?? "~") === project.name,
-              ).length
-              return h.tr.key(project.path).children(
-                h.th.attr("scope", "row").children(project.name),
-                h.td.class("mono small").children(project.path),
-                h.td.class("num").children(String(count)),
-                h.td.class("cell-action").children(
-                  h.button
-                    .class("link-button")
-                    .attr("type", "button")
-                    .on("click", AppMessage.ClickedRemoveProject({ path: project.path }))
-                    .children("Remove"),
-                ),
-              )
-            }),
-          ),
-        ),
-      ),
-      h.form
-        .class("inline-form")
-        .on("submit", AppMessage.ClickedAddProject(), { preventDefault: true })
-        .children(
-          h.label.class("field-label").attr("for", "project-path").children("Add a folder"),
-          h.div.class("inline-form-row").children(
-            h.input
-              .id("project-path")
-              .class("field mono")
-              .attr("placeholder", "/home/stephan/projects/monicron")
-              .attr("spellcheck", "false")
-              .value(name)
-              .on("input", ({ value }) => AppMessage.UpdatedDraft({ key: "project", value })),
-            h.button
-              .class("button")
-              .attr("type", "submit")
-              .disabled(!name.trim().startsWith("/"))
-              .children("Add project"),
-          ),
-        ),
+  return PanelStack(
+    h,
+    Panel(
+      h,
+      { title: "Projects", description: "The folders Now's launcher offers." },
+      Table(h, {
+        rowHeader: true,
+        columns: [{ label: "Name" }, { label: "Folder" }, { label: "Agents", num: true }, { label: "Actions", hidden: true }],
+        rows: model.world.projects.map((project) => {
+          const count = model.world.terminals.filter(
+            (t) => t.live && !isBot(t) && (t.labels["lasso.project"] ?? "~") === project.name,
+          ).length
+          return {
+            key: project.path,
+            cells: [
+              project.name,
+              Trunc(h, project.path, "font-mono text-12"),
+              String(count),
+              Button(h, { kind: "link", label: "Remove" }).on("click", AppMessage.ClickedRemoveProject({ path: project.path })),
+            ],
+          }
+        }),
+      }),
+      AddForm(h, {
+        label: "Add a folder",
+        id: "project-path",
+        submit: AppMessage.ClickedAddProject(),
+        field: h.input
+          .id("project-path")
+          .class(fieldClass("mono flex-1 font-mono"))
+          .attr("placeholder", "/home/stephan/projects/monicron")
+          .attr("spellcheck", "false")
+          .value(name)
+          .on("input", ({ value }) => AppMessage.UpdatedDraft({ key: "project", value })),
+        button: "Add project",
+        ok: name.trim().startsWith("/"),
+      }),
     ),
   )
 }
 
-/** Settings: a sub-nav of the admin sections, each a dense table with hairline rules. */
+/** The sub-nav: a plate of its own beside the panels; on a phone, a strip that scrolls sideways. */
+const SubNav = (h: Html.H<AppMessage>, section: SettingsSection) =>
+  h.nav
+    .class(
+      "subnav flex min-w-0 flex-col gap-px border border-line bg-plate p-1",
+      "md:sticky max-md:flex-row max-md:overflow-x-auto",
+    )
+    .attr("aria-label", "Settings sections")
+    // Sticky under the view's header, 16px below it.
+    .style({ top: "calc(var(--bar) + 16px)" })
+    .children(
+      sections.map((one) => {
+        const on = one.id === section
+        return h.a
+          .key(one.id)
+          .class(
+            cx(
+              "subnav-item flex flex-none flex-col gap-px px-3 py-2 no-underline",
+              on ? "subnav-item-on bg-here" : "hover:bg-hover",
+            ),
+          )
+          .attr("href", href(settingsRoute(one.id)))
+          .attr("aria-current", on ? "page" : undefined)
+          .children(
+            h.span.class("subnav-label text-13 text-strong whitespace-nowrap", on && "font-medium").children(one.label),
+            h.span.class("subnav-blurb text-12 text-muted max-md:hidden").children(one.blurb),
+          )
+      }),
+    )
+
+/** Settings: a sub-nav of the admin sections, each section a stack of panels. */
 export const SettingsView = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSection) =>
-  h.div.class("view view-page settings").children(
+  h.div.class("view view-page settings ground min-h-full").children(
     Bar(h, { title: "Settings", meta: ["titan", "lasso 7.42.0-next"] }),
-    h.div.class("settings-grid").children(
-      h.nav.class("subnav").attr("aria-label", "Settings sections").children(
-        sections.map((one) =>
-          h.a
-            .key(one.id)
-            .class("subnav-item", one.id === section && "subnav-item-on")
-            .attr("href", href(settingsRoute(one.id)))
-            .attr("aria-current", one.id === section ? "page" : undefined)
-            .children(h.span.class("subnav-label").children(one.label), h.span.class("subnav-blurb").children(one.blurb)),
-        ),
-      ),
+    h.div.class("settings-grid grid max-w-page items-start gap-6 px-page pt-4 pb-8 md:grid-form max-md:gap-4 max-md:pt-3").children(
+      SubNav(h, section),
       section === "appearance"
         ? Appearance(h, model)
         : section === "models"
-        ? Models(h, model)
-        : section === "machines"
-          ? Machines(h, model)
-          : section === "access"
-            ? Access(h, model)
-            : section === "notifications"
-              ? Notifications(h, model)
-              : Projects(h, model),
+          ? Models(h, model)
+          : section === "machines"
+            ? Machines(h, model)
+            : section === "access"
+              ? Access(h, model)
+              : section === "notifications"
+                ? Notifications(h, model)
+                : Projects(h, model),
     ),
   )

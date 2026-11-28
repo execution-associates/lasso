@@ -3,8 +3,11 @@
 import { readFileSync, mkdirSync, writeFileSync, statSync } from "node:fs"
 
 const root = new URL("..", import.meta.url).pathname
-const js = readFileSync(`${root}build/app.js`, "utf8")
-const css = readFileSync(`${root}build/app.css`, "utf8")
+// OUT (a build directory of its own) keeps parallel previews apart; its page goes beside the build.
+const out = process.env.OUT
+const build = out ? `${root}${out}` : `${root}build`
+const js = readFileSync(`${build}/app.js`, "utf8")
+const css = readFileSync(`${build}/app.css`, "utf8")
 
 // A literal `</script` would end the inline script early. Every non-ASCII
 // UTF-16 unit becomes a \u escape: the artifact host refuses U+FFFD, and
@@ -26,10 +29,11 @@ const html = `<title>Lasso prototype</title>
 <script>${safeJs}</script>
 `
 
-mkdirSync(`${root}dist`, { recursive: true })
-const out = `${root}dist/lasso-prototype.html`
-writeFileSync(out, html)
-const size = statSync(out).size
-console.log(`${out}: ${(size / 1024).toFixed(0)} KB`)
+const dir = out ? build : `${root}dist`
+mkdirSync(dir, { recursive: true })
+const page = `${dir}/lasso-prototype.html`
+writeFileSync(page, html)
+const size = statSync(page).size
+console.log(`${page}: ${(size / 1024).toFixed(0)} KB`)
 if (size > 2 * 1024 * 1024) throw new Error("over 2 MB")
 if (html.includes("\uFFFD")) throw new Error("the page holds U+FFFD")

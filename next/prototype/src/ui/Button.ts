@@ -1,0 +1,58 @@
+// Every button: one height (28px), one border family, a badge slot. Callers
+// chain what they need after it: .on("click", …), .disabled(…), .attr(…).
+import type { View } from "@effect/ui"
+import type { Html } from "@effect/ui/html"
+import { Icon, type IconName } from "../icons.ts"
+import { Badge, type BadgeTone } from "./Badge.ts"
+import { cx } from "./cx.ts"
+
+export type ButtonKind = "primary" | "secondary" | "quiet" | "icon" | "link"
+
+export const buttonClass = (kind: ButtonKind = "secondary", pressed = false) =>
+  cx(
+    "inline-flex flex-none items-center justify-center gap-2 whitespace-nowrap font-sans font-medium cursor-pointer",
+    "disabled:cursor-default disabled:opacity-50",
+    kind !== "link" && "h-control border text-12",
+    kind === "primary" && "border-strong bg-strong px-3 text-surface enabled:hover:border-accent enabled:hover:bg-accent",
+    kind === "secondary" && "border-faint px-3 text-ink enabled:hover:border-outline enabled:hover:text-strong",
+    kind === "quiet" && "border-transparent px-2 text-muted enabled:hover:text-strong",
+    kind === "icon" && "size-control border-faint p-0 text-ink enabled:hover:text-accent",
+    kind === "link" && "p-0 text-12 text-muted underline decoration-faint underline-offset-4 hover:text-accent hover:decoration-current",
+    pressed && "bg-here text-strong",
+  )
+
+export interface ButtonOptions<M> {
+  readonly kind?: ButtonKind
+  readonly label?: View.Input<M, never>
+  readonly icon?: IconName
+  readonly badge?: { readonly text: string; readonly tone?: BadgeTone } | undefined
+  /** A toggle's pressed state: drawn like the segmented control's selected item. */
+  readonly pressed?: boolean
+  readonly type?: "button" | "submit"
+  /** A name for tests and other hooks; carries no style. */
+  readonly hook?: string
+  readonly ariaLabel?: string
+}
+
+const content = <M>(h: Html.H<M>, options: ButtonOptions<M>): ReadonlyArray<View.Input<M, never>> => [
+  options.icon ? Icon(h, options.icon) : false,
+  options.label ?? false,
+  options.badge ? Badge(h, options.badge.text, options.badge.tone, "button-badge") : false,
+]
+
+export const Button = <M>(h: Html.H<M>, options: ButtonOptions<M>) =>
+  h.button
+    .class(options.hook ?? false, buttonClass(options.kind, options.pressed === true))
+    .attr("type", options.type ?? "button")
+    .attr("aria-label", options.ariaLabel)
+    .attr("aria-pressed", options.pressed === undefined ? undefined : options.pressed ? "true" : "false")
+    .children(...content(h, options))
+
+/** A link drawn as a button (a toggle that navigates, an "Open"). */
+export const ButtonLink = <M>(h: Html.H<M>, href: string, options: ButtonOptions<M>) =>
+  h.a
+    .class(options.hook ?? false, buttonClass(options.kind, options.pressed === true), "no-underline")
+    .attr("href", href)
+    .attr("aria-label", options.ariaLabel)
+    .attr("aria-pressed", options.pressed === undefined ? undefined : options.pressed ? "true" : "false")
+    .children(...content(h, options))

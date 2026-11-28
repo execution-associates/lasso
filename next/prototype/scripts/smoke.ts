@@ -338,41 +338,92 @@ async function run() {
   }
   location.hash = "#/agent/lasso-7"; await wait(300)
   log(barWidth > 520 ? shown($(".bar .split-toggle")) && shown($(".bar .changes-toggle")) : !shown($(".bar .split-toggle")), "the agent header follows the same rule")
-  // Header controls are one family: one height (28px), 8px apart, nothing touching, none taller than the header.
-  const shownEl = (el) => el.offsetParent !== null && getComputedStyle(el).display !== "none" && getComputedStyle(el).visibility !== "hidden"
-  const spacing = []
-  const gapCheck = (where, rects, min) => {
-    rects.sort((a, b) => a.left - b.left)
+  // The layout check: on every view, header controls are one family (28px,
+  // none taller than the header), controls in a row keep 8px apart and never
+  // touch, a row's ⋯ keeps 8px from its time or badge, and no text sits
+  // within 12px of its panel's (or card's) edge.
+  // Shown: laid out, visible, and no ancestor faded to nothing (a row's ⋯ waits for hover that way).
+  const shownEl = (el) => {
+    if (el.offsetParent === null || getComputedStyle(el).display === "none" || getComputedStyle(el).visibility === "hidden") return false
+    for (let a = el; a; a = a.parentElement) if (getComputedStyle(a).opacity === "0") return false
+    return true
+  }
+  const layout = []
+  const counted = { controls: 0, rows: 0, panels: 0, texts: 0 }
+  const gapCheck = (where, els, min) => {
+    const rects = els.map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0).sort((a, b) => a.left - b.left)
     for (let i = 1; i < rects.length; i++) {
       const a = rects[i - 1], b = rects[i]
-      if (b.top >= a.bottom || a.top >= b.bottom) continue
+      if (b.top >= a.bottom - 0.5 || a.top >= b.bottom - 0.5) continue
       const gap = b.left - a.right
-      if (gap < min - 0.5) spacing.push(where + ": " + Math.round(gap) + "px between controls")
+      if (gap < min - 0.5) layout.push(where + ": " + Math.round(gap) + "px between controls")
     }
   }
-  for (const route of ["#/now", "#/agents", "#/bots", "#/agent/lasso-7", "#/agent/lasso-5", "#/agent/shell-1", "#/bot/jessica/threads", "#/bot/clem/threads", "#/bot/jessica/jobs", "#/bot/harbor/setup", "#/settings/models", "#/settings/notifications"]) {
+  // A text node's visible box: its range, cut by every clipping ancestor up to the panel.
+  const textBoxes = (panel) => {
+    const boxes = []
+    const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent.trim()) continue
+      const el = node.parentElement
+      if (!el || el.closest(".visually-hidden, .sr-only, .tip, [aria-hidden=true]")) continue
+      if (!shownEl(el)) continue
+      const range = document.createRange(); range.selectNodeContents(node)
+      for (const r of range.getClientRects()) {
+        let left = r.left, right = r.right, top = r.top, bottom = r.bottom
+        for (let a = el; a && a !== panel; a = a.parentElement) {
+          const s = getComputedStyle(a)
+          if (s.overflowX !== "visible" || s.overflowY !== "visible") {
+            const c = a.getBoundingClientRect()
+            left = Math.max(left, c.left); right = Math.min(right, c.right); top = Math.max(top, c.top); bottom = Math.min(bottom, c.bottom)
+          }
+        }
+        if (right - left > 1 && bottom - top > 1) boxes.push({ left, right, top, bottom, text: node.textContent.trim().slice(0, 24) })
+      }
+    }
+    return boxes
+  }
+  const routes = ["#/now", "#/agents", "#/bots", "#/agent/lasso-7", "#/agent/lasso-7/terminal", "#/agent/lasso-7/changes", "#/agent/lasso-5", "#/agent/shell-1", "#/bot/jessica/threads", "#/bot/clem/threads", "#/bot/jessica/jobs", "#/bot/harbor/setup", "#/bot/jessica/setup", "#/settings/appearance", "#/settings/models", "#/settings/machines", "#/settings/projects", "#/settings/access", "#/settings/notifications"]
+  for (const route of routes) {
     location.hash = route; await wait(250)
     for (const bar of $$(".bar").filter(shownEl)) {
       const controls = $$(".bar-controls > *, .bar > .new-agent", bar).filter(shownEl)
       const inner = bar.clientHeight
-      const rects = controls.map((c) => c.getBoundingClientRect())
-      for (const [i, r] of rects.entries()) {
-        if (Math.abs(r.height - 28) > 0.5) spacing.push(route + ": " + (controls[i].className || controls[i].tagName) + " is " + Math.round(r.height) + "px tall")
-        if (r.height > inner) spacing.push(route + ": a control is taller than its header")
+      counted.controls += controls.length
+      for (const c of controls) {
+        const r = c.getBoundingClientRect()
+        if (Math.abs(r.height - 28) > 0.5) layout.push(route + ": header control " + (c.className.split(" ")[0] || c.tagName) + " is " + Math.round(r.height) + "px")
+        if (r.height > inner) layout.push(route + ": a header control is taller than its header")
       }
-      gapCheck(route + " header", rects, 8)
+      gapCheck(route + " header", controls, 8)
     }
-    for (const row of $$(".card-choices").filter(shownEl)) gapCheck(route + " card actions", $$(":scope > *", row).filter(shownEl).map((c) => c.getBoundingClientRect()), 8)
-    for (const more of $$(".row-more").filter((m) => shownEl(m) && getComputedStyle(m).opacity !== "0")) {
+    for (const row of $$(".card-choices, .section-actions, .row-actions, .list-actions, .device-actions").filter(shownEl)) counted.rows++, gapCheck(route + " " + row.className.split(" ")[0], $$(":scope > *", row).filter(shownEl), 8)
+    for (const more of $$(".row .more, .row-more").filter(shownEl)) {
       const row = more.closest(".row")
       const r = more.getBoundingClientRect()
-      for (const end of $$(".row-time, .row-count", row).filter(shownEl)) {
+      for (const end of $$(".row-end, .row-time, .row-count", row).filter(shownEl)) {
         const e = end.getBoundingClientRect()
-        if (e.width > 0 && !(e.bottom <= r.top || e.top >= r.bottom) && r.left - e.right < 8 - 0.5 && e.left < r.right) spacing.push(route + ": a row's ⋯ is within 8px of its " + end.className)
+        if (e.width > 0 && !(e.bottom <= r.top || e.top >= r.bottom) && r.left - e.right < 8 - 0.5 && e.left < r.right) layout.push(route + ": a row's ⋯ is within 8px of its time or badge")
+      }
+    }
+    for (const panel of $$("[data-panel], .card").filter(shownEl)) {
+      const p = panel.getBoundingClientRect()
+      const cs = getComputedStyle(panel)
+      const inL = p.left + parseFloat(cs.borderLeftWidth), inR = p.right - parseFloat(cs.borderRightWidth)
+      counted.panels++
+      const boxes = textBoxes(panel)
+      counted.texts += boxes.length
+      for (const box of boxes) {
+        if (box.left < inL + 12 - 0.5 || box.right > inR - 12 + 0.5) {
+          layout.push(route + ": '" + box.text + "' is " + Math.round(Math.min(box.left - inL, inR - box.right)) + "px from its panel's edge")
+          break
+        }
       }
     }
   }
-  log(spacing.length === 0, "header controls, card actions and row ⋯ keep one height and 8px apart" + (spacing.length ? ": " + [...new Set(spacing)].slice(0, 6).join(" | ") : ""))
+  const unique = [...new Set(layout)]
+  console.log("LAYOUT " + unique.length)
+  log(unique.length === 0, "layout check over " + routes.length + " views: " + counted.controls + " header controls, " + counted.rows + " action rows, " + counted.texts + " text boxes in " + counted.panels + " panels and cards" + (unique.length ? " (" + unique.length + "): " + unique.slice(0, 8).join(" | ") : ""))
   for (const route of ["#/now", "#/agents", "#/bots", "#/agent/lasso-7", "#/agent/lasso-7/changes", "#/agent/shell-1", "#/bot/jessica/threads", "#/bot/jessica/threads/j-week", "#/bot/jessica/jobs", "#/bot/jessica/terminal", "#/bot/olivia/setup", "#/bot/ledger/threads", "#/settings/models", "#/settings/machines", "#/settings/access", "#/settings/projects"]) {
     location.hash = route; await wait(250)
     const w = document.documentElement.scrollWidth
