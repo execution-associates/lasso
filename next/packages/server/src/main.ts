@@ -28,6 +28,7 @@ import { Projects } from "./projects.ts"
 import { AdminPush, AgentNotices } from "./push.ts"
 import { ProvisionError, type ProvisionSettings, toolsPath } from "./provision.ts"
 import { serveAvatar } from "./avatar.ts"
+import { servePasteFile } from "./paste.ts"
 import { localFolder, packFolder, remoteFolder } from "./folder.ts"
 import { readModels, writeAgents } from "./models.ts"
 import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
@@ -483,6 +484,8 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         if (forBot) return forBot
       }
       if (role === "bots") return new Response("not found", { status: 404 })
+      // A file pasted or dropped into a terminal or the new-agent prompt (paste.ts).
+      if (url.pathname === "/api/paste-file") return servePasteFile(request, url, { call })
       // A bot's picture: raw bytes in and out, never JSON (avatar.ts).
       const pictured = /^\/api\/bots\/([^/]+)\/avatar$/.exec(url.pathname)
       if (pictured) {

@@ -1,6 +1,6 @@
-import { Command, Component, UiSchema, type View } from "@effect/ui"
+import { Command, Component, Mount, UiSchema, type View } from "@effect/ui"
 import { Html, HtmlCommand } from "@effect/ui/html"
-import { Effect, Schema } from "effect"
+import { Effect, Queue, Schema, Stream } from "effect"
 import { Icon } from "../icons.ts"
 import { Project } from "@lasso/protocol"
 import { request } from "../api.ts"
@@ -13,6 +13,7 @@ import { Modal } from "../ui/Modal.ts"
 import { Picker as PickerField } from "../ui/Picker.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { fuzzy } from "../shell/Palette.ts"
+import { pastedFile, uploadPaste } from "../terminal/clipboard.ts"
 
 // The new-agent dialog, after today's components/NewDialog.tsx: Git or
 // Scratch (⌘O, ⌘⇧O), the prompt first and optional, then where it works
@@ -185,6 +186,8 @@ const CreatorModel = Schema.Struct({
   browser: Schema.String,
   /** What the person set by hand before the defaults came: those stay. */
   touched: Schema.Array(Schema.String),
+  /** A pasted file on its way, or why the last one could not go. */
+  pasteNote: Schema.NullOr(Schema.String),
 })
 type CreatorModel = typeof CreatorModel.Type
 
@@ -193,6 +196,13 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   ClickedKind: { kind: AgentKind },
   PressedKindKey: { key: Schema.String },
   UpdatedPrompt: { value: Schema.String },
+  /** A file pasted or dropped into the prompt: on its way, landed at `path`, or refused. */
+  PastedFile: {
+    state: Schema.Literals(["sending", "landed", "failed"]),
+    text: Schema.String,
+    start: Schema.Number,
+    end: Schema.Number,
+  },
   FocusedProject: {},
   BlurredProject: {},
   UpdatedFilter: { value: Schema.String },
@@ -250,6 +260,71 @@ export const CreatorEvents = UiSchema.TaggedEnum({
 })
 
 const Prompt = Html.ref("Creator.prompt", "textarea")
+
+/**
+ * The prompt takes a pasted or dropped file as today's lasso does: it goes to
+ * the agent's machine (/api/paste-file) and its path is put where the paste
+ * landed. Pasted text stays the textarea's own.
+ */
+export const PromptPaste = Mount.makeStream(
+  "CreatorPromptPaste",
+  { args: { machine: Schema.String } },
+  (node: HTMLTextAreaElement, { machine }) =>
+    Stream.callback<{
+      readonly state: "sending" | "landed" | "failed"
+      readonly text: string
+      readonly start: number
+      readonly end: number
+    }>(
+      Effect.fnUntraced(function* (queue) {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const send = (files: ReadonlyArray<File>) => {
+              const start = node.selectionStart
+              const end = node.selectionEnd
+              Queue.offerUnsafe(queue, { state: "sending", text: "", start, end })
+              void Promise.all(files.map((file) => uploadPaste(file, machine))).then(
+                (paths) =>
+                  Queue.offerUnsafe(queue, { state: "landed", text: paths.join("\n"), start, end }),
+                (error: unknown) =>
+                  Queue.offerUnsafe(queue, {
+                    state: "failed",
+                    text: error instanceof Error ? error.message : String(error),
+                    start,
+                    end,
+                  }),
+              )
+            }
+            const onPaste = (event: ClipboardEvent) => {
+              const file = pastedFile(event.clipboardData)
+              if (!file) return
+              event.preventDefault()
+              send([file])
+            }
+            const onDragOver = (event: DragEvent) => {
+              if (event.dataTransfer?.types.includes("Files")) event.preventDefault()
+            }
+            const onDrop = (event: DragEvent) => {
+              const files = Array.from(event.dataTransfer?.files ?? [])
+              if (files.length === 0) return
+              event.preventDefault()
+              send(files)
+            }
+            node.addEventListener("paste", onPaste)
+            node.addEventListener("dragover", onDragOver)
+            node.addEventListener("drop", onDrop)
+            return () => {
+              node.removeEventListener("paste", onPaste)
+              node.removeEventListener("dragover", onDragOver)
+              node.removeEventListener("drop", onDrop)
+            }
+          }),
+          (stop) => Effect.sync(stop),
+        )
+      }),
+    ),
+)
+
 const CommandField = Html.ref("Creator.command", "input")
 const TerminalTab = Html.ref("Creator.terminal", "button")
 const Picker = Html.ref("Creator.project", "input")
@@ -328,6 +403,7 @@ export const Creator = Html.component({
       problem: null,
       projectDefaults: {},
       touched: [],
+      pasteNote: null,
       branches: [],
       current: "",
       browsers: [],
@@ -416,6 +492,17 @@ export const Creator = Html.component({
       return to === at ? $.model : $.run(HtmlCommand.focus(tabs[to]!, () => Component.noop))
     },
     UpdatedPrompt: ($, { value }) => $.evolve({ prompt: value }),
+    // The path goes on its own line where the paste landed, as today's lasso puts it.
+    PastedFile: ($, { state, text, start, end }) => {
+      if (state === "sending") return $.evolve({ pasteNote: "Sending the file…" })
+      if (state === "failed") return $.evolve({ pasteNote: `Could not paste it: ${text}` })
+      const prompt = $.model.prompt
+      const before = prompt.slice(0, start)
+      const after = prompt.slice(end)
+      const prefix = before && !before.endsWith("\n") ? "\n" : ""
+      const suffix = after && !after.startsWith("\n") ? "\n" : ""
+      return $.evolve({ prompt: `${before}${prefix}${text}${suffix}${after}`, pasteNote: null })
+    },
     FocusedProject: ($) => $.evolve({ picking: true, filter: "", highlighted: 0 }),
     // A typed absolute path is a folder of its own, as today's creator takes one.
     BlurredProject: ($) => {
@@ -853,8 +940,18 @@ export const Creator = Html.component({
               .attr("rows", "5")
               .attr("placeholder", PROMPT_PLACEHOLDERS[opened % PROMPT_PLACEHOLDERS.length] ?? "")
               .value(model.prompt)
-              .on("input", ({ value }) => CreatorMessage.UpdatedPrompt({ value })),
+              .on("input", ({ value }) => CreatorMessage.UpdatedPrompt({ value }))
+              .onMount(
+                PromptPaste({
+                  machine: model.machine === (h.props.machines[0]?.name ?? "") ? "" : model.machine,
+                }).pipe(Mount.map((pasted) => CreatorMessage.PastedFile(pasted))),
+              ),
           ),
+          model.pasteNote !== null &&
+            h.p
+              .class("creator-paste text-12 text-muted")
+              .attr("role", "status")
+              .children(model.pasteNote),
           git ? grid(repositoryRow, baseRow) : false,
           !git &&
             model.problem !== null &&
