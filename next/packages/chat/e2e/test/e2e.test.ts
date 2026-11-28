@@ -210,8 +210,14 @@ describe("the channel, end to end", () => {
     // Delivered, acked: a third channel process is handed nothing.
     await c.close()
     channels.length = 0
-    const page = await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)
-    expect(page.json.messages[0].state).toBe("delivered")
+    // The ack lands a moment after the event is handed over: wait for it, don't race it.
+    let state = ""
+    for (let tries = 0; tries < 50 && state !== "delivered"; tries += 1) {
+      const page = await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)
+      state = page.json.messages[0].state
+      if (state !== "delivered") await Bun.sleep(40)
+    }
+    expect(state).toBe("delivered")
     expect(await h.claim(w.jess.token, "a-third-channel")).toBeNull()
   })
 
