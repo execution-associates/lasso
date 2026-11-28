@@ -14,6 +14,7 @@ import { fromLoginShell } from "./launch.ts"
 import { ModelsError, readModels, validateModels, writeModels } from "./models.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { listProjects } from "./projects.ts"
+import { connectBot, ProvisionError, type ProvisionSettings } from "./provision.ts"
 import { ensureSandbox } from "./sandboxes.ts"
 import { resolveEnv, resolveRef } from "./secrets.ts"
 import { syncSkills } from "./skillsync.ts"
@@ -201,9 +202,55 @@ const bots = new Bots(store, {
 // The supervisor: every five seconds, start whatever should be running.
 setInterval(() => void bots.tick(), 5000)
 
+// What connecting a bot needs, read when it is asked for: each service's admin
+// API and token, and where a bot's own session reaches the service.
+async function provisionSettings(): Promise<ProvisionSettings> {
+  const env = process.env
+  const settings: { parley?: ProvisionSettings["parley"]; gate?: ProvisionSettings["gate"] } = {}
+  if (env.LASSO_PARLEY_ADMIN_URL && env.LASSO_PARLEY_ADMIN_TOKEN) {
+    const parley = doors.find((door) => door.prefix === "/api/parley")
+    if (!parley) throw new ProvisionError("parley's people API is not configured")
+    // The owner of every bot lasso connects is the person lasso itself is.
+    const me = await fetch(`${parley.base}/me`, {
+      headers: { authorization: `Bearer ${await resolveRef(parley.token)}` },
+    })
+    const person = ((await me.json()) as { person?: { id?: string } }).person?.id
+    if (!me.ok || !person) throw new ProvisionError("parley does not know who lasso is")
+    settings.parley = {
+      admin: env.LASSO_PARLEY_ADMIN_URL.replace(/\/+$/, ""),
+      token: await resolveRef(env.LASSO_PARLEY_ADMIN_TOKEN),
+      url: env.LASSO_PARLEY_BOT_URL ?? new URL(parley.base).origin,
+      channel: env.LASSO_PARLEY_CHANNEL ?? "/usr/local/bin/parley-channel",
+      owner: person,
+    }
+  }
+  const gate = doors.find((door) => door.prefix === "/api/gate")
+  if (gate && env.LASSO_GATE_MCP_URL) {
+    settings.gate = {
+      admin: gate.base,
+      token: await resolveRef(gate.token),
+      url: env.LASSO_GATE_MCP_URL,
+    }
+  }
+  return settings
+}
+
 async function botRoutes(request: Request, path: string): Promise<Response> {
   try {
     const [name, action] = path.split("/").filter((part) => part !== "")
+    if (name !== undefined && action === "connect" && request.method === "POST") {
+      const bot = bots.list().find((one) => one.name === name)
+      if (!bot) return json({ error: "no such bot" }, 404)
+      const connected = await connectBot(bot, await provisionSettings())
+      // Its channel is now parley's, and a sandbox must reach what was connected.
+      const { held: _held, terminal: _terminal, status: _status, ...spec } = bot
+      const saved = bots.save({
+        ...spec,
+        channel: connected.parley ? "parley" : spec.channel,
+        forwards: [...new Set([...spec.forwards, ...(spec.sandbox ? connected.forwards : [])])],
+      })
+      return json({ bot: saved, connected: { parley: connected.parley, gate: connected.gate } })
+    }
     if (name === undefined) {
       if (request.method === "GET") return json({ bots: bots.list() })
       if (request.method === "POST") return json({ bot: bots.save(await request.json()) })
@@ -219,6 +266,7 @@ async function botRoutes(request: Request, path: string): Promise<Response> {
     return json({ error: "not found" }, 404)
   } catch (error) {
     if (error instanceof BotError) return json({ error: error.message }, error.status)
+    if (error instanceof ProvisionError) return json({ error: error.message }, 502)
     return json({ error: error instanceof Error ? error.message : "failed" }, 502)
   }
 }
