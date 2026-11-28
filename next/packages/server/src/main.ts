@@ -4,10 +4,12 @@ import { join, normalize } from "node:path"
 import { basename, isAbsolute } from "node:path"
 import type { AnswerQuestion, StartAgent, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { accessFromEnv, accessHeader } from "./access.ts"
+import { BotError, Bots } from "./bots.ts"
 import { CheckoutError, checkoutName, createCheckout, removeCheckout } from "./checkouts.ts"
 import { FleetWatch } from "./fleet.ts"
 import { refuse } from "./guard.ts"
 import { listProjects } from "./projects.ts"
+import { openStore } from "./store.ts"
 import type { HcClient } from "./hc.ts"
 
 interface Viewer {
@@ -64,6 +66,51 @@ async function staticFile(pathname: string): Promise<Response> {
   const index = Bun.file(join(uiDir, "index.html"))
   if (await index.exists()) return new Response(index)
   return new Response("the UI is not built", { status: 404 })
+}
+
+const call = <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+  const hc = fleet.client()
+  return hc ? hc.call<T>(method, params) : Promise.reject(new Error("herdr-core is not connected"))
+}
+
+const bots = new Bots(openStore(), {
+  connected: () => fleet.client() !== undefined,
+  fleet: () => fleet.snapshot(),
+  run: (params) => call<{ address?: string }>("terminal.run", params),
+  kill: async (terminal) => {
+    await call("terminal.kill", { terminal })
+    // Nobody reads a stopped bot's finished record, and they would pile up.
+    await call("terminal.rm", { terminal }).catch(() => undefined)
+  },
+  read: async (terminal) =>
+    (await call<{ text?: string }>("terminal.read", { terminal })).text ?? "",
+  keys: async (terminal, keys) => {
+    await call("terminal.keys", { terminal, keys })
+  },
+})
+// The supervisor: every five seconds, start whatever should be running.
+setInterval(() => void bots.tick(), 5000)
+
+async function botRoutes(request: Request, path: string): Promise<Response> {
+  try {
+    const [name, action] = path.split("/").filter((part) => part !== "")
+    if (name === undefined) {
+      if (request.method === "GET") return json({ bots: bots.list() })
+      if (request.method === "POST") return json({ bot: bots.save(await request.json()) })
+    } else if (action === undefined && request.method === "DELETE") {
+      await bots.remove(name)
+      return json({ ok: true })
+    } else if (action === "start" && request.method === "POST") {
+      return json({ terminal: await bots.start(name) })
+    } else if (action === "stop" && request.method === "POST") {
+      await bots.stop(name)
+      return json({ ok: true })
+    }
+    return json({ error: "not found" }, 404)
+  } catch (error) {
+    if (error instanceof BotError) return json({ error: error.message }, error.status)
+    return json({ error: error instanceof Error ? error.message : "failed" }, 502)
+  }
 }
 
 // Starts Claude Code in a terminal of its own. The label is what marks the
@@ -283,6 +330,9 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       }
       if (url.pathname === "/api/agents" && request.method === "POST") {
         return startAgent(request)
+      }
+      if (url.pathname === "/api/bots" || url.pathname.startsWith("/api/bots/")) {
+        return botRoutes(request, url.pathname.slice("/api/bots".length))
       }
       if (url.pathname === "/api/projects" && request.method === "GET") {
         return json({ projects: await listProjects() })

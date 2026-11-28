@@ -1,0 +1,174 @@
+import { expect, test } from "bun:test"
+import type { Fleet, Terminal } from "@lasso/protocol"
+import { BotError, Bots, botArgv, type Core } from "../src/bots.ts"
+import { openStore } from "../src/store.ts"
+
+const terminal = (address: string, bot: string): Terminal => ({
+  address,
+  name: null,
+  title: "",
+  cwd: "/bots/x",
+  program: "claude",
+  live: true,
+  status: null,
+  statusMs: null,
+  turn: 0,
+  labels: { "lasso.kind": "bot", "lasso.bot": bot },
+  cols: 80,
+  rows: 24,
+  createdMs: 0,
+})
+
+function world() {
+  let clock = 1_000_000
+  let connected = true
+  let fail = false
+  let next = 1
+  const terminals: Array<Terminal> = []
+  const runs: Array<Record<string, unknown>> = []
+  const core: Core = {
+    connected: () => connected,
+    fleet: (): Fleet => ({ core: "test", connected, terminals }),
+    run: async (params) => {
+      runs.push(params)
+      if (fail) throw new Error("cannot start")
+      const machine = typeof params.on === "string" ? `${params.on}/` : ""
+      const address = `${machine}t${next++}`
+      terminals.push(
+        terminal(address, (params.labels as Record<string, string>)["lasso.bot"] ?? ""),
+      )
+      return { address }
+    },
+    kill: async (address) => {
+      const index = terminals.findIndex((one) => one.address === address)
+      if (index >= 0) terminals.splice(index, 1)
+    },
+    read: async () => "",
+    keys: async () => {},
+  }
+  const bots = new Bots(openStore(":memory:"), core, () => clock)
+  return {
+    bots,
+    runs,
+    terminals,
+    advance: (ms: number) => (clock += ms),
+    setConnected: (value: boolean) => (connected = value),
+    setFail: (value: boolean) => (fail = value),
+    crash: () => terminals.splice(0),
+  }
+}
+
+const spec = { name: "jess", folder: "/bots/jess" }
+
+test("the launch resumes only a bot that has run, and carries model, channel and args", () => {
+  const full = {
+    name: "j",
+    folder: "/b",
+    machine: null,
+    model: "opus",
+    channel: "parley",
+    args: ["--verbose"],
+    autostart: true,
+  }
+  expect(botArgv(full, false)).toEqual([
+    "claude",
+    "--model",
+    "opus",
+    "--dangerously-load-development-channels",
+    "server:parley",
+    "--verbose",
+  ])
+  expect(botArgv(full, true)[1]).toBe("--continue")
+})
+
+test("a bad name, a relative folder and a bad channel are refused", () => {
+  const { bots } = world()
+  expect(() => bots.save({ name: "Bad Name", folder: "/b" })).toThrow(BotError)
+  expect(() => bots.save({ name: "ok", folder: "relative" })).toThrow(BotError)
+  expect(() => bots.save({ name: "ok", folder: "/b", channel: "a b" })).toThrow(BotError)
+})
+
+test("the supervisor starts a bot once, and brings it back resumed after a crash", async () => {
+  const { bots, runs, crash, advance } = world()
+  bots.save(spec)
+  await bots.tick()
+  await bots.tick()
+  expect(runs.length).toBe(1)
+  expect(runs[0]?.argv).toEqual(["claude"])
+  expect(bots.list()[0]?.terminal).toBe("t1")
+
+  advance(120_000)
+  await bots.tick()
+  crash()
+  await bots.tick()
+  expect(runs.length).toBe(2)
+  expect(runs[1]?.argv).toEqual(["claude", "--continue"])
+})
+
+test("a resume that dies at once is retried fresh, after the backoff", async () => {
+  const { bots, runs, crash, advance } = world()
+  bots.save(spec)
+  await bots.tick()
+  advance(120_000)
+  await bots.tick()
+  crash()
+  await bots.tick()
+  crash()
+  await bots.tick()
+  expect(runs.length).toBe(2)
+  advance(5_000)
+  await bots.tick()
+  expect(runs.length).toBe(3)
+  expect(runs[2]?.argv).toEqual(["claude"])
+})
+
+test("a bot that cannot start backs off instead of spinning", async () => {
+  const { bots, runs, setFail, advance } = world()
+  bots.save(spec)
+  setFail(true)
+  for (let pass = 0; pass < 10; pass++) await bots.tick()
+  expect(runs.length).toBe(1)
+  advance(2_100)
+  await bots.tick()
+  expect(runs.length).toBe(2)
+  advance(2_100)
+  await bots.tick()
+  expect(runs.length).toBe(2)
+  advance(2_100)
+  await bots.tick()
+  expect(runs.length).toBe(3)
+})
+
+test("a stopped bot is held, and starting it lets the supervisor have it again", async () => {
+  const { bots, runs, advance } = world()
+  bots.save(spec)
+  await bots.tick()
+  await bots.stop("jess")
+  expect(bots.list()[0]).toMatchObject({ held: true, terminal: null })
+  advance(600_000)
+  await bots.tick()
+  expect(runs.length).toBe(1)
+  await bots.start("jess")
+  expect(bots.list()[0]).toMatchObject({ held: false, terminal: "t2" })
+})
+
+test("nothing starts while herdr-core is away, or for a bot that is not autostart", async () => {
+  const { bots, runs, setConnected } = world()
+  bots.save(spec)
+  bots.save({ name: "manual", folder: "/bots/manual", autostart: false })
+  setConnected(false)
+  await bots.tick()
+  expect(runs.length).toBe(0)
+  setConnected(true)
+  await bots.tick()
+  expect(runs.length).toBe(1)
+})
+
+test("a bot on a machine runs there, and is found only there", async () => {
+  const { bots, runs, terminals } = world()
+  bots.save({ name: "boxed", folder: "/home/dev/bot", machine: "sandbox" })
+  terminals.push(terminal("t99", "boxed"))
+  await bots.tick()
+  expect(runs[0]?.on).toBe("sandbox")
+  expect(bots.list()[0]?.terminal).toBe("sandbox/t1")
+})
