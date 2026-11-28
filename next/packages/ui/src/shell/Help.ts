@@ -18,7 +18,7 @@ const groups: ReadonlyArray<{
       ["⌘⇧J", "An agent: Chat or Terminal"],
       ["Esc", "In an agent's chat while it works: interrupt"],
       ["/", "In an agent's chat: Claude Code's commands"],
-      ["Alt J", "Next thing that needs you"],
+      ["Alt J", "The inbox: what needs you, one at a time"],
       ["⌘B", "Hide or show the sidebar"],
       ["⌘⇧L", "Appearance: System, Light, Dark"],
       ["?", "These keys"],

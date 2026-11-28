@@ -72,17 +72,23 @@ test.skipIf(!fnox)("a store lasso makes keeps secrets encrypted to the bot's own
 })
 
 test.skipIf(!fnox)(
-  "the session runs under fnox exec, which hands it the values and not the key",
+  "the session runs under fnox exec with the bot's own key, whatever the login shell sets",
   async () => {
     const { folder, env } = await store()
     await env.set("ISB_TOKEN", "tok")
     const launch = await env.launch()
-    expect(launch?.argv).toEqual(["fnox", "-c", join(folder, "fnox.toml"), "exec", "--"])
-    const child = Bun.spawn(
-      [...(launch?.argv ?? []), "sh", "-c", 'echo "$ISB_TOKEN ${FNOX_AGE_KEY_FILE:-none}"'],
-      { cwd: folder, env: { ...process.env, ...launch?.env }, stdout: "pipe", stderr: "pipe" },
-    )
-    expect((await new Response(child.stdout).text()).trim()).toBe("tok none")
+    // fnox's settings ride on the command line, after any login shell's own.
+    expect(launch?.argv[0]).toBe("env")
+    expect(launch?.argv.slice(-5)).toEqual(["fnox", "-c", join(folder, "fnox.toml"), "exec", "--"])
+    expect(launch?.env).toEqual({})
+    // A profile that sets FNOX_AGE_KEY_FILE to some other key does not win.
+    const child = Bun.spawn([...(launch?.argv ?? []), "sh", "-c", 'echo "$ISB_TOKEN"'], {
+      cwd: folder,
+      env: { ...process.env, FNOX_AGE_KEY_FILE: "/nonexistent/key" },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    expect((await new Response(child.stdout).text()).trim()).toBe("tok")
   },
 )
 
