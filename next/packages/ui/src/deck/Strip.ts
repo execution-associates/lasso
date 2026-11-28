@@ -1,10 +1,12 @@
 import type { Html } from "@effect/ui/html"
 import { attention, botOf, byProject, type Terminal, titleOf } from "../domain/fleet.ts"
+import { menuItems } from "./TerminalMenu.ts"
 import { accessRoute, AppRoute, botsRoute, machinesRoute, modelsRoute } from "../routes.ts"
 
 /**
  * The bar across the top: Now, then every live terminal by project, then
- * the quieter screens and whether herdr-core is there. It scrolls sideways when it runs out of room.
+ * the quieter screens, and a word when herdr-core is not there or something
+ * the strip did went wrong. It scrolls sideways when it runs out of room.
  */
 export const Strip = <M>(
   h: Html.H<M>,
@@ -15,10 +17,13 @@ export const Strip = <M>(
     readonly here: "now" | "bots" | "access" | "machines" | "models" | null
     /** How many things wait in the Now queue. */
     readonly waiting: number
-    readonly core: string
     readonly connected: boolean
+    /** One line about what the strip's menu did, when it is worth saying. */
+    readonly notice: { readonly text: string; readonly error: boolean } | null
     readonly onNow: M
     readonly onTerminal: (address: string) => M
+    /** A right click on a terminal's chip, at that point of the viewport. */
+    readonly onMenu: (address: string, x: number, y: number) => M
   },
 ) =>
   h.nav.class("strip").children(
@@ -35,6 +40,13 @@ export const Strip = <M>(
             .class(terminal.address === options.focused ? "chip chip-focused" : "chip")
             .attr("data-attention", attention(terminal))
             .on("click", options.onTerminal(terminal.address))
+            // Only a chip with something in its menu keeps the browser's own from opening.
+            .on(
+              "contextmenu",
+              ({ x, y }) =>
+                menuItems(terminal).length > 0 ? options.onMenu(terminal.address, x, y) : undefined,
+              { preventDefault: true },
+            )
             .children(h.span.class("dot"), botOf(terminal) ?? titleOf(terminal)),
         ),
       ),
@@ -56,9 +68,16 @@ export const Strip = <M>(
         .class(options.here === "models" ? "strip-link strip-link-here" : "strip-link")
         .attr("href", AppRoute.print(modelsRoute))
         .children("Models"),
+      // Empty while all is well; it is there from the start, so a screen reader hears it change.
       h.span
-        .class(options.connected ? "strip-core" : "strip-core strip-core-down")
+        .class(
+          !options.connected || options.notice?.error === true
+            ? "strip-status strip-status-down"
+            : "strip-status",
+        )
         .attr("role", "status")
-        .children(options.connected ? options.core : "herdr-core is not connected"),
+        .children(
+          !options.connected ? "herdr-core is not connected" : (options.notice?.text ?? ""),
+        ),
     ),
   )

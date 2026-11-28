@@ -7,6 +7,7 @@ import { blocked, bot, done, lassos, terminal, working } from "../domain/fleet.f
 import type { Terminal } from "../domain/fleet.ts"
 import { ask, epoch } from "../domain/parley.fixtures.ts"
 import type { Parked } from "../domain/parked.ts"
+import { TerminalMenu, TerminalMenuEvents } from "../deck/TerminalMenu.ts"
 import { AskCard, AskCardEvents } from "../parley/AskCard.ts"
 import {
   Answer,
@@ -186,6 +187,45 @@ describe("Now", () => {
         .resolve(ListParked, listed([parkedAgent(1, "mine-done", 0)]))
         .expect(button("Parked · 1"))
         .toHaveAttribute("aria-expanded", "false")
+    }),
+  )
+
+  it.effect("a right click on a row opens its menu, which parks or closes as the buttons do", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([
+        terminal("mine-quiet", { labels: lassos }),
+        terminal("theirs-quiet"),
+        bot("stub", "b1"),
+      ])
+      const open = (row: RegExp) => s.fire(button(row), "contextmenu", { x: 30, y: 80 })
+      // Nothing to offer, so the browser's own menu is left alone.
+      for (const row of [/^app · theirs-quiet/, /^bots · stub/]) {
+        open(row).expectIgnored()
+        assert.isFalse(s.defaultPrevented)
+        assert.throws(() => s.childEmit(TerminalMenu, "menu-1", TerminalMenuEvents.Dismissed()))
+      }
+      open(/^app · mine-quiet/).expectDefaultPrevented()
+      // Another right click opens a new menu in its place, and the old one's word is late.
+      open(/^app · mine-quiet/)
+      assert.throws(() => s.childEmit(TerminalMenu, "menu-1", TerminalMenuEvents.Dismissed()))
+      s.childEmit(TerminalMenu, "menu-2", TerminalMenuEvents.Chose({ item: "park" })).expectExact(
+        ParkTerminal,
+      )
+      assert.deepStrictEqual(s.pending[0]?.command.args, { terminal: "mine-quiet" })
+      s.resolve(ParkTerminal, NowMessage.SucceededParkTerminal()).resolve(ListParked, listed([]))
+      assert.throws(() => s.childEmit(TerminalMenu, "menu-2", TerminalMenuEvents.Dismissed()))
+      // Close keeps its word on a worktree that still holds work.
+      open(/^app · mine-quiet/)
+      s.childEmit(TerminalMenu, "menu-3", TerminalMenuEvents.Chose({ item: "close" })).expectExact(
+        CloseTerminal,
+      )
+      s.resolve(CloseTerminal, NowMessage.SucceededCloseTerminal({ kept: "it has changes" }))
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Worktree kept: it has changes")
+      // A menu dismissed is gone.
+      open(/^app · mine-quiet/)
+      s.childEmit(TerminalMenu, "menu-4", TerminalMenuEvents.Dismissed())
+      assert.throws(() => s.childEmit(TerminalMenu, "menu-4", TerminalMenuEvents.Dismissed()))
     }),
   )
 

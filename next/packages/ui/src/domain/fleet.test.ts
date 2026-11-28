@@ -5,6 +5,7 @@ import {
   asksTrust,
   botOf,
   botsRunning,
+  byProject,
   finished,
   look,
   nextNeedingYou,
@@ -95,6 +96,43 @@ describe("a question", () => {
       options: ["Tea", "Coffee"],
     })
     expect(questionOf(blocked("b1", 1))).toBeUndefined()
+  })
+})
+
+describe("groups in the strip", () => {
+  it("are named by the project label, else by the folder", () => {
+    expect(projectOf(terminal("t1", { cwd: "/work/app/" }))).toBe("app")
+    expect(projectOf(terminal("t1", { labels: { "lasso.project": "demo" } }))).toBe("demo")
+  })
+
+  it("call a home folder ~, whoever's it is, and only the home folder itself", () => {
+    expect(projectOf(terminal("t1", { cwd: "/home/stephan" }))).toBe("~")
+    expect(projectOf(terminal("t1", { cwd: "/home/dev/" }))).toBe("~")
+    expect(projectOf(terminal("t1", { cwd: "/root" }))).toBe("~")
+    expect(projectOf(terminal("t1", { cwd: "/home/dev/next" }))).toBe("next")
+    expect(projectOf(terminal("t1", { cwd: "/" }))).toBe("/")
+  })
+
+  it("put another machine's name first, so its terminals never join this one's", () => {
+    const fleet = [
+      terminal("t1", { cwd: "/home/stephan" }),
+      terminal("box/t1", { cwd: "/home/dev" }),
+      terminal("box/t2", { cwd: "/home/dev/next" }),
+      terminal("t2", { cwd: "/p/next" }),
+      terminal("box/t3", { labels: { "lasso.project": "demo" } }),
+    ]
+    expect(fleet.map(projectOf)).toEqual(["~", "box · ~", "box · next", "next", "box · demo"])
+    expect(byProject(fleet).map((group) => group.name)).toEqual([
+      "~",
+      "box · ~",
+      "box · next",
+      "next",
+      "box · demo",
+    ])
+  })
+
+  it("keep bots together wherever they run", () => {
+    expect(projectOf(bot("stub", "box/t4"))).toBe("bots")
   })
 })
 

@@ -319,7 +319,18 @@ kbd {
   margin: -6px -12px -6px auto;
   padding: 6px 12px 6px 14px;
   background: var(--raised);
-  box-shadow: -10px 0 10px -6px var(--raised);
+}
+
+/* What scrolls under the links fades out first, so a cut-off group name reads as more to come. */
+.strip-end::before {
+  position: absolute;
+  top: 0;
+  right: 100%;
+  bottom: 0;
+  width: 36px;
+  background: linear-gradient(to right, transparent, var(--raised));
+  content: "";
+  pointer-events: none;
 }
 
 .strip-link {
@@ -332,14 +343,60 @@ kbd {
   color: var(--ink);
 }
 
-.strip-core {
+.strip-status {
   flex: none;
+  max-width: 40ch;
+  overflow: hidden;
   padding-left: 14px;
   border-left: 1px solid var(--line);
   color: var(--muted);
+  text-overflow: ellipsis;
 }
 
-.strip-core-down {
+.strip-status:empty {
+  display: none;
+}
+
+.strip-status-down {
+  color: var(--error);
+}
+
+/* A terminal's menu, at the pointer. */
+.menu {
+  position: fixed;
+  inset: auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 8rem;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+  color: var(--ink);
+}
+
+.menu-item {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  outline: none;
+  background: var(--line);
+}
+
+/* Closing ends the session, so it warns as Now's Close does. */
+.menu-item-close:hover,
+.menu-item-close:focus-visible {
   color: var(--error);
 }
 
@@ -2078,16 +2135,11 @@ a.bar-face {
     position: static;
     margin: 0 0 0 auto;
     padding: 0;
-    box-shadow: none;
   }
 
-  /* The machine's name is the first thing to go where room is short. */
-  .strip-core {
+  /* Nothing scrolls under it here, so there is nothing to fade. */
+  .strip-end::before {
     display: none;
-  }
-
-  .strip-core-down {
-    display: inline;
   }
 
   .strip-link {

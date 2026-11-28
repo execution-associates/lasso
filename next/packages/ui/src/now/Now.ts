@@ -2,6 +2,7 @@ import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Option, Schema, Stream } from "effect"
 import { request } from "../api.ts"
+import { MenuAt, MenuItem, menuItems, menuKey, TerminalMenu } from "../deck/TerminalMenu.ts"
 import {
   asksTrust,
   attention,
@@ -23,6 +24,7 @@ import { Ask, waiting } from "../domain/parley.ts"
 import { AskCard } from "../parley/AskCard.ts"
 import { Project, projectChoices, projectLabel } from "../domain/projects.ts"
 import { remember, remembered } from "../storage.ts"
+import { closeTerminal, keptNotice, parkTerminal } from "../terminal/actions.ts"
 
 const projectKey = "lasso.project"
 const checkoutsKey = "lasso.checkouts"
@@ -89,6 +91,9 @@ export const NowMessage = UiSchema.TaggedEnum({
   ClickedConfirmForget: { id: Schema.Number },
   CompletedForgetParked: { reason: Schema.NullOr(Schema.String) },
   SettledAskCard: { ask: Ask },
+  OpenedMenu: { address: Schema.String, x: Schema.Number, y: Schema.Number },
+  ChoseMenu: { address: Schema.String, item: MenuItem },
+  DismissedMenu: { n: Schema.Number },
 })
 
 export const NowEvents = UiSchema.TaggedEnum({
@@ -157,26 +162,12 @@ export const Answer = Command.make(
 export const CloseTerminal = Command.make(
   "now/CloseTerminal",
   { args: { terminal: Schema.String } },
-  (body) =>
+  ({ terminal }) =>
     Effect.promise(async () => {
-      try {
-        const { ok, answer, status } = await post("/api/terminals/close", body)
-        if (!ok) return NowMessage.FailedCloseTerminal({ reason: reasonOf(answer, status) })
-        // A worktree that still holds work is left where it is, and says why.
-        const checkout = answer.checkout as
-          | { readonly removed?: unknown; readonly reason?: unknown }
-          | undefined
-        return NowMessage.SucceededCloseTerminal({
-          kept:
-            checkout && checkout.removed === false
-              ? typeof checkout.reason === "string" && checkout.reason !== ""
-                ? checkout.reason
-                : "it could not be removed"
-              : null,
-        })
-      } catch {
-        return NowMessage.FailedCloseTerminal({ reason: "lasso did not answer" })
-      }
+      const closed = await closeTerminal(terminal)
+      return closed.ok
+        ? NowMessage.SucceededCloseTerminal({ kept: closed.kept })
+        : NowMessage.FailedCloseTerminal({ reason: closed.reason })
     }),
 )
 
@@ -200,9 +191,9 @@ export const TrustFolder = Command.make(
 export const ParkTerminal = Command.make(
   "now/ParkTerminal",
   { args: { terminal: Schema.String } },
-  (body) =>
+  ({ terminal }) =>
     Effect.promise(async () => {
-      const answer = await request("POST", "/api/terminals/park", body)
+      const answer = await parkTerminal(terminal)
       return answer.ok
         ? NowMessage.SucceededParkTerminal()
         : NowMessage.FailedParkTerminal({ reason: answer.reason })
@@ -218,7 +209,7 @@ export const ParkQuiet = Command.make(
       let parked = 0
       let reason: string | null = null
       for (const terminal of terminals) {
-        const answer = await request("POST", "/api/terminals/park", { terminal })
+        const answer = await parkTerminal(terminal)
         if (answer.ok) parked += 1
         else reason ??= answer.reason
       }
@@ -348,6 +339,10 @@ const NowModel = Schema.Struct({
   forgetting: Schema.NullOr(Schema.Number),
   /** Whether a round of parking is under way. */
   parking: Schema.Boolean,
+  /** The terminal menu that is open, if one is. */
+  menu: Schema.NullOr(MenuAt),
+  /** How many menus have opened, so a late word from an old one is told apart. */
+  menus: Schema.Number,
 })
 type NowModel = typeof NowModel.Type
 
@@ -399,6 +394,8 @@ export const Now = Html.component({
       resuming: null,
       forgetting: null,
       parking: false,
+      menu: null,
+      menus: 0,
     })
       .run(ListProjects.make())
       .run(ListParked.make()),
@@ -413,7 +410,7 @@ export const Now = Html.component({
       $.evolve({ error: null }).run(TrustFolder.make({ terminal: address })),
     FailedTrustFolder: ($, { reason }) => $.evolve({ error: reason }),
     SucceededCloseTerminal: ($, { kept }) =>
-      $.evolve({ notice: kept === null ? null : `Worktree kept: ${kept}` }),
+      $.evolve({ notice: kept === null ? null : keptNotice(kept) }),
     PressedEnter: ($) => {
       const blocked = waiting($.props.terminals, $.props.asks)[0]
       if (blocked?.kind === "ask") {
@@ -554,6 +551,16 @@ export const Now = Html.component({
       $.evolve({ forgetting: null, error: null }).run(ForgetParked.make({ id })),
     CompletedForgetParked: ($, { reason }) => $.evolve({ error: reason }).run(ListParked.make()),
     SettledAskCard: ($, { ask }) => $.emit(NowEvents.SettledAsk({ ask })),
+    OpenedMenu: ($, { address, x, y }) =>
+      $.evolve({ menu: { address, x, y, n: $.model.menus + 1 }, menus: (n) => n + 1 }),
+    // The same as the buttons: Park, or Close and its word on a kept worktree.
+    ChoseMenu: ($, { address, item }) =>
+      $.evolve({ menu: null, error: null, notice: null }).run(
+        item === "park"
+          ? ParkTerminal.make({ terminal: address })
+          : CloseTerminal.make({ terminal: address }),
+      ),
+    DismissedMenu: ($, { n }) => ($.model.menu?.n === n ? $.evolve({ menu: null }) : $.model),
   },
   subscriptions: ({ props }) => [
     props.active &&
@@ -671,10 +678,19 @@ export const Now = Html.component({
         )
     }
 
+    // A right click on a row opens its menu; one with nothing to offer keeps the browser's.
     const row = (terminal: Terminal, closable: boolean) =>
       h.div
         .class("row")
         .attr("data-attention", attention(terminal))
+        .on(
+          "contextmenu",
+          ({ x, y }) =>
+            menuItems(terminal).length > 0
+              ? NowMessage.OpenedMenu({ address: terminal.address, x, y })
+              : undefined,
+          { preventDefault: true },
+        )
         .children(
           h.button
             .class("row-open")
@@ -743,7 +759,23 @@ export const Now = Html.component({
               ],
         )
 
+    const menu = model.menu
+    const menuFor =
+      menu === null ? undefined : terminals.find((one) => one.live && one.address === menu.address)
+    const items = menuFor ? menuItems(menuFor) : []
+
     return h.div.class("now").children(
+      menu !== null &&
+        menuFor !== undefined &&
+        items.length > 0 &&
+        TerminalMenu(h, {
+          key: menuKey(menu),
+          props: { x: menu.x, y: menu.y, label: titleOf(menuFor), items },
+          onEmit: {
+            Chose: ({ item }) => NowMessage.ChoseMenu({ address: menu.address, item }),
+            Dismissed: () => NowMessage.DismissedMenu({ n: menu.n }),
+          },
+        }),
       h.section.class("now-queue").children(
         h.h2
           .class("now-title")

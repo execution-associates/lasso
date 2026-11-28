@@ -4,6 +4,7 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { absent, request } from "./api.ts"
 import { Deck } from "./deck/Deck.ts"
 import { Strip } from "./deck/Strip.ts"
+import { MenuAt, MenuItem, menuItems, menuKey, TerminalMenu } from "./deck/TerminalMenu.ts"
 import {
   Fleet,
   nextNeedingYou,
@@ -11,6 +12,7 @@ import {
   type Seen,
   type Terminal,
   terminalOfBot,
+  titleOf,
   unseen,
 } from "./domain/fleet.ts"
 import { Ask, AsksAnswer, openAsks, withAsk, withOpenAsks } from "./domain/parley.ts"
@@ -22,6 +24,7 @@ import { MachinesPage } from "./pages/machines/MachinesPage.ts"
 import { ModelsPage } from "./pages/models/ModelsPage.ts"
 import { parleyEvents } from "./parley/stream.ts"
 import { AppRoute, botThreadRoute, nowRoute, routeOf, terminalRoute } from "./routes.ts"
+import { closeTerminal, keptNotice, parkTerminal } from "./terminal/actions.ts"
 
 /** Where an address is shown; one the fleet does not list goes on the stage. */
 const routeTo = (terminals: ReadonlyArray<Terminal>, address: string): AppRoute => {
@@ -57,6 +60,13 @@ export const AppMessage = UiSchema.TaggedEnum({
   SettledAskNow: { ask: Ask },
   SettledAskBot: { ask: Ask },
   RequestedOpenThreadNow: { bot: Schema.String, thread: Schema.String },
+  OpenedStripMenu: { address: Schema.String, x: Schema.Number, y: Schema.Number },
+  ChoseStripMenu: { address: Schema.String, item: MenuItem, n: Schema.Number },
+  DismissedStripMenu: { n: Schema.Number },
+  SucceededCloseStrip: { n: Schema.Number, kept: Schema.NullOr(Schema.String) },
+  SucceededParkStrip: {},
+  FailedStripAction: { n: Schema.Number, reason: Schema.String },
+  TickedStripNotice: { n: Schema.Number },
 })
 
 const decodeSeen = Schema.decodeUnknownSync(Schema.Struct({ seen: SeenMarks }))
@@ -116,6 +126,38 @@ export const LoadAsks = Command.make("app/LoadAsks", {}, () =>
     }
   }),
 )
+
+/**
+ * Ends a terminal from the strip's menu. `n` is the menu's, so the line it
+ * may leave is told apart from a later one.
+ */
+export const CloseFromStrip = Command.make(
+  "app/CloseFromStrip",
+  { args: { terminal: Schema.String, n: Schema.Number } },
+  ({ terminal, n }) =>
+    Effect.promise(async () => {
+      const closed = await closeTerminal(terminal)
+      return closed.ok
+        ? AppMessage.SucceededCloseStrip({ n, kept: closed.kept })
+        : AppMessage.FailedStripAction({ n, reason: closed.reason })
+    }),
+)
+
+/** Parks an agent from the strip's menu; Now lists it at its next reading. */
+export const ParkFromStrip = Command.make(
+  "app/ParkFromStrip",
+  { args: { terminal: Schema.String, n: Schema.Number } },
+  ({ terminal, n }) =>
+    Effect.promise(async () => {
+      const answer = await parkTerminal(terminal)
+      return answer.ok
+        ? AppMessage.SucceededParkStrip()
+        : AppMessage.FailedStripAction({ n, reason: answer.reason })
+    }),
+)
+
+/** How long the strip's line about its menu stays. */
+export const stripNoticeFor = "8 seconds"
 
 /** How often the shared seen marks are read again while the page is in view. */
 export const seenEvery = "15 seconds"
@@ -192,6 +234,14 @@ export const AppModel = Schema.Struct({
   asks: Schema.Array(Ask),
   /** Whether lasso has a parley: not known until it first answers, and never asked again once it has none. */
   parley: Schema.Literals(["unknown", "absent", "present"]),
+  /** The strip's terminal menu, while one is open. */
+  menu: Schema.NullOr(MenuAt),
+  /** How many menus have opened, so a late word from an old one is told apart. */
+  menus: Schema.Number,
+  /** What the strip's menu last did, when that is worth a line; `n` is that menu's. */
+  stripNotice: Schema.NullOr(
+    Schema.Struct({ text: Schema.String, error: Schema.Boolean, n: Schema.Number }),
+  ),
 })
 export type AppModel = typeof AppModel.Type
 
@@ -246,6 +296,9 @@ export const App = Html.component({
       awaiting: null,
       asks: [],
       parley: "unknown",
+      menu: null,
+      menus: 0,
+      stripNotice: null,
     })
       .run(LoadSeen.make({ marks: 0 }))
       .run(LoadAsks.make())
@@ -342,8 +395,39 @@ export const App = Html.component({
     SettledAskNow: ($, { ask }) => $.evolve({ asks: (held) => withAsk(held, ask, 0) }),
     SettledAskBot: ($, { ask }) => $.evolve({ asks: (held) => withAsk(held, ask, 0) }),
     RequestedOpenThreadNow: ($, { bot, thread }) => $.run(go(botThreadRoute(bot, thread))),
+    OpenedStripMenu: ($, { address, x, y }) =>
+      $.evolve({
+        menu: { address, x, y, n: $.model.menus + 1 },
+        menus: (n) => n + 1,
+        stripNotice: null,
+      }),
+    ChoseStripMenu: ($, { address, item, n }) =>
+      $.evolve({ menu: null, stripNotice: null }).run(
+        item === "park"
+          ? ParkFromStrip.make({ terminal: address, n })
+          : CloseFromStrip.make({ terminal: address, n }),
+      ),
+    DismissedStripMenu: ($, { n }) => ($.model.menu?.n === n ? $.evolve({ menu: null }) : $.model),
+    // Its chip is gone, which says it; a worktree left behind is worth a line.
+    SucceededCloseStrip: ($, { n, kept }) =>
+      kept === null
+        ? $.model
+        : $.evolve({ stripNotice: { text: keptNotice(kept), error: false, n } }),
+    SucceededParkStrip: ($) => $.model,
+    FailedStripAction: ($, { n, reason }) =>
+      $.evolve({ stripNotice: { text: reason, error: true, n } }),
+    TickedStripNotice: ($, { n }) =>
+      $.model.stripNotice?.n === n ? $.evolve({ stripNotice: null }) : $.model,
   },
   subscriptions: ({ model }) => [
+    model.stripNotice !== null &&
+      Subscription.make("strip-notice", model.stripNotice.n, (n) =>
+        Stream.tick(stripNoticeFor).pipe(
+          Stream.drop(1),
+          Stream.take(1),
+          Stream.map(() => AppMessage.TickedStripNotice({ n })),
+        ),
+      ),
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
     HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
     // So a card dismissed on another device goes away here too.
@@ -397,6 +481,9 @@ export const App = Html.component({
     const staged = stageOf(route, terminals)
     const focused =
       terminals.find((terminal) => terminal.live && terminal.address === staged)?.address ?? null
+    const menu = model.menu
+    const menuFor =
+      menu === null ? undefined : terminals.find((one) => one.live && one.address === menu.address)
     return h.div.class("app").children(
       Strip(h, {
         terminals,
@@ -416,11 +503,24 @@ export const App = Html.component({
                   ? "models"
                   : null,
         waiting: waitingOf(model),
-        core: model.fleet.core,
         connected: model.fleet.connected,
+        notice: model.stripNotice,
         onNow: AppMessage.ClickedNow(),
         onTerminal: (address) => AppMessage.ClickedTerminal({ address }),
+        onMenu: (address, x, y) => AppMessage.OpenedStripMenu({ address, x, y }),
       }),
+      menu !== null &&
+        menuFor !== undefined &&
+        menuItems(menuFor).length > 0 &&
+        TerminalMenu(h, {
+          key: menuKey(menu),
+          props: { x: menu.x, y: menu.y, label: titleOf(menuFor), items: menuItems(menuFor) },
+          onEmit: {
+            Chose: ({ item }) =>
+              AppMessage.ChoseStripMenu({ address: menu.address, item, n: menu.n }),
+            Dismissed: () => AppMessage.DismissedStripMenu({ n: menu.n }),
+          },
+        }),
       h.main.class("stage").children(
         h.div
           .class("stage-now")

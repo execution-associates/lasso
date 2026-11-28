@@ -20,15 +20,44 @@ export const attention = (terminal: Terminal): Attention => {
   }
 }
 
+/** The machine a terminal is on, from its address (`machine/t7`), or null for this one. */
+export const machineOf = (address: string): string | null => {
+  const slash = address.lastIndexOf("/")
+  return slash > 0 ? address.slice(0, slash) : null
+}
+
+/** A home folder, whoever's it is: its name would only be a user's. */
+const homeFolder = /^(\/home\/[^/]+|\/Users\/[^/]+|\/root)\/?$/
+
+/** A folder as a group's name: `~` for a home folder (or one not known), else its last part. */
+export const folderName = (cwd: string | null): string => {
+  if (cwd === null || homeFolder.test(cwd)) return "~"
+  return (
+    cwd
+      .split("/")
+      .filter((part) => part !== "")
+      .at(-1) ?? "/"
+  )
+}
+
+/**
+ * A group's name: the project label, else the folder's. On another machine
+ * the machine's name comes first, so its terminals never join this one's.
+ */
+export const groupName = (
+  machine: string | null,
+  label: string | undefined,
+  cwd: string | null,
+): string => {
+  const here = label ?? folderName(cwd)
+  return machine === null ? here : `${machine} · ${here}`
+}
+
 /** The project a terminal belongs to: its label, else its folder's name. Bots are a group of their own. */
 export const projectOf = (terminal: Terminal): string =>
-  (terminal.labels[kindLabel] === "bot" ? "bots" : undefined) ??
-  terminal.labels["lasso.project"] ??
-  terminal.cwd
-    ?.split("/")
-    .filter((part) => part !== "")
-    .at(-1) ??
-  "home"
+  terminal.labels[kindLabel] === "bot"
+    ? "bots"
+    : groupName(machineOf(terminal.address), terminal.labels["lasso.project"], terminal.cwd)
 
 export const titleOf = (terminal: Terminal): string =>
   terminal.name ?? (terminal.title !== "" ? terminal.title : (terminal.program ?? terminal.address))
