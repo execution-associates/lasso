@@ -1,9 +1,11 @@
 // Parking an agent ends its terminal and keeps what is needed to bring it
-// back: where it ran and what it was. Claude Code keeps the conversation in
-// that folder, so resuming is `claude --continue` there. Seen marks live
+// back: where it ran, what it was, and the Claude Code session it ran, whose
+// transcript can be read while it is parked. Resuming is `claude --resume
+// <session>` there (`--continue` for one parked without a session). Seen marks live
 // here too: which turn of each terminal the person has looked at.
 import type { Database } from "bun:sqlite"
 import type { Parked, Terminal } from "@lasso/protocol"
+import type { Session } from "./transcript.ts"
 
 export function migrateParked(db: Database): void {
   db.exec(`
@@ -17,6 +19,11 @@ export function migrateParked(db: Database): void {
       parked_ms INTEGER NOT NULL
     );
   `)
+  const columns = db.query<{ name: string }, []>("PRAGMA table_info(parked)").all()
+  if (!columns.some((one) => one.name === "session")) {
+    db.exec("ALTER TABLE parked ADD COLUMN session TEXT")
+    db.exec("ALTER TABLE parked ADD COLUMN transcript TEXT")
+  }
 }
 
 interface Row {
@@ -27,6 +34,8 @@ interface Row {
   labels: string
   summary: string | null
   parked_ms: number
+  session: string | null
+  transcript: string | null
 }
 
 const view = (row: Row): Parked => ({
@@ -37,6 +46,7 @@ const view = (row: Row): Parked => ({
   labels: JSON.parse(row.labels) as Record<string, string>,
   summary: row.summary,
   parkedMs: row.parked_ms,
+  session: row.session,
 })
 
 export class ParkedAgents {
@@ -52,13 +62,13 @@ export class ParkedAgents {
   }
 
   /** Records a terminal so it can be brought back. Only lasso's own agents park. */
-  park(terminal: Terminal): Parked | undefined {
+  park(terminal: Terminal, session?: Session): Parked | undefined {
     if (terminal.labels["lasso.kind"] !== "agent" || !terminal.cwd) return undefined
     const slash = terminal.address.indexOf("/")
     const row = this.db
       .query<Row, Record<string, string | number | null>>(
-        `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms)
-         VALUES ($title, $cwd, $machine, $labels, $summary, $now) RETURNING *`,
+        `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms, session, transcript)
+         VALUES ($title, $cwd, $machine, $labels, $summary, $now, $session, $transcript) RETURNING *`,
       )
       .get({
         title: terminal.name ?? (terminal.title !== "" ? terminal.title : "agent"),
@@ -67,41 +77,64 @@ export class ParkedAgents {
         labels: JSON.stringify(terminal.labels),
         summary: terminal.status?.msg ?? null,
         now: this.now(),
+        session: session?.id ?? null,
+        transcript: session?.path ?? null,
       })
     return row ? view(row) : undefined
   }
 
+  /** The session a parked agent ran, to read its transcript; undefined when it was not kept. */
+  sessionOf(id: number): Session | undefined {
+    const row = this.db
+      .query<Row, { id: number }>("SELECT * FROM parked WHERE id = $id")
+      .get({ id })
+    return row?.session && row.transcript
+      ? { id: row.session, path: row.transcript, machine: row.machine }
+      : undefined
+  }
+
+  /** Gives a parked agent another title. */
+  rename(id: number, title: string): Parked | undefined {
+    const row = this.db
+      .query<Row, { id: number; title: string }>(
+        "UPDATE parked SET title = $title WHERE id = $id RETURNING *",
+      )
+      .get({ id, title })
+    return row ? view(row) : undefined
+  }
+
   /** Takes a parked agent off the list and answers how to run it again. */
-  take(id: number): { params: Record<string, unknown>; parked: Parked } | undefined {
+  take(
+    id: number,
+    message?: string,
+  ): { params: Record<string, unknown>; parked: Parked; row: Row } | undefined {
     const row = this.db
       .query<Row, { id: number }>("DELETE FROM parked WHERE id = $id RETURNING *")
       .get({ id })
     if (!row) return undefined
     const parked = view(row)
+    // Its own session when kept; a message given goes in as the first turn.
     const params: Record<string, unknown> = {
-      argv: ["claude", "--continue"],
+      argv: [
+        "claude",
+        ...(row.session ? ["--resume", row.session] : ["--continue"]),
+        ...(message ? [message] : []),
+      ],
       cwd: parked.cwd,
       labels: parked.labels,
     }
     if (parked.machine) params.on = parked.machine
-    return { params, parked }
+    return { params, parked, row }
   }
 
-  /** Puts one back, for when it could not be started after all. */
-  restore(parked: Parked): void {
+  /** Puts one back, under its own id, for when it could not be started after all. */
+  restore(row: Row): void {
     this.db
       .query(
-        `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms)
-         VALUES ($title, $cwd, $machine, $labels, $summary, $now)`,
+        `INSERT INTO parked (id, title, cwd, machine, labels, summary, parked_ms, session, transcript)
+         VALUES ($id, $title, $cwd, $machine, $labels, $summary, $parked_ms, $session, $transcript)`,
       )
-      .run({
-        title: parked.title,
-        cwd: parked.cwd,
-        machine: parked.machine,
-        labels: JSON.stringify(parked.labels),
-        summary: parked.summary,
-        now: parked.parkedMs,
-      })
+      .run({ ...row })
   }
 
   forget(id: number): boolean {

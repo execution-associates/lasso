@@ -300,6 +300,8 @@ export const Parked = Schema.Struct({
   /** What it last reported, such as its one-line summary. */
   summary: Schema.NullOr(Schema.String),
   parkedMs: Schema.Number,
+  /** The Claude Code session it ran, which a resume continues; absent for one parked before lasso kept it. */
+  session: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
 export type Parked = typeof Parked.Type
 
