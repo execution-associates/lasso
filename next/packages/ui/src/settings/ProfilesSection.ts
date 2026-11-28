@@ -397,6 +397,7 @@ export const ProfilesSection = Html.component({
         : Table(h, {
             hook: "profiles",
             label: "Profiles",
+            stack: true,
             rowHeader: true,
             columns: [
               { label: "Name" },

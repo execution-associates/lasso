@@ -31,6 +31,10 @@ const cell = (column: Column | undefined) =>
     column?.narrow === false && "@max-narrow/panel:hidden",
   )
 
+/** A cell of a stacked row: a line of its own, its text free to wrap. */
+const stackedCell =
+  "@max-narrow/panel:block @max-narrow/panel:whitespace-normal @max-narrow/panel:px-0 @max-narrow/panel:py-1"
+
 export const Table = <M>(
   h: Html.H<M>,
   options: {
@@ -39,14 +43,26 @@ export const Table = <M>(
     readonly rowHeader?: boolean
     readonly hook?: string
     readonly label?: string
+    /**
+     * In a narrow panel (a phone) each row becomes a block of its cells, one
+     * under another, and the column heads go: nothing is cut off at the side.
+     */
+    readonly stack?: boolean
   },
-) =>
-  h.div.class("table-wrap max-w-full overflow-x-auto").children(
+) => {
+  const stack = options.stack === true
+  const stacked = (...classes: ReadonlyArray<string>) => (stack ? cx(...classes) : false)
+  return h.div.class("table-wrap max-w-full overflow-x-auto").children(
     h.table
-      .class("table", options.hook ?? false, "w-full border-collapse text-13")
+      .class(
+        "table",
+        options.hook ?? false,
+        "w-full border-collapse text-13",
+        stacked("@max-narrow/panel:block"),
+      )
       .attr("aria-label", options.label)
       .children(
-        h.thead.children(
+        h.thead.class(stacked("@max-narrow/panel:hidden")).children(
           h.tr.class("border-b border-line").children(
             options.columns.map((column, index) =>
               h.th
@@ -63,26 +79,38 @@ export const Table = <M>(
             ),
           ),
         ),
-        h.tbody.class("divide-y divide-line").children(
+        h.tbody.class("divide-y divide-line", stacked("@max-narrow/panel:block")).children(
           options.rows.map((row) =>
             h.tr
               .key(row.key)
-              .class(row.hook ?? false, row.muted ? "text-muted" : "")
+              .class(
+                row.hook ?? false,
+                row.muted ? "text-muted" : "",
+                stacked("@max-narrow/panel:block @max-narrow/panel:py-2"),
+              )
               .children(
                 row.cells.map((content, index) =>
                   options.rowHeader && index === 0
                     ? h.th
                         .key(String(index))
                         .attr("scope", "row")
-                        .class(cell(options.columns[index]), "text-left font-normal text-strong")
+                        .class(
+                          cell(options.columns[index]),
+                          "text-left font-normal text-strong",
+                          stacked(stackedCell),
+                        )
                         .children(content)
-                    : h.td.key(String(index)).class(cell(options.columns[index])).children(content),
+                    : h.td
+                        .key(String(index))
+                        .class(cell(options.columns[index]), stacked(stackedCell))
+                        .children(content),
                 ),
               ),
           ),
         ),
       ),
   )
+}
 
 /** A long value, cut to one line at 28ch, its whole text in the title. */
 export const Trunc = <M>(h: Html.H<M>, text: string, extra?: string) =>

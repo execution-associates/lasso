@@ -471,6 +471,7 @@ export const FallbacksPanel = Html.component({
         : Table(h, {
             hook: "chains",
             label: "Fallbacks",
+            stack: true,
             rowHeader: true,
             columns: [
               { label: "When this fails" },
@@ -498,20 +499,18 @@ export const FallbacksPanel = Html.component({
                       no: "Keep",
                       cancel: M.ClickedKeep(),
                     })
-                  : h.span
-                      .class("flex items-center gap-3")
-                      .children(
-                        Button(h, {
-                          kind: "link",
-                          label: "Edit",
-                          ariaLabel: `Edit ${from}'s fallbacks`,
-                        }).on("click", M.ClickedEdit({ model: from })),
-                        Button(h, {
-                          kind: "link",
-                          label: "Remove",
-                          ariaLabel: `Remove ${from}'s fallbacks`,
-                        }).on("click", M.ClickedRemove({ model: from })),
-                      ),
+                  : h.span.class("flex items-center gap-3").children(
+                      Button(h, {
+                        kind: "link",
+                        label: "Edit",
+                        ariaLabel: `Edit ${from}'s fallbacks`,
+                      }).on("click", M.ClickedEdit({ model: from })),
+                      Button(h, {
+                        kind: "link",
+                        label: "Remove",
+                        ariaLabel: `Remove ${from}'s fallbacks`,
+                      }).on("click", M.ClickedRemove({ model: from })),
+                    ),
               ],
             })),
           }),

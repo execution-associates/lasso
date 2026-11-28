@@ -267,6 +267,7 @@ export const SubagentsPanel = Html.component({
           : Table(h, {
               hook: "subagents-table",
               label: "Subagents",
+              stack: true,
               rowHeader: true,
               columns: [
                 { label: "Launched as" },
