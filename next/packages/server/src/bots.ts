@@ -33,6 +33,7 @@ interface Row {
   shell_sandbox: number
   shell_hosts: string
   own_mcp_only: number
+  profile: string | null
 }
 
 /** What the supervisor needs from herdr-core, so tests can stand in for it. */
@@ -74,6 +75,7 @@ const specOf = (row: Row): BotSpec => ({
   folder: row.folder,
   machine: row.machine,
   model: row.model,
+  profile: row.profile,
   channel: row.channel,
   args: JSON.parse(row.args) as ReadonlyArray<string>,
   autostart: row.autostart === 1,
@@ -194,6 +196,10 @@ export class Bots {
     if (forwards.some((port) => !Number.isInteger(port) || port < 1 || port > 65535)) {
       throw new BotError("a forward is a port number", 400)
     }
+    const profile = input.profile ? String(input.profile) : null
+    if (profile !== null && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(profile)) {
+      throw new BotError("a profile is a profile's name, or none", 400)
+    }
     const shellHosts = (Array.isArray(input.shellHosts) ? input.shellHosts : []).map(String)
     // A bare `*` would allow every host, which is the opposite of the point.
     if (shellHosts.some((host) => !/^(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d+)?$/i.test(host))) {
@@ -209,13 +215,13 @@ export class Bots {
     this.db
       .query(
         `INSERT INTO bots (name, folder, machine, model, channel, args, autostart, sandbox,
-           forwards, env, shell_sandbox, shell_hosts, own_mcp_only, created_ms)
+           forwards, env, shell_sandbox, shell_hosts, own_mcp_only, profile, created_ms)
          VALUES ($name, $folder, $machine, $model, $channel, $args, $autostart, $sandbox,
-           $forwards, $env, $shellSandbox, $shellHosts, $ownMcpOnly, $now)
+           $forwards, $env, $shellSandbox, $shellHosts, $ownMcpOnly, $profile, $now)
          ON CONFLICT (name) DO UPDATE SET folder = $folder, machine = $machine, model = $model,
            channel = $channel, args = $args, autostart = $autostart, sandbox = $sandbox,
            forwards = $forwards, env = $env, shell_sandbox = $shellSandbox,
-           shell_hosts = $shellHosts, own_mcp_only = $ownMcpOnly`,
+           shell_hosts = $shellHosts, own_mcp_only = $ownMcpOnly, profile = $profile`,
       )
       .run({
         name,
@@ -232,6 +238,7 @@ export class Bots {
         shellSandbox: input.shellSandbox === true ? 1 : 0,
         shellHosts: JSON.stringify(shellHosts),
         ownMcpOnly: input.ownMcpOnly === false ? 0 : 1,
+        profile,
         now: this.now(),
       })
     return specOf(this.row(name))
@@ -334,7 +341,10 @@ export class Bots {
       labels: { "lasso.kind": "bot", [botLabel]: row.name },
     }
     if (machine) params.on = machine
-    if (Object.keys(spec.env).length > 0) params.env = await this.core.resolve(spec.env, row.folder)
+    const env = await this.core.resolve(spec.env, row.folder)
+    // The mod follows this profile for the bot's session instead of the active one.
+    if (spec.profile) env.LASSO_MODEL_PROFILE = spec.profile
+    if (Object.keys(env).length > 0) params.env = env
     const ran = await this.core.run(params)
     this.db.query("UPDATE bots SET started = 1 WHERE name = $name").run({ name: row.name })
     if (ran.address && spec.channel) void this.confirmChannel(ran.address)
