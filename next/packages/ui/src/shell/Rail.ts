@@ -503,8 +503,9 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
               h.button
                 .class("rail-new", buttonClass("quiet"))
                 .attr("type", "button")
+                .attr("aria-label", "New agent")
                 .on("click", AppMessage.ClickedNewAgent({ path: "" }))
-                .children("New agent"),
+                .children("New"),
             ]),
             h.div.class("flex flex-col gap-1").children(AgentGroups(h, model, place)),
           ),
