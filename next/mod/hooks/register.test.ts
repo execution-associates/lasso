@@ -35,7 +35,7 @@ async function* stepBeneath(_$: unknown, e: any): AsyncGenerator<any, any> {
 type Sent = { url: string; model: string | null; headers: Record<string, string>; body?: string };
 
 /** The engine beneath the mod. `status(model, url)` is what a model request is answered with. */
-function world(on: any, o: { file?: unknown | null; key?: string | null; down?: string[]; agents?: { id: string; type: string }[]; device?: boolean; profileEnv?: string } = {}) {
+function world(on: any, o: { file?: unknown | null; key?: string | null; down?: string[]; agents?: { id: string; type: string }[]; device?: boolean; profileEnv?: string; sessionModel?: string } = {}) {
   const files = new Map<string, { text: string; mtimeMs: number }>();
   if (o.file !== null) files.set(PATH, { text: typeof o.file === "string" ? o.file : JSON.stringify(o.file ?? FILE), mtimeMs: 1 });
   const sent: Sent[] = [];
@@ -45,7 +45,8 @@ function world(on: any, o: { file?: unknown | null; key?: string | null; down?: 
   const ran: string[][] = [];
   let clockMs = 10;
   mock.store(on, {});
-  on("session.model", async () => ({ value: "claude-haiku-5-5" }));
+  on("session.model", async () => ({ value: o.sessionModel ?? "claude-haiku-5-5" }));
+  on("prompt.compose", async () => ({ sections: [{ id: "intro", text: "You are Claude Code.", scope: "shared" }, { id: "env", text: "cwd", scope: "session" }] }));
   mock.env(on, { HOME: "/home/t", ...(o.profileEnv === undefined ? {} : { LASSO_MODEL_PROFILE: o.profileEnv }), ...(o.key === null ? {} : { LASSO_GATEWAY_KEY: o.key ?? "smk_test" }) });
   on("session.start", async (_$: any, e: any) => ({ cwd: e.cwd }));
   on("command.register", async () => ({ value: { command: "lasso" } }));
@@ -251,6 +252,59 @@ describe("a step, through the engine", () => {
     w.touch({ ...FILE, profiles: { ...FILE.profiles, later: { session: ["kimi/k2"] } } });
     await $.turn.start({ text: "hi", turnId: "t1" });
     expect((await run($, "status")).text).toContain("On claude-haiku-5-5, a failed request falls back to kimi/k2.");
+  });
+});
+
+describe("the skills note in the system prompt", () => {
+  const run = ($: any, args: string) => $.command.run({ command: "lasso", args, origin: { kind: "person" }, presentation: "inline" });
+  const compose = async ($: any, model: string) =>
+    (await $.prompt.compose({ model, promptModel: model, surfaces: ["terminal"], tools: ["Skill"], outputStyle: null, traits: ["skills"] })).sections.map((s: any) => s.id);
+
+  test("a gateway model's prompt ends with it; a Claude model's is as the engine composed it", async ($, on) => {
+    world(on);
+    await start($);
+    expect(await compose($, "deepseek/v4-flash")).toEqual(["intro", "env", "lasso:skills-first"]);
+    expect(await compose($, "kimi/k2")).toEqual(["intro", "env", "lasso:skills-first"]);
+    expect(await compose($, "claude-haiku-5-5")).toEqual(["intro", "env"]);
+    expect(await compose($, "claude-fable-5-2")).toEqual(["intro", "env"]);
+    const s = (await $.prompt.compose({ model: "deepseek/v4-flash", promptModel: "deepseek/v4-flash", surfaces: [], tools: [], outputStyle: null, traits: [] })).sections.at(-1)!;
+    expect(s.scope).toBe("session");
+    expect(s.text).toContain("load every one whose description covers what you are about to do");
+  });
+
+  test("while the main loop's turn is on a gateway model the prompt has it; the next turn, back on Claude, does not", async ($, on) => {
+    world(on);
+    await start($);
+    await $.turn.start({ text: "hi", turnId: "t1" });
+    expect(await compose($, "claude-haiku-5-5")).toEqual(["intro", "env"]);
+    // the turn's request is now on a gateway model, as after a fallback
+    await step($, { turnId: "t1", model: "deepseek/v4-flash" });
+    expect(await compose($, "claude-haiku-5-5")).toEqual(["intro", "env", "lasso:skills-first"]);
+    await $.turn.complete({ turnId: "t1", answer: "", durationMs: 1, isAborted: false, reason: "answer" });
+    await $.turn.start({ text: "again", turnId: "t2" });
+    expect(await compose($, "claude-haiku-5-5")).toEqual(["intro", "env"]);
+    await step($, { turnId: "t2", model: "claude-haiku-5-5" });
+    expect(await compose($, "claude-haiku-5-5")).toEqual(["intro", "env"]);
+  });
+
+  test("a subagent's step on a gateway model does not put it in a Claude main loop's prompt", async ($, on) => {
+    world(on);
+    await start($);
+    await $.turn.start({ text: "hi", turnId: "t1" });
+    await step($, { turnId: "s1", model: "deepseek/v4-flash", agentId: "a1" });
+    expect(await compose($, "claude-haiku-5-5")).toEqual(["intro", "env"]);
+  });
+
+  test("status says whether it applies to this session", async ($, on) => {
+    world(on, { sessionModel: "deepseek/v4-flash" });
+    await start($);
+    expect((await run($, "status")).text).toContain("Skills note: in this session's system prompt (its model is served by the gateway).");
+  });
+
+  test("status on a Claude session says it does not, until a turn falls back", async ($, on) => {
+    world(on);
+    await start($);
+    expect((await run($, "status")).text).toContain("Skills note: not in this session's system prompt (its model is Anthropic's); added on a turn that falls back to a gateway model.");
   });
 });
 

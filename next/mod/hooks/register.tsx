@@ -14,6 +14,7 @@
 // Anthropic, without the Claude login; every other goes on as it came.
 import { atom, read, update } from "claude-code";
 import type { EngineInterface, Register } from "claude-code";
+import { bodyWithNote, noteApplies, withNote } from "./skillsnote";
 import type { Auth, Edit, FileView, PaneState, Provider } from "../types";
 import { type Fetch, PRESETS, call, loadProviders, matching, modelKey, pollDevice, startDevice } from "./account";
 import { type Attempt, type Failure, chainFor, classify, fallbackChain, sameModel, walk } from "./chain";
@@ -64,10 +65,13 @@ const turns = new Map<string, { index: number }>();
 let envProfile: string | undefined;
 let followed: Followed = { name: "", profile: EMPTY_PROFILE, source: "file", problem: null };
 /** Steps in flight per model id asked, and how many of them have a model left to fall to. */
-const inflight = new Map<string, { steps: number; canFall: number }>();
+const inflight = new Map<string, { steps: number; canFall: number; main: number }>();
 const failures: (Failure & { model: string; at: number })[] = [];
 let stoppedAt = 0;
 let isNoteShown = false;
+
+/** The model the main loop's turn is on now, for the skills note; "" from its turn.start to its first request. */
+let mainModel = "";
 
 const accountKey = (b: string) => `account:${b}`;
 const viewKey = (b: string) => `view:${b}`;
@@ -82,7 +86,7 @@ const needsGateway = () => named.some(isGatewayShaped);
 const routeContext = (): RouteContext => ({ isRouted, remote, base, view });
 const isFastModel = (id: string) => fastIds.includes(id) || /haiku/i.test(id);
 
-function stepFor(model: string): { steps: number; canFall: number } | null {
+function stepFor(model: string): { steps: number; canFall: number; main: number } | null {
   for (const [entry, s] of inflight) if (sameModel(entry, model)) return s;
   return null;
 }
@@ -401,6 +405,7 @@ function statusText(a: Auth, model: string): string {
     ...(followed.name ? [`Fallbacks: session ${chainText(p.session)}; subagents ${chainText(p.subagent)}; small/fast ${chainText(p.fast)}.`] : []),
     model ? (order.length > 1 ? `On ${model}, a failed request falls back to ${order.slice(1).join(" → ")}.` : `On ${model}, a failed request has no fallback.`) : "",
     config.agents.length ? `Agents: ${config.agents.map(x => `lasso:${x.name} (${x.model})`).join(", ")}.` : "No agents.",
+    model ? `Skills note: ${isRouted(model) ? "in this session's system prompt (its model is served by the gateway)" : "not in this session's system prompt (its model is Anthropic's); added on a turn that falls back to a gateway model"}.` : "",
     `Configured in ${configPath}.`,
   ];
   if (configError) lines.push(`Problem: ${configError}`);
@@ -492,11 +497,22 @@ async function onToolDescribe($: EngineInterface, e: any, next: any) {
   return typeof e.tool === "string" && e.tool.startsWith("mcp__parley__") ? { ...described, isDeferred: false } : described;
 }
 
+/**
+ * On a gateway model the system prompt ends with one note: load the skills that
+ * cover a reply before sending it. A Claude model's prompt is left as it is. Read
+ * per render, so a Claude session's turn that fell back to a gateway model has it.
+ */
+async function onPromptCompose($: EngineInterface, e: any, next: any) {
+  const composed = await next(e);
+  return { ...composed, sections: withNote(composed.sections, noteApplies(String(e.model), mainModel, isRouted)) };
+}
+
 async function onTurnStart($: EngineInterface, e: any, next: any) {
   try {
     if (e.agentId === undefined) {
       await loadConfig($);
       void refreshView($).catch(() => {});
+      mainModel = "";
       // A fallback note lasts until the next turn, which starts from the first choice again.
       isNoteShown = false;
       $.ui.status(restStatus());
@@ -517,14 +533,17 @@ async function onSessionStop($: EngineInterface, e: any, next: any) {
 
 /** One request of a step, counted while it is in flight so `http.fetch` knows it for a step's. */
 async function* attempt(e: any, next: any, a: Attempt): AsyncGenerator<any, any> {
-  const f = inflight.get(a.model) ?? { steps: 0, canFall: 0 };
+  if (e.agentId === undefined) mainModel = a.model;
+  const f = inflight.get(a.model) ?? { steps: 0, canFall: 0, main: 0 };
   inflight.set(a.model, f);
   f.steps += 1;
+  if (e.agentId === undefined) f.main += 1;
   if (a.canFall) f.canFall += 1;
   try {
     return yield* next(a.model === e.model ? e : { ...e, model: a.model });
   } finally {
     f.steps -= 1;
+    if (e.agentId === undefined) f.main -= 1;
     if (a.canFall) f.canFall -= 1;
     if (f.steps <= 0) inflight.delete(a.model);
   }
@@ -579,6 +598,12 @@ async function onHttpFetch($: EngineInterface, e: any, next: any) {
   if (!step && !isCount && isFastModel(model)) {
     const chain = fallbackChain(model, followed.profile.fast);
     if (chain.length > 1) return fastFetch(e, chain, ctx, send, log);
+  }
+  // The main loop's step, asked of a gateway model: its prompt was composed for the model
+  // the engine meant to ask, so after a fallback the skills note is added here.
+  if (step && step.main > 0 && isRouted(model)) {
+    const noted = bodyWithNote(body);
+    if (noted !== body) e = { ...e, init: { ...e.init, body: noted } };
   }
   let res: any;
   try {
@@ -786,6 +811,7 @@ export const register: Register = (on, opts) => {
   on("command.run", { command: COMMAND }, onCommand);
   on("agent.offer", onAgentOffer);
   on("tool.describe", { tool: /^mcp__parley__/ }, onToolDescribe);
+  on("prompt.compose", onPromptCompose);
   on("turn.start", onTurnStart);
   on("turn.step", onTurnStep);
   on("turn.complete", onTurnComplete);

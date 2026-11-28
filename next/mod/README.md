@@ -2,11 +2,12 @@
 
 A Claude Code mod (a plugin whose `hooks/hooks.json` names a function-hooks module). It replaces the `subagent-models` mod.
 
-It does three things:
+It does four things:
 
 - **Model profiles with fallbacks.** A profile gives the session, its subagents and the small/fast model each an ordered chain of fallback models. A request always asks the model Claude Code was about to ask; when that fails in a way another model could survive, the same step is asked of the next model in the chain.
 - **Agents on other models.** Each agent in the config is offered to the model as the subagent type `lasso:<name>`, on the model the config gives it. Requests for model ids that are not Claude's go to a gateway, which serves them from OpenAI- or Anthropic-compatible APIs.
 - **Lasso's channel tools stay in front.** Every tool named `mcp__parley__*` is described to the model not deferred (`isDeferred: false`), because a deferred reply tool is not called.
+- **Skills before the first reply, on gateway models.** A main-loop request to a model that is not Anthropic's carries one extra line of system prompt asking it to load the skills that cover a task before replying.
 
 Anthropic does not support routing Claude Code to non-Claude models through a gateway. This mod does it anyway; expect rough edges on models that handle tool use or long prompts differently from Claude.
 
@@ -66,6 +67,21 @@ The file a missing one is created as has one profile, `default`, with three empt
 
 **What you see.** One status-line note per move, naming the model now in use and why (`on claude-opus-5-5 (claude-fable-5-2 overloaded)`), cleared when the next turn starts.
 
+## The skills note
+
+A model that is not Anthropic's has been seen answering a channel message with its reply tool before loading the skill that governed the reply, and a sent reply cannot be corrected. So the system prompt of a request to a gateway model ends with one section, `lasso:skills-first`:
+
+> Before you reply to anyone, send a message with any tool, or start a task, look at the skills available to you and load every one whose description covers what you are about to do, then follow it. When none covers it, go ahead without one. Do this before your first reply: a reply that has been sent cannot be taken back.
+
+It asks for a skill only when its description covers the task, so a reply that needs none costs nothing. A request to a Claude model never carries it.
+
+It is decided per request:
+
+- A session whose own model is a gateway model has it in every system prompt (a `prompt.compose` section, session scope, last).
+- A Claude session has it only on a turn that fell back to a gateway model. Claude Code composes a step's prompt once, for the model it meant to ask, so the request that is asked again of the gateway model gets the section added to its body; later steps of that turn get it at compose time. The next turn, back on Claude, does not have it.
+
+`/lasso status` says whether the note is in this session's system prompt.
+
 ## The gateway
 
 The gateway holds your providers' API keys and serves their models in the Anthropic Messages format. The mod never stores a provider key: the pane posts one to the gateway and keeps no copy. What the mod does keep, in its plugin store, is the gateway key a sign-in returns.
@@ -95,7 +111,7 @@ For a gateway you run yourself, give its key or its Cloudflare Access service to
 | Command | Does |
 | --- | --- |
 | `/lasso` | Opens the pane: the file's active profile (and a picker to change it), the profile this session follows, the agents (add, edit, delete), and the gateway (sign in, providers and their models). |
-| `/lasso status` | The gateway sign-in, which profile this session follows and why, its three chains, the fallback order for the session's current model, the agents and the config path, as text. |
+| `/lasso status` | The gateway sign-in, which profile this session follows and why, its three chains, the fallback order for the session's current model, the agents, whether the skills note applies, and the config path, as text. |
 | `/lasso profile <name>` | Writes `active` in the file. It says so when `LASSO_MODEL_PROFILE` is set, since this session then does not follow the file. |
 | `/lasso login`, `/lasso logout` | The gateway sign-in. |
 
@@ -107,7 +123,7 @@ claude plugin test next/mod        # hooks/*.test.ts
 claude --plugin-dir "$PWD/next/mod"  # a session with the mod loaded from this folder
 ```
 
-The mod has no dependencies and nothing to build. `hooks/register.tsx` holds the hooks and the pane; `hooks/chain.ts` (the walk and which failures move on), `hooks/config.ts` (the file) and `hooks/route.ts` (the gateway) are pure and tested directly. To try it without touching `~/.config/lasso/models.json`, point `LASSO_MODELS_CONFIG` at a scratch file.
+The mod has no dependencies and nothing to build. `hooks/register.tsx` holds the hooks and the pane; `hooks/chain.ts` (the walk and which failures move on), `hooks/config.ts` (the file), `hooks/route.ts` (the gateway) and `hooks/skillsnote.ts` (the skills note) are pure and tested directly. To try it without touching `~/.config/lasso/models.json`, point `LASSO_MODELS_CONFIG` at a scratch file.
 
 ## Limits
 

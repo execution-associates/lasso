@@ -47,6 +47,7 @@ The work spans three repositories:
 - [x] The session's own model is always asked first; the profile is the fallback order, chosen per session by `LASSO_MODEL_PROFILE` (else the file's `active`)
 - [x] `lasso:<name>` agents on gateway models, the gateway sign-in pane and `/lasso` (`login`, `logout`, `status`, `profile <name>`)
 - [x] Channel tools (`mcp__parley__*`) described not deferred
+- [x] On a gateway model, one system-prompt line: load the skills that cover a task before the first reply
 - [x] Models screen (`/models`) over `GET/PUT /api/models`: the profile in force, each profile's three chains (add, remove, reorder by button or Alt+Up/Alt+Down), new and delete profile, the subagent types, the gateway URL; Save sends all of it and shows the server's refusal in its own words
 - [ ] `PUT /api/models` keeps only a profile's three chains, so any other key a profile holds in `models.json` is dropped by a save
 - [ ] Try the mod against the hosted gateway and real Anthropic failures (verified against a fake gateway only)
