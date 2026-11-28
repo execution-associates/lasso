@@ -144,7 +144,23 @@ export class Transcripts {
       foreground?: { pid?: number; name?: string; cwd?: string } | null
     }
     const machine = machineOf(address)
-    const pid = record.foreground?.pid
+    const foreground = record.foreground?.pid
+    // A bot runs claude under a wrapper (fnox, mise): its session is its claude child's.
+    const wrapped =
+      typeof foreground === "number" &&
+      Number.isInteger(foreground) &&
+      record.foreground?.name !== "claude"
+        ? Number(
+            (
+              await this.exec(machine, ["pgrep", "-P", String(foreground), "-x", "claude"]).catch(
+                () => "",
+              )
+            )
+              .trim()
+              .split("\n")[0],
+          )
+        : Number.NaN
+    const pid = Number.isInteger(wrapped) && wrapped > 0 ? wrapped : foreground
     if (typeof pid === "number" && Number.isInteger(pid)) {
       // Claude Code's own record of the process: its session and where it began.
       const file = await this.read(
