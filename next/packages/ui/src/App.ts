@@ -106,8 +106,13 @@ import { Menu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
 import { Rail, RailStrip, TabBar } from "./shell/Rail.ts"
 import { UsageFooter } from "./shell/Usage.ts"
+import { buttonClass, ButtonLink } from "./ui/Button.ts"
 
 const here = (model: AppModel) => placeOf(model.route)
+/** A notice's Open or Undo: an accent text control, 28px. */
+const noticeActionClass =
+  "text-button notice-undo inline-flex h-control cursor-pointer items-center px-1 text-13 text-accent underline underline-offset-4 hover:text-strong"
+
 const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
 const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop)
 
@@ -274,22 +279,32 @@ const menuItemsOf = (
     return {
       label: titleOf(terminal),
       items: [
+        // The same menu on a row's ⋯, its right click and the header's ⋯: open it, its views, then what ends it.
         ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
-        // On a phone the header keeps its room for the title: Changes is here.
-        ...(onPage && folded && (model.world.changes[terminal.address]?.files.length ?? 0) > 0
+        ...(terminal.program === "claude"
+          ? [
+              viewOf(model, terminal) === "chat" || !onPage
+                ? { id: "view:terminal", label: "Terminal", danger: false }
+                : { id: "view:chat", label: "Chat", danger: false },
+            ]
+          : []),
+        ...((model.world.changes[terminal.address]?.files.length ?? 0) > 0
           ? [
               {
                 id: "changes",
-                label: here.kind === "agent" && here.tab === "changes" ? "Hide changes" : "Changes",
+                label:
+                  onPage && here.kind === "agent" && here.tab === "changes"
+                    ? "Hide changes"
+                    : "Changes",
                 danger: false,
               },
             ]
           : []),
-        ...(parentOf(terminal) === undefined
+        ...(folded && parentOf(terminal) === undefined
           ? [{ id: "split", label: "Split", danger: false }]
           : []),
-        ...(parkable(terminal) ? [{ id: "park", label: "Park", danger: false }] : []),
-        { id: "close", label: "Close", danger: true },
+        ...(parkable(terminal) ? [{ id: "park", label: "Park", danger: false, apart: true }] : []),
+        { id: "close", label: "Close", danger: true, apart: !parkable(terminal) },
       ],
     }
   }
@@ -313,19 +328,14 @@ const menuItemsOf = (
   return {
     label: bot.name,
     items: [
-      ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
-      // On a phone the header has no room for the toggle; its places are here.
-      ...(onPage && folded
-        ? [
-            { id: "nav:threads", label: "Chat", danger: false },
-            { id: "nav:jobs", label: "Jobs", danger: false },
-            { id: "nav:terminal", label: "Terminal", danger: false },
-            { id: "nav:setup", label: "Setup", danger: false },
-          ]
-        : []),
+      // The same everywhere: its places (the chat, its Setup, jobs, terminal), then start, stop, restart.
+      { id: "nav:threads", label: onPage ? "Chat" : "Open", danger: false },
+      { id: "nav:setup", label: "Settings", danger: false },
+      { id: "nav:jobs", label: "Jobs", danger: false },
+      { id: "nav:terminal", label: "Terminal", danger: false },
       running
-        ? { id: "stop", label: "Stop", danger: true }
-        : { id: "start", label: "Start", danger: false },
+        ? { id: "stop", label: "Stop", danger: false, apart: true }
+        : { id: "start", label: "Start", danger: false, apart: true },
       ...(running ? [{ id: "restart", label: "Restart", danger: false }] : []),
     ],
   }
@@ -816,6 +826,18 @@ export const App = Html.component({
               return park([id])
             case "split":
               return split(id)
+            case "view:chat":
+            case "view:terminal": {
+              const terminal = agentById(world, id)
+              const key = terminal ? idOf(terminal) : id
+              return $.set({
+                ...model,
+                agentView: {
+                  ...model.agentView,
+                  [key]: message.id === "view:chat" ? "chat" : "terminal",
+                },
+              }).run(go(agentRoute(id)))
+            }
             case "changes":
               return $.set(model).run(
                 go(
@@ -1869,24 +1891,27 @@ export const App = Html.component({
     const confirmKids = confirming === undefined ? [] : childrenOf(world, confirming.address)
     const confirmChanges =
       confirming === undefined ? 0 : (world.changes[confirming.address]?.files.length ?? 0)
-    const gone = (what: string) =>
-      h.div
-        .class("view")
+    const gone = (what: string) => {
+      const loading = !world.fleetLoaded && what === "This agent"
+      return h.div
+        .class("view ground flex min-h-full flex-col p-6 max-md:p-3")
         .children(
           h.div
-            .class("gone")
+            .class(
+              "gone flex max-w-field flex-col items-start gap-3 border border-line bg-plate p-6",
+            )
             .children(
               h.h1
-                .class("view-title")
-                .children(
-                  world.fleetLoaded || what !== "This agent" ? `${what} is gone` : "Loading…",
-                ),
-              world.fleetLoaded || what !== "This agent"
-                ? h.p.class("muted").children("It was closed or parked, or the link is old.")
-                : false,
-              h.a.class("button").attr("href", AppRoute.print(nowRoute)).children("Back to Now"),
+                .class("view-title text-22 font-medium text-strong")
+                .children(loading ? "Loading…" : `${what} is gone`),
+              !loading &&
+                h.p
+                  .class("muted text-13 text-muted")
+                  .children("It was closed or parked, or the link is old."),
+              ButtonLink(h, AppRoute.print(nowRoute), { label: "Back to Now", hook: "button" }),
             ),
         )
+    }
     const theme = activeTheme(model)
     const screen = (() => {
       switch (place.kind) {
@@ -1905,7 +1930,9 @@ export const App = Html.component({
           if (!bot)
             return world.botsLoaded
               ? gone("This bot")
-              : h.div.class("view").children(h.p.class("empty").children("Loading…"))
+              : h.div
+                  .class("view ground flex min-h-full flex-col p-6")
+                  .children(h.p.class("empty text-13 text-muted").children("Loading…"))
           return BotPage(h, {
             key: bot.name,
             props: {
@@ -1948,7 +1975,12 @@ export const App = Html.component({
       ? world.terminals.find((one) => one.live && one.address === opened)
       : undefined
     return h.div
-      .class("app", !model.railOpen && "app-rail-closed", inside && "app-inside")
+      .class(
+        "app",
+        !model.railOpen && "app-rail-closed",
+        inside && "app-inside",
+        "flex h-dvh overflow-hidden max-md:flex-col",
+      )
       .attr("data-theme", theme.id)
       .attr("data-scheme", theme.scheme)
       .attr("data-fx", prefs.texture === "off" || model.fx.grain === "" ? undefined : prefs.texture)
@@ -1967,9 +1999,48 @@ export const App = Html.component({
       .children(
         model.railOpen ? Rail(h, model, place) : RailStrip(h, model),
         h.main
-          .class("main")
+          .class("main flex min-h-0 min-w-0 flex-1 flex-col")
           .attr("id", "main")
-          .children(h.div.class("main-body").children(screen), UsageFooter(h, model)),
+          .children(
+            h.div.class("main-stage relative min-h-0 flex-1").children(
+              h.div.class("main-body @container/main h-full overflow-auto").children(screen),
+              // Notices sit 12px above the footer (or the tab bar); inside an agent on a phone, above its composer.
+              h.div
+                .class(
+                  "notice-region pointer-events-none absolute bottom-3 left-4 right-4 z-20 flex max-md:left-3 max-md:right-3",
+                  inside && "max-md:bottom-8 max-md:mb-8 max-md:-translate-y-3",
+                )
+                .attr("role", "status")
+                .attr("aria-live", "polite")
+                .children(
+                  model.notice !== null &&
+                    h.div
+                      .class(
+                        "notice pointer-events-auto flex min-w-0 max-w-dialog items-center gap-4 border bg-surface-deep py-1 pl-3 pr-2 text-13 shadow-float",
+                        model.notice.error
+                          ? "notice-error border-bad text-bad"
+                          : "border-faint text-strong",
+                      )
+                      .children(
+                        h.span.class("notice-text min-w-0 py-1").children(model.notice.text),
+                        h.span.class("flex flex-none items-center gap-2").children(
+                          openTerminal !== undefined &&
+                            h.a
+                              .class(noticeActionClass)
+                              .attr("href", AppRoute.print(agentRoute(idOf(openTerminal))))
+                              .children("Open"),
+                          model.notice.undo.some((id) => model.held[String(id)] !== undefined) &&
+                            h.button
+                              .class(noticeActionClass)
+                              .attr("type", "button")
+                              .on("click", AppMessage.ClickedUndo())
+                              .children("Undo"),
+                        ),
+                      ),
+                ),
+            ),
+            UsageFooter(h, model),
+          ),
         TabBar(h, model, place),
         menu !== null &&
           menuFor !== null &&
@@ -2026,74 +2097,57 @@ export const App = Html.component({
           }),
         confirming !== undefined &&
           h.dialog
-            .class("confirm")
+            .class(
+              "confirm dialog m-auto w-field border border-faint bg-surface-deep p-6 text-ink shadow-float backdrop:bg-surface-deep/70",
+            )
             .attr("aria-labelledby", "confirm-title")
             .modal(true)
             .on("cancel", AppMessage.CancelledConfirm())
             .children(
               h.h2
                 .id("confirm-title")
-                .class("confirm-title")
+                .class("confirm-title text-18 font-medium text-strong wrap-anywhere")
                 .children(`Close ${titleOf(confirming)}?`),
               confirmChanges > 0 &&
                 h.p
-                  .class("confirm-text")
+                  .class("confirm-text mt-2 text-13 wrap-anywhere")
                   .children(
                     `Its worktree has uncommitted changes in ${confirmChanges} ${confirmChanges === 1 ? "file" : "files"}. Closing ends the agent; a worktree that still holds work stays at `,
                     h.span
-                      .class("mono")
+                      .class("mono font-mono text-12")
                       .children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
                     " so nothing is lost.",
                   ),
               confirmKids.length > 0 &&
                 h.p
-                  .class("confirm-text")
+                  .class("confirm-text mt-2 text-13 wrap-anywhere")
                   .children(
                     `It has ${confirmKids.length === 1 ? "a terminal" : `${confirmKids.length} terminals`} running beside it: `,
-                    h.span.class("mono").children(confirmKids.map(titleOf).join(", ")),
+                    h.span
+                      .class("mono font-mono text-12")
+                      .children(confirmKids.map(titleOf).join(", ")),
                     ". Close them too?",
                   ),
-              h.div.class("confirm-actions").children(
+              h.div.class("confirm-actions mt-4 flex flex-wrap gap-2").children(
                 h.button
-                  .class("button button-primary")
+                  .class("button button-primary", buttonClass("primary"))
                   .attr("type", "button")
                   .on("click", AppMessage.ConfirmedClose({ id: idOf(confirming) }))
                   .children(confirmKids.length > 0 ? "Close all" : "Close, keep the worktree"),
                 confirmKids.length > 0 &&
                   h.button
-                    .class("button")
+                    .class("button", buttonClass("secondary"))
                     .attr("type", "button")
                     .on("click", AppMessage.ConfirmedCloseOnly({ id: idOf(confirming) }))
                     .children("Close the agent only"),
                 h.button
-                  .class("button")
+                  .class("button", buttonClass("secondary"))
                   .attr("type", "button")
                   .attr("autofocus", "")
                   .on("click", AppMessage.CancelledConfirm())
                   .children("Cancel"),
               ),
             ),
-        h.div
-          .class("notice-region")
-          .attr("role", "status")
-          .attr("aria-live", "polite")
-          .children(
-            model.notice !== null &&
-              h.div.class("notice", model.notice.error && "notice-error").children(
-                h.span.class("notice-text").children(model.notice.text),
-                openTerminal !== undefined &&
-                  h.a
-                    .class("text-button notice-undo")
-                    .attr("href", AppRoute.print(agentRoute(idOf(openTerminal))))
-                    .children("Open"),
-                model.notice.undo.some((id) => model.held[String(id)] !== undefined) &&
-                  h.button
-                    .class("text-button notice-undo")
-                    .attr("type", "button")
-                    .on("click", AppMessage.ClickedUndo())
-                    .children("Undo"),
-              ),
-          ),
       )
   },
 })

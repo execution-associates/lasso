@@ -3,34 +3,16 @@ import type { Terminal } from "@lasso/protocol"
 import { childrenOf, idOf, starterOf, titleOf } from "../domain/fleet.ts"
 import { ago } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
-import { activeTheme, type AppModel, viewOf } from "../model.ts"
+import { type AppModel, viewOf } from "../model.ts"
+import { Screen } from "./Screen.ts"
 import { ChatView } from "./Chat.ts"
-import { xtermTheme } from "../domain/themes.ts"
-import { TerminalPane } from "../terminal/TerminalPane.ts"
+import { cx } from "../ui/cx.ts"
 
 // herdr-core has no layout: a terminal started from inside another is its
 // child. The agent's page draws its children as splits beside it: to the
 // right where the main area is wide, below where it is not, one pane at a
 // time on a phone. The divider drags and takes the arrow keys; where the
 // split sits is kept per agent.
-
-/**
- * A terminal on the page: xterm over its attach stream, taken over at this
- * pane's size. Keyed by address, so a pane that moves keeps its terminal.
- */
-export const Screen = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) =>
-  h.div.class("term").children(
-    TerminalPane(h, {
-      key: terminal.address,
-      props: {
-        address: terminal.address,
-        watching: false,
-        cols: 0,
-        rows: 0,
-        painting: xtermTheme(activeTheme(model)),
-      },
-    }),
-  )
 
 /** The agent's share of the split, by default and at its limits. */
 export const splitDefault = 0.58
@@ -52,9 +34,44 @@ export const splitBox = (id: string) => {
   return made
 }
 
+/** A 16px stroke glyph in the text colour, drawn inside a 10px square like the strip's others. */
+const stroke = (h: Html.H<AppMessage>, name: string, d: string) =>
+  h.svg
+    .class("glyph", `glyph-${name}`)
+    .attrs({
+      viewBox: "0 0 16 16",
+      width: "16",
+      height: "16",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "1.5",
+      "aria-hidden": "true",
+    })
+    .children(h.path.attr("d", d))
+
 /** The square that expands a pane, or the two that restore the split: drawn, not typed. */
 const ExpandGlyph = (h: Html.H<AppMessage>, expanded: boolean) =>
-  h.span.class(expanded ? "glyph-restore" : "glyph-expand").attr("aria-hidden", "true")
+  expanded
+    ? stroke(h, "restore", "M6.25 3.25h6.5v6.5M3.25 6.25h6.5v6.5h-6.5Z")
+    : stroke(h, "expand", "M3.25 3.25h9.5v9.5h-9.5Z")
+
+/** A cross, for a pane's close. */
+const Cross = (h: Html.H<AppMessage>) => stroke(h, "cross", "M4 4l8 8M12 4l-8 8")
+
+/** A pane's 28px strip: deep surface, hairline under it, 12px in from the left; its buttons 24px squares. */
+const stripClass =
+  "pane-strip flex h-control min-w-0 flex-none items-center gap-2 border-b border-line bg-surface-deep pr-1 pl-3"
+const stripTitleClass = "pane-title min-w-0 shrink truncate-1 font-mono text-12 text-strong"
+const stripMetaClass = "pane-meta flex-meta truncate-1 text-11 text-muted"
+const stripButtonClass =
+  "grid size-6 flex-none cursor-pointer place-items-center border border-transparent text-muted hover:border-faint hover:text-accent"
+
+/** A strip's tab or a phone's switch item: the selected one tinted like a segmented control's. */
+const tabClass = (on: boolean) =>
+  cx(
+    "flex-none truncate-1 border-r border-line cursor-pointer",
+    on ? "bg-here text-strong" : "text-muted hover:text-strong",
+  )
 
 /**
  * A child's 28px strip: what runs, who started it, expand or restore, and
@@ -71,7 +88,7 @@ const Strip = (
   const id = idOf(parent)
   const toggle = AppMessage.ToggledPaneExpand({ id, address: child.address })
   return h.div
-    .class("pane-strip")
+    .class(stripClass)
     .on("dblclick", toggle)
     .on("keydown", ({ key }) =>
       key === "Escape" && expanded ? AppMessage.RestoredSplit({ id }) : undefined,
@@ -79,22 +96,27 @@ const Strip = (
     .children(
       expanded
         ? h.button
-            .class("pane-back")
+            .class(
+              "pane-back flex h-6 max-w-2/5 flex-none cursor-pointer items-center gap-1 pr-1 text-12 text-muted hover:text-accent",
+            )
             .attr("type", "button")
             .attr("title", "Back to the split")
             .on("click", AppMessage.RestoredSplit({ id }))
-            .children(titleOf(parent))
+            .children(
+              h.span.class("chevron-back flex-none").attr("aria-hidden", "true"),
+              h.span.class("truncate-1").children(titleOf(parent)),
+            )
         : false,
-      h.span.class("pane-title").attr("title", titleOf(child)).children(titleOf(child)),
+      h.span.class(stripTitleClass).attr("title", titleOf(child)).children(titleOf(child)),
       h.span
-        .class("pane-meta")
+        .class(stripMetaClass)
         .children(
           starterOf(child) === "agent" ? "started by the agent" : "started by you",
-          h.span.class("sep").attr("aria-hidden", "true").children("·"),
+          h.span.class("sep mx-1").attr("aria-hidden", "true").children("·"),
           `running ${ago(model.now, child.createdMs)}`,
         ),
       h.button
-        .class("pane-close pane-expand")
+        .class("pane-close pane-expand", stripButtonClass, "max-md:hidden")
         .attr("type", "button")
         .attr("aria-label", expanded ? "Restore split" : `Expand ${titleOf(child)}`)
         .attr("aria-pressed", expanded ? "true" : "false")
@@ -103,27 +125,44 @@ const Strip = (
         .on("click", toggle)
         .children(ExpandGlyph(h, expanded)),
       h.button
-        .class("pane-close")
+        .class("pane-close", stripButtonClass)
         .attr("type", "button")
         .attr("aria-label", `Close ${titleOf(child)}`)
         .on("click", AppMessage.ClosedChild({ address: child.address }))
-        .children(h.span.class("cross").attr("aria-hidden", "true")),
+        .children(Cross(h)),
     )
 }
 
+/**
+ * A child's pane: its strip over its terminal. Beside the agent the panes
+ * stack with a hairline between; under it they sit side by side. While
+ * another pane is expanded it stays mounted, hidden.
+ */
 const Pane = (
   h: Html.H<AppMessage>,
   model: AppModel,
   parent: Terminal,
   child: Terminal,
   expanded: string | null,
+  /** The hairline from the pane before it: above when they stack, at the left side by side. */
+  divided: "top" | "left" | "none" = "none",
 ) =>
   h.section
     .key(child.address)
-    .class("pane", expanded === child.address && "pane-expanded")
+    .class(
+      "pane flex min-h-0 min-w-0 flex-1 flex-col border-line",
+      divided === "top" && "not-first:border-t",
+      divided === "left" && "not-first:border-l",
+      expanded === child.address && "pane-expanded",
+      expanded !== null && expanded !== child.address && "hidden",
+    )
     .attr("aria-label", titleOf(child))
     .on("focusin", () => AppMessage.FocusedPane({ address: child.address }))
     .children(Strip(h, model, parent, child, expanded === child.address), Screen(h, model, child))
+
+/** Whether the main area is at least 1200px wide: the rail's width decides which viewport query that is. */
+export const mainIsWide = (model: AppModel): boolean =>
+  model.railOpen ? model.atLeast1440 : model.atLeast1248
 
 /**
  * The agent's terminal and its children. Two children or fewer stack in the
@@ -139,8 +178,9 @@ export const AgentWork = (
 ) => {
   const id = idOf(terminal)
   const kids = childrenOf(model.world, terminal.address)
-  // To the right where the main area is at least 1200px wide: the rail's width decides which query that is.
-  const horizontal = !(side !== false) && (model.railOpen ? model.atLeast1440 : model.atLeast1248)
+  const wide = mainIsWide(model)
+  // To the right where the main area is at least 1200px wide.
+  const horizontal = side === false && wide
   // Below, the agent keeps a little more, so its dialog fits.
   const arrangement = model.splits[id] ?? {
     size: horizontal ? splitDefault : splitDefaultBelow,
@@ -151,23 +191,34 @@ export const AgentWork = (
   const main =
     viewOf(model, terminal) === "chat" ? ChatView(h, model, terminal) : Screen(h, model, terminal)
   const stacked = side !== false
+  // With Changes open and the main area narrower than 1200px, Changes takes the terminal's place.
+  const sideOnly = stacked && !wide
+  const workClass = cx("work relative flex min-h-0 flex-1", stacked && "work-split")
   if (kids.length === 0) {
     return h.div
-      .class("work", side !== false && "work-split")
-      .children(h.div.class("work-main").children(main), side)
+      .class(workClass)
+      .children(
+        h.div.class("work-main flex min-h-0 min-w-0 flex-1", sideOnly && "hidden").children(main),
+        side,
+      )
   }
   // A phone shows one pane, and a switch between them.
   if (model.narrow) {
     const pane = Math.min(arrangement.pane, kids.length)
-    return h.div.class("work work-phone").children(
+    return h.div.class("work work-phone relative flex min-h-0 flex-1 flex-col").children(
       h.nav
-        .class("pane-switch")
+        .class("pane-switch flex flex-none overflow-x-auto border-b border-line bg-surface-deep")
         .attr("aria-label", "Terminals")
         .children(
           [titleOf(terminal), ...kids.map(titleOf)].map((label, index) =>
             h.button
               .key(String(index))
-              .class("pane-switch-item", index === pane && "pane-switch-on")
+              .class(
+                "pane-switch-item",
+                index === pane && "pane-switch-on",
+                tabClass(index === pane),
+                "min-h-touch max-w-trunc px-4 text-13",
+              )
               .attr("type", "button")
               .attr("aria-pressed", index === pane ? "true" : "false")
               .on("click", AppMessage.PickedPane({ id, pane: index }))
@@ -175,7 +226,7 @@ export const AgentWork = (
           ),
         ),
       pane === 0
-        ? h.div.class("work-main").children(main)
+        ? h.div.class("work-main flex min-h-0 min-w-0 flex-1").children(main)
         : Pane(h, model, terminal, kids[pane - 1]!, null),
     )
   }
@@ -188,40 +239,49 @@ export const AgentWork = (
       : null
   const expandedKid = kids.findIndex((kid) => kid.address === expanded)
   const parentExpanded = expanded === terminal.address
+  const kidExpanded = expanded !== null && !parentExpanded
   const size = Math.round(arrangement.size * 1000) / 10
   const dragging = model.drag?.id === id
-  return h.div.class("work", stacked && "work-split").children(
+  return h.div.class(workClass).children(
     h.div
       .ref(splitBox(id))
       .class(
-        "split",
-        horizontal ? "split-row" : "split-column",
-        dragging && "split-dragging",
+        "split flex min-h-0 min-w-0",
+        horizontal ? "split-row flex-row" : "split-column flex-col",
+        // Beside Changes the split keeps at least half the width.
+        "flex-1",
+        stacked && "min-w-1/2",
+        sideOnly && "hidden",
+        dragging && "split-dragging select-none",
         expanded !== null && "split-expanded",
         parentExpanded && "split-parent-expanded",
       )
       .children(
         h.div
-          .class("split-main", parentExpanded && "pane-expanded")
-          .style({ flexBasis: `${size}%` })
+          .class(
+            "split-main flex min-h-0 min-w-0 flex-col",
+            parentExpanded ? "pane-expanded grow" : "shrink-0 grow-0",
+            kidExpanded && "hidden",
+          )
+          .style({ flexBasis: parentExpanded ? "100%" : `${size}%` })
           .on("focusin", () => AppMessage.FocusedPane({ address: terminal.address }))
           .children(
             parentExpanded &&
               h.div
-                .class("pane-strip")
+                .class(stripClass)
                 .on("dblclick", AppMessage.RestoredSplit({ id }))
                 .on("keydown", ({ key }) =>
                   key === "Escape" ? AppMessage.RestoredSplit({ id }) : undefined,
                 )
                 .children(
-                  h.span.class("pane-title").children(titleOf(terminal)),
+                  h.span.class(stripTitleClass).children(titleOf(terminal)),
                   h.span
-                    .class("pane-meta")
+                    .class(stripMetaClass)
                     .children(
                       `over ${kids.length === 1 ? "its terminal" : `its ${kids.length} terminals`}`,
                     ),
                   h.button
-                    .class("pane-close pane-expand")
+                    .class("pane-close pane-expand", stripButtonClass, "max-md:hidden")
                     .attr("type", "button")
                     .attr("aria-label", "Restore split")
                     .attr("aria-keyshortcuts", "Meta+Shift+Enter Control+Shift+Enter")
@@ -231,8 +291,17 @@ export const AgentWork = (
                 ),
             main,
           ),
+        // A 1px hairline; its ::before widens the grip to 9px for the pointer.
         h.div
-          .class("split-divider")
+          .class(
+            "split-divider relative z-1 flex-none touch-none before:absolute",
+            horizontal
+              ? "w-px cursor-col-resize before:inset-y-0 before:-inset-x-1"
+              : "h-px cursor-row-resize before:inset-x-0 before:-inset-y-1",
+            dragging ? "bg-accent" : "bg-line hover:bg-accent focus-visible:bg-accent",
+            "focus-visible:outline-none",
+            expanded !== null && "hidden",
+          )
           .attr("role", "separator")
           .attr("tabindex", "0")
           .attr("aria-label", "Resize the split")
@@ -262,29 +331,45 @@ export const AgentWork = (
                       : undefined,
             { preventDefault: true },
           ),
-        h.div.class("split-kids").children(
-          kids.length <= 2
-            ? kids.map((child) => Pane(h, model, terminal, child, expanded))
-            : [
-                h.div
-                  .class("pane-tabs")
-                  .attr("role", "tablist")
-                  .attr("aria-label", "Child terminals")
-                  .children(
-                    kids.map((child, index) =>
-                      h.button
-                        .key(child.address)
-                        .class("pane-tab", index === tab && "pane-tab-on")
-                        .attr("type", "button")
-                        .attr("role", "tab")
-                        .attr("aria-selected", index === tab ? "true" : "false")
-                        .on("click", AppMessage.PickedSplitTab({ id, tab: index }))
-                        .children(titleOf(child)),
+        h.div
+          .class(
+            "split-kids flex min-h-0 min-w-0 flex-1 basis-0 bg-stage",
+            horizontal ? "flex-col" : "flex-row",
+            parentExpanded && "hidden",
+          )
+          .children(
+            kids.length <= 2
+              ? kids.map((child) =>
+                  Pane(h, model, terminal, child, expanded, horizontal ? "top" : "left"),
+                )
+              : [
+                  h.div
+                    .class(
+                      "pane-tabs flex flex-none overflow-x-auto border-b border-line bg-surface-deep",
+                      expanded !== null && "hidden",
+                    )
+                    .attr("role", "tablist")
+                    .attr("aria-label", "Child terminals")
+                    .children(
+                      kids.map((child, index) =>
+                        h.button
+                          .key(child.address)
+                          .class(
+                            "pane-tab",
+                            index === tab && "pane-tab-on",
+                            tabClass(index === tab),
+                            "h-control max-w-trunc px-3 font-mono text-12",
+                          )
+                          .attr("type", "button")
+                          .attr("role", "tab")
+                          .attr("aria-selected", index === tab ? "true" : "false")
+                          .on("click", AppMessage.PickedSplitTab({ id, tab: index }))
+                          .children(titleOf(child)),
+                      ),
                     ),
-                  ),
-                Pane(h, model, terminal, kids[expandedKid >= 0 ? expandedKid : tab]!, expanded),
-              ],
-        ),
+                  Pane(h, model, terminal, kids[expandedKid >= 0 ? expandedKid : tab]!, expanded),
+                ],
+          ),
       ),
     side,
   )
