@@ -18,23 +18,21 @@ import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { agentRoute, href } from "../routes.ts"
 import { countWord, Mark, MoreButton, NewAgentButton } from "../ui.ts"
-import { Badge } from "../ui/Badge.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { HeaderBar, headerBandClass } from "../ui/HeaderBar.ts"
 import { List, Row } from "../ui/Row.ts"
-import { Panel } from "../ui/Panel.ts"
+
+/** A count in a sentence, set apart from its words. */
+const Figure = (h: Html.H<AppMessage>, n: number) =>
+  h.b.class("font-mono font-bold tabular text-strong").children(String(n))
+import { panelClass } from "../ui/Panel.ts"
+import { Kicker } from "../ui/Kicker.ts"
 import { AgentCard, AskCard } from "./Cards.ts"
 
-/** A list's title: its name and its count in the rail's badge. */
-const ListTitle = (h: Html.H<AppMessage>, label: string, count: number) =>
-  h.span
-    .class("list-title inline-flex items-baseline gap-2")
-    .children(label, Badge(h, String(count), "neutral", "list-count"))
-
 /**
- * A list of agents as a panel: its head (title, count, actions at the right),
- * then its rows, or a line saying it is empty. With nothing under the head,
- * the head's own hairline is the panel's foot.
+ * A list of agents as a plate: a compact head (its kicker and count, actions
+ * at the right) over its rows. Now drops an empty list rather than drawing
+ * a box to say so; the summary line already counts it.
  */
 const ListPanel = (
   h: Html.H<AppMessage>,
@@ -42,29 +40,26 @@ const ListPanel = (
     readonly label: string
     readonly count: number
     readonly actions?: View.Children<AppMessage, never>
-    readonly empty: string
     readonly rows: View.Children<AppMessage, never> | null
   },
 ) => {
-  const empty = options.count === 0
-  const bare = !empty && options.rows === null
   const actions = (options.actions ?? []).filter((one) => one !== false)
-  return Panel(
-    h,
-    {
-      title: ListTitle(h, options.label, options.count),
-      label: options.label,
-      ...(actions.length > 0 ? { actions } : {}),
-      flush: !empty,
-      hook: bare ? "list list-panel border-b-0" : "list list-panel",
-    },
-    empty
-      ? h.p.class("empty text-13 text-muted").children(options.empty)
-      : options.rows !== null
-        ? // Rows start where the head's title does: 16px, and 24px from 1200px.
-          List(h, { divided: true, hook: "lines max-md:px-1 lg:px-2" }, ...options.rows)
-        : false,
-  )
+  return h.section
+    .class("list list-panel", panelClass)
+    .attr("aria-label", options.label)
+    .children(
+      h.div
+        .class(
+          "list-head flex min-h-control items-center gap-3 px-page py-2",
+          options.rows !== null && "border-b border-line",
+        )
+        .children(
+          h.h2.class("min-w-0 flex-1").children(Kicker(h, options.label, options.count)),
+          actions.length > 0 &&
+            h.div.class("section-actions flex items-center gap-3").children(actions),
+        ),
+      options.rows !== null && List(h, { divided: true, hook: "lines" }, ...options.rows),
+    )
 }
 
 /** One agent as a row: what it did or is doing, and for how long. Park and ⋯ sit on its title line. */
@@ -75,6 +70,9 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
   const time = kind === "working" ? elapsed(model.now - since) : ago(model.now, since)
   const title = titleOf(terminal)
   const park = done && parkable(terminal)
+  const said = done ? (terminal.status?.msg ?? "Finished") : statusLine(terminal)
+  // A shell's status is its command, often its title again; then it has one line.
+  const second = said.trim().toLowerCase() === title.trim().toLowerCase() ? null : said
   const open = (x: number, y: number) => AppMessage.OpenedMenu({ target: `agent:${id}`, x, y })
   return Row(h, {
     key: terminal.address,
@@ -83,25 +81,26 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
     titleText: `${title} · ${projectOf(terminal)}`,
     mark: Mark(h, kind),
     title: [
-      h.span.class("line-title text-strong").children(title),
+      h.span.class("line-title font-medium text-strong").children(title),
       h.span
-        .class("line-project ml-2 font-mono text-11 text-muted max-md:hidden")
+        .class("line-project ml-3 font-mono text-11 text-accent max-md:hidden")
         .children(projectOf(terminal)),
     ],
     secondTone: "muted",
     // On touch the actions take the title line's end, so the time moves to the second line's.
-    second: h.span
-      .class("flex min-w-0 items-baseline gap-2")
-      .children(
-        h.span
-          .class("line-text truncate-1 flex-1")
-          .children(done ? (terminal.status?.msg ?? "Finished") : statusLine(terminal)),
-        h.span
-          .class(
-            "line-time row-time hidden flex-none font-mono text-11 max-md:inline pointer-coarse:inline",
-          )
-          .children(time),
-      ),
+    second:
+      second === null
+        ? undefined
+        : h.span
+            .class("flex min-w-0 items-baseline gap-2")
+            .children(
+              h.span.class("line-text truncate-1 flex-1").children(second),
+              h.span
+                .class(
+                  "line-time row-time hidden flex-none font-mono text-11 max-md:inline pointer-coarse:inline",
+                )
+                .children(time),
+            ),
     meta: [
       h.span.class("line-time max-md:hidden pointer-coarse:hidden").children(time),
       // On touch the row keeps room for one action; Park's width is held here so the title stops short of it.
@@ -142,7 +141,11 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const focus = Math.min(model.focusCard, Math.max(0, count - 1))
   return h.div.class("view view-now ground flex min-h-full min-w-0 flex-col").children(
     // On a phone Now gets an app bar, for its "+".
-    HeaderBar(h, { title: "Now", hook: "now-bar md:hidden", controls: [NewAgentButton(h)] }),
+    HeaderBar(h, {
+      title: "Now",
+      hook: "now-bar md:hidden",
+      controls: [NewAgentButton(h)],
+    }),
     // One row: the sentence and its meta on one baseline, Keys at the right. On a phone the meta sits under the sentence.
     h.header
       .class("now-head", headerBandClass, "h-bar px-page max-md:static max-md:h-auto max-md:py-3")
@@ -170,12 +173,24 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
                 h.span
                   .class("now-sub-long max-lg:hidden")
                   .children(
-                    `${busy.length} working, ${done.length} done since you looked, ${idle.length} quiet`,
+                    Figure(h, busy.length),
+                    " working, ",
+                    Figure(h, done.length),
+                    " done since you looked, ",
+                    Figure(h, idle.length),
+                    " quiet",
                   ),
                 h.span
                   .class("now-sub-short hidden max-lg:inline")
                   .attr("aria-hidden", "true")
-                  .children(`${busy.length} working · ${done.length} done · ${idle.length} quiet`),
+                  .children(
+                    Figure(h, busy.length),
+                    " working · ",
+                    Figure(h, done.length),
+                    " done · ",
+                    Figure(h, idle.length),
+                    " quiet",
+                  ),
               ),
             h.button
               .class(
@@ -200,42 +215,49 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
                 : AskCard(h, model, one.ask, true, index === focus, index),
             ),
           ),
-      ListPanel(h, {
-        label: "Done since you looked",
-        count: done.length,
-        actions: [
-          done.some(parkable) &&
-            Button(h, { kind: "quiet", label: "Park all done" }).on(
-              "click",
-              AppMessage.ClickedParkAllDone(),
-            ),
-        ],
-        empty: "Nothing new has finished.",
-        rows: done.map((terminal) => Line(h, model, terminal, true)),
-      }),
-      ListPanel(h, {
-        label: "Working",
-        count: busy.length,
-        empty: "No agent is working.",
-        rows: busy.map((terminal) => Line(h, model, terminal, false)),
-      }),
-      ListPanel(h, {
-        label: "Quiet",
-        count: idle.length,
-        actions: [
-          idle.some(parkable) &&
-            Button(h, { kind: "quiet", label: "Park all quiet" }).on(
-              "click",
-              AppMessage.ClickedParkAllQuiet(),
-            ),
-          idle.length > 0 &&
-            Button(h, { kind: "quiet", label: model.quietOpen ? "Hide" : "Show" })
+      done.length > 0 &&
+        ListPanel(h, {
+          label: "Done since you looked",
+          count: done.length,
+          actions: [
+            done.some(parkable) &&
+              Button(h, { kind: "quiet", label: "Park all done" }).on(
+                "click",
+                AppMessage.ClickedParkAllDone(),
+              ),
+          ],
+          rows: done.map((terminal) => Line(h, model, terminal, true)),
+        }),
+      busy.length > 0 &&
+        ListPanel(h, {
+          label: "Working",
+          count: busy.length,
+          rows: busy.map((terminal) => Line(h, model, terminal, false)),
+        }),
+      idle.length > 0 &&
+        ListPanel(h, {
+          label: "Quiet",
+          count: idle.length,
+          actions: [
+            idle.some(parkable) &&
+              Button(h, { kind: "quiet", label: "Park all quiet" }).on(
+                "click",
+                AppMessage.ClickedParkAllQuiet(),
+              ),
+            Button(h, {
+              kind: "quiet",
+              label: model.quietOpen ? "Hide" : "Show",
+            })
               .attr("aria-expanded", model.quietOpen ? "true" : "false")
               .on("click", AppMessage.ToggledQuiet()),
-        ],
-        empty: "Nothing is idle.",
-        rows: model.quietOpen ? idle.map((terminal) => Line(h, model, terminal, false)) : null,
-      }),
+          ],
+          rows: model.quietOpen ? idle.map((terminal) => Line(h, model, terminal, false)) : null,
+        }),
+      count === 0 &&
+        done.length + busy.length + idle.length === 0 &&
+        h.p
+          .class("empty max-w-prose text-14 text-muted")
+          .children("No agents yet. Start one with the + below, or ⌘O."),
     ),
   )
 }
