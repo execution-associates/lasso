@@ -98,7 +98,9 @@ The work spans three repositories:
 
 - [x] A bot is a row (folder, machine, model, channel, extra arguments) and, while it runs, a terminal labelled with its name; `GET/POST /api/bots`, start, stop (held), delete (8 tests)
 - [x] The supervisor starts bots every five seconds, resumes the conversation after a crash, starts fresh when a resume dies at once, backs off 2s to 60s, and confirms the development-channel warning. Seen with a real session: killed, back in about ten seconds with `--continue`
-- [ ] A bot's gate token and parley token: where they live and how the launch gets them
+- [x] Connecting a bot (`POST /api/bots/<name>/connect`): lasso makes its parley inbox and its gate agent, grants it to the owner, and writes both entries into the folder's `.mcp.json` (mode 600), where the tokens live and nowhere else. Seen on the deployed service with a real session: created, connected, started with the mod and only its own MCP servers, and a message sent as the owner through lasso came back answered in the thread
+- [x] A model profile per bot (`profile`), passed to its session; the mod tries the session's own model first and uses a profile only for fallbacks
+- [ ] Disconnecting or deleting a bot also removes its parley inbox and gate agent, after asking, since a parley bot's threads are deleted for good
 - [x] Spike: an isb sandbox is a herdr-core machine (`hc machine add --via 'isb exec -i -u dev -l <sandbox> -- sh -c' --install`); its terminals appear in the fleet and take typing through lasso with no lasso changes
 - [x] A bot can be marked `sandbox`: lasso makes an isb container holding only its folder, installs Claude Code and herdr-core in it, adds it as a machine and runs the bot there (39 s the first time, seen for real). Only the loopback ports named in `forwards` reach this machine
 - [x] A bot's `env` holds references (`op://…`, `env:NAME`), resolved at each launch and never stored, logged or returned
@@ -134,7 +136,7 @@ The work spans three repositories:
 - [x] Verified against a real Claude Code session: messages, asks with options and free text, `ask_resolve`, and permission relay (Allow from the inbox closed the terminal's dialog). The channel's tools are always loaded, and it holds the first event until the session has settled, because Claude Code drops events sent the moment a channel connects
 - [x] Slice 2 (165 tests): the owner's API; asks with categories, deadlines, drop with undo; jobs with a required time zone, cron with DST tests, webhooks and the bot's own job tools; permission relay for the owner only, off unless turned on from the CLI; attachments confined to the bot's folder; Web Push with quiet hours; one compiled channel binary
 - [x] Deployed on titan: `parley.service` as its own user, data in `/var/lib/parley`, loopback 8787, reached from lasso through `/api/parley` as the owner
-- [~] An admin API on a listener of its own, so lasso can provision bots; bot presence for the owner; pruning; job commands in the CLI
+- [x] An admin API on a listener of its own (185 tests), bot presence for the owner, pruning after 30 days, job commands in the CLI; deployed
 - [ ] Web Push against a real push service; jobs and attachments with a real session
 - [ ] Reachable by other people's devices (a tunnel in front of the people API) and by sandboxed bots (a forward)
 - [ ] Bridges into the same thread model: Mattermost, the hotline, SMS
