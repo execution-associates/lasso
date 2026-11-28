@@ -46,6 +46,7 @@ import {
   agentOrderKey,
   LoadRemote,
   LoadUiState,
+  OpenTab,
   SaveUiState,
   SaveAgentDefaults,
 } from "./commands.ts"
@@ -121,7 +122,6 @@ import {
   type SettingsSection,
   settingsRoute,
   askRoute,
-  threadRoute,
 } from "./routes.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
@@ -132,6 +132,7 @@ import { Palette, type PaletteItem } from "./shell/Palette.ts"
 import { Rail, RailStrip, TabBar } from "./shell/Rail.ts"
 import { UsageFooter } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
+import { agentOverflow, botOverflow } from "./shell/header.ts"
 import { Modal } from "./ui/Modal.ts"
 import { buttonClass, ButtonLink } from "./ui/Button.ts"
 
@@ -375,29 +376,26 @@ const menuItemsOf = (
     return {
       label: titleOf(terminal),
       items: [
-        // The same menu on a row's ⋯, its right click and the header's ⋯: open it, its views, then what ends it.
+        // A row's menu opens it; the header's holds the buttons its group could not fit
+        // (never its views: those are the dropdown's), then what ends it.
         ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
-        ...(terminal.program === "claude"
-          ? [
-              viewOf(model, terminal) === "chat" || !onPage
-                ? { id: "view:terminal", label: "Terminal", danger: false }
-                : { id: "view:chat", label: "Chat", danger: false },
-            ]
-          : []),
-        ...((model.world.changes[terminal.address]?.files.length ?? 0) > 0
-          ? [
-              {
-                id: "changes",
-                label:
-                  onPage && here.kind === "agent" && here.tab === "changes"
-                    ? "Hide changes"
-                    : "Changes",
-                danger: false,
-              },
-            ]
-          : []),
-        ...(folded && parentOf(terminal) === undefined
-          ? [{ id: "split", label: "Split", danger: false }]
+        ...(onPage
+          ? agentOverflow(model, terminal).flatMap((one) =>
+              one === "remote"
+                ? [{ id: "remote", label: "Open in claude.ai", danger: false }]
+                : one === "changes"
+                  ? [
+                      {
+                        id: "changes",
+                        label:
+                          here.kind === "agent" && here.tab === "changes"
+                            ? "Hide changes"
+                            : "Changes",
+                        danger: false,
+                      },
+                    ]
+                  : [{ id: "split", label: "Split", danger: false }],
+            )
           : []),
         { id: "rename", label: "Rename…", danger: false },
         ...(parkable(terminal) ? [{ id: "park", label: "Park", danger: false, apart: true }] : []),
@@ -436,19 +434,28 @@ const menuItemsOf = (
     !bot.held &&
     (bot.terminal !== null || terminalOfBot(model.world.terminals, bot.name) !== undefined)
   const onPage = here.kind === "bot" && here.name === id
+  // A row's menu opens it and acts on it; the header's holds only the buttons its group
+  // could not fit. Views are the header's dropdown and gear, never here.
+  const actions = [
+    running
+      ? { id: "stop", label: "Stop", danger: false }
+      : { id: "start", label: "Start", danger: false },
+    ...(running ? [{ id: "restart", label: "Restart", danger: false }] : []),
+  ]
+  const held = onPage ? botOverflow(model, bot.name) : []
   return {
     label: bot.name,
-    items: [
-      // The same everywhere: its places (the chat, its Setup, jobs, terminal), then start, stop, restart.
-      { id: "nav:threads", label: onPage ? "Chat" : "Open", danger: false },
-      { id: "nav:setup", label: "Settings", danger: false },
-      { id: "nav:jobs", label: "Jobs", danger: false },
-      { id: "nav:terminal", label: "Terminal", danger: false },
-      running
-        ? { id: "stop", label: "Stop", danger: false, apart: true }
-        : { id: "start", label: "Start", danger: false, apart: true },
-      ...(running ? [{ id: "restart", label: "Restart", danger: false }] : []),
-    ],
+    items: onPage
+      ? [
+          ...(held.includes("remote")
+            ? [{ id: "remote", label: "Open in claude.ai", danger: false }]
+            : []),
+          ...actions.filter((one) => held.includes(one.id === "restart" ? "restart" : "run")),
+        ]
+      : [
+          { id: "nav:threads", label: "Open", danger: false },
+          ...actions.map((one, at) => ({ ...one, apart: at === 0 })),
+        ],
   }
 }
 
@@ -961,6 +968,13 @@ export const App = Html.component({
             }
             case "split":
               return split(id)
+            case "remote": {
+              const terminal = agentById(world, id)
+              const url = terminal ? model.remote[terminal.address] : undefined
+              return typeof url === "string"
+                ? $.set(model).run(OpenTab.make({ url }))
+                : $.set(model)
+            }
             case "view:chat":
             case "view:terminal": {
               const terminal = agentById(world, id)
@@ -1026,6 +1040,11 @@ export const App = Html.component({
         }
         if (message.id.startsWith("nav:")) {
           return $.set(model).run(go(botRoute(id, message.id.slice(4) as BotTab)))
+        }
+        if (message.id === "remote") {
+          const terminal = terminalOfBot(world.terminals, id)
+          const url = terminal ? model.remote[terminal.address] : undefined
+          return typeof url === "string" ? $.set(model).run(OpenTab.make({ url })) : $.set(model)
         }
         switch (message.id) {
           case "open":
@@ -2326,6 +2345,7 @@ export const App = Html.component({
               where: whereOf(bot, world.core),
               reach: reachOf(bot.machine, world.machines),
               narrow: model.narrow,
+              folded: botOverflow(model, bot.name),
               remote: (() => {
                 const terminal = terminalOfBot(world.terminals, bot.name)
                 return terminal ? (model.remote[terminal.address] ?? null) : null

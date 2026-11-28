@@ -9,8 +9,8 @@ import { Bar, MoreButton } from "../ui.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Button, ButtonLink, RemoteLink } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
-import { foldClass, unfoldClass } from "../ui/HeaderBar.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
+import { agentOverflow } from "../shell/header.ts"
 import { Counts, DiffTable } from "./Chat.ts"
 import { AgentWork, mainIsWide } from "./Splits.ts"
 
@@ -174,6 +174,8 @@ export const AgentView = (
   const changes = tab === "changes"
   const meta = [projectOf(terminal).split(" · ")[0] ?? "", ...(branch ? [branch] : []), machine]
   const wide = mainIsWide(model)
+  // What of the header's group folds into its ⋯ at this width.
+  const folded = agentOverflow(model, terminal)
   return h.div.class("view view-work view-agent ground flex h-full min-h-0 flex-col").children(
     Bar(h, {
       title: titleOf(terminal),
@@ -198,38 +200,35 @@ export const AgentView = (
           }),
         // Remote control on: the session's own page on claude.ai.
         typeof model.remote[terminal.address] === "string" &&
+          !folded.includes("remote") &&
           RemoteLink(h, model.remote[terminal.address]!),
         (files > 0 || changes) &&
+          !folded.includes("changes") &&
           ButtonLink(h, href(agentRoute(id, changes ? "terminal" : "changes")), {
-            hook: cx("toggle changes-toggle", changes && "toggle-on", foldClass),
+            hook: cx("toggle changes-toggle", changes && "toggle-on"),
             label: "Changes",
             badge: { text: String(files) },
             pressed: changes,
           }).attr("role", "button"),
-        Button(h, {
-          hook: cx("toggle split-toggle", foldClass),
-          label: "Split",
-          ...(kids > 0 ? { badge: { text: String(kids) } } : {}),
-        })
-          .attr("aria-keyshortcuts", "Meta+D Control+D")
-          .attr("title", "Open a shell beside this terminal (⌘D). Right click: right or down")
-          .on("click", AppMessage.ClickedSplit({ id }))
-          .on("contextmenu", ({ x, y }) => AppMessage.OpenedMenu({ target: `split:${id}`, x, y }), {
-            preventDefault: true,
-          }),
-        // The wide ⋯ carries the menu; folded below 520px, its twin also carries Changes and Split.
-        MoreButton(
-          h,
-          `More for ${titleOf(terminal)}`,
-          (x, y) => AppMessage.OpenedMenu({ target: `agent:${id}`, x, y }),
-          cx("more-wide", foldClass),
-        ),
-        // The folded ⋯ shows only when the header has folded.
-        MoreButton(
-          h,
-          `More for ${titleOf(terminal)}, with Changes`,
-          (x, y) => AppMessage.OpenedMenu({ target: `agentf:${id}`, x, y }),
-          `more-fold ${unfoldClass}`,
+        !folded.includes("split") &&
+          Button(h, {
+            hook: "toggle split-toggle",
+            label: "Split",
+            ...(kids > 0 ? { badge: { text: String(kids) } } : {}),
+          })
+            .attr("aria-keyshortcuts", "Meta+D Control+D")
+            .attr("title", "Open a shell beside this terminal (⌘D). Right click: right or down")
+            .on("click", AppMessage.ClickedSplit({ id }))
+            .on(
+              "contextmenu",
+              ({ x, y }) => AppMessage.OpenedMenu({ target: `split:${id}`, x, y }),
+              {
+                preventDefault: true,
+              },
+            ),
+        // The ⋯: what the group could not fit, then rename, park and close.
+        MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) =>
+          AppMessage.OpenedMenu({ target: `agent:${id}`, x, y }),
         ),
       ],
     }),

@@ -7,10 +7,18 @@ import { chatEvents } from "../chat/stream.ts"
 import { ThreadsFace } from "../chat/ThreadsFace.ts"
 import { AppRoute, BotTab, botRoute, botsRoute, href } from "../routes.ts"
 import { TerminalPane } from "../terminal/TerminalPane.ts"
-import { connectBot, deleteBot, loadChatBots, saveBot, specOf, startBot } from "./client.ts"
-import { Button, RemoteLink } from "../ui/Button.ts"
-import { cx } from "../ui/cx.ts"
-import { foldClass, HeaderBar, unfoldClass } from "../ui/HeaderBar.ts"
+import {
+  connectBot,
+  deleteBot,
+  loadChatBots,
+  restartBot,
+  saveBot,
+  specOf,
+  startBot,
+  stopBot,
+} from "./client.ts"
+import { Button, ButtonLink, RemoteLink } from "../ui/Button.ts"
+import { HeaderBar } from "../ui/HeaderBar.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
 import { emptyClass, errorClass, MoreButton } from "./parts.ts"
 import { BotSettings } from "./Settings.ts"
@@ -40,6 +48,8 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   SettledAskThreads: { ask: Ask },
   ToggledThreadsChat: {},
   ChoseTab: { tab: Schema.String },
+  ClickedRun: { run: Schema.Literals(["stop", "restart"]) },
+  CompletedRun: { text: Schema.String, reason: Schema.NullOr(Schema.String) },
   NoticedJobs: { text: Schema.String },
   NoticedEnv: { text: Schema.String },
   ChangedBotEnv: {},
@@ -105,6 +115,19 @@ export const SaveBot = Command.make(
     }),
 )
 
+export const RunBot = Command.make(
+  "bot/RunBotFromHeader",
+  { args: { name: Schema.String, run: Schema.Literals(["stop", "restart"]) } },
+  ({ name, run }) =>
+    Effect.promise(async () => {
+      const done = run === "stop" ? await stopBot(name) : await restartBot(name)
+      return BotPageMessage.CompletedRun({
+        text: `${run === "stop" ? "Stopped" : "Restarting"} ${name}`,
+        reason: done.ok ? null : done.reason,
+      })
+    }),
+)
+
 export const DeleteBot = Command.make(
   "bot/DeleteBot",
   { args: { name: Schema.String } },
@@ -133,6 +156,8 @@ const BotPageProps = Schema.Struct({
   narrow: Schema.Boolean,
   /** Its session's claude.ai page, while remote control is on. */
   remote: Schema.NullOr(Schema.String),
+  /** The header's buttons that fold into its ⋯ at this width (header.ts botOverflow). */
+  folded: Schema.Array(Schema.String),
   threadsOpen: Schema.Boolean,
   now: Schema.Number,
   /** The model profiles the settings hold, by name. */
@@ -162,8 +187,8 @@ const tabNames: Readonly<Record<BotTab, string>> = {
   terminal: "Terminal",
   setup: "Settings",
 }
-/** The bot's views in its dropdown: its chat, its terminal, its settings (whose tabs hold its jobs). */
-const tabs: ReadonlyArray<BotTab> = ["threads", "terminal", "setup"]
+/** The bot's views in its dropdown: its chat and its terminal. Settings is the gear beside it. */
+const tabs: ReadonlyArray<BotTab> = ["threads", "terminal"]
 
 /**
  * A bot's page is its chat. The header is one row: its name, what it is and
@@ -298,6 +323,11 @@ export const BotPage = Html.component({
         : $.evolve({ error: reason }),
     SettledAskThreads: ($, { ask }) => $.emit(BotPageEvents.SettledAsk({ ask })),
     ToggledThreadsChat: ($) => $.emit(BotPageEvents.ToggledThreads()),
+    ClickedRun: ($, { run }) => $.run(RunBot.make({ name: $.props.bot.name, run })),
+    CompletedRun: ($, { text, reason }) =>
+      reason !== null
+        ? $.evolve({ error: reason })
+        : $.emit(BotPageEvents.ChangedBot(), BotPageEvents.Noticed({ text })),
     ChoseTab: ($, { tab }) =>
       (tabs as ReadonlyArray<string>).includes(tab)
         ? $.run(
@@ -325,7 +355,7 @@ export const BotPage = Html.component({
       ),
   ],
   view: (h, model) => {
-    const { tab, state, where, narrow, threadsOpen, now, asks } = h.props
+    const { tab, state, where, narrow, threadsOpen, now, asks, folded } = h.props
     const reach = h.props.reach ?? null
     const bot: Bot = model.saving === null ? h.props.bot : { ...h.props.bot, ...model.saving }
     const name = bot.name
@@ -447,56 +477,61 @@ export const BotPage = Html.component({
         ],
         back: narrow ? { href: href(botsRoute), label: "Bots" } : null,
         controls: [
-          // On a phone the views are in the ⋯ menu; elsewhere they fold into it below 520px of header.
-          !narrow &&
-            h.span.class(foldClass).children(
-              ModeMenu(h, {
-                key: "mode",
-                props: {
-                  label: name,
-                  current: tab === "jobs" ? "setup" : tab,
-                  items: tabs.map((one) => ({ value: one, label: tabNames[one] })),
-                },
-                onEmit: {
-                  Chose: ({ value }) => BotPageMessage.ChoseTab({ tab: value }),
-                },
-              }),
-            ),
-          h.props.remote !== null && RemoteLink(h, h.props.remote),
+          // One group: the views (Chat or Terminal, and the gear for Settings) never fold;
+          // the actions fold into the ⋯ at its end, least used first, when they do not fit.
+          ModeMenu(h, {
+            key: "mode",
+            props: {
+              label: name,
+              current: tab === "terminal" ? "terminal" : "threads",
+              items: tabs.map((one) => ({ value: one, label: tabNames[one] })),
+            },
+            onEmit: {
+              Chose: ({ value }) => BotPageMessage.ChoseTab({ tab: value }),
+            },
+          }),
           // The threads sit beside the chat from 1200px; below it this opens their drawer.
           tab === "threads" &&
             hasInbox &&
             Button(h, {
               icon: "threads",
-              label: "Threads",
+              label: narrow ? undefined : "Threads",
+              ariaLabel: "Threads",
               pressed: threadsOpen,
               hook: "toggle threads-toggle lg:hidden",
             })
               .attr("aria-expanded", threadsOpen ? "true" : "false")
               .on("click", BotPageMessage.ClickedToggleThreads()),
-          stopped &&
-            Button(h, {
-              kind: "primary",
-              label: state === "starting" || model.starting ? "Starting" : "Start",
-            })
-              .disabled(state === "starting" || model.starting)
-              .on("click", BotPageMessage.ClickedStart()),
-          // Two ⋯: the header's own width (a container query) shows the folded one, which
-          // also carries Chat, Jobs, Terminal and Setup, only when the toggle does not fit.
-          // On a phone, where the toggle is never drawn, the folded one is the only one.
-          !narrow &&
-            MoreButton(
-              h,
-              `More for ${name}`,
-              (x, y) => BotPageMessage.ClickedMore({ x, y, folded: false }),
-              cx("more-wide", foldClass),
+          h.props.remote !== null && !folded.includes("remote") && RemoteLink(h, h.props.remote),
+          !folded.includes("run") &&
+            (stopped
+              ? Button(h, {
+                  kind: "primary",
+                  label: state === "starting" || model.starting ? "Starting" : "Start",
+                })
+                  .disabled(state === "starting" || model.starting)
+                  .on("click", BotPageMessage.ClickedStart())
+              : Button(h, { label: "Stop" }).on(
+                  "click",
+                  BotPageMessage.ClickedRun({ run: "stop" }),
+                )),
+          !stopped &&
+            !folded.includes("restart") &&
+            Button(h, { label: "Restart" }).on(
+              "click",
+              BotPageMessage.ClickedRun({ run: "restart" }),
             ),
-          MoreButton(
-            h,
-            `More for ${name}, with its views`,
-            (x, y) => BotPageMessage.ClickedMore({ x, y, folded: true }),
-            cx("more-fold", !narrow && unfoldClass),
-          ),
+          ButtonLink(h, href(botRoute(name, "setup")), {
+            kind: "icon",
+            icon: "gear",
+            ariaLabel: "Settings",
+            pressed: tab === "setup" || tab === "jobs",
+          }),
+          // The ⋯ only while something has folded into it, and only what has.
+          folded.length > 0 &&
+            MoreButton(h, `More for ${name}`, (x, y) =>
+              BotPageMessage.ClickedMore({ x, y, folded: false }),
+            ),
         ],
       }),
       model.error !== null && notice("alert", model.error),

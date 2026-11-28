@@ -602,3 +602,11 @@ export const LoadRemote = Command.make(
       })
     }),
 )
+
+/** A page of claude.ai in a new tab, from the header's ⋯ (a link's own click does it for the button). */
+export const OpenTab = Command.make("app/OpenTab", { args: { url: Schema.String } }, ({ url }) =>
+  Effect.sync(() => {
+    if (url.startsWith("https://claude.ai/")) window.open(url, "_blank", "noopener,noreferrer")
+    return Component.noop
+  }),
+)
