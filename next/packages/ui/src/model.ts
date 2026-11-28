@@ -1,0 +1,252 @@
+import { Schema } from "effect"
+import { builtInThemes, Texture, ThemeDef } from "./domain/themes.ts"
+import { World } from "./domain/world.ts"
+import { AppRoute } from "./routes.ts"
+import { MenuAt } from "./shell/Menu.ts"
+
+/**
+ * An action held for the few seconds its Undo shows, then sent. Until then
+ * what it acts on is hidden, as if it were done.
+ */
+export const Held = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("close"), terminal: Schema.String, title: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("park"), terminal: Schema.String, title: Schema.String }),
+])
+export type Held = typeof Held.Type
+
+/** A line at the foot of the screen about what just happened, with an undo when there is one. */
+export const Notice = Schema.Struct({
+  text: Schema.String,
+  n: Schema.Number,
+  /** The held actions its Undo takes back, by their ids in `held`. */
+  undo: Schema.Array(Schema.Number),
+  /** An agent the notice can open: "Started <title>" and Open. */
+  open: Schema.NullOr(Schema.String),
+  error: Schema.Boolean,
+})
+export type Notice = typeof Notice.Type
+
+export const Appearance = Schema.Struct({
+  mode: Schema.Literals(["system", "light", "dark"]),
+  light: Schema.String,
+  dark: Schema.String,
+  prefs: Schema.Record(
+    Schema.String,
+    Schema.Struct({ texture: Texture, backdrop: Schema.String, dim: Schema.Number }),
+  ),
+})
+export type Appearance = typeof Appearance.Type
+
+export const defaultAppearance: Appearance = {
+  mode: "system",
+  light: "ocai",
+  dark: "execution-associates",
+  prefs: {},
+}
+
+export const AppModel = Schema.Struct({
+  world: World,
+  route: AppRoute,
+  /** The clock the elapsed counters read, ticked every second. */
+  now: Schema.Number,
+  /** Below 860px the rail is a tab bar and a list opens a full-screen view. */
+  narrow: Schema.Boolean,
+  railOpen: Schema.Boolean,
+  /** Whether the viewport is 1440px or 1248px wide: with the rail open or folded, a main area of 1200px. */
+  atLeast1440: Schema.Boolean,
+  atLeast1248: Schema.Boolean,
+  /** Whether the page is in view; the shared marks are read again only then. */
+  visible: Schema.Boolean,
+  palette: Schema.Boolean,
+  menu: Schema.NullOr(MenuAt),
+  menus: Schema.Number,
+  /** The agent whose Close waits for a second word, because it has terminals beside it or changes in its worktree. */
+  confirm: Schema.NullOr(Schema.String),
+  /** The turn of each terminal the person has looked at, as the server last said. */
+  seen: Schema.Record(Schema.String, Schema.Number),
+  /** Marks on their way to the server; a card they hide comes back if one fails. */
+  marking: Schema.Record(Schema.String, Schema.Number),
+  /** How many marks this page has made, to tell an older answer from a newer one. */
+  marks: Schema.Number,
+  /** Unsent text, by field: `answer:<id>:<q>`, `ask:<id>`. */
+  drafts: Schema.Record(Schema.String, Schema.String),
+  /** Chat or Terminal, per agent: what its page shows. */
+  agentView: Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
+  /** Open disclosures in a chat (thinking, tool calls, runs, tasks, the todo dock), by `<agent>:<event>`. */
+  chatOpen: Schema.Record(Schema.String, Schema.Boolean),
+  /** The file each agent's Changes pane shows. */
+  files: Schema.Record(Schema.String, Schema.String),
+  /** Picks in a dialog of several questions, by `<agent>:<question>`. */
+  picks: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  /** Cards answered here whose terminal has not yet moved on: hidden meanwhile, by address and the status they answered. */
+  answered: Schema.Record(Schema.String, Schema.String),
+  /** Asks answered here, hidden until parley's word on them arrives. */
+  answeredAsks: Schema.Record(Schema.String, Schema.Boolean),
+  quietOpen: Schema.Boolean,
+  notice: Schema.NullOr(Notice),
+  /** Actions held for their Undo, by id. */
+  held: Schema.Record(Schema.String, Held),
+  /** A terminal lasso just started or resumed, to open once the fleet lists it. */
+  awaiting: Schema.NullOr(Schema.String),
+  /**
+   * The new-agent dialog: open or not, its kind, a project the opener asked
+   * for, and when it opened. `n` counts openings, so each is a fresh one.
+   */
+  creator: Schema.Struct({
+    open: Schema.Boolean,
+    kind: Schema.Literals(["git", "scratch", "terminal"]),
+    preset: Schema.String,
+    n: Schema.Number,
+    opened: Schema.Number,
+    /** What the server said when it refused, shown in the dialog. */
+    problem: Schema.NullOr(Schema.String),
+    busy: Schema.Boolean,
+  }),
+  /** The Now card the keyboard is on (j/k move it). */
+  focusCard: Schema.Number,
+  /** Collapsed commands on cards that the person expanded, by card. */
+  expanded: Schema.Record(Schema.String, Schema.Boolean),
+  /** The threads drawer, where the main area is too narrow for the sidebar. */
+  threadsOpen: Schema.Boolean,
+  /** Rail sections folded away: bots, agents, parked, and `kids:<address>`. */
+  folded: Schema.Record(Schema.String, Schema.Boolean),
+  /** The keyboard shortcuts overlay. */
+  help: Schema.Boolean,
+  /**
+   * How each agent's splits are arranged, by agent id: the agent's share of
+   * the width or height, the child tab on top of a stack, and on a phone
+   * which pane shows.
+   */
+  splits: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      size: Schema.Number,
+      tab: Schema.Number,
+      pane: Schema.Number,
+      /** The pane filling the work area, by terminal address: a child, or the agent over its children. */
+      expanded: Schema.NullOr(Schema.String),
+    }),
+  ),
+  /** The pane of an agent's page that last held focus, by terminal address: what ⌘⇧Enter expands. */
+  focusedPane: Schema.NullOr(Schema.String),
+  /** A divider being dragged, and the box it divides, measured when the drag began. */
+  drag: Schema.NullOr(
+    Schema.Struct({
+      id: Schema.String,
+      horizontal: Schema.Boolean,
+      left: Schema.Number,
+      top: Schema.Number,
+      width: Schema.Number,
+      height: Schema.Number,
+    }),
+  ),
+  /**
+   * Appearance: System, Light or Dark; the theme for each scheme; per theme,
+   * its texture, backdrop and dim. The server keeps it (`/api/appearance`,
+   * owed); until it does it lives in this page's memory, never localStorage.
+   */
+  appearance: Appearance,
+  /** Whether the server stores the appearance: unknown until it answers. */
+  appearanceStored: Schema.Literals(["unknown", "present", "absent"]),
+  /** What the device's own scheme is now. */
+  systemDark: Schema.Boolean,
+  /** Themes the person imported or duplicated; kept with the appearance. */
+  customThemes: Schema.Array(ThemeDef),
+  /** The texture images for the active theme, as blob URLs, and what they were drawn for. */
+  fx: Schema.Struct({ key: Schema.String, glow: Schema.String, grain: Schema.String }),
+  /** The theme whose card Settings › Appearance has open, and the custom one being edited. */
+  themeCard: Schema.String,
+  editingTheme: Schema.NullOr(Schema.String),
+  importProblems: Schema.Array(Schema.String),
+  /** Counts notices and held actions, so each gets a fresh id. */
+  made: Schema.Number,
+})
+export type AppModel = typeof AppModel.Type
+
+export const draftOf = (model: AppModel, key: string): string => model.drafts[key] ?? ""
+
+export const allThemes = (model: AppModel): ReadonlyArray<ThemeDef> => [
+  ...builtInThemes,
+  ...model.customThemes,
+]
+
+export const themeById = (model: AppModel, id: string): ThemeDef =>
+  allThemes(model).find((theme) => theme.id === id) ?? builtInThemes[0]!
+
+/** The theme on screen: the mode's, with System following the device. */
+export const activeTheme = (model: AppModel): ThemeDef => {
+  const a = model.appearance
+  const dark = a.mode === "dark" || (a.mode === "system" && model.systemDark)
+  return themeById(model, dark ? a.dark : a.light)
+}
+
+/** A theme's texture, backdrop and dim: the person's choice, else the theme's defaults. */
+export const prefsOf = (model: AppModel, theme: ThemeDef) =>
+  model.appearance.prefs[theme.id] ?? {
+    texture: theme.texture,
+    backdrop: theme.backdrop,
+    dim: theme.dim,
+  }
+
+/**
+ * What an agent's page shows: the person's choice, else Chat for a Claude
+ * Code agent whose transcript the server can read, and Terminal otherwise.
+ */
+export const viewOf = (
+  model: AppModel,
+  terminal: {
+    readonly name: string | null
+    readonly address: string
+    readonly program: string | null
+    readonly labels: Readonly<Record<string, string>>
+  },
+): "chat" | "terminal" =>
+  model.agentView[terminal.name ?? terminal.address.replaceAll("/", "~")] ??
+  (terminal.program === "claude" &&
+  terminal.labels["lasso.kind"] !== "terminal" &&
+  model.world.transcripts[terminal.address]?.state !== "absent"
+    ? "chat"
+    : "terminal")
+
+/** What the person has seen: the server's marks, and the ones still on their way. */
+export const seenOf = (model: AppModel): Readonly<Record<string, number>> => ({
+  ...model.seen,
+  ...model.marking,
+})
+
+/** The terminals hidden while an action on them is held for its Undo. */
+export const heldTerminals = (model: AppModel): ReadonlySet<string> =>
+  new Set(Object.values(model.held).map((held) => held.terminal))
+
+/**
+ * The world as the screen shows it: terminals whose close or park is held
+ * are gone already, cards answered here are gone until the terminal moves
+ * on, and asks answered here are gone until parley says so.
+ */
+export const shownWorld = (model: AppModel): World => {
+  const hidden = heldTerminals(model)
+  const world = model.world
+  const answered = model.answered
+  return {
+    ...world,
+    terminals: world.terminals.flatMap((terminal) => {
+      if (hidden.has(terminal.address)) return []
+      const said = answered[terminal.address]
+      // Answered here: until its status changes, it is working on the answer.
+      if (
+        said !== undefined &&
+        terminal.status?.state === "blocked" &&
+        statusKey(terminal) === said
+      ) {
+        return [{ ...terminal, status: { state: "working", kind: null, msg: null } }]
+      }
+      return [terminal]
+    }),
+    asks: world.asks.filter((ask) => model.answeredAsks[ask.id] !== true),
+  }
+}
+
+/** What a blocked terminal's dialog is, to tell when it has moved on. */
+export const statusKey = (terminal: {
+  readonly status: { readonly kind: string | null; readonly msg: string | null } | null
+}): string => `${terminal.status?.kind ?? ""}:${terminal.status?.msg ?? ""}`

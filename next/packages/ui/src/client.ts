@@ -1,0 +1,271 @@
+// Lasso's API as the UI calls it: one function per request, each decoding
+// its answer at the boundary. Every request is same-origin (the server's
+// guard refuses cross-site ones). Functions marked OWED call an endpoint the
+// server does not have yet; they answer `absent` (a 404) until it does, and
+// the screen that asked says "not available yet". TASKS.md lists them.
+import {
+  Bot,
+  Changes,
+  Fleet,
+  Machine,
+  ModelSettings,
+  Parked,
+  Project,
+  Provider,
+} from "@lasso/protocol"
+import { Schema } from "effect"
+import { type Answer, reasonOf, request } from "./api.ts"
+import { Ask, AsksAnswer, Thread, ThreadsAnswer } from "./domain/parley.ts"
+import { TranscriptPage } from "./domain/transcript.ts"
+import { UsageProvider } from "./domain/world.ts"
+
+export { reasonOf, request }
+
+/** What a read came back as: the value, nothing because the server has no such endpoint, or why not. */
+export type Read<A> =
+  | { readonly ok: true; readonly value: A }
+  | { readonly ok: false; readonly absent: boolean; readonly reason: string }
+
+/** What a change came back as: done, or why not. `absent` when the server has no such endpoint yet. */
+export type Done<A = unknown> =
+  | { readonly ok: true; readonly value: A }
+  | { readonly ok: false; readonly absent: boolean; readonly reason: string }
+
+const refused = (answer: Answer & { ok: false }) => ({
+  ok: false as const,
+  absent: answer.status === 404,
+  reason: answer.status === 404 ? "not available yet" : answer.reason,
+})
+
+const read =
+  <A>(decode: (body: unknown) => A) =>
+  async (method: string, path: string, body?: unknown): Promise<Read<A>> => {
+    const answer = await request(method, path, body)
+    if (!answer.ok) return refused(answer)
+    try {
+      return { ok: true, value: decode(answer.body) }
+    } catch {
+      return { ok: false, absent: false, reason: "lasso's answer made no sense" }
+    }
+  }
+
+const done = async (method: string, path: string, body?: unknown): Promise<Done> => {
+  const answer = await request(method, path, body)
+  return answer.ok ? { ok: true, value: answer.body } : refused(answer)
+}
+
+const path = (name: string) => encodeURIComponent(name)
+
+// ------------------------------------------------------------------ reads
+
+export const readFleet = read(Schema.decodeUnknownSync(Fleet))
+
+const seenOf = Schema.decodeUnknownSync(
+  Schema.Struct({ seen: Schema.Record(Schema.String, Schema.Number) }),
+)
+export const loadSeen = () => read((body) => seenOf(body).seen)("GET", "/api/seen")
+export const markSeen = (terminal: string, turn: number) =>
+  read((body) => seenOf(body).seen)("POST", "/api/seen", { terminal, turn })
+
+const botsOf = Schema.decodeUnknownSync(Schema.Struct({ bots: Schema.Array(Bot) }))
+export const loadBots = () => read((body) => botsOf(body).bots)("GET", "/api/bots")
+
+const parkedOf = Schema.decodeUnknownSync(Schema.Struct({ parked: Schema.Array(Parked) }))
+export const loadParked = () => read((body) => parkedOf(body).parked)("GET", "/api/parked")
+
+const projectsOf = Schema.decodeUnknownSync(Schema.Struct({ projects: Schema.Array(Project) }))
+export const loadProjects = () => read((body) => projectsOf(body).projects)("GET", "/api/projects")
+
+export const loadModels = () => read(Schema.decodeUnknownSync(ModelSettings))("GET", "/api/models")
+
+const providersOf = Schema.decodeUnknownSync(Schema.Struct({ providers: Schema.Array(Provider) }))
+export const loadProviders = () =>
+  read((body) => providersOf(body).providers)("GET", "/api/providers")
+
+const machinesOf = Schema.decodeUnknownSync(Schema.Struct({ machines: Schema.Array(Machine) }))
+export const loadMachines = () => read((body) => machinesOf(body).machines)("GET", "/api/machines")
+
+export const loadChanges = (address: string) =>
+  read(Schema.decodeUnknownSync(Changes))("GET", `/api/changes?t=${encodeURIComponent(address)}`)
+
+const asksOf = Schema.decodeUnknownSync(AsksAnswer)
+export const loadAsks = () => read((body) => asksOf(body).asks)("GET", "/api/parley/asks")
+
+const threadsOf = Schema.decodeUnknownSync(ThreadsAnswer)
+export const loadThreads = () =>
+  read((body) => threadsOf(body).threads)("GET", "/api/parley/threads")
+
+/**
+ * OWED: `GET /api/usage` answers `{providers: UsageProvider[]}`, as the
+ * current lasso's src/usage.go does. The footer shows Claude Code's windows
+ * only (`name: "Claude Code"`: the 5-hour block and the weekly limits), so
+ * that is all the server needs to report.
+ */
+const usageOf = Schema.decodeUnknownSync(Schema.Struct({ providers: Schema.Array(UsageProvider) }))
+export const loadUsage = () => read((body) => usageOf(body).providers)("GET", "/api/usage")
+
+/**
+ * OWED: `GET /api/terminals/<address>/transcript?after=<cursor>` answers
+ * `{records, cursor}`: the JSONL records of the Claude Code session running
+ * in that terminal (~/.claude/projects/<encoded cwd>/<session>.jsonl on the
+ * terminal's machine), parsed but otherwise as written, after `cursor`
+ * (from the start when empty), at most a page at a time; `cursor` is where
+ * the next read starts. A new session in the terminal (/clear) starts its
+ * records again with a cursor the UI has not seen.
+ */
+export const loadTranscript = (address: string, after: string) =>
+  read(Schema.decodeUnknownSync(TranscriptPage))(
+    "GET",
+    `/api/terminals/${encodeURIComponent(address)}/transcript${after === "" ? "" : `?after=${encodeURIComponent(after)}`}`,
+  )
+
+/**
+ * OWED: `POST /api/terminals/<address>/send {text}` types a message into the
+ * session: a bracketed paste of the text, then Enter, as today's lasso's
+ * chatSubmit does. Answers `{ok}`.
+ */
+export const sendToTerminal = (address: string, text: string) =>
+  done("POST", `/api/terminals/${encodeURIComponent(address)}/send`, { text })
+
+/** OWED: `POST /api/terminals/<address>/interrupt` presses Escape once, while the session works. */
+export const interruptTerminal = (address: string) =>
+  done("POST", `/api/terminals/${encodeURIComponent(address)}/interrupt`)
+
+// ---------------------------------------------------------------- changes
+
+export const startAgent = (body: {
+  readonly cwd: string
+  readonly prompt: string
+  readonly checkout: "none" | "worktree"
+  // OWED, additive: the server reads only cwd, prompt and checkout today.
+  readonly title?: string
+  readonly machine?: string | null
+  readonly profile?: string | null
+  readonly branch?: string | null
+  readonly base?: string | null
+  readonly scratch?: boolean
+}) =>
+  read(
+    Schema.decodeUnknownSync(
+      Schema.Struct({
+        address: Schema.NullOr(Schema.String),
+        checkout: Schema.optional(Schema.String),
+      }),
+    ),
+  )("POST", "/api/agents", body)
+
+/**
+ * OWED: `POST /api/terminals {cwd, command, title?, machine?, parent?}`
+ * starts a plain terminal (a login shell when `command` is empty), labelled
+ * `lasso.kind=terminal`, `lasso.command`, and `lasso.parent` and `lasso.by=you`
+ * when it is a split beside `parent`. Answers `{address}`.
+ */
+export const startTerminal = (body: {
+  readonly cwd: string
+  readonly command: string
+  readonly title: string
+  readonly machine: string | null
+  readonly parent: string | null
+}) =>
+  read(Schema.decodeUnknownSync(Schema.Struct({ address: Schema.NullOr(Schema.String) })))(
+    "POST",
+    "/api/terminals",
+    body,
+  )
+
+export const answerQuestion = (terminal: string, choice: number, expect: string) =>
+  done("POST", "/api/answer", { terminal, choice, expect })
+
+/**
+ * OWED: `POST /api/answer {terminal, text, expect}`: the person's own words,
+ * typed after Claude Code's last option ("Type something.").
+ */
+export const answerQuestionText = (terminal: string, text: string, expect: string) =>
+  done("POST", "/api/answer", { terminal, text, expect })
+
+/**
+ * OWED: `POST /api/answers {terminal, answers: string[][], expect}`: every
+ * question of a multi-question dialog at once, each its picks or words.
+ */
+export const answerQuestions = (
+  terminal: string,
+  answers: ReadonlyArray<ReadonlyArray<string>>,
+  expect: string,
+) => done("POST", "/api/answers", { terminal, answers, expect })
+
+/** OWED: `POST /api/permission {terminal, allow, expect}`: Allow once or Deny on a permission dialog. */
+export const answerPermission = (terminal: string, allow: boolean, expect: string) =>
+  done("POST", "/api/permission", { terminal, allow, expect })
+
+export const trustFolder = (terminal: string) => done("POST", "/api/trust", { terminal })
+
+export interface Closed {
+  /** Why its worktree stayed, when it did. */
+  readonly kept: string | null
+}
+
+export const closeTerminal = async (terminal: string): Promise<Done<Closed>> => {
+  const answer = await done("POST", "/api/terminals/close", { terminal })
+  if (!answer.ok) return answer
+  const checkout = (answer.value as { readonly checkout?: { removed?: unknown; reason?: unknown } })
+    .checkout
+  return {
+    ok: true,
+    value: {
+      kept:
+        checkout && checkout.removed === false
+          ? typeof checkout.reason === "string" && checkout.reason !== ""
+            ? checkout.reason
+            : "it could not be removed"
+          : null,
+    },
+  }
+}
+
+export const parkTerminal = (terminal: string) => done("POST", "/api/terminals/park", { terminal })
+
+const resumedOf = Schema.decodeUnknownSync(
+  Schema.Struct({ address: Schema.optional(Schema.NullOr(Schema.String)) }),
+)
+export const resumeParked = (id: number) =>
+  read((body) => resumedOf(body).address ?? null)("POST", `/api/parked/${id}/resume`)
+export const forgetParked = (id: number) => done("DELETE", `/api/parked/${id}`)
+
+export const startBot = (name: string) => done("POST", `/api/bots/${path(name)}/start`)
+export const stopBot = (name: string) => done("POST", `/api/bots/${path(name)}/stop`)
+
+const askOf = Schema.decodeUnknownSync(Schema.Struct({ ask: Ask }))
+export const answerAsk = (id: string, answer: { choice: string } | { other: string }) =>
+  read((body) => askOf(body).ask)("POST", `/api/parley/asks/${path(id)}/answer`, answer)
+export const dropAsk = (id: string) =>
+  read((body) => askOf(body).ask)("POST", `/api/parley/asks/${path(id)}/drop`)
+export const reopenAsk = (id: string) =>
+  read((body) => askOf(body).ask)("POST", `/api/parley/asks/${path(id)}/reopen`)
+
+const threadOf = Schema.decodeUnknownSync(Schema.Struct({ thread: Thread }))
+export const newThread = (bot: string, title: string) =>
+  read((body) => threadOf(body).thread)(
+    "POST",
+    "/api/parley/threads",
+    title === "" ? { bot } : { bot, title },
+  )
+
+// ---------------------------------------------------------------- settings
+
+export const saveModels = (settings: ModelSettings) =>
+  read(Schema.decodeUnknownSync(ModelSettings))("PUT", "/api/models", settings)
+
+export const saveProviders = (providers: ReadonlyArray<Provider>) =>
+  read((body) => providersOf(body).providers)("PUT", "/api/providers", { providers })
+
+export const addMachine = (target: string, name?: string) =>
+  done("POST", "/api/machines", name ? { target, name } : { target })
+export const removeMachine = (name: string) => done("DELETE", `/api/machines/${path(name)}`)
+
+/**
+ * OWED: `POST /api/projects {path}` and `DELETE /api/projects?path=` keep
+ * the launcher's list; today it is the repositories under LASSO_PROJECT_ROOTS.
+ */
+export const addProject = (folder: string) => done("POST", "/api/projects", { path: folder })
+export const removeProject = (folder: string) =>
+  done("DELETE", `/api/projects?path=${encodeURIComponent(folder)}`)

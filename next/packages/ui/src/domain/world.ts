@@ -1,0 +1,122 @@
+// What the app knows of lasso, as one value: each part comes from its own
+// endpoint and is kept whole in the root component, so the views stay pure
+// functions of it. The prototype's mock world had the same shape; parts the
+// server cannot answer yet are absent here and drawn as "not available yet"
+// by the screen that wants them (see `client.ts`).
+import {
+  Bot,
+  Changes,
+  Machine,
+  ModelSettings,
+  Parked,
+  Project,
+  Provider,
+  Terminal,
+} from "@lasso/protocol"
+import { Schema } from "effect"
+import { Ask, Thread } from "./parley.ts"
+import { ChatEvent } from "./transcript.ts"
+
+/** One quota window, as `GET /api/usage` reports it (the current lasso's src/usage.go). */
+export const UsageLimit = Schema.Struct({
+  label: Schema.String,
+  percent: Schema.Number,
+  resetsAt: Schema.optionalKey(Schema.String),
+  countdown: Schema.optionalKey(Schema.Boolean),
+  elapsedPct: Schema.Number,
+  /** How long the window is, so elapsed and the countdown tick live between readings. */
+  windowMs: Schema.optionalKey(Schema.Number),
+})
+export type UsageLimit = typeof UsageLimit.Type
+
+export const UsageProvider = Schema.Struct({
+  name: Schema.String,
+  plan: Schema.optionalKey(Schema.String),
+  limits: Schema.Array(UsageLimit),
+  err: Schema.optionalKey(Schema.String),
+  /** Whether the footer shows it: Settings › Usage picks. */
+  shown: Schema.optionalKey(Schema.Boolean),
+})
+export type UsageProvider = typeof UsageProvider.Type
+
+/**
+ * One question of Claude Code's AskUserQuestion, which carries up to four,
+ * each single or multi-select. herdr-core's status holds only the first;
+ * the full set needs the server to report it (`questions` on a terminal's
+ * status, owed).
+ */
+export const AskQuestion = Schema.Struct({
+  header: Schema.String,
+  text: Schema.String,
+  options: Schema.Array(Schema.String),
+  multi: Schema.Boolean,
+})
+export type AskQuestion = typeof AskQuestion.Type
+
+/**
+ * An agent's session as far as it has been read: its transcript's records,
+ * the chat they make, and the cursor the next page starts from.
+ */
+export const Transcript = Schema.Struct({
+  state: Schema.Literals(["unknown", "present", "absent"]),
+  records: Schema.Array(Schema.Unknown),
+  events: Schema.Array(ChatEvent),
+  cursor: Schema.String,
+})
+export type Transcript = typeof Transcript.Type
+
+/** Whether a source has answered: not yet, it is there, or the server has no such endpoint. */
+export const Availability = Schema.Literals(["unknown", "present", "absent"])
+export type Availability = typeof Availability.Type
+
+export const World = Schema.Struct({
+  /** Whether herdr-core is connected, and this machine's name in it. */
+  connected: Schema.Boolean,
+  core: Schema.String,
+  /** Whether the fleet stream has delivered once: until then nothing is known to be gone. */
+  fleetLoaded: Schema.Boolean,
+  terminals: Schema.Array(Terminal),
+  bots: Schema.Array(Bot),
+  botsLoaded: Schema.Boolean,
+  /** Every bot's threads, for the asks' titles and the palette; a bot's page reads its own. */
+  threads: Schema.Array(Thread),
+  /** Unread messages per thread. Parley keeps no read marks yet, so this stays empty. */
+  unread: Schema.Record(Schema.String, Schema.Number),
+  /** The bots' asks parley holds for the person: open, or dropped a moment ago. */
+  asks: Schema.Array(Ask),
+  parley: Availability,
+  parked: Schema.Array(Parked),
+  models: Schema.NullOr(ModelSettings),
+  providers: Schema.Array(Provider),
+  machines: Schema.Array(Machine),
+  projects: Schema.Array(Project),
+  usage: Schema.Array(UsageProvider),
+  usageAvailable: Availability,
+  /** What each agent's folder has changed, read for the agent on screen. */
+  changes: Schema.Record(Schema.String, Changes),
+  /** Agents' sessions as chats, read for the agent on screen, by address. */
+  transcripts: Schema.Record(Schema.String, Transcript),
+})
+export type World = typeof World.Type
+
+export const emptyWorld: World = {
+  connected: false,
+  core: "",
+  fleetLoaded: false,
+  terminals: [],
+  bots: [],
+  botsLoaded: false,
+  threads: [],
+  unread: {},
+  asks: [],
+  parley: "unknown",
+  parked: [],
+  models: null,
+  providers: [],
+  machines: [],
+  projects: [],
+  usage: [],
+  usageAvailable: "unknown",
+  changes: {},
+  transcripts: {},
+}

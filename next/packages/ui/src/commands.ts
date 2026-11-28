@@ -1,0 +1,505 @@
+// The app's requests, each a Command whose answer is a message. Reads put
+// what the server holds into the world; changes answer with a line for the
+// notice. Every one goes through client.ts.
+import { Command, Component } from "@effect/ui"
+import { Fleet } from "@lasso/protocol"
+import { Effect, Queue, Schema, Stream } from "effect"
+import * as client from "./client.ts"
+import { drawGlow, drawGrain } from "./domain/character.ts"
+import { ThemeDef } from "./domain/themes.ts"
+import { AppMessage } from "./messages.ts"
+import { Appearance } from "./model.ts"
+
+const message = (text: string, error = false) => AppMessage.Answered({ text, error })
+
+export const LoadSeen = Command.make(
+  "app/LoadSeen",
+  { args: { marks: Schema.Number } },
+  ({ marks }) =>
+    Effect.promise(async () => {
+      const read = await client.loadSeen()
+      return read.ok ? AppMessage.LoadedSeen({ marks, seen: read.value }) : Component.noop
+    }),
+)
+
+/** Tells the server the person has looked at a terminal's turn. */
+export const MarkSeen = Command.make(
+  "app/MarkSeen",
+  { args: { terminal: Schema.String, turn: Schema.Number } },
+  ({ terminal, turn }) =>
+    Effect.promise(async () => {
+      const read = await client.markSeen(terminal, turn)
+      return read.ok
+        ? AppMessage.MarkedSeen({ terminal, turn, seen: read.value })
+        : AppMessage.FailedMarkSeen({ terminal, turn })
+    }),
+)
+
+export const LoadBots = Command.make("app/LoadBots", {}, () =>
+  Effect.promise(async () => {
+    const read = await client.loadBots()
+    return read.ok ? AppMessage.LoadedBots({ bots: read.value }) : Component.noop
+  }),
+)
+
+export const LoadParked = Command.make("app/LoadParked", {}, () =>
+  Effect.promise(async () => {
+    const read = await client.loadParked()
+    return read.ok ? AppMessage.LoadedParked({ parked: read.value }) : Component.noop
+  }),
+)
+
+export const LoadProjects = Command.make("app/LoadProjects", {}, () =>
+  Effect.promise(async () => {
+    const read = await client.loadProjects()
+    return read.ok ? AppMessage.LoadedProjects({ projects: read.value }) : Component.noop
+  }),
+)
+
+export const LoadModels = Command.make("app/LoadModels", {}, () =>
+  Effect.promise(async () => {
+    const read = await client.loadModels()
+    return read.ok ? AppMessage.LoadedModels({ models: read.value }) : Component.noop
+  }),
+)
+
+export const LoadProviders = Command.make("app/LoadProviders", {}, () =>
+  Effect.promise(async () => {
+    const read = await client.loadProviders()
+    return read.ok ? AppMessage.LoadedProviders({ providers: read.value }) : Component.noop
+  }),
+)
+
+export const LoadMachines = Command.make("app/LoadMachines", {}, () =>
+  Effect.promise(async () => {
+    const read = await client.loadMachines()
+    return read.ok ? AppMessage.LoadedMachines({ machines: read.value }) : Component.noop
+  }),
+)
+
+export const LoadChanges = Command.make(
+  "app/LoadChanges",
+  { args: { address: Schema.String } },
+  ({ address }) =>
+    Effect.promise(async () => {
+      const read = await client.loadChanges(address)
+      return read.ok ? AppMessage.LoadedChanges({ address, changes: read.value }) : Component.noop
+    }),
+)
+
+export const LoadUsage = Command.make("app/LoadUsage", {}, () =>
+  Effect.promise(async () => {
+    const read = await client.loadUsage()
+    return read.ok
+      ? AppMessage.LoadedUsage({ usage: read.value })
+      : AppMessage.LostUsage({ absent: read.absent })
+  }),
+)
+
+/** The asks parley holds open. A lasso with no parley answers 404: no asks, and nothing to say. */
+export const LoadAsks = Command.make("app/LoadAsks", {}, () =>
+  Effect.promise(async () => {
+    const read = await client.loadAsks()
+    return read.ok
+      ? AppMessage.LoadedAsks({ asks: read.value, now: Date.now() })
+      : AppMessage.LostAsks({ absent: read.absent })
+  }),
+)
+
+export const LoadThreads = Command.make("app/LoadThreads", {}, () =>
+  Effect.promise(async () => {
+    const read = await client.loadThreads()
+    return read.ok ? AppMessage.LoadedThreads({ threads: read.value }) : Component.noop
+  }),
+)
+
+const AppearanceAnswer = Schema.Struct({
+  appearance: Appearance,
+  themes: Schema.optional(Schema.Array(ThemeDef)),
+})
+const decodeAppearance = Schema.decodeUnknownSync(AppearanceAnswer)
+
+/**
+ * OWED: `GET /api/appearance` answers `{appearance, themes}`: the mode, the
+ * theme per scheme, each theme's texture/backdrop/dim, and the person's own
+ * themes. Until the server has it, the appearance lives in this page.
+ */
+export const LoadAppearance = Command.make("app/LoadAppearance", {}, () =>
+  Effect.promise(async () => {
+    const answer = await client.request("GET", "/api/appearance")
+    if (!answer.ok) return AppMessage.LostAppearance({ absent: answer.status === 404 })
+    try {
+      const read = decodeAppearance(answer.body)
+      return AppMessage.LoadedAppearance({ appearance: read.appearance, themes: read.themes ?? [] })
+    } catch {
+      return AppMessage.LostAppearance({ absent: false })
+    }
+  }),
+)
+
+/** OWED: `PUT /api/appearance {appearance, themes}`. Sent only once the server answered a read. */
+export const SaveAppearance = Command.make(
+  "app/SaveAppearance",
+  { args: { appearance: Appearance, themes: Schema.Array(ThemeDef) } },
+  ({ appearance, themes }) =>
+    Effect.promise(async () => {
+      const answer = await client.request("PUT", "/api/appearance", { appearance, themes })
+      return answer.ok ? Component.noop : message(`Appearance not saved: ${answer.reason}`, true)
+    }),
+)
+
+export const LoadTranscript = Command.make(
+  "app/LoadTranscript",
+  { args: { address: Schema.String, after: Schema.String } },
+  ({ address, after }) =>
+    Effect.promise(async () => {
+      const read = await client.loadTranscript(address, after)
+      return read.ok
+        ? AppMessage.LoadedTranscript({
+            address,
+            records: read.value.records,
+            cursor: read.value.cursor,
+            from: after,
+          })
+        : AppMessage.LostTranscript({ address, absent: read.absent })
+    }),
+)
+
+export const SendToTerminal = Command.make(
+  "app/SendToTerminal",
+  { args: { terminal: Schema.String, text: Schema.String } },
+  ({ terminal, text }) =>
+    Effect.promise(async () => {
+      const done = await client.sendToTerminal(terminal, text)
+      if (done.ok) return Component.noop
+      return message(
+        done.absent
+          ? "Sending from the chat is not available yet: type it in the terminal."
+          : `Not sent: ${done.reason}`,
+        true,
+      )
+    }),
+)
+
+export const InterruptTerminal = Command.make(
+  "app/InterruptTerminal",
+  { args: { terminal: Schema.String } },
+  ({ terminal }) =>
+    Effect.promise(async () => {
+      const done = await client.interruptTerminal(terminal)
+      if (done.ok) return Component.noop
+      return message(
+        done.absent
+          ? "Interrupting from the chat is not available yet: press Esc in the terminal."
+          : `Not interrupted: ${done.reason}`,
+        true,
+      )
+    }),
+)
+
+// ---------------------------------------------------------------- actions
+
+export const AnswerQuestion = Command.make(
+  "app/AnswerQuestion",
+  { args: { terminal: Schema.String, choice: Schema.Number, expect: Schema.String } },
+  ({ terminal, choice, expect }) =>
+    Effect.promise(async () => {
+      const done = await client.answerQuestion(terminal, choice, expect)
+      return done.ok ? Component.noop : AppMessage.FailedAnswer({ terminal, reason: done.reason })
+    }),
+)
+
+export const AnswerQuestionText = Command.make(
+  "app/AnswerQuestionText",
+  { args: { terminal: Schema.String, text: Schema.String, expect: Schema.String } },
+  ({ terminal, text, expect }) =>
+    Effect.promise(async () => {
+      const done = await client.answerQuestionText(terminal, text, expect)
+      return done.ok ? Component.noop : AppMessage.FailedAnswer({ terminal, reason: done.reason })
+    }),
+)
+
+export const AnswerQuestions = Command.make(
+  "app/AnswerQuestions",
+  {
+    args: {
+      terminal: Schema.String,
+      answers: Schema.Array(Schema.Array(Schema.String)),
+      expect: Schema.String,
+    },
+  },
+  ({ terminal, answers, expect }) =>
+    Effect.promise(async () => {
+      const done = await client.answerQuestions(terminal, answers, expect)
+      return done.ok ? Component.noop : AppMessage.FailedAnswer({ terminal, reason: done.reason })
+    }),
+)
+
+export const AnswerPermission = Command.make(
+  "app/AnswerPermission",
+  { args: { terminal: Schema.String, allow: Schema.Boolean, expect: Schema.String } },
+  ({ terminal, allow, expect }) =>
+    Effect.promise(async () => {
+      const done = await client.answerPermission(terminal, allow, expect)
+      return done.ok ? Component.noop : AppMessage.FailedAnswer({ terminal, reason: done.reason })
+    }),
+)
+
+export const TrustFolder = Command.make(
+  "app/TrustFolder",
+  { args: { terminal: Schema.String } },
+  ({ terminal }) =>
+    Effect.promise(async () => {
+      const done = await client.trustFolder(terminal)
+      return done.ok ? Component.noop : AppMessage.FailedAnswer({ terminal, reason: done.reason })
+    }),
+)
+
+/** Waits out a held action's Undo. */
+export const Hold = Command.make(
+  "app/Hold",
+  { args: { id: Schema.Number, ms: Schema.Number } },
+  ({ id, ms }) => Effect.sleep(ms).pipe(Effect.as(AppMessage.ElapsedHold({ id }))),
+)
+
+export const CloseTerminal = Command.make(
+  "app/CloseTerminal",
+  { args: { id: Schema.Number, terminal: Schema.String, title: Schema.String } },
+  ({ id, terminal, title }) =>
+    Effect.promise(async () => {
+      const done = await client.closeTerminal(terminal)
+      return done.ok
+        ? AppMessage.ClosedTerminal({ title, kept: done.value.kept })
+        : AppMessage.FailedHeld({ id, reason: `Could not close ${title}: ${done.reason}` })
+    }),
+)
+
+export const ParkTerminal = Command.make(
+  "app/ParkTerminal",
+  { args: { id: Schema.Number, terminal: Schema.String, title: Schema.String } },
+  ({ id, terminal, title }) =>
+    Effect.promise(async () => {
+      const done = await client.parkTerminal(terminal)
+      return done.ok
+        ? AppMessage.ParkedTerminal()
+        : AppMessage.FailedHeld({ id, reason: `Could not park ${title}: ${done.reason}` })
+    }),
+)
+
+export const ResumeParked = Command.make(
+  "app/ResumeParked",
+  { args: { id: Schema.Number, title: Schema.String } },
+  ({ id, title }) =>
+    Effect.promise(async () => {
+      const read = await client.resumeParked(id)
+      return read.ok
+        ? AppMessage.Resumed({ address: read.value, title })
+        : message(`Could not resume ${title}: ${read.reason}`, true)
+    }),
+)
+
+export const ForgetParked = Command.make(
+  "app/ForgetParked",
+  { args: { id: Schema.Number, title: Schema.String } },
+  ({ id, title }) =>
+    Effect.promise(async () => {
+      const done = await client.forgetParked(id)
+      return done.ok
+        ? message(`Forgot ${title}.`)
+        : message(`Could not forget ${title}: ${done.reason}`, true)
+    }),
+)
+
+export const StartAgent = Command.make(
+  "app/StartAgent",
+  {
+    args: {
+      cwd: Schema.String,
+      prompt: Schema.String,
+      worktree: Schema.Boolean,
+      title: Schema.String,
+      machine: Schema.NullOr(Schema.String),
+      profile: Schema.NullOr(Schema.String),
+      branch: Schema.NullOr(Schema.String),
+      base: Schema.NullOr(Schema.String),
+      scratch: Schema.Boolean,
+    },
+  },
+  (args) =>
+    Effect.promise(async () => {
+      const read = await client.startAgent({
+        ...args,
+        checkout: args.worktree ? "worktree" : "none",
+      })
+      return read.ok
+        ? AppMessage.Started({ address: read.value.address, title: args.title, open: false })
+        : AppMessage.FailedStart({ reason: read.reason })
+    }),
+)
+
+export const StartTerminal = Command.make(
+  "app/StartTerminal",
+  {
+    args: {
+      cwd: Schema.String,
+      command: Schema.String,
+      title: Schema.String,
+      machine: Schema.NullOr(Schema.String),
+      parent: Schema.NullOr(Schema.String),
+    },
+  },
+  (args) =>
+    Effect.promise(async () => {
+      const read = await client.startTerminal(args)
+      if (read.ok)
+        return AppMessage.Started({
+          address: read.value.address,
+          title: args.title,
+          open: args.parent === null,
+        })
+      return args.parent === null
+        ? AppMessage.FailedStart({ reason: read.reason })
+        : message(
+            read.absent
+              ? "Splits are not available yet: the server cannot start a terminal beside an agent."
+              : `Could not split: ${read.reason}`,
+            true,
+          )
+    }),
+)
+
+export const BotAction = Command.make(
+  "app/BotAction",
+  { args: { name: Schema.String, action: Schema.Literals(["start", "stop", "restart"]) } },
+  ({ name, action }) =>
+    Effect.promise(async () => {
+      if (action === "restart") {
+        const restarted = await client.request(
+          "POST",
+          `/api/bots/${encodeURIComponent(name)}/restart`,
+        )
+        if (!restarted.ok && restarted.status === 404) {
+          const stopped = await client.stopBot(name)
+          if (!stopped.ok) return message(`Could not restart ${name}: ${stopped.reason}`, true)
+          const started = await client.startBot(name)
+          return started.ok
+            ? message(`Restarting ${name}.`)
+            : message(`Could not start ${name}: ${started.reason}`, true)
+        }
+        return restarted.ok
+          ? message(`Restarting ${name}.`)
+          : message(`Could not restart ${name}: ${restarted.reason}`, true)
+      }
+      const done = action === "start" ? await client.startBot(name) : await client.stopBot(name)
+      if (!done.ok) return message(`Could not ${action} ${name}: ${done.reason}`, true)
+      return message(
+        action === "start"
+          ? `Starting ${name}.`
+          : `Stopped ${name}. Lasso leaves it alone until you start it.`,
+      )
+    }),
+)
+
+export const AnswerAsk = Command.make(
+  "app/AnswerAsk",
+  {
+    args: {
+      id: Schema.String,
+      choice: Schema.NullOr(Schema.String),
+      other: Schema.NullOr(Schema.String),
+    },
+  },
+  ({ id, choice, other }) =>
+    Effect.promise(async () => {
+      const read = await client.answerAsk(id, choice !== null ? { choice } : { other: other ?? "" })
+      return read.ok
+        ? AppMessage.SettledAsk({ ask: read.value })
+        : AppMessage.FailedAsk({ ask: id, reason: read.reason })
+    }),
+)
+
+// ------------------------------------------------------------ the browser
+
+/** Draws the active theme's texture: the glow pools and the grain tile, as blob URLs for CSS. */
+export const RenderTexture = Command.make(
+  "app/RenderTexture",
+  {
+    args: {
+      key: Schema.String,
+      a: Schema.String,
+      b: Schema.String,
+      c: Schema.String,
+      light: Schema.Boolean,
+      k: Schema.Number,
+    },
+  },
+  ({ key, a, b, c, light, k }) =>
+    Effect.promise(async () => {
+      try {
+        const [glow, grain] = await Promise.all([drawGlow(a, b, c, light, k), drawGrain(light, k)])
+        return AppMessage.TexturesDrawn({ key, glow, grain })
+      } catch {
+        // No canvas here (a test's DOM): the theme stays flat.
+        return Component.noop
+      }
+    }),
+)
+
+/** Reads an imported theme's file. */
+export const ReadThemeFile = Command.make(
+  "app/ReadThemeFile",
+  { args: { file: Schema.instanceOf(File) } },
+  ({ file }) =>
+    Effect.promise(async () =>
+      AppMessage.LaterThemeFileRead({ text: await file.text().catch(() => "") }),
+    ),
+)
+
+const decodeFleet = Schema.decodeUnknownSync(Fleet)
+
+/** How long the fleet stream may be down before the page says so. */
+const fleetGrace = 6000
+
+/**
+ * The server's fleet, whole on every change, for as long as it is read, and
+ * null once the stream has been down for longer than a reconnect takes. The
+ * browser reopens a dropped stream by itself; one the server refused
+ * outright is opened again after a pause.
+ */
+export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet | null>(
+  Effect.fnUntraced(function* (changes) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        let source: EventSource | undefined
+        let again: ReturnType<typeof setTimeout> | undefined
+        let down: ReturnType<typeof setTimeout> | undefined
+        const open = () => {
+          const next = new EventSource("/api/fleet")
+          next.onmessage = (event) => {
+            clearTimeout(down)
+            down = undefined
+            try {
+              Queue.offerUnsafe(changes, decodeFleet(JSON.parse(event.data)))
+            } catch {
+              // A frame that does not decode is skipped; the next one is whole.
+            }
+          }
+          next.onerror = () => {
+            down ??= setTimeout(() => Queue.offerUnsafe(changes, null), fleetGrace)
+            if (next.readyState !== EventSource.CLOSED) return
+            next.close()
+            again = setTimeout(open, 2000)
+          }
+          source = next
+        }
+        open()
+        return () => {
+          clearTimeout(again)
+          clearTimeout(down)
+          source?.close()
+        }
+      }),
+      (close) => Effect.sync(close),
+    )
+  }),
+)

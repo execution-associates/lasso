@@ -1,456 +1,1668 @@
-import { Command, Router, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
-import { Effect, Queue, Schema, Stream } from "effect"
-import { absent, request } from "./api.ts"
-import { Deck } from "./deck/Deck.ts"
-import { Strip } from "./deck/Strip.ts"
-import { MenuAt, MenuItem, menuItems, menuKey, TerminalMenu } from "./deck/TerminalMenu.ts"
+import { Command, Component, Router, Subscription } from "@effect/ui"
+import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
+import type { Terminal } from "@lasso/protocol"
+import { Schema, Stream } from "effect"
+import { AgentView } from "./agent/Agent.ts"
+import { clampSplit, splitBox, splitDefault, splitDefaultBelow } from "./agent/Splits.ts"
+import { BotPage } from "./bot/Bot.ts"
 import {
-  Fleet,
-  nextNeedingYou,
-  queue,
-  type Seen,
-  type Terminal,
+  AnswerAsk,
+  AnswerPermission,
+  AnswerQuestion,
+  AnswerQuestions,
+  AnswerQuestionText,
+  BotAction,
+  CloseTerminal,
+  fleetChanges,
+  ForgetParked,
+  Hold,
+  LoadAppearance,
+  LoadAsks,
+  LoadBots,
+  LoadChanges,
+  LoadMachines,
+  LoadModels,
+  LoadParked,
+  LoadProjects,
+  LoadProviders,
+  LoadSeen,
+  LoadThreads,
+  LoadTranscript,
+  LoadUsage,
+  InterruptTerminal,
+  SendToTerminal,
+  MarkSeen,
+  ParkTerminal,
+  ReadThemeFile,
+  RenderTexture,
+  ResumeParked,
+  SaveAppearance,
+  StartAgent,
+  StartTerminal,
+  TrustFolder,
+} from "./commands.ts"
+import { STRENGTH } from "./domain/character.ts"
+import {
+  agentById,
+  agents,
+  asksTrust,
+  botState,
+  childrenOf,
+  finished,
+  idOf,
+  parentOf,
+  parkable,
+  permissionOf,
+  projectOf,
+  questionOf,
+  questionsOf,
+  quiet,
+  statusLine,
   terminalOfBot,
   titleOf,
   unseen,
+  waiting,
+  whereOf,
 } from "./domain/fleet.ts"
-import { Ask, AsksAnswer, openAsks, withAsk, withOpenAsks } from "./domain/parley.ts"
-import { Now } from "./now/Now.ts"
-import { AccessPage } from "./pages/access/AccessPage.ts"
-import { BotPage } from "./pages/bots/BotPage.ts"
-import { BotsPage } from "./pages/bots/BotsPage.ts"
-import { MachinesPage } from "./pages/machines/MachinesPage.ts"
-import { ModelsPage } from "./pages/models/ModelsPage.ts"
+import { openAsks, withAsk, withOpenAsks } from "./domain/parley.ts"
 import { parleyEvents } from "./parley/stream.ts"
-import { AppRoute, botThreadRoute, nowRoute, routeOf, terminalRoute } from "./routes.ts"
-import { closeTerminal, keptNotice, parkTerminal } from "./terminal/actions.ts"
+import { builtInThemes, parseTheme, type ThemeDef, themeVars, xtermTheme } from "./domain/themes.ts"
+import { emptyWorld, type World } from "./domain/world.ts"
+import { AppMessage } from "./messages.ts"
+import {
+  activeTheme,
+  allThemes,
+  AppModel,
+  defaultAppearance,
+  draftOf,
+  type Held,
+  prefsOf,
+  seenOf,
+  shownWorld,
+  statusKey,
+  themeById,
+  viewOf,
+} from "./model.ts"
+import { chatOfRecords } from "./domain/transcript.ts"
+import { chatInput } from "./agent/Chat.ts"
+import { currentQuestion, cardRefs } from "./now/Cards.ts"
+import { Creator, remembered as rememberedCreator } from "./now/Creator.ts"
+import { NowView } from "./now/NowView.ts"
+import {
+  agentRoute,
+  AppRoute,
+  botRoute,
+  type BotTab,
+  nowRoute,
+  placeOf,
+  type SettingsSection,
+  settingsRoute,
+  threadRoute,
+} from "./routes.ts"
+import { SettingsView } from "./settings/Settings.ts"
+import { Help } from "./shell/Help.ts"
+import { AgentsList, BotsList } from "./shell/Lists.ts"
+import { Menu, type MenuItem } from "./shell/Menu.ts"
+import { Palette, type PaletteItem } from "./shell/Palette.ts"
+import { Rail, RailStrip, TabBar } from "./shell/Rail.ts"
+import { UsageFooter } from "./shell/Usage.ts"
 
-/** Where an address is shown; one the fleet does not list goes on the stage. */
-const routeTo = (terminals: ReadonlyArray<Terminal>, address: string): AppRoute => {
-  const terminal = terminals.find((one) => one.address === address)
-  return terminal ? routeOf(terminal) : terminalRoute(address)
+const here = (model: AppModel) => placeOf(model.route)
+const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
+const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop)
+
+/** How long a notice stays at the foot of the screen, and how long a held action's Undo lasts. */
+const noticeFor = "5 seconds"
+export const holdMs = 5000
+
+/** How often the lists that have no stream of their own are read again while the page is in view. */
+export const readsEvery = "15 seconds"
+
+/** What the texture images are drawn for: a change in any of it draws them again. */
+const textureKey = (model: AppModel): string => {
+  const theme = activeTheme(model)
+  return JSON.stringify([
+    theme.id,
+    theme.ansi.blue,
+    theme.ansi.magenta,
+    theme.ansi.yellow,
+    theme.ui.panelBg,
+    prefsOf(model, theme).texture,
+  ])
 }
 
-const SeenMarks = Schema.Record(Schema.String, Schema.Number)
+/** The command that draws the texture for the model, when what is on screen is not already it. */
+const retexture = (model: AppModel) => {
+  const key = textureKey(model)
+  if (key === model.fx.key) return null
+  const theme = activeTheme(model)
+  const k = STRENGTH[prefsOf(model, theme).texture]
+  if (k === 0) return null
+  return RenderTexture.make({
+    key,
+    a: theme.ansi.blue,
+    b: theme.ansi.magenta,
+    c: theme.ansi.yellow,
+    light: theme.scheme === "light",
+    k,
+  })
+}
 
-export const AppMessage = UiSchema.TaggedEnum({
-  ChangedRoute: { route: AppRoute },
-  ChangedFleet: { fleet: Fleet },
-  LostFleet: {},
-  ClickedNow: {},
-  ClickedTerminal: { address: Schema.String },
-  PressedNowKey: {},
-  PressedNextKey: {},
-  RequestedOpenNow: { address: Schema.String },
-  RequestedDismissNow: { address: Schema.String },
-  StartedAgentNow: { address: Schema.NullOr(Schema.String) },
-  RequestedFocusDeck: { address: Schema.String },
-  ResumedAgentNow: { address: Schema.String },
-  ChangedVisibility: { visible: Schema.Boolean },
-  TickedSeen: {},
-  SucceededLoadSeen: { marks: Schema.Number, seen: SeenMarks },
-  FailedLoadSeen: {},
-  SucceededMarkSeen: { terminal: Schema.String, turn: Schema.Number, seen: SeenMarks },
-  FailedMarkSeen: { terminal: Schema.String, turn: Schema.Number },
-  SucceededLoadAsks: { asks: Schema.Array(Ask), now: Schema.Number },
-  FailedLoadAsks: { absent: Schema.Boolean },
-  OpenedParleyStream: {},
-  ChangedAsk: { ask: Ask, now: Schema.Number },
-  SettledAskNow: { ask: Ask },
-  SettledAskBot: { ask: Ask },
-  RequestedOpenThreadNow: { bot: Schema.String, thread: Schema.String },
-  OpenedStripMenu: { address: Schema.String, x: Schema.Number, y: Schema.Number },
-  ChoseStripMenu: { address: Schema.String, item: MenuItem, n: Schema.Number },
-  DismissedStripMenu: { n: Schema.Number },
-  SucceededCloseStrip: { n: Schema.Number, kept: Schema.NullOr(Schema.String) },
-  SucceededParkStrip: {},
-  FailedStripAction: { n: Schema.Number, reason: Schema.String },
-  TickedStripNotice: { n: Schema.Number },
-})
+/** The agent on screen, when the route names one the fleet has. */
+const agentOnScreen = (model: AppModel): Terminal | undefined => {
+  const place = placeOf(model.route)
+  return place.kind === "agent" ? agentById(model.world, place.id) : undefined
+}
 
-const decodeSeen = Schema.decodeUnknownSync(Schema.Struct({ seen: SeenMarks }))
-
-/**
- * Reads the seen marks every browser shares. `marks` is how many marks this
- * page had made when it asked, so an answer older than a mark is told apart.
- */
-export const LoadSeen = Command.make(
-  "app/LoadSeen",
-  { args: { marks: Schema.Number } },
-  ({ marks }) =>
-    Effect.promise(async () => {
-      const answer = await request("GET", "/api/seen")
-      if (!answer.ok) return AppMessage.FailedLoadSeen()
-      try {
-        return AppMessage.SucceededLoadSeen({ marks, seen: decodeSeen(answer.body).seen })
-      } catch {
-        return AppMessage.FailedLoadSeen()
-      }
-    }),
-)
-
-/** Tells the server the person has looked at a terminal's turn. */
-export const MarkSeen = Command.make(
-  "app/MarkSeen",
-  { args: { terminal: Schema.String, turn: Schema.Number } },
-  ({ terminal, turn }) =>
-    Effect.promise(async () => {
-      const answer = await request("POST", "/api/seen", { terminal, turn })
-      if (!answer.ok) return AppMessage.FailedMarkSeen({ terminal, turn })
-      try {
-        return AppMessage.SucceededMarkSeen({ terminal, turn, seen: decodeSeen(answer.body).seen })
-      } catch {
-        return AppMessage.FailedMarkSeen({ terminal, turn })
-      }
-    }),
-)
-
-const decodeAsks = Schema.decodeUnknownSync(AsksAnswer)
-
-/**
- * Reads the asks parley holds open for the person. A lasso with no parley
- * answers 404, which is not a failure: there are simply no asks.
- */
-export const LoadAsks = Command.make("app/LoadAsks", {}, () =>
-  Effect.promise(async () => {
-    const answer = await request("GET", "/api/parley/asks")
-    if (!answer.ok) return AppMessage.FailedLoadAsks({ absent: absent(answer) })
-    try {
-      return AppMessage.SucceededLoadAsks({
-        asks: decodeAsks(answer.body).asks,
-        now: Date.now(),
+/** Every agent, bot and section the palette can reach, and its actions. */
+export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
+  const world = shownWorld(model)
+  const items: Array<PaletteItem> = []
+  for (const one of waiting(world)) {
+    if (one.kind === "agent") {
+      const question = questionOf(one.terminal)
+      items.push({
+        id: `agent:${idOf(one.terminal)}`,
+        label: question ? `Answer ${titleOf(one.terminal)}` : `Review ${titleOf(one.terminal)}`,
+        hint: statusLine(one.terminal),
+        group: "Needs you",
       })
-    } catch {
-      return AppMessage.FailedLoadAsks({ absent: false })
+    } else {
+      items.push({
+        id: `ask:${one.ask.id}`,
+        label: `Answer ${one.ask.bot}`,
+        hint: one.ask.question,
+        group: "Needs you",
+      })
     }
-  }),
-)
+  }
+  for (const terminal of agents(world)) {
+    items.push({
+      id: `agent:${idOf(terminal)}`,
+      label: titleOf(terminal),
+      hint: projectOf(terminal),
+      group: "Agents",
+    })
+  }
+  for (const bot of world.bots) {
+    items.push({
+      id: `bot:${bot.name}`,
+      label: bot.name,
+      hint: whereOf(bot, world.core),
+      group: "Bots",
+    })
+  }
+  const sections: ReadonlyArray<[SettingsSection, string]> = [
+    ["models", "Models: profiles and providers"],
+    ["machines", "Machines"],
+    ["appearance", "Appearance: themes and texture"],
+    ["access", "Access: the front door"],
+    ["notifications", "Notifications"],
+    ["projects", "Projects"],
+  ]
+  for (const [section, label] of sections) {
+    items.push({ id: `settings:${section}`, label, hint: "Settings", group: "Settings" })
+  }
+  items.push({ id: "now", label: "Go to Now", hint: "Home", group: "Actions" })
+  for (const project of world.projects) {
+    items.push({
+      id: `new:${project.path}`,
+      label: `New agent in ${project.name}`,
+      hint: project.path,
+      group: "Actions",
+    })
+    items.push({
+      id: `term:${project.path}`,
+      label: `New terminal in ${project.name}`,
+      hint: project.path,
+      group: "Actions",
+    })
+  }
+  const seen = seenOf(model)
+  items.push({
+    id: "park-quiet",
+    label: "Park all quiet",
+    hint: `${quiet(world, seen).filter(parkable).length} agents`,
+    group: "Actions",
+  })
+  items.push({
+    id: "park-done",
+    label: "Park all done",
+    hint: `${finished(world, seen).filter(parkable).length} agents`,
+    group: "Actions",
+  })
+  return items
+}
 
-/**
- * Ends a terminal from the strip's menu. `n` is the menu's, so the line it
- * may leave is told apart from a later one.
- */
-export const CloseFromStrip = Command.make(
-  "app/CloseFromStrip",
-  { args: { terminal: Schema.String, n: Schema.Number } },
-  ({ terminal, n }) =>
-    Effect.promise(async () => {
-      const closed = await closeTerminal(terminal)
-      return closed.ok
-        ? AppMessage.SucceededCloseStrip({ n, kept: closed.kept })
-        : AppMessage.FailedStripAction({ n, reason: closed.reason })
-    }),
-)
+const menuItemsOf = (
+  model: AppModel,
+  target: string,
+): { label: string; items: ReadonlyArray<MenuItem> } => {
+  const [kind, id = ""] = target.split(/:(.*)/s)
+  const here = placeOf(model.route)
+  if (kind === "agent") {
+    const terminal = agentById(model.world, id)
+    if (!terminal) return { label: id, items: [] }
+    const onPage = here.kind === "agent" && here.id === id
+    return {
+      label: titleOf(terminal),
+      items: [
+        ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
+        // On a phone the header keeps its room for the title: Changes is here.
+        ...(onPage && model.narrow && (model.world.changes[terminal.address]?.files.length ?? 0) > 0
+          ? [
+              {
+                id: "changes",
+                label: here.kind === "agent" && here.tab === "changes" ? "Hide changes" : "Changes",
+                danger: false,
+              },
+            ]
+          : []),
+        ...(parentOf(terminal) === undefined
+          ? [{ id: "split", label: "Split", danger: false }]
+          : []),
+        ...(parkable(terminal) ? [{ id: "park", label: "Park", danger: false }] : []),
+        { id: "close", label: "Close", danger: true },
+      ],
+    }
+  }
+  if (kind === "parked") {
+    const parked = model.world.parked.find((one) => String(one.id) === id)
+    if (!parked) return { label: id, items: [] }
+    return {
+      label: parked.title,
+      items: [
+        { id: "resume", label: "Resume", danger: false },
+        { id: "forget", label: "Forget", danger: true },
+      ],
+    }
+  }
+  const bot = model.world.bots.find((one) => one.name === id)
+  if (!bot) return { label: id, items: [] }
+  const running =
+    !bot.held &&
+    (bot.terminal !== null || terminalOfBot(model.world.terminals, bot.name) !== undefined)
+  const onPage = here.kind === "bot" && here.name === id
+  return {
+    label: bot.name,
+    items: [
+      ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
+      // On a phone the header has no room for the toggle; its places are here.
+      ...(onPage && model.narrow
+        ? [
+            { id: "nav:threads", label: "Chat", danger: false },
+            { id: "nav:jobs", label: "Jobs", danger: false },
+            { id: "nav:terminal", label: "Terminal", danger: false },
+            { id: "nav:setup", label: "Setup", danger: false },
+          ]
+        : []),
+      running
+        ? { id: "stop", label: "Stop", danger: true }
+        : { id: "start", label: "Start", danger: false },
+      ...(running ? [{ id: "restart", label: "Restart", danger: false }] : []),
+    ],
+  }
+}
 
-/** Parks an agent from the strip's menu; Now lists it at its next reading. */
-export const ParkFromStrip = Command.make(
-  "app/ParkFromStrip",
-  { args: { terminal: Schema.String, n: Schema.Number } },
-  ({ terminal, n }) =>
-    Effect.promise(async () => {
-      const answer = await parkTerminal(terminal)
-      return answer.ok
-        ? AppMessage.SucceededParkStrip()
-        : AppMessage.FailedStripAction({ n, reason: answer.reason })
-    }),
-)
+export const AppProps = Schema.Struct({ route: AppRoute, now: Schema.Number })
 
-/** How long the strip's line about its menu stays. */
-export const stripNoticeFor = "8 seconds"
-
-/** How often the shared seen marks are read again while the page is in view. */
-export const seenEvery = "15 seconds"
-
-const decodeFleet = Schema.decodeUnknownSync(Fleet)
-
-/** How long the fleet stream may be down before the page says so. */
-const fleetGrace = 6000
-
-/**
- * The server's fleet, whole on every change, for as long as it is read, and
- * null once the stream has been down for longer than a reconnect takes. The
- * browser reopens a dropped stream by itself, within seconds, and that is
- * not worth a word; one the server refused outright is opened again after a
- * pause.
- */
-const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet | null>(
-  Effect.fnUntraced(function* (changes) {
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        let source: EventSource | undefined
-        let again: ReturnType<typeof setTimeout> | undefined
-        let down: ReturnType<typeof setTimeout> | undefined
-        const open = () => {
-          const next = new EventSource("/api/fleet")
-          next.onmessage = (event) => {
-            clearTimeout(down)
-            down = undefined
-            try {
-              Queue.offerUnsafe(changes, decodeFleet(JSON.parse(event.data)))
-            } catch {
-              // A frame that does not decode is skipped; the next one is whole.
-            }
-          }
-          next.onerror = () => {
-            down ??= setTimeout(() => Queue.offerUnsafe(changes, null), fleetGrace)
-            if (next.readyState !== EventSource.CLOSED) return
-            next.close()
-            again = setTimeout(open, 2000)
-          }
-          source = next
-        }
-        open()
-        return () => {
-          clearTimeout(again)
-          clearTimeout(down)
-          source?.close()
-        }
-      }),
-      (close) => Effect.sync(close),
-    )
-  }),
-)
-
-const empty: Fleet = { core: "", connected: false, terminals: [] }
-
-export const AppProps = Schema.Struct({ route: AppRoute })
-
-export const AppModel = Schema.Struct({
-  fleet: Fleet,
-  /** Where the person is: the URL, as the Router last reported it. */
-  route: AppRoute,
-  /** The turn of each terminal the person has looked at, as the server last said. */
-  seen: SeenMarks,
-  /** Marks on their way to the server; a card they hide comes back if one fails. */
-  marking: SeenMarks,
-  /** How many marks this page has made, to tell an older answer from a newer one. */
-  marks: Schema.Number,
-  /** Whether the page is in view; the shared marks are read again only then. */
-  visible: Schema.Boolean,
-  /** A terminal lasso just started, to put on stage once the fleet lists it. */
-  awaiting: Schema.NullOr(Schema.String),
-  /** The bots' asks parley holds for the person: open, or dropped a moment ago. */
-  asks: Schema.Array(Ask),
-  /** Whether lasso has a parley: not known until it first answers, and never asked again once it has none. */
-  parley: Schema.Literals(["unknown", "absent", "present"]),
-  /** The strip's terminal menu, while one is open. */
-  menu: Schema.NullOr(MenuAt),
-  /** How many menus have opened, so a late word from an old one is told apart. */
-  menus: Schema.Number,
-  /** What the strip's menu last did, when that is worth a line; `n` is that menu's. */
-  stripNotice: Schema.NullOr(
-    Schema.Struct({ text: Schema.String, error: Schema.Boolean, n: Schema.Number }),
-  ),
+/** The model the app opens with, before the server has said anything. */
+export const initialModel = (route: AppRoute, now: number): AppModel => ({
+  world: emptyWorld,
+  route,
+  now,
+  narrow: false,
+  railOpen: true,
+  atLeast1440: false,
+  atLeast1248: false,
+  visible: true,
+  palette: false,
+  menu: null,
+  menus: 0,
+  confirm: null,
+  seen: {},
+  marking: {},
+  marks: 0,
+  drafts: {},
+  agentView: {},
+  chatOpen: {},
+  files: {},
+  picks: {},
+  answered: {},
+  answeredAsks: {},
+  quietOpen: true,
+  notice: null,
+  held: {},
+  awaiting: null,
+  creator: {
+    open: false,
+    kind: "git",
+    preset: "",
+    n: 0,
+    opened: now,
+    problem: null,
+    busy: false,
+  },
+  focusCard: 0,
+  expanded: {},
+  threadsOpen: false,
+  folded: {},
+  help: false,
+  splits: {},
+  focusedPane: null,
+  drag: null,
+  appearance: defaultAppearance,
+  appearanceStored: "unknown",
+  systemDark: true,
+  customThemes: [],
+  fx: { key: "", glow: "", grain: "" },
+  themeCard: "execution-associates",
+  editingTheme: null,
+  importProblems: [],
+  made: 0,
 })
-export type AppModel = typeof AppModel.Type
-
-/** What the person has seen: the server's marks, and the ones still on their way. */
-export const seenOf = (model: AppModel): Seen => ({ ...model.seen, ...model.marking })
-
-/** The mark that looking at a terminal makes, or undefined when it is seen already. */
-const markOf = (model: AppModel, address: string) =>
-  unseen(model.fleet.terminals, seenOf(model), address)
-
-const without = (marks: Seen, terminal: string, turn: number): Seen =>
-  marks[terminal] === turn
-    ? Object.fromEntries(Object.entries(marks).filter(([address]) => address !== terminal))
-    : marks
-
-const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
-
-/** The terminal the route puts on stage, whether or not the fleet has it. */
-export const stageOf = (route: AppRoute, terminals: ReadonlyArray<Terminal>): string | null =>
-  route._tag === "Terminal"
-    ? route.params["*"]
-    : route._tag === "Bot" || route._tag === "BotThread" || route._tag === "BotFace"
-      ? (terminalOfBot(terminals, route.params.name)?.address ?? null)
-      : null
-
-/** How many things wait in the Now queue: terminals, and the bots' open asks. */
-export const waitingOf = (model: AppModel): number =>
-  queue(model.fleet.terminals, seenOf(model)).length + openAsks(model.asks).length
 
 /**
- * The cockpit: a strip of every terminal, and under it the screen the URL
- * names: Now, one terminal on stage, the bots or the machines. Now stays
- * mounted behind the others, so a half-written prompt is still there on the
- * way back.
+ * The cockpit's root: it holds what the server has said (the world) and the
+ * person's place in it, and picks the screen the route names. Child
+ * components keep only what is theirs alone: the launcher's fields, the
+ * palette's query, a menu's focus, a bot's chat, a settings section.
  */
 export const App = Html.component({
   name: "App",
   props: AppProps,
   model: AppModel,
   message: AppMessage,
-  // The fleet is live and the route is the URL's: neither comes from history.
+  // The world is the server's and the route is the URL's: neither comes from history.
   restore: false,
 }).make({
   init: ($) => {
-    const start = $.set({
-      fleet: empty,
-      route: $.props.route,
-      seen: {},
-      marking: {},
-      marks: 0,
-      visible: true,
-      awaiting: null,
-      asks: [],
-      parley: "unknown",
-      menu: null,
-      menus: 0,
-      stripNotice: null,
-    })
+    const initial = initialModel($.props.route, $.props.now)
+    const start = $.set(initial)
       .run(LoadSeen.make({ marks: 0 }))
       .run(LoadAsks.make())
-    return $.props.route._tag === "NotFound"
-      ? start.run(Router.replace(AppRoute, nowRoute).pipe(Command.asNoop))
-      : start
+      .run(LoadBots.make())
+      .run(LoadParked.make())
+      .run(LoadProjects.make())
+      .run(LoadModels.make())
+      .run(LoadMachines.make())
+      .run(LoadUsage.make())
+      .run(LoadAppearance.make())
+    const draw = retexture(initial)
+    const drawn = draw ? start.run(draw) : start
+    const tag = $.props.route._tag
+    return tag === "Home" || tag === "NotFound" ? drawn.run(replace(nowRoute)) : drawn
   },
-  update: {
-    ChangedRoute: ($, { route }) => {
-      const mark = route._tag === "Terminal" ? markOf($.model, route.params["*"]) : undefined
-      const moved = $.evolve({ route })
-      const next = mark
-        ? moved
-            .evolve({ marking: (marks) => ({ ...marks, [mark.terminal]: mark.turn }) })
-            .run(MarkSeen.make(mark))
-        : moved
-      return route._tag === "NotFound"
-        ? next.run(Router.replace(AppRoute, nowRoute).pipe(Command.asNoop))
-        : next
-    },
-    ChangedFleet: ($, { fleet }) => {
-      const present = (address: string | null): address is string =>
-        address !== null &&
-        fleet.terminals.some((terminal) => terminal.live && terminal.address === address)
-      const awaiting = $.model.awaiting
-      // One that ended before it was ever seen live is not waited for any longer.
-      const ended = fleet.terminals.some(
-        (terminal) => !terminal.live && terminal.address === awaiting,
-      )
-      const next = $.evolve({ fleet, awaiting: present(awaiting) || ended ? null : awaiting })
-      if (present(awaiting)) return next.run(go(terminalRoute(awaiting)))
-      const route = $.model.route
-      // A terminal that is gone has no stage to be on.
-      return route._tag === "Terminal" && !present(route.params["*"])
-        ? next.run(Router.replace(AppRoute, nowRoute).pipe(Command.asNoop))
-        : next
-    },
-    // The terminals stay as they were last known; only the link is down.
-    LostFleet: ($) => $.evolve({ fleet: (fleet) => ({ ...fleet, connected: false }) }),
-    ClickedNow: ($) => $.run(go(nowRoute)),
-    PressedNowKey: ($) => $.run(go(nowRoute)),
-    ClickedTerminal: ($, { address }) => $.run(go(routeTo($.model.fleet.terminals, address))),
-    RequestedOpenNow: ($, { address }) => $.run(go(routeTo($.model.fleet.terminals, address))),
-    RequestedFocusDeck: ($, { address }) => $.run(go(routeTo($.model.fleet.terminals, address))),
-    PressedNextKey: ($) => {
-      const terminals = $.model.fleet.terminals
-      const next = nextNeedingYou(terminals, seenOf($.model), stageOf($.model.route, terminals))
-      return next ? $.run(go(routeOf(next))) : $.model
-    },
-    // The card goes at once; the mark is the server's to keep.
-    RequestedDismissNow: ($, { address }) => {
-      const mark = markOf($.model, address)
+  update: ($, message) => {
+    // A menu's choice acts on the model with the menu already gone.
+    const model = message._tag === "ChoseMenu" ? { ...$.model, menu: null } : $.model
+    const world = model.world
+    const now = model.now
+
+    /** The model with a notice at the foot; `undo` names held actions its Undo takes back. */
+    const notice = (
+      next: AppModel,
+      text: string,
+      options: { undo?: ReadonlyArray<number>; open?: string | null; error?: boolean } = {},
+    ): AppModel => ({
+      ...next,
+      notice: {
+        text,
+        n: next.made + 1,
+        undo: options.undo ?? [],
+        open: options.open ?? null,
+        error: options.error ?? false,
+      },
+      made: next.made + 1,
+    })
+
+    const withWorld = (change: Partial<World>): AppModel => ({
+      ...model,
+      world: { ...world, ...change },
+    })
+
+    const leaveIfOn = (ids: ReadonlyArray<string>) => {
+      const place = placeOf(model.route)
+      return place.kind === "agent" && ids.includes(place.id)
+    }
+
+    /** Marks a terminal's turn seen, as opening it does. */
+    const look = (base: AppModel, address: string) => {
+      const mark = unseen(base.world.terminals, seenOf(base), address)
       return mark
-        ? $.evolve({ marking: (marks) => ({ ...marks, [mark.terminal]: mark.turn }) }).run(
+        ? $.set({ ...base, marking: { ...base.marking, [mark.terminal]: mark.turn } }).run(
             MarkSeen.make(mark),
           )
-        : $.model
-    },
-    StartedAgentNow: ($, { address }) => $.evolve({ awaiting: address }),
-    // Its new terminal goes on stage once the fleet lists it.
-    ResumedAgentNow: ($, { address }) => $.evolve({ awaiting: address }),
-    ChangedVisibility: ($, { visible }) => {
-      if (!visible || $.model.visible) return $.evolve({ visible })
-      const back = $.evolve({ visible }).run(LoadSeen.make({ marks: $.model.marks }))
-      return $.model.parley === "absent" ? back : back.run(LoadAsks.make())
-    },
-    // The stream says when an ask changes; reading them again is for the day it does not.
-    TickedSeen: ($) => {
-      const read = $.run(LoadSeen.make({ marks: $.model.marks }))
-      return $.model.parley === "absent" ? read : read.run(LoadAsks.make())
-    },
-    // An answer asked for before a mark landed may not hold it; the next one will.
-    SucceededLoadSeen: ($, { marks, seen }) =>
-      marks === $.model.marks ? $.evolve({ seen }) : $.model,
-    FailedLoadSeen: ($) => $.model,
-    SucceededMarkSeen: ($, { terminal, turn, seen }) =>
-      $.evolve({
-        seen,
-        marking: (marks) => without(marks, terminal, turn),
-        marks: (count) => count + 1,
-      }),
-    // The mark never landed, so whatever it hid is back.
-    FailedMarkSeen: ($, { terminal, turn }) =>
-      $.evolve({ marking: (marks) => without(marks, terminal, turn) }),
-    SucceededLoadAsks: ($, { asks, now }) =>
-      $.evolve({ parley: "present", asks: (held) => withOpenAsks(held, asks, now) }),
-    // No parley, no asks, and nothing to say about it.
-    FailedLoadAsks: ($, { absent: gone }) =>
-      gone && $.model.parley === "unknown" ? $.evolve({ parley: "absent", asks: [] }) : $.model,
-    // A stream that opened again may have missed an ask.
-    OpenedParleyStream: ($) => $.run(LoadAsks.make()),
-    ChangedAsk: ($, { ask, now }) => $.evolve({ asks: (held) => withAsk(held, ask, now) }),
-    // The undo of a drop is the card's to time; the next reading drops what ran out.
-    SettledAskNow: ($, { ask }) => $.evolve({ asks: (held) => withAsk(held, ask, 0) }),
-    SettledAskBot: ($, { ask }) => $.evolve({ asks: (held) => withAsk(held, ask, 0) }),
-    RequestedOpenThreadNow: ($, { bot, thread }) => $.run(go(botThreadRoute(bot, thread))),
-    OpenedStripMenu: ($, { address, x, y }) =>
-      $.evolve({
-        menu: { address, x, y, n: $.model.menus + 1 },
-        menus: (n) => n + 1,
-        stripNotice: null,
-      }),
-    ChoseStripMenu: ($, { address, item, n }) =>
-      $.evolve({ menu: null, stripNotice: null }).run(
-        item === "park"
-          ? ParkFromStrip.make({ terminal: address, n })
-          : CloseFromStrip.make({ terminal: address, n }),
-      ),
-    DismissedStripMenu: ($, { n }) => ($.model.menu?.n === n ? $.evolve({ menu: null }) : $.model),
-    // Its chip is gone, which says it; a worktree left behind is worth a line.
-    SucceededCloseStrip: ($, { n, kept }) =>
-      kept === null
-        ? $.model
-        : $.evolve({ stripNotice: { text: keptNotice(kept), error: false, n } }),
-    SucceededParkStrip: ($) => $.model,
-    FailedStripAction: ($, { n, reason }) =>
-      $.evolve({ stripNotice: { text: reason, error: true, n } }),
-    TickedStripNotice: ($, { n }) =>
-      $.model.stripNotice?.n === n ? $.evolve({ stripNotice: null }) : $.model,
+        : $.set(base)
+    }
+
+    /** Holds actions for their Undo: what they act on is hidden at once, and each is sent when its Undo runs out. */
+    const hold = (base: AppModel, actions: ReadonlyArray<Held>, text: string) => {
+      let made = base.made
+      const held = { ...base.held }
+      const ids: Array<number> = []
+      for (const action of actions) {
+        made += 1
+        held[String(made)] = action
+        ids.push(made)
+      }
+      const next = notice({ ...base, held, made, confirm: null, menu: null }, text, { undo: ids })
+      const leaving = actions.map((action) => {
+        const terminal = base.world.terminals.find((one) => one.address === action.terminal)
+        return terminal ? idOf(terminal) : ""
+      })
+      const run = ids.reduce(
+        (step, id) => step.run(Hold.make({ id, ms: holdMs })),
+        leaveIfOn(leaving) ? $.set(next).run(go(nowRoute)) : $.set(next),
+      )
+      return run
+    }
+
+    const park = (ids: ReadonlyArray<string>) => {
+      const terminals = ids
+        .map((id) => agentById(world, id))
+        .filter((terminal): terminal is Terminal => terminal !== undefined && parkable(terminal))
+      if (terminals.length === 0) return $.set(model)
+      const text =
+        terminals.length === 1
+          ? `Parked ${titleOf(terminals[0]!)}. Resume it from Parked.`
+          : `Parked ${terminals.length} agents. Resume them from Parked.`
+      return hold(
+        model,
+        terminals.map((terminal) => ({
+          kind: "park",
+          terminal: terminal.address,
+          title: titleOf(terminal),
+        })),
+        text,
+      )
+    }
+
+    /** Closes an agent; `children` says what happens to its child terminals: closed with it, or kept on their own. */
+    const close = (id: string, confirmed: boolean, children: "close" | "keep" = "close") => {
+      const terminal = agentById(world, id)
+      if (!terminal) return $.set({ ...model, confirm: null })
+      const kids = childrenOf(world, terminal.address)
+      const changed =
+        (world.changes[terminal.address]?.files.length ?? 0) > 0 &&
+        terminal.labels["lasso.checkout"] !== undefined
+      if ((changed || kids.length > 0) && !confirmed)
+        return $.set({ ...model, confirm: id, menu: null })
+      const closing = children === "close" ? [terminal, ...kids] : [terminal]
+      const also =
+        kids.length === 0 || children === "keep"
+          ? ""
+          : ` and its ${kids.length === 1 ? "terminal" : `${kids.length} terminals`}`
+      return hold(
+        model,
+        closing.map((one) => ({ kind: "close", terminal: one.address, title: titleOf(one) })),
+        `Closed ${titleOf(terminal)}${also}.`,
+      )
+    }
+
+    /** An answer sent to a blocked terminal: its card goes at once and comes back if the server refuses. */
+    const answer = (
+      id: string,
+      command: (
+        terminal: Terminal,
+        expect: string,
+      ) =>
+        | ReturnType<typeof AnswerQuestion.make>
+        | ReturnType<typeof AnswerPermission.make>
+        | ReturnType<typeof TrustFolder.make>,
+      said: (title: string) => string,
+    ) => {
+      const terminal = agentById(world, id)
+      if (!terminal || terminal.status?.state !== "blocked") return $.set(model)
+      const next = notice(
+        { ...model, answered: { ...model.answered, [terminal.address]: statusKey(terminal) } },
+        said(titleOf(terminal)),
+      )
+      return $.set(next).run(command(terminal, terminal.status.msg ?? ""))
+    }
+
+    const answerAsk = (askId: string, choice: string | null, other: string | null) => {
+      const ask = world.asks.find((one) => one.id === askId)
+      if (!ask) return $.set(model)
+      const label =
+        choice === null
+          ? (other ?? "")
+          : (ask.options.find((one) => one.id === choice)?.label ?? choice)
+      return $.set(
+        notice(
+          {
+            ...model,
+            answeredAsks: { ...model.answeredAsks, [askId]: true },
+            drafts: { ...model.drafts, [`ask:${askId}`]: "" },
+          },
+          `Answered ${ask.bot}: ${label}`,
+        ),
+      ).run(AnswerAsk.make({ id: askId, choice, other }))
+    }
+
+    /** Opens the creator, or, open already, switches its kind as ⌘O and ⌘⇧O do. */
+    const openCreator = (
+      base: AppModel,
+      kind: "git" | "scratch" | "terminal" | "last",
+      path: string,
+    ) => {
+      if (base.creator.open && path === "") {
+        return kind === "last"
+          ? $.set(base)
+          : $.set({ ...base, creator: { ...base.creator, kind } })
+      }
+      const chosen = kind === "last" ? (rememberedCreator().kind ?? "git") : kind
+      return $.set({
+        ...base,
+        palette: false,
+        help: false,
+        menu: null,
+        creator: {
+          open: true,
+          kind: path !== "" && kind !== "terminal" ? "git" : chosen,
+          preset: path,
+          n: base.creator.n + 1,
+          opened: now,
+          problem: null,
+          busy: false,
+        },
+      })
+        .run(LoadProjects.make())
+        .run(LoadMachines.make())
+    }
+
+    /** A shell beside the agent, in its folder: the server starts it as the agent's child. */
+    const split = (id: string) => {
+      const parent = agentById(world, id)
+      if (!parent || parentOf(parent) !== undefined) return $.set({ ...model, menu: null })
+      return $.set({ ...model, menu: null }).run(
+        StartTerminal.make({
+          cwd: parent.cwd ?? "",
+          command: "",
+          title: "shell",
+          machine: parent.address.includes("/")
+            ? parent.address.slice(0, parent.address.lastIndexOf("/"))
+            : null,
+          parent: parent.address,
+        }),
+      )
+    }
+
+    /** The model with one agent's split arrangement changed. */
+    const arrange = (
+      base: AppModel,
+      id: string,
+      change: Partial<{ size: number; tab: number; pane: number; expanded: string | null }>,
+    ): AppModel => ({
+      ...base,
+      splits: {
+        ...base.splits,
+        [id]: {
+          size: shownDefault(base),
+          tab: 0,
+          pane: 0,
+          expanded: null,
+          ...base.splits[id],
+          ...change,
+        },
+      },
+    })
+
+    /** The appearance changed: redraw the texture, and keep it where the server can. */
+    const restyle = (next: AppModel) => {
+      const draw = retexture(next)
+      const drawn = draw ? $.set(next).run(draw) : $.set(next)
+      return next.appearanceStored === "present"
+        ? drawn.run(SaveAppearance.make({ appearance: next.appearance, themes: next.customThemes }))
+        : drawn
+    }
+
+    const bot = (name: string, action: "start" | "stop" | "restart") =>
+      $.set(model).run(BotAction.make({ name, action }))
+
+    const answerChoice = (id: string, choice: number) => {
+      const terminal = agentById(world, id)
+      const option = terminal ? questionOf(terminal)?.options[choice - 1] : undefined
+      return answer(
+        id,
+        (t, expect) => AnswerQuestion.make({ terminal: t.address, choice, expect }),
+        (title) => `Answered ${title}: ${option ?? choice}`,
+      )
+    }
+
+    const pickOption = (id: string, q: number, option: string) => {
+      const terminal = agentById(world, id)
+      const question = terminal ? questionsOf(terminal)[q] : undefined
+      if (!question) return $.set(model)
+      const key = `${id}:${q}`
+      const held = model.picks[key] ?? []
+      const picked = question.multi
+        ? held.includes(option)
+          ? held.filter((one) => one !== option)
+          : question.options.filter((one) => one === option || held.includes(one))
+        : held.includes(option)
+          ? []
+          : [option]
+      return $.set({ ...model, picks: { ...model.picks, [key]: picked } })
+    }
+
+    const permit = (id: string, allow: boolean) =>
+      answer(
+        id,
+        (t, expect) => AnswerPermission.make({ terminal: t.address, allow, expect }),
+        (title) => (allow ? `Allowed ${title} once.` : `Denied ${title}.`),
+      )
+
+    const trust = (id: string) =>
+      answer(
+        id,
+        (t) => TrustFolder.make({ terminal: t.address }),
+        (title) => `Trusted the folder of ${title}.`,
+      )
+
+    switch (message._tag) {
+      case "ChangedRoute": {
+        const route = message.route
+        if (route._tag === "Home" || route._tag === "NotFound") {
+          return $.set({ ...model, route }).run(replace(nowRoute))
+        }
+        const place = placeOf(route)
+        const moved: AppModel = {
+          ...model,
+          route,
+          menu: null,
+          palette: false,
+          threadsOpen: false,
+          help: false,
+        }
+        if (place.kind === "agent") {
+          const terminal = agentById(world, place.id)
+          if (terminal) {
+            const opened = look(moved, terminal.address).run(
+              LoadChanges.make({ address: terminal.address }),
+            )
+            const transcript = world.transcripts[terminal.address]
+            return terminal.program === "claude" && transcript?.state !== "absent"
+              ? opened.run(
+                  LoadTranscript.make({
+                    address: terminal.address,
+                    after: transcript?.cursor ?? "",
+                  }),
+                )
+              : opened
+          }
+        }
+        return $.set(moved)
+      }
+      case "ClickedGo":
+        return $.run(go(message.route))
+      case "Ticked":
+        return $.set({ ...model, now: message.now })
+      case "ChangedNarrow":
+        return $.set({ ...model, narrow: message.narrow })
+      case "ChangedWide":
+        return $.set(
+          message.at === "1440"
+            ? { ...model, atLeast1440: message.on }
+            : { ...model, atLeast1248: message.on },
+        )
+      case "ChangedVisibility": {
+        if (!message.visible || model.visible) return $.set({ ...model, visible: message.visible })
+        const back = $.set({ ...model, visible: true })
+          .run(LoadSeen.make({ marks: model.marks }))
+          .run(LoadBots.make())
+          .run(LoadParked.make())
+        return world.parley === "absent" ? back : back.run(LoadAsks.make())
+      }
+      case "ToggledRail":
+        return $.set({ ...model, railOpen: !model.railOpen })
+      case "OpenedPalette":
+        return $.set({ ...model, palette: true, menu: null })
+      case "DismissedPalette":
+        return $.set({ ...model, palette: false })
+      case "ChosePalette": {
+        const closed = { ...model, palette: false }
+        const [kind, rest = ""] = message.id.split(/:(.*)/s)
+        switch (kind) {
+          case "agent":
+            return $.set(closed).run(go(agentRoute(rest)))
+          case "bot":
+            return $.set(closed).run(go(botRoute(rest)))
+          case "settings":
+            return $.set(closed).run(go(settingsRoute(rest as SettingsSection)))
+          case "ask": {
+            const ask = world.asks.find((one) => one.id === rest)
+            return ask ? $.set(closed).run(go(threadRoute(ask.bot, ask.thread_id))) : $.set(closed)
+          }
+          case "new":
+            return openCreator(closed, "git", rest)
+          case "term":
+            return openCreator(closed, "terminal", rest)
+          case "park-quiet":
+            return park(quiet(shownWorld(model), seenOf(model)).map(idOf))
+          case "park-done":
+            return park(finished(shownWorld(model), seenOf(model)).map(idOf))
+          default:
+            return $.set(closed).run(go(nowRoute))
+        }
+      }
+      case "PressedNext": {
+        const all = waiting(shownWorld(model))
+        if (all.length === 0) return $.run(go(nowRoute))
+        const place = placeOf(model.route)
+        const at = all.findIndex((one) =>
+          one.kind === "agent"
+            ? place.kind === "agent" && place.id === idOf(one.terminal)
+            : place.kind === "bot" && place.thread === one.ask.thread_id,
+        )
+        const next = all[(at + 1) % all.length]!
+        return $.run(
+          go(
+            next.kind === "agent"
+              ? agentRoute(idOf(next.terminal))
+              : threadRoute(next.ask.bot, next.ask.thread_id),
+          ),
+        )
+      }
+      case "OpenedMenu":
+        return $.set({
+          ...model,
+          menu: { target: message.target, x: message.x, y: message.y, n: model.menus + 1 },
+          menus: model.menus + 1,
+        })
+      case "DismissedMenu":
+        return model.menu?.n === message.n ? $.set({ ...model, menu: null }) : model
+      case "ChoseMenu": {
+        const [kind, id = ""] = message.target.split(/:(.*)/s)
+        if (kind === "agent") {
+          switch (message.id) {
+            case "open":
+              return $.set(model).run(go(agentRoute(id)))
+            case "park":
+              return park([id])
+            case "split":
+              return split(id)
+            case "changes":
+              return $.set(model).run(
+                go(
+                  agentRoute(
+                    id,
+                    here(model).kind === "agent" &&
+                      (here(model) as { tab?: string }).tab === "changes"
+                      ? "terminal"
+                      : "changes",
+                  ),
+                ),
+              )
+            default:
+              return close(id, false)
+          }
+        }
+        if (kind === "parked") {
+          const parked = world.parked.find((one) => String(one.id) === id)
+          if (!parked) return $.set(model)
+          return message.id === "resume"
+            ? $.set(model).run(ResumeParked.make({ id: parked.id, title: parked.title }))
+            : $.set(withWorld({ parked: world.parked.filter((one) => one.id !== parked.id) })).run(
+                ForgetParked.make({ id: parked.id, title: parked.title }),
+              )
+        }
+        if (message.id.startsWith("nav:")) {
+          return $.set(model).run(go(botRoute(id, message.id.slice(4) as BotTab)))
+        }
+        switch (message.id) {
+          case "open":
+            return $.set(model).run(go(botRoute(id)))
+          case "start":
+            return bot(id, "start")
+          case "restart":
+            return bot(id, "restart")
+          default:
+            return bot(id, "stop")
+        }
+      }
+      case "ConfirmedClose":
+        return close(message.id, true)
+      case "ConfirmedCloseOnly":
+        return close(message.id, true, "keep")
+      case "CancelledConfirm":
+        return $.set({ ...model, confirm: null })
+      case "TickedNotice":
+        return model.notice?.n === message.n ? $.set({ ...model, notice: null }) : model
+      case "ClickedUndo": {
+        const undo = model.notice?.undo ?? []
+        if (undo.length === 0) return model
+        const held = Object.fromEntries(
+          Object.entries(model.held).filter(([id]) => !undo.includes(Number(id))),
+        )
+        return $.set({ ...model, held, notice: null })
+      }
+      case "Noticed":
+        return $.set(notice(model, message.text))
+      case "Answered":
+        return $.set(notice(model, message.text, { error: message.error }))
+      case "SettingsChanged":
+        switch (message.what) {
+          case "models":
+            return $.run(LoadModels.make())
+          case "providers":
+            return $.run(LoadProviders.make())
+          case "machines":
+            return $.run(LoadMachines.make())
+          case "projects":
+            return $.run(LoadProjects.make())
+          default:
+            return $.run(LoadUsage.make())
+        }
+
+      // The server, read.
+      case "ChangedFleet": {
+        const fleet = message.fleet
+        const next: AppModel = {
+          ...model,
+          world: {
+            ...world,
+            connected: fleet.connected,
+            core: fleet.core,
+            fleetLoaded: true,
+            terminals: fleet.terminals,
+          },
+          // An answer is done once its terminal has moved on from the dialog it answered.
+          answered: Object.fromEntries(
+            Object.entries(model.answered).filter(([address, said]) => {
+              const terminal = fleet.terminals.find((one) => one.address === address)
+              return (
+                terminal?.live === true &&
+                terminal.status?.state === "blocked" &&
+                statusKey(terminal) === said
+              )
+            }),
+          ),
+        }
+        const awaiting = model.awaiting
+        const arrived =
+          awaiting === null
+            ? undefined
+            : fleet.terminals.find((one) => one.live && one.address === awaiting)
+        const ended =
+          awaiting !== null && fleet.terminals.some((one) => !one.live && one.address === awaiting)
+        const settled = arrived || ended ? { ...next, awaiting: null } : next
+        // The agent on screen ended a turn: its folder may have changed.
+        const onScreen = agentOnScreen(settled)
+        const before = onScreen
+          ? world.terminals.find((one) => one.address === onScreen.address)
+          : undefined
+        const reread =
+          onScreen !== undefined && (before === undefined || before.turn !== onScreen.turn)
+        const step = arrived ? $.set(settled).run(go(agentRoute(idOf(arrived)))) : $.set(settled)
+        return reread ? step.run(LoadChanges.make({ address: onScreen!.address })) : step
+      }
+      // The terminals stay as they were last known; only the link is down.
+      case "LostFleet":
+        return $.set(withWorld({ connected: false }))
+      case "TickedReads": {
+        const reads = $.set(model)
+          .run(LoadSeen.make({ marks: model.marks }))
+          .run(LoadBots.make())
+          .run(LoadParked.make())
+        const asks = world.parley === "absent" ? reads : reads.run(LoadAsks.make())
+        return world.usageAvailable === "absent" ? asks : asks.run(LoadUsage.make())
+      }
+      // An answer asked for before a mark landed may not hold it; the next one will.
+      case "LoadedSeen":
+        return message.marks === model.marks ? $.set({ ...model, seen: message.seen }) : model
+      case "MarkedSeen":
+        return $.set({
+          ...model,
+          seen: message.seen,
+          marking: without(model.marking, message.terminal, message.turn),
+          marks: model.marks + 1,
+        })
+      // The mark never landed, so whatever it hid is back.
+      case "FailedMarkSeen":
+        return $.set({ ...model, marking: without(model.marking, message.terminal, message.turn) })
+      case "LoadedBots":
+        return $.set(withWorld({ bots: message.bots, botsLoaded: true }))
+      case "LoadedParked":
+        return $.set(withWorld({ parked: message.parked }))
+      case "LoadedProjects":
+        return $.set(withWorld({ projects: message.projects }))
+      case "LoadedModels":
+        return $.set(withWorld({ models: message.models }))
+      case "LoadedProviders":
+        return $.set(withWorld({ providers: message.providers }))
+      case "LoadedMachines":
+        return $.set(withWorld({ machines: message.machines }))
+      case "LoadedChanges":
+        return $.set(
+          withWorld({ changes: { ...world.changes, [message.address]: message.changes } }),
+        )
+      case "LoadedUsage":
+        return $.set(withWorld({ usage: message.usage, usageAvailable: "present" }))
+      case "LostUsage":
+        return message.absent ? $.set(withWorld({ usageAvailable: "absent", usage: [] })) : model
+      case "LoadedAsks": {
+        const next = $.set(
+          withWorld({
+            parley: "present",
+            asks: withOpenAsks(world.asks, message.asks, message.now),
+          }),
+        )
+        return world.parley === "present" ? next : next.run(LoadThreads.make())
+      }
+      // No parley, no asks, and nothing to say about it.
+      case "LostAsks":
+        return message.absent && world.parley === "unknown"
+          ? $.set(withWorld({ parley: "absent", asks: [] }))
+          : model
+      case "LoadedThreads":
+        return $.set(withWorld({ threads: message.threads }))
+      // A stream that opened again may have missed an ask.
+      case "OpenedParleyStream":
+        return $.run(LoadAsks.make())
+      case "ChangedAsk":
+        return $.set(withWorld({ asks: withAsk(world.asks, message.ask, message.now) }))
+      case "ChangedThread":
+        return $.set(
+          withWorld({
+            threads: [
+              ...world.threads.filter((one) => one.id !== message.thread.id),
+              message.thread,
+            ],
+          }),
+        )
+      case "LoadedAppearance": {
+        const next: AppModel = {
+          ...model,
+          appearance: message.appearance,
+          customThemes: message.themes.filter(
+            (theme) => !builtInThemes.some((one) => one.id === theme.id),
+          ),
+          appearanceStored: "present",
+        }
+        const draw = retexture(next)
+        return draw ? $.set(next).run(draw) : $.set(next)
+      }
+      case "LostAppearance":
+        return message.absent ? $.set({ ...model, appearanceStored: "absent" }) : model
+
+      // Keys on Now.
+      case "MovedCardFocus": {
+        const count = waiting(shownWorld(model)).length
+        if (count === 0) return model
+        const at = Math.max(
+          0,
+          Math.min(count - 1, Math.min(model.focusCard, count - 1) + message.by),
+        )
+        const ref = cardRefs[at]
+        return ref
+          ? $.set({ ...model, focusCard: at }).run(HtmlCommand.focus(ref, () => Component.noop))
+          : model
+      }
+      case "PickedFocused":
+      case "PressedYes":
+      case "PressedNo": {
+        const all = waiting(shownWorld(model))
+        const one = all[Math.min(model.focusCard, all.length - 1)]
+        if (!one) return model
+        const yes = message._tag === "PressedYes"
+        if (one.kind === "ask") {
+          const ask = one.ask
+          const index =
+            message._tag === "PickedFocused"
+              ? message.n - 1
+              : ask.options.length === 2
+                ? yes
+                  ? 0
+                  : 1
+                : -1
+          const option = ask.options[index]
+          return option ? answerAsk(ask.id, option.id, null) : model
+        }
+        const t = one.terminal
+        const id = idOf(t)
+        if (message._tag === "PickedFocused") {
+          const questions = questionsOf(t)
+          if (questions.length === 0) return model
+          if (questions.length === 1 && !questions[0]!.multi) {
+            return message.n <= questions[0]!.options.length ? answerChoice(id, message.n) : model
+          }
+          const q = currentQuestion(model, id, questions.length)
+          const option = questions[q]?.options[message.n - 1]
+          return option ? pickOption(id, q, option) : model
+        }
+        if (asksTrust(t)) return yes ? trust(id) : close(id, true)
+        if (permissionOf(t)) return permit(id, yes)
+        return model
+      }
+      case "PressedOpenFocused": {
+        const one = waiting(shownWorld(model))[model.focusCard]
+        if (!one) return model
+        return $.run(
+          go(
+            one.kind === "agent"
+              ? agentRoute(idOf(one.terminal))
+              : threadRoute(one.ask.bot, one.ask.thread_id),
+          ),
+        )
+      }
+      case "OpenedHelp":
+        return $.set({ ...model, help: true, palette: false, menu: null })
+      case "ClosedHelp":
+        return $.set({ ...model, help: false })
+      case "ToggledExpand":
+        return $.set({
+          ...model,
+          expanded: { ...model.expanded, [message.key]: !model.expanded[message.key] },
+        })
+      case "ToggledThreads":
+        return $.set({ ...model, threadsOpen: !model.threadsOpen })
+      case "ToggledRailSection":
+        return $.set({
+          ...model,
+          folded: { ...model.folded, [message.section]: !model.folded[message.section] },
+        })
+      case "CommittedAnswerText": {
+        const key = `answer:${message.id}:${message.q}`
+        const text = draftOf(model, key).trim()
+        const terminal = agentById(world, message.id)
+        const question = terminal ? questionsOf(terminal)[message.q] : undefined
+        if (text === "" || !question) return model
+        const held = model.picks[`${message.id}:${message.q}`] ?? []
+        return $.set({
+          ...model,
+          drafts: { ...model.drafts, [key]: "" },
+          picks: {
+            ...model.picks,
+            [`${message.id}:${message.q}`]: question.multi ? [...held, text] : [text],
+          },
+        })
+      }
+      case "ClearedPick":
+        return $.set({ ...model, picks: { ...model.picks, [`${message.id}:${message.q}`]: [] } })
+      case "PickedOption":
+        return pickOption(message.id, message.q, message.option)
+
+      // Agents.
+      case "AnsweredQuestion":
+        return answerChoice(message.id, message.choice)
+      case "SentQuestionText": {
+        const key = `answer:${message.id}:0`
+        const text = draftOf(model, key).trim()
+        if (text === "") return model
+        const cleared = { ...model, drafts: { ...model.drafts, [key]: "" } }
+        const terminal = agentById(world, message.id)
+        if (!terminal || terminal.status?.state !== "blocked") return $.set(cleared)
+        return $.set(
+          notice(
+            {
+              ...cleared,
+              answered: { ...cleared.answered, [terminal.address]: statusKey(terminal) },
+            },
+            `Answered ${titleOf(terminal)}.`,
+          ),
+        ).run(
+          AnswerQuestionText.make({
+            terminal: terminal.address,
+            text,
+            expect: terminal.status.msg ?? "",
+          }),
+        )
+      }
+      case "SubmittedAnswers": {
+        const terminal = agentById(world, message.id)
+        if (!terminal) return model
+        const questions = questionsOf(terminal)
+        const answers = questions.map((_, q) => {
+          const words = draftOf(model, `answer:${message.id}:${q}`).trim()
+          const picked = model.picks[`${message.id}:${q}`] ?? []
+          return [...picked, ...(words === "" ? [] : [words])]
+        })
+        if (answers.some((one) => one.length === 0)) return model
+        const clear = <A>(record: Readonly<Record<string, A>>, prefix: string) =>
+          Object.fromEntries(Object.entries(record).filter(([key]) => !key.startsWith(prefix)))
+        const cleared: AppModel = {
+          ...model,
+          picks: clear(model.picks, `${message.id}:`),
+          drafts: clear(model.drafts, `answer:${message.id}:`),
+        }
+        return $.set(
+          notice(
+            {
+              ...cleared,
+              answered: { ...cleared.answered, [terminal.address]: statusKey(terminal) },
+            },
+            `Answered ${titleOf(terminal)}.`,
+          ),
+        ).run(
+          AnswerQuestions.make({
+            terminal: terminal.address,
+            answers,
+            expect: terminal.status?.msg ?? "",
+          }),
+        )
+      }
+      case "AllowedPermission":
+        return permit(message.id, true)
+      case "DeniedPermission":
+        return permit(message.id, false)
+      case "TrustedFolder":
+        return trust(message.id)
+      // Not trusting the folder ends the agent: Claude Code exits on No.
+      case "DeclinedTrust":
+        return close(message.id, true)
+      case "FailedAnswer": {
+        const answered = Object.fromEntries(
+          Object.entries(model.answered).filter(([address]) => address !== message.terminal),
+        )
+        const text =
+          message.reason === "not available yet"
+            ? "Answering this from here is not available yet. Open the agent and answer in its terminal."
+            : `Not answered: ${message.reason}`
+        return $.set(notice({ ...model, answered }, text, { error: true }))
+      }
+      case "ClickedPark":
+        return park([message.id])
+      case "ClickedClose":
+        return close(message.id, false)
+      case "ClickedParkAllDone":
+        return park(finished(shownWorld(model), seenOf(model)).map(idOf))
+      case "ClickedParkAllQuiet":
+        return park(quiet(shownWorld(model), seenOf(model)).map(idOf))
+      case "ElapsedHold": {
+        const action = model.held[String(message.id)]
+        // Undone, or sent already.
+        if (!action) return model
+        const command =
+          action.kind === "close"
+            ? CloseTerminal.make({ id: message.id, terminal: action.terminal, title: action.title })
+            : ParkTerminal.make({ id: message.id, terminal: action.terminal, title: action.title })
+        return $.set(model).run(command)
+      }
+      case "ClosedTerminal": {
+        const held = Object.fromEntries(
+          Object.entries(model.held).filter(
+            ([, action]) => action.title !== message.title || action.kind !== "close",
+          ),
+        )
+        const next = { ...model, held }
+        return message.kept === null
+          ? $.set(next)
+          : $.set(notice(next, `Worktree kept: ${message.kept}`))
+      }
+      case "ParkedTerminal": {
+        const live = new Set(world.terminals.filter((one) => one.live).map((one) => one.address))
+        // A park is done once its terminal is gone; until then it stays hidden.
+        const held = Object.fromEntries(
+          Object.entries(model.held).filter(
+            ([, action]) => action.kind !== "park" || live.has(action.terminal),
+          ),
+        )
+        return $.set({ ...model, held }).run(LoadParked.make())
+      }
+      case "FailedHeld": {
+        const held = Object.fromEntries(
+          Object.entries(model.held).filter(([id]) => id !== String(message.id)),
+        )
+        return $.set(notice({ ...model, held }, message.reason, { error: true }))
+      }
+      case "ClickedResume": {
+        const parked = world.parked.find((one) => one.id === message.id)
+        return parked
+          ? $.set(model).run(ResumeParked.make({ id: parked.id, title: parked.title }))
+          : model
+      }
+      case "ClickedForget": {
+        const parked = world.parked.find((one) => one.id === message.id)
+        return parked
+          ? $.set(withWorld({ parked: world.parked.filter((one) => one.id !== parked.id) })).run(
+              ForgetParked.make({ id: parked.id, title: parked.title }),
+            )
+          : model
+      }
+      case "Resumed":
+        return $.set(
+          notice({ ...model, awaiting: message.address }, `Resumed ${message.title}.`),
+        ).run(LoadParked.make())
+      case "ClickedNewAgent":
+        return openCreator(model, "last", message.path)
+      case "OpenedCreator":
+        return openCreator(model, message.kind, message.path)
+      case "ChoseCreatorKind":
+        return $.set({ ...model, creator: { ...model.creator, kind: message.kind, problem: null } })
+      case "ClosedCreator":
+        return $.set({ ...model, creator: { ...model.creator, open: false, busy: false } })
+      case "CreatedAgent": {
+        const creator = { ...model.creator, busy: true, problem: null }
+        const machine =
+          message.machine === "" || message.machine === world.core ? null : message.machine
+        if (message.kind === "terminal") {
+          return $.set({ ...model, creator }).run(
+            StartTerminal.make({
+              cwd: message.cwd,
+              command: message.command,
+              title: message.title,
+              machine,
+              parent: null,
+            }),
+          )
+        }
+        return $.set({ ...model, creator }).run(
+          StartAgent.make({
+            cwd: message.cwd,
+            prompt: message.prompt,
+            worktree: message.worktree,
+            title: message.title,
+            machine,
+            profile: message.profile === "" ? null : message.profile,
+            branch: message.branch,
+            base: message.base === "" ? null : message.base,
+            scratch: message.kind === "scratch",
+          }),
+        )
+      }
+      // Stays on the current view; the notice has Open once the fleet lists it.
+      case "Started": {
+        const next = notice(
+          {
+            ...model,
+            creator: { ...model.creator, open: false, busy: false },
+            awaiting: message.open ? message.address : model.awaiting,
+          },
+          `Started ${message.title}`,
+          { open: message.address },
+        )
+        return $.set(next)
+      }
+      case "FailedStart":
+        return $.set({
+          ...model,
+          creator: {
+            ...model.creator,
+            busy: false,
+            problem:
+              message.reason === "not available yet"
+                ? "The server cannot start this yet."
+                : message.reason,
+          },
+        })
+
+      // An agent as a chat.
+      case "ToggledAgentView":
+        return $.set({ ...model, agentView: { ...model.agentView, [message.id]: message.view } })
+      case "PressedAgentView": {
+        const terminal = agentOnScreen(model)
+        if (!terminal || terminal.program !== "claude") return model
+        const id = idOf(terminal)
+        return $.set({
+          ...model,
+          agentView: {
+            ...model.agentView,
+            [id]: viewOf(model, terminal) === "chat" ? "terminal" : "chat",
+          },
+        })
+      }
+      case "ToggledChatItem":
+        return $.set({
+          ...model,
+          chatOpen: { ...model.chatOpen, [message.key]: !model.chatOpen[message.key] },
+        })
+      case "AttachedPath": {
+        const path = draftOf(model, `attach:${message.id}`).trim()
+        if (path === "") return model
+        const key = `chat:${message.id}`
+        const draft = draftOf(model, key)
+        // The file goes in as its path, which the agent reads.
+        return $.set({
+          ...model,
+          drafts: {
+            ...model.drafts,
+            [key]: draft === "" ? path : `${draft.trimEnd()} ${path}`,
+            [`attach:${message.id}`]: "",
+          },
+          chatOpen: { ...model.chatOpen, [`${message.id}:attach`]: false },
+        }).run(HtmlCommand.focus(chatInput(message.id), () => Component.noop))
+      }
+      // Typed into the session's terminal: a bracketed paste, then Enter. The chat shows it once the transcript does.
+      case "SentChat": {
+        const terminal = agentById(world, message.id)
+        const key = `chat:${message.id}`
+        const text = draftOf(model, key).trim()
+        if (!terminal || text === "") return model
+        return $.set({ ...model, drafts: { ...model.drafts, [key]: "" } }).run(
+          SendToTerminal.make({ terminal: terminal.address, text }),
+        )
+      }
+      case "InterruptedAgent": {
+        const terminal = agentById(world, message.id)
+        if (!terminal || terminal.status?.state !== "working") return model
+        return $.run(InterruptTerminal.make({ terminal: terminal.address }))
+      }
+      case "TickedTranscript": {
+        const terminal = agentOnScreen(model)
+        if (!terminal || terminal.program !== "claude" || viewOf(model, terminal) !== "chat")
+          return model
+        const transcript = world.transcripts[terminal.address]
+        if (transcript?.state === "absent") return model
+        return $.run(
+          LoadTranscript.make({ address: terminal.address, after: transcript?.cursor ?? "" }),
+        )
+      }
+      case "LoadedTranscript": {
+        const held = world.transcripts[message.address]
+        // A page read from a cursor that has moved on since is a repeat.
+        if (held !== undefined && held.cursor !== message.from) return model
+        if (held !== undefined && message.records.length === 0 && held.cursor === message.cursor)
+          return model
+        const records = [...(held?.records ?? []), ...message.records].slice(-4000)
+        const cwd = world.terminals.find((one) => one.address === message.address)?.cwd ?? null
+        return $.set(
+          withWorld({
+            transcripts: {
+              ...world.transcripts,
+              [message.address]: {
+                state: "present",
+                records,
+                events: chatOfRecords(records, cwd),
+                cursor: message.cursor,
+              },
+            },
+          }),
+        )
+      }
+      case "LostTranscript":
+        return message.absent
+          ? $.set(
+              withWorld({
+                transcripts: {
+                  ...world.transcripts,
+                  [message.address]: { state: "absent", records: [], events: [], cursor: "" },
+                },
+              }),
+            )
+          : model
+
+      // Splits.
+      case "ClickedSplit":
+        return split(message.id)
+      case "PressedSplit": {
+        const place = placeOf(model.route)
+        return place.kind === "agent" ? split(place.id) : model
+      }
+      case "ClosedChild": {
+        const child = world.terminals.find((t) => t.address === message.address)
+        if (!child) return model
+        const parent = world.terminals.find((t) => t.address === parentOf(child))
+        // Closing the expanded child brings the split back.
+        const restored =
+          parent && model.splits[idOf(parent)]?.expanded === child.address
+            ? arrange(model, idOf(parent), { expanded: null })
+            : model
+        return hold(
+          restored,
+          [{ kind: "close", terminal: child.address, title: titleOf(child) }],
+          `Closed ${titleOf(child)}.`,
+        )
+      }
+      case "ToggledPaneExpand": {
+        const current = model.splits[message.id]?.expanded ?? null
+        return $.set(
+          arrange(model, message.id, {
+            expanded: current === message.address ? null : message.address,
+          }),
+        )
+      }
+      case "RestoredSplit":
+        return $.set(arrange(model, message.id, { expanded: null }))
+      case "FocusedPane":
+        return model.focusedPane === message.address
+          ? model
+          : $.set({ ...model, focusedPane: message.address })
+      case "PressedExpand": {
+        const place = placeOf(model.route)
+        if (place.kind !== "agent" || model.narrow) return model
+        const parent = agentById(world, place.id)
+        if (!parent) return model
+        const kids = childrenOf(world, parent.address)
+        if (kids.length === 0) return model
+        const expanded = model.splits[place.id]?.expanded ?? null
+        if (expanded !== null) return $.set(arrange(model, place.id, { expanded: null }))
+        const focused = model.focusedPane
+        const target = kids.some((kid) => kid.address === focused) ? focused! : parent.address
+        return $.set(arrange(model, place.id, { expanded: target }))
+      }
+      case "StartedDrag":
+        return $.run(
+          HtmlCommand.measure(splitBox(message.id), (rect) =>
+            rect._tag === "Some"
+              ? AppMessage.MeasuredSplit({
+                  id: message.id,
+                  horizontal: message.horizontal,
+                  left: rect.value.left,
+                  top: rect.value.top,
+                  width: rect.value.width,
+                  height: rect.value.height,
+                })
+              : AppMessage.EndedDrag(),
+          ),
+        )
+      case "MeasuredSplit":
+        return $.set({
+          ...model,
+          drag: {
+            id: message.id,
+            horizontal: message.horizontal,
+            left: message.left,
+            top: message.top,
+            width: message.width,
+            height: message.height,
+          },
+        })
+      case "DraggedSplit": {
+        const drag = model.drag
+        if (!drag) return model
+        const share = drag.horizontal
+          ? (message.x - drag.left) / drag.width
+          : (message.y - drag.top) / drag.height
+        return $.set(arrange(model, drag.id, { size: clampSplit(share) }))
+      }
+      case "EndedDrag":
+        return model.drag === null ? model : $.set({ ...model, drag: null })
+      case "NudgedSplit": {
+        const current = model.splits[message.id]?.size ?? shownDefault(model)
+        return $.set(arrange(model, message.id, { size: clampSplit(current + message.by) }))
+      }
+      case "PickedSplitTab":
+        return $.set(arrange(model, message.id, { tab: message.tab }))
+      case "PickedPane":
+        return $.set(arrange(model, message.id, { pane: message.pane }))
+      case "UpdatedDraft":
+        return $.set({ ...model, drafts: { ...model.drafts, [message.key]: message.value } })
+      case "PickedFile":
+        return $.set({ ...model, files: { ...model.files, [message.id]: message.path } })
+      case "ToggledQuiet":
+        return $.set({ ...model, quietOpen: !model.quietOpen })
+
+      // Bots and parley.
+      case "AnsweredAsk":
+        return answerAsk(message.ask, message.option, null)
+      case "SentAskReply": {
+        const text = draftOf(model, `ask:${message.ask}`).trim()
+        return text === "" ? model : answerAsk(message.ask, null, text)
+      }
+      case "SettledAsk": {
+        const answeredAsks = Object.fromEntries(
+          Object.entries(model.answeredAsks).filter(([id]) => id !== message.ask.id),
+        )
+        return $.set({ ...withWorld({ asks: withAsk(world.asks, message.ask, 0) }), answeredAsks })
+      }
+      case "FailedAsk": {
+        const answeredAsks = Object.fromEntries(
+          Object.entries(model.answeredAsks).filter(([id]) => id !== message.ask),
+        )
+        return $.set(
+          notice({ ...model, answeredAsks }, `Not answered: ${message.reason}`, { error: true }),
+        )
+      }
+      case "ClickedStartBot":
+        return bot(message.name, "start")
+      case "ClickedStopBot":
+        return bot(message.name, "stop")
+      case "ClickedRestartBot":
+        return bot(message.name, "restart")
+      case "ChangedBot":
+        return $.run(LoadBots.make())
+
+      // Appearance and themes.
+      case "PickedMode":
+        return restyle({ ...model, appearance: { ...model.appearance, mode: message.mode } })
+      case "CycledMode": {
+        const order = ["system", "light", "dark"] as const
+        const mode = order[(order.indexOf(model.appearance.mode) + 1) % 3]!
+        return restyle(
+          notice(
+            { ...model, appearance: { ...model.appearance, mode } },
+            `Appearance: ${mode === "system" ? "System" : mode === "light" ? "Light" : "Dark"}`,
+          ),
+        )
+      }
+      case "PickedSchemeTheme":
+        return restyle({
+          ...model,
+          appearance:
+            message.scheme === "light"
+              ? { ...model.appearance, light: message.id }
+              : { ...model.appearance, dark: message.id },
+        })
+      case "ChangedSystemDark": {
+        const next = { ...model, systemDark: message.dark }
+        const draw = retexture(next)
+        return draw ? $.set(next).run(draw) : $.set(next)
+      }
+      case "PickedTexture":
+      case "PickedBackdrop":
+      case "ChangedDim": {
+        const theme = themeById(model, message.id)
+        const prefs = prefsOf(model, theme)
+        const changed =
+          message._tag === "PickedTexture"
+            ? { ...prefs, texture: message.texture }
+            : message._tag === "PickedBackdrop"
+              ? { ...prefs, backdrop: message.backdrop }
+              : { ...prefs, dim: Math.min(0.95, Math.max(0, message.dim)) }
+        return restyle({
+          ...model,
+          appearance: {
+            ...model.appearance,
+            prefs: { ...model.appearance.prefs, [message.id]: changed },
+          },
+        })
+      }
+      case "EditedRole":
+        return restyle({
+          ...model,
+          customThemes: model.customThemes.map((theme) =>
+            theme.id === message.id && /^#[0-9a-f]{6}$/i.test(message.value)
+              ? { ...theme, ui: { ...theme.ui, [message.role]: message.value } }
+              : theme,
+          ),
+        })
+      case "DeletedTheme": {
+        // A built-in cannot go; a scheme that used the deleted one falls back to its default.
+        if (builtInThemes.some((theme) => theme.id === message.id)) return model
+        const a = model.appearance
+        return restyle({
+          ...model,
+          customThemes: model.customThemes.filter((theme) => theme.id !== message.id),
+          appearance: {
+            ...a,
+            light: a.light === message.id ? "ocai" : a.light,
+            dark: a.dark === message.id ? "execution-associates" : a.dark,
+          },
+          themeCard: model.themeCard === message.id ? "execution-associates" : model.themeCard,
+          editingTheme: model.editingTheme === message.id ? null : model.editingTheme,
+        })
+      }
+      case "TexturesDrawn": {
+        // Older images are let go; a draw that was overtaken is dropped.
+        if (message.key !== textureKey(model) && model.fx.key !== "") {
+          for (const url of [message.glow, message.grain]) if (url) URL.revokeObjectURL(url)
+          return model
+        }
+        for (const url of [model.fx.glow, model.fx.grain]) if (url) URL.revokeObjectURL(url)
+        const next = {
+          ...model,
+          fx: { key: message.key, glow: message.glow, grain: message.grain },
+        }
+        const draw = retexture(next)
+        return draw ? $.set(next).run(draw) : $.set(next)
+      }
+      case "SelectedThemeCard":
+        return $.set({ ...model, themeCard: message.id })
+      case "DuplicatedTheme": {
+        const source = themeById(model, message.id)
+        const taken = allThemes(model).map((theme) => theme.id)
+        let n = 1
+        while (taken.includes(`${source.id}-copy${n === 1 ? "" : `-${n}`}`)) n += 1
+        const id = `${source.id}-copy${n === 1 ? "" : `-${n}`}`
+        const copy: ThemeDef = {
+          ...source,
+          id,
+          name: `${source.name} copy${n === 1 ? "" : ` ${n}`}`,
+          builtIn: false,
+        }
+        return restyle({
+          ...model,
+          customThemes: [...model.customThemes, copy],
+          themeCard: id,
+          editingTheme: id,
+        })
+      }
+      case "RenamedTheme":
+        return restyle({
+          ...model,
+          customThemes: model.customThemes.map((theme) =>
+            theme.id === message.id ? { ...theme, name: message.name } : theme,
+          ),
+        })
+      case "ClosedThemeEditor":
+        return $.set({ ...model, editingTheme: null })
+      case "ImportedTheme":
+      case "LaterThemeFileRead": {
+        const text = message._tag === "ImportedTheme" ? draftOf(model, "import") : message.text
+        const parsed = parseTheme(
+          text,
+          allThemes(model).map((theme) => theme.id),
+        )
+        if (!parsed.ok) {
+          return $.set({
+            ...model,
+            importProblems: parsed.problems,
+            drafts: { ...model.drafts, import: text },
+          })
+        }
+        return restyle(
+          notice(
+            {
+              ...model,
+              customThemes: [...model.customThemes, parsed.theme],
+              importProblems: [],
+              drafts: { ...model.drafts, import: "" },
+              themeCard: parsed.theme.id,
+            },
+            `Imported ${parsed.theme.name}.`,
+          ),
+        )
+      }
+      case "PickedThemeFile":
+        return $.run(ReadThemeFile.make({ file: message.file }))
+    }
   },
   subscriptions: ({ model }) => [
-    model.stripNotice !== null &&
-      Subscription.make("strip-notice", model.stripNotice.n, (n) =>
-        Stream.tick(stripNoticeFor).pipe(
-          Stream.drop(1),
-          Stream.take(1),
-          Stream.map(() => AppMessage.TickedStripNotice({ n })),
-        ),
-      ),
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
-    HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
-    // So a card dismissed on another device goes away here too.
-    model.visible &&
-      Subscription.make("seen", seenEvery, (every) =>
-        Stream.tick(every).pipe(
-          Stream.drop(1),
-          Stream.map(() => AppMessage.TickedSeen()),
-        ),
-      ),
-    model.parley === "present" &&
-      Subscription.make("asks", "live", () =>
-        parleyEvents.pipe(
-          Stream.map((event) =>
-            event.type === "ask"
-              ? AppMessage.ChangedAsk({ ask: event.ask, now: Date.now() })
-              : event.type === "hello"
-                ? AppMessage.OpenedParleyStream()
-                : null,
-          ),
-          Stream.filter((message) => message !== null),
-        ),
-      ),
+    Subscription.make("clock", "1 second", (every) =>
+      Stream.tick(every).pipe(Stream.map(() => AppMessage.Ticked({ now: Date.now() }))),
+    ),
     Subscription.make("fleet", "live", () =>
       fleetChanges.pipe(
         Stream.map((fleet) =>
@@ -458,114 +1670,401 @@ export const App = Html.component({
         ),
       ),
     ),
-    // In the capture phase, so the keys work while a terminal has focus.
+    // So a card dismissed on another device goes away here too.
+    model.visible &&
+      Subscription.make("reads", readsEvery, (every) =>
+        Stream.tick(every).pipe(
+          Stream.drop(1),
+          Stream.map(() => AppMessage.TickedReads()),
+        ),
+      ),
+    model.world.parley === "present" &&
+      Subscription.make("asks", "live", () =>
+        parleyEvents.pipe(
+          Stream.map((event) =>
+            event.type === "ask"
+              ? AppMessage.ChangedAsk({ ask: event.ask, now: Date.now() })
+              : event.type === "thread"
+                ? AppMessage.ChangedThread({ thread: event.thread })
+                : event.type === "hello"
+                  ? AppMessage.OpenedParleyStream()
+                  : null,
+          ),
+          Stream.filter((one) => one !== null),
+        ),
+      ),
+    HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
+    HtmlSubscription.onMediaQuery("(max-width: 859.98px)", (narrow) =>
+      AppMessage.ChangedNarrow({ narrow }),
+    ),
+    HtmlSubscription.onMediaQuery("(prefers-color-scheme: dark)", (dark) =>
+      AppMessage.ChangedSystemDark({ dark }),
+    ),
+    HtmlSubscription.onMediaQuery("(min-width: 1440px)", (on) =>
+      AppMessage.ChangedWide({ at: "1440", on }),
+    ),
+    HtmlSubscription.onMediaQuery("(min-width: 1248px)", (on) =>
+      AppMessage.ChangedWide({ at: "1248", on }),
+    ),
+    HtmlSubscription.shortcuts([
+      {
+        key: "k",
+        mod: true,
+        whileTyping: true,
+        whileModal: true,
+        message: model.palette ? AppMessage.DismissedPalette() : AppMessage.OpenedPalette(),
+      },
+      { key: "b", mod: true, whileTyping: true, message: AppMessage.ToggledRail() },
+      { key: "?", message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp() },
+      // ⌘O a Git agent, ⌘⇧O a Scratch one, the browser's open-file kept out.
+      {
+        key: "o",
+        mod: true,
+        shift: false,
+        whileTyping: true,
+        whileModal: true,
+        message: AppMessage.OpenedCreator({ kind: "git", path: "" }),
+      },
+      {
+        key: "o",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        whileModal: true,
+        message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }),
+      },
+      {
+        key: "O",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        whileModal: true,
+        message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }),
+      },
+      // ⌘I is "New terminal…"; ⌘D splits the agent on screen.
+      {
+        key: "i",
+        mod: true,
+        whileTyping: true,
+        whileModal: true,
+        message: AppMessage.OpenedCreator({ kind: "terminal", path: "" }),
+      },
+      { key: "d", mod: true, whileTyping: true, message: AppMessage.PressedSplit() },
+      { key: "l", mod: true, shift: true, whileTyping: true, message: AppMessage.CycledMode() },
+      { key: "L", mod: true, shift: true, whileTyping: true, message: AppMessage.CycledMode() },
+      {
+        key: "Enter",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        message: AppMessage.PressedExpand(),
+      },
+      {
+        key: "j",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        message: AppMessage.PressedAgentView(),
+      },
+      {
+        key: "J",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        message: AppMessage.PressedAgentView(),
+      },
+      // Now's keys, while Now is on screen and nothing covers it.
+      ...(placeOf(model.route).kind === "now"
+        ? [
+            { key: "j", message: AppMessage.MovedCardFocus({ by: 1 }) },
+            { key: "k", message: AppMessage.MovedCardFocus({ by: -1 }) },
+            { key: "y", message: AppMessage.PressedYes() },
+            { key: "d", message: AppMessage.PressedNo() },
+            { key: "n", message: AppMessage.OpenedCreator({ kind: "last", path: "" }) },
+            ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({
+              key: String(n),
+              message: AppMessage.PickedFocused({ n }),
+            })),
+          ]
+        : []),
+    ]),
+    // In the capture phase, so the key works while a terminal has focus.
     // Matched by position: Alt changes what a key types on a Mac.
     HtmlSubscription.onDocument(
       "keydown",
       ({ alt, code, ctrl, meta, repeat }) =>
-        !alt || ctrl || meta || repeat
-          ? undefined
-          : code === "KeyN"
-            ? AppMessage.PressedNowKey()
-            : code === "KeyJ"
-              ? AppMessage.PressedNextKey()
-              : undefined,
+        alt && !ctrl && !meta && !repeat && code === "KeyJ" ? AppMessage.PressedNext() : undefined,
       { capture: true, preventDefault: true },
     ),
-  ],
-  view: (h, model) => {
-    const terminals = model.fleet.terminals
-    const route = model.route
-    const seen = seenOf(model)
-    const onNow = route._tag === "Now" || route._tag === "NotFound"
-    const staged = stageOf(route, terminals)
-    const focused =
-      terminals.find((terminal) => terminal.live && terminal.address === staged)?.address ?? null
-    const menu = model.menu
-    const menuFor =
-      menu === null ? undefined : terminals.find((one) => one.live && one.address === menu.address)
-    return h.div.class("app").children(
-      Strip(h, {
-        terminals,
-        focused,
-        here: onNow
-          ? "now"
-          : route._tag === "Bots" ||
-              route._tag === "Bot" ||
-              route._tag === "BotThread" ||
-              route._tag === "BotFace"
-            ? "bots"
-            : route._tag === "Access"
-              ? "access"
-              : route._tag === "Machines"
-                ? "machines"
-                : route._tag === "Models"
-                  ? "models"
-                  : null,
-        waiting: waitingOf(model),
-        connected: model.fleet.connected,
-        notice: model.stripNotice,
-        onNow: AppMessage.ClickedNow(),
-        onTerminal: (address) => AppMessage.ClickedTerminal({ address }),
-        onMenu: (address, x, y) => AppMessage.OpenedStripMenu({ address, x, y }),
-      }),
-      menu !== null &&
-        menuFor !== undefined &&
-        menuItems(menuFor).length > 0 &&
-        TerminalMenu(h, {
-          key: menuKey(menu),
-          props: { x: menu.x, y: menu.y, label: titleOf(menuFor), items: menuItems(menuFor) },
-          onEmit: {
-            Chose: ({ item }) =>
-              AppMessage.ChoseStripMenu({ address: menu.address, item, n: menu.n }),
-            Dismissed: () => AppMessage.DismissedStripMenu({ n: menu.n }),
-          },
-        }),
-      h.main.class("stage").children(
-        h.div
-          .class("stage-now")
-          .attr("hidden", onNow ? undefined : "")
-          .children(
-            Now(h, {
-              props: { terminals, seen, asks: model.asks, active: onNow },
-              onEmit: {
-                SettledAsk: ({ ask }) => AppMessage.SettledAskNow({ ask }),
-                RequestedOpenThread: ({ bot, thread }) =>
-                  AppMessage.RequestedOpenThreadNow({ bot, thread }),
-                RequestedOpen: ({ address }) => AppMessage.RequestedOpenNow({ address }),
-                RequestedDismiss: ({ address }) => AppMessage.RequestedDismissNow({ address }),
-                StartedAgent: ({ address }) => AppMessage.StartedAgentNow({ address }),
-                ResumedAgent: ({ address }) => AppMessage.ResumedAgentNow({ address }),
-              },
-            }),
-          ),
-        route._tag === "Terminal" &&
-          focused !== null &&
-          Deck(h, {
-            key: focused,
-            props: { terminals, focused, seen },
-            onEmit: {
-              RequestedFocus: ({ address }) => AppMessage.RequestedFocusDeck({ address }),
-            },
-          }),
-        route._tag === "Bots" &&
-          h.div.class("stage-page").children(BotsPage(h, { props: { terminals } })),
-        (route._tag === "Bot" || route._tag === "BotThread" || route._tag === "BotFace") &&
-          BotPage(h, {
-            key: route.params.name,
-            props: {
-              name: route.params.name,
-              terminals,
-              face: route._tag === "BotFace" ? route.params.face : null,
-              thread: route._tag === "BotThread" ? route.params.thread : null,
-              asks: model.asks,
-            },
-            onEmit: { SettledAsk: ({ ask }) => AppMessage.SettledAskBot({ ask }) },
-          }),
-        route._tag === "Access" && h.div.class("stage-page").children(AccessPage(h, {})),
-        route._tag === "Machines" && h.div.class("stage-page").children(MachinesPage(h, {})),
-        route._tag === "Models" && h.div.class("stage-page").children(ModelsPage(h, {})),
+    // The session on screen, read again every two seconds while its chat shows.
+    placeOf(model.route).kind === "agent" &&
+      Subscription.make("transcript", "2 seconds", (every) =>
+        Stream.tick(every).pipe(
+          Stream.drop(1),
+          Stream.map(() => AppMessage.TickedTranscript()),
+        ),
       ),
-    )
+    model.notice !== null &&
+      Subscription.make("notice", model.notice.n, (n) =>
+        Stream.tick(noticeFor).pipe(
+          Stream.drop(1),
+          Stream.take(1),
+          Stream.map(() => AppMessage.TickedNotice({ n })),
+        ),
+      ),
+  ],
+  view: (h, held) => {
+    // The screen draws the world as the person's own actions left it: held closes gone, answers on their way.
+    const model: AppModel = { ...held, world: shownWorld(held) }
+    const place = placeOf(model.route)
+    const world = model.world
+    const menu = model.menu
+    const menuFor = menu === null ? null : menuItemsOf(model, menu.target)
+    const confirming = model.confirm === null ? undefined : agentById(world, model.confirm)
+    const confirmKids = confirming === undefined ? [] : childrenOf(world, confirming.address)
+    const confirmChanges =
+      confirming === undefined ? 0 : (world.changes[confirming.address]?.files.length ?? 0)
+    const gone = (what: string) =>
+      h.div
+        .class("view")
+        .children(
+          h.div
+            .class("gone")
+            .children(
+              h.h1
+                .class("view-title")
+                .children(
+                  world.fleetLoaded || what !== "This agent" ? `${what} is gone` : "Loading…",
+                ),
+              world.fleetLoaded || what !== "This agent"
+                ? h.p.class("muted").children("It was closed or parked, or the link is old.")
+                : false,
+              h.a.class("button").attr("href", AppRoute.print(nowRoute)).children("Back to Now"),
+            ),
+        )
+    const theme = activeTheme(model)
+    const screen = (() => {
+      switch (place.kind) {
+        case "now":
+          return NowView(h, model)
+        case "agents":
+          return AgentsList(h, model, place)
+        case "bots":
+          return BotsList(h, model, place)
+        case "agent": {
+          const terminal = agentById(world, place.id)
+          return terminal ? AgentView(h, model, terminal, place.tab) : gone("This agent")
+        }
+        case "bot": {
+          const bot = world.bots.find((one) => one.name === place.name)
+          if (!bot)
+            return world.botsLoaded
+              ? gone("This bot")
+              : h.div.class("view").children(h.p.class("empty").children("Loading…"))
+          return BotPage(h, {
+            key: bot.name,
+            props: {
+              bot,
+              tab: place.tab,
+              thread: place.thread,
+              terminal: terminalOfBot(world.terminals, bot.name) ?? null,
+              asks: world.asks,
+              state: botState(world, bot),
+              where: whereOf(bot, world.core),
+              narrow: model.narrow,
+              threadsOpen: model.threadsOpen,
+              now: model.now,
+              profiles: Object.keys(world.models?.profiles ?? {}),
+              painting: xtermTheme(theme),
+            },
+            onEmit: {
+              OpenedMenu: ({ x, y }) => AppMessage.OpenedMenu({ target: `bot:${bot.name}`, x, y }),
+              ToggledThreads: () => AppMessage.ToggledThreads(),
+              SettledAsk: ({ ask }) => AppMessage.SettledAsk({ ask }),
+              ChangedBot: () => AppMessage.ChangedBot(),
+              Noticed: ({ text }) => AppMessage.Noticed({ text }),
+            },
+          })
+        }
+        case "settings":
+          return SettingsView(h, model, place.section)
+      }
+    })()
+    const inside = place.kind === "agent" || place.kind === "bot"
+    const prefs = prefsOf(model, theme)
+    const wallpaper =
+      prefs.backdrop === "none"
+        ? undefined
+        : theme.wallpapers.find((one) => one.id === prefs.backdrop)
+    const scrim = `color-mix(in srgb, ${theme.ui.panelBg} ${Math.round(prefs.dim * 100)}%, transparent)`
+    const opened = model.notice?.open
+    const openTerminal = opened
+      ? world.terminals.find((one) => one.live && one.address === opened)
+      : undefined
+    return h.div
+      .class("app", !model.railOpen && "app-rail-closed", inside && "app-inside")
+      .attr("data-theme", theme.id)
+      .attr("data-scheme", theme.scheme)
+      .attr("data-fx", prefs.texture === "off" || model.fx.grain === "" ? undefined : prefs.texture)
+      .attr("data-backdrop", wallpaper ? "on" : undefined)
+      .style({
+        ...themeVars(theme),
+        colorScheme: theme.scheme,
+        "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
+        "--fx-glow": model.fx.glow ? `url("${model.fx.glow}")` : "none",
+        "--fx-k": String(STRENGTH[prefs.texture] * (theme.scheme === "light" ? 0.6 : 1)),
+        backgroundImage: wallpaper
+          ? `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.image}")`
+          : undefined,
+      })
+      .children(
+        model.railOpen ? Rail(h, model, place) : RailStrip(h, model),
+        h.main
+          .class("main")
+          .attr("id", "main")
+          .children(h.div.class("main-body").children(screen), UsageFooter(h, model)),
+        TabBar(h, model, place),
+        menu !== null &&
+          menuFor !== null &&
+          menuFor.items.length > 0 &&
+          Menu(h, {
+            key: `menu-${menu.n}`,
+            props: { x: menu.x, y: menu.y, label: menuFor.label, items: menuFor.items },
+            onEmit: {
+              Chose: ({ id }) => AppMessage.ChoseMenu({ target: menu.target, id }),
+              Dismissed: () => AppMessage.DismissedMenu({ n: menu.n }),
+            },
+          }),
+        model.help && Help(h),
+        model.creator.n > 0 &&
+          Creator(h, {
+            key: `creator-${model.creator.n}`,
+            props: {
+              open: model.creator.open,
+              kind: model.creator.kind,
+              preset: model.creator.preset,
+              projects: world.projects,
+              machines: [
+                {
+                  name: world.core,
+                  label: `${world.core || "this machine"} (this machine)`,
+                  ready: true,
+                },
+                ...world.machines.map((machine) => ({
+                  name: machine.name,
+                  label: machine.via ? `${machine.name} (sandbox)` : machine.name,
+                  ready: machine.state === "connected",
+                })),
+              ],
+              profiles: Object.keys(world.models?.profiles ?? {}),
+              defaultProfile: world.models?.active ?? "",
+              opened: model.creator.opened,
+              refused: model.creator.problem,
+              busy: model.creator.busy,
+            },
+            onEmit: {
+              ChoseKind: ({ kind }) => AppMessage.ChoseCreatorKind({ kind }),
+              Closed: () => AppMessage.ClosedCreator(),
+              Created: (created) => AppMessage.CreatedAgent(created),
+            },
+          }),
+        model.palette &&
+          Palette(h, {
+            key: "palette",
+            props: { items: paletteItems(held) },
+            onEmit: {
+              Chose: ({ id }) => AppMessage.ChosePalette({ id }),
+              Dismissed: () => AppMessage.DismissedPalette(),
+            },
+          }),
+        confirming !== undefined &&
+          h.dialog
+            .class("confirm")
+            .attr("aria-labelledby", "confirm-title")
+            .modal(true)
+            .on("cancel", AppMessage.CancelledConfirm())
+            .children(
+              h.h2
+                .id("confirm-title")
+                .class("confirm-title")
+                .children(`Close ${titleOf(confirming)}?`),
+              confirmChanges > 0 &&
+                h.p
+                  .class("confirm-text")
+                  .children(
+                    `Its worktree has uncommitted changes in ${confirmChanges} ${confirmChanges === 1 ? "file" : "files"}. Closing ends the agent; a worktree that still holds work stays at `,
+                    h.span
+                      .class("mono")
+                      .children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
+                    " so nothing is lost.",
+                  ),
+              confirmKids.length > 0 &&
+                h.p
+                  .class("confirm-text")
+                  .children(
+                    `It has ${confirmKids.length === 1 ? "a terminal" : `${confirmKids.length} terminals`} running beside it: `,
+                    h.span.class("mono").children(confirmKids.map(titleOf).join(", ")),
+                    ". Close them too?",
+                  ),
+              h.div.class("confirm-actions").children(
+                h.button
+                  .class("button button-primary")
+                  .attr("type", "button")
+                  .on("click", AppMessage.ConfirmedClose({ id: idOf(confirming) }))
+                  .children(confirmKids.length > 0 ? "Close all" : "Close, keep the worktree"),
+                confirmKids.length > 0 &&
+                  h.button
+                    .class("button")
+                    .attr("type", "button")
+                    .on("click", AppMessage.ConfirmedCloseOnly({ id: idOf(confirming) }))
+                    .children("Close the agent only"),
+                h.button
+                  .class("button")
+                  .attr("type", "button")
+                  .attr("autofocus", "")
+                  .on("click", AppMessage.CancelledConfirm())
+                  .children("Cancel"),
+              ),
+            ),
+        h.div
+          .class("notice-region")
+          .attr("role", "status")
+          .attr("aria-live", "polite")
+          .children(
+            model.notice !== null &&
+              h.div.class("notice", model.notice.error && "notice-error").children(
+                h.span.class("notice-text").children(model.notice.text),
+                openTerminal !== undefined &&
+                  h.a
+                    .class("text-button notice-undo")
+                    .attr("href", AppRoute.print(agentRoute(idOf(openTerminal))))
+                    .children("Open"),
+                model.notice.undo.some((id) => model.held[String(id)] !== undefined) &&
+                  h.button
+                    .class("text-button notice-undo")
+                    .attr("type", "button")
+                    .on("click", AppMessage.ClickedUndo())
+                    .children("Undo"),
+              ),
+          ),
+      )
   },
 })
+
+/** The split size an agent shows before it is moved: the same rule the view draws by (Splits.ts). */
+const shownDefault = (model: AppModel): number => {
+  const place = placeOf(model.route)
+  const beside =
+    place.kind === "agent" &&
+    place.tab === "terminal" &&
+    (model.railOpen ? model.atLeast1440 : model.atLeast1248)
+  return beside ? splitDefault : splitDefaultBelow
+}
+
+const without = (marks: Readonly<Record<string, number>>, terminal: string, turn: number) =>
+  marks[terminal] === turn
+    ? Object.fromEntries(Object.entries(marks).filter(([address]) => address !== terminal))
+    : marks
+
+/** Whether any ask the shell holds is still open: kept for tests and the palette. */
+export const openAskCount = (model: AppModel): number => openAsks(shownWorld(model).asks).length

@@ -1,0 +1,124 @@
+import { describe, expect, it } from "vitest"
+import { chatOfRecords } from "./transcript.ts"
+
+const user = (content: unknown, extra: Record<string, unknown> = {}) => ({
+  type: "user",
+  message: { role: "user", content },
+  ...extra,
+})
+const assistant = (...content: ReadonlyArray<unknown>) => ({
+  type: "assistant",
+  message: { role: "assistant", content },
+})
+
+describe("a session's transcript as a chat", () => {
+  it("reads the person's words, replies and thinking", () => {
+    const chat = chatOfRecords([
+      user("Fix the login page"),
+      assistant(
+        { type: "thinking", thinking: "Look at the form first." },
+        { type: "text", text: "On it." },
+      ),
+    ])
+    expect(chat.map((event) => [event.kind, event.text])).toEqual([
+      ["user", "Fix the login page"],
+      ["thinking", "Look at the form first."],
+      ["text", "On it."],
+    ])
+  })
+
+  it("joins a tool's result to its call, with the path short and the result's first line", () => {
+    const chat = chatOfRecords(
+      [
+        assistant({
+          type: "tool_use",
+          id: "c1",
+          name: "Read",
+          input: { file_path: "/w/app/src/login.ts" },
+        }),
+        user([{ type: "tool_result", tool_use_id: "c1", content: "export const login = 1\nmore" }]),
+      ],
+      "/w/app",
+    )
+    expect(chat).toHaveLength(1)
+    expect(chat[0]).toMatchObject({
+      kind: "tool",
+      name: "Read",
+      target: "src/login.ts",
+      summary: "export const login = 1",
+      output: "export const login = 1\nmore",
+    })
+  })
+
+  it("draws an edit as a small diff with its counts", () => {
+    const [edit] = chatOfRecords([
+      assistant({
+        type: "tool_use",
+        id: "e1",
+        name: "Edit",
+        input: { file_path: "a.ts", old_string: "one", new_string: "two\nthree" },
+      }),
+    ])
+    expect(edit).toMatchObject({ kind: "tool", added: 2, removed: 1 })
+    expect(edit?.diff).toBe("@@ -1 +2 @@\n-one\n+two\n+three")
+  })
+
+  it("keeps the todo list, a subagent's task and a child terminal as their own events", () => {
+    const chat = chatOfRecords([
+      assistant({
+        type: "tool_use",
+        id: "t1",
+        name: "TodoWrite",
+        input: {
+          todos: [
+            { content: "Read", status: "completed" },
+            { content: "Fix", status: "in_progress" },
+          ],
+        },
+      }),
+      assistant({
+        type: "tool_use",
+        id: "k1",
+        name: "Task",
+        input: { description: "Find callers" },
+      }),
+      user([
+        {
+          type: "tool_result",
+          tool_use_id: "k1",
+          content: [{ type: "text", text: "Three callers." }],
+        },
+      ]),
+      assistant({
+        type: "tool_use",
+        id: "b1",
+        name: "Bash",
+        input: { command: "hc run --bg -- bun test --watch" },
+      }),
+    ])
+    expect(chat.map((event) => event.kind)).toEqual(["todos", "task", "spawn"])
+    expect(chat[0]?.todos).toEqual([
+      { text: "Read", state: "done" },
+      { text: "Fix", state: "active" },
+    ])
+    expect(chat[1]?.summary).toBe("Three callers.")
+    expect(chat[2]?.text).toBe("bun test --watch")
+  })
+
+  it("marks an interruption and leaves out side chains, meta turns and unknown records", () => {
+    const chat = chatOfRecords([
+      { type: "summary", summary: "x" },
+      user("caveat", { isMeta: true }),
+      assistant({ type: "text", text: "from a subagent" }),
+      { ...assistant({ type: "text", text: "sidechain" }), isSidechain: true },
+      user([{ type: "text", text: "[Request interrupted by user]" }]),
+      user("<command-name>/compact</command-name><command-args></command-args>"),
+      "not even an object",
+    ])
+    expect(chat.map((event) => [event.kind, event.text])).toEqual([
+      ["text", "from a subagent"],
+      ["interrupted", undefined],
+      ["note", "/compact"],
+    ])
+  })
+})
