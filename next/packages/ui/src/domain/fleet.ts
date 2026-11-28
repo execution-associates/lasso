@@ -301,6 +301,32 @@ export const statusLine = (terminal: Terminal): string => {
   }
 }
 
+/** How the agents are listed: most urgent first, or under their projects. */
+export type AgentOrder = "priority" | "grouped"
+
+/**
+ * How urgent an agent is: 0 needs you (a dialog, or an error), 1 working,
+ * 2 finished a turn the person has not looked at, 3 idle.
+ */
+export const urgencyOf = (terminal: Terminal, seen: Seen): number => {
+  const kind = attention(terminal)
+  if (kind === "needs-you") return 0
+  if (kind === "working") return 1
+  if ((kind === "done" || kind === "error") && seen[terminal.address] !== terminal.turn) return 2
+  return 3
+}
+
+/** The agents flat, by urgency, then the most recent activity first. */
+export const byPriority = (
+  terminals: ReadonlyArray<Terminal>,
+  seen: Seen,
+): ReadonlyArray<Terminal> =>
+  terminals.toSorted(
+    (a, b) =>
+      urgencyOf(a, seen) - urgencyOf(b, seen) ||
+      (b.statusMs ?? b.createdMs) - (a.statusMs ?? a.createdMs),
+  )
+
 /** Agents by project, in the order their projects first appear; home shells last. */
 export const byProject = (
   terminals: ReadonlyArray<Terminal>,

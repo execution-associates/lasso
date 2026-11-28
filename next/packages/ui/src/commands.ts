@@ -9,6 +9,7 @@ import { drawGlow, drawGrain } from "./domain/character.ts"
 import { ThemeDef } from "./domain/themes.ts"
 import { AppMessage } from "./messages.ts"
 import { Appearance } from "./model.ts"
+import { remember } from "./storage.ts"
 
 const message = (text: string, error = false) => AppMessage.Answered({ text, error })
 
@@ -526,4 +527,18 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
       (close) => Effect.sync(close),
     )
   }),
+)
+
+/** Where this browser keeps how the agents are listed. */
+export const agentOrderKey = "lasso.agent-order"
+
+/** Remembers how the agents are listed, in this browser. */
+export const RememberAgentOrder = Command.make(
+  "rail/RememberAgentOrder",
+  { args: { order: Schema.Literals(["priority", "grouped"]) } },
+  ({ order }) =>
+    Effect.sync(() => {
+      remember(agentOrderKey, order)
+      return Component.noop
+    }),
 )

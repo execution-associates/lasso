@@ -18,6 +18,7 @@ import {
   LoadTranscript,
   LoadUsage,
   MarkSeen,
+  RememberAgentOrder,
   RenderTexture,
 } from "./commands.ts"
 import { blocked, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
@@ -102,6 +103,35 @@ describe("the app on screen", () => {
           s.resolve(LoadChanges, Component.noop)
         if (s.pending.some((run) => run.command.name === LoadTranscript.name))
           s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: true }))
+      }),
+  )
+
+  it.effect(
+    "the rail lists agents by priority, each naming its project, and the word at the head flips them to grouped",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene()
+        s.subscription(
+          'fleet:"live"',
+          AppMessage.ChangedFleet({
+            fleet: fleetOf(
+              terminal("idle", { title: "Idle one", labels: lassos, cwd: "/work/api" }),
+              { ...working("busy"), title: "Busy one", labels: lassos },
+              { ...blocked("asks", 5), title: "Asking one", labels: lassos },
+            ),
+          }),
+        )
+        const flat = HtmlLocator.role("region", { name: "By priority" })
+        s.expect(flat).toHaveText(/Asking one.*Busy one.*Idle one/s)
+        s.expect(flat).toHaveText(/api/)
+        s.click(button("Agents by priority; list them by project")).expectHas(RememberAgentOrder)
+        assert.deepStrictEqual(
+          s.pending.find((run) => run.command.name === RememberAgentOrder.name)?.command.args,
+          { order: "grouped" },
+        )
+        s.resolve(RememberAgentOrder, Component.noop)
+        s.expect(flat).toBeAbsent()
+        s.expect(button("Agents by project; list them by priority")).toExist()
       }),
   )
 })

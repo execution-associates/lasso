@@ -16,6 +16,8 @@ import {
   needsCount,
   statusLine,
   rowTitleOf,
+  byPriority,
+  projectOf,
   runningAgents,
   shells,
   unreadOf,
@@ -86,6 +88,8 @@ export const AgentRow = (
   terminal: Terminal,
   place: Place,
   inset: Inset = "rail",
+  /** In the flat list there are no project subheads: the row names its project. */
+  withProject = false,
 ) => {
   const kind = isTerminal(terminal) ? "terminal" : attention(terminal)
   const kids = childrenOf(model.world, terminal.address)
@@ -97,20 +101,27 @@ export const AgentRow = (
   const here = place.kind === "agent" && place.id === id
   const asks = kind === "needs-you"
   const end = isTerminal(terminal) ? "" : timeOf(model, terminal)
+  const project = withProject ? projectOf(terminal) : ""
   const row = Row(h, {
     key: terminal.address,
     href: href(agentRoute(id)),
     mark: Mark(h, kind),
     title:
-      kids.length > 0 && !open
+      (kids.length > 0 && !open) || project !== ""
         ? h.span
-            .class("flex min-w-0 items-center gap-2")
+            .class("flex min-w-0 items-baseline gap-2")
             .children(
-              h.span.class("truncate-1").children(title),
-              Badge(h, String(kids.length), "outline", "row-kids").attr(
-                "aria-label",
-                `${kids.length} terminals`,
-              ),
+              h.span.class("min-w-0 truncate-1").children(title),
+              kids.length > 0 &&
+                !open &&
+                Badge(h, String(kids.length), "outline", "row-kids").attr(
+                  "aria-label",
+                  `${kids.length} terminals`,
+                ),
+              project !== "" &&
+                h.span
+                  .class("row-project min-w-0 flex-none truncate-1 text-12 font-normal text-muted")
+                  .children(project),
             )
         : title,
     titleText: title,
@@ -202,6 +213,23 @@ export const AgentGroups = (
 ) => {
   const asks = (t: Terminal) => attention(t) === "needs-you"
   const listed = which === "agents" ? runningAgents(model.world) : shells(model.world)
+  // Most urgent first, flat: what a person switching between a few live sessions wants.
+  if (which === "agents" && model.agentOrder === "priority")
+    return [
+      h.section
+        .key("priority")
+        .class("group agents-priority")
+        .attr("aria-label", "By priority")
+        .children(
+          List(
+            h,
+            { hook: "rows" },
+            ...byPriority(listed, model.seen).flatMap((terminal) =>
+              AgentRow(h, model, terminal, place, inset, true),
+            ),
+          ),
+        ),
+    ]
   const groups = needsFirst(byProject(listed), (group) => group.terminals.some(asks))
   return groups.map((group) => {
     const project = model.world.projects.find((one) => one.name === group.name.split(" · ")[0])
@@ -236,6 +264,26 @@ export const AgentGroups = (
       )
   })
 }
+
+/**
+ * How the agents are listed, as herdr offers it: a word at the head of the
+ * Agents section, "priority" or "grouped", that flips on a click.
+ */
+export const AgentOrderToggle = (h: Html.H<AppMessage>, model: AppModel) =>
+  h.button
+    .class(
+      "agent-order flex-none cursor-pointer px-1 font-mono text-11 lowercase text-muted hover:text-strong",
+    )
+    .attr("type", "button")
+    .attr(
+      "aria-label",
+      model.agentOrder === "priority"
+        ? "Agents by priority; list them by project"
+        : "Agents by project; list them by priority",
+    )
+    .attr("title", "Order: by priority, or grouped by project")
+    .on("click", AppMessage.ToggledAgentOrder())
+    .children(model.agentOrder)
 
 /** The bots: name, state, unread count; one that asks shows its ask beneath. */
 export const BotRows = (
@@ -450,18 +498,14 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           ),
           section(
             "Agents",
-            SectionHead(
-              h,
-              model,
-              "agents",
-              "Agents",
-              runningAgents(model.world).length,
+            SectionHead(h, model, "agents", "Agents", runningAgents(model.world).length, [
+              AgentOrderToggle(h, model),
               h.button
                 .class("rail-new", buttonClass("quiet"))
                 .attr("type", "button")
                 .on("click", AppMessage.ClickedNewAgent({ path: "" }))
                 .children("New agent"),
-            ),
+            ]),
             h.div.class("flex flex-col gap-1").children(AgentGroups(h, model, place)),
           ),
           shells(model.world).length > 0 &&
