@@ -5,7 +5,7 @@ import { asksTrust, idOf, permissionOf, projectOf, questionsOf, titleOf } from "
 import { elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
-import { agentRoute, botRoute, href, threadRoute } from "../routes.ts"
+import { agentRoute, askRoute, href, threadRoute } from "../routes.ts"
 import { Mark } from "../ui.ts"
 import { Icon } from "../icons.ts"
 import { Button } from "../ui/Button.ts"
@@ -318,11 +318,7 @@ export const AskCard = (
           ? String(index + 1)
           : undefined
       : undefined
-  return CardShell(
-    h,
-    index,
-    linked ? AppMessage.ClickedGo({ route: threadRoute(ask.bot, ask.thread_id) }) : null,
-  )
+  return CardShell(h, index, linked ? AppMessage.ClickedGo({ route: askRoute(ask) }) : null)
     .key(ask.id)
     .class(cardClass(focused, !linked), "focus:outline-none")
     .attr("aria-label", `${categoryLabel[ask.category]} from ${ask.bot}`)
@@ -331,8 +327,10 @@ export const AskCard = (
       Head(h, {
         kind: categoryLabel[ask.category],
         who: linked ? ask.bot : `${ask.bot} asks`,
-        where: linked ? (thread?.title ?? "Chat") : "",
-        link: linked ? href(thread ? threadRoute(ask.bot, thread.id) : botRoute(ask.bot)) : null,
+        where: linked ? (thread && thread.kind !== "main" ? thread.title : "Chat") : "",
+        link: linked
+          ? href(thread && thread.kind !== "main" ? threadRoute(ask.bot, thread.id) : askRoute(ask))
+          : null,
         age: elapsed(model.now - Date.parse(ask.created_at)),
       }),
       CardTitle(h, ask.question),

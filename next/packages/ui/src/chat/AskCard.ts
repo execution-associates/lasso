@@ -4,7 +4,7 @@ import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { Mark } from "../bot/parts.ts"
 import { Ask, AskAnswer, timeOf, undoable } from "../domain/chat.ts"
-import { href, threadRoute } from "../routes.ts"
+import { askRoute, href } from "../routes.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Button } from "../ui/Button.ts"
 import { CardActions, CardDetail, CardTitle, cardClass, chipClass } from "../ui/Card.ts"
@@ -218,8 +218,8 @@ export const AskCard = Html.component({
                 .class(
                   "card-who group/who flex min-w-0 flex-1 items-baseline gap-2 no-underline whitespace-nowrap",
                 )
-                .attr("href", href(threadRoute(ask.bot, ask.thread_id)))
-                .attr("title", `Open ${ask.bot}'s thread`)
+                .attr("href", href(askRoute(ask)))
+                .attr("title", `Open ${ask.bot}'s session`)
                 .children(
                   h.span
                     .class("card-who-name truncate-1 text-13 text-ink group-hover/who:text-accent")
