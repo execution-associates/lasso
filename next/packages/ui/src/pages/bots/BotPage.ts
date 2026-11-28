@@ -6,6 +6,7 @@ import { BotForm } from "../../bots/BotForm.ts"
 import { Bot, botsOf, stateOf, whereOf } from "../../domain/bots.ts"
 import { Terminal, terminalOfBot } from "../../domain/fleet.ts"
 import { Ask, BotInfo, BotsAnswer, presenceOf } from "../../domain/parley.ts"
+import { JobsFace } from "../../parley/JobsFace.ts"
 import { parleyEvents } from "../../parley/stream.ts"
 import { ThreadsFace } from "../../parley/ThreadsFace.ts"
 import { AppRoute, type BotFace, botFaceRoute, botsRoute } from "../../routes.ts"
@@ -218,7 +219,7 @@ const faceNames: Readonly<Record<BotFace, string>> = {
 
 /**
  * One bot: a head with how it is, and under it one face at a time: its
- * threads, its terminal or its settings. A bot with an inbox opens on its
+ * threads, its terminal, its settings or its jobs. A bot with an inbox opens on its
  * threads; any other on its terminal.
  */
 export const BotPage = Html.component({
@@ -368,6 +369,7 @@ export const BotPage = Html.component({
       ...(inbox !== null || face === "threads" ? (["threads"] as const) : []),
       "terminal",
       "setup",
+      ...(inbox !== null ? (["jobs"] as const) : []),
     ]
     return h.div.class("botpage").children(
       h.header
@@ -466,6 +468,19 @@ export const BotPage = Html.component({
                     : state.running || bot.autostart
                       ? "Starting: its terminal shows here once it is up."
                       : "Not running, and not set to start by itself.",
+                )),
+        face === "jobs" &&
+          (inbox !== null
+            ? h.div
+                .class("bot-scroll")
+                .children(JobsFace(h, { key: bot.name, props: { bot: bot.name } }))
+            : h.p
+                .class("page-note")
+                .children(
+                  "Jobs are parley's, and this bot has no inbox there. ",
+                  h.a
+                    .attr("href", AppRoute.print(botFaceRoute(bot.name, "setup")))
+                    .children("Connect it in Setup"),
                 )),
         face === "setup" &&
           h.section
