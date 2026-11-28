@@ -17,7 +17,11 @@ export const Badge = <M>(h: Html.H<M>, text: string, tone: BadgeTone = "neutral"
   h.span.class(hook, badgeClass(tone)).children(text)
 
 /** A category label: mono, spaced capitals, outlined (PERMISSION, MONEY, admin). */
-export const Tag = <M>(h: Html.H<M>, text: string, options: { readonly tone?: "muted" | "accent"; readonly hook?: string } = {}) =>
+export const Tag = <M>(
+  h: Html.H<M>,
+  text: string,
+  options: { readonly tone?: "muted" | "accent"; readonly hook?: string } = {},
+) =>
   h.span
     .class(
       options.hook ?? "tag",

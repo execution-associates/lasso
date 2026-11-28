@@ -40,11 +40,7 @@ const out = (text: string): Line => ({ kind: "out", text })
 const ok = (text: string): Line => ({ kind: "ok", text })
 const dim = (text: string): Line => ({ kind: "dim", text })
 
-const file = (
-  path: string,
-  status: FileChange["status"],
-  diff: string,
-): FileChange => {
+const file = (path: string, status: FileChange["status"], diff: string): FileChange => {
   const lines = diff.split("\n")
   return {
     path,
@@ -405,7 +401,13 @@ export const seed = (now: number): World => {
       statusMs: now - 18 * min,
       createdMs: now - 18 * min,
       turn: 0,
-      labels: { "lasso.kind": "terminal", "lasso.project": "lasso", "lasso.parent": "t7", "lasso.by": "you", "lasso.command": "" },
+      labels: {
+        "lasso.kind": "terminal",
+        "lasso.project": "lasso",
+        "lasso.parent": "t7",
+        "lasso.by": "you",
+        "lasso.command": "",
+      },
     }),
     terminal({
       address: "t33",
@@ -480,8 +482,15 @@ export const seed = (now: number): World => {
       files: hostFiles,
       dirty: true,
       chat: [
-        { kind: "user", text: "The file viewer still follows a process-wide host. Make it per tab, like the terminal, and drop the global if nothing needs it." },
-        { kind: "thinking", seconds: 12, text: "Per-tab hosts already exist for the terminal (X-Lasso-Host). The file endpoints may still read the global set by POST /api/host. Find every reader first; old tabs that never send the header are the risk." },
+        {
+          kind: "user",
+          text: "The file viewer still follows a process-wide host. Make it per tab, like the terminal, and drop the global if nothing needs it.",
+        },
+        {
+          kind: "thinking",
+          seconds: 12,
+          text: "Per-tab hosts already exist for the terminal (X-Lasso-Host). The file endpoints may still read the global set by POST /api/host. Find every reader first; old tabs that never send the header are the risk.",
+        },
         {
           kind: "todos",
           todos: [
@@ -497,16 +506,27 @@ export const seed = (now: number): World => {
           text: "Explore: every reader of currentHost",
           summary: "6 tool calls · 41s",
           tools: [
-            { name: "Grep", target: "\"currentHost\" in src/", summary: "14 matches in 6 files" },
+            { name: "Grep", target: '"currentHost" in src/', summary: "14 matches in 6 files" },
             { name: "Read", target: "src/reqhost.go", summary: "212 lines" },
             { name: "Read", target: "src/fileapi.go", summary: "388 lines" },
             { name: "Read", target: "src/upload.go", summary: "140 lines" },
-            { name: "Grep", target: "\"/api/host\" in src/web", summary: "3 matches" },
+            { name: "Grep", target: '"/api/host" in src/web', summary: "3 matches" },
             { name: "Read", target: "src/web/src/lib/host.ts", summary: "96 lines" },
           ],
         },
-        { kind: "text", text: "Every `/api` call already carries **X-Lasso-Host** from the tab. Three handlers still fall back to the global: `file-stat`, `file-write` and the upload trio." },
-        { kind: "tool", name: "Read", target: "src/reqhost.go", summary: "212 lines", input: "src/reqhost.go", output: "func hostOf(req *http.Request) string {\n\tif h := req.Header.Get(\"X-Lasso-Host\"); h != \"\" {\n\t\treturn h\n\t}\n\t…" },
+        {
+          kind: "text",
+          text: "Every `/api` call already carries **X-Lasso-Host** from the tab. Three handlers still fall back to the global: `file-stat`, `file-write` and the upload trio.",
+        },
+        {
+          kind: "tool",
+          name: "Read",
+          target: "src/reqhost.go",
+          summary: "212 lines",
+          input: "src/reqhost.go",
+          output:
+            'func hostOf(req *http.Request) string {\n\tif h := req.Header.Get("X-Lasso-Host"); h != "" {\n\t\treturn h\n\t}\n\t…',
+        },
         {
           kind: "tool",
           name: "Edit",
@@ -514,7 +534,7 @@ export const seed = (now: number): World => {
           summary: "+1 -12",
           added: 1,
           removed: 12,
-          diff: "@@ -48,13 +48,2 @@ func hostOf(req *http.Request) string {\n-\t// Fall back to whatever the last POST /api/host attached.\n-\tglobalHostMu.RLock()\n-\tdefer globalHostMu.RUnlock()\n-\tif globalHost != \"\" {\n-\t\treturn globalHost\n-\t}\n-\treturn \"local\"\n+\treturn \"local\"\n }",
+          diff: '@@ -48,13 +48,2 @@ func hostOf(req *http.Request) string {\n-\t// Fall back to whatever the last POST /api/host attached.\n-\tglobalHostMu.RLock()\n-\tdefer globalHostMu.RUnlock()\n-\tif globalHost != "" {\n-\t\treturn globalHost\n-\t}\n-\treturn "local"\n+\treturn "local"\n }',
         },
         {
           kind: "tool",
@@ -525,10 +545,29 @@ export const seed = (now: number): World => {
           removed: 2,
           diff: "@@ -88,3 +88,3 @@ func (s *server) fileStat(w http.ResponseWriter, req *http.Request) {\n-\thost := currentHost()\n+\thost := hostOf(req)\n@@ -140,3 +140,3 @@ func (s *server) fileWrite(w http.ResponseWriter, req *http.Request) {\n-\thost := currentHost()\n+\thost := hostOf(req)",
         },
-        { kind: "tool", name: "Write", target: "src/reqhost_test.go", summary: "+18", added: 18, removed: 0, input: "src/reqhost_test.go", output: "func TestFileHostFollowsTheTab(t *testing.T) { … }" },
+        {
+          kind: "tool",
+          name: "Write",
+          target: "src/reqhost_test.go",
+          summary: "+18",
+          added: 18,
+          removed: 0,
+          input: "src/reqhost_test.go",
+          output: "func TestFileHostFollowsTheTab(t *testing.T) { … }",
+        },
         { kind: "spawn", text: "bun test --watch packages/server", address: "t31" },
-        { kind: "tool", name: "Bash", target: "go test ./src -run 'TestFileHost|TestReqHost'", summary: "ok 3.2s", input: "go test ./src -run 'TestFileHost|TestReqHost'", output: "ok  \tlasso\t3.214s" },
-        { kind: "text", text: "One decision before I delete the global: tabs opened before this change never set the header and still `POST /api/host`." },
+        {
+          kind: "tool",
+          name: "Bash",
+          target: "go test ./src -run 'TestFileHost|TestReqHost'",
+          summary: "ok 3.2s",
+          input: "go test ./src -run 'TestFileHost|TestReqHost'",
+          output: "ok  \tlasso\t3.214s",
+        },
+        {
+          kind: "text",
+          text: "One decision before I delete the global: tabs opened before this change never set the header and still `POST /api/host`.",
+        },
       ],
       questions: [
         {
@@ -548,14 +587,25 @@ export const seed = (now: number): World => {
     }),
     t5: detail({
       screen: [
-        p("Add a mise task that deletes dev containers whose worktree is gone. Dry run by default."),
-        say("Added `mise run dev:prune`, a dry run unless `-y`. It never touches a container whose worktree exists. 14 tests pass."),
+        p(
+          "Add a mise task that deletes dev containers whose worktree is gone. Dry run by default.",
+        ),
+        say(
+          "Added `mise run dev:prune`, a dry run unless `-y`. It never touches a container whose worktree exists. 14 tests pass.",
+        ),
       ],
       files: pruneFiles,
       dirty: false,
       chat: [
-        { kind: "user", text: "Add a mise task that deletes dev containers whose worktree is gone. Dry run by default." },
-        { kind: "thinking", seconds: 9, text: "The container names carry the worktree; isb can prune by label and missing path, so the task only has to call that and default to a dry run." },
+        {
+          kind: "user",
+          text: "Add a mise task that deletes dev containers whose worktree is gone. Dry run by default.",
+        },
+        {
+          kind: "thinking",
+          seconds: 9,
+          text: "The container names carry the worktree; isb can prune by label and missing path, so the task only has to call that and default to a dry run.",
+        },
         {
           kind: "todos",
           todos: [
@@ -565,8 +615,24 @@ export const seed = (now: number): World => {
             { text: "Run it against the real list", state: "pending" },
           ],
         },
-        { kind: "tool", name: "Read", target: "scripts/container.sh", summary: "264 lines", input: "scripts/container.sh", output: "container_list() {\n  isb ls --label lasso.worktree --format '{{.Name}} {{.Labels.lasso.worktree}}'\n}" },
-        { kind: "tool", name: "Grep", target: "\"missing-path\" in ~/projects/isb/docs", summary: "2 matches", input: "missing-path", output: "docs/cli.md:212: isb prune --label KEY --missing-path\ndocs/cli.md:219: deletes sandboxes whose label's path is gone" },
+        {
+          kind: "tool",
+          name: "Read",
+          target: "scripts/container.sh",
+          summary: "264 lines",
+          input: "scripts/container.sh",
+          output:
+            "container_list() {\n  isb ls --label lasso.worktree --format '{{.Name}} {{.Labels.lasso.worktree}}'\n}",
+        },
+        {
+          kind: "tool",
+          name: "Grep",
+          target: '"missing-path" in ~/projects/isb/docs',
+          summary: "2 matches",
+          input: "missing-path",
+          output:
+            "docs/cli.md:212: isb prune --label KEY --missing-path\ndocs/cli.md:219: deletes sandboxes whose label's path is gone",
+        },
         {
           kind: "tool",
           name: "Edit",
@@ -574,7 +640,7 @@ export const seed = (now: number): World => {
           summary: "+7",
           added: 7,
           removed: 0,
-          diff: "@@ -201,6 +201,13 @@ container_list() {\n+# Deletes the dev containers whose worktree is gone. A dry run unless -y.\n+container_prune() {\n+  local act=\"--dry-run\"\n+  [ \"${1:-}\" = \"-y\" ] && act=\"\"\n+  isb prune --label lasso.worktree --missing-path $act\n+}\n+",
+          diff: '@@ -201,6 +201,13 @@ container_list() {\n+# Deletes the dev containers whose worktree is gone. A dry run unless -y.\n+container_prune() {\n+  local act="--dry-run"\n+  [ "${1:-}" = "-y" ] && act=""\n+  isb prune --label lasso.worktree --missing-path $act\n+}\n+',
         },
         {
           kind: "tool",
@@ -583,10 +649,25 @@ export const seed = (now: number): World => {
           summary: "+4",
           added: 4,
           removed: 0,
-          diff: "@@ -88,3 +88,7 @@ run = \"scripts/container.sh list\"\n+\n+[tasks.\"dev:prune\"]\n+description = \"Delete dev containers whose worktree is gone (dry run; -y to act)\"\n+run = \"scripts/container.sh prune\"",
+          diff: '@@ -88,3 +88,7 @@ run = "scripts/container.sh list"\n+\n+[tasks."dev:prune"]\n+description = "Delete dev containers whose worktree is gone (dry run; -y to act)"\n+run = "scripts/container.sh prune"',
         },
-        { kind: "tool", name: "Bash", target: "mise run dev:prune", summary: "ok 1.8s", input: "mise run dev:prune", output: "would delete dev-lasso-old-ui-3f2a (worktree gone)\nwould delete dev-lasso-chat-queue-91be (worktree gone)\n2 containers to delete; run with -y to act" },
-        { kind: "tool", name: "Bash", target: "bun test scripts", summary: "ok 14 pass 2.3s", input: "bun test scripts", output: " 14 pass\n 0 fail\nRan 14 tests across 3 files. [2.30s]" },
+        {
+          kind: "tool",
+          name: "Bash",
+          target: "mise run dev:prune",
+          summary: "ok 1.8s",
+          input: "mise run dev:prune",
+          output:
+            "would delete dev-lasso-old-ui-3f2a (worktree gone)\nwould delete dev-lasso-chat-queue-91be (worktree gone)\n2 containers to delete; run with -y to act",
+        },
+        {
+          kind: "tool",
+          name: "Bash",
+          target: "bun test scripts",
+          summary: "ok 14 pass 2.3s",
+          input: "bun test scripts",
+          output: " 14 pass\n 0 fail\nRan 14 tests across 3 files. [2.30s]",
+        },
         {
           kind: "todos",
           todos: [
@@ -596,8 +677,17 @@ export const seed = (now: number): World => {
             { text: "Run it against the real list", state: "done" },
           ],
         },
-        { kind: "text", text: "Added `mise run dev:prune`. It is a **dry run** unless you pass `-y`, and it never touches a container whose worktree still exists.\n\n- `scripts/container.sh`: `container_prune`\n- `mise.toml`: the `dev:prune` task\n\nOn titan it would delete 2 containers today. 14 tests pass." },
-        { kind: "turnEnd", files: [{ path: "scripts/container.sh", added: 7, removed: 0 }, { path: "mise.toml", added: 4, removed: 0 }] },
+        {
+          kind: "text",
+          text: "Added `mise run dev:prune`. It is a **dry run** unless you pass `-y`, and it never touches a container whose worktree still exists.\n\n- `scripts/container.sh`: `container_prune`\n- `mise.toml`: the `dev:prune` task\n\nOn titan it would delete 2 containers today. 14 tests pass.",
+        },
+        {
+          kind: "turnEnd",
+          files: [
+            { path: "scripts/container.sh", added: 7, removed: 0 },
+            { path: "mise.toml", added: 4, removed: 0 },
+          ],
+        },
       ],
     }),
     t11: detail({
@@ -627,8 +717,12 @@ export const seed = (now: number): World => {
     }),
     t9: detail({
       screen: [
-        p("Add full-text search over a person's threads. Use FTS5 and never return a hit from someone else's thread."),
-        say("Plan: an FTS5 table kept by triggers, the query filtered to the person, then per-hit checks."),
+        p(
+          "Add full-text search over a person's threads. Use FTS5 and never return a hit from someone else's thread.",
+        ),
+        say(
+          "Plan: an FTS5 table kept by triggers, the query filtered to the person, then per-hit checks.",
+        ),
         tool("Read(packages/server/src/db.ts)"),
         out("Read 402 lines"),
         tool("Update(packages/server/src/db.ts)"),
@@ -649,10 +743,14 @@ export const seed = (now: number): World => {
     }),
     t12: detail({
       screen: [
-        p("VMs with a closed network should still reach the hosts in their egress list. Allowlist by name, not IP."),
+        p(
+          "VMs with a closed network should still reach the hosts in their egress list. Allowlist by name, not IP.",
+        ),
         tool("Read(crates/isb-net/src/proxy.rs)"),
         out("Read 611 lines"),
-        say("The proxy resolves names before it checks them. I'll check the SNI first, then resolve."),
+        say(
+          "The proxy resolves names before it checks them. I'll check the SNI first, then resolve.",
+        ),
         tool("Update(crates/isb-net/src/allow.rs)"),
         out("Updated crates/isb-net/src/allow.rs with 31 additions and 8 removals"),
         tool("Bash(hc run --bg -- cargo watch -x 'test -p isb-net')"),
@@ -669,7 +767,9 @@ export const seed = (now: number): World => {
     }),
     "minime/t4": detail({
       screen: [
-        p("The Files column's hover preview should never fetch past its caps. Check the preview path."),
+        p(
+          "The Files column's hover preview should never fetch past its caps. Check the preview path.",
+        ),
         tool("Read(mac/Sources/LassoDesktopKit/File/HoverPreview.swift)"),
         out("Read 188 lines"),
         tool("Bash(mac/Scripts/dev.sh test --filter HoverPreview)"),
@@ -692,16 +792,24 @@ export const seed = (now: number): World => {
         out("Updated with 4 additions and 2 removals"),
         tool("Bash(bun run build && bun run og)"),
         ok("Generated 6 images in public/og"),
-        say("Regenerated all six. The Ticket 500 title now balances over two lines. The changes are not committed yet."),
+        say(
+          "Regenerated all six. The Ticket 500 title now balances over two lines. The changes are not committed yet.",
+        ),
       ],
       files: ogFiles,
       dirty: true,
     }),
     t3: detail({
       screen: [
-        p("Review the attachment sweep for anything that could delete a file the person still has."),
-        say("The sweep reads retention per person at each run and removes files past it. Nothing deletes on a quota change alone."),
-        say("Two notes: the sweep holds one connection for the whole pass, and an attachment_removed event is sent per file. Both look right."),
+        p(
+          "Review the attachment sweep for anything that could delete a file the person still has.",
+        ),
+        say(
+          "The sweep reads retention per person at each run and removes files past it. Nothing deletes on a quota change alone.",
+        ),
+        say(
+          "Two notes: the sweep holds one connection for the whole pass, and an attachment_removed event is sent per file. Both look right.",
+        ),
       ],
     }),
     t1: detail({
@@ -752,7 +860,9 @@ export const seed = (now: number): World => {
       screen: [
         dim("$ cargo watch -x 'test -p isb-net'"),
         dim("[Running 'cargo test -p isb-net']"),
-        dim("   Compiling isb-net v1.0.3 (/home/stephan/.lasso/worktrees/isb/vm-egress/crates/isb-net)"),
+        dim(
+          "   Compiling isb-net v1.0.3 (/home/stephan/.lasso/worktrees/isb/vm-egress/crates/isb-net)",
+        ),
         dim("    Finished test [unoptimized + debuginfo] target(s) in 6.82s"),
         dim("     Running unittests src/lib.rs"),
         dim("test result: ok. 112 passed; 0 failed; 0 ignored; finished in 0.94s"),
@@ -767,7 +877,7 @@ export const seed = (now: number): World => {
         tool("odoo.search_read(account.move, partner: Cloudflare, last 2)"),
         out("Oct: $41.78 · Sep: $41.78"),
         say("New invoice is $42.18, within $0.40 of October. Asking Stephan before paying."),
-        tool("parley.ask(money, \"Pay the $42.18 Cloudflare invoice from the EXA card?\")"),
+        tool('parley.ask(money, "Pay the $42.18 Cloudflare invoice from the EXA card?")'),
         ok("Ask filed in Stephan's Inbox"),
       ],
     }),
@@ -823,7 +933,10 @@ export const seed = (now: number): World => {
       name: "stub",
       terminal: "t21",
       profile: "frugal",
-      env: { GH_TOKEN: "github_pat_11AB4Q7ZI0kV2mXr8Np3", LINEAR_API_KEY: "lin_api_Hq7m2Kx9Vt4Wp8Lz3Rb6" },
+      env: {
+        GH_TOKEN: "github_pat_11AB4Q7ZI0kV2mXr8Np3",
+        LINEAR_API_KEY: "lin_api_Hq7m2Kx9Vt4Wp8Lz3Rb6",
+      },
     }),
     bot({ name: "clem", terminal: "t22", env: { TZ: "America/Los_Angeles" } }),
     bot({
@@ -944,7 +1057,12 @@ export const seed = (now: number): World => {
       "Cloudflare's November invoice for the **EXA** account came in: **$42.18**, due December 3.\n\nIt is within $0.40 of October ($41.78). The difference is Workers requests, up 6%.",
       25 * min,
     ),
-    message("j-travel", "person", "Can you check whether the Alaska flight on Wednesday moved?", 3 * 60 * min),
+    message(
+      "j-travel",
+      "person",
+      "Can you check whether the Alaska flight on Wednesday moved?",
+      3 * 60 * min,
+    ),
     message(
       "j-travel",
       "bot",
@@ -952,7 +1070,12 @@ export const seed = (now: number): World => {
       3 * 60 * min - 2 * min,
     ),
     message("j-travel", "person", "Yes, text her.", 2 * 60 * min + 50 * min),
-    message("j-travel", "bot", "Sent. She answered: \"See you at 10 then, I'll be at arrivals.\"", 2 * 60 * min + 41 * min),
+    message(
+      "j-travel",
+      "bot",
+      'Sent. She answered: "See you at 10 then, I\'ll be at arrivals."',
+      2 * 60 * min + 41 * min,
+    ),
     message(
       "j-ticket500",
       "bot",
@@ -965,25 +1088,85 @@ export const seed = (now: number): World => {
       "Dana's last email (Nov 19) is in the thread `Re: Q1 planning` if you want it before deciding.",
       5 * 60 * min - 3 * min,
     ),
-    message("j-week", "bot", "Your week of December 1:\n\n- **Mon** OCAI board call at 10:00\n- **Tue** Ticket 500 check-in, Dentist (held)\n- **Wed** Nothing booked; I kept the morning clear for the lasso release\n- **Thu** EXA team sync, then dinner with Priya at 7\n- **Fri** Weekly review at 4\n\nTodoist has 12 open tasks due this week; 3 are overdue.", 20 * 60 * min),
+    message(
+      "j-week",
+      "bot",
+      "Your week of December 1:\n\n- **Mon** OCAI board call at 10:00\n- **Tue** Ticket 500 check-in, Dentist (held)\n- **Wed** Nothing booked; I kept the morning clear for the lasso release\n- **Thu** EXA team sync, then dinner with Priya at 7\n- **Fri** Weekly review at 4\n\nTodoist has 12 open tasks due this week; 3 are overdue.",
+      20 * 60 * min,
+    ),
     message("j-week", "person", "Move the overdue ones to Wednesday morning.", 19 * 60 * min),
-    message("j-week", "bot", "Moved all three to Wednesday 9:00–11:00 and blocked the time on your calendar.", 19 * 60 * min - min),
-    message("j-venue", "person", "Find a venue for about 60 people on December 18 in Irvine. Projector, evening, under $1,500.", 26 * 60 * min),
+    message(
+      "j-week",
+      "bot",
+      "Moved all three to Wednesday 9:00–11:00 and blocked the time on your calendar.",
+      19 * 60 * min - min,
+    ),
+    message(
+      "j-venue",
+      "person",
+      "Find a venue for about 60 people on December 18 in Irvine. Projector, evening, under $1,500.",
+      26 * 60 * min,
+    ),
     message(
       "j-venue",
       "bot",
       "Three fit:\n\n1. **Cove at UCI Research Park**, 80 seats, $1,200, AV included. Free that evening.\n2. **Irvine Spectrum community room**, 60 seats, $600, bring your own projector.\n3. **Vast offices**, 70 seats, free for community events, but they need a week's notice.\n\nCove is the safest. Want me to ask them for a hold?",
       25 * 60 * min,
     ),
-    message("j-dentist", "bot", "Dr. Patel's office offered **Tue Dec 9 at 10:20** or **Thu Dec 11 at 3:40**. I held neither; Tuesday collides with nothing.", 2 * 24 * 60 * min),
-    message("s-release", "bot", "Draft notes for **7.42** are ready:\n\n- Per-tab hosts for the file viewer\n- `mise run dev:prune`\n- The Mac app's Files column previews stop at their caps\n\nCI is green on Linux; the macOS runner is still flaky.", 4 * 60 * min),
-    message("s-ci", "bot", "The macOS runner failed 3 of the last 20 runs, always in `TestDesktopContract` at the same fixture load. Looks like a race on the fixtures folder.", 28 * 60 * min),
-    message("c-standup", "bot", "Next week's standups: Mon–Thu at 9:15, Friday skipped for the review. Priya can't make Tuesday.", 7 * 60 * min),
-    message("l-close", "bot", "November close is 80% done. Waiting on two Stripe payouts to reconcile before I post the last entries.", 3 * 24 * 60 * min),
-    message("e-kaneo", "bot", "The EXA board has 14 tasks untouched for 30 days. I can archive the 9 in **Done** and ask owners about the other 5.", 6 * 60 * min),
-    message("e-guests", "bot", "Northwind asked for guest access for two people. That adds them to the Northwind team only.", 30 * 60 * min),
-    message("o-memory", "bot", "Five papers on agent memory this week. The best two:\n\n- *Episodic Recall for Long-Horizon Agents* (sharp ablations)\n- *Notes as State* (close to how the bots keep NOTES.md)\n\nSummaries are in `reading/2026-11-28.md`.", 9 * 60 * min),
-    message("f-meals", "bot", "The Sunday meal plan job fired. I want to size portions to this week's runs, which needs one Strava call.", 40 * min),
+    message(
+      "j-dentist",
+      "bot",
+      "Dr. Patel's office offered **Tue Dec 9 at 10:20** or **Thu Dec 11 at 3:40**. I held neither; Tuesday collides with nothing.",
+      2 * 24 * 60 * min,
+    ),
+    message(
+      "s-release",
+      "bot",
+      "Draft notes for **7.42** are ready:\n\n- Per-tab hosts for the file viewer\n- `mise run dev:prune`\n- The Mac app's Files column previews stop at their caps\n\nCI is green on Linux; the macOS runner is still flaky.",
+      4 * 60 * min,
+    ),
+    message(
+      "s-ci",
+      "bot",
+      "The macOS runner failed 3 of the last 20 runs, always in `TestDesktopContract` at the same fixture load. Looks like a race on the fixtures folder.",
+      28 * 60 * min,
+    ),
+    message(
+      "c-standup",
+      "bot",
+      "Next week's standups: Mon–Thu at 9:15, Friday skipped for the review. Priya can't make Tuesday.",
+      7 * 60 * min,
+    ),
+    message(
+      "l-close",
+      "bot",
+      "November close is 80% done. Waiting on two Stripe payouts to reconcile before I post the last entries.",
+      3 * 24 * 60 * min,
+    ),
+    message(
+      "e-kaneo",
+      "bot",
+      "The EXA board has 14 tasks untouched for 30 days. I can archive the 9 in **Done** and ask owners about the other 5.",
+      6 * 60 * min,
+    ),
+    message(
+      "e-guests",
+      "bot",
+      "Northwind asked for guest access for two people. That adds them to the Northwind team only.",
+      30 * 60 * min,
+    ),
+    message(
+      "o-memory",
+      "bot",
+      "Five papers on agent memory this week. The best two:\n\n- *Episodic Recall for Long-Horizon Agents* (sharp ablations)\n- *Notes as State* (close to how the bots keep NOTES.md)\n\nSummaries are in `reading/2026-11-28.md`.",
+      9 * 60 * min,
+    ),
+    message(
+      "f-meals",
+      "bot",
+      "The Sunday meal plan job fired. I want to size portions to this week's runs, which needs one Strava call.",
+      40 * min,
+    ),
     message(
       "f-strava",
       "bot",
@@ -991,7 +1174,12 @@ export const seed = (now: number): World => {
       15 * min,
     ),
     message("h-week", "person", "How many new-patient bookings came in this week?", 52 * min),
-    message("h-week", "bot", "Seven new patients booked this week, **three** of them for Saturday cleanings. Two asked about insurance; I answered from the practice's coverage sheet.", 50 * min),
+    message(
+      "h-week",
+      "bot",
+      "Seven new patients booked this week, **three** of them for Saturday cleanings. Two asked about insurance; I answered from the practice's coverage sheet.",
+      50 * min,
+    ),
   ]
 
   const unread: Record<string, number> = {
@@ -1065,36 +1253,96 @@ export const seed = (now: number): World => {
     ...fields,
   })
   const jobs: Array<JobRow> = [
-    job("jb1", "jessica", "Morning brief", "30 8 * * 1-5", "Read my three inboxes and today's calendar, then send me a brief in this week's thread.", {
-      last_run: iso(now - 9 * 60 * min),
-      last_status: "ok · 11 items",
-    }),
-    job("jb2", "jessica", "Inbox sweep", "*/30 * * * *", "Archive newsletters and receipts. Flag anything from a client.", {
-      last_run: iso(now - 12 * min),
-      last_status: "ok · archived 23",
-    }),
-    job("jb3", "jessica", "Invoice watch", "0 * * * *", "A new invoice arrived. Check it against last month and ask me before paying.", {
-      command: "bin/invoices --new --since 1h",
-      last_run: iso(now - 26 * min),
-      last_status: "ok · 1 new",
-    }),
-    job("jb4", "jessica", "Weekly review", "0 16 * * 5", "Draft my weekly review in Todoist and post the summary to ~stephan.", {
-      last_run: iso(now - 6 * 24 * 60 * min),
-    }),
+    job(
+      "jb1",
+      "jessica",
+      "Morning brief",
+      "30 8 * * 1-5",
+      "Read my three inboxes and today's calendar, then send me a brief in this week's thread.",
+      {
+        last_run: iso(now - 9 * 60 * min),
+        last_status: "ok · 11 items",
+      },
+    ),
+    job(
+      "jb2",
+      "jessica",
+      "Inbox sweep",
+      "*/30 * * * *",
+      "Archive newsletters and receipts. Flag anything from a client.",
+      {
+        last_run: iso(now - 12 * min),
+        last_status: "ok · archived 23",
+      },
+    ),
+    job(
+      "jb3",
+      "jessica",
+      "Invoice watch",
+      "0 * * * *",
+      "A new invoice arrived. Check it against last month and ask me before paying.",
+      {
+        command: "bin/invoices --new --since 1h",
+        last_run: iso(now - 26 * min),
+        last_status: "ok · 1 new",
+      },
+    ),
+    job(
+      "jb4",
+      "jessica",
+      "Weekly review",
+      "0 16 * * 5",
+      "Draft my weekly review in Todoist and post the summary to ~stephan.",
+      {
+        last_run: iso(now - 6 * 24 * 60 * min),
+      },
+    ),
     job("jb5", "jessica", "Bill reminders", "0 9 * * *", "List bills due in the next 7 days.", {
       enabled: false,
       last_run: iso(now - 4 * 24 * 60 * min),
       last_status: "failed · Todoist timed out",
     }),
-    job("jb6", "stub", "Release check", "0 10 * * *", "Check CI on main and draft release notes if anything merged."),
-    job("jb7", "clem", "Tomorrow's calendar", "0 18 * * *", "Send me tomorrow's calendar and anything that needs a reply."),
-    job("jb8", "ledger", "Bank feed reconcile", "0 6 * * *", "Reconcile yesterday's bank feed in Odoo.", { enabled: false }),
+    job(
+      "jb6",
+      "stub",
+      "Release check",
+      "0 10 * * *",
+      "Check CI on main and draft release notes if anything merged.",
+    ),
+    job(
+      "jb7",
+      "clem",
+      "Tomorrow's calendar",
+      "0 18 * * *",
+      "Send me tomorrow's calendar and anything that needs a reply.",
+    ),
+    job(
+      "jb8",
+      "ledger",
+      "Bank feed reconcile",
+      "0 6 * * *",
+      "Reconcile yesterday's bank feed in Odoo.",
+      { enabled: false },
+    ),
     job("jb9", "exa", "Stale tasks", "0 9 * * 1", "List Kaneo tasks untouched for 30 days."),
-    job("jb10", "olivia", "arXiv digest", "0 7 * * *", "Five new papers on agents, with one line each."),
-    job("jb11", "fitty", "Sunday meal plan", "0 17 * * 0", "Plan the week's meals around the training load.", {
-      last_run: iso(now - 40 * min),
-      last_status: "waiting on an ask",
-    }),
+    job(
+      "jb10",
+      "olivia",
+      "arXiv digest",
+      "0 7 * * *",
+      "Five new papers on agents, with one line each.",
+    ),
+    job(
+      "jb11",
+      "fitty",
+      "Sunday meal plan",
+      "0 17 * * 0",
+      "Plan the week's meals around the training load.",
+      {
+        last_run: iso(now - 40 * min),
+        last_status: "waiting on an ask",
+      },
+    ),
   ]
 
   const mcp = (
@@ -1107,7 +1355,13 @@ export const seed = (now: number): World => {
   const skill = (name: string, description: string) => ({ name, description })
 
   /** A quota window `gone` into a window of `length`, reset when it ends. */
-  const limit = (label: string, percent: number, length: number, gone: number, countdown = false) => ({
+  const limit = (
+    label: string,
+    percent: number,
+    length: number,
+    gone: number,
+    countdown = false,
+  ) => ({
     label,
     percent,
     resetsAt: iso(now + length - gone),
@@ -1120,7 +1374,10 @@ export const seed = (now: number): World => {
   return {
     connected: true,
     fnox: {
-      jessica: { provider: "age", secret: secret("GMAIL_TOKEN", "TODOIST_API_TOKEN", "ODOO_API_KEY") },
+      jessica: {
+        provider: "age",
+        secret: secret("GMAIL_TOKEN", "TODOIST_API_TOKEN", "ODOO_API_KEY"),
+      },
       stub: { provider: "1password", secret: secret("GH_TOKEN", "LINEAR_API_KEY") },
       clem: { provider: "age", secret: {} },
       ledger: { provider: "age", secret: secret("ODOO_API_KEY") },
@@ -1202,8 +1459,18 @@ export const seed = (now: number): World => {
         api: "anthropic",
         key: "op://titan/anthropic/api-key",
         models: [
-          { id: "claude-opus-5-5", contextWindow: 1_000_000, maxOutputTokens: 64_000, reasoning: true },
-          { id: "claude-sonnet-5", contextWindow: 1_000_000, maxOutputTokens: 64_000, reasoning: true },
+          {
+            id: "claude-opus-5-5",
+            contextWindow: 1_000_000,
+            maxOutputTokens: 64_000,
+            reasoning: true,
+          },
+          {
+            id: "claude-sonnet-5",
+            contextWindow: 1_000_000,
+            maxOutputTokens: 64_000,
+            reasoning: true,
+          },
           { id: "claude-haiku-5", contextWindow: 200_000, maxOutputTokens: 32_000 },
         ],
       },
@@ -1225,7 +1492,13 @@ export const seed = (now: number): World => {
         ],
       },
     ],
-    naming: { model: "refuseless/deepseek-v4.1-flash-fast", fallback: "clis", agents: true, terminals: true, test: null },
+    naming: {
+      model: "refuseless/deepseek-v4.1-flash-fast",
+      fallback: "clis",
+      agents: true,
+      terminals: true,
+      test: null,
+    },
     machines: [
       { name: "minime", state: "connected", target: "minime", via: false, temporary: false },
       {
@@ -1263,10 +1536,27 @@ export const seed = (now: number): World => {
         mcp("linear", "http", "https://mcp.linear.app/mcp", "needs-sign-in", "bot"),
         mcp("github", "stdio", "github-mcp-server stdio", "none", "bot"),
       ],
-      clem: [mcp("parley", "stdio", "lasso channel --bot clem", "none", "person"), mcp("calendar", "http", "https://calendar.mcp.claude.com/mcp", "signed-in", "bot")],
-      ledger: [mcp("odoo", "http", "https://odoo.mcp.knowsuchagency.com/mcp", "signed-in", "person")],
-      exa: [mcp("parley", "stdio", "lasso channel --bot exa", "none", "person"), mcp("kaneo", "http", "https://projects.execution.associates/mcp", "signed-in", "bot")],
-      olivia: [mcp("parley", "stdio", "lasso channel --bot olivia", "none", "person"), mcp("browser", "stdio", "chrome-devtools-mcp --browser-url http://127.0.0.1:8090/cdp", "none", "bot")],
+      clem: [
+        mcp("parley", "stdio", "lasso channel --bot clem", "none", "person"),
+        mcp("calendar", "http", "https://calendar.mcp.claude.com/mcp", "signed-in", "bot"),
+      ],
+      ledger: [
+        mcp("odoo", "http", "https://odoo.mcp.knowsuchagency.com/mcp", "signed-in", "person"),
+      ],
+      exa: [
+        mcp("parley", "stdio", "lasso channel --bot exa", "none", "person"),
+        mcp("kaneo", "http", "https://projects.execution.associates/mcp", "signed-in", "bot"),
+      ],
+      olivia: [
+        mcp("parley", "stdio", "lasso channel --bot olivia", "none", "person"),
+        mcp(
+          "browser",
+          "stdio",
+          "chrome-devtools-mcp --browser-url http://127.0.0.1:8090/cdp",
+          "none",
+          "bot",
+        ),
+      ],
       fitty: [
         mcp("parley", "stdio", "lasso channel --bot fitty", "none", "person"),
         mcp("strava", "http", "https://mcp.strava.com/mcp", "needs-sign-in", "bot"),
@@ -1283,7 +1573,9 @@ export const seed = (now: number): World => {
         skill("invoices", "Check an invoice against past months before asking to pay."),
       ],
       stub: [skill("release-notes", "Write release notes from merged pull requests.")],
-      olivia: [skill("paper-summary", "One paragraph per paper, with what it changes for the bots.")],
+      olivia: [
+        skill("paper-summary", "One paragraph per paper, with what it changes for the bots."),
+      ],
       fitty: [skill("meal-plan", "Plan the week's meals around the training load.")],
       harbor: [
         skill("appointments", "Book, move and cancel appointments; never give medical advice."),

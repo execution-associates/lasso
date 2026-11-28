@@ -23,13 +23,20 @@ export const AgentsList = (h: Html.H<AppMessage>, model: AppModel, place: Place)
     h.div.class(bodyClass).children(
       AgentGroups(h, model, place, "page"),
       model.world.parked.length > 0 &&
-        h.section.class("group bg-plate").attr("aria-label", "Parked").children(
-          h.div.class("group-head flex h-8 items-center gap-2 px-page").children(
-            h.span.class("w-gutter flex-none").attr("aria-hidden", "true"),
-            h.span.class("group-name font-mono text-11 tracking-label text-muted").children("Parked"),
+        h.section
+          .class("group bg-plate")
+          .attr("aria-label", "Parked")
+          .children(
+            h.div
+              .class("group-head flex h-8 items-center gap-2 px-page")
+              .children(
+                h.span.class("w-gutter flex-none").attr("aria-hidden", "true"),
+                h.span
+                  .class("group-name font-mono text-11 tracking-label text-muted")
+                  .children("Parked"),
+              ),
+            ParkedRows(h, model, "page"),
           ),
-          ParkedRows(h, model, "page"),
-        ),
     ),
   )
 
@@ -43,5 +50,7 @@ export const BotsList = (h: Html.H<AppMessage>, model: AppModel, place: Place) =
         `${model.world.bots.filter((bot) => bot.held).length} stopped`,
       ],
     }),
-    h.div.class(bodyClass).children(h.div.class("bg-plate py-1").children(BotRows(h, model, place, "page"))),
+    h.div
+      .class(bodyClass)
+      .children(h.div.class("bg-plate py-1").children(BotRows(h, model, place, "page"))),
   )

@@ -40,7 +40,11 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
   const linkClass = cx(
     "row-link grid items-center gap-x-2 no-underline",
     gutter ? "grid-row" : "grid-row-bare",
-    o.child ? "min-h-child max-md:min-h-touch" : two ? "min-h-row-2 py-1 max-md:min-h-touch-2" : "min-h-row max-md:min-h-touch",
+    o.child
+      ? "min-h-child max-md:min-h-touch"
+      : two
+        ? "min-h-row-2 py-1 max-md:min-h-touch-2"
+        : "min-h-row max-md:min-h-touch",
     page ? "px-page" : "px-2",
     hasActions && "pointer-coarse:pr-actions max-md:pr-actions",
     o.here ? "bg-here text-strong" : "text-ink hover:bg-hover",
@@ -52,20 +56,31 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
       .class(
         "row-title truncate-1",
         o.mono || o.child ? "font-mono text-12" : "text-13",
-        o.child ? "flex items-center gap-1 text-muted" : o.titleTone === "strong" ? "font-medium text-strong" : o.titleTone === "muted" ? "text-muted" : "",
+        o.child
+          ? "flex items-center gap-1 text-muted"
+          : o.titleTone === "strong"
+            ? "font-medium text-strong"
+            : o.titleTone === "muted"
+              ? "text-muted"
+              : "",
       )
       .children(o.title),
     o.meta !== undefined && o.meta !== false
       ? h.span
           .class(
             "row-end justify-self-end font-mono text-11 text-muted whitespace-nowrap",
-            hasActions && "group-hover/row:invisible group-focus-within/row:invisible pointer-coarse:visible max-md:visible",
+            hasActions &&
+              "group-hover/row:invisible group-focus-within/row:invisible pointer-coarse:visible max-md:visible",
           )
           .children(o.meta)
       : h.span.children(),
     two
       ? h.span
-          .class("row-ask truncate-1 text-12", gutter ? "col-start-3" : "col-start-2", o.secondTone === "muted" ? "text-muted" : "text-accent")
+          .class(
+            "row-ask truncate-1 text-12",
+            gutter ? "col-start-3" : "col-start-2",
+            o.secondTone === "muted" ? "text-muted" : "text-accent",
+          )
           .children(o.second)
       : false,
   ]
@@ -76,14 +91,19 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
         .attr("aria-current", o.here ? "page" : undefined)
         .attr("title", o.titleText)
         .children(...cells)
-    : h.div.class(linkClass).attr("title", o.titleText).children(...cells)
+    : h.div
+        .class(linkClass)
+        .attr("title", o.titleText)
+        .children(...cells)
   const li = h.li
     .key(o.key)
     .class("row", o.hook ?? false, "group/row relative")
     .children(
       link,
       gutter && typeof o.gutter === "object"
-        ? h.span.class("row-fold-slot absolute top-px", page ? "left-1 md:left-2" : "left-0").children(o.gutter.fold)
+        ? h.span
+            .class("row-fold-slot absolute top-px", page ? "left-1 md:left-2" : "left-0")
+            .children(o.gutter.fold)
         : false,
       hasActions
         ? h.span
@@ -94,15 +114,22 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
             .children(o.actions)
         : false,
     )
-  return o.context ? li.on("contextmenu", ({ x, y }) => o.context!(x, y), { preventDefault: true }) : li
+  return o.context
+    ? li.on("contextmenu", ({ x, y }) => o.context!(x, y), { preventDefault: true })
+    : li
 }
 
 /** Rows under one another; `divided` draws a hairline between them. */
-export const List = <M>(h: Html.H<M>, options: { readonly divided?: boolean; readonly hook?: string; readonly label?: string }, ...rows: View.Children<M, never>) =>
+export const List = <M>(
+  h: Html.H<M>,
+  options: { readonly divided?: boolean; readonly hook?: string; readonly label?: string },
+  ...rows: View.Children<M, never>
+) =>
   h.ul
     .class(options.hook ?? "rows", "flex flex-col", options.divided ? "divide-y divide-line" : "")
     .attr("aria-label", options.label)
     .children(rows)
 
 /** A row's fold chevron: a 32 by 28px target over the 16px gutter, turned down when open. */
-export const rowFoldClass = "row-fold grid h-control w-8 place-items-center text-muted hover:text-accent"
+export const rowFoldClass =
+  "row-fold grid h-control w-8 place-items-center text-muted hover:text-accent"

@@ -32,54 +32,86 @@ const Diff = (h: Html.H<AppMessage>, change: FileChange) =>
     .children(DiffTable(h, change.diff, "−"))
 
 /** The Changes tab: the files the agent changed, and the selected one's diff. */
-export const Changes = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, detail: AgentDetail | undefined) => {
+export const Changes = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  terminal: Terminal,
+  detail: AgentDetail | undefined,
+) => {
   const id = idOf(terminal)
   const files = detail?.files ?? []
   if (files.length === 0) {
-    return h.div.class("changes-empty px-page py-6").children(h.p.class("empty text-13 text-muted").children("No changes in its folder."))
+    return h.div
+      .class("changes-empty px-page py-6")
+      .children(h.p.class("empty text-13 text-muted").children("No changes in its folder."))
   }
   const picked = files.find((file) => file.path === model.files[id]) ?? files[0]!
   const added = files.reduce((sum, file) => sum + file.added, 0)
   const removed = files.reduce((sum, file) => sum + file.removed, 0)
   return h.div.class("changes flex min-h-0 flex-1 flex-col bg-plate").children(
     h.div.class("changes-files max-h-1/3 flex-none overflow-auto border-b border-line").children(
-      h.div.class("changes-summary flex items-center gap-3 border-b border-line px-page py-2").children(
-        h.span.class("label font-label text-11 tracking-label text-muted").children(`${files.length} files`),
-        Counts(h, added, removed, "−"),
-        detail?.dirty
-          ? Tag(h, "Uncommitted", { tone: "accent" }).class("ml-auto")
-          : Tag(h, "Committed", { hook: "tag tag-quiet" }).class("ml-auto"),
-      ),
-      h.ul.class("files").attr("role", "listbox").attr("aria-label", "Changed files").children(
-        files.map((file) =>
-          h.li.key(file.path).children(
-            h.button
-              .class(
-                "file flex w-full cursor-pointer items-baseline gap-3 border-b border-line px-page py-2 text-left font-mono text-12",
-                file.path === picked.path ? "file-on bg-here text-strong" : "text-ink hover:bg-hover",
-              )
-              .attr("type", "button")
-              .attr("role", "option")
-              .attr("aria-selected", file.path === picked.path ? "true" : "false")
-              .on("click", AppMessage.PickedFile({ id, path: file.path }))
-              .children(
-                h.span.class("file-status w-2 flex-none text-muted").attr("title", file.status).children(statusText[file.status]),
-                h.span.class("file-path min-w-0 flex-1 wrap-anywhere").children(
-                  h.span.class("file-dir text-muted").children(file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/") + 1) : ""),
-                  file.path.slice(file.path.lastIndexOf("/") + 1),
+      h.div
+        .class("changes-summary flex items-center gap-3 border-b border-line px-page py-2")
+        .children(
+          h.span
+            .class("label font-label text-11 tracking-label text-muted")
+            .children(`${files.length} files`),
+          Counts(h, added, removed, "−"),
+          detail?.dirty
+            ? Tag(h, "Uncommitted", { tone: "accent" }).class("ml-auto")
+            : Tag(h, "Committed", { hook: "tag tag-quiet" }).class("ml-auto"),
+        ),
+      h.ul
+        .class("files")
+        .attr("role", "listbox")
+        .attr("aria-label", "Changed files")
+        .children(
+          files.map((file) =>
+            h.li.key(file.path).children(
+              h.button
+                .class(
+                  "file flex w-full cursor-pointer items-baseline gap-3 border-b border-line px-page py-2 text-left font-mono text-12",
+                  file.path === picked.path
+                    ? "file-on bg-here text-strong"
+                    : "text-ink hover:bg-hover",
+                )
+                .attr("type", "button")
+                .attr("role", "option")
+                .attr("aria-selected", file.path === picked.path ? "true" : "false")
+                .on("click", AppMessage.PickedFile({ id, path: file.path }))
+                .children(
+                  h.span
+                    .class("file-status w-2 flex-none text-muted")
+                    .attr("title", file.status)
+                    .children(statusText[file.status]),
+                  h.span
+                    .class("file-path min-w-0 flex-1 wrap-anywhere")
+                    .children(
+                      h.span
+                        .class("file-dir text-muted")
+                        .children(
+                          file.path.includes("/")
+                            ? file.path.slice(0, file.path.lastIndexOf("/") + 1)
+                            : "",
+                        ),
+                      file.path.slice(file.path.lastIndexOf("/") + 1),
+                    ),
+                  h.span
+                    .class("file-counts flex flex-none gap-2")
+                    .children(Counts(h, file.added, file.removed, "−")),
                 ),
-                h.span.class("file-counts flex flex-none gap-2").children(Counts(h, file.added, file.removed, "−")),
-              ),
+            ),
           ),
         ),
+    ),
+    h.div
+      .class("changes-diff flex min-h-0 flex-1 flex-col bg-stage")
+      .children(
+        h.div
+          .class("changes-diff-head border-b border-line px-page py-2 text-strong wrap-anywhere")
+          .children(h.span.class("mono font-mono text-12").children(picked.path)),
+        Diff(h, picked),
       ),
-    ),
-    h.div.class("changes-diff flex min-h-0 flex-1 flex-col bg-stage").children(
-      h.div
-        .class("changes-diff-head border-b border-line px-page py-2 text-strong wrap-anywhere")
-        .children(h.span.class("mono font-mono text-12").children(picked.path)),
-      Diff(h, picked),
-    ),
   )
 }
 
@@ -88,7 +120,12 @@ export const Changes = (h: Html.H<AppMessage>, model: AppModel, terminal: Termin
  * runs, a "Changes" toggle and the menu. The changes open beside the
  * terminal where there is room (a container query), else in its place.
  */
-export const AgentView = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, tab: AgentTab) => {
+export const AgentView = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  terminal: Terminal,
+  tab: AgentTab,
+) => {
   const id = idOf(terminal)
   const detail = model.world.details[terminal.address]
   const machine = machineOf(terminal.address) ?? "titan"
@@ -137,9 +174,19 @@ export const AgentView = (h: Html.H<AppMessage>, model: AppModel, terminal: Term
           .attr("title", "Open a shell beside this terminal (⌘D)")
           .on("click", AppMessage.ClickedSplit({ id })),
         // The wide ⋯ carries the menu; folded below 520px, its twin also carries Changes and Split.
-        MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) => AppMessage.OpenedMenu({ target: `agent:${id}`, x, y }), cx("more-wide", foldClass)),
+        MoreButton(
+          h,
+          `More for ${titleOf(terminal)}`,
+          (x, y) => AppMessage.OpenedMenu({ target: `agent:${id}`, x, y }),
+          cx("more-wide", foldClass),
+        ),
         // The folded ⋯ shows only when the header has folded.
-        MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) => AppMessage.OpenedMenu({ target: `agentf:${id}`, x, y }), `more-fold ${unfoldClass}`),
+        MoreButton(
+          h,
+          `More for ${titleOf(terminal)}`,
+          (x, y) => AppMessage.OpenedMenu({ target: `agentf:${id}`, x, y }),
+          `more-fold ${unfoldClass}`,
+        ),
       ],
     }),
     AgentWork(
@@ -149,7 +196,10 @@ export const AgentView = (h: Html.H<AppMessage>, model: AppModel, terminal: Term
       changes &&
         h.aside
           // Beside the terminal where the main area is 1200px or wider, else in its place.
-          .class("work-side flex min-w-0 flex-1 flex-col", wide && "resize-x overflow-hidden border-l border-line")
+          .class(
+            "work-side flex min-w-0 flex-1 flex-col",
+            wide && "resize-x overflow-hidden border-l border-line",
+          )
           .attr("aria-label", "Changes")
           .children(Changes(h, model, terminal, detail)),
     ),

@@ -13,11 +13,14 @@ export const buttonClass = (kind: ButtonKind = "secondary", pressed = false) =>
     "inline-flex flex-none items-center justify-center gap-2 whitespace-nowrap font-sans font-medium cursor-pointer",
     "disabled:cursor-default disabled:opacity-50",
     kind !== "link" && "h-control border text-12",
-    kind === "primary" && "border-strong bg-strong px-3 text-surface enabled:hover:border-accent enabled:hover:bg-accent",
-    kind === "secondary" && "border-faint px-3 text-ink enabled:hover:border-outline enabled:hover:text-strong",
+    kind === "primary" &&
+      "border-strong bg-strong px-3 text-surface enabled:hover:border-accent enabled:hover:bg-accent",
+    kind === "secondary" &&
+      "border-faint px-3 text-ink enabled:hover:border-outline enabled:hover:text-strong",
     kind === "quiet" && "border-transparent px-2 text-muted enabled:hover:text-strong",
     kind === "icon" && "size-control border-faint p-0 text-ink enabled:hover:text-accent",
-    kind === "link" && "p-0 text-12 text-muted underline decoration-faint underline-offset-4 hover:text-accent hover:decoration-current",
+    kind === "link" &&
+      "p-0 text-12 text-muted underline decoration-faint underline-offset-4 hover:text-accent hover:decoration-current",
     pressed && "bg-here text-strong",
   )
 
@@ -34,7 +37,10 @@ export interface ButtonOptions<M> {
   readonly ariaLabel?: string
 }
 
-const content = <M>(h: Html.H<M>, options: ButtonOptions<M>): ReadonlyArray<View.Input<M, never>> => [
+const content = <M>(
+  h: Html.H<M>,
+  options: ButtonOptions<M>,
+): ReadonlyArray<View.Input<M, never>> => [
   options.icon ? Icon(h, options.icon) : false,
   options.label ?? false,
   options.badge ? Badge(h, options.badge.text, options.badge.tone, "button-badge") : false,
@@ -45,14 +51,24 @@ export const Button = <M>(h: Html.H<M>, options: ButtonOptions<M>) =>
     .class(options.hook ?? false, buttonClass(options.kind, options.pressed === true))
     .attr("type", options.type ?? "button")
     .attr("aria-label", options.ariaLabel)
-    .attr("aria-pressed", options.pressed === undefined ? undefined : options.pressed ? "true" : "false")
+    .attr(
+      "aria-pressed",
+      options.pressed === undefined ? undefined : options.pressed ? "true" : "false",
+    )
     .children(...content(h, options))
 
 /** A link drawn as a button (a toggle that navigates, an "Open"). */
 export const ButtonLink = <M>(h: Html.H<M>, href: string, options: ButtonOptions<M>) =>
   h.a
-    .class(options.hook ?? false, buttonClass(options.kind, options.pressed === true), "no-underline")
+    .class(
+      options.hook ?? false,
+      buttonClass(options.kind, options.pressed === true),
+      "no-underline",
+    )
     .attr("href", href)
     .attr("aria-label", options.ariaLabel)
-    .attr("aria-pressed", options.pressed === undefined ? undefined : options.pressed ? "true" : "false")
+    .attr(
+      "aria-pressed",
+      options.pressed === undefined ? undefined : options.pressed ? "true" : "false",
+    )
     .children(...content(h, options))

@@ -30,6 +30,7 @@ import {
   botsRoute,
   href,
   nowRoute,
+  parkedRoute,
   type Place,
   settingsRoute,
 } from "../routes.ts"
@@ -275,13 +276,21 @@ export const BotRows = (
   )
 
 /** The parked agents, each with its Resume, which takes the time's place on hover (always on touch). */
-export const ParkedRows = (h: Html.H<AppMessage>, model: AppModel, inset: Inset = "rail") =>
+export const ParkedRows = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  inset: Inset = "rail",
+  place?: Place,
+) =>
   List(
     h,
     { hook: "rows" },
     ...model.world.parked.map((parked) =>
       Row(h, {
         key: String(parked.id),
+        // Its page shows its conversation without resuming it.
+        href: href(parkedRoute(parked.id)),
+        here: place?.kind === "parked" && place.id === parked.id,
         mark: Mark(h, "quiet"),
         title: parked.title,
         titleText: `${parked.title}: ${parked.summary ?? ""}`,
@@ -463,7 +472,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             section(
               "Parked",
               SectionHead(h, model, "parked", "Parked", model.world.parked.length),
-              ParkedRows(h, model),
+              ParkedRows(h, model, "rail", place),
             ),
         ),
       h.div
@@ -555,14 +564,13 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel) => {
     )
 }
 
-/** Below 860px: Now, Bots, Agents and Settings along the bottom, 56px; hidden inside an agent or a bot. */
+/** Below 860px: Now, Bots, Agents and Settings along the bottom, 56px, on every page, so any page can reach the others. */
 export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
   const botsNeed = model.world.bots.filter(
     (bot) => botState(model.world, bot) === "needs-you",
   ).length
   const agentsNeed = agents(model.world).filter((t) => attention(t) === "needs-you").length
-  const inside = place.kind === "agent" || place.kind === "bot"
   const tab = (to: string, label: string, on: boolean, count: number) =>
     h.a
       .class(
@@ -581,10 +589,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
           : false,
       )
   return h.nav
-    .class(
-      "tabbar hidden flex-none grid-cols-4 border-t border-faint bg-plate-deep",
-      !inside && "max-md:grid",
-    )
+    .class("tabbar hidden flex-none grid-cols-4 border-t border-faint bg-plate-deep max-md:grid")
     .attr("aria-label", "Sections")
     .style({ paddingBottom: "env(safe-area-inset-bottom)" })
     .children(

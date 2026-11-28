@@ -114,30 +114,34 @@ export const Palette = Html.component({
       .modal(true)
       .on("cancel", PaletteMessage.Cancelled())
       .children(
-        h.div.class("palette-field flex flex-none items-center gap-3 border-b border-line pr-3").children(
-          h.input
-            .ref(Field)
-            .class("palette-input min-w-0 flex-1 bg-transparent px-4 py-3 text-16 text-strong placeholder:text-muted focus:outline-none")
-            .attr("type", "text")
-            .attr("role", "combobox")
-            .attr("aria-expanded", "true")
-            .attr("aria-controls", h.id("results"))
-            .attr("aria-activedescendant", shown.length > 0 ? h.id(`r${model.index}`) : undefined)
-            .attr("autocomplete", "off")
-            .attr("spellcheck", "false")
-            .attr("placeholder", "Jump to an agent, a bot, a setting…")
-            .value(model.query)
-            .on("input", ({ value }) => PaletteMessage.UpdatedQuery({ value }))
-            .on(
-              "keydown",
-              ({ key }) =>
-                key === "ArrowDown" || key === "ArrowUp" || key === "Enter" || key === "Escape"
-                  ? PaletteMessage.PressedKey({ key })
-                  : undefined,
-              { preventDefault: true },
-            ),
-          h.kbd.class("palette-esc").children("esc"),
-        ),
+        h.div
+          .class("palette-field flex flex-none items-center gap-3 border-b border-line pr-3")
+          .children(
+            h.input
+              .ref(Field)
+              .class(
+                "palette-input min-w-0 flex-1 bg-transparent px-4 py-3 text-16 text-strong placeholder:text-muted focus:outline-none",
+              )
+              .attr("type", "text")
+              .attr("role", "combobox")
+              .attr("aria-expanded", "true")
+              .attr("aria-controls", h.id("results"))
+              .attr("aria-activedescendant", shown.length > 0 ? h.id(`r${model.index}`) : undefined)
+              .attr("autocomplete", "off")
+              .attr("spellcheck", "false")
+              .attr("placeholder", "Jump to an agent, a bot, a setting…")
+              .value(model.query)
+              .on("input", ({ value }) => PaletteMessage.UpdatedQuery({ value }))
+              .on(
+                "keydown",
+                ({ key }) =>
+                  key === "ArrowDown" || key === "ArrowUp" || key === "Enter" || key === "Escape"
+                    ? PaletteMessage.PressedKey({ key })
+                    : undefined,
+                { preventDefault: true },
+              ),
+            h.kbd.class("palette-esc").children("esc"),
+          ),
         h.ul
           .class("palette-list min-h-0 flex-1 overflow-y-auto py-1")
           .id(h.id("results"))
@@ -148,7 +152,12 @@ export const Palette = Html.component({
               : shown.flatMap((item, index) => {
                   const head =
                     item.group !== group
-                      ? [h.li.class("palette-group px-4 pb-1 pt-2 text-12 text-muted").attr("role", "presentation").children(item.group)]
+                      ? [
+                          h.li
+                            .class("palette-group px-4 pb-1 pt-2 text-12 text-muted")
+                            .attr("role", "presentation")
+                            .children(item.group),
+                        ]
                       : []
                   group = item.group
                   return [
@@ -164,14 +173,23 @@ export const Palette = Html.component({
                       .on("pointermove", PaletteMessage.HoveredItem({ index }))
                       .on("click", PaletteMessage.ClickedItem({ id: item.id }))
                       .children(
-                        h.span.class("palette-label max-w-3/5 flex-none truncate-1", index === model.index ? "text-accent" : "text-strong").children(item.label),
-                        h.span.class("palette-hint min-w-0 truncate-1 text-12 text-muted").children(item.hint),
+                        h.span
+                          .class(
+                            "palette-label max-w-3/5 flex-none truncate-1",
+                            index === model.index ? "text-accent" : "text-strong",
+                          )
+                          .children(item.label),
+                        h.span
+                          .class("palette-hint min-w-0 truncate-1 text-12 text-muted")
+                          .children(item.hint),
                       ),
                   ]
                 }),
           ),
         h.div
-          .class("palette-foot flex flex-none flex-wrap gap-4 border-t border-line px-4 py-2 text-12 text-muted")
+          .class(
+            "palette-foot flex flex-none flex-wrap gap-4 border-t border-line px-4 py-2 text-12 text-muted",
+          )
           .children(
             h.span.children(h.kbd.children("Arrows"), " move"),
             h.span.children(h.kbd.children("Enter"), " opens"),

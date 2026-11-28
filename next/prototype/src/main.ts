@@ -11,7 +11,9 @@ import { AppRoute } from "./routes.ts"
 // `BrowserRouter.layer({ routes: AppRoute })` and paths in the URL.
 AppRoute.setBase("#")
 
-const props = Router.currentRoute(AppRoute).pipe(Effect.map((route) => ({ route, now: Date.now() })))
+const props = Router.currentRoute(AppRoute).pipe(
+  Effect.map((route) => ({ route, now: Date.now() })),
+)
 
 const Main = BrowserHost.mount(App, props, document.getElementById("app")!).pipe(
   Layer.provide(

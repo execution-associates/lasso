@@ -1,5 +1,12 @@
 import type { Html } from "@effect/ui/html"
-import { contrast, editableRoles, legibleMuted, exportTheme, themeVars, type ThemeDef } from "../domain/themes.ts"
+import {
+  contrast,
+  editableRoles,
+  legibleMuted,
+  exportTheme,
+  themeVars,
+  type ThemeDef,
+} from "../domain/themes.ts"
 import { AppMessage } from "../messages.ts"
 import { activeTheme, allThemes, type AppModel, draftOf, prefsOf, themeById } from "../model.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
@@ -35,43 +42,76 @@ const Preview = (h: Html.H<AppMessage>, model: AppModel, theme: ThemeDef) => {
   const live = activeTheme(model).id === theme.id && prefs.texture !== "off"
   const scrim = `color-mix(in srgb, ${theme.ui.panelBg} ${Math.round(prefs.dim * 100)}%, transparent)`
   return h.div
-    .class("preview grid overflow-hidden border border-line bg-surface bg-cover bg-center text-ink", live && "preview-live ground")
+    .class(
+      "preview grid overflow-hidden border border-line bg-surface bg-cover bg-center text-ink",
+      live && "preview-live ground",
+    )
     .attr("aria-hidden", "true")
     .style({
       ...themeVars(theme),
       gridTemplateColumns: "30% 1fr",
       height: "130px",
-      backgroundImage: wallpaper ? `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.thumb}")` : undefined,
+      backgroundImage: wallpaper
+        ? `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.thumb}")`
+        : undefined,
     })
     .children(
-      h.div.class("preview-rail flex flex-col gap-1 border-r border-line bg-surface-deep px-1 py-2").children(
-        h.span.class("preview-word font-display text-11 font-extrabold tracking-label text-strong").children("LASSO"),
-        bar(h, "preview-row preview-row-on", "bg-ink", "80%", "5px"),
-        bar(h, "preview-row", "bg-input", "80%", "5px"),
-        bar(h, "preview-row preview-row-asks", "bg-accent", "60%", "5px"),
-        bar(h, "preview-row", "bg-input", "80%", "5px"),
-      ),
-      h.div.class("preview-main flex min-w-0 flex-col gap-1 p-2").children(
-        h.span.class("preview-title overflow-hidden whitespace-nowrap font-display text-12 font-bold text-strong").children("Two things need you."),
-        h.div.class("preview-card flex flex-col gap-1 border border-faint bg-surface-deep p-1").children(
-          bar(h, "preview-line", "bg-outline", "100%", "4px"),
-          bar(h, "preview-line preview-line-short", "bg-muted/70", "60%", "4px"),
-          h.span.class("preview-chips flex gap-1").children(
-            bar(h, "preview-chip-primary", "border border-outline bg-strong", "26px", "8px"),
-            bar(h, "preview-chip", "border border-outline", "26px", "8px"),
-          ),
+      h.div
+        .class("preview-rail flex flex-col gap-1 border-r border-line bg-surface-deep px-1 py-2")
+        .children(
+          h.span
+            .class("preview-word font-display text-11 font-extrabold tracking-label text-strong")
+            .children("LASSO"),
+          bar(h, "preview-row preview-row-on", "bg-ink", "80%", "5px"),
+          bar(h, "preview-row", "bg-input", "80%", "5px"),
+          bar(h, "preview-row preview-row-asks", "bg-accent", "60%", "5px"),
+          bar(h, "preview-row", "bg-input", "80%", "5px"),
         ),
-        h.div.class("preview-term mt-auto flex gap-1 border border-line bg-stage p-1").children(
-          [theme.ansi.green, theme.ansi.yellow, theme.ansi.red, theme.ansi.blue, theme.ansi.magenta, theme.ansi.cyan].map((colour, i) =>
-            h.span.key(String(i)).class("preview-ansi block").style({ width: "10px", height: "6px", background: colour }),
-          ),
+      h.div
+        .class("preview-main flex min-w-0 flex-col gap-1 p-2")
+        .children(
+          h.span
+            .class(
+              "preview-title overflow-hidden whitespace-nowrap font-display text-12 font-bold text-strong",
+            )
+            .children("Two things need you."),
+          h.div
+            .class("preview-card flex flex-col gap-1 border border-faint bg-surface-deep p-1")
+            .children(
+              bar(h, "preview-line", "bg-outline", "100%", "4px"),
+              bar(h, "preview-line preview-line-short", "bg-muted/70", "60%", "4px"),
+              h.span
+                .class("preview-chips flex gap-1")
+                .children(
+                  bar(h, "preview-chip-primary", "border border-outline bg-strong", "26px", "8px"),
+                  bar(h, "preview-chip", "border border-outline", "26px", "8px"),
+                ),
+            ),
+          h.div
+            .class("preview-term mt-auto flex gap-1 border border-line bg-stage p-1")
+            .children(
+              [
+                theme.ansi.green,
+                theme.ansi.yellow,
+                theme.ansi.red,
+                theme.ansi.blue,
+                theme.ansi.magenta,
+                theme.ansi.cyan,
+              ].map((colour, i) =>
+                h.span
+                  .key(String(i))
+                  .class("preview-ansi block")
+                  .style({ width: "10px", height: "6px", background: colour }),
+              ),
+            ),
         ),
-      ),
     )
 }
 
 const ratio = (h: Html.H<AppMessage>, label: string, value: number, needs: number) =>
-  h.span.class("ratio whitespace-nowrap", value < needs && "ratio-low text-bad").children(`${label} ${value.toFixed(1)}:1`)
+  h.span
+    .class("ratio whitespace-nowrap", value < needs && "ratio-low text-bad")
+    .children(`${label} ${value.toFixed(1)}:1`)
 
 /**
  * Settings › Appearance: System, Light or Dark and the theme for each; every
@@ -88,7 +128,11 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
   const pick = (scheme: "light" | "dark") =>
     FormRow(
       h,
-      { label: scheme === "light" ? "Light theme" : "Dark theme", for: `theme-${scheme}`, hook: "appearance-pick" },
+      {
+        label: scheme === "light" ? "Light theme" : "Dark theme",
+        for: `theme-${scheme}`,
+        hook: "appearance-pick",
+      },
       h.select
         .id(`theme-${scheme}`)
         .class(fieldClass("max-w-field"))
@@ -96,7 +140,13 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
         .children(
           themes
             .filter((theme) => theme.scheme === scheme)
-            .map((theme) => h.option.key(theme.id).attr("value", theme.id).selected((scheme === "light" ? a.light : a.dark) === theme.id).children(theme.name)),
+            .map((theme) =>
+              h.option
+                .key(theme.id)
+                .attr("value", theme.id)
+                .selected((scheme === "light" ? a.light : a.dark) === theme.id)
+                .children(theme.name),
+            ),
         ),
     )
   const backdrop = (on: boolean) =>
@@ -109,7 +159,10 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
     h,
     Panel(
       h,
-      { title: "Appearance", description: "System follows this device's light or dark setting. ⌘⇧L cycles." },
+      {
+        title: "Appearance",
+        description: "System follows this device's light or dark setting. ⌘⇧L cycles.",
+      },
       Form(
         h,
         FormRow(
@@ -117,7 +170,11 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
           { label: "Mode" },
           Segmented(h, {
             label: "Appearance",
-            items: modes.map((mode) => ({ label: mode.label, on: a.mode === mode.id, message: AppMessage.PickedMode({ mode: mode.id }) })),
+            items: modes.map((mode) => ({
+              label: mode.label,
+              on: a.mode === mode.id,
+              message: AppMessage.PickedMode({ mode: mode.id }),
+            })),
           }),
         ),
         pick("light"),
@@ -126,11 +183,18 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
     ),
     Panel(
       h,
-      { title: "Themes", description: "Custom themes live in this prototype's memory; the real app keeps them on the server." },
+      {
+        title: "Themes",
+        description:
+          "Custom themes live in this prototype's memory; the real app keeps them on the server.",
+      },
       h.div.class("theme-cards grid grid-cols-3 gap-3 @max-dialog/panel:grid-cols-2").children(
         themes.map((theme) => {
           const on = theme.id === card.id
-          const used = [a.light === theme.id ? "light" : "", a.dark === theme.id ? "dark" : ""].filter((one) => one !== "")
+          const used = [
+            a.light === theme.id ? "light" : "",
+            a.dark === theme.id ? "dark" : "",
+          ].filter((one) => one !== "")
           return h.button
             .key(theme.id)
             .class(
@@ -142,14 +206,20 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
             .on("click", AppMessage.SelectedThemeCard({ id: theme.id }))
             .children(
               Preview(h, model, theme),
-              h.span.class("flex min-w-0 flex-col").children(
-                h.span.class("theme-card-name truncate-1 text-13 font-medium text-strong").children(theme.name),
-                h.span.class("theme-card-meta text-12 text-muted").children(
-                  theme.scheme === "light" ? "Light" : "Dark",
-                  used.length > 0 ? ` · used for ${used.join(" and ")}` : "",
-                  theme.builtIn ? "" : " · custom",
+              h.span
+                .class("flex min-w-0 flex-col")
+                .children(
+                  h.span
+                    .class("theme-card-name truncate-1 text-13 font-medium text-strong")
+                    .children(theme.name),
+                  h.span
+                    .class("theme-card-meta text-12 text-muted")
+                    .children(
+                      theme.scheme === "light" ? "Light" : "Dark",
+                      used.length > 0 ? ` · used for ${used.join(" and ")}` : "",
+                      theme.builtIn ? "" : " · custom",
+                    ),
                 ),
-              ),
             )
         }),
       ),
@@ -160,9 +230,19 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
         title: card.name,
         hook: "setup-section theme-detail",
         actions: [
-          Button(h, { kind: "link", label: `Use for ${card.scheme}` }).on("click", AppMessage.PickedSchemeTheme({ scheme: card.scheme, id: card.id })),
-          Button(h, { kind: "link", label: "Duplicate and edit" }).on("click", AppMessage.DuplicatedTheme({ id: card.id })),
-          !card.builtIn && Button(h, { kind: "link", label: "Delete" }).on("click", AppMessage.DeletedTheme({ id: card.id })),
+          Button(h, { kind: "link", label: `Use for ${card.scheme}` }).on(
+            "click",
+            AppMessage.PickedSchemeTheme({ scheme: card.scheme, id: card.id }),
+          ),
+          Button(h, { kind: "link", label: "Duplicate and edit" }).on(
+            "click",
+            AppMessage.DuplicatedTheme({ id: card.id }),
+          ),
+          !card.builtIn &&
+            Button(h, { kind: "link", label: "Delete" }).on(
+              "click",
+              AppMessage.DeletedTheme({ id: card.id }),
+            ),
         ],
       },
       Form(
@@ -170,12 +250,14 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
         FormRow(
           h,
           { label: "Contrast" },
-          h.span.class("contrast flex flex-wrap gap-x-4 gap-y-1 font-mono text-11 text-muted").children(
-            ratio(h, "Text", contrast(card.ui.text, card.ui.panelBg), 4.5),
-            ratio(h, "Muted", contrast(legibleMuted(card), card.ui.panelBg), 4.5),
-            ratio(h, "Accent", contrast(card.ui.accent, card.ui.panelBg), 4.5),
-            ratio(h, "Text on rail", contrast(card.ui.text, card.ui.surfaceDim), 4.5),
-          ),
+          h.span
+            .class("contrast flex flex-wrap gap-x-4 gap-y-1 font-mono text-11 text-muted")
+            .children(
+              ratio(h, "Text", contrast(card.ui.text, card.ui.panelBg), 4.5),
+              ratio(h, "Muted", contrast(legibleMuted(card), card.ui.panelBg), 4.5),
+              ratio(h, "Accent", contrast(card.ui.accent, card.ui.panelBg), 4.5),
+              ratio(h, "Text on rail", contrast(card.ui.text, card.ui.surfaceDim), 4.5),
+            ),
         ),
         FormRow(
           h,
@@ -198,35 +280,41 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
         FormRow(
           h,
           { label: "Backdrop" },
-          h.div.class("backdrops flex flex-wrap gap-3 py-1").attr("role", "radiogroup").attr("aria-label", "Backdrop").children(
-            h.button
-              .class(backdrop(prefs.backdrop === "none"), "backdrop-none")
-              .attr("type", "button")
-              .attr("role", "radio")
-              .attr("aria-checked", prefs.backdrop === "none" ? "true" : "false")
-              .style(swatchSize)
-              .on("click", AppMessage.PickedBackdrop({ id: card.id, backdrop: "none" }))
-              .children("None"),
-            card.wallpapers.map((wallpaper) =>
+          h.div
+            .class("backdrops flex flex-wrap gap-3 py-1")
+            .attr("role", "radiogroup")
+            .attr("aria-label", "Backdrop")
+            .children(
               h.button
-                .key(wallpaper.id)
-                .class(backdrop(prefs.backdrop === wallpaper.id))
+                .class(backdrop(prefs.backdrop === "none"), "backdrop-none")
                 .attr("type", "button")
                 .attr("role", "radio")
-                .attr("aria-checked", prefs.backdrop === wallpaper.id ? "true" : "false")
-                .attr("aria-label", wallpaper.label)
-                .attr("title", wallpaper.label)
-                .style({ ...swatchSize, backgroundImage: `url("${wallpaper.thumb}")` })
-                .on("click", AppMessage.PickedBackdrop({ id: card.id, backdrop: wallpaper.id })),
+                .attr("aria-checked", prefs.backdrop === "none" ? "true" : "false")
+                .style(swatchSize)
+                .on("click", AppMessage.PickedBackdrop({ id: card.id, backdrop: "none" }))
+                .children("None"),
+              card.wallpapers.map((wallpaper) =>
+                h.button
+                  .key(wallpaper.id)
+                  .class(backdrop(prefs.backdrop === wallpaper.id))
+                  .attr("type", "button")
+                  .attr("role", "radio")
+                  .attr("aria-checked", prefs.backdrop === wallpaper.id ? "true" : "false")
+                  .attr("aria-label", wallpaper.label)
+                  .attr("title", wallpaper.label)
+                  .style({ ...swatchSize, backgroundImage: `url("${wallpaper.thumb}")` })
+                  .on("click", AppMessage.PickedBackdrop({ id: card.id, backdrop: wallpaper.id })),
+              ),
             ),
-          ),
         ),
         FormRow(
           h,
           { label: "Dimming", for: "dim", hook: "dim-row" },
           h.input
             .id("dim")
-            .class("dim w-label max-w-full cursor-pointer accent-accent disabled:cursor-default disabled:opacity-50")
+            .class(
+              "dim w-label max-w-full cursor-pointer accent-accent disabled:cursor-default disabled:opacity-50",
+            )
             .attr("type", "range")
             .attr("min", "0")
             .attr("max", "95")
@@ -234,51 +322,89 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
             .attr("aria-valuetext", `${Math.round(prefs.dim * 100)}%`)
             .value(String(Math.round(prefs.dim * 100)))
             .disabled(prefs.backdrop === "none")
-            .on("input", ({ value }) => AppMessage.ChangedDim({ id: card.id, dim: Number(value) / 100 })),
-          h.span.class("font-mono text-12 text-strong tabular").children(`${Math.round(prefs.dim * 100)}%`),
+            .on("input", ({ value }) =>
+              AppMessage.ChangedDim({ id: card.id, dim: Number(value) / 100 }),
+            ),
+          h.span
+            .class("font-mono text-12 text-strong tabular")
+            .children(`${Math.round(prefs.dim * 100)}%`),
           Hint(h, "The wash between the picture and what you read."),
         ),
       ),
       editing &&
-        h.div.class("theme-editor flex flex-col gap-3 border border-faint bg-surface-deep p-3").children(
-          h.div.class("theme-editor-head flex flex-wrap items-center gap-3").children(
-            h.label.class("field-label text-12 text-muted").attr("for", "theme-name").children("Name"),
-            h.input
-              .id("theme-name")
-              .class(fieldClass("max-w-field flex-1"))
-              .value(card.name)
-              .on("input", ({ value }) => AppMessage.RenamedTheme({ id: card.id, name: value })),
-            Button(h, { kind: "quiet", label: "Done" }).on("click", AppMessage.ClosedThemeEditor()),
-          ),
-          h.div.class("swatches grid grid-cols-3 gap-x-4 gap-y-2 @max-dialog/panel:grid-cols-2 @max-fold/panel:grid-cols-1").children(
-            editableRoles.map((role) =>
-              h.label.key(role.key).class("swatch flex min-w-0 items-center gap-3 cursor-pointer").children(
-                h.input
-                  .attr("type", "color")
-                  .class("swatch-input h-control w-8 flex-none cursor-pointer border border-outline bg-transparent p-0")
-                  .attr("aria-label", role.label)
-                  .value(card.ui[role.key] ?? "#000000")
-                  .on("input", ({ value }) => AppMessage.EditedRole({ id: card.id, role: role.key, value })),
-                h.span.class("swatch-text flex min-w-0 flex-col text-13 text-ink").children(
-                  h.span.class("truncate-1").children(role.label),
-                  h.span.class("font-mono text-12 text-muted").children(card.ui[role.key] ?? ""),
-                ),
+        h.div
+          .class("theme-editor flex flex-col gap-3 border border-faint bg-surface-deep p-3")
+          .children(
+            h.div.class("theme-editor-head flex flex-wrap items-center gap-3").children(
+              h.label
+                .class("field-label text-12 text-muted")
+                .attr("for", "theme-name")
+                .children("Name"),
+              h.input
+                .id("theme-name")
+                .class(fieldClass("max-w-field flex-1"))
+                .value(card.name)
+                .on("input", ({ value }) => AppMessage.RenamedTheme({ id: card.id, name: value })),
+              Button(h, { kind: "quiet", label: "Done" }).on(
+                "click",
+                AppMessage.ClosedThemeEditor(),
               ),
             ),
+            h.div
+              .class(
+                "swatches grid grid-cols-3 gap-x-4 gap-y-2 @max-dialog/panel:grid-cols-2 @max-fold/panel:grid-cols-1",
+              )
+              .children(
+                editableRoles.map((role) =>
+                  h.label
+                    .key(role.key)
+                    .class("swatch flex min-w-0 items-center gap-3 cursor-pointer")
+                    .children(
+                      h.input
+                        .attr("type", "color")
+                        .class(
+                          "swatch-input h-control w-8 flex-none cursor-pointer border border-outline bg-transparent p-0",
+                        )
+                        .attr("aria-label", role.label)
+                        .value(card.ui[role.key] ?? "#000000")
+                        .on("input", ({ value }) =>
+                          AppMessage.EditedRole({ id: card.id, role: role.key, value }),
+                        ),
+                      h.span
+                        .class("swatch-text flex min-w-0 flex-col text-13 text-ink")
+                        .children(
+                          h.span.class("truncate-1").children(role.label),
+                          h.span
+                            .class("font-mono text-12 text-muted")
+                            .children(card.ui[role.key] ?? ""),
+                        ),
+                    ),
+                ),
+              ),
           ),
-        ),
       !editing &&
         !card.builtIn &&
-        h.div.class("flex").children(Button(h, { label: "Edit a copy" }).on("click", AppMessage.DuplicatedTheme({ id: card.id }))),
-      h.details.class("theme-json border-t border-line pt-3").children(
-        h.summary.class("cursor-pointer text-12 text-muted hover:text-strong").children("Theme JSON"),
-        h.textarea
-          .class(areaClass("theme-json-field mt-2 font-mono text-12"))
-          .attr("rows", "10")
-          .attr("readonly", "")
-          .attr("aria-label", `${card.name} as JSON`)
-          .value(exportTheme(card)),
-      ),
+        h.div
+          .class("flex")
+          .children(
+            Button(h, { label: "Edit a copy" }).on(
+              "click",
+              AppMessage.DuplicatedTheme({ id: card.id }),
+            ),
+          ),
+      h.details
+        .class("theme-json border-t border-line pt-3")
+        .children(
+          h.summary
+            .class("cursor-pointer text-12 text-muted hover:text-strong")
+            .children("Theme JSON"),
+          h.textarea
+            .class(areaClass("theme-json-field mt-2 font-mono text-12"))
+            .attr("rows", "10")
+            .attr("readonly", "")
+            .attr("aria-label", `${card.name} as JSON`)
+            .value(exportTheme(card)),
+        ),
     ),
     Panel(
       h,
@@ -292,25 +418,40 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
             .class(areaClass("font-mono text-12"))
             .attr("rows", "5")
             .attr("aria-label", "Theme JSON to import")
-            .attr("placeholder", '{ "id": "harbor-night", "name": "Harbor Night", "scheme": "dark", "ui": { ... }, "ansi": { ... } }')
+            .attr(
+              "placeholder",
+              '{ "id": "harbor-night", "name": "Harbor Night", "scheme": "dark", "ui": { ... }, "ansi": { ... } }',
+            )
             .value(importDraft)
             .on("input", ({ value }) => AppMessage.UpdatedDraft({ key: "import", value })),
           model.importProblems.length > 0 &&
             h.ul
               .class("import-problems flex list-disc flex-col gap-1 pl-4 text-13 text-bad")
               .attr("role", "alert")
-              .children(model.importProblems.map((problem, i) => h.li.key(String(i)).children(problem))),
+              .children(
+                model.importProblems.map((problem, i) => h.li.key(String(i)).children(problem)),
+              ),
           h.div.class("form-actions flex flex-wrap items-center gap-2").children(
-            Button(h, { kind: "primary", label: "Import", type: "submit" }).disabled(importDraft.trim() === ""),
-            h.label.class("file-button", buttonClass("secondary"), "focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent").children(
-              "Choose a file",
-              h.input
-                .attr("type", "file")
-                .attr("accept", ".json,application/json")
-                .class("visually-hidden")
-                .value("")
-                .on("change", ({ files }) => (files[0] ? AppMessage.PickedThemeFile({ file: files[0] }) : undefined)),
+            Button(h, { kind: "primary", label: "Import", type: "submit" }).disabled(
+              importDraft.trim() === "",
             ),
+            h.label
+              .class(
+                "file-button",
+                buttonClass("secondary"),
+                "focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent",
+              )
+              .children(
+                "Choose a file",
+                h.input
+                  .attr("type", "file")
+                  .attr("accept", ".json,application/json")
+                  .class("visually-hidden")
+                  .value("")
+                  .on("change", ({ files }) =>
+                    files[0] ? AppMessage.PickedThemeFile({ file: files[0] }) : undefined,
+                  ),
+              ),
           ),
         ),
     ),

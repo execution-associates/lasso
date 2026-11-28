@@ -9,11 +9,22 @@ import { agentRoute, botRoute, href, threadRoute } from "../routes.ts"
 import { Mark } from "../ui.ts"
 import { Icon } from "../icons.ts"
 import { Button } from "../ui/Button.ts"
-import { CardActions, CardDetail, CardHead, CardTitle, cardClass, chipClass, codeClass, codeTextClass } from "../ui/Card.ts"
+import {
+  CardActions,
+  CardDetail,
+  CardHead,
+  CardTitle,
+  cardClass,
+  chipClass,
+  codeClass,
+  codeTextClass,
+} from "../ui/Card.ts"
 import { fieldClass } from "../ui/Field.ts"
 
 /** One ref per card place, so j/k can move focus onto a card. */
-export const cardRefs = Array.from({ length: 12 }, (_, index) => Html.ref(`Now.card${index}`, "article"))
+export const cardRefs = Array.from({ length: 12 }, (_, index) =>
+  Html.ref(`Now.card${index}`, "article"),
+)
 
 /** Keeps a key inside the control it was pressed on: Enter on a chip presses the chip, not the card. */
 const stay = () => undefined
@@ -30,7 +41,9 @@ const CardShell = (h: Html.H<AppMessage>, index: number | null, open: AppMessage
 
 /** Whether every question of an agent's dialog has an answer: a pick, or the person's words. */
 export const allAnswered = (model: AppModel, id: string, count: number): boolean =>
-  Array.from({ length: count }, (_, q) => q).every((q) => (model.picks[`${id}:${q}`]?.length ?? 0) > 0)
+  Array.from({ length: count }, (_, q) => q).every(
+    (q) => (model.picks[`${id}:${q}`]?.length ?? 0) > 0,
+  )
 
 /** The first question of a dialog that has no answer yet. */
 export const currentQuestion = (model: AppModel, id: string, count: number): number => {
@@ -41,7 +54,14 @@ export const currentQuestion = (model: AppModel, id: string, count: number): num
 /** The card's first line: what kind of decision, whose, where, and how long it has waited. */
 const Head = (
   h: Html.H<AppMessage>,
-  options: { kind: string; who: string; where: string; link: string | null; age: string; step?: string },
+  options: {
+    kind: string
+    who: string
+    where: string
+    link: string | null
+    age: string
+    step?: string
+  },
 ) => CardHead(h, { mark: Mark(h, "needs-you"), stay, ...options })
 
 /** A command or a path: one mono line, the rest behind "Show all". */
@@ -51,7 +71,11 @@ const Code = (h: Html.H<AppMessage>, model: AppModel, key: string, text: string)
   return h.div.class(codeClass, open && "code-open").children(
     // Open, the whole text wraps, breaking anywhere a path has no spaces.
     h.code
-      .class(open ? "code-text min-w-0 flex-1 font-mono text-12 text-ink whitespace-pre-wrap wrap-anywhere" : codeTextClass)
+      .class(
+        open
+          ? "code-text min-w-0 flex-1 font-mono text-12 text-ink whitespace-pre-wrap wrap-anywhere"
+          : codeTextClass,
+      )
       .attr("title", text)
       .children(text),
     long &&
@@ -87,19 +111,32 @@ const OwnAnswer = (
 /** A choice on a card; on the focused card its key is shown. */
 const Chip = (
   h: Html.H<AppMessage>,
-  options: { label: string; message: AppMessage; key?: string; primary?: boolean; pressed?: boolean },
+  options: {
+    label: string
+    message: AppMessage
+    key?: string
+    primary?: boolean
+    pressed?: boolean
+  },
 ) =>
   h.button
     .class(chipClass(options.primary === true, options.pressed === true))
     .attr("type", "button")
-    .attr("aria-pressed", options.pressed === undefined ? undefined : options.pressed ? "true" : "false")
+    .attr(
+      "aria-pressed",
+      options.pressed === undefined ? undefined : options.pressed ? "true" : "false",
+    )
     .attr("aria-keyshortcuts", options.key)
     .on("click", options.message)
     .on("keydown", stay)
     .children(
       options.pressed ? Icon(h, "check") : false,
       // The key takes the chip's own colour, so it reads on a primary chip too; a phone has no keys.
-      options.key ? h.kbd.class("chip-key border-current text-current opacity-75 max-md:hidden").children(options.key) : false,
+      options.key
+        ? h.kbd
+            .class("chip-key border-current text-current opacity-75 max-md:hidden")
+            .children(options.key)
+        : false,
       options.label,
     )
 
@@ -108,7 +145,12 @@ const Chip = (
  * words. Several are asked one at a time ("1 of 2"); each answer moves to
  * the next, and the last, a multi-select, is sent with Submit.
  */
-const Questions = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, focused: boolean) => {
+const Questions = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  terminal: Terminal,
+  focused: boolean,
+) => {
   const id = idOf(terminal)
   const questions = questionsOf(model.world, terminal)
   const single = questions.length === 1 && !questions[0]!.multi
@@ -118,15 +160,22 @@ const Questions = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, f
   const key = `answer:${id}:${q}`
   return h.div.class("questions flex flex-col gap-2").children(
     questions.slice(0, q).map((done, index) =>
-      h.p.key(`done${index}`).class("card-answered flex flex-wrap items-baseline gap-2 text-13 text-ink").children(
-        h.span.class("card-answered-q text-muted").children(`${done.header}:`),
-        h.span.children((model.picks[`${id}:${index}`] ?? []).join(", ")),
-        Button(h, { kind: "link", label: "Change", hook: "link-button" }).on("click", AppMessage.ClearedPick({ id, q: index })),
-      ),
+      h.p
+        .key(`done${index}`)
+        .class("card-answered flex flex-wrap items-baseline gap-2 text-13 text-ink")
+        .children(
+          h.span.class("card-answered-q text-muted").children(`${done.header}:`),
+          h.span.children((model.picks[`${id}:${index}`] ?? []).join(", ")),
+          Button(h, { kind: "link", label: "Change", hook: "link-button" }).on(
+            "click",
+            AppMessage.ClearedPick({ id, q: index }),
+          ),
+        ),
     ),
     CardTitle(h, question.text).key("title"),
     question.multi ? CardDetail(h, "Pick any, then submit.").key("hint") : false,
-    CardActions(h,
+    CardActions(
+      h,
       ...question.options.map((option, index) =>
         single
           ? Chip(h, {
@@ -143,7 +192,13 @@ const Questions = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, f
       ),
       ...picked
         .filter((one) => !question.options.includes(one))
-        .map((words) => Chip(h, { label: words, message: AppMessage.PickedOption({ id, q, option: words }), pressed: true })),
+        .map((words) =>
+          Chip(h, {
+            label: words,
+            message: AppMessage.PickedOption({ id, q, option: words }),
+            pressed: true,
+          }),
+        ),
       question.multi &&
         Button(h, { kind: "primary", label: "Submit" })
           .disabled(picked.length === 0)
@@ -151,7 +206,9 @@ const Questions = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, f
       OwnAnswer(h, {
         key,
         label: `Answer "${question.header}" in your own words`,
-        send: single ? AppMessage.SentQuestionText({ id }) : AppMessage.CommittedAnswerText({ id, q }),
+        send: single
+          ? AppMessage.SentQuestionText({ id })
+          : AppMessage.CommittedAnswerText({ id, q }),
         value: draftOf(model, key),
       }),
     ).key("choices"),
@@ -184,7 +241,9 @@ export const AgentCard = (
         where: projectOf(terminal),
         link: href(agentRoute(id)),
         age: elapsed(model.now - (terminal.statusMs ?? model.now)),
-        ...(many ? { step: `${currentQuestion(model, id, questions.length) + 1} of ${questions.length}` } : {}),
+        ...(many
+          ? { step: `${currentQuestion(model, id, questions.length) + 1} of ${questions.length}` }
+          : {}),
       }),
       questions.length > 0
         ? Questions(h, model, terminal, focused)
@@ -192,17 +251,37 @@ export const AgentCard = (
           ? [
               CardTitle(h, "Trust this folder?"),
               Code(h, model, `card:${id}`, terminal.cwd ?? ""),
-              CardActions(h,
-                Chip(h, { label: "Trust", message: AppMessage.TrustedFolder({ id }), primary: true, ...(focused ? { key: "y" } : {}) }),
-                Chip(h, { label: "Don't trust, close", message: AppMessage.DeclinedTrust({ id }), ...(focused ? { key: "d" } : {}) }),
+              CardActions(
+                h,
+                Chip(h, {
+                  label: "Trust",
+                  message: AppMessage.TrustedFolder({ id }),
+                  primary: true,
+                  ...(focused ? { key: "y" } : {}),
+                }),
+                Chip(h, {
+                  label: "Don't trust, close",
+                  message: AppMessage.DeclinedTrust({ id }),
+                  ...(focused ? { key: "d" } : {}),
+                }),
               ),
             ]
           : [
               CardTitle(h, "Allow this command?"),
               Code(h, model, `card:${id}`, (permission ?? "").replace(/^Bash\((.*)\)$/s, "$1")),
-              CardActions(h,
-                Chip(h, { label: "Allow once", message: AppMessage.AllowedPermission({ id }), primary: true, ...(focused ? { key: "y" } : {}) }),
-                Chip(h, { label: "Deny", message: AppMessage.DeniedPermission({ id }), ...(focused ? { key: "d" } : {}) }),
+              CardActions(
+                h,
+                Chip(h, {
+                  label: "Allow once",
+                  message: AppMessage.AllowedPermission({ id }),
+                  primary: true,
+                  ...(focused ? { key: "y" } : {}),
+                }),
+                Chip(h, {
+                  label: "Deny",
+                  message: AppMessage.DeniedPermission({ id }),
+                  ...(focused ? { key: "d" } : {}),
+                }),
               ),
             ],
     )
@@ -230,8 +309,20 @@ export const AskCard = (
 ) => {
   const thread = model.world.threads.find((one) => one.id === ask.thread_id)
   const keys = (index: number) =>
-    focused ? (ask.options.length === 2 ? (index === 0 ? "y" : "d") : index < 9 ? String(index + 1) : undefined) : undefined
-  return CardShell(h, index, linked ? AppMessage.ClickedGo({ route: threadRoute(ask.bot, ask.thread_id) }) : null)
+    focused
+      ? ask.options.length === 2
+        ? index === 0
+          ? "y"
+          : "d"
+        : index < 9
+          ? String(index + 1)
+          : undefined
+      : undefined
+  return CardShell(
+    h,
+    index,
+    linked ? AppMessage.ClickedGo({ route: threadRoute(ask.bot, ask.thread_id) }) : null,
+  )
     .key(ask.id)
     .class(cardClass(focused, !linked), "focus:outline-none")
     .attr("aria-label", `${categoryLabel[ask.category]} from ${ask.bot}`)
@@ -247,7 +338,8 @@ export const AskCard = (
       CardTitle(h, ask.question),
       ask.why ? CardDetail(h, ask.why) : false,
       ask.permission ? Code(h, model, `ask:${ask.id}`, ask.permission.input_preview) : false,
-      CardActions(h,
+      CardActions(
+        h,
         ...ask.options.map((option, index) => {
           const key = keys(index)
           return Chip(h, {

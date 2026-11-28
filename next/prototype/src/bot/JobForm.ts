@@ -11,7 +11,10 @@ import { Switch } from "../ui/Switch.ts"
 const JobFormMessage = UiSchema.TaggedEnum({
   Opened: {},
   Cancelled: {},
-  Updated: { field: Schema.Literals(["name", "schedule", "message", "command"]), value: Schema.String },
+  Updated: {
+    field: Schema.Literals(["name", "schedule", "message", "command"]),
+    value: Schema.String,
+  },
   ToggledWatch: { on: Schema.Boolean },
   Submitted: {},
 })
@@ -48,7 +51,14 @@ export const JobForm = Html.component({
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ open: false, name: "", schedule: "every weekday at 8:30", message: "", watch: false, command: "" }),
+    $.set({
+      open: false,
+      name: "",
+      schedule: "every weekday at 8:30",
+      message: "",
+      watch: false,
+      command: "",
+    }),
   update: {
     Opened: ($) => $.evolve({ open: true }),
     Cancelled: ($) => $.evolve({ open: false }),
@@ -70,9 +80,14 @@ export const JobForm = Html.component({
   },
   view: (h, model) => {
     if (!model.open) {
-      return h.div.class("jobform-closed").children(
-        Button(h, { label: "Add a job", hook: "button bg-plate" }).on("click", JobFormMessage.Opened()),
-      )
+      return h.div
+        .class("jobform-closed")
+        .children(
+          Button(h, { label: "Add a job", hook: "button bg-plate" }).on(
+            "click",
+            JobFormMessage.Opened(),
+          ),
+        )
     }
     const cron = cronOfWords(model.schedule)
     const next = cron === null ? null : nextFire(cron, h.props.now)
@@ -109,14 +124,20 @@ export const JobForm = Html.component({
                 .on("input", ({ value }) => JobFormMessage.Updated({ field: "schedule", value })),
               h.p
                 .id(h.id("preview"))
-                .class("jobform-preview basis-full text-12", cron === null ? "jobform-preview-bad text-muted" : "text-ink")
+                .class(
+                  "jobform-preview basis-full text-12",
+                  cron === null ? "jobform-preview-bad text-muted" : "text-ink",
+                )
                 .attr("role", "status")
                 .children(
                   cron === null
                     ? "Try “every 15 minutes”, “fridays at 4pm”, or five cron fields."
                     : [
                         h.span.class("font-mono text-accent").children(cron),
-                        h.span.class("sep mx-2 text-muted").attr("aria-hidden", "true").children("·"),
+                        h.span
+                          .class("sep mx-2 text-muted")
+                          .attr("aria-hidden", "true")
+                          .children("·"),
                         describeCron(cron),
                         next === null ? "" : `, next ${when(h.props.now, next)}`,
                       ],
@@ -138,7 +159,8 @@ export const JobForm = Html.component({
               { label: "Watch", key: "watch" },
               Switch(h, {
                 on: model.watch,
-                label: "A watch: run a command first, and tell the bot only when it prints something",
+                label:
+                  "A watch: run a command first, and tell the bot only when it prints something",
                 message: JobFormMessage.ToggledWatch({ on: !model.watch }),
               }),
             ),
@@ -154,10 +176,20 @@ export const JobForm = Html.component({
                   .on("input", ({ value }) => JobFormMessage.Updated({ field: "command", value })),
               ),
           ),
-          h.div.class("form-actions flex gap-2").children(
-            Button(h, { kind: "primary", type: "submit", label: "Add job", hook: "button button-primary" }).disabled(!ready),
-            Button(h, { kind: "quiet", label: "Cancel", hook: "button" }).on("click", JobFormMessage.Cancelled()),
-          ),
+          h.div
+            .class("form-actions flex gap-2")
+            .children(
+              Button(h, {
+                kind: "primary",
+                type: "submit",
+                label: "Add job",
+                hook: "button button-primary",
+              }).disabled(!ready),
+              Button(h, { kind: "quiet", label: "Cancel", hook: "button" }).on(
+                "click",
+                JobFormMessage.Cancelled(),
+              ),
+            ),
         ),
     )
   },

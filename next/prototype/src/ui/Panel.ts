@@ -20,23 +20,40 @@ export interface PanelOptions<M> {
 
 export const PanelHead = <M>(h: Html.H<M>, options: PanelOptions<M>) =>
   h.div
-    .class("section-head flex min-h-bar flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-panel py-2")
+    .class(
+      "section-head flex min-h-bar flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-panel py-2",
+    )
     .children(
-      options.title !== undefined ? h.h2.class("section-label text-13 font-medium text-strong").children(options.title) : false,
-      options.description !== undefined ? h.span.class("text-12 text-muted").children(options.description) : false,
+      options.title !== undefined
+        ? h.h2.class("section-label text-13 font-medium text-strong").children(options.title)
+        : false,
+      options.description !== undefined
+        ? h.span.class("text-12 text-muted").children(options.description)
+        : false,
       options.actions && options.actions.length > 0
         ? h.div.class("section-actions ml-auto flex items-center gap-3").children(options.actions)
         : false,
     )
 
-export const Panel = <M>(h: Html.H<M>, options: PanelOptions<M>, ...body: View.Children<M, never>) => {
+export const Panel = <M>(
+  h: Html.H<M>,
+  options: PanelOptions<M>,
+  ...body: View.Children<M, never>
+) => {
   const section = h.section
     .class(options.hook ?? "setup-section", "@container/panel min-w-0 border border-line bg-plate")
     .attr("data-panel", "")
-    .attr("aria-label", options.label ?? (typeof options.title === "string" ? options.title : undefined))
+    .attr(
+      "aria-label",
+      options.label ?? (typeof options.title === "string" ? options.title : undefined),
+    )
     .children(
-      options.title !== undefined || options.actions || options.description !== undefined ? PanelHead(h, options) : false,
-      h.div.class("panel-body", options.flush ? "" : "p-panel", "flex flex-col gap-3").children(body),
+      options.title !== undefined || options.actions || options.description !== undefined
+        ? PanelHead(h, options)
+        : false,
+      h.div
+        .class("panel-body", options.flush ? "" : "p-panel", "flex flex-col gap-3")
+        .children(body),
     )
   return options.key ? section.key(options.key) : section
 }

@@ -50,17 +50,33 @@ export const Bar = <M>(
     readonly back?: { readonly href: string; readonly label: string } | null
     readonly controls?: View.Children<M, never>
   },
-) => HeaderBar(h, { title: options.title, ...(options.meta ? { meta: options.meta } : {}), back: options.back ?? null, ...(options.controls ? { controls: options.controls } : {}) })
+) =>
+  HeaderBar(h, {
+    title: options.title,
+    ...(options.meta ? { meta: options.meta } : {}),
+    back: options.back ?? null,
+    ...(options.controls ? { controls: options.controls } : {}),
+  })
 
 /** A small segmented toggle of links, for the views of one thing. */
 export const Seg = <M>(
   h: Html.H<M>,
   label: string,
-  items: ReadonlyArray<{ readonly href: string; readonly label: string; readonly on: boolean; readonly count?: number }>,
+  items: ReadonlyArray<{
+    readonly href: string
+    readonly label: string
+    readonly on: boolean
+    readonly count?: number
+  }>,
 ) => Segmented(h, { label, items })
 
 /** The "⋯" button that opens a thing's menu at the button: a 28px square in the button family. */
-export const MoreButton = <M>(h: Html.H<M>, label: string, open: (x: number, y: number) => M, extra?: string) =>
+export const MoreButton = <M>(
+  h: Html.H<M>,
+  label: string,
+  open: (x: number, y: number) => M,
+  extra?: string,
+) =>
   h.button
     .class("more", extra ?? false, buttonClass("icon"))
     .attr("type", "button")
@@ -79,11 +95,22 @@ export const Plus = <M>(h: Html.H<M>) => h.span.class("plus").attr("aria-hidden"
  */
 export const NewAgentButton = (h: Html.H<AppMessage>, extra?: string) =>
   h.button
-    .class("new-agent has-tip relative", extra ?? false, buttonClass("icon"), "border-outline text-strong")
+    .class(
+      "new-agent has-tip relative",
+      extra ?? false,
+      buttonClass("icon"),
+      "border-outline text-strong",
+    )
     .attr("type", "button")
     .attr("aria-label", "New agent")
     .attr("aria-keyshortcuts", "Meta+O Control+O")
     .on("click", AppMessage.OpenedCreator({ kind: "last", path: "" }))
-    .children(Plus(h), h.span.class("tip tip-up right-0 left-auto").attr("aria-hidden", "true").children("New agent · ", h.kbd.children("⌘O")))
+    .children(
+      Plus(h),
+      h.span
+        .class("tip tip-up right-0 left-auto")
+        .attr("aria-hidden", "true")
+        .children("New agent · ", h.kbd.children("⌘O")),
+    )
 
 export { Switch } from "./ui/Switch.ts"

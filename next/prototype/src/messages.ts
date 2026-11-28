@@ -71,7 +71,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** "+ New agent": Now's launcher, on that project when one is named. */
   ClickedNewAgent: { path: Schema.String },
   /** "New agent", ⌘O (Git), ⌘⇧O (Scratch) or n on Now; `last` keeps the kind this browser last used. */
-  OpenedCreator: { kind: Schema.Literals(["git", "scratch", "terminal", "last"]), path: Schema.String },
+  OpenedCreator: {
+    kind: Schema.Literals(["git", "scratch", "terminal", "last"]),
+    path: Schema.String,
+  },
   ChoseCreatorKind: { kind: Schema.Literals(["git", "scratch", "terminal"]) },
   ClosedCreator: {},
   CreatedAgent: {
@@ -154,7 +157,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedSignIn: { bot: Schema.String, server: Schema.String },
   LaterSignedIn: { bot: Schema.String, server: Schema.String },
   InvitedPerson: { bot: Schema.String },
-  AskedRemove: { kind: Schema.Literals(["person", "admin"]), bot: Schema.String, value: Schema.String },
+  AskedRemove: {
+    kind: Schema.Literals(["person", "admin"]),
+    bot: Schema.String,
+    value: Schema.String,
+  },
   ConfirmedRemove: {},
   CancelledRemove: {},
   CopiedLink: { url: Schema.String },

@@ -22,7 +22,11 @@ const itemClass = (on: boolean) =>
 
 export const Segmented = <M>(
   h: Html.H<M>,
-  options: { readonly label: string; readonly items: ReadonlyArray<SegItem<M>>; readonly hook?: string },
+  options: {
+    readonly label: string
+    readonly items: ReadonlyArray<SegItem<M>>
+    readonly hook?: string
+  },
 ) => {
   const links = options.items.every((item) => item.href !== undefined)
   const kids = options.items.map((item) =>
@@ -32,7 +36,10 @@ export const Segmented = <M>(
           .class(itemClass(item.on))
           .attr("href", item.href)
           .attr("aria-current", item.on ? "page" : undefined)
-          .children(item.label, item.count !== undefined && item.count > 0 ? Badge(h, String(item.count)) : false)
+          .children(
+            item.label,
+            item.count !== undefined && item.count > 0 ? Badge(h, String(item.count)) : false,
+          )
       : h.button
           .key(item.key ?? item.label)
           .class(itemClass(item.on))
@@ -43,7 +50,10 @@ export const Segmented = <M>(
           .children(item.label),
   )
   return links
-    ? h.nav.class("seg", options.hook ?? false, "inline-flex h-control flex-none border border-faint").attr("aria-label", options.label).children(kids)
+    ? h.nav
+        .class("seg", options.hook ?? false, "inline-flex h-control flex-none border border-faint")
+        .attr("aria-label", options.label)
+        .children(kids)
     : h.div
         .class("seg", options.hook ?? false, "inline-flex h-control flex-none border border-faint")
         .attr("role", "radiogroup")

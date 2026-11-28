@@ -70,7 +70,12 @@ export const ThemeDef = Schema.Struct({
   scheme: Schema.Literals(["light", "dark"]),
   ui: UiRoles,
   ansi: Ansi,
-  fonts: Schema.Struct({ sans: Schema.String, mono: Schema.String, label: Schema.String, display: Schema.String }),
+  fonts: Schema.Struct({
+    sans: Schema.String,
+    mono: Schema.String,
+    label: Schema.String,
+    display: Schema.String,
+  }),
   /** Defaults a person can change per theme in Settings > Appearance. */
   texture: Texture,
   backdrop: Schema.String,
@@ -225,7 +230,13 @@ export const mix = (a: string, b: string, t: number): string => {
   if (!hexRe.test(a) || !hexRe.test(b)) return a
   const x = rgb(a)
   const y = rgb(b)
-  return `#${x.map((v, i) => Math.round(v + (y[i]! - v) * t).toString(16).padStart(2, "0")).join("")}`
+  return `#${x
+    .map((v, i) =>
+      Math.round(v + (y[i]! - v) * t)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`
 }
 
 /** WCAG relative luminance and contrast, for the checks the Settings page shows. */
@@ -248,7 +259,10 @@ export const contrast = (a: string, b: string): number => {
  */
 export const legibleMuted = (theme: ThemeDef): string => {
   const u = theme.ui
-  const surfaces = [u.panelBg, u.surface0, u.surfaceDim].flatMap((one) => [one, mix(one, u.text, 0.1)])
+  const surfaces = [u.panelBg, u.surface0, u.surfaceDim].flatMap((one) => [
+    one,
+    mix(one, u.text, 0.1),
+  ])
   for (let t = 0; t <= 1; t += 0.05) {
     const muted = mix(u.subtext0, u.text, t)
     if (surfaces.every((one) => contrast(muted, one) >= 4.75)) return muted
@@ -295,7 +309,9 @@ export const themeVars = (theme: ThemeDef): Record<string, string> => {
   }
 }
 
-const uiKeys = Object.keys(executionAssociates.ui).filter((key) => key !== "diffAdded" && key !== "diffRemoved")
+const uiKeys = Object.keys(executionAssociates.ui).filter(
+  (key) => key !== "diffAdded" && key !== "diffRemoved",
+)
 const ansiKeys = Object.keys(executionAssociates.ansi)
 
 /**
@@ -305,18 +321,25 @@ const ansiKeys = Object.keys(executionAssociates.ansi)
 export const parseTheme = (
   text: string,
   taken: ReadonlyArray<string>,
-): { readonly ok: true; readonly theme: ThemeDef } | { readonly ok: false; readonly problems: ReadonlyArray<string> } => {
+):
+  | { readonly ok: true; readonly theme: ThemeDef }
+  | { readonly ok: false; readonly problems: ReadonlyArray<string> } => {
   let raw: unknown
   try {
     raw = JSON.parse(text)
   } catch (error) {
-    return { ok: false, problems: [`This is not JSON: ${error instanceof Error ? error.message : String(error)}`] }
+    return {
+      ok: false,
+      problems: [`This is not JSON: ${error instanceof Error ? error.message : String(error)}`],
+    }
   }
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false, problems: ["A theme is one JSON object."] }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    return { ok: false, problems: ["A theme is one JSON object."] }
   const o = raw as Record<string, unknown>
   const problems: Array<string> = []
   const id = typeof o.id === "string" ? o.id : ""
-  if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(id)) problems.push('"id" is lowercase letters, digits and dashes, such as "harbor-night".')
+  if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(id))
+    problems.push('"id" is lowercase letters, digits and dashes, such as "harbor-night".')
   else if (taken.includes(id)) problems.push(`A theme with the id "${id}" is already here.`)
   if (typeof o.name !== "string" || o.name.trim() === "") problems.push('"name" is missing.')
   if (o.scheme !== "light" && o.scheme !== "dark") problems.push('"scheme" is "light" or "dark".')
@@ -332,23 +355,39 @@ export const parseTheme = (
   }
   roles("ui", uiKeys)
   roles("ansi", ansiKeys)
-  if (o.texture !== undefined && o.texture !== "off" && o.texture !== "subtle" && o.texture !== "full") {
+  if (
+    o.texture !== undefined &&
+    o.texture !== "off" &&
+    o.texture !== "subtle" &&
+    o.texture !== "full"
+  ) {
     problems.push('"texture" is "off", "subtle" or "full".')
   }
   if (problems.length > 0) return { ok: false, problems }
   const ui = o.ui as Record<string, string>
   const ansi = o.ansi as Record<string, string>
-  const fonts = typeof o.fonts === "object" && o.fonts !== null ? (o.fonts as Record<string, unknown>) : {}
-  const font = (key: keyof typeof lassoFonts) => (typeof fonts[key] === "string" ? (fonts[key] as string) : lassoFonts[key])
+  const fonts =
+    typeof o.fonts === "object" && o.fonts !== null ? (o.fonts as Record<string, unknown>) : {}
+  const font = (key: keyof typeof lassoFonts) =>
+    typeof fonts[key] === "string" ? (fonts[key] as string) : lassoFonts[key]
   return {
     ok: true,
     theme: {
       id,
       name: (o.name as string).trim(),
       scheme: o.scheme as "light" | "dark",
-      ui: Object.fromEntries([...uiKeys, "diffAdded", "diffRemoved"].filter((k) => typeof ui[k] === "string").map((k) => [k, ui[k]!])) as UiRoles,
+      ui: Object.fromEntries(
+        [...uiKeys, "diffAdded", "diffRemoved"]
+          .filter((k) => typeof ui[k] === "string")
+          .map((k) => [k, ui[k]!]),
+      ) as UiRoles,
       ansi: Object.fromEntries(ansiKeys.map((k) => [k, ansi[k]!])) as Ansi,
-      fonts: { sans: font("sans"), mono: font("mono"), label: font("label"), display: font("display") },
+      fonts: {
+        sans: font("sans"),
+        mono: font("mono"),
+        label: font("label"),
+        display: font("display"),
+      },
       texture: (o.texture as Texture | undefined) ?? "subtle",
       backdrop: "none",
       dim: 0.7,
@@ -360,17 +399,30 @@ export const parseTheme = (
 
 /** A theme as JSON to share or import again: the shape `parseTheme` reads, without the inlined thumbs. */
 export const exportTheme = (theme: ThemeDef): string =>
-  JSON.stringify({ id: theme.id, name: theme.name, scheme: theme.scheme, ui: theme.ui, ansi: theme.ansi, fonts: theme.fonts, texture: theme.texture }, null, 2)
+  JSON.stringify(
+    {
+      id: theme.id,
+      name: theme.name,
+      scheme: theme.scheme,
+      ui: theme.ui,
+      ansi: theme.ansi,
+      fonts: theme.fonts,
+      texture: theme.texture,
+    },
+    null,
+    2,
+  )
 
 /** The roles the editor shows swatches for, with what each paints. */
-export const editableRoles: ReadonlyArray<{ readonly key: keyof UiRoles; readonly label: string }> = [
-  { key: "panelBg", label: "Background" },
-  { key: "surfaceDim", label: "Rail and panels" },
-  { key: "surface0", label: "Surface" },
-  { key: "text", label: "Text" },
-  { key: "subtext0", label: "Muted text" },
-  { key: "accent", label: "Accent: needs you, focus" },
-  { key: "red", label: "Errors" },
-  { key: "teal", label: "Good" },
-  { key: "yellow", label: "Warnings" },
-]
+export const editableRoles: ReadonlyArray<{ readonly key: keyof UiRoles; readonly label: string }> =
+  [
+    { key: "panelBg", label: "Background" },
+    { key: "surfaceDim", label: "Rail and panels" },
+    { key: "surface0", label: "Surface" },
+    { key: "text", label: "Text" },
+    { key: "subtext0", label: "Muted text" },
+    { key: "accent", label: "Accent: needs you, focus" },
+    { key: "red", label: "Errors" },
+    { key: "teal", label: "Good" },
+    { key: "yellow", label: "Warnings" },
+  ]

@@ -28,7 +28,9 @@ import { AgentCard, AskCard } from "./Cards.ts"
 
 /** A list's title: its name and its count in the rail's badge. */
 const ListTitle = (h: Html.H<AppMessage>, label: string, count: number) =>
-  h.span.class("list-title inline-flex items-baseline gap-2").children(label, Badge(h, String(count), "neutral", "list-count"))
+  h.span
+    .class("list-title inline-flex items-baseline gap-2")
+    .children(label, Badge(h, String(count), "neutral", "list-count"))
 
 /**
  * A list of agents as a panel: its head (title, count, actions at the right),
@@ -83,24 +85,45 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
     mark: Mark(h, kind),
     title: [
       h.span.class("line-title text-strong").children(title),
-      h.span.class("line-project ml-2 font-mono text-11 text-muted max-md:hidden").children(projectOf(terminal)),
+      h.span
+        .class("line-project ml-2 font-mono text-11 text-muted max-md:hidden")
+        .children(projectOf(terminal)),
     ],
     secondTone: "muted",
     // On touch the actions take the title line's end, so the time moves to the second line's.
-    second: h.span.class("flex min-w-0 items-baseline gap-2").children(
-      h.span.class("line-text truncate-1 flex-1").children(
-        done ? (terminal.status?.msg ?? "Finished") : statusLine(terminal, stepOf(model, terminal)),
+    second: h.span
+      .class("flex min-w-0 items-baseline gap-2")
+      .children(
+        h.span
+          .class("line-text truncate-1 flex-1")
+          .children(
+            done
+              ? (terminal.status?.msg ?? "Finished")
+              : statusLine(terminal, stepOf(model, terminal)),
+          ),
+        h.span
+          .class(
+            "line-time row-time hidden flex-none font-mono text-11 max-md:inline pointer-coarse:inline",
+          )
+          .children(time),
       ),
-      h.span.class("line-time row-time hidden flex-none font-mono text-11 max-md:inline pointer-coarse:inline").children(time),
-    ),
     meta: [
       h.span.class("line-time max-md:hidden pointer-coarse:hidden").children(time),
       // On touch the row keeps room for one action; Park's width is held here so the title stops short of it.
-      park && h.span.class("invisible hidden border px-3 text-12 font-medium max-md:inline-block pointer-coarse:inline-block").attr("aria-hidden", "true").children("Park"),
+      park &&
+        h.span
+          .class(
+            "invisible hidden border px-3 text-12 font-medium max-md:inline-block pointer-coarse:inline-block",
+          )
+          .attr("aria-hidden", "true")
+          .children("Park"),
     ],
     actions: [
       park &&
-        Button(h, { kind: "secondary", label: "Park", hook: "line-park" }).on("click", AppMessage.ClickedPark({ id })),
+        Button(h, { kind: "secondary", label: "Park", hook: "line-park" }).on(
+          "click",
+          AppMessage.ClickedPark({ id }),
+        ),
       MoreButton(h, `More for ${title}`, open, "row-more"),
     ],
     inset: "page",
@@ -126,46 +149,71 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
     // On a phone Now gets an app bar, for its "+".
     HeaderBar(h, { title: "Now", hook: "now-bar md:hidden", controls: [NewAgentButton(h)] }),
     // One row: the sentence and its meta on one baseline, Keys at the right. On a phone the meta sits under the sentence.
-    h.header.class("now-head", headerBandClass, "h-bar px-page max-md:static max-md:h-auto max-md:py-3").children(
-      h.div.class("flex min-w-0 flex-1 items-baseline gap-3 whitespace-nowrap max-md:flex-col max-md:gap-1").children(
-        h.p
-          .class("now-title flex-none font-display text-22 leading-none text-strong")
-          .attr("role", "heading")
-          .attr("aria-level", "1")
+    h.header
+      .class("now-head", headerBandClass, "h-bar px-page max-md:static max-md:h-auto max-md:py-3")
+      .children(
+        h.div
+          .class(
+            "flex min-w-0 flex-1 items-baseline gap-3 whitespace-nowrap max-md:flex-col max-md:gap-1",
+          )
           .children(
-            count === 0
-              ? [h.b.class("font-bold").children("Nothing"), " needs you."]
-              : [h.b.class("font-bold").children(countWord(count)), count === 1 ? " thing needs you." : " things need you."],
+            h.p
+              .class("now-title flex-none font-display text-22 leading-none text-strong")
+              .attr("role", "heading")
+              .attr("aria-level", "1")
+              .children(
+                count === 0
+                  ? [h.b.class("font-bold").children("Nothing"), " needs you."]
+                  : [
+                      h.b.class("font-bold").children(countWord(count)),
+                      count === 1 ? " thing needs you." : " things need you.",
+                    ],
+              ),
+            h.p
+              .class("now-sub truncate-1 flex-1 text-13 text-muted max-md:w-full")
+              .children(
+                h.span
+                  .class("now-sub-long max-lg:hidden")
+                  .children(
+                    `${busy.length} working, ${done.length} done since you looked, ${idle.length} quiet`,
+                  ),
+                h.span
+                  .class("now-sub-short hidden max-lg:inline")
+                  .attr("aria-hidden", "true")
+                  .children(`${busy.length} working · ${done.length} done · ${idle.length} quiet`),
+              ),
+            h.button
+              .class(
+                "link-button now-keys",
+                buttonClass("link"),
+                "gap-1 no-underline max-md:hidden",
+              )
+              .attr("type", "button")
+              .on("click", AppMessage.OpenedHelp())
+              .children("Keys ", h.kbd.children("?")),
           ),
-        h.p.class("now-sub truncate-1 flex-1 text-13 text-muted max-md:w-full").children(
-          h.span.class("now-sub-long max-lg:hidden").children(`${busy.length} working, ${done.length} done since you looked, ${idle.length} quiet`),
-          h.span
-            .class("now-sub-short hidden max-lg:inline")
-            .attr("aria-hidden", "true")
-            .children(`${busy.length} working · ${done.length} done · ${idle.length} quiet`),
-        ),
-        h.button
-          .class("link-button now-keys", buttonClass("link"), "gap-1 no-underline max-md:hidden")
-          .attr("type", "button")
-          .on("click", AppMessage.OpenedHelp())
-          .children("Keys ", h.kbd.children("?")),
       ),
-    ),
     h.div.class("now flex w-full max-w-page min-w-0 flex-col gap-4 px-page pt-4 pb-6").children(
       count > 0 &&
-        h.section.class("cards grid grid-cols-1 items-start gap-3 lg:grid-cols-2").attr("aria-label", "Needs you").children(
-          blocked.map((one, index) =>
-            one.kind === "agent"
-              ? AgentCard(h, model, one.terminal, index === focus, index)
-              : AskCard(h, model, one.ask, true, index === focus, index),
+        h.section
+          .class("cards grid grid-cols-1 items-start gap-3 lg:grid-cols-2")
+          .attr("aria-label", "Needs you")
+          .children(
+            blocked.map((one, index) =>
+              one.kind === "agent"
+                ? AgentCard(h, model, one.terminal, index === focus, index)
+                : AskCard(h, model, one.ask, true, index === focus, index),
+            ),
           ),
-        ),
       ListPanel(h, {
         label: "Done since you looked",
         count: done.length,
         actions: [
           done.some(parkable) &&
-            Button(h, { kind: "quiet", label: "Park all done" }).on("click", AppMessage.ClickedParkAllDone()),
+            Button(h, { kind: "quiet", label: "Park all done" }).on(
+              "click",
+              AppMessage.ClickedParkAllDone(),
+            ),
         ],
         empty: "Nothing new has finished.",
         rows: done.map((terminal) => Line(h, model, terminal, true)),
@@ -181,7 +229,10 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
         count: idle.length,
         actions: [
           idle.some(parkable) &&
-            Button(h, { kind: "quiet", label: "Park all quiet" }).on("click", AppMessage.ClickedParkAllQuiet()),
+            Button(h, { kind: "quiet", label: "Park all quiet" }).on(
+              "click",
+              AppMessage.ClickedParkAllQuiet(),
+            ),
           idle.length > 0 &&
             Button(h, { kind: "quiet", label: model.quietOpen ? "Hide" : "Show" })
               .attr("aria-expanded", model.quietOpen ? "true" : "false")

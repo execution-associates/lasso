@@ -46,6 +46,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   TypedRename: { text: Schema.String },
   SubmittedRename: {},
   CancelledRename: {},
+  /** A parked agent took its new title: read the list again. */
+  RenamedParked: {},
   TickedNotice: { n: Schema.Number },
   ClickedUndo: {},
   /** A line for the notice from a part of the screen that keeps its own state. */
