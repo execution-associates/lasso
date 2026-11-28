@@ -11,7 +11,6 @@ import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { Modal } from "../ui/Modal.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
-import { Form, FormRow } from "../ui/FormRow.ts"
 import { fuzzy } from "../shell/Palette.ts"
 
 // The new-agent dialog, after today's components/NewDialog.tsx: Git or
