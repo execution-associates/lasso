@@ -102,6 +102,24 @@ export const shellTitle = (title: string): string => {
   return path.length > 24 && parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : path
 }
 
+/**
+ * The title a row shows. A shell sitting in its project's own folder has the
+ * project for a title, which the row's group or project label already says,
+ * so it reads as its program instead.
+ */
+export const rowTitleOf = (terminal: Terminal): string => {
+  const title = titleOf(terminal)
+  const project = projectOf(terminal).split(" · ")[0] ?? ""
+  const last =
+    title
+      .split("/")
+      .filter((one) => one !== "")
+      .at(-1) ?? title
+  return title === "~" || (project !== "" && last === project)
+    ? (terminal.program ?? "shell")
+    : title
+}
+
 /** A plain terminal: a command or a shell, no agent in it. */
 export const isTerminal = (terminal: Terminal): boolean =>
   terminal.labels[kindLabel] === "terminal" ||

@@ -39,3 +39,10 @@ cd "$ui"
 bun scripts/layout.ts --base "http://127.0.0.1:$port" /now /agents /bots "/agent/${agent//\//~}" "/agent/${agent//\//~}/changes" \
   /bot/stub/threads /bot/stub/jobs /bot/stub/terminal /bot/stub/setup \
   /settings/appearance /settings/models /settings/machines /settings/projects /settings/access /settings/notifications
+# LAYOUT_SHOTS="now:/now agents:/agents" also screenshots those views into shots/, light and dark.
+if [ -n "${LAYOUT_SHOTS:-}" ]; then
+  # shellcheck disable=SC2086
+  bun scripts/shots.ts --base "http://127.0.0.1:$port" --scheme dark --out shots/dark $LAYOUT_SHOTS
+  # shellcheck disable=SC2086
+  bun scripts/shots.ts --base "http://127.0.0.1:$port" --scheme light --out shots/light $LAYOUT_SHOTS
+fi
