@@ -1,0 +1,93 @@
+import { expect, test } from "bun:test"
+import {
+  answerDialog,
+  answerInWords,
+  answerPermission,
+  checkAnswers,
+  DialogError,
+  denyRow,
+  ownRowTicked,
+} from "../src/dialogs.ts"
+
+/** Records what was pressed and pasted; the screen is what the test says. */
+function terminal(screens: Array<string> = []) {
+  const done: Array<string> = []
+  return {
+    done,
+    deps: {
+      keys: async (key: string) => void done.push(key),
+      paste: async (text: string) => void done.push(`paste:${text}`),
+      screen: async () => screens.shift() ?? "",
+      sleep: async () => {},
+    },
+  }
+}
+
+const color = {
+  header: "Color",
+  text: "Which color?",
+  options: ["Red", "Green", "Blue"],
+  multi: false,
+}
+const fruit = {
+  header: "Fruits",
+  text: "Which fruits?",
+  options: ["Apple", "Pear", "Plum"],
+  multi: true,
+}
+
+test("a single select is its option's number, and moves on", async () => {
+  const t = terminal()
+  await answerDialog(t.deps, [color], [["Green"]])
+  expect(t.done).toEqual(["2"])
+})
+
+test("several questions: numbers, Right after a multi select's ticks, then Submit on the review", async () => {
+  const t = terminal()
+  await answerDialog(t.deps, [color, fruit], [["Green"], ["Apple", "Plum"]])
+  expect(t.done).toEqual(["2", "1", "3", "right", "1"])
+})
+
+test("own words: the field's number then the words for a single select", async () => {
+  const t = terminal()
+  await answerDialog(t.deps, [color, color], [["Zoë the Great"], ["Red"]])
+  expect(t.done).toEqual(["4", "paste:Zoë the Great", "1", "1"])
+})
+
+test("own words in a multi select: moved to, pasted, ticked again when Enter unticked it, then Next", async () => {
+  const unticked = "  3. [ ] Plum\n❯ 4. [ ] delta words\n     Next"
+  const t = terminal([unticked])
+  await answerDialog(t.deps, [fruit], [["Pear", "delta words"]])
+  expect(t.done).toEqual(["2", "down", "down", "paste:delta words", "enter", "tab", "enter", "1"])
+  const ticked = terminal(["❯ 4. [✔] delta words"])
+  await answerDialog(ticked.deps, [fruit], [["delta words"]])
+  expect(ticked.done).toEqual(["down", "down", "down", "paste:delta words", "tab", "enter", "1"])
+  expect(ownRowTicked("❯ 4. [✔] x", 4)).toBe(true)
+})
+
+test("answers that do not fit the dialog are refused before any key", () => {
+  expect(() => checkAnswers([color], [])).toThrow(DialogError)
+  expect(() => checkAnswers([color], [["Red", "Blue"]])).toThrow("takes one answer")
+  expect(() => checkAnswers([fruit], [["a", "b"]])).toThrow("one answer in words")
+  expect(() => checkAnswers([color], [[" "]])).toThrow("has no answer")
+  expect(() => checkAnswers([color], [["two\nlines"]])).toThrow("one line")
+})
+
+test("own words for a one-question dialog, and a permission's Yes and No", async () => {
+  const t = terminal()
+  await answerInWords(t.deps, 2, " Zoë ")
+  expect(t.done).toEqual(["3", "paste:Zoë"])
+  await expect(answerInWords(t.deps, 2, "")).rejects.toThrow(DialogError)
+
+  const screen = " Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and always allow\n   4. No\n"
+  expect(denyRow(screen)).toBe("4")
+  const allow = terminal()
+  await answerPermission(allow.deps, true)
+  expect(allow.done).toEqual(["1"])
+  const deny = terminal([screen])
+  await answerPermission(deny.deps, false)
+  expect(deny.done).toEqual(["4"])
+  const unknown = terminal(["something else"])
+  await answerPermission(unknown.deps, false)
+  expect(unknown.done).toEqual(["esc"])
+})

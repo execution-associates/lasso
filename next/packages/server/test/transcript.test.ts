@@ -1,0 +1,180 @@
+import { expect, test } from "bun:test"
+import { FleetWatch, parentAddress, toTerminal } from "../src/fleet.ts"
+import { elide, projectSlug, questionsOf, Transcripts } from "../src/transcript.ts"
+
+/** herdr-core's file.read over a map of files, as lines from offset, at most limit. */
+function core(files: Map<string, string>, pid = 42) {
+  const calls: Array<string> = []
+  const call = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+    calls.push(`${method} ${params.on ?? ""} ${params.path ?? params.terminal ?? ""}`)
+    if (method === "terminal.get") {
+      return { foreground: { pid, name: "claude", cwd: "/w/x" }, cwd: "/w/x" } as T
+    }
+    if (method === "file.read") {
+      const text = files.get(String(params.path))
+      if (text === undefined) throw new Error("no such file")
+      const lines = text.split(/(?<=\n)/)
+      const offset = Number(params.offset ?? 1)
+      const limit = Number(params.limit ?? lines.length)
+      const given = lines.slice(offset - 1, offset - 1 + limit)
+      return {
+        text: given.join(""),
+        first: offset,
+        last: offset + given.length - 1,
+        lines: lines.length,
+      } as T
+    }
+    throw new Error(`unexpected ${method}`)
+  }
+  return { call, calls }
+}
+
+const home = () => "/home/u"
+const log = (...records: Array<unknown>) =>
+  records.map((one) => `${JSON.stringify(one)}\n`).join("")
+
+test("a terminal's session is found from Claude Code's record of its process", async () => {
+  const files = new Map([
+    ["/home/u/.claude/sessions/42.json", JSON.stringify({ sessionId: "s-1", cwd: "/w/x.y" })],
+  ])
+  const { call } = core(files)
+  const session = await new Transcripts(call, home).session("t1")
+  expect(session).toEqual({
+    id: "s-1",
+    path: "/home/u/.claude/projects/-w-x-y/s-1.jsonl",
+    machine: null,
+  })
+  expect(projectSlug("/home/u/.lasso/x")).toBe("-home-u--lasso-x")
+})
+
+test("on another machine, paths start at its home and every read goes there", async () => {
+  const files = new Map([
+    [".claude/sessions/42.json", JSON.stringify({ sessionId: "s-2", cwd: "/r" })],
+  ])
+  const { call, calls } = core(files)
+  const session = await new Transcripts(call, home).session("box/t3")
+  expect(session).toEqual({ id: "s-2", path: ".claude/projects/-r/s-2.jsonl", machine: "box" })
+  expect(calls.at(-1)).toBe("file.read box .claude/sessions/42.json")
+})
+
+test("a session id that could leave its folder is not one", async () => {
+  const files = new Map([
+    ["/home/u/.claude/sessions/42.json", JSON.stringify({ sessionId: "../../x", cwd: "/w" })],
+  ])
+  const { call } = core(files)
+  const t = new Transcripts(
+    async <T>(method: string, params: Record<string, unknown>) =>
+      method === "machine.exec"
+        ? ({ code: 0, stdout: Buffer.from("").toString("base64") } as T)
+        : call<T>(method, params),
+    home,
+  )
+  expect(await t.session("t1")).toBeUndefined()
+})
+
+test("pages follow a cursor, leave a line being written, and start again for a new session", async () => {
+  const path = "/home/u/.claude/projects/-w/s-1.jsonl"
+  const files = new Map([[path, `${log({ n: 1 }, { n: 2 })}{"n":3`]])
+  const { call } = core(files)
+  const t = new Transcripts(call, home)
+  const session = { id: "s-1", path, machine: null }
+  const first = await t.page(session, "")
+  expect(first.records).toEqual([{ n: 1 }, { n: 2 }])
+  expect(first.cursor).toBe("s-1:3")
+  files.set(path, `${log({ n: 1 }, { n: 2 }, { n: 3 })}`)
+  const next = await t.page(session, first.cursor)
+  expect(next).toMatchObject({ records: [{ n: 3 }], cursor: "s-1:4", more: false })
+  // A cursor of another session, or one that is not a cursor, starts at the top.
+  expect((await t.page(session, "s-0:3")).records.length).toBe(3)
+  expect((await t.page(session, "nonsense")).records.length).toBe(3)
+  // No file yet: nothing, and the cursor stays.
+  expect(await t.page({ ...session, path: "/missing" }, "")).toMatchObject({
+    records: [],
+    cursor: "s-1:1",
+  })
+})
+
+test("long strings are cut and an image's base64 never comes along", () => {
+  const big = "x".repeat(40_000)
+  const out = elide({
+    a: big,
+    image: { data: "A".repeat(5000) },
+    url: `data:image/png;base64,${"A".repeat(40_000)}`,
+  }) as Record<string, any>
+  expect(out.a.length).toBeLessThan(33_000)
+  expect(out.image.data).toBe("…")
+  expect(out.url).toBe("data:image/png;base64,…")
+})
+
+test("the questions a session waits on come from its last unanswered AskUserQuestion", async () => {
+  const path = "/t.jsonl"
+  const ask = (id: string, question: string) => ({
+    type: "assistant",
+    message: {
+      content: [
+        {
+          type: "tool_use",
+          id,
+          name: "AskUserQuestion",
+          input: {
+            questions: [
+              {
+                header: "Color",
+                question,
+                multiSelect: false,
+                options: [{ label: "Red" }, { label: "Blue" }],
+              },
+              {
+                header: "Fruit",
+                question: "Which?",
+                multiSelect: true,
+                options: [{ label: "Fig" }],
+              },
+            ],
+          },
+        },
+      ],
+    },
+  })
+  const answered = {
+    type: "user",
+    message: { content: [{ type: "tool_result", tool_use_id: "a" }] },
+  }
+  const files = new Map([[path, log(ask("a", "Old?"), answered, ask("b", "Which color?"))]])
+  const t = new Transcripts(core(files).call, home)
+  expect(await t.pendingQuestions({ id: "s", path, machine: null })).toEqual([
+    { header: "Color", text: "Which color?", options: ["Red", "Blue"], multi: false },
+    { header: "Fruit", text: "Which?", options: ["Fig"], multi: true },
+  ])
+  files.set(path, log(ask("a", "Old?"), answered))
+  expect(await t.pendingQuestions({ id: "s", path, machine: null })).toBeUndefined()
+  expect(questionsOf({ questions: [{ question: "x", options: [] }] })).toBeUndefined()
+})
+
+test("the fleet reports a terminal's parent, lasso's title, and a dialog's questions while it is up", () => {
+  expect(parentAddress("t5", "t3")).toBe("t3")
+  expect(parentAddress("box/t5", "t3")).toBe("box/t3")
+  expect(parentAddress("box/t5", "other/t3")).toBe("other/t3")
+  expect(parentAddress("t5", null)).toBeNull()
+  const raw = {
+    address: "t5",
+    state: "live",
+    parent: "t3",
+    title: "✳ Claude Code",
+    labels: { "lasso.title": "Fix the build" },
+    status: { state: "blocked", kind: "question", msg: "answer: Q? (A · B)" },
+  }
+  const questions = [{ header: "", text: "Q?", options: ["A", "B"], multi: false }]
+  const terminal = toTerminal(raw, { msg: "answer: Q? (A · B)", questions })
+  expect(terminal).toMatchObject({ parent: "t3", title: "Fix the build" })
+  expect(terminal.status?.questions).toEqual(questions)
+  // Another dialog is not this one.
+  expect(
+    toTerminal(raw, { msg: "answer: Other? (A · B)", questions }).status?.questions,
+  ).toBeUndefined()
+
+  const fleet = new FleetWatch()
+  fleet.replace(1, [raw])
+  fleet.annotate("t5", "answer: Q? (A · B)", questions)
+  expect(fleet.snapshot().terminals[0]?.status?.questions).toEqual(questions)
+})
