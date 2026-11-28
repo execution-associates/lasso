@@ -3,7 +3,7 @@ import { agents } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import type { Place } from "../routes.ts"
-import { Bar } from "../ui.ts"
+import { Bar, NewAgentButton } from "../ui.ts"
 import { AgentGroups, BotRows, ParkedRows } from "./Rail.ts"
 
 /** The Agents tab: every agent by project, as the rail lists them, full width. */
@@ -12,13 +12,7 @@ export const AgentsList = (h: Html.H<AppMessage>, model: AppModel, place: Place)
     Bar(h, {
       title: "Agents",
       meta: [`${agents(model.world).length} running`, `${model.world.parked.length} parked`],
-      controls: [
-        h.button
-          .class("button button-primary")
-          .attr("type", "button")
-          .on("click", AppMessage.ClickedNewAgent({ path: "" }))
-          .children("New agent"),
-      ],
+      controls: [NewAgentButton(h)],
     }),
     h.div.class("list-body").children(
       AgentGroups(h, model, place),

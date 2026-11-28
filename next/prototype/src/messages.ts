@@ -36,7 +36,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedYes: {},
   PressedNo: {},
   PressedOpenFocused: {},
-  PressedSlash: {},
   OpenedHelp: {},
   ClosedHelp: {},
   ToggledExpand: { key: Schema.String },
@@ -70,11 +69,18 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedResume: { id: Schema.Number },
   /** "+ New agent": Now's launcher, on that project when one is named. */
   ClickedNewAgent: { path: Schema.String },
-  StartedAgent: {
-    cwd: Schema.String,
-    project: Schema.String,
+  /** "New agent", ⌘O (Git), ⌘⇧O (Scratch) or n on Now; `last` keeps the kind this browser last used. */
+  OpenedCreator: { kind: Schema.Literals(["git", "scratch", "last"]), path: Schema.String },
+  ChoseCreatorKind: { kind: Schema.Literals(["git", "scratch"]) },
+  ClosedCreator: {},
+  CreatedAgent: {
+    kind: Schema.Literals(["git", "scratch"]),
+    title: Schema.String,
     prompt: Schema.String,
-    worktree: Schema.Boolean,
+    project: Schema.String,
+    cwd: Schema.String,
+    branch: Schema.NullOr(Schema.String),
+    machine: Schema.String,
     profile: Schema.String,
   },
   LaterFinishedTurn: { address: Schema.String },

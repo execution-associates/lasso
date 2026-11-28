@@ -29,6 +29,7 @@ import type { AgentDetail, Line, World } from "./domain/world.ts"
 import { AppMessage } from "./messages.ts"
 import { AppModel, draftOf } from "./model.ts"
 import { cardRefs, currentQuestion } from "./now/Cards.ts"
+import { Creator, remembered as rememberedCreator } from "./now/Creator.ts"
 import { NowView } from "./now/Now.ts"
 import { openThreadOf } from "./bot/Bot.ts"
 import { Help } from "./shell/Help.ts"
@@ -258,8 +259,7 @@ export const App = Html.component({
       quietOpen: true,
       parkedOpen: false,
       notice: null,
-      preset: "",
-      presets: 0,
+      creator: { open: false, kind: "git", preset: "", n: 0, opened: $.props.now },
       made: 100,
       focusCard: 0,
       expanded: {},
@@ -278,9 +278,9 @@ export const App = Html.component({
     const now = model.now
 
     /** The model with a notice at the foot; with `undo`, the world it can go back to. */
-    const notice = (next: AppModel, text: string, undo: World | null = null): AppModel => ({
+    const notice = (next: AppModel, text: string, undo: World | null = null, open: string | null = null): AppModel => ({
       ...next,
-      notice: { text, n: next.made + 1, undo },
+      notice: { text, n: next.made + 1, undo, open },
       made: next.made + 1,
     })
 
@@ -350,6 +350,21 @@ export const App = Html.component({
         ),
       }
       return $.set({ ...model, world: next }).run(Later.make({ ms: 2400, message: AppMessage.LaterBotUp({ name }) }))
+    }
+
+    /** Opens the creator, or, open already, switches its kind as ⌘O and ⌘⇧O do today. */
+    const openCreator = (base: AppModel, kind: "git" | "scratch" | "last", path: string) => {
+      if (base.creator.open && path === "") {
+        return kind === "last" ? $.set(base) : $.set({ ...base, creator: { ...base.creator, kind } })
+      }
+      const chosen = kind === "last" ? (rememberedCreator().kind ?? "git") : kind
+      return $.set({
+        ...base,
+        palette: false,
+        help: false,
+        menu: null,
+        creator: { open: true, kind: path !== "" ? "git" : chosen, preset: path, n: base.creator.n + 1, opened: now },
+      })
     }
 
     const stopBot = (name: string) => {
@@ -446,7 +461,7 @@ export const App = Html.component({
             return ask ? $.set(closed).run(go(threadRoute(ask.bot, ask.thread_id))) : $.set(closed)
           }
           case "new":
-            return $.set({ ...closed, preset: rest, presets: model.presets + 1 }).run(go(nowRoute))
+            return openCreator(closed, "git", rest)
           case "park-quiet":
             return park(quiet(world, model.seen).map(idOf))
           case "park-done":
@@ -557,8 +572,6 @@ export const App = Html.component({
         return $.run(go(one.kind === "agent" ? agentRoute(idOf(one.terminal)) : threadRoute(one.ask.bot, one.ask.thread_id)))
       }
       // A ref lives in its component, so the launcher is drawn afresh with its cursor in the prompt.
-      case "PressedSlash":
-        return $.set({ ...model, presets: model.presets + 1 })
       case "OpenedHelp":
         return $.set({ ...model, help: true, palette: false, menu: null })
       case "ClosedHelp":
@@ -710,18 +723,24 @@ export const App = Html.component({
         return $.set(notice({ ...model, world: next, made, seen: { ...model.seen, [address]: 1 } }, `Resumed ${record.title}.`)).run(go(agentRoute(name)))
       }
       case "ClickedNewAgent":
-        return $.set({ ...model, preset: message.path, presets: model.presets + 1 }).run(go(nowRoute))
-      case "StartedAgent": {
+        return openCreator(model, "last", message.path)
+      case "OpenedCreator":
+        return openCreator(model, message.kind, message.path)
+      case "ChoseCreatorKind":
+        return $.set({ ...model, creator: { ...model.creator, kind: message.kind } })
+      case "ClosedCreator":
+        return $.set({ ...model, creator: { ...model.creator, open: false } })
+      case "CreatedAgent": {
         const made = model.made + 1
-        const address = `t${made}`
+        const address = message.machine === "titan" ? `t${made}` : `${message.machine}/t${made}`
         const name = `${slug(message.project)}-${made}`
-        const title = titleFrom(message.prompt)
-        const branch = message.worktree ? `${message.project}/${slug(title)}` : null
+        const title = message.title
+        const branch = message.branch
         const terminal: Terminal = {
           address,
           name,
           title,
-          cwd: branch ? `/home/stephan/.lasso/worktrees/${message.project}/${slug(title)}` : message.cwd,
+          cwd: message.cwd,
           program: "claude",
           live: true,
           status: { state: "working", kind: null, msg: null },
@@ -730,7 +749,7 @@ export const App = Html.component({
           labels: {
             "lasso.kind": "agent",
             "lasso.project": message.project,
-            ...(branch ? { "lasso.branch": branch, "lasso.checkout": `/home/stephan/.lasso/worktrees/${message.project}/${slug(title)}` } : {}),
+            ...(branch ? { "lasso.branch": branch, "lasso.checkout": message.cwd } : {}),
           },
           cols: 120,
           rows: 40,
@@ -744,7 +763,10 @@ export const App = Html.component({
             [address]: {
               model: "claude-opus-5-5",
               profile: message.profile,
-              screen: [{ kind: "prompt", text: message.prompt }, { kind: "say", text: "I'll start by reading how this part of the code is laid out." }],
+              screen:
+                message.prompt === ""
+                  ? [{ kind: "dim", text: "Waiting for a prompt." }]
+                  : [{ kind: "prompt", text: message.prompt }, { kind: "say", text: "I'll start by reading how this part of the code is laid out." }],
               files: [],
               dirty: false,
               steps: ["Reading the codebase", "Searching for the relevant code", "Editing files", "Running the tests"],
@@ -752,9 +774,14 @@ export const App = Html.component({
             },
           },
         }
-        return $.set(notice({ ...model, world: next, made }, `Started ${title} in ${message.project}${branch ? ` on ${branch}` : ""}.`)).run(
-          finishLater(address, 14000),
+        // Stays on the current view; the notice has Open, and no Undo.
+        const started = notice(
+          { ...model, world: next, made, creator: { ...model.creator, open: false } },
+          `Started ${title}`,
+          null,
+          name,
         )
+        return message.prompt === "" ? $.set(started) : $.set(started).run(finishLater(address, 14000))
       }
       case "LaterFinishedTurn": {
         const terminal = world.terminals.find((one) => one.address === message.address)
@@ -1078,14 +1105,18 @@ export const App = Html.component({
       { key: "k", mod: true, whileTyping: true, whileModal: true, message: model.palette ? AppMessage.DismissedPalette() : AppMessage.OpenedPalette() },
       { key: "b", mod: true, whileTyping: true, message: AppMessage.ToggledRail() },
       { key: "?", message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp() },
+      // As today's lasso: ⌘O a Git agent, ⌘⇧O a Scratch one, the browser's open-file kept out.
+      { key: "o", mod: true, shift: false, whileTyping: true, whileModal: true, message: AppMessage.OpenedCreator({ kind: "git", path: "" }) },
+      { key: "o", mod: true, shift: true, whileTyping: true, whileModal: true, message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }) },
+      { key: "O", mod: true, shift: true, whileTyping: true, whileModal: true, message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }) },
       // Now's keys, while Now is on screen and nothing covers it.
       ...(placeOf(model.route).kind === "now"
         ? [
             { key: "j", message: AppMessage.MovedCardFocus({ by: 1 }) },
             { key: "k", message: AppMessage.MovedCardFocus({ by: -1 }) },
             { key: "y", message: AppMessage.PressedYes() },
-            { key: "n", message: AppMessage.PressedNo() },
-            { key: "/", message: AppMessage.PressedSlash() },
+            { key: "d", message: AppMessage.PressedNo() },
+            { key: "n", message: AppMessage.OpenedCreator({ kind: "last", path: "" }) },
             ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ key: String(n), message: AppMessage.PickedFocused({ n }) })),
           ]
         : []),
@@ -1161,6 +1192,35 @@ export const App = Html.component({
           },
         }),
       model.help && Help(h),
+      model.creator.n > 0 &&
+        Creator(h, {
+          key: `creator-${model.creator.n}`,
+          props: {
+            open: model.creator.open,
+            kind: model.creator.kind,
+            preset: model.creator.preset,
+            projects: world.projects,
+            machines: [
+              { name: "titan", label: "titan (this machine)", ready: true },
+              ...world.machines
+                .filter((machine) => machine.via)
+                .map((machine) => ({
+                  name: machine.name,
+                  label: `${machine.name} (sandbox)`,
+                  ready: machine.state === "connected",
+                })),
+            ],
+            profiles: Object.keys(world.models.profiles),
+            defaultProfile: world.models.active ?? "default",
+            opened: model.creator.opened,
+          },
+          onEmit: {
+            ChoseKind: ({ kind }) => AppMessage.ChoseCreatorKind({ kind }),
+            Closed: () => AppMessage.ClosedCreator(),
+            Created: ({ kind, title, prompt, project, cwd, branch, machine, profile }) =>
+              AppMessage.CreatedAgent({ kind, title, prompt, project, cwd, branch, machine, profile }),
+          },
+        }),
       model.palette &&
         Palette(h, {
           key: "palette",
@@ -1201,6 +1261,8 @@ export const App = Html.component({
         model.notice !== null &&
           h.div.class("notice").children(
             h.span.class("notice-text").children(model.notice.text),
+            model.notice.open !== null &&
+              h.a.class("text-button notice-undo").attr("href", AppRoute.print(agentRoute(model.notice.open))).children("Open"),
             model.notice.undo !== null &&
               h.button.class("text-button notice-undo").attr("type", "button").on("click", AppMessage.ClickedUndo()).children("Undo"),
           ),

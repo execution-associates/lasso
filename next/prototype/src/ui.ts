@@ -3,6 +3,7 @@
 import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import type { Attention, BotState } from "./domain/fleet.ts"
+import { AppMessage } from "./messages.ts"
 
 const markWords: Record<Attention | BotState, string> = {
   "needs-you": "needs you",
@@ -95,6 +96,23 @@ export const MoreButton = <M>(h: Html.H<M>, label: string, open: (x: number, y: 
     .attr("aria-haspopup", "menu")
     .on("click", ({ x, y }) => open(x, y))
     .children(Dots(h))
+
+/** A plus drawn in CSS, for "New agent". */
+export const Plus = <M>(h: Html.H<M>) => h.span.class("plus").attr("aria-hidden", "true")
+
+/**
+ * The square "+" that opens the new-agent dialog, with its shortcut in a
+ * tooltip. It is the same everywhere: the rail's foot, its folded strip,
+ * and the app bars of Now and Agents on a phone.
+ */
+export const NewAgentButton = (h: Html.H<AppMessage>, extra?: string) =>
+  h.button
+    .class("icon new-agent", extra)
+    .attr("type", "button")
+    .attr("aria-label", "New agent")
+    .attr("aria-keyshortcuts", "Meta+O Control+O")
+    .on("click", AppMessage.OpenedCreator({ kind: "last", path: "" }))
+    .children(Plus(h), h.span.class("tip tip-up").attr("aria-hidden", "true").children("New agent ", h.kbd.children("⌘O")))
 
 /** A switch: a checkbox drawn as a track, with its label. */
 export const Switch = <M>(
