@@ -195,3 +195,28 @@ export const Changes = Schema.Struct({
   truncated: Schema.Boolean,
 })
 export type Changes = typeof Changes.Type
+
+/**
+ * An agent that was parked: its terminal ended, its conversation kept in its
+ * folder. `GET /api/parked` lists them; `POST /api/parked/<id>/resume` brings
+ * one back.
+ */
+export const Parked = Schema.Struct({
+  id: Schema.Number,
+  title: Schema.String,
+  cwd: Schema.String,
+  machine: Schema.NullOr(Schema.String),
+  labels: Schema.Record(Schema.String, Schema.String),
+  /** What it last reported, such as its one-line summary. */
+  summary: Schema.NullOr(Schema.String),
+  parkedMs: Schema.Number,
+})
+export type Parked = typeof Parked.Type
+
+/**
+ * `GET /api/seen` answers `{seen}`: the turn of each terminal the person has
+ * looked at. `POST /api/seen {terminal, turn}` marks one. Shared by every
+ * browser, so a card dismissed on the phone is gone on the desk.
+ */
+export const SeenMark = Schema.Struct({ terminal: Schema.String, turn: Schema.Number })
+export type SeenMark = typeof SeenMark.Type

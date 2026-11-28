@@ -76,7 +76,8 @@ The work spans three repositories:
 - [x] Lasso answers Claude Code's folder-trust dialog in worktrees it made; elsewhere `POST /api/trust` is the person's action
 - [ ] jj workspace and ovnfs providers
 - [ ] Spike ovnfs with jj on the lasso repo; measure create time and what a dependency install does to open checkouts
-- [ ] Park, resume and close; restore a parked agent's conversation
+- [x] Park and resume on the server: a parked agent's terminal ends and it comes back with `claude --continue` in its folder, on its machine (`/api/terminals/park`, `/api/parked`); seen marks shared by every browser (`/api/seen`). 42 server tests
+- [ ] Park, resume and shared seen marks in the UI
 - [x] Machines API: list, add an ssh machine, remove
 - [ ] Start agents on another machine; a Machines screen
 

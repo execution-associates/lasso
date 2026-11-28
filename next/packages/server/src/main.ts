@@ -9,6 +9,7 @@ import { readChanges } from "./changes.ts"
 import { CheckoutError, checkoutName, createCheckout, removeCheckout } from "./checkouts.ts"
 import { FleetWatch } from "./fleet.ts"
 import { refuse } from "./guard.ts"
+import { ParkedAgents, Seen } from "./parked.ts"
 import { listProjects } from "./projects.ts"
 import { ensureSandbox } from "./sandboxes.ts"
 import { resolveEnv } from "./secrets.ts"
@@ -83,7 +84,56 @@ const call = <T>(method: string, params: Record<string, unknown>): Promise<T> =>
   return hc ? hc.call<T>(method, params) : Promise.reject(new Error("herdr-core is not connected"))
 }
 
-const bots = new Bots(openStore(), {
+const store = openStore()
+const parkedAgents = new ParkedAgents(store)
+const seen = new Seen(store)
+
+async function parkedRoutes(request: Request, path: string): Promise<Response> {
+  const [idText, action] = path.split("/").filter((part) => part !== "")
+  if (idText === undefined && request.method === "GET") {
+    return json({ parked: parkedAgents.list() })
+  }
+  const id = Number(idText)
+  if (!Number.isInteger(id)) return json({ error: "not found" }, 404)
+  if (action === "resume" && request.method === "POST") {
+    const taken = parkedAgents.take(id)
+    if (!taken) return json({ error: "not found" }, 404)
+    try {
+      const ran = await call<{ address?: string }>("terminal.run", taken.params)
+      return json({ address: ran.address ?? null })
+    } catch (error) {
+      parkedAgents.restore(taken.parked)
+      return json({ error: error instanceof Error ? error.message : "could not start" }, 502)
+    }
+  }
+  if (action === undefined && request.method === "DELETE") {
+    return parkedAgents.forget(id) ? json({ ok: true }) : json({ error: "not found" }, 404)
+  }
+  return json({ error: "not found" }, 404)
+}
+
+// Parks an agent: what it was is recorded first, then its terminal ends. Its
+// checkout stays, since the conversation and the work are both in it.
+async function parkTerminal(request: Request): Promise<Response> {
+  const body = (await request.json().catch(() => ({}))) as { terminal?: unknown }
+  const terminal = fleet.snapshot().terminals.find((one) => one.address === body.terminal)
+  if (!terminal?.live) return json({ error: "no such terminal" }, 404)
+  if (terminal.status?.state === "working") {
+    return json({ error: "it is working; park it when it stops" }, 409)
+  }
+  const parked = parkedAgents.park(terminal)
+  if (!parked) return json({ error: "only an agent lasso started can be parked" }, 400)
+  try {
+    await call("terminal.kill", { terminal: terminal.address })
+    await call("terminal.rm", { terminal: terminal.address }).catch(() => undefined)
+    return json({ parked })
+  } catch (error) {
+    parkedAgents.forget(parked.id)
+    return json({ error: error instanceof Error ? error.message : "could not park" }, 502)
+  }
+}
+
+const bots = new Bots(store, {
   connected: () => fleet.client() !== undefined,
   fleet: () => fleet.snapshot(),
   run: (params) => call<{ address?: string }>("terminal.run", params),
@@ -404,6 +454,27 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
           )
         } catch (error) {
           return json({ error: error instanceof Error ? error.message : "failed" }, 502)
+        }
+      }
+      if (url.pathname === "/api/parked" || url.pathname.startsWith("/api/parked/")) {
+        return parkedRoutes(request, url.pathname.slice("/api/parked".length))
+      }
+      if (url.pathname === "/api/terminals/park" && request.method === "POST") {
+        return parkTerminal(request)
+      }
+      if (url.pathname === "/api/seen") {
+        if (request.method === "GET") return json({ seen: seen.all() })
+        if (request.method === "POST") {
+          const body = (await request.json().catch(() => ({}))) as {
+            terminal?: unknown
+            turn?: unknown
+          }
+          const turn = Number(body.turn)
+          if (typeof body.terminal !== "string" || !Number.isInteger(turn)) {
+            return json({ error: "expected {terminal, turn}" }, 400)
+          }
+          const live = new Set(fleet.snapshot().terminals.map((one) => one.address))
+          return json({ seen: seen.mark(body.terminal, turn, live) })
         }
       }
       if (url.pathname === "/api/projects" && request.method === "GET") {
