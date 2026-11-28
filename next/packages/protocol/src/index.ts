@@ -52,6 +52,12 @@ export const Terminal = Schema.Struct({
    * started itself with `hc run --bg`. herdr-core sets it once, at start.
    */
   parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /**
+   * The project it groups under: the `lasso.project` label lasso gave it, else
+   * what its folder says (a worktree's repository, `scratch`, the git
+   * repository it is in). Absent when nothing says; the folder's name then.
+   */
+  project: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
 export type Terminal = typeof Terminal.Type
 
