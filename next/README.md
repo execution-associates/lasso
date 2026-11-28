@@ -77,12 +77,16 @@ mise run build      # the UI, then one binary with the UI inside: dist/lasso, an
 LASSO_PORT=8290 bun run packages/server/src/main.ts   # a dev server on the host
 mise run plan       # what a deploy would change
 mise run deploy     # build a release; the host installs it and restarts lasso-next.service
+mise run deploy:yes # the same with the plan approved up front, where nobody can answer a prompt
 ```
 
 ## Deploying
 
 `mise run deploy` is `alchemy deploy` in the sandbox (`scripts/alchemy.sh`, which
-hands it the Cloudflare credentials from 1Password as environment). The stack
+hands it the Cloudflare credentials from 1Password as environment). Its exit
+status is Alchemy's. A plan with changes waits for approval; with no terminal to
+ask at, Alchemy changes nothing and the task fails (status 3). `mise run
+deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. The stack
 (`infra/alchemy.run.ts`, state in `infra/.alchemy/`, git-ignored) holds:
 
 - **`Release`**: builds lasso in a snapshot of the source, as `scripts/deploy.sh`
