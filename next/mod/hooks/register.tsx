@@ -1,13 +1,9 @@
-// lasso: model profiles with fallback chains, agents on models served by lasso's
-// model gateway, and lasso's channel tools kept in front.
+// lasso: agents on models served by lasso's model gateway, and lasso's channel
+// tools kept in front.
 //
-// ~/.config/lasso/models.json names the profiles, the one in force and the agents;
-// the lasso server reads and writes the same file. A profile gives the main loop,
-// the subagents and the small/fast model each an ordered chain of fallbacks. A step
-// asks the model the engine was about to ask, untouched; when that request fails in
-// a way another model could survive, the same step is asked of the next in the chain
-// (`turn.step`), and the next turn starts from the session's own model again.
-// LASSO_MODEL_PROFILE picks the profile per session.
+// ~/.config/lasso/models.json names the agents (subagent types on a model of your
+// choice); the lasso server reads and writes the same file. A model profile is not
+// the mod's: it is a set of environment variables lasso gives a session it starts.
 //
 // Every model request the engine sends passes `http.fetch`. One whose model is a
 // `<provider>/<model>` id goes to lasso's model gateway instead of Anthropic,
@@ -16,31 +12,16 @@ import { atom, read, update } from "claude-code"
 import type { EngineInterface, Register } from "claude-code"
 import type { Edit, FileView, GatewayView, PaneState } from "../types"
 import {
-  type Attempt,
-  type Failure,
-  chainFor,
-  classify,
-  fallbackChain,
-  sameModel,
-  walk,
-} from "./chain"
-import {
   type Config,
-  type Followed,
   DEFAULT_FILE,
   DEFAULT_GATEWAY,
   EMPTY_CONFIG,
-  EMPTY_PROFILE,
   defaultDescription,
-  followedProfile,
-  parseChainText,
   parseConfig,
   serialize,
   validModel,
   validName,
-  withActive,
   withAgent,
-  withChain,
   withoutAgent,
 } from "./config"
 import {
@@ -48,17 +29,13 @@ import {
   agentSpec,
   compactWindow,
   errorValue,
-  failureIn,
-  fastFetch,
-  isAbort,
   isGatewayModel,
   messagesPath,
   parseModelList,
   routeFetch,
   topModel,
-  unretried,
 } from "./route"
-import { bodyWithNote, checkReply, freshReplyCheck, noteApplies, withNote } from "./skillsnote"
+import { checkReply, freshReplyCheck, noteApplies, withNote } from "./skillsnote"
 
 const PANE = "lasso"
 const COMMAND = "lasso"
@@ -66,9 +43,6 @@ const TITLE = "Lasso models"
 const NO_FILE: FileView = {
   path: "",
   error: null,
-  active: "",
-  follows: "",
-  profiles: {},
   agents: [],
 }
 const NO_GATEWAY: GatewayView = {
@@ -105,20 +79,6 @@ let gatewayCheckedAt = 0
 let windows = new Map<string, number>()
 /** The compaction window the mod put in the environment for a session on a gateway model; null when it set none. */
 let ownWindow: string | null = null
-/** Model ids the environment names as the small/fast model. */
-let fastIds: string[] = []
-
-/** LASSO_MODEL_PROFILE as this session has it, and the profile that follows from it and the file. */
-let envProfile: string | undefined
-let followed: Followed = { name: "", profile: EMPTY_PROFILE, source: "file", problem: null }
-
-/** Where each turn's chain stands: a step that fell back keeps the rest of its turn there. */
-const turns = new Map<string, { index: number }>()
-/** Steps in flight per model id asked: how many have a model left to fall to, how many are the main loop's. */
-const inflight = new Map<string, { steps: number; canFall: number; main: number }>()
-const failures: (Failure & { model: string; at: number })[] = []
-let stoppedAt = 0
-let isNoteShown = false
 /** The model the main loop's turn is on now, for the skills note; "" from its turn.start to its first request. */
 let mainModel = ""
 // The first-reply check, per conversation: a new session or /clear starts it over.
@@ -126,12 +86,6 @@ let replyCheck = freshReplyCheck()
 
 const message = (e: unknown) => (e as Error)?.message ?? String(e)
 const routeContext = (): RouteContext => ({ base: gateway.url, key: gatewayKey })
-const isFastModel = (id: string) => fastIds.includes(id) || /haiku/i.test(id)
-
-function stepFor(model: string): { steps: number; canFall: number; main: number } | null {
-  for (const [entry, s] of inflight) if (sameModel(entry, model)) return s
-  return null
-}
 
 function setPane($: EngineInterface, fn: (s: PaneState) => PaneState): Promise<void> {
   return update($, pane, fn).then(
@@ -147,38 +101,16 @@ function warnOnce($: EngineInterface, text: string) {
   $.ui.log(text)
 }
 
-/** Which profile this session follows, and why, in words. */
-function followsText(): string {
-  if (followed.source === "environment") {
-    return followed.name
-      ? `profile ${followed.name} (LASSO_MODEL_PROFILE)`
-      : `no profile (LASSO_MODEL_PROFILE=${(envProfile ?? "").trim()})`
-  }
-  return followed.name
-    ? `profile ${followed.name} (the file's active one)`
-    : "no profile (the file names none in force)"
-}
-
 function fileView(): FileView {
   return {
     path: configPath,
     error: configError,
-    active: config.active,
-    follows: followsText(),
-    profiles: config.profiles,
     agents: config.agents.map((a) => ({
       name: a.name,
       model: a.model,
       description: a.description,
     })),
   }
-}
-
-/** Reads LASSO_MODEL_PROFILE and settles the profile this session follows; an unknown name is logged once. */
-async function followProfile($: EngineInterface) {
-  envProfile = await $.env.get("LASSO_MODEL_PROFILE").catch(() => undefined)
-  followed = followedProfile(config, envProfile)
-  if (followed.problem) warnOnce($, followed.problem)
 }
 
 // ---- the gateway
@@ -328,7 +260,6 @@ async function loadConfig($: EngineInterface, force = false): Promise<boolean> {
   configError = null
   config = p.config
   for (const w of p.warnings) warnOnce($, `${configPath}: ${w}`)
-  await followProfile($)
   useGateway()
   await registerAgents($)
   await setPane($, (s) => ({ ...s, file: fileView(), gateway }))
@@ -373,23 +304,7 @@ async function saveAgent($: EngineInterface, d: Extract<Edit, { kind: "agent" }>
   )
 }
 
-async function saveChain($: EngineInterface, d: Extract<Edit, { kind: "chain" }>) {
-  const chain = parseChainText(d.text)
-  const bad = chain.find((m) => !validModel(m))
-  if (bad !== undefined) return setPane($, (s) => ({ ...s, error: `${bad} is not a model id.` }))
-  await editConfig($, `Profile ${d.profile}: ${d.which} fallbacks saved`, (raw) =>
-    withChain(raw, d.profile, d.which, chain),
-  )
-}
-
-async function switchProfile($: EngineInterface, name: string): Promise<string | null> {
-  if (!config.profiles[name]) return `no profile named ${name} in ${configPath}`
-  return editConfig($, `Profile ${name} is the file's active one`, (raw) => withActive(raw, name))
-}
-
 // ---- describing where things stand, for the command's text and the pane
-
-const chainText = (c: readonly string[]) => (c.length ? c.join(" → ") : "no fallbacks")
 
 function gatewayText(): string {
   const where = `${gateway.url} (${gateway.source === "default" ? "the default, lasso's own server" : gateway.source})`
@@ -399,35 +314,18 @@ function gatewayText(): string {
     : `Model gateway: ${where} does not answer (${gateway.error ?? "no answer"}).`
 }
 
-function orderText(model: string): string {
-  if (!model) return ""
-  const order = fallbackChain(model, followed.profile.session)
-  return order.length > 1
-    ? `On ${model}, a failed request falls back to ${order.slice(1).join(" → ")}.`
-    : `On ${model}, a failed request has no fallback.`
-}
-
 function statusText(model: string): string {
-  const p = followed.profile
   const lines = [
-    `This session follows ${followsText()}.`,
-    ...(followed.name
-      ? [
-          `Fallbacks: session ${chainText(p.session)}; subagents ${chainText(p.subagent)}; small/fast ${chainText(p.fast)}.`,
-        ]
-      : []),
-    orderText(model),
     config.agents.length
       ? `Agents: ${config.agents.map((x) => `lasso:${x.name} (${x.model})`).join(", ")}.`
       : "No agents.",
     gatewayText(),
     model
-      ? `Skills note: ${isGatewayModel(model) ? "in this session's system prompt (its model is served by the gateway)" : "not in this session's system prompt (its model is Anthropic's); added on a turn that falls back to a gateway model"}.`
+      ? `Skills note: ${isGatewayModel(model) ? "in this session's system prompt (its model is served by the gateway)" : "not in this session's system prompt (its model is Anthropic's)"}.`
       : "",
     `Configured in ${configPath}.`,
   ]
   if (configError) lines.push(`Problem: ${configError}`)
-  if (followed.problem) lines.push(`Problem: ${followed.problem}`)
   return lines.filter(Boolean).join("\n")
 }
 
@@ -439,14 +337,9 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
     const url = ((await $.env.get("LASSO_GATEWAY_URL")) || "").trim()
     envGateway = /^https?:\/\/[^/\s]+/.test(url) ? url.replace(/\/+$/, "") : null
     gatewayKey = ((await $.env.get("LASSO_GATEWAY_KEY")) || "").trim() || null
-    fastIds = [
-      await $.env.get("ANTHROPIC_SMALL_FAST_MODEL"),
-      await $.env.get("ANTHROPIC_DEFAULT_HAIKU_MODEL"),
-    ].filter((x): x is string => !!x)
     configPath = ""
     configStamp = ""
     await loadConfig($, true)
-    await followProfile($)
     useGateway()
     await setPane($, (s) => ({ ...s, file: fileView(), gateway, error: null }))
   } catch (err) {
@@ -456,11 +349,9 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
   await $.command
     .register({
       name: COMMAND,
-      description:
-        "Model profiles and fallbacks, agents on other models, and the model gateway (status, profile <name>)",
+      description: "Agents on other models, and the model gateway (status)",
     })
     .catch(() => {})
-  isNoteShown = false
   return next(e)
 }
 
@@ -474,30 +365,13 @@ async function onCommand($: EngineInterface, run: any) {
     case "status":
       await checkGateway($, true).catch(() => {})
       return { text: statusText(model) }
-    case "profile": {
-      const names = Object.keys(config.profiles).join(", ") || "none"
-      if (!arg)
-        return {
-          text: `This session follows ${followsText()}. The file's active profile is ${config.active || "(none)"}. Profiles: ${names}.`,
-        }
-      const error = await switchProfile($, arg)
-      if (error) return { text: error }
-      return {
-        text:
-          followed.source === "environment"
-            ? `Profile ${arg} is now the file's active one. This session does not follow it: LASSO_MODEL_PROFILE is set, and it follows ${followsText()}.`
-            : `Profile ${arg} is in force from the next turn.`,
-      }
-    }
   }
   void checkGateway($, true).catch(() => {})
   const { isPlaced } = await $.ui
     .open({ id: PANE, title: TITLE, focus: true })
     .catch(() => ({ isPlaced: false }))
   return {
-    text: isPlaced
-      ? ""
-      : `${statusText(model)}\nRun /${COMMAND} status or /${COMMAND} profile <name>.`,
+    text: isPlaced ? "" : `${statusText(model)}\nRun /${COMMAND} status.`,
   }
 }
 
@@ -537,11 +411,6 @@ async function onTurnStart($: EngineInterface, e: any, next: any) {
       // The session's model may have changed with /model since the window was set.
       void applySessionWindow($)
       mainModel = ""
-      // A fallback note lasts until the next turn, which starts from the session's own model again.
-      if (isNoteShown) {
-        isNoteShown = false
-        $.ui.status(undefined)
-      }
     }
   } catch (err) {
     $.ui.log(message(err))
@@ -560,111 +429,23 @@ async function onToolCall($: EngineInterface, e: any, next: any) {
   return refusal === null ? next(e) : { deny: refusal }
 }
 
-async function onTurnComplete($: EngineInterface, e: any, next: any) {
-  turns.delete(e.turnId)
-  return next(e)
-}
-
-async function onSessionStop($: EngineInterface, e: any, next: any) {
-  stoppedAt = Date.now()
-  return next(e)
-}
-
-/** One request of a step, counted while it is in flight so `http.fetch` knows it for a step's. */
-async function* attempt(e: any, next: any, a: Attempt): AsyncGenerator<any, any> {
-  if (e.agentId === undefined) mainModel = a.model
-  const f = inflight.get(a.model) ?? { steps: 0, canFall: 0, main: 0 }
-  inflight.set(a.model, f)
-  f.steps += 1
-  if (e.agentId === undefined) f.main += 1
-  if (a.canFall) f.canFall += 1
-  try {
-    return yield* next(a.model === e.model ? e : { ...e, model: a.model })
-  } finally {
-    f.steps -= 1
-    if (e.agentId === undefined) f.main -= 1
-    if (a.canFall) f.canFall -= 1
-    if (f.steps <= 0) inflight.delete(a.model)
-  }
-}
-
+/** The main loop's model this turn, for the skills note and the first-reply check. */
 async function* onTurnStep($: EngineInterface, e: any, next: any): AsyncGenerator<any, any> {
-  // The step's own model is asked first, as the engine made the request; the profile only says where it falls.
-  const chain = chainFor(followed.profile, e)
-  if (chain.length <= 1) return yield* attempt(e, next, { model: e.model, canFall: false })
-  const turn = turns.get(e.turnId) ?? { index: 0 }
-  turns.set(e.turnId, turn)
-  let startedAt = Date.now()
-  return yield* walk<any, any>({
-    chain,
-    start: turn.index,
-    send: (a) => {
-      startedAt = Date.now()
-      return attempt(e, next, a)
-    },
-    isContent: (c) =>
-      c?.kind === "text" ||
-      c?.kind === "thinking" ||
-      c?.kind === "tool" ||
-      c?.kind === "input" ||
-      (c?.kind === "stop" && c.stopReason != null),
-    isResponse: (r) => r != null && r.stopReason != null,
-    failureOf: (a) => {
-      for (let i = failures.length - 1; i >= 0; i--) {
-        const f = failures[i]!
-        if (f.at >= startedAt && sameModel(a.model, f.model)) return failures.splice(i, 1)[0]!
-      }
-      return null
-    },
-    isAborted: () => next.signal?.aborted === true || stoppedAt >= startedAt,
-    onFallback: (from, to, why, index) => {
-      turn.index = index
-      isNoteShown = true
-      $.ui.status(`${e.agentId === undefined ? "" : "a subagent is "}on ${to} (${from} ${why})`)
-    },
-  })
-}
-
-function noteFailure(model: string, f: Failure) {
-  failures.push({ ...f, model, at: Date.now() })
-  if (failures.length > 50) failures.splice(0, failures.length - 50)
+  if (e.agentId === undefined) mainModel = e.model
+  return yield* next(e)
 }
 
 async function onHttpFetch($: EngineInterface, e: any, next: any) {
   if (next.origin?.plugin !== "engine") return next(e)
   const body = e.init?.body
-  const path = messagesPath(e.url)
-  if (typeof body !== "string" || path === null) return next(e)
-  const model = topModel(body)
-  if (!model) return next(e)
-  const ctx = routeContext()
-  const send = (x: any) => next(x)
-  const log = (m: string) => warnOnce($, m)
-  const isCount = path.startsWith("/v1/messages/count_tokens")
-  const step = isCount ? null : stepFor(model)
-  if (!step && !isCount && isFastModel(model)) {
-    const chain = fallbackChain(model, followed.profile.fast)
-    if (chain.length > 1) return fastFetch(e, chain, ctx, send, log)
-  }
-  // The main loop's step, asked of a gateway model: its prompt was composed for the model
-  // the engine meant to ask, so after a fallback the skills note is added here.
-  if (step && step.main > 0 && isGatewayModel(model)) {
-    const noted = bodyWithNote(body)
-    if (noted !== body) e = { ...e, init: { ...e.init, body: noted } }
-  }
-  let res: any
-  try {
-    res = await routeFetch(e, ctx, send, log)
-  } catch (err) {
-    if (step && !isAbort(err)) noteFailure(model, { status: 0, message: message(err) })
-    throw err
-  }
-  if (!step) return res
-  const f = failureIn(res)
-  if (!f) return res
-  noteFailure(model, f)
-  // A model is left in the chain: the engine's own retries would only hold the step on this one.
-  return step.canFall > 0 && classify(f).fallThrough ? unretried(res) : res
+  if (typeof body !== "string" || messagesPath(e.url) === null) return next(e)
+  if (!topModel(body)) return next(e)
+  return routeFetch(
+    e,
+    routeContext(),
+    (x: any) => next(x),
+    (m: string) => warnOnce($, m),
+  )
 }
 
 /** The routing hook failed. A request for a gateway model must not slip through to Anthropic as is. */
@@ -691,7 +472,6 @@ async function onPane($: EngineInterface, e: any) {
     kind: K,
     patch: Partial<Extract<NonNullable<Edit>, { kind: K }>>,
   ) => set((x) => (x.edit?.kind === kind ? { ...x, edit: { ...x.edit, ...patch } as Edit } : x))
-  const rows = e.viewport?.rows ?? 30
   const f = s.file
   const g = s.gateway
   const d = s.edit
@@ -780,108 +560,9 @@ async function onPane($: EngineInterface, e: any) {
     )
   }
 
-  if (d?.kind === "chain") {
-    const chosen = parseChainText(d.text)
-    const offered = g.models
-      .filter((m) => !chosen.includes(m))
-      .slice(0, Math.max(4, Math.min(12, rows - 14)))
-    return (
-      <Box flexDirection="column" gap={1}>
-        <Text bold>
-          Profile {d.profile}: {d.which === "fast" ? "small/fast" : d.which} fallbacks
-        </Text>
-        <Text dimColor>
-          Model ids in the order to fall back through, separated by commas. A request asks its own
-          model first; these are where it goes when that fails.
-        </Text>
-        <Input
-          key="chain-text"
-          label="Then "
-          rows={2}
-          value={d.text}
-          onInput={(v: string) => setEdit("chain", { text: v })}
-          onSubmit={(v: string) => setEdit("chain", { text: v })}
-        />
-        {offered.length > 0 && (
-          <Box flexDirection="column">
-            <Text dimColor>From the gateway:</Text>
-            {offered.map((m) => (
-              <Button
-                key={`suggest:${m}`}
-                plain
-                dimColor
-                onPress={() => setEdit("chain", { text: [...chosen, m].join(", ") })}
-              >
-                + {m}
-              </Button>
-            ))}
-          </Box>
-        )}
-        <Box flexDirection="row" gap={1}>
-          <Button
-            key="chain-save"
-            variant="primary"
-            onPress={() => {
-              void saveChain($, d)
-            }}
-          >
-            Save
-          </Button>
-          {back}
-        </Box>
-        {messages}
-      </Box>
-    )
-  }
-
-  // The overview: the profiles, the agents, the gateway.
-  const names = Object.keys(f.profiles)
-  const p = f.profiles[f.active]
-  const editChain = (which: "session" | "subagent" | "fast") => () =>
-    set((x) => ({
-      ...x,
-      edit: { kind: "chain", profile: f.active, which, text: (p?.[which] ?? []).join(", ") },
-      error: null,
-      notice: null,
-    }))
+  // The overview: the agents and the gateway.
   return (
     <Box flexDirection="column" gap={1}>
-      <Box flexDirection="column">
-        <Text bold>Profile</Text>
-        {names.length > 0 ? (
-          <Select
-            key="profile"
-            label="Active in the file "
-            value={f.active || names[0]}
-            options={names.map((n) => ({ value: n }))}
-            onSelect={(v: string) => {
-              void switchProfile($, v)
-            }}
-          />
-        ) : (
-          <Text dimColor>
-            None yet. A profile gives the session, its subagents and the small/fast model each a
-            chain of models to fall back to.
-          </Text>
-        )}
-        {p && (
-          <Button key="chain:session" plain onPress={editChain("session")}>
-            Session falls back to: <Text dimColor>{chainText(p.session)}</Text>
-          </Button>
-        )}
-        {p && (
-          <Button key="chain:subagent" plain onPress={editChain("subagent")}>
-            Subagents fall back to: <Text dimColor>{chainText(p.subagent)}</Text>
-          </Button>
-        )}
-        {p && (
-          <Button key="chain:fast" plain onPress={editChain("fast")}>
-            Small/fast falls back to: <Text dimColor>{chainText(p.fast)}</Text>
-          </Button>
-        )}
-        <Text dimColor>This session follows {f.follows}.</Text>
-        {model !== "" && <Text dimColor>{orderText(model)}</Text>}
-      </Box>
       <Box flexDirection="column">
         <Text bold>Agents</Text>
         {f.agents.length === 0 && (
@@ -980,10 +661,8 @@ export const register: Register = (on) => {
   on("prompt.compose", onPromptCompose)
   on("turn.start", onTurnStart)
   on("turn.step", onTurnStep)
-  on("turn.complete", onTurnComplete)
   // A guard that fails is skipped and the tool runs.
   on("tool.call", { tool: /^(Skill|mcp__lasso-chat__reply)$/ }, onToolCall)
-  on("session.stop", onSessionStop)
   on("http.fetch", onHttpFetch).catch(onHttpFetchFailed)
   on("ui.render", { component: "Pane", requestId: PANE }, onPane)
 }

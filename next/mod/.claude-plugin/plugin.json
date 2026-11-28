@@ -1,8 +1,10 @@
 {
   "name": "lasso",
-  "version": "0.2.0",
-  "description": "Model profiles with fallback chains for the session, its subagents and the small/fast model; agents on models served by lasso's model gateway; lasso's channel tools kept in front. Configured in ~/.config/lasso/models.json.",
-  "author": { "name": "Execution Associates" },
+  "version": "0.3.0",
+  "description": "Agents on models served by lasso's model gateway, and lasso's channel tools kept in front. Configured in ~/.config/lasso/models.json.",
+  "author": {
+    "name": "Execution Associates"
+  },
   "license": "MIT",
   "types": "./types/index.d.ts"
 }

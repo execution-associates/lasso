@@ -5,10 +5,6 @@
 export type FileView = {
   path: string
   error: string | null
-  active: string
-  /** The profile this session follows and why, in words; differs from `active` under LASSO_MODEL_PROFILE. */
-  follows: string
-  profiles: Record<string, { session: string[]; subagent: string[]; fast: string[] }>
   agents: { name: string; model: string; description: string }[]
 }
 
@@ -24,10 +20,13 @@ export type GatewayView = {
   error: string | null
 }
 
-export type Edit =
-  | null
-  | { kind: "agent"; original: string | null; name: string; model: string; description: string }
-  | { kind: "chain"; profile: string; which: "session" | "subagent" | "fast"; text: string }
+export type Edit = null | {
+  kind: "agent"
+  original: string | null
+  name: string
+  model: string
+  description: string
+}
 
 export type PaneState = {
   file: FileView

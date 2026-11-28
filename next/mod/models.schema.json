@@ -2,43 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/execution-associates/lasso/next/mod/models.schema.json",
   "title": "lasso models.json",
-  "description": "~/.config/lasso/models.json: the model profiles, the profile in force, the agents, and an optional override of the model gateway's URL. The lasso server and the lasso Claude Code mod both read and write it. Keys this schema does not name are kept by the mod when it writes.",
+  "description": "~/.config/lasso/models.json: the agents, subagent types on a model of your choice. The lasso server and the lasso Claude Code mod both read and write it. Keys this schema does not name are kept by the mod when it writes. A model profile is not kept here: lasso gives a session it starts the profile's environment variables.",
   "type": "object",
   "properties": {
-    "profiles": {
-      "type": "object",
-      "description": "Named profiles. Each gives the session, its subagents and the small/fast model a chain of fallback models. A session follows the profile its environment variable LASSO_MODEL_PROFILE names (none: no fallbacks), else the one `active` names.",
-      "propertyNames": {
-        "$ref": "#/$defs/name"
-      },
-      "additionalProperties": {
-        "$ref": "#/$defs/profile"
-      }
-    },
-    "active": {
-      "type": "string",
-      "description": "The name of the profile a session follows when its environment sets no LASSO_MODEL_PROFILE. Empty, missing or naming no profile: no fallbacks."
-    },
     "agents": {
       "type": "array",
       "description": "Subagent types offered to the model as lasso:<name>.",
       "items": {
         "$ref": "#/$defs/agent"
       }
-    },
-    "gateway": {
-      "type": "object",
-      "description": "Optional. Where requests for <provider>/<model> ids go. Left out, lasso's own server on loopback serves them.",
-      "properties": {
-        "url": {
-          "type": "string",
-          "format": "uri",
-          "pattern": "^https?://[^/\\s]+",
-          "default": "http://127.0.0.1:8390/llm",
-          "description": "The model gateway's base URL, in place of the default: lasso's own server at http://127.0.0.1:8390/llm. Requests go to <url>/v1/messages in Anthropic's Messages format. The environment variable LASSO_GATEWAY_URL overrides it for one session."
-        }
-      },
-      "additionalProperties": true
     }
   },
   "additionalProperties": true,
@@ -46,39 +18,13 @@
     "name": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
-      "description": "Lowercase letters, digits and hyphens. A profile is not named none: LASSO_MODEL_PROFILE=none means no profile."
+      "description": "Lowercase letters, digits and hyphens."
     },
     "model": {
       "type": "string",
       "pattern": "^[^\\s\"\\\\]{1,200}$",
       "description": "A model id. One Claude Code knows (claude-fable-5-2, or an alias such as haiku) goes to Anthropic on the session's own login. A <provider>/<model> id (deepseek/deepseek-v4-flash) goes to the model gateway.",
       "examples": ["claude-fable-5-2", "claude-opus-5-5", "deepseek/deepseek-v4-flash"]
-    },
-    "chain": {
-      "type": "array",
-      "description": "Fallback models in order. A request always asks its own model first (the session's from --model or /model, a subagent's, the small/fast model); this chain says where it goes when that fails in a way another model could survive. When the failing model is in the chain, the fallbacks are the entries after it; when it is not, the whole chain from its start. An empty chain means no fallback. A model listed twice counts once.",
-      "items": {
-        "$ref": "#/$defs/model"
-      },
-      "default": []
-    },
-    "profile": {
-      "type": "object",
-      "properties": {
-        "session": {
-          "$ref": "#/$defs/chain",
-          "description": "The main conversation's fallbacks."
-        },
-        "subagent": {
-          "$ref": "#/$defs/chain",
-          "description": "Every subagent's fallbacks, a lasso:<name> agent's included."
-        },
-        "fast": {
-          "$ref": "#/$defs/chain",
-          "description": "The fallbacks of requests for the small/fast model (titles, summaries)."
-        }
-      },
-      "additionalProperties": true
     },
     "agent": {
       "type": "object",

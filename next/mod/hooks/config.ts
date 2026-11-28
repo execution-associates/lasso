@@ -1,10 +1,11 @@
-// ~/.config/lasso/models.json: the file the lasso server and this mod both read and
-// write. Pure (no `$`), so tests run it directly. models.schema.json is its contract.
+// ~/.config/lasso/models.json: the subagent types the lasso server and this mod both
+// read and write. Pure (no `$`), so tests run it directly. models.schema.json is its
+// contract. A model profile is not kept here: it is a set of environment variables
+// lasso gives a session it starts (ANTHROPIC_BASE_URL, ANTHROPIC_MODEL, …).
 
 /** The model gateway: lasso's own server, on loopback (LASSO_GATEWAY_URL when lasso gives another address). */
 export const DEFAULT_GATEWAY = "http://127.0.0.1:8390/llm"
 
-export type Profile = { session: string[]; subagent: string[]; fast: string[] }
 export type AgentEntry = {
   name: string
   model: string
@@ -13,21 +14,13 @@ export type AgentEntry = {
   effort: string | null
 }
 export type Config = {
-  profiles: Record<string, Profile>
-  /** The profile in force; "" when the file names none that exists. */
-  active: string
   agents: AgentEntry[]
 }
 
-export const EMPTY_PROFILE: Profile = { session: [], subagent: [], fast: [] }
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const
 
-/** What a missing file is created as: one profile with no fallbacks. */
-export const DEFAULT_FILE = {
-  profiles: { default: { session: [], subagent: [], fast: [] } },
-  active: "default",
-  agents: [],
-}
+/** What a missing file is created as: no agents. */
+export const DEFAULT_FILE = { agents: [] }
 
 export const serialize = (raw: unknown) => `${JSON.stringify(raw, null, 2)}\n`
 
@@ -38,24 +31,6 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 
 export const defaultDescription = (model: string) =>
   `A general-purpose worker on ${model || "another model"}: hand it self-contained tasks (research, code changes, analysis) with everything it needs in the prompt.`
-
-/** A chain as written: model ids in order, each kept once. */
-function chain(v: unknown, where: string, warnings: string[]): string[] {
-  if (v === undefined || v === null) return []
-  if (!Array.isArray(v)) {
-    warnings.push(`${where} is not a list; ignored`)
-    return []
-  }
-  const out: string[] = []
-  for (const m of v) {
-    if (typeof m !== "string" || !MODEL.test(m)) {
-      warnings.push(`${where}: ${JSON.stringify(m)} is not a model id; skipped`)
-      continue
-    }
-    if (!out.includes(m)) out.push(m)
-  }
-  return out
-}
 
 export type Parsed =
   | { ok: true; config: Config; raw: Record<string, unknown>; warnings: string[] }
@@ -74,41 +49,6 @@ export function parseConfig(text: string): Parsed {
   }
   if (!isObject(raw)) return { ok: false, error: "models.json must hold a JSON object" }
   const warnings: string[] = []
-
-  const profiles: Record<string, Profile> = {}
-  if (isObject(raw.profiles)) {
-    for (const [name, p] of Object.entries(raw.profiles)) {
-      if (!NAME.test(name)) {
-        warnings.push(
-          `profile ${JSON.stringify(name)}: a name is lowercase letters, digits and hyphens; skipped`,
-        )
-        continue
-      }
-      if (name === "none") {
-        warnings.push(
-          "a profile cannot be named none (LASSO_MODEL_PROFILE=none means no profile); skipped",
-        )
-        continue
-      }
-      if (!isObject(p)) {
-        warnings.push(`profile ${name} is not an object; skipped`)
-        continue
-      }
-      profiles[name] = {
-        session: chain(p.session, `profiles.${name}.session`, warnings),
-        subagent: chain(p.subagent, `profiles.${name}.subagent`, warnings),
-        fast: chain(p.fast, `profiles.${name}.fast`, warnings),
-      }
-    }
-  } else if (raw.profiles !== undefined) warnings.push("profiles is not an object; ignored")
-
-  let active = typeof raw.active === "string" ? raw.active : ""
-  if (active && !profiles[active]) {
-    warnings.push(
-      `active names profile ${JSON.stringify(active)}, which is not defined; no profile is in force`,
-    )
-    active = ""
-  }
 
   const agents: AgentEntry[] = []
   if (Array.isArray(raw.agents)) {
@@ -143,73 +83,13 @@ export function parseConfig(text: string): Parsed {
     }
   } else if (raw.agents !== undefined) warnings.push("agents is not a list; ignored")
 
-  return { ok: true, config: { profiles, active, agents }, raw, warnings }
+  return { ok: true, config: { agents }, raw, warnings }
 }
 
-export const EMPTY_CONFIG: Config = { profiles: {}, active: "", agents: [] }
-
-export const activeProfile = (c: Config): Profile => c.profiles[c.active] ?? EMPTY_PROFILE
-
-/** The profile one session follows, and where that choice came from. */
-export type Followed = {
-  /** The profile's name; "" when the session follows none. */
-  name: string
-  profile: Profile
-  /** `environment`: LASSO_MODEL_PROFILE named it (or said `none`). `file`: the file's `active`. */
-  source: "environment" | "file"
-  /** Set when the environment names a profile the file does not define: the session follows none. */
-  problem: string | null
-}
-
-/**
- * Which profile a session follows: LASSO_MODEL_PROFILE when set (`none` for no
- * fallbacks at all; a name the file does not define is none too, with a problem to
- * log), else the file's `active`.
- */
-export function followedProfile(c: Config, env: string | undefined | null): Followed {
-  const name = (env ?? "").trim()
-  if (name === "")
-    return { name: c.active, profile: activeProfile(c), source: "file", problem: null }
-  if (name === "none")
-    return { name: "", profile: EMPTY_PROFILE, source: "environment", problem: null }
-  const profile = c.profiles[name]
-  if (profile) return { name, profile, source: "environment", problem: null }
-  return {
-    name: "",
-    profile: EMPTY_PROFILE,
-    source: "environment",
-    problem: `LASSO_MODEL_PROFILE names profile ${JSON.stringify(name)}, which models.json does not define; this session has no fallbacks`,
-  }
-}
+export const EMPTY_CONFIG: Config = { agents: [] }
 
 // ---- edits: each takes the file's object as read and returns the one to write,
 // leaving every key it does not own as it was (the server may keep more there).
-
-export function withActive(raw: Record<string, unknown>, name: string): Record<string, unknown> {
-  return { ...raw, active: name }
-}
-
-/** A chain typed as text: ids split on commas, spaces or arrows, each kept once. */
-export function parseChainText(text: string): string[] {
-  const out: string[] = []
-  for (const m of text
-    .split(/[\s,]+|->|→/)
-    .map((s) => s.trim())
-    .filter(Boolean))
-    if (!out.includes(m)) out.push(m)
-  return out
-}
-
-export function withChain(
-  raw: Record<string, unknown>,
-  profile: string,
-  which: "session" | "subagent" | "fast",
-  chain: readonly string[],
-): Record<string, unknown> {
-  const profiles = isObject(raw.profiles) ? raw.profiles : {}
-  const before = isObject(profiles[profile]) ? (profiles[profile] as Record<string, unknown>) : {}
-  return { ...raw, profiles: { ...profiles, [profile]: { ...before, [which]: [...chain] } } }
-}
 
 export function withAgent(
   raw: Record<string, unknown>,
