@@ -97,6 +97,45 @@ async function run() {
     log(!!$(".threads-open"), "the Threads button opens the drawer")
     $(".threads-close").click(); await wait(150)
   } else log(getComputedStyle($(".threads")).display !== "none", "threads sit beside the chat")
+  // Splits: lasso-7's two children beside it.
+  location.hash = "#/agent/lasso-7"; await wait(400)
+  if (wide) {
+    log($$(".split .pane").length === 2, "lasso-7 shows its two children as splits: " + $$(".split .pane").length)
+    const divider = $(".split-divider")
+    const before = Number(divider.getAttribute("aria-valuenow"))
+    divider.focus(); press("ArrowRight", {}, divider); await wait(150)
+    log(Number($(".split-divider").getAttribute("aria-valuenow")) > before, "the divider takes the arrow keys: " + before + " to " + $(".split-divider").getAttribute("aria-valuenow"))
+    press("d", { ctrlKey: true }); await wait(300)
+    log($$(".pane-tab").length === 3, "Ctrl D adds a third child; the column becomes tabs")
+    log(document.activeElement?.classList.contains("tp-field") && !!document.activeElement.closest(".pane"), "and focuses the new shell")
+    $(".pane .pane-close").click(); await wait(200)
+    log($$(".split .pane").length === 2 && $$(".pane-tab").length === 0, "closing a child leaves two stacked")
+    // The arrangement is kept per agent.
+    location.hash = "#/agent/isb-3"; await wait(250); location.hash = "#/agent/lasso-7"; await wait(300)
+    log(Number($(".split-divider").getAttribute("aria-valuenow")) > before, "the split size is remembered")
+  } else {
+    log($$(".pane-switch-item").length === 3, "on a phone, a switch between the agent and its children")
+    $$(".pane-switch-item")[1].click(); await wait(200)
+    log(!!$(".work-phone .pane") && $(".pane-title").textContent.startsWith("bun test"), "the switch shows a child")
+  }
+  log($$(".rail .row-child").length >= 3, "children nest under their agents in the rail")
+  const fold = $$(".rail .row-fold")[0]
+  fold.click(); await wait(150)
+  log(!!$(".rail .row-kids"), "a folded parent shows its count")
+  $$(".rail .row-fold")[0].click(); await wait(150)
+  // ⌘I: a terminal, opened at once.
+  press("i", { ctrlKey: true }); await wait(250)
+  log($(".creator-kind-on")?.textContent?.startsWith("Terminal") && document.activeElement?.classList.contains("mono"), "Ctrl I opens a terminal, on its command")
+  type(document.activeElement, "htop"); await wait(80)
+  $(".creator-form").requestSubmit(); await wait(300)
+  log($(".bar-title")?.textContent === "htop", "creating a terminal opens it: " + $(".bar-title")?.textContent)
+  // Closing a parent with children asks about them.
+  location.hash = "#/agent/isb-3"; await wait(300)
+  $(".bar .more").dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 900, clientY: 40 })); await wait(200)
+  $$(".menu-item").find((b) => b.textContent === "Close").click(); await wait(200)
+  log(($(".confirm")?.textContent ?? "").includes("Close them too"), "closing an agent with a terminal beside it asks")
+  $$(".confirm .button").find((b) => b.textContent === "Close the agent only").click(); await wait(250)
+  log($$(".rail .row").some((r) => r.textContent.includes("cargo watch")) && !$$(".rail .row").some((r) => r.textContent.includes("Egress allowlist")), "the agent only: its terminal stays on its own")
   // Menus, close with confirm and undo.
   location.hash = "#/agents"; await wait(300)
   const row = $$(".list-body .row").find((r) => r.textContent.includes("Open Graph"))

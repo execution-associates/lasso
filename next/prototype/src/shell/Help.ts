@@ -8,6 +8,8 @@ const groups: ReadonlyArray<{ readonly title: string; readonly keys: ReadonlyArr
       ["⌘K", "Jump to an agent, a bot or a setting"],
       ["⌘O", "New Git agent"],
       ["⌘⇧O", "New Scratch agent"],
+      ["⌘I", "New terminal"],
+      ["⌘D", "Split: a shell beside the agent on screen"],
       ["Alt J", "Next thing that needs you"],
       ["⌘B", "Hide or show the sidebar"],
       ["?", "These keys"],

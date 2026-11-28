@@ -56,11 +56,27 @@ export const idOf = (terminal: Terminal): string => terminal.name ?? terminal.ad
 export const titleOf = (terminal: Terminal): string =>
   terminal.title !== "" ? terminal.title : (terminal.program ?? terminal.address)
 
-export const agents = (world: World): ReadonlyArray<Terminal> =>
-  world.terminals.filter((terminal) => terminal.live && !isBot(terminal))
+/** A plain terminal: a command or a shell, no agent in it. */
+export const isTerminal = (terminal: Terminal): boolean => terminal.labels[kindLabel] === "terminal"
 
+/** The terminal a child was started from (`hc run --bg` inside it), by address. */
+export const parentOf = (terminal: Terminal): string | undefined => terminal.labels["lasso.parent"]
+
+/** Who started a child: the agent itself, or the person. */
+export const starterOf = (terminal: Terminal): "agent" | "you" =>
+  terminal.labels["lasso.by"] === "agent" ? "agent" : "you"
+
+/** The live children of a terminal, oldest first. */
+export const childrenOf = (world: World, address: string): ReadonlyArray<Terminal> =>
+  world.terminals.filter((terminal) => terminal.live && parentOf(terminal) === address)
+
+/** Agents and plain terminals at the top level: what the rail and Now list. Children go with their parent. */
+export const agents = (world: World): ReadonlyArray<Terminal> =>
+  world.terminals.filter((terminal) => terminal.live && !isBot(terminal) && parentOf(terminal) === undefined)
+
+/** Any live terminal that is not a bot's, children included, by its id. */
 export const agentById = (world: World, id: string): Terminal | undefined =>
-  agents(world).find((terminal) => idOf(terminal) === id)
+  world.terminals.find((terminal) => terminal.live && !isBot(terminal) && idOf(terminal) === id)
 
 const oldestFirst = (a: Terminal, b: Terminal) => (a.statusMs ?? 0) - (b.statusMs ?? 0)
 
@@ -152,6 +168,7 @@ export const statusLine = (terminal: Terminal, step: string | undefined): string
   if (asksTrust(terminal)) return "Asks to trust its folder"
   const permission = permissionOf(terminal)
   if (permission) return `Wants to run ${permission}`
+  if (isTerminal(terminal)) return terminal.labels["lasso.command"] || "Login shell"
   switch (attention(terminal)) {
     case "working":
       return step ?? terminal.status?.msg ?? "Working"

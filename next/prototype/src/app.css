@@ -4001,7 +4001,7 @@ a.card-who:hover .card-who-name {
 
 .creator-kinds {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   margin: 14px 16px 0;
   border: 1px solid var(--faint);
 }
@@ -4141,5 +4141,336 @@ a.card-who:hover .card-who-name {
 
   .creator-foot .button-primary {
     margin-left: auto;
+  }
+}
+
+/* ------------------------------------------------------------------ splits */
+
+.mark[data-kind="terminal"] {
+  width: 6px;
+  height: 6px;
+  margin-left: 1px;
+  box-shadow: inset 0 0 0 1px rgba(253, 246, 250, 0.5);
+}
+
+.row-terminal .row-title {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.row-fold {
+  position: absolute;
+  left: 0;
+  top: 3px;
+  width: 14px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--muted);
+  z-index: 1;
+}
+
+.row-fold:hover {
+  color: var(--peach);
+}
+
+.row-fold .caret {
+  width: 5px;
+  height: 5px;
+}
+
+.row-kids {
+  margin-left: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 0 4px;
+  border: 1px solid var(--faint);
+  color: var(--muted);
+}
+
+.row-child .row-link {
+  min-height: 26px;
+  padding-left: 32px;
+}
+
+.row-child .row-title {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.row-child .row-more {
+  top: 1px;
+}
+
+/* An agent and its children: a flex row or column; the divider between. */
+.split {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.split-row {
+  flex-direction: row;
+}
+
+.split-column {
+  flex-direction: column;
+}
+
+.split-main {
+  flex: 0 0 58%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.split-kids {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--stage);
+}
+
+.split-column .split-kids {
+  flex-direction: row;
+}
+
+.split-divider {
+  flex: none;
+  position: relative;
+  background: var(--rule);
+  touch-action: none;
+  z-index: 2;
+}
+
+.split-row > .split-divider {
+  width: 1px;
+  cursor: col-resize;
+}
+
+.split-column > .split-divider {
+  height: 1px;
+  cursor: row-resize;
+}
+
+/* A wider grip than the hairline, for the pointer. */
+.split-divider::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.split-row > .split-divider::before {
+  inset: 0 -4px;
+}
+
+.split-column > .split-divider::before {
+  inset: -4px 0;
+}
+
+.split-divider:hover,
+.split-divider:focus-visible,
+.split-dragging > .split-divider {
+  background: var(--peach);
+}
+
+.split-divider:focus-visible {
+  outline: none;
+}
+
+.split-dragging {
+  user-select: none;
+}
+
+.pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pane + .pane {
+  border-top: 1px solid var(--rule);
+}
+
+.split-column .split-kids .pane + .pane {
+  border-top: none;
+  border-left: 1px solid var(--rule);
+}
+
+.pane-strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 4px 0 12px;
+  background: var(--ink-deep);
+  border-bottom: 1px solid var(--rule);
+  min-width: 0;
+}
+
+.pane-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--white);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pane-meta {
+  flex: 1 1000 0;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pane-close {
+  flex: none;
+  width: 24px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  background: none;
+  border: 1px solid transparent;
+  color: var(--muted);
+}
+
+.pane-close:hover {
+  color: var(--peach);
+  border-color: var(--faint);
+}
+
+.cross {
+  position: relative;
+  width: 10px;
+  height: 10px;
+}
+
+.cross::before,
+.cross::after {
+  content: "";
+  position: absolute;
+  left: 4.25px;
+  top: -1px;
+  width: 1.5px;
+  height: 12px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+
+.cross::after {
+  transform: rotate(-45deg);
+}
+
+.pane-tabs {
+  flex: none;
+  display: flex;
+  overflow-x: auto;
+  background: var(--ink-deep);
+  border-bottom: 1px solid var(--rule);
+}
+
+.pane-tab {
+  flex: none;
+  max-width: 220px;
+  height: 28px;
+  padding: 0 12px;
+  background: none;
+  border: none;
+  border-right: 1px solid var(--rule);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pane-tab:hover {
+  color: var(--white);
+}
+
+.pane-tab-on {
+  background: var(--here);
+  color: var(--white);
+}
+
+.pane .term-scroll {
+  padding-top: 8px;
+  font-size: 12px;
+}
+
+/* With Changes open the right column is Changes; the splits stay under the terminal, at least half the width. */
+.work-split > .split {
+  flex: 1 1 50%;
+  min-width: 50%;
+}
+
+.work-split > .work-side {
+  flex: 1 1 0;
+}
+
+@container main (max-width: 1199.98px) {
+  .work-split > .split {
+    display: none;
+  }
+}
+
+.work-phone {
+  flex-direction: column;
+}
+
+.pane-switch {
+  flex: none;
+  display: flex;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--rule);
+  background: var(--ink-deep);
+}
+
+.pane-switch-item {
+  flex: none;
+  max-width: 200px;
+  height: 40px;
+  padding: 0 14px;
+  background: none;
+  border: none;
+  border-right: 1px solid var(--rule);
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pane-switch-on {
+  background: var(--here);
+  color: var(--white);
+}
+
+.work-phone > .work-main,
+.work-phone > .pane {
+  flex: 1;
+  min-height: 0;
+}
+
+@media (max-width: 859.98px) {
+  /* On a phone Split is in the menu, so the title keeps its room. */
+  .split-toggle {
+    display: none;
   }
 }

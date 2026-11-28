@@ -3,11 +3,14 @@ import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import type { Terminal } from "./protocol.ts"
 import { AgentView } from "./agent/Agent.ts"
-import { TermInput } from "./agent/Screen.ts"
+import { termInput } from "./agent/Screen.ts"
+import { clampSplit, splitBox, splitDefault, splitDefaultBelow } from "./agent/Splits.ts"
 import { BotView } from "./bot/Bot.ts"
 import {
   agentById,
   agents,
+  childrenOf,
+  parentOf,
   asksTrust,
   permissionOf,
   finished,
@@ -75,6 +78,49 @@ const withTerminal = (world: World, address: string, f: (terminal: Terminal) => 
 const withDetail = (world: World, address: string, f: (detail: AgentDetail) => AgentDetail): World => {
   const detail = world.details[address]
   return detail ? { ...world, details: { ...world.details, [address]: f(detail) } } : world
+}
+
+/** What a plain or child terminal holds beyond its record: nothing of an agent's. */
+const emptyDetail: AgentDetail = { model: "", profile: "", screen: [], files: [], dirty: false, steps: [], finish: "" }
+
+/** A child terminal of `parent`: `hc run --bg` inside it, by the agent or by the person. */
+const childTerminal = (parent: Terminal, address: string, name: string, command: string, by: "agent" | "you"): Terminal => ({
+  address,
+  name,
+  title: command === "" ? "shell" : command,
+  cwd: parent.cwd,
+  program: command === "" ? "bash" : (command.split(/\s+/)[0] ?? "bash"),
+  live: true,
+  status: null,
+  statusMs: Date.parse(new Date().toISOString()),
+  turn: 0,
+  labels: {
+    "lasso.kind": "terminal",
+    "lasso.project": parent.labels["lasso.project"] ?? "~",
+    "lasso.parent": parent.address,
+    "lasso.by": by,
+    "lasso.command": command,
+  },
+  cols: 120,
+  rows: 40,
+  createdMs: Date.now(),
+})
+
+/** The model with one agent's split arrangement changed. */
+const arrange = (
+  model: AppModel,
+  id: string,
+  change: Partial<{ size: number; tab: number; pane: number }>,
+): AppModel => ({
+  ...model,
+  splits: { ...model.splits, [id]: { size: shownDefault(model), tab: 0, pane: 0, ...model.splits[id], ...change } },
+})
+
+/** The split size an agent shows before it is moved: the same rule the view draws by (Splits.ts). */
+const shownDefault = (model: AppModel): number => {
+  const place = placeOf(model.route)
+  const beside = place.kind === "agent" && place.tab === "terminal" && (model.railOpen ? model.atLeast1440 : model.atLeast1248)
+  return beside ? splitDefault : splitDefaultBelow
 }
 
 const withLines = (world: World, address: string, lines: ReadonlyArray<Line>): World =>
@@ -175,6 +221,7 @@ const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
   items.push({ id: "now", label: "Go to Now", hint: "Home", group: "Actions" })
   for (const project of world.projects) {
     items.push({ id: `new:${project.path}`, label: `New agent in ${project.name}`, hint: project.path, group: "Actions" })
+    items.push({ id: `term:${project.path}`, label: `New terminal in ${project.name}`, hint: project.path, group: "Actions" })
   }
   items.push({ id: "park-quiet", label: "Park all quiet", hint: `${quiet(world, model.seen).filter(parkable).length} agents`, group: "Actions" })
   items.push({ id: "park-done", label: "Park all done", hint: `${finished(world, model.seen).filter(parkable).length} agents`, group: "Actions" })
@@ -192,6 +239,7 @@ const menuItemsOf = (model: AppModel, target: string): { label: string; items: R
       label: titleOf(terminal),
       items: [
         ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
+        ...(parentOf(terminal) === undefined ? [{ id: "split", label: "Split", danger: false }] : []),
         ...(parkable(terminal) ? [{ id: "park", label: "Park", danger: false }] : []),
         { id: "close", label: "Close", danger: true },
       ],
@@ -261,6 +309,10 @@ export const App = Html.component({
       notice: null,
       creator: { open: false, kind: "git", preset: "", n: 0, opened: $.props.now },
       made: 100,
+      splits: {},
+      drag: null,
+      atLeast1440: false,
+      atLeast1248: false,
       focusCard: 0,
       expanded: {},
       threadsOpen: false,
@@ -307,11 +359,24 @@ export const App = Html.component({
       return ids.some(leaveIfOn) ? $.set(updated).run(go(nowRoute)) : updated
     }
 
-    const close = (id: string, confirmed: boolean) => {
+    /** Closes an agent; `children` says what happens to its child terminals: closed with it, or kept on their own. */
+    const close = (id: string, confirmed: boolean, children: "close" | "keep" = "close") => {
       const terminal = agentById(world, id)
       if (!terminal) return $.set({ ...model, confirm: null })
       const detail = world.details[terminal.address]
-      if (detail?.dirty && !confirmed) return $.set({ ...model, confirm: id, menu: null })
+      const kids = childrenOf(world, terminal.address)
+      if ((detail?.dirty || kids.length > 0) && !confirmed) return $.set({ ...model, confirm: id, menu: null })
+      const rest: World =
+        children === "close"
+          ? { ...world, terminals: world.terminals.filter((t) => parentOf(t) !== terminal.address) }
+          : {
+              ...world,
+              terminals: world.terminals.map((t) =>
+                parentOf(t) === terminal.address
+                  ? { ...t, labels: Object.fromEntries(Object.entries(t.labels).filter(([key]) => key !== "lasso.parent")) }
+                  : t,
+              ),
+            }
       const kept = terminal.labels["lasso.checkout"]
       const text = terminal.program !== "claude"
         ? `Closed the shell ${titleOf(terminal)}.`
@@ -321,7 +386,8 @@ export const App = Html.component({
             ? `Closed ${titleOf(terminal)} and removed its clean, merged worktree.`
             : `Closed ${titleOf(terminal)}.`
       // The close is held for the five seconds its Undo shows.
-      const updated = notice({ ...model, world: withoutTerminal(world, terminal.address), confirm: null }, text, world)
+      const also = kids.length === 0 ? "" : children === "close" ? ` and its ${kids.length === 1 ? "terminal" : `${kids.length} terminals`}` : ""
+      const updated = notice({ ...model, world: withoutTerminal(rest, terminal.address), confirm: null }, text.replace(/\.$/, `${also}.`), world)
       return leaveIfOn(id) ? $.set(updated).run(go(nowRoute)) : $.set(updated)
     }
 
@@ -352,8 +418,60 @@ export const App = Html.component({
       return $.set({ ...model, world: next }).run(Later.make({ ms: 2400, message: AppMessage.LaterBotUp({ name }) }))
     }
 
+    /** A shell child in the agent's folder, started by the person, focused at once. */
+    const split = (id: string) => {
+      const parent = agentById(world, id)
+      if (!parent || parentOf(parent) !== undefined) return $.set({ ...model, menu: null })
+      const made = model.made + 1
+      const address = `t${made}`
+      const child = childTerminal(parent, address, `${id}-sh${made}`, "", "you")
+      const kids = childrenOf(world, parent.address).length
+      const next: World = {
+        ...world,
+        terminals: [...world.terminals, child],
+        details: { ...world.details, [address]: { ...emptyDetail } },
+      }
+      return $.set(arrange({ ...model, world: next, made, menu: null }, id, { tab: kids, pane: kids + 1 })).run(
+        HtmlCommand.focus(termInput(address), () => Component.noop),
+      )
+    }
+
+    /** A plain terminal, from the new dialog's Terminal kind: started and opened. */
+    const createTerminal = (made_: { title: string; project: string; cwd: string; machine: string; command: string }) => {
+      const made = model.made + 1
+      const address = made_.machine === "titan" ? `t${made}` : `${made_.machine}/t${made}`
+      const name = `term-${made}`
+      const program = made_.command === "" ? "bash" : (made_.command.split(/\s+/)[0] ?? "bash")
+      const terminal: Terminal = {
+        address,
+        name,
+        title: made_.title,
+        cwd: made_.cwd,
+        program,
+        live: true,
+        status: null,
+        statusMs: now,
+        turn: 0,
+        labels: { "lasso.kind": "terminal", "lasso.project": made_.project, "lasso.command": made_.command },
+        cols: 120,
+        rows: 40,
+        createdMs: now,
+      }
+      const next: World = {
+        ...world,
+        terminals: [...world.terminals, terminal],
+        details: {
+          ...world.details,
+          [address]: { ...emptyDetail, screen: made_.command === "" ? [] : [{ kind: "dim", text: `$ ${made_.command}` }] },
+        },
+      }
+      return $.set(notice({ ...model, world: next, made, creator: { ...model.creator, open: false } }, `Opened ${made_.title}`)).run(
+        go(agentRoute(name)),
+      )
+    }
+
     /** Opens the creator, or, open already, switches its kind as ⌘O and ⌘⇧O do today. */
-    const openCreator = (base: AppModel, kind: "git" | "scratch" | "last", path: string) => {
+    const openCreator = (base: AppModel, kind: "git" | "scratch" | "terminal" | "last", path: string) => {
       if (base.creator.open && path === "") {
         return kind === "last" ? $.set(base) : $.set({ ...base, creator: { ...base.creator, kind } })
       }
@@ -363,7 +481,13 @@ export const App = Html.component({
         palette: false,
         help: false,
         menu: null,
-        creator: { open: true, kind: path !== "" ? "git" : chosen, preset: path, n: base.creator.n + 1, opened: now },
+        creator: {
+          open: true,
+          kind: path !== "" && kind !== "terminal" ? "git" : chosen,
+          preset: path,
+          n: base.creator.n + 1,
+          opened: now,
+        },
       })
     }
 
@@ -462,6 +586,8 @@ export const App = Html.component({
           }
           case "new":
             return openCreator(closed, "git", rest)
+          case "term":
+            return openCreator(closed, "terminal", rest)
           case "park-quiet":
             return park(quiet(world, model.seen).map(idOf))
           case "park-done":
@@ -501,6 +627,8 @@ export const App = Html.component({
               return $.set(closed).run(go(agentRoute(id)))
             case "park":
               return park([id])
+            case "split":
+              return split(id)
             default:
               return close(id, false)
           }
@@ -520,6 +648,80 @@ export const App = Html.component({
       }
       case "ConfirmedClose":
         return close(message.id, true)
+      case "ConfirmedCloseOnly":
+        return close(message.id, true, "keep")
+      case "ChangedWide":
+        return $.set(message.at === "1440" ? { ...model, atLeast1440: message.on } : { ...model, atLeast1248: message.on })
+      case "ClickedSplit":
+        return split(message.id)
+      case "PressedSplit": {
+        const place = placeOf(model.route)
+        return place.kind === "agent" ? split(place.id) : model
+      }
+      case "ClosedChild": {
+        const child = world.terminals.find((t) => t.address === message.address)
+        if (!child) return model
+        return $.set(notice({ ...model, world: withoutTerminal(world, child.address) }, `Closed ${titleOf(child)}.`, world))
+      }
+      case "LaterAgentSpawned": {
+        const parent = world.terminals.find((t) => t.address === message.address)
+        const command = world.details[message.address]?.spawn
+        if (!parent || !command) return model
+        const made = model.made + 1
+        const address = `t${made}`
+        const child = childTerminal(parent, address, `${idOf(parent)}-${made}`, command, "agent")
+        // As hc does: the agent's own command, one line in its terminal; the split opens without taking focus.
+        const next = withLines(
+          withDetail(
+            {
+              ...world,
+              terminals: [...world.terminals, child],
+              details: { ...world.details, [address]: { ...emptyDetail, screen: [{ kind: "dim", text: `$ ${command}` }, { kind: "dim", text: "bun test v1.4.2" }] } },
+            },
+            message.address,
+            (detail) => {
+              const { spawn: _, ...rest } = detail
+              return rest
+            },
+          ),
+          message.address,
+          [{ kind: "tool", text: `Bash(hc run --bg -- ${command})` }, { kind: "out", text: `Started ${address} beside this terminal` }],
+        )
+        return $.set({ ...model, world: next, made })
+      }
+      case "StartedDrag":
+        return $.run(
+          HtmlCommand.measure(splitBox(message.id), (rect) =>
+            rect._tag === "Some"
+              ? AppMessage.MeasuredSplit({
+                  id: message.id,
+                  horizontal: message.horizontal,
+                  left: rect.value.left,
+                  top: rect.value.top,
+                  width: rect.value.width,
+                  height: rect.value.height,
+                })
+              : AppMessage.EndedDrag(),
+          ),
+        )
+      case "MeasuredSplit":
+        return $.set({ ...model, drag: { id: message.id, horizontal: message.horizontal, left: message.left, top: message.top, width: message.width, height: message.height } })
+      case "DraggedSplit": {
+        const drag = model.drag
+        if (!drag) return model
+        const share = drag.horizontal ? (message.x - drag.left) / drag.width : (message.y - drag.top) / drag.height
+        return $.set(arrange(model, drag.id, { size: clampSplit(share) }))
+      }
+      case "EndedDrag":
+        return model.drag === null ? model : $.set({ ...model, drag: null })
+      case "NudgedSplit": {
+        const now = model.splits[message.id]?.size ?? shownDefault(model)
+        return $.set(arrange(model, message.id, { size: clampSplit(now + message.by) }))
+      }
+      case "PickedSplitTab":
+        return $.set(arrange(model, message.id, { tab: message.tab }))
+      case "PickedPane":
+        return $.set(arrange(model, message.id, { pane: message.pane }))
       case "CancelledConfirm":
         return $.set({ ...model, confirm: null })
       case "TickedNotice":
@@ -585,7 +787,7 @@ export const App = Html.component({
       case "HidNote":
         return $.set({ ...model, noteHidden: true })
       case "FocusedTerminal":
-        return $.run(HtmlCommand.focus(TermInput, () => Component.noop, { preventScroll: true }))
+        return $.run(HtmlCommand.focus(termInput(message.address), () => Component.noop, { preventScroll: true }))
       case "CommittedAnswerText": {
         const key = `answer:${message.id}:${message.q}`
         const text = draftOf(model, key).trim()
@@ -650,15 +852,21 @@ export const App = Html.component({
       }
       case "ChoseTypeSomething":
         return $.set({ ...model, answering: { id: message.id, q: message.q } }).run(
-          HtmlCommand.focus(TermInput, () => Component.noop),
+          HtmlCommand.focus(termInput(agentById(world, message.id)?.address ?? ""), () => Component.noop),
         )
       case "AnsweredQuestion": {
         const terminal = agentById(world, message.id)
         const option = terminal ? questionOf(terminal)?.options[message.choice - 1] : undefined
         return resume(message.id, [{ kind: "prompt", text: option ?? String(message.choice) }, { kind: "say", text: "Going with that. Updating the handlers and their tests." }], 9000)
       }
-      case "AllowedPermission":
-        return resume(message.id, [{ kind: "ok", text: "Allowed once" }], 8000, "Allowed once.")
+      case "AllowedPermission": {
+        const allowed = resume(message.id, [{ kind: "ok", text: "Allowed once" }], 8000, "Allowed once.")
+        const terminal = agentById(world, message.id)
+        // An agent with a watcher to start starts it as a child once it may go on.
+        return terminal && world.details[terminal.address]?.spawn
+          ? allowed.run(Later.make({ ms: 2500, message: AppMessage.LaterAgentSpawned({ address: terminal.address }) }))
+          : allowed
+      }
       case "DeniedPermission":
         return resume(message.id, [{ kind: "err", text: "Denied. I'll run the tests without clearing the cache." }], 8000, "Denied.")
       case "TrustedFolder":
@@ -731,6 +939,7 @@ export const App = Html.component({
       case "ClosedCreator":
         return $.set({ ...model, creator: { ...model.creator, open: false } })
       case "CreatedAgent": {
+        if (message.kind === "terminal") return createTerminal(message)
         const made = model.made + 1
         const address = message.machine === "titan" ? `t${made}` : `${message.machine}/t${made}`
         const name = `${slug(message.project)}-${made}`
@@ -1101,6 +1310,8 @@ export const App = Html.component({
       Stream.tick(every).pipe(Stream.map(() => AppMessage.Ticked({ now: Date.now() }))),
     ),
     HtmlSubscription.onMediaQuery("(max-width: 859.98px)", (narrow) => AppMessage.ChangedNarrow({ narrow })),
+    HtmlSubscription.onMediaQuery("(min-width: 1440px)", (on) => AppMessage.ChangedWide({ at: "1440", on })),
+    HtmlSubscription.onMediaQuery("(min-width: 1248px)", (on) => AppMessage.ChangedWide({ at: "1248", on })),
     HtmlSubscription.shortcuts([
       { key: "k", mod: true, whileTyping: true, whileModal: true, message: model.palette ? AppMessage.DismissedPalette() : AppMessage.OpenedPalette() },
       { key: "b", mod: true, whileTyping: true, message: AppMessage.ToggledRail() },
@@ -1109,6 +1320,9 @@ export const App = Html.component({
       { key: "o", mod: true, shift: false, whileTyping: true, whileModal: true, message: AppMessage.OpenedCreator({ kind: "git", path: "" }) },
       { key: "o", mod: true, shift: true, whileTyping: true, whileModal: true, message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }) },
       { key: "O", mod: true, shift: true, whileTyping: true, whileModal: true, message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }) },
+      // ⌘I is today's "New terminal…"; ⌘D splits the agent on screen.
+      { key: "i", mod: true, whileTyping: true, whileModal: true, message: AppMessage.OpenedCreator({ kind: "terminal", path: "" }) },
+      { key: "d", mod: true, whileTyping: true, message: AppMessage.PressedSplit() },
       // Now's keys, while Now is on screen and nothing covers it.
       ...(placeOf(model.route).kind === "now"
         ? [
@@ -1144,6 +1358,7 @@ export const App = Html.component({
     const menu = model.menu
     const menuFor = menu === null ? null : menuItemsOf(model, menu.target)
     const confirming = model.confirm === null ? undefined : agentById(world, model.confirm)
+    const confirmKids = confirming === undefined ? [] : childrenOf(world, confirming.address)
     const gone = (what: string) =>
       h.div.class("view").children(
         h.div.class("gone").children(
@@ -1217,8 +1432,8 @@ export const App = Html.component({
           onEmit: {
             ChoseKind: ({ kind }) => AppMessage.ChoseCreatorKind({ kind }),
             Closed: () => AppMessage.ClosedCreator(),
-            Created: ({ kind, title, prompt, project, cwd, branch, machine, profile }) =>
-              AppMessage.CreatedAgent({ kind, title, prompt, project, cwd, branch, machine, profile }),
+            Created: ({ kind, title, prompt, project, cwd, branch, machine, profile, command }) =>
+              AppMessage.CreatedAgent({ kind, title, prompt, project, cwd, branch, machine, profile, command }),
           },
         }),
       model.palette &&
@@ -1238,17 +1453,30 @@ export const App = Html.component({
           .on("cancel", AppMessage.CancelledConfirm())
           .children(
             h.h2.id("confirm-title").class("confirm-title").children(`Close ${titleOf(confirming)}?`),
-            h.p.class("confirm-text").children(
-              `Its worktree has uncommitted changes in ${world.details[confirming.address]?.files.length ?? 0} files. Closing ends the agent; the worktree stays at `,
-              h.span.class("mono").children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
-              " so nothing is lost.",
-            ),
+            world.details[confirming.address]?.dirty === true &&
+              h.p.class("confirm-text").children(
+                `Its worktree has uncommitted changes in ${world.details[confirming.address]?.files.length ?? 0} files. Closing ends the agent; the worktree stays at `,
+                h.span.class("mono").children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
+                " so nothing is lost.",
+              ),
+            confirmKids.length > 0 &&
+              h.p.class("confirm-text").children(
+                `It has ${confirmKids.length === 1 ? "a terminal" : `${confirmKids.length} terminals`} running beside it: `,
+                h.span.class("mono").children(confirmKids.map(titleOf).join(", ")),
+                ". Close them too?",
+              ),
             h.div.class("confirm-actions").children(
               h.button
                 .class("button button-primary")
                 .attr("type", "button")
                 .on("click", AppMessage.ConfirmedClose({ id: idOf(confirming) }))
-                .children("Close, keep the worktree"),
+                .children(confirmKids.length > 0 ? "Close all" : "Close, keep the worktree"),
+              confirmKids.length > 0 &&
+                h.button
+                  .class("button")
+                  .attr("type", "button")
+                  .on("click", AppMessage.ConfirmedCloseOnly({ id: idOf(confirming) }))
+                  .children("Close the agent only"),
               h.button
                 .class("button")
                 .attr("type", "button")
