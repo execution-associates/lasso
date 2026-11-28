@@ -28,7 +28,7 @@ conf=${LASSO_RELEASE_CONF:-/etc/lasso-next-release.conf}
 # shellcheck source=/dev/null
 [ -r "$conf" ] && . "$conf"
 DROP=${LASSO_RELEASE_DROP:-${DROP:-}}
-RUN_AS=${LASSO_RELEASE_USER:-${RUN_AS:-stephan}}
+RUN_AS=${LASSO_RELEASE_USER:-${RUN_AS:?RUN_AS is not set: run deploy/host/install-host.sh, which writes it into $conf}}
 SERVICE=${LASSO_RELEASE_SERVICE:-${SERVICE:-lasso-next}}
 ENV_FILE=${LASSO_RELEASE_ENV_FILE:-${ENV_FILE:-/etc/lasso-next.env}}
 KEEP=${KEEP:-3}

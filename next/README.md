@@ -83,8 +83,14 @@ mise run deploy:yes # the same with the plan approved up front, where nobody can
 
 ## Deploying
 
+Each install's settings live in `deploy.env` (git-ignored): copy
+`deploy.env.example` and fill it in with your domain, Cloudflare zone, tunnel,
+account and token, and who may sign in. A secret there may be an `op://`
+reference, and the scripts then resolve it with `op run`, so no secret sits in the
+file.
+
 `mise run deploy` is `alchemy deploy` in the sandbox (`scripts/alchemy.sh`, which
-hands it the Cloudflare credentials from 1Password as environment). Its exit
+hands it those settings as environment). Its exit
 status is Alchemy's. A plan with changes waits for approval; with no terminal to
 ask at, Alchemy changes nothing and the task fails (status 3). `mise run
 deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. The stack
@@ -98,17 +104,18 @@ deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. Th
   waits up to 90 s (`LASSO_AWAIT_INSTALL`) for the host's report in
   `releases/status.json` and fails if the install failed. Removing the resource
   removes nothing.
-- **Cloudflare**, adopted: the `lasso.knowsuchagency.ai` CNAME to the `titan` tunnel
-  and the "Lasso" Access application (only its identity is declared; its policies
-  and settings keep their live values). Both are protected: a plan that would delete
-  or replace them fails. The tunnel's ingress is titan's local
-  `/etc/cloudflared/config.yml` and is not part of the stack.
+- **Cloudflare**: the `LASSO_DOMAIN` CNAME to your tunnel (`CLOUDFLARE_TUNNEL_ID`)
+  and the Access application in front of it, adopted when they exist
+  (`LASSO_ACCESS_APP_ID`) and made otherwise, admitting `LASSO_ADMIN_EMAILS`. Only
+  the app's identity is declared, plus its policy when `LASSO_ADMIN_EMAILS` is set;
+  its other settings keep their live values. Both are protected: a plan that would
+  delete or replace them fails. The tunnel's ingress (the domain to lasso's Access
+  listener) is the tunnel's own config and is not part of the stack.
 - **`LassoRuntimeToken`**: an account token limited to Access apps and policies,
   for lasso itself. It reaches the host only through the release's `env`, which the
   installer writes into `/etc/lasso-next.env` as `LASSO_CLOUDFLARE_API_TOKEN` and
   `LASSO_CLOUDFLARE_ACCOUNT_ID`. Creating it needs a deploy token with "API Tokens
-  Write" (`LASSO_CF_TOKEN_FIELD` names its `titan/global` field);
-  `LASSO_INFRA_TOKEN=0` deploys without it.
+  Write"; `LASSO_INFRA_TOKEN=0` deploys without it.
 
 On the host, `lasso-next-release.path` watches `releases/current` and starts
 `lasso-next-release.service`, which runs root's copy of
@@ -119,7 +126,7 @@ binary, the relay and the mod the way `scripts/deploy.sh` does, restarts
 `lasso-next.service` and records the result. The previous release stays there.
 
 ```sh
-sudo deploy/host/install-host.sh       # install the units and the installer; again after editing them
+sudo deploy/host/install-host.sh       # install the units and the installer, for the user who ran sudo; again after editing them
 /usr/local/lib/lasso-next/install-release.sh --status
 mise run deploy:rollback               # the previous release back, and a restart
 sudo /usr/local/lib/lasso-next/install-release.sh --force   # reinstall what current names

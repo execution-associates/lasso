@@ -6,7 +6,7 @@
 #   /etc/systemd/system/lasso-next-release.path    watches <drop>/current
 #   /etc/systemd/system/lasso-next-release.service runs the installer
 #
-#   sudo deploy/host/install-host.sh [--drop DIR] [--no-enable]
+#   sudo deploy/host/install-host.sh [--drop DIR] [--user NAME] [--no-enable]
 #   sudo deploy/host/install-host.sh --uninstall
 #
 # The drop folder defaults to releases/ beside this checkout's infra/. Run it
@@ -16,13 +16,18 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 drop=$(cd "$here/../.." && pwd)/releases
-user=${SUDO_USER:-stephan}
+# The user lasso runs as: the one who ran sudo, or --user.
+user=${SUDO_USER:-}
 enable=1
 uninstall=0
 while [ $# -gt 0 ]; do
   case $1 in
     --drop)
       drop=$2
+      shift
+      ;;
+    --user)
+      user=$2
       shift
       ;;
     --no-enable) enable=0 ;;
@@ -37,6 +42,10 @@ done
 [ "$(id -u)" = 0 ] || {
   echo "run with sudo" >&2
   exit 1
+}
+[ -n "$user" ] && [ "$user" != root ] || {
+  echo "name the user lasso runs as: run it with sudo from that user, or pass --user NAME" >&2
+  exit 2
 }
 
 units=/etc/systemd/system

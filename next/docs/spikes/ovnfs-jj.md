@@ -346,7 +346,7 @@ Rules a tool must enforce to use ovnfs:
 
 - ovnfs v0.2.x. Only 0.11.0, the installer's latest.
 - The ovnfs source. Nobody read it; it ran only inside the VM.
-- titan itself, a container, macOS (NFS frontend) or Windows.
+- the host itself, a container, macOS (NFS frontend) or Windows.
 - A filesystem with reflinks (Btrfs, XFS). The VM was ext4.
 - bun's cache on a different filesystem from the worktree, the layout lasso's
   dev containers use, where a worktree's install copies instead of

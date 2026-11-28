@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://lasso.orangecountyai.com/schemas/models.schema.json",
+  "$id": "https://github.com/execution-associates/lasso/next/mod/models.schema.json",
   "title": "lasso models.json",
   "description": "~/.config/lasso/models.json: the model profiles, the profile in force, the agents, and an optional override of the model gateway's URL. The lasso server and the lasso Claude Code mod both read and write it. Keys this schema does not name are kept by the mod when it writes.",
   "type": "object",

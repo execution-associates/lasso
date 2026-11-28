@@ -142,7 +142,7 @@ The work spans two repositories:
 
 ### Naming
 
-- [x] Lasso names new agents (from the prompt) and terminals (from the command and folder) with a gateway model (`<provider>/<model>`, asked through lasso's own gateway), falling back to `claude -p` (`--strict-mcp-config --tools "" --no-session-persistence --model haiku`, the instruction on stdin, from the home folder, its process group killed after 30 s); each on or off (`naming.ts`; `GET/PUT /api/naming`, `POST /api/naming/test` → `{title, ms, source}`, tools `get_naming`, `update_naming`, `test_naming`; kept in `lasso.db`). A start never waits: the name is set as `lasso.title` in the background, never over a title given meanwhile. A trivial command (`git status`) is its own name at once; a command that looks like it holds a credential is never sent. Port of today's lasso `llm.go`, `autotitle.go`, `terminaltitle.go` (11 tests with a fake provider and a fake claude; the claude flags seen working on titan, about 5 s)
+- [x] Lasso names new agents (from the prompt) and terminals (from the command and folder) with a gateway model (`<provider>/<model>`, asked through lasso's own gateway), falling back to `claude -p` (`--strict-mcp-config --tools "" --no-session-persistence --model haiku`, the instruction on stdin, from the home folder, its process group killed after 30 s); each on or off (`naming.ts`; `GET/PUT /api/naming`, `POST /api/naming/test` → `{title, ms, source}`, tools `get_naming`, `update_naming`, `test_naming`; kept in `lasso.db`). A start never waits: the name is set as `lasso.title` in the background, never over a title given meanwhile. A trivial command (`git status`) is its own name at once; a command that looks like it holds a credential is never sent. Port of today's lasso `llm.go`, `autotitle.go`, `terminaltitle.go` (11 tests with a fake provider and a fake claude; the claude flags seen working on the dev host, about 5 s)
 - [ ] Settings › Models: the naming model, the fallback, the two switches and the Test (the UI does not show them yet)
 
 ### Notifications
@@ -199,12 +199,12 @@ The work spans two repositories:
 - [ ] Phone shell (webview) for Now and threads, handing terminals to herdr's app
 - [ ] After web and desktop: spike ns-effect-ui (a NativeScript host for Effect UI, one day old at the time of writing, no WebView) by running the Now screen under its HTML mode on an iOS simulator, to see how much of the view code survives
 - [x] Cloudflare Access verified on a listener of its own, fail closed, people named in `/etc/lasso-next.env` (6 tests)
-- [x] Deployed: `lasso-next.service` on titan (local 8390, access 8396), `lasso.knowsuchagency.ai` through the titan tunnel behind the existing "Lasso" Access app. `mise run deploy` rebuilds and restarts
-- [x] Deploys with Alchemy in the sandbox (`infra/`): a `Release` resource builds into the drop folder, `lasso-next-release.path` on titan installs and reports back, and the CNAME and the "Lasso" Access app are adopted with no change to either (seen with a read-only deploy)
+- [x] Deployed as `lasso-next.service` (local 8390, access 8396), `LASSO_DOMAIN` through a Cloudflare tunnel behind an Access app; every install-specific value in `deploy.env` (`deploy.env.example`). `mise run deploy` rebuilds and restarts
+- [x] Deploys with Alchemy in the sandbox (`infra/`): a `Release` resource builds into the drop folder, `lasso-next-release.path` on the host installs and reports back, and the CNAME and the "Lasso" Access app are adopted with no change to either (seen with a read-only deploy)
 - [x] `mise run deploy` fails (status 3) when Alchemy stops for approval with no terminal to ask at, where it used to exit 0 having changed nothing; `scripts/alchemy.sh` passes Alchemy's exit status through; `mise run deploy:yes` (or `--yes`, `CI=true`, `LASSO_DEPLOY_YES=1`) approves the plan up front
 - [ ] First Alchemy deploy to the running service, then retire `scripts/deploy.sh`
 - [ ] The runtime token: a deploy token with API Tokens Write in 1Password, then a deploy that creates it
-- [ ] Alchemy's state keeps the runtime token in plain text once it exists (`infra/.alchemy/state`, git-ignored): Alchemy 2.0.0-beta.87's `localState()` writes a `Redacted` value as `{"__redacted__": "<value>"}` and has no encryption of its own (only its Cloudflare state store encrypts, server-side). Proposed: a state layer in `infra/src` around `localState()` that seals each `Redacted` value with AES-256-GCM before it is written and opens it on read, keyed by `LASSO_ALCHEMY_STATE_KEY`, which `scripts/alchemy.sh` passes from `op://titan/a6a2t5ez6pao5zzwmvbea4tbyu/LASSO_ALCHEMY_STATE_KEY`. Waiting on that field: a concealed field `LASSO_ALCHEMY_STATE_KEY` on the item `titan/global` (vault `titan`, id `a6a2t5ez6pao5zzwmvbea4tbyu`) holding 32 random bytes, base64 (`openssl rand -base64 32`). Losing it loses the token in the state, not the token
+- [ ] Alchemy's state keeps the runtime token in plain text once it exists (`infra/.alchemy/state`, git-ignored): Alchemy 2.0.0-beta.87's `localState()` writes a `Redacted` value as `{"__redacted__": "<value>"}` and has no encryption of its own (only its Cloudflare state store encrypts, server-side). Proposed: a state layer in `infra/src` around `localState()` that seals each `Redacted` value with AES-256-GCM before it is written and opens it on read, keyed by `LASSO_ALCHEMY_STATE_KEY`, set in `deploy.env` (an `op://` reference is fine) and passed by `scripts/alchemy.sh`: 32 random bytes, base64 (`openssl rand -base64 32`). Losing it loses the token in the state, not the token
 - [ ] Schema as numbered `.sql` migrations in Alchemy's format, applied by lasso at start (proposed in the deploy work)
 - [x] Event streams stay open (a quiet stream held 40 s in a test; an earlier claim that this was fixed was wrong)
 - [ ] Signed-in path checked in a browser (the edge shows the Access sign-in; nobody has signed in yet)
@@ -245,12 +245,12 @@ The work spans two repositories:
 - [ ] `op://` secret references exercised; a real third-party upstream
 - [ ] An OS-level jail around the code sandbox; per-agent rate limits; OAuth to upstreams
 - [ ] Browser and computer use as upstream servers, split out of lasso
-- [x] Deployed on titan: `gate.service` as its own user, data in `/var/lib/gate`, `/mcp` on loopback 8730 and the admin API on 8731, reached from lasso through `/api/gate`
+- [x] Deployed: `gate.service` as its own user, data in `/var/lib/gate`, `/mcp` on loopback 8730 and the admin API on 8731, reached from lasso through `/api/gate`
 - [ ] `/mcp` reachable by bots on other machines (a RemoteForward of a listener that serves it)
 
 ### Retiring what this replaces
 
-- [ ] Once lasso's gateway serves the DeepSeek agents: remove the subagent-models plugin from Claude Code, stop its service on titan, and retire the hosted gateway. Each on the owner's go-ahead
+- [ ] Once lasso's gateway serves the DeepSeek agents: remove the subagent-models plugin from Claude Code, stop its service on the host, and retire the hosted gateway. Each on the owner's go-ahead
 
 ## Open questions
 
