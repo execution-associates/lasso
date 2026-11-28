@@ -1,6 +1,6 @@
 // Run with: claude plugin test next/mod
 import { describe, expect, test } from "claude-code/testing";
-import { DEFAULT_FILE, HOSTED_GATEWAY, activeProfile, defaultDescription, namedModels, parseConfig, serialize, withActive, withAgent, withoutAgent } from "./config";
+import { DEFAULT_FILE, HOSTED_GATEWAY, activeProfile, defaultDescription, followedProfile, namedModels, parseConfig, serialize, withActive, withAgent, withoutAgent } from "./config";
 
 const FILE = {
   gateway: { url: "https://gateway.example.test/" },
@@ -54,7 +54,7 @@ describe("parsing models.json", () => {
   test("a bad entry is skipped with a warning and the rest stands", () => {
     const { config, warnings } = parsed({
       gateway: { url: "ftp://x" },
-      profiles: { default: { session: ["a/b", 7, "a/b", "has space"], subagent: "nope" }, "Bad Name": {}, broken: 3 },
+      profiles: { default: { session: ["a/b", 7, "a/b", "has space"], subagent: "nope" }, "Bad Name": {}, broken: 3, none: { session: ["a/b"] } },
       active: "missing",
       agents: [{ name: "ok", model: "a/b" }, { name: "No", model: "a/b" }, { name: "nomodel" }, { name: "ok", model: "c/d" }, "x"],
     });
@@ -63,13 +63,34 @@ describe("parsing models.json", () => {
     expect(config.active).toBe("");
     expect(activeProfile(config).session).toEqual([]);
     expect(config.agents.map(a => `${a.name}=${a.model}`)).toEqual(["ok=a/b"]);
-    expect(warnings.length).toBe(11);
+    expect(warnings.length).toBe(12);
   });
 
   test("an agent's optional prompt and effort", () => {
     const { config } = parsed({ agents: [{ name: "w", model: "a/b", prompt: "Be brief.", effort: "high" }, { name: "v", model: "a/b", effort: "enormous" }] });
     expect(config.agents[0]).toEqual({ name: "w", model: "a/b", description: defaultDescription("a/b"), prompt: "Be brief.", effort: "high" });
     expect(config.agents[1]!.effort).toBe(null);
+  });
+});
+
+describe("which profile a session follows", () => {
+  const { config } = parsed(FILE);
+  test("the file's active one when the environment names none", () => {
+    for (const env of [undefined, null, "", "  "]) expect(followedProfile(config, env)).toEqual({ name: "default", profile: config.profiles.default, source: "file", problem: null });
+    expect(followedProfile({ ...config, active: "" }, undefined)).toEqual({ name: "", profile: { session: [], subagent: [], fast: [] }, source: "file", problem: null });
+  });
+  test("LASSO_MODEL_PROFILE wins over the file", () => {
+    expect(followedProfile(config, "cheap")).toEqual({ name: "cheap", profile: config.profiles.cheap, source: "environment", problem: null });
+  });
+  test("`none` is no fallbacks at all, with nothing to warn of", () => {
+    expect(followedProfile(config, "none")).toEqual({ name: "", profile: { session: [], subagent: [], fast: [] }, source: "environment", problem: null });
+  });
+  test("a name the file does not define is none too, with a problem to log", () => {
+    const f = followedProfile(config, "missing");
+    expect(f.name).toBe("");
+    expect(f.profile).toEqual({ session: [], subagent: [], fast: [] });
+    expect(f.source).toBe("environment");
+    expect(f.problem).toContain('"missing"');
   });
 });
 

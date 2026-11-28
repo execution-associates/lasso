@@ -68,6 +68,7 @@ export function parseConfig(text: string): Parsed {
   if (isObject(raw.profiles)) {
     for (const [name, p] of Object.entries(raw.profiles)) {
       if (!NAME.test(name)) { warnings.push(`profile ${JSON.stringify(name)}: a name is lowercase letters, digits and hyphens; skipped`); continue; }
+      if (name === "none") { warnings.push("a profile cannot be named none (LASSO_MODEL_PROFILE=none means no profile); skipped"); continue; }
       if (!isObject(p)) { warnings.push(`profile ${name} is not an object; skipped`); continue; }
       profiles[name] = {
         session: chain(p.session, `profiles.${name}.session`, warnings),
@@ -102,6 +103,31 @@ export function parseConfig(text: string): Parsed {
 export const EMPTY_CONFIG: Config = { gateway: { url: HOSTED_GATEWAY }, profiles: {}, active: "", agents: [] };
 
 export const activeProfile = (c: Config): Profile => c.profiles[c.active] ?? EMPTY_PROFILE;
+
+/** The profile one session follows, and where that choice came from. */
+export type Followed = {
+  /** The profile's name; "" when the session follows none. */
+  name: string;
+  profile: Profile;
+  /** `environment`: LASSO_MODEL_PROFILE named it (or said `none`). `file`: the file's `active`. */
+  source: "environment" | "file";
+  /** Set when the environment names a profile the file does not define: the session follows none. */
+  problem: string | null;
+};
+
+/**
+ * Which profile a session follows: LASSO_MODEL_PROFILE when set (`none` for no
+ * fallbacks at all; a name the file does not define is none too, with a problem to
+ * log), else the file's `active`.
+ */
+export function followedProfile(c: Config, env: string | undefined | null): Followed {
+  const name = (env ?? "").trim();
+  if (name === "") return { name: c.active, profile: activeProfile(c), source: "file", problem: null };
+  if (name === "none") return { name: "", profile: EMPTY_PROFILE, source: "environment", problem: null };
+  const profile = c.profiles[name];
+  if (profile) return { name, profile, source: "environment", problem: null };
+  return { name: "", profile: EMPTY_PROFILE, source: "environment", problem: `LASSO_MODEL_PROFILE names profile ${JSON.stringify(name)}, which models.json does not define; this session has no fallbacks` };
+}
 
 /** Every model id the file names: the agents' and every chain's. */
 export function namedModels(c: Config): string[] {

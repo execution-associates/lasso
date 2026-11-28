@@ -1,8 +1,7 @@
 // Run with: claude plugin test next/mod
 // The chain walk, with `send` standing for a step's `next`.
 import { describe, expect, test } from "claude-code/testing";
-import { type Failure, chainFor, classify, sameModel, walk } from "./chain";
-import type { Config } from "./config";
+import { type Failure, chainFor, classify, fallbackChain, sameModel, walk } from "./chain";
 
 type Chunk = { kind: string; text?: string; stopReason?: string | null };
 type Result = { stopReason: string | null; answer: string };
@@ -162,34 +161,47 @@ describe("the walk", () => {
   });
 });
 
-describe("the chain a step walks", () => {
-  const config: Config = {
-    gateway: { url: "https://g.test" },
-    profiles: { default: { session: ["claude-fable-5-2", "deepseek/v4"], subagent: ["claude-sonnet-5-5", "kimi/k2"], fast: ["claude-haiku-5-5"] } },
-    active: "default",
-    agents: [{ name: "deep", model: "deepseek/v4", description: "d", prompt: null, effort: null }, { name: "second", model: "kimi/k2", description: "d", prompt: null, effort: null }],
-  };
-  const routed = (id: string) => id.includes("/");
+describe("the chain a step walks: its own model first, then the profile's fallbacks", () => {
+  const profile = { session: ["claude-fable-5-2", "claude-opus-5-5", "deepseek/v4"], subagent: ["claude-sonnet-5-5", "kimi/k2"], fast: ["claude-haiku-5-5", "deepseek/v4"] };
+  const none = { session: [], subagent: [], fast: [] };
 
-  test("the main loop walks the session chain", () => {
-    expect(chainFor(config, { model: "claude-haiku-5-5" }, undefined, routed)).toEqual(["claude-fable-5-2", "deepseek/v4"]);
+  test("a model outside the chain falls through the whole chain from its start", () => {
+    expect(fallbackChain("claude-haiku-5-5", profile.session)).toEqual(["claude-haiku-5-5", "claude-fable-5-2", "claude-opus-5-5", "deepseek/v4"]);
   });
-  test("a lasso agent asks its own model first, then the subagent chain", () => {
-    expect(chainFor(config, { agentId: "a1", model: "deepseek/v4" }, "lasso:deep", routed)).toEqual(["deepseek/v4", "claude-sonnet-5-5", "kimi/k2"]);
-    expect(chainFor(config, { agentId: "a1", model: "kimi/k2" }, "lasso:second", routed)).toEqual(["kimi/k2", "claude-sonnet-5-5"]);
+  test("a model inside the chain falls through the entries after it only", () => {
+    expect(fallbackChain("claude-fable-5-2", profile.session)).toEqual(["claude-fable-5-2", "claude-opus-5-5", "deepseek/v4"]);
+    expect(fallbackChain("claude-opus-5-5", profile.session)).toEqual(["claude-opus-5-5", "deepseek/v4"]);
+    expect(fallbackChain("deepseek/v4", profile.session)).toEqual(["deepseek/v4"]);
   });
-  test("any other subagent walks the subagent chain", () => {
-    expect(chainFor(config, { agentId: "a2", model: "claude-haiku-5-5" }, "Explore", routed)).toEqual(["claude-sonnet-5-5", "kimi/k2"]);
+  test("the engine's resolved id is found in the chain under the entry's spelling, and asked as the engine spelled it", () => {
+    expect(fallbackChain("claude-opus-5-5-20260301", profile.session)).toEqual(["claude-opus-5-5-20260301", "deepseek/v4"]);
+    expect(fallbackChain("claude-haiku-5-5-20260101", ["opus", "haiku", "deepseek/v4"])).toEqual(["claude-haiku-5-5-20260101", "deepseek/v4"]);
   });
-  test("an agent whose type could not be read keeps a gateway model first", () => {
-    expect(chainFor(config, { agentId: "a3", model: "deepseek/v4" }, undefined, routed)).toEqual(["deepseek/v4", "claude-sonnet-5-5", "kimi/k2"]);
-    expect(chainFor(config, { agentId: "a3", model: "claude-opus-5-5" }, undefined, routed)).toEqual(["claude-sonnet-5-5", "kimi/k2"]);
+  test("no model is asked twice", () => {
+    expect(fallbackChain("claude-haiku-5-5", ["a/x", "claude-haiku-5-5", "a/x", "a/x", "haiku", "b/y"])).toEqual(["claude-haiku-5-5", "a/x", "b/y"]);
+    expect(fallbackChain("m", ["a/x", "a/x", "b/y"])).toEqual(["m", "a/x", "b/y"]);
   });
-  test("no profile in force: no chain, the step is left alone", () => {
-    const none = { ...config, active: "" };
-    expect(chainFor(none, { model: "claude-haiku-5-5" }, undefined, routed)).toEqual([]);
-    expect(chainFor(none, { agentId: "a2", model: "claude-haiku-5-5" }, "Explore", routed)).toEqual([]);
-    expect(chainFor(none, { agentId: "a1", model: "deepseek/v4" }, "lasso:deep", routed)).toEqual(["deepseek/v4"]);
+  test("no profile (or `none`): the model alone", () => {
+    expect(fallbackChain("claude-haiku-5-5", [])).toEqual(["claude-haiku-5-5"]);
+    expect(chainFor(none, { model: "claude-haiku-5-5" })).toEqual(["claude-haiku-5-5"]);
+    expect(chainFor(none, { agentId: "a1", model: "deepseek/v4" })).toEqual(["deepseek/v4"]);
+  });
+  test("the main loop uses the session chain; every subagent the subagent chain, a lasso agent's model first", () => {
+    expect(chainFor(profile, { model: "claude-haiku-5-5" })).toEqual(["claude-haiku-5-5", "claude-fable-5-2", "claude-opus-5-5", "deepseek/v4"]);
+    expect(chainFor(profile, { agentId: "a1", model: "deepseek/v4" })).toEqual(["deepseek/v4", "claude-sonnet-5-5", "kimi/k2"]);
+    expect(chainFor(profile, { agentId: "a2", model: "claude-sonnet-5-5" })).toEqual(["claude-sonnet-5-5", "kimi/k2"]);
+    expect(chainFor(profile, { agentId: "a3", model: "kimi/k2" })).toEqual(["kimi/k2"]);
+  });
+  test("walked: the first request is the step's own model, then the chain in order, then back to its own at the next turn", async () => {
+    const chain = fallbackChain("claude-haiku-5-5", profile.session);
+    const ok = await step(chain, {});
+    expect(ok.asked).toEqual(["claude-haiku-5-5"]);
+    const down = await step(chain, { "claude-haiku-5-5": { fail: f(529) }, "claude-fable-5-2": { fail: f(429) } });
+    expect(down.asked).toEqual(["claude-haiku-5-5", "claude-fable-5-2", "claude-opus-5-5"]);
+    expect(down.notes).toEqual(["claude-fable-5-2 (claude-haiku-5-5 overloaded)", "claude-opus-5-5 (claude-fable-5-2 rate-limited)"]);
+    expect((await step(chain, {}, { start: 0 })).asked).toEqual(["claude-haiku-5-5"]);
+    const inside = await step(fallbackChain("claude-opus-5-5", profile.session), { "claude-opus-5-5": { fail: f(503) } });
+    expect(inside.asked).toEqual(["claude-opus-5-5", "deepseek/v4"]);
   });
 });
 
