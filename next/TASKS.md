@@ -106,7 +106,8 @@ The work spans three repositories:
 - [x] Cloudflare Access verified on a listener of its own, fail closed, people named in `/etc/lasso-next.env` (6 tests)
 - [x] Deployed: `lasso-next.service` on titan (local 8390, access 8396), `lasso.knowsuchagency.ai` through the titan tunnel behind the existing "Lasso" Access app. `mise run deploy` rebuilds and restarts
 - [ ] Signed-in path checked in a browser (the edge shows the Access sign-in; nobody has signed in yet)
-- [ ] Embed the UI in the binary; self-update
+- [x] The release is one file: the built UI is inside the binary
+- [ ] Self-update
 - [ ] Cut over from the current release as the next major version
 
 ## Parley
