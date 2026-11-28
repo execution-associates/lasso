@@ -15,6 +15,7 @@ import {
 } from "../src/actions.ts"
 import { type ApiDeps, lassoActions } from "../src/api.ts"
 import { Bots, type Core, type Environment } from "../src/bots.ts"
+import { BrowserManager, BrowserStore, BrowserTokens } from "../src/browsers.ts"
 import { handleRpc } from "../src/mcp.ts"
 import { ParkedAgents, Seen } from "../src/parked.ts"
 import { Chat } from "../src/chat.ts"
@@ -110,6 +111,16 @@ function world() {
       { name: "exa/gate", path: "/p/exa/gate" },
       { name: "ocai/gate", path: "/p/ocai/gate" },
     ],
+    browsers: (() => {
+      const store = new BrowserStore(db)
+      const dir = mkdtempSync(join(tmpdir(), "lasso-browsers-"))
+      return {
+        store,
+        manager: new BrowserManager(store, { dir }),
+        tokens: new BrowserTokens(join(dir, "key")),
+        localBase: () => "http://127.0.0.1:8390",
+      }
+    })(),
   }
   const actions = lassoActions(deps)
   const tools = actionTools(actions)
@@ -219,6 +230,25 @@ test("the agent tools keep their arguments and bounds", async () => {
   expect((await tool("list_projects")).json().projects.length).toBe(3)
 })
 
+test("list_branches names the current branch first, then local, then remote ones", async () => {
+  const { tool } = world()
+  const repo = await mkdtemp(join(tmpdir(), "lasso-branches-"))
+  const git = (...args: Array<string>) =>
+    Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+      cwd: repo,
+    })
+  git("init", "-q", "-b", "main")
+  git("commit", "-q", "--allow-empty", "-m", "one")
+  git("branch", "feature/x")
+  git("remote", "add", "origin", "https://example.invalid/r.git")
+  git("update-ref", "refs/remotes/origin/main", "HEAD")
+  expect((await tool("list_branches", { project: repo })).json()).toEqual({
+    current: "main",
+    branches: ["main", "feature/x", "origin/main"],
+  })
+  expect((await tool("list_branches", { project: "/nonexistent-repo" })).error).toBe(true)
+})
+
 test("the new-agent defaults are one record, set field by field and per project", async () => {
   const { tool, http } = world()
   expect((await tool("get_agent_defaults")).json()).toEqual({ projects: {} })
@@ -248,6 +278,50 @@ test("the new-agent defaults are one record, set field by field and per project"
   expect((await tool("set_agent_defaults", { for_project: "missing", base: "main" })).error).toBe(
     true,
   )
+})
+
+test("browsers are kept as settings, and an agent started with one gets its address and a note", async () => {
+  const { tool, runs } = world()
+  const made = await tool("create_browser", {
+    name: "Research",
+    proxy: "socks5://127.0.0.1:1080",
+    grants: ["eba"],
+    defaultForAgents: true,
+  })
+  expect(made.json()).toMatchObject({
+    id: "research",
+    kind: "launch",
+    headless: true,
+    grants: ["eba", "agents"],
+    running: false,
+  })
+  const refused = await tool("create_browser", { name: "Auth", proxy: "socks5://u:p@host:1080" })
+  expect(refused.text).toContain("local forwarder")
+  expect((await tool("create_browser", { name: "Far", kind: "remote" })).text).toContain("cdpUrl")
+  // No address in a listing; the admin asks for one.
+  expect(JSON.stringify((await tool("list_browsers")).json())).not.toContain("/cdp/b/")
+  expect((await tool("browser_address", { id: "research" })).json().url).toMatch(
+    /^http:\/\/127\.0\.0\.1:8390\/cdp\/b\/research\/admin\.[A-Za-z0-9_-]{32}$/,
+  )
+
+  await tool("create_agent", { project: "lasso", prompt: "look it up", checkout: "none" })
+  const started = runs.at(-1) as { argv: Array<string>; env: Record<string, string> }
+  expect(started.argv.slice(0, 2)).toEqual(["claude", "--append-system-prompt"])
+  expect(started.argv.at(-1)).toBe("look it up")
+  expect(started.env.LASSO_BROWSER_URL).toMatch(/\/cdp\/b\/research\/agent-[0-9a-f]+\./)
+  // null opts out; a browser not granted to agents is refused.
+  await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none", browser: null })
+  expect((runs.at(-1) as { argv: Array<string> }).argv).toEqual(["claude", "x"])
+  await tool("create_browser", { name: "Private" })
+  const denied = await tool("create_agent", {
+    project: "lasso",
+    prompt: "x",
+    checkout: "none",
+    browser: "private",
+  })
+  expect(denied.text).toContain("not granted to agents")
+  expect((await tool("update_browser", { id: "research", proxy: null })).json().proxy).toBe(null)
+  expect((await tool("delete_browser", { id: "private" })).json()).toEqual({ ok: true })
 })
 
 test("a route takes the UI's names, and refuses what its schema does not", async () => {

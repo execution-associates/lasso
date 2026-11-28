@@ -66,6 +66,11 @@ export interface Core {
   readonly environment: (spec: BotSpec) => Environment | undefined
   /** Reads an `op://` or `env:` reference once, for the migration only. */
   readonly resolveOnce: (reference: string) => Promise<string>
+  /**
+   * The browsers granted to the bot, handed over as it starts: written into
+   * its .mcp.json, and answered as environment for its session.
+   */
+  readonly browsers?: (spec: BotSpec) => Promise<Record<string, string>>
 }
 
 const nameRule = /^[a-z0-9][a-z0-9-]{0,30}$/
@@ -381,7 +386,8 @@ export class Bots {
       labels: { "lasso.kind": "bot", [botLabel]: row.name },
     }
     if (machine) params.on = machine
-    const env: Record<string, string> = { ...store?.env }
+    const browserEnv = await this.core.browsers?.(spec).catch(() => ({}))
+    const env: Record<string, string> = { ...store?.env, ...browserEnv }
     // The mod follows this profile for the bot's session instead of the active one.
     if (spec.profile) env.LASSO_MODEL_PROFILE = spec.profile
     if (Object.keys(env).length > 0) params.env = env

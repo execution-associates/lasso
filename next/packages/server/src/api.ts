@@ -17,6 +17,10 @@ import {
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { AgentDefaultsStore } from "./agent-defaults.ts"
+import { browserActions, type BrowserDeps } from "./api-browsers.ts"
+import { BrowserTokens } from "./browsers.ts"
+import { cdpAddress } from "./cdp.ts"
+import { browserNote } from "./handoff.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
 import { type TerminalDeps, terminalActions } from "./api-terminals.ts"
 import { listServers, referencesIn, removeServer, setServer } from "./botmcp.ts"
@@ -54,6 +58,8 @@ export interface ApiDeps {
   readonly settings: Omit<SettingsDeps, "store">
   /** Names new agents and terminals; without one, only a gateway model can (no `claude -p`). */
   readonly naming?: Namer
+  /** The browsers lasso keeps for agents and bots; none in tests that need none. */
+  readonly browsers?: BrowserDeps
 }
 
 const S = Schema
@@ -171,6 +177,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
     ...settingsActions({ ...deps.settings, store: deps.store }),
+    ...(deps.browsers ? browserActions(deps.browsers) : []),
     ...namingActions(naming),
     // ---- agents and terminals ------------------------------------------------
     action({
@@ -257,6 +264,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               "Start it in a new folder ~/scratch/<cwd> on its machine, not a repository.",
           }),
         ),
+        browser: optional(
+          S.NullOr(
+            S.String.annotate({
+              description:
+                "A browser from list_browsers to give it, as LASSO_BROWSER_URL; null for none. Absent: the browser marked for new agents, if any.",
+            }),
+          ),
+        ),
       }),
       run: async (args) => {
         const prompt = args.prompt.trim()
@@ -272,9 +287,36 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (!/^[A-Za-z0-9._-]{1,64}$/.test(args.profile)) throw new ActionError("no such profile")
           env.LASSO_MODEL_PROFILE = args.profile
         }
+        // Its browser: the one asked for, else the one marked for new agents.
+        // Only on this machine, where lasso's address reaches.
+        const browsers = deps.browsers
+        const asked = args.browser
+        const browser =
+          browsers === undefined || asked === null
+            ? undefined
+            : asked !== undefined
+              ? browsers.store.get(asked)
+              : machine === null
+                ? browsers.store.defaultForAgents()
+                : undefined
+        if (asked && !browser)
+          throw new ActionError(`no browser ${asked}; list_browsers shows them`)
+        if (asked && browser && !browser.grants.includes("agents")) {
+          throw new ActionError(`${browser.name} is not granted to agents (update_browser grants)`)
+        }
+        if (asked && machine !== null) {
+          throw new ActionError("a browser reaches agents on this machine only")
+        }
+        const claude = ["claude"]
+        if (browsers && browser) {
+          const token = browsers.tokens.token(browser.id, BrowserTokens.agentHolder())
+          env.LASSO_BROWSER_URL = cdpAddress(browsers.localBase(), browser.id, token)
+          claude.push("--append-system-prompt", browserNote)
+          labels["lasso.browser"] = browser.id
+        }
         const launch = async (cwd: string) => {
           const ran = await deps.runProgram({
-            argv: prompt === "" ? ["claude"] : ["claude", prompt],
+            argv: prompt === "" ? claude : [...claude, prompt],
             cwd,
             labels,
             ...(machine === null ? {} : { on: machine }),
@@ -352,6 +394,54 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (error instanceof CheckoutError) throw new ActionError(error.message)
           throw error
         }
+      },
+    }),
+    action({
+      name: "list_branches",
+      description:
+        "A project's branches, for choosing what a new worktree starts from: its current branch first, then its other local branches, then its remote ones (origin/main), each newest first.",
+      method: "GET",
+      path: "projects/branches",
+      input: S.Struct({
+        project: S.String.annotate({
+          description: "A name from list_projects, or a repository path.",
+        }),
+      }),
+      run: async ({ project }) => {
+        const path = await projectPath(project)
+        const git = (...argv: Array<string>) =>
+          new Promise<string>((resolve) => {
+            const child = Bun.spawn(["git", ...argv], {
+              cwd: path,
+              stdout: "pipe",
+              stderr: "ignore",
+            })
+            void new Response(child.stdout).text().then(async (out) => {
+              resolve((await child.exited) === 0 ? out : "")
+            })
+          })
+        const current = (await git("symbolic-ref", "--quiet", "--short", "HEAD")).trim()
+        const refs = (
+          await git(
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname:short)",
+            "refs/heads",
+            "refs/remotes",
+          )
+        )
+          .split("\n")
+          .filter((one) => one !== "" && !one.endsWith("/HEAD") && one !== "origin")
+        if (refs.length === 0 && current === "")
+          throw new ActionError(`${project} is not a git repository`)
+        const remotes = new Set((await git("remote")).split("\n").filter((one) => one !== ""))
+        const isRemote = (ref: string) => remotes.has(ref.split("/")[0] ?? "")
+        const branches = [
+          ...(current ? [current] : []),
+          ...refs.filter((one) => !isRemote(one) && one !== current),
+          ...refs.filter(isRemote),
+        ]
+        return { current: current || null, branches }
       },
     }),
     action({
