@@ -62,6 +62,8 @@ function world() {
 }
 
 const spec = { name: "jess", folder: "/bots/jess" }
+// A bot loads only its own folder's MCP servers unless told otherwise.
+const mine = ["claude", "--strict-mcp-config", "--mcp-config", ".mcp.json"]
 
 test("the launch resumes only a bot that has run, and carries model, channel and args", () => {
   const full = {
@@ -77,6 +79,7 @@ test("the launch resumes only a bot that has run, and carries model, channel and
     env: {},
     shellSandbox: false,
     shellHosts: [],
+    ownMcpOnly: false,
   }
   expect(botArgv(full, false)).toEqual([
     "claude",
@@ -102,7 +105,7 @@ test("the supervisor starts a bot once, and brings it back resumed after a crash
   await bots.tick()
   await bots.tick()
   expect(runs.length).toBe(1)
-  expect(runs[0]?.argv).toEqual(["claude"])
+  expect(runs[0]?.argv).toEqual(mine)
   expect(bots.list()[0]?.terminal).toBe("t1")
 
   advance(120_000)
@@ -110,7 +113,7 @@ test("the supervisor starts a bot once, and brings it back resumed after a crash
   crash()
   await bots.tick()
   expect(runs.length).toBe(2)
-  expect(runs[1]?.argv).toEqual(["claude", "--continue"])
+  expect(runs[1]?.argv).toEqual(["claude", "--continue", ...mine.slice(1)])
 })
 
 test("a resume that dies at once is retried fresh, after the backoff", async () => {
@@ -127,7 +130,7 @@ test("a resume that dies at once is retried fresh, after the backoff", async () 
   advance(5_000)
   await bots.tick()
   expect(runs.length).toBe(3)
-  expect(runs[2]?.argv).toEqual(["claude"])
+  expect(runs[2]?.argv).toEqual(mine)
 })
 
 test("a bot that cannot start backs off instead of spinning", async () => {
@@ -227,4 +230,12 @@ test("a shell-sandboxed bot is launched with settings that cannot be talked out 
   expect(botArgv({ ...saved, shellSandbox: false }, false)).not.toContain("--settings")
   expect(() => bots.save({ name: "x", folder: "/b", shellHosts: ["*"] })).toThrow()
   expect(() => bots.save({ name: "x", folder: "/b", shellHosts: ["evil.com/path"] })).toThrow()
+})
+
+test("a bot inherits the person's connectors only when that is turned off on purpose", () => {
+  const { bots } = world()
+  expect(botArgv(bots.save({ name: "a", folder: "/b" }), false)).toEqual(mine)
+  expect(botArgv(bots.save({ name: "a", folder: "/b", ownMcpOnly: false }), false)).toEqual([
+    "claude",
+  ])
 })
