@@ -32,6 +32,7 @@ import {
   InterruptTerminal,
   SendToTerminal,
   MarkSeen,
+  RenameTerminal,
   ParkTerminal,
   ReadThemeFile,
   RenderTexture,
@@ -106,6 +107,7 @@ import { Menu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
 import { Rail, RailStrip, TabBar } from "./shell/Rail.ts"
 import { UsageFooter } from "./shell/Usage.ts"
+import { Inbox, swipeOf } from "./shell/Inbox.ts"
 import { buttonClass, ButtonLink } from "./ui/Button.ts"
 
 const here = (model: AppModel) => placeOf(model.route)
@@ -303,6 +305,7 @@ const menuItemsOf = (
         ...(folded && parentOf(terminal) === undefined
           ? [{ id: "split", label: "Split", danger: false }]
           : []),
+        { id: "rename", label: "Rename…", danger: false },
         ...(parkable(terminal) ? [{ id: "park", label: "Park", danger: false, apart: true }] : []),
         { id: "close", label: "Close", danger: true, apart: !parkable(terminal) },
       ],
@@ -357,6 +360,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   menu: null,
   menus: 0,
   confirm: null,
+  renaming: null,
   seen: {},
   marking: {},
   marks: 0,
@@ -385,6 +389,8 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   threadsOpen: false,
   folded: {},
   help: false,
+  inbox: false,
+  inboxPress: null,
   splits: {},
   focusedPane: null,
   drag: null,
@@ -593,6 +599,7 @@ export const App = Html.component({
         ...base,
         palette: false,
         help: false,
+        inbox: false,
         menu: null,
         creator: {
           open: true,
@@ -711,6 +718,7 @@ export const App = Html.component({
           palette: false,
           threadsOpen: false,
           help: false,
+          inbox: false,
         }
         if (place.kind === "agent") {
           const terminal = agentById(world, place.id)
@@ -824,6 +832,12 @@ export const App = Html.component({
               return $.set(model).run(go(agentRoute(id)))
             case "park":
               return park([id])
+            case "rename": {
+              const terminal = agentById(world, id)
+              return terminal
+                ? $.set({ ...model, renaming: { id, draft: titleOf(terminal) } })
+                : $.set(model)
+            }
             case "split":
               return split(id)
             case "view:chat":
@@ -883,6 +897,20 @@ export const App = Html.component({
         return close(message.id, true, "keep")
       case "CancelledConfirm":
         return $.set({ ...model, confirm: null })
+      case "TypedRename":
+        return model.renaming
+          ? $.set({ ...model, renaming: { ...model.renaming, draft: message.text } })
+          : model
+      case "CancelledRename":
+        return $.set({ ...model, renaming: null })
+      case "SubmittedRename": {
+        const renaming = model.renaming
+        const terminal = renaming ? agentById(world, renaming.id) : undefined
+        if (!renaming || !terminal) return $.set({ ...model, renaming: null })
+        return $.set({ ...model, renaming: null }).run(
+          RenameTerminal.make({ terminal: terminal.address, title: renaming.draft.trim() }),
+        )
+      }
       case "TickedNotice":
         return model.notice?.n === message.n ? $.set({ ...model, notice: null }) : model
       case "ClickedUndo": {
@@ -1103,7 +1131,39 @@ export const App = Html.component({
         )
       }
       case "OpenedHelp":
-        return $.set({ ...model, help: true, palette: false, menu: null })
+        return $.set({ ...model, help: true, inbox: false, palette: false, menu: null })
+      case "OpenedInbox":
+        return $.set({
+          ...model,
+          inbox: true,
+          inboxPress: null,
+          focusCard: 0,
+          help: false,
+          palette: false,
+          menu: null,
+        })
+      case "ClosedInbox":
+        return $.set({ ...model, inbox: false, inboxPress: null })
+      case "MovedInbox":
+      case "WentInbox": {
+        const count = waiting(shownWorld(model)).length
+        const from = Math.min(model.focusCard, Math.max(0, count - 1))
+        const to = message._tag === "WentInbox" ? message.to : from + message.by
+        return $.set({ ...model, focusCard: Math.max(0, Math.min(count - 1, to)) })
+      }
+      case "PressedInbox":
+        return $.set({ ...model, inboxPress: { x: message.x, y: message.y } })
+      case "ReleasedInbox": {
+        const press = model.inboxPress
+        const by = press === null ? 0 : swipeOf(press, message)
+        const count = waiting(shownWorld(model)).length
+        const from = Math.min(model.focusCard, Math.max(0, count - 1))
+        return $.set({
+          ...model,
+          inboxPress: null,
+          focusCard: Math.max(0, Math.min(count - 1, from + by)),
+        })
+      }
       case "ClosedHelp":
         return $.set({ ...model, help: false })
       case "ToggledExpand":
@@ -1410,7 +1470,14 @@ export const App = Html.component({
         if (held !== undefined && held.cursor !== message.from) return model
         if (held !== undefined && message.records.length === 0 && held.cursor === message.cursor)
           return model
-        const records = [...(held?.records ?? []), ...message.records].slice(-4000)
+        // A cursor is `<session>:<line>`. Another session (a new conversation in
+        // the terminal, or the first read of the right one) starts the chat over.
+        const sessionOf = (cursor: string) =>
+          cursor.includes(":") ? cursor.slice(0, cursor.indexOf(":")) : null
+        const was = held === undefined ? null : sessionOf(held.cursor)
+        const now = sessionOf(message.cursor)
+        const same = held !== undefined && (was === null || now === null || was === now)
+        const records = [...(same ? held.records : []), ...message.records].slice(-4000)
         const cwd = world.terminals.find((one) => one.address === message.address)?.cwd ?? null
         return $.set(
           withWorld({
@@ -1840,8 +1907,22 @@ export const App = Html.component({
         whileTyping: true,
         message: AppMessage.PressedAgentView(),
       },
+      // The Inbox's keys while it is open: the arrows move, the card's own keys answer.
+      ...(model.inbox
+        ? [
+            { key: "ArrowLeft", whileModal: true, message: AppMessage.MovedInbox({ by: -1 }) },
+            { key: "ArrowRight", whileModal: true, message: AppMessage.MovedInbox({ by: 1 }) },
+            { key: "y", whileModal: true, message: AppMessage.PressedYes() },
+            { key: "d", whileModal: true, message: AppMessage.PressedNo() },
+            ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({
+              key: String(n),
+              whileModal: true,
+              message: AppMessage.PickedFocused({ n }),
+            })),
+          ]
+        : []),
       // Now's keys, while Now is on screen and nothing covers it.
-      ...(placeOf(model.route).kind === "now"
+      ...(placeOf(model.route).kind === "now" && !model.inbox
         ? [
             { key: "j", message: AppMessage.MovedCardFocus({ by: 1 }) },
             { key: "k", message: AppMessage.MovedCardFocus({ by: -1 }) },
@@ -1888,6 +1969,7 @@ export const App = Html.component({
     const menu = model.menu
     const menuFor = menu === null ? null : menuItemsOf(model, menu.target)
     const confirming = model.confirm === null ? undefined : agentById(world, model.confirm)
+    const renaming = model.renaming === null ? undefined : agentById(world, model.renaming.id)
     const confirmKids = confirming === undefined ? [] : childrenOf(world, confirming.address)
     const confirmChanges =
       confirming === undefined ? 0 : (world.changes[confirming.address]?.files.length ?? 0)
@@ -2054,6 +2136,7 @@ export const App = Html.component({
             },
           }),
         model.help && Help(h),
+        model.inbox && Inbox(h, model),
         model.creator.n > 0 &&
           Creator(h, {
             key: `creator-${model.creator.n}`,
@@ -2095,6 +2178,51 @@ export const App = Html.component({
               Dismissed: () => AppMessage.DismissedPalette(),
             },
           }),
+        renaming !== undefined &&
+          h.dialog
+            .class(
+              "rename dialog m-auto w-field border border-faint bg-surface-deep p-6 text-ink shadow-float backdrop:bg-surface-deep/70",
+            )
+            .attr("aria-labelledby", "rename-title")
+            .modal(true)
+            .on("cancel", AppMessage.CancelledRename())
+            .children(
+              h.form
+                .class("flex flex-col gap-4")
+                .on("submit", AppMessage.SubmittedRename(), { preventDefault: true })
+                .children(
+                  h.h2
+                    .id("rename-title")
+                    .class("text-18 font-medium text-strong wrap-anywhere")
+                    .children(`Rename ${titleOf(renaming)}`),
+                  h.input
+                    .class(
+                      "rename-input h-control w-full rounded-input border border-input bg-fill px-3 text-14 text-strong hover:border-input-hover",
+                    )
+                    .attr("type", "text")
+                    .attr("aria-label", "Title")
+                    .attr("maxlength", "80")
+                    .attr("autofocus", "")
+                    .attr("value", model.renaming?.draft ?? "")
+                    .on("input", ({ value }) => AppMessage.TypedRename({ text: value })),
+                  h.p
+                    .class("text-12 text-muted")
+                    .children("Leave it empty to show the title its program sets."),
+                  h.div
+                    .class("flex flex-wrap gap-2")
+                    .children(
+                      h.button
+                        .class("button button-primary", buttonClass("primary"))
+                        .attr("type", "submit")
+                        .children("Rename"),
+                      h.button
+                        .class("button", buttonClass("secondary"))
+                        .attr("type", "button")
+                        .on("click", AppMessage.CancelledRename())
+                        .children("Cancel"),
+                    ),
+                ),
+            ),
         confirming !== undefined &&
           h.dialog
             .class(

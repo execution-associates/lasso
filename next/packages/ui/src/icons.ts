@@ -10,6 +10,8 @@ export type IconName =
   | "threads"
   | "chevron"
   | "prompt"
+  | "inbox"
+  | "left"
 
 const frame = <M>(h: Html.H<M>, name: IconName) =>
   h.svg.class("glyph", `glyph-${name}`).attrs({
@@ -54,6 +56,14 @@ export const Icon = <M>(h: Html.H<M>, name: IconName) => {
     case "prompt":
       // A terminal prompt: the mark of a child terminal, unlike any status.
       return frame(h, name).children(h.path.attr("d", "M3 5l3 3-3 3M8 11.5h5"))
+    case "inbox":
+      // A tray: its walls, and the notch where things land.
+      return frame(h, name).children(
+        h.path.attr("d", "M2.5 9.5 4 3.5h8l1.5 6v3h-11Z"),
+        h.path.attr("d", "M2.5 9.5h3.2l.8 1.5h3l.8-1.5h3.2"),
+      )
+    case "left":
+      return frame(h, name).children(h.path.attr("d", "M10 4 6 8l4 4"))
     case "threads":
       // A panel with its list column: the threads sidebar.
       return frame(h, name).children(

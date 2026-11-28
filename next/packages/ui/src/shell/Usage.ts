@@ -1,7 +1,9 @@
 import type { Html } from "@effect/ui/html"
 import type { UsageLimit, UsageProvider } from "../domain/world.ts"
+import { needsCount } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
+import { InboxButton } from "./Inbox.ts"
 
 // The usage line along the foot of the main view, ported from the current
 // app's components/UsageFooter.tsx: per provider, each quota window as
@@ -173,5 +175,6 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
               .class("usage-down text-bad")
               .attr("role", "status")
               .children("herdr-core is not connected"),
+          InboxButton(h, needsCount(model.world)),
         ),
     )

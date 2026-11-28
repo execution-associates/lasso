@@ -10,7 +10,6 @@ import {
   quiet,
   statusLine,
   rowTitleOf,
-  titleOf,
   waiting,
   working,
 } from "../domain/fleet.ts"

@@ -204,6 +204,9 @@ export interface Closed {
   readonly kept: string | null
 }
 
+export const renameTerminal = (terminal: string, title: string): Promise<Done> =>
+  done("POST", "/api/terminals/rename", { terminal, title })
+
 export const closeTerminal = async (terminal: string): Promise<Done<Closed>> => {
   const answer = await done("POST", "/api/terminals/close", { terminal })
   if (!answer.ok) return answer

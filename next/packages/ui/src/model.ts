@@ -62,6 +62,8 @@ export const AppModel = Schema.Struct({
   menus: Schema.Number,
   /** The agent whose Close waits for a second word, because it has terminals beside it or changes in its worktree. */
   confirm: Schema.NullOr(Schema.String),
+  /** The agent being renamed, by id, and the title typed so far. */
+  renaming: Schema.NullOr(Schema.Struct({ id: Schema.String, draft: Schema.String })),
   /** The turn of each terminal the person has looked at, as the server last said. */
   seen: Schema.Record(Schema.String, Schema.Number),
   /** Marks on their way to the server; a card they hide comes back if one fails. */
@@ -112,6 +114,10 @@ export const AppModel = Schema.Struct({
   folded: Schema.Record(Schema.String, Schema.Boolean),
   /** The keyboard shortcuts overlay. */
   help: Schema.Boolean,
+  /** The Inbox carousel, opened from the footer: one waiting thing at a time, at `focusCard`. */
+  inbox: Schema.Boolean,
+  /** Where a swipe on the Inbox's card started, while a finger or the mouse is down. */
+  inboxPress: Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number })),
   /**
    * How each agent's splits are arranged, by agent id: the agent's share of
    * the width or height, the child tab on top of a stack, and on a phone
