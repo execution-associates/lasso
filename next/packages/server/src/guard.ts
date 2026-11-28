@@ -33,7 +33,16 @@ export function refuse(request: Request): Response | undefined {
       return new Response("cross-site request", { status: 403 })
     }
   } else if (request.headers.get("sec-fetch-site") === "cross-site") {
-    return new Response("cross-site request", { status: 403 })
+    // Following a link to the app from another site is fine: it loads the
+    // page and nothing else. Every other cross-site request is refused.
+    const path = new URL(request.url).pathname
+    const opensThePage =
+      request.method === "GET" &&
+      request.headers.get("sec-fetch-mode") === "navigate" &&
+      !request.headers.has("upgrade") &&
+      !path.startsWith("/api/") &&
+      !path.startsWith("/ws/")
+    if (!opensThePage) return new Response("cross-site request", { status: 403 })
   }
   return undefined
 }
