@@ -48,6 +48,9 @@ a door on lasso's server so its token never reaches a browser.
   snapshot commit; its guide is `node_modules/@effect/ui/AGENTS.md`.
 - `mod`: the lasso mod for Claude Code: model profiles with fallbacks and
   subagents on other models. `mod/README.md` describes it.
+- `infra`: the deployment, an [Alchemy](https://alchemy.run) stack run only in the
+  sandbox (`alchemy.run.ts`; `src/Release.ts` is the release resource).
+- `deploy/host`: the host's half of a deploy, a systemd path unit and the installer it runs.
 - `docs/spikes`: measurements behind decisions.
 
 ## Working on it
@@ -61,8 +64,56 @@ mise run check      # tsc, oxlint, oxfmt --check
 mise run test       # the server's, parley's (end-to-end through the relay), the relay's and the UI's
 mise run build      # the UI, then one binary with the UI inside: dist/lasso, and dist/parley-relay*
 LASSO_PORT=8290 bun run packages/server/src/main.ts   # a dev server on the host
-mise run deploy     # build, install and restart lasso-next.service on this host
+mise run plan       # what a deploy would change
+mise run deploy     # build a release; the host installs it and restarts lasso-next.service
 ```
+
+## Deploying
+
+`mise run deploy` is `alchemy deploy` in the sandbox (`scripts/alchemy.sh`, which
+hands it the Cloudflare credentials from 1Password as environment). The stack
+(`infra/alchemy.run.ts`, state in `infra/.alchemy/`, git-ignored) holds:
+
+- **`Release`**: builds lasso in a snapshot of the source, as `scripts/deploy.sh`
+  does (typecheck, tests, the UI embedded in one binary, the Go relay), and writes
+  `releases/<version>/` (`lasso`, `parley-relay`, `mod/`, `env`, `manifest.json`
+  with a sha256 per file), then points `releases/current` at it. The version is a
+  hash of the source and the env, so an unchanged tree builds nothing. The deploy
+  waits up to 90 s (`LASSO_AWAIT_INSTALL`) for the host's report in
+  `releases/status.json` and fails if the install failed. Removing the resource
+  removes nothing.
+- **Cloudflare**, adopted: the `lasso.knowsuchagency.ai` CNAME to the `titan` tunnel
+  and the "Lasso" Access application (only its identity is declared; its policies
+  and settings keep their live values). Both are protected: a plan that would delete
+  or replace them fails. The tunnel's ingress is titan's local
+  `/etc/cloudflared/config.yml` and is not part of the stack.
+- **`LassoRuntimeToken`**: an account token limited to Access apps and policies,
+  for lasso itself. It reaches the host only through the release's `env`, which the
+  installer writes into `/etc/lasso-next.env` as `LASSO_CLOUDFLARE_API_TOKEN` and
+  `LASSO_CLOUDFLARE_ACCOUNT_ID`. Creating it needs a deploy token with "API Tokens
+  Write" (`LASSO_CF_TOKEN_FIELD` names its `titan/global` field);
+  `LASSO_INFRA_TOKEN=0` deploys without it.
+
+On the host, `lasso-next-release.path` watches `releases/current` and starts
+`lasso-next-release.service`, which runs root's copy of
+`deploy/host/install-release.sh`. It copies the release out of the drop folder into
+`~/.local/share/lasso-next/releases/` as the user, checks that copy against its
+manifest (plain files only, exactly the listed files, each sha256), installs the
+binary, the relay and the mod the way `scripts/deploy.sh` does, restarts
+`lasso-next.service` and records the result. The previous release stays there.
+
+```sh
+sudo deploy/host/install-host.sh       # install the units and the installer; again after editing them
+/usr/local/lib/lasso-next/install-release.sh --status
+mise run deploy:rollback               # the previous release back, and a restart
+sudo /usr/local/lib/lasso-next/install-release.sh --force   # reinstall what current names
+journalctl -u lasso-next-release       # what the installer did
+mise run deploy:script                 # the old path: build and install directly
+```
+
+A rolled-back release is not installed again until a new one is deployed (or
+`--force`). `LASSO_INFRA_READONLY=1` makes every Cloudflare API call other than a
+read fail before it is sent, for proving that a deploy writes nothing there.
 
 ## Settings
 
