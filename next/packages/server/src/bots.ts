@@ -32,6 +32,7 @@ interface Row {
   env: string
   shell_sandbox: number
   shell_hosts: string
+  own_mcp_only: number
 }
 
 /** What the supervisor needs from herdr-core, so tests can stand in for it. */
@@ -68,6 +69,7 @@ const specOf = (row: Row): BotSpec => ({
   sandbox: row.sandbox === 1,
   forwards: JSON.parse(row.forwards) as ReadonlyArray<number>,
   env: JSON.parse(row.env) as Record<string, string>,
+  ownMcpOnly: row.own_mcp_only === 1,
   shellSandbox: row.shell_sandbox === 1,
   shellHosts: JSON.parse(row.shell_hosts) as ReadonlyArray<string>,
 })
@@ -120,6 +122,8 @@ export function botArgv(spec: BotSpec, resume: boolean): ReadonlyArray<string> {
     ...(resume ? ["--continue"] : []),
     ...(spec.model ? ["--model", spec.model] : []),
     ...(spec.channel ? ["--dangerously-load-development-channels", `server:${spec.channel}`] : []),
+    // The bot's folder is its working directory, on this machine or in its sandbox.
+    ...(spec.ownMcpOnly ? ["--strict-mcp-config", "--mcp-config", ".mcp.json"] : []),
     ...(spec.shellSandbox ? ["--settings", JSON.stringify(shellSandboxSettings(spec))] : []),
     ...spec.args,
   ]
@@ -188,13 +192,13 @@ export class Bots {
     this.db
       .query(
         `INSERT INTO bots (name, folder, machine, model, channel, args, autostart, sandbox,
-           forwards, env, shell_sandbox, shell_hosts, created_ms)
+           forwards, env, shell_sandbox, shell_hosts, own_mcp_only, created_ms)
          VALUES ($name, $folder, $machine, $model, $channel, $args, $autostart, $sandbox,
-           $forwards, $env, $shellSandbox, $shellHosts, $now)
+           $forwards, $env, $shellSandbox, $shellHosts, $ownMcpOnly, $now)
          ON CONFLICT (name) DO UPDATE SET folder = $folder, machine = $machine, model = $model,
            channel = $channel, args = $args, autostart = $autostart, sandbox = $sandbox,
            forwards = $forwards, env = $env, shell_sandbox = $shellSandbox,
-           shell_hosts = $shellHosts`,
+           shell_hosts = $shellHosts, own_mcp_only = $ownMcpOnly`,
       )
       .run({
         name,
@@ -210,6 +214,7 @@ export class Bots {
         env: JSON.stringify(env),
         shellSandbox: input.shellSandbox === true ? 1 : 0,
         shellHosts: JSON.stringify(shellHosts),
+        ownMcpOnly: input.ownMcpOnly === false ? 0 : 1,
         now: this.now(),
       })
     return specOf(this.row(name))

@@ -129,6 +129,12 @@ export const BotSpec = Schema.Struct({
   /** Extra arguments for `claude`. */
   args: Schema.Array(Schema.String),
   /**
+   * Load only the MCP servers in the bot folder's own `.mcp.json`. Without it
+   * a bot inherits every connector of the person who runs lasso, and a bot
+   * with permissions bypassed will use them. On unless turned off.
+   */
+  ownMcpOnly: Schema.Boolean,
+  /**
    * Run the bot's shell commands in Claude Code's own sandbox: no reading of
    * credential folders, no network beyond `shellHosts`, and no retry outside
    * it. It wraps shell commands only; the file tools, MCP servers and the

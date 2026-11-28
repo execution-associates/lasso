@@ -39,6 +39,7 @@ export function openStore(path?: string): Database {
     "forwards TEXT NOT NULL DEFAULT '[]'",
     "env TEXT NOT NULL DEFAULT '{}'",
     "shell_sandbox INTEGER NOT NULL DEFAULT 0",
+    "own_mcp_only INTEGER NOT NULL DEFAULT 1",
     "shell_hosts TEXT NOT NULL DEFAULT '[]'",
   ]) {
     try {
