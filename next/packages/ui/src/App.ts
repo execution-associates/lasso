@@ -1,9 +1,18 @@
 import { Command, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
+import { request } from "./api.ts"
 import { Deck } from "./deck/Deck.ts"
 import { Strip } from "./deck/Strip.ts"
-import { Fleet, look, nextNeedingYou, queue, type Terminal, terminalOfBot } from "./domain/fleet.ts"
+import {
+  Fleet,
+  nextNeedingYou,
+  queue,
+  type Seen,
+  type Terminal,
+  terminalOfBot,
+  unseen,
+} from "./domain/fleet.ts"
 import { Now } from "./now/Now.ts"
 import { BotPage } from "./pages/bots/BotPage.ts"
 import { BotsPage } from "./pages/bots/BotsPage.ts"
@@ -15,6 +24,8 @@ const routeTo = (terminals: ReadonlyArray<Terminal>, address: string): AppRoute 
   const terminal = terminals.find((one) => one.address === address)
   return terminal ? routeOf(terminal) : terminalRoute(address)
 }
+
+const SeenMarks = Schema.Record(Schema.String, Schema.Number)
 
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
@@ -28,7 +39,53 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedDismissNow: { address: Schema.String },
   StartedAgentNow: { address: Schema.NullOr(Schema.String) },
   RequestedFocusDeck: { address: Schema.String },
+  ChangedVisibility: { visible: Schema.Boolean },
+  TickedSeen: {},
+  SucceededLoadSeen: { marks: Schema.Number, seen: SeenMarks },
+  FailedLoadSeen: {},
+  SucceededMarkSeen: { terminal: Schema.String, turn: Schema.Number, seen: SeenMarks },
+  FailedMarkSeen: { terminal: Schema.String, turn: Schema.Number },
 })
+
+const decodeSeen = Schema.decodeUnknownSync(Schema.Struct({ seen: SeenMarks }))
+
+/**
+ * Reads the seen marks every browser shares. `marks` is how many marks this
+ * page had made when it asked, so an answer older than a mark is told apart.
+ */
+export const LoadSeen = Command.make(
+  "app/LoadSeen",
+  { args: { marks: Schema.Number } },
+  ({ marks }) =>
+    Effect.promise(async () => {
+      const answer = await request("GET", "/api/seen")
+      if (!answer.ok) return AppMessage.FailedLoadSeen()
+      try {
+        return AppMessage.SucceededLoadSeen({ marks, seen: decodeSeen(answer.body).seen })
+      } catch {
+        return AppMessage.FailedLoadSeen()
+      }
+    }),
+)
+
+/** Tells the server the person has looked at a terminal's turn. */
+export const MarkSeen = Command.make(
+  "app/MarkSeen",
+  { args: { terminal: Schema.String, turn: Schema.Number } },
+  ({ terminal, turn }) =>
+    Effect.promise(async () => {
+      const answer = await request("POST", "/api/seen", { terminal, turn })
+      if (!answer.ok) return AppMessage.FailedMarkSeen({ terminal, turn })
+      try {
+        return AppMessage.SucceededMarkSeen({ terminal, turn, seen: decodeSeen(answer.body).seen })
+      } catch {
+        return AppMessage.FailedMarkSeen({ terminal, turn })
+      }
+    }),
+)
+
+/** How often the shared seen marks are read again while the page is in view. */
+export const seenEvery = "15 seconds"
 
 const decodeFleet = Schema.decodeUnknownSync(Fleet)
 
@@ -79,12 +136,30 @@ export const AppModel = Schema.Struct({
   fleet: Fleet,
   /** Where the person is: the URL, as the Router last reported it. */
   route: AppRoute,
-  /** The turn each finished terminal was at when the person last looked. */
-  seen: Schema.Record(Schema.String, Schema.Number),
+  /** The turn of each terminal the person has looked at, as the server last said. */
+  seen: SeenMarks,
+  /** Marks on their way to the server; a card they hide comes back if one fails. */
+  marking: SeenMarks,
+  /** How many marks this page has made, to tell an older answer from a newer one. */
+  marks: Schema.Number,
+  /** Whether the page is in view; the shared marks are read again only then. */
+  visible: Schema.Boolean,
   /** A terminal lasso just started, to put on stage once the fleet lists it. */
   awaiting: Schema.NullOr(Schema.String),
 })
 export type AppModel = typeof AppModel.Type
+
+/** What the person has seen: the server's marks, and the ones still on their way. */
+export const seenOf = (model: AppModel): Seen => ({ ...model.seen, ...model.marking })
+
+/** The mark that looking at a terminal makes, or undefined when it is seen already. */
+const markOf = (model: AppModel, address: string) =>
+  unseen(model.fleet.terminals, seenOf(model), address)
+
+const without = (marks: Seen, terminal: string, turn: number): Seen =>
+  marks[terminal] === turn
+    ? Object.fromEntries(Object.entries(marks).filter(([address]) => address !== terminal))
+    : marks
 
 const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
 
@@ -111,20 +186,28 @@ export const App = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    const start = $.set({ fleet: empty, route: $.props.route, seen: {}, awaiting: null })
+    const start = $.set({
+      fleet: empty,
+      route: $.props.route,
+      seen: {},
+      marking: {},
+      marks: 0,
+      visible: true,
+      awaiting: null,
+    }).run(LoadSeen.make({ marks: 0 }))
     return $.props.route._tag === "NotFound"
       ? start.run(Router.replace(AppRoute, nowRoute).pipe(Command.asNoop))
       : start
   },
   update: {
     ChangedRoute: ($, { route }) => {
-      const next = $.evolve({
-        route,
-        seen:
-          route._tag === "Terminal"
-            ? look($.model.fleet.terminals, $.model.seen, route.params["*"])
-            : $.model.seen,
-      })
+      const mark = route._tag === "Terminal" ? markOf($.model, route.params["*"]) : undefined
+      const moved = $.evolve({ route })
+      const next = mark
+        ? moved
+            .evolve({ marking: (marks) => ({ ...marks, [mark.terminal]: mark.turn }) })
+            .run(MarkSeen.make(mark))
+        : moved
       return route._tag === "NotFound"
         ? next.run(Router.replace(AppRoute, nowRoute).pipe(Command.asNoop))
         : next
@@ -151,15 +234,49 @@ export const App = Html.component({
     RequestedFocusDeck: ($, { address }) => $.run(go(routeTo($.model.fleet.terminals, address))),
     PressedNextKey: ($) => {
       const terminals = $.model.fleet.terminals
-      const next = nextNeedingYou(terminals, $.model.seen, stageOf($.model.route, terminals))
+      const next = nextNeedingYou(terminals, seenOf($.model), stageOf($.model.route, terminals))
       return next ? $.run(go(routeOf(next))) : $.model
     },
-    RequestedDismissNow: ($, { address }) =>
-      $.evolve({ seen: look($.model.fleet.terminals, $.model.seen, address) }),
+    // The card goes at once; the mark is the server's to keep.
+    RequestedDismissNow: ($, { address }) => {
+      const mark = markOf($.model, address)
+      return mark
+        ? $.evolve({ marking: (marks) => ({ ...marks, [mark.terminal]: mark.turn }) }).run(
+            MarkSeen.make(mark),
+          )
+        : $.model
+    },
     StartedAgentNow: ($, { address }) => $.evolve({ awaiting: address }),
+    ChangedVisibility: ($, { visible }) =>
+      visible && !$.model.visible
+        ? $.evolve({ visible }).run(LoadSeen.make({ marks: $.model.marks }))
+        : $.evolve({ visible }),
+    TickedSeen: ($) => $.run(LoadSeen.make({ marks: $.model.marks })),
+    // An answer asked for before a mark landed may not hold it; the next one will.
+    SucceededLoadSeen: ($, { marks, seen }) =>
+      marks === $.model.marks ? $.evolve({ seen }) : $.model,
+    FailedLoadSeen: ($) => $.model,
+    SucceededMarkSeen: ($, { terminal, turn, seen }) =>
+      $.evolve({
+        seen,
+        marking: (marks) => without(marks, terminal, turn),
+        marks: (count) => count + 1,
+      }),
+    // The mark never landed, so whatever it hid is back.
+    FailedMarkSeen: ($, { terminal, turn }) =>
+      $.evolve({ marking: (marks) => without(marks, terminal, turn) }),
   },
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+    HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
+    // So a card dismissed on another device goes away here too.
+    model.visible &&
+      Subscription.make("seen", seenEvery, (every) =>
+        Stream.tick(every).pipe(
+          Stream.drop(1),
+          Stream.map(() => AppMessage.TickedSeen()),
+        ),
+      ),
     Subscription.make("fleet", "live", () =>
       fleetChanges.pipe(
         Stream.map((fleet) =>
@@ -185,6 +302,7 @@ export const App = Html.component({
   view: (h, model) => {
     const terminals = model.fleet.terminals
     const route = model.route
+    const seen = seenOf(model)
     const onNow = route._tag === "Now" || route._tag === "NotFound"
     const staged = stageOf(route, terminals)
     const focused =
@@ -200,7 +318,7 @@ export const App = Html.component({
             : route._tag === "Machines"
               ? "machines"
               : null,
-        waiting: queue(terminals, model.seen).length,
+        waiting: queue(terminals, seen).length,
         core: model.fleet.core,
         connected: model.fleet.connected,
         onNow: AppMessage.ClickedNow(),
@@ -212,7 +330,7 @@ export const App = Html.component({
           .attr("hidden", onNow ? undefined : "")
           .children(
             Now(h, {
-              props: { terminals, seen: model.seen, active: onNow },
+              props: { terminals, seen, active: onNow },
               onEmit: {
                 RequestedOpen: ({ address }) => AppMessage.RequestedOpenNow({ address }),
                 RequestedDismiss: ({ address }) => AppMessage.RequestedDismissNow({ address }),
@@ -224,7 +342,7 @@ export const App = Html.component({
           focused !== null &&
           Deck(h, {
             key: focused,
-            props: { terminals, focused, seen: model.seen },
+            props: { terminals, focused, seen },
             onEmit: {
               RequestedFocus: ({ address }) => AppMessage.RequestedFocusDeck({ address }),
             },

@@ -2,9 +2,9 @@ import { Router } from "@effect/ui"
 import { Story } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
-import { App, AppMessage, stageOf } from "./App.ts"
+import { App, AppMessage, LoadSeen, MarkSeen, seenOf, stageOf } from "./App.ts"
 import { blocked, bot, done, terminal } from "./domain/fleet.fixtures.ts"
-import type { Fleet } from "./domain/fleet.ts"
+import { type Fleet, queue } from "./domain/fleet.ts"
 import { AppRoute, botRoute, botsRoute, machinesRoute, nowRoute, terminalRoute } from "./routes.ts"
 
 const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
@@ -13,8 +13,34 @@ const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
   terminals,
 })
 
-const story = (route: AppRoute = nowRoute) => Story.make(App, { route })
+/** The app once the server has said what was seen, which is nothing unless the test says so. */
+const story = (route: AppRoute = nowRoute, seen: Record<string, number> = {}) =>
+  Effect.map(Story.make(App, { route }), (s) =>
+    s.resolve(LoadSeen, AppMessage.SucceededLoadSeen({ marks: 0, seen })),
+  )
 type AppStory = Effect.Success<ReturnType<typeof story>>
+
+type Mark = { readonly terminal: string; readonly turn: number }
+
+/** The marks on their way to the server, oldest first. */
+const marksOf = (s: AppStory): ReadonlyArray<Mark> =>
+  s.pending
+    .filter((run) => run.command.name === MarkSeen.name)
+    .map((run) => run.command.args as Mark)
+
+/** Stands in for the server: keeps each mark on its way and answers with all it holds. */
+const land = (s: AppStory) => {
+  for (const mark of marksOf(s)) {
+    s.resolve(
+      MarkSeen,
+      AppMessage.SucceededMarkSeen({
+        ...mark,
+        seen: { ...s.model.seen, [mark.terminal]: mark.turn },
+      }),
+    )
+  }
+  return s
+}
 
 /**
  * Stands in for the Router: ends the one navigation the last step asked for
@@ -24,10 +50,15 @@ const follow = (s: AppStory, kind: typeof Router.Push | typeof Router.Replace = 
   assert.strictEqual(s.pending.length, 1)
   const route = (s.pending[0]!.command.args as { readonly route: AppRoute }).route
   s.resolve(kind, "navigated").send(AppMessage.ChangedRoute({ route }))
+  land(s)
   return AppRoute.print(route)
 }
 
 const parse = (url: string): AppRoute => Option.getOrThrow(AppRoute.parse(url))
+
+/** The terminals in the Now queue, as the strip counts them. */
+const waiting = (s: AppStory) =>
+  queue(s.model.fleet.terminals, seenOf(s.model)).map((terminal) => terminal.address)
 
 const staged = (s: AppStory) => stageOf(s.model.route, s.model.fleet.terminals)
 
@@ -103,12 +134,12 @@ describe("App", () => {
       s.send(AppMessage.ChangedFleet({ fleet: fleetOf(done("t1", 5), terminal("t2")) }))
       s.send(AppMessage.ChangedRoute({ route: terminalRoute("t1") }))
       assert.strictEqual(staged(s), "t1")
-      assert.deepStrictEqual(s.model.seen, { t1: 1 })
+      assert.deepStrictEqual(land(s).model.seen, { t1: 1 })
       s.send(AppMessage.ChangedRoute({ route: machinesRoute }))
       assert.strictEqual(staged(s), null)
       s.send(AppMessage.ChangedRoute({ route: terminalRoute("t2") }))
       assert.strictEqual(staged(s), "t2")
-      s.expectNone()
+      land(s).expectNone()
     }),
   )
 
@@ -116,12 +147,75 @@ describe("App", () => {
     Effect.gen(function* () {
       const s = yield* story()
       s.send(AppMessage.ChangedFleet({ fleet: fleetOf(done("t1", 5), done("t2", 6)) }))
-      s.send(AppMessage.RequestedDismissNow({ address: "t2" })).expectNone()
+      s.send(AppMessage.RequestedDismissNow({ address: "t2" })).expectExact(MarkSeen)
       assert.strictEqual(s.model.route._tag, "Now")
-      assert.deepStrictEqual(s.model.seen, { t2: 1 })
+      assert.deepStrictEqual(land(s).model.seen, { t2: 1 })
       s.send(AppMessage.RequestedOpenNow({ address: "t1" }))
       assert.strictEqual(follow(s), "/t/t1")
       assert.deepStrictEqual(s.model.seen, { t1: 1, t2: 1 })
+    }),
+  )
+
+  it.effect("a mark made on another device hides the card here at the next read", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(done("t1", 5), done("t2", 6)) }))
+      assert.deepStrictEqual(waiting(s), ["t1", "t2"])
+      assert.include(s.subscriptions, 'seen:"15 seconds"')
+      s.subscription('seen:"15 seconds"', AppMessage.TickedSeen()).expectExact(LoadSeen)
+      s.resolve(LoadSeen, AppMessage.SucceededLoadSeen({ marks: 0, seen: { t2: 1 } }))
+      assert.deepStrictEqual(waiting(s), ["t1"])
+      // A newer turn of the same terminal is not seen yet.
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(done("t1", 5), done("t2", 9, { turn: 2 })) }))
+      assert.deepStrictEqual(waiting(s), ["t1", "t2"])
+    }),
+  )
+
+  it.effect("the marks the server already holds are there from the start", () =>
+    Effect.gen(function* () {
+      const s = yield* story(nowRoute, { t1: 1 })
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(done("t1", 5)) }))
+      assert.deepStrictEqual(waiting(s), [])
+      // Seen already, so opening it has nothing to tell the server.
+      s.send(AppMessage.RequestedDismissNow({ address: "t1" })).expectNone()
+    }),
+  )
+
+  it.effect("a dismissed card goes at once and comes back only if the server refuses", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(done("t1", 5), done("t2", 6)) }))
+      s.send(AppMessage.RequestedDismissNow({ address: "t1" })).expectExact(MarkSeen)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { terminal: "t1", turn: 1 })
+      // Gone before the server has said anything.
+      assert.deepStrictEqual(waiting(s), ["t2"])
+      s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 1 }))
+      assert.deepStrictEqual(waiting(s), ["t1", "t2"])
+      s.send(AppMessage.RequestedDismissNow({ address: "t1" }))
+      assert.deepStrictEqual(waiting(land(s)), ["t2"])
+      assert.deepStrictEqual(s.model.marking, {})
+    }),
+  )
+
+  it.effect("a read asked for before a mark landed does not bring the card back", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(done("t1", 5)) }))
+      s.subscription('seen:"15 seconds"', AppMessage.TickedSeen()).keepPending(LoadSeen)
+      s.send(AppMessage.RequestedDismissNow({ address: "t1" }))
+      land(s).resolve(LoadSeen, AppMessage.SucceededLoadSeen({ marks: 0, seen: {} }))
+      assert.deepStrictEqual(waiting(s), [])
+    }),
+  )
+
+  it.effect("the marks are not read while the page is out of view, and are on the way back", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.ChangedVisibility({ visible: false })).expectNone()
+      assert.notInclude(s.subscriptions, 'seen:"15 seconds"')
+      s.send(AppMessage.ChangedVisibility({ visible: true })).expectExact(LoadSeen)
+      s.resolve(LoadSeen, AppMessage.FailedLoadSeen())
+      assert.include(s.subscriptions, 'seen:"15 seconds"')
     }),
   )
 
