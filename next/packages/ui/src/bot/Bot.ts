@@ -180,6 +180,8 @@ export const BotPage = Html.component({
   message: BotPageMessage,
   events: BotPageEvents,
   restore: false,
+  // The bot's own session as a chat, drawn by the App (an agent's Chat view).
+  slots: ["session"],
 }).make({
   init: ($) =>
     $.set({
@@ -364,6 +366,7 @@ export const BotPage = Html.component({
           ? ThreadsFace(h, {
               key: name,
               props: { bot: name, thread: h.props.thread, asks, threadsOpen, running, now },
+              slots: { session: h.slots.session },
               onEmit: {
                 SettledAsk: ({ ask }) => BotPageMessage.SettledAskThreads({ ask }),
                 ToggledThreads: () => BotPageMessage.ToggledThreadsChat(),

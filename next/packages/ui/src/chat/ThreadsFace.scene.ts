@@ -6,6 +6,7 @@ import { Effect } from "effect"
 import { ask, at, epoch, thread } from "../domain/chat.fixtures.ts"
 import type { Thread } from "../domain/chat.ts"
 import { AppRoute } from "../routes.ts"
+import { AskCard, AskCardEvents } from "./AskCard.ts"
 import { ThreadPane, ThreadPaneEvents } from "./ThreadPane.ts"
 import {
   ArchiveThread,
@@ -36,20 +37,43 @@ const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 const list = HtmlLocator.role("complementary", { name: "stub's threads" })
 
 describe("ThreadsFace", () => {
-  it.effect("opens on the thread with an open ask, and its row says what it asks", () =>
+  it.effect(
+    "opens on the bot's session, its asks pinned above it; the list is Session, then real threads",
+    () =>
+      Effect.gen(function* () {
+        const asking = ask("a1", 5, { thread_id: "t_main", question: "Pay the $42.18 invoice?" })
+        const s = yield* HtmlScene.make(
+          ThreadsFace,
+          { ...props, asks: [asking] },
+          {
+            slots: (h) => ({ session: h.p.children("The session transcript") }),
+          },
+        )
+        s.resolve(ListThreads, listed)
+          .expect(HtmlLocator.role("region", { name: "stub's session" }))
+          .toHaveText(/The session transcript/)
+          .expect(list)
+          .toHaveText(/Session.*1 ask.*Cloudflare invoice/s)
+          .expect(HtmlLocator.role("link", { name: /Main/ }))
+          .toBeAbsent()
+          .expect(HtmlLocator.role("link", { name: /Session/ }))
+          .toHaveAttribute("aria-current", "page")
+        // An ask settled from the session goes up as one settled in a thread does.
+        s.childEmit(AskCard, "a1", AskCardEvents.Settled({ ask: asking })).emitted(
+          ThreadsFaceEvents.SettledAsk({ ask: asking }),
+        )
+      }),
+  )
+
+  it.effect("a thread picked shows that thread, and its pane takes its asks", () =>
     Effect.gen(function* () {
-      const asking = ask("a1", 5, { thread_id: "t_bills", question: "Pay the $42.18 invoice?" })
-      const s = yield* HtmlScene.make(ThreadsFace, { ...props, asks: [asking] })
+      const asking = ask("a2", 5, { thread_id: "t_bills", question: "Approve it?" })
+      const s = yield* HtmlScene.make(ThreadsFace, { ...props, thread: "t_bills", asks: [asking] })
       s.resolve(ListThreads, listed)
         .expect(HtmlLocator.role("region", { name: "Cloudflare invoice" }))
         .toExist()
-        .expect(list)
-        .toHaveText(/Main.*3h.*Cloudflare invoice.*Asks you: Pay the \$42\.18 invoice\?/s)
-        .expect(Locator.text("Not stub's"))
-        .toBeAbsent()
         .expect(HtmlLocator.role("link", { name: /Cloudflare invoice/ }))
         .toHaveAttribute("aria-current", "page")
-      // The thread's own asks go to its pane, and what they settle goes up.
       s.childEmit(ThreadPane, "t_bills", ThreadPaneEvents.SettledAsk({ ask: asking })).emitted(
         ThreadsFaceEvents.SettledAsk({ ask: asking }),
       )
@@ -58,7 +82,7 @@ describe("ThreadsFace", () => {
 
   it.effect("a newer message on the stream shows as the row's last line", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ThreadsFace, { ...props, thread: "t_main" })
+      const s = yield* HtmlScene.make(ThreadsFace, { ...props, thread: "t_bills" })
       s.resolve(ListThreads, listed)
         .subscription(
           'chat:"live"',
