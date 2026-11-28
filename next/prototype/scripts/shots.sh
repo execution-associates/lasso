@@ -95,4 +95,5 @@ for size in "1440 900 1440" "400 860 400"; do
   set -- $size
   shot "settings-notifications-$3" "/settings/notifications" "$1" "$2"
 done
+bash scripts/audit.sh
 ls shots | wc -l

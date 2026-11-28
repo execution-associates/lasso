@@ -71,16 +71,17 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
   const editing = model.editingTheme === card.id && !card.builtIn
   const importDraft = draftOf(model, "import")
   const pick = (scheme: "light" | "dark") =>
-    h.label.class("appearance-pick").children(
-      h.span.class("field-label").children(scheme === "light" ? "Light theme" : "Dark theme"),
-      h.select
-        .class("field field-inline")
+    h.div.class("dl-row appearance-pick").children(
+      h.dt.children(h.label.attr("for", `theme-${scheme}`).children(scheme === "light" ? "Light theme" : "Dark theme")),
+      h.dd.children(h.select
+        .id(`theme-${scheme}`)
+        .class("field")
         .on("change", ({ value }) => AppMessage.PickedSchemeTheme({ scheme, id: value }))
         .children(
           themes
             .filter((theme) => theme.scheme === scheme)
             .map((theme) => h.option.key(theme.id).attr("value", theme.id).selected((scheme === "light" ? a.light : a.dark) === theme.id).children(theme.name)),
-        ),
+        )),
     )
   return h.div.class("settings-body").children(
     h.section.class("setup-section").children(
@@ -88,8 +89,10 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
         h.h2.class("section-label").children("Appearance"),
         h.span.class("muted small").children("System follows this device's light or dark setting. ⌘⇧L cycles."),
       ),
-      h.div.class("appearance-modes").children(
-        h.div.class("seg seg-large").attr("role", "radiogroup").attr("aria-label", "Appearance").children(
+      h.dl.class("dl").children(
+        h.div.class("dl-row").children(
+        h.dt.children("Mode"),
+        h.dd.children(h.div.class("seg").attr("role", "radiogroup").attr("aria-label", "Appearance").children(
           modes.map((mode) =>
             h.button
               .key(mode.id)
@@ -100,6 +103,7 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
               .on("click", AppMessage.PickedMode({ mode: mode.id }))
               .children(mode.label),
           ),
+        )),
         ),
         pick("light"),
         pick("dark"),
@@ -146,13 +150,16 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
             h.button.class("link-button").attr("type", "button").on("click", AppMessage.DeletedTheme({ id: card.id })).children("Delete"),
         ),
       ),
-      h.div.class("contrast").children(
-        ratio(h, "Text", contrast(card.ui.text, card.ui.panelBg), 4.5),
-        ratio(h, "Muted", contrast(legibleMuted(card), card.ui.panelBg), 4.5),
-        ratio(h, "Accent", contrast(card.ui.accent, card.ui.panelBg), 4.5),
-        ratio(h, "Text on rail", contrast(card.ui.text, card.ui.surfaceDim), 4.5),
-      ),
       h.dl.class("dl").children(
+        h.div.class("dl-row").children(
+          h.dt.children("Contrast"),
+          h.dd.class("contrast").children(
+            ratio(h, "Text", contrast(card.ui.text, card.ui.panelBg), 4.5),
+            ratio(h, "Muted", contrast(legibleMuted(card), card.ui.panelBg), 4.5),
+            ratio(h, "Accent", contrast(card.ui.accent, card.ui.panelBg), 4.5),
+            ratio(h, "Text on rail", contrast(card.ui.text, card.ui.surfaceDim), 4.5),
+          ),
+        ),
         h.div.class("dl-row").children(
           h.dt.children("Texture"),
           h.dd.children(

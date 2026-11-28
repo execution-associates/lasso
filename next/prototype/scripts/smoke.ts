@@ -313,6 +313,17 @@ async function run() {
     location.hash = "#/agent/lasso-7"; await wait(300)
     log(getComputedStyle($(".tabbar")).display === "none", "the tab bar hides inside an agent")
   }
+  // Naming: Settings > Models names a sample with the chosen model.
+  location.hash = "#/settings/models"; await wait(300)
+  $$("button").find((b) => b.textContent === "Name a sample").click(); await wait(1500)
+  log(($(".naming-result")?.textContent ?? "").includes("Per-tab host for the file viewer") && $(".naming-result").textContent.includes("ms"), "naming test: " + $(".naming-result")?.textContent)
+  // Every agent row's title starts at one edge, folds or not; a child's glyph sits under its parent's title.
+  location.hash = wide ? "#/now" : "#/agents"; await wait(300)
+  const lefts = [...new Set($$(".group .row:not(.row-child) .row-title").filter((t) => t.offsetParent).map((t) => Math.round(t.getBoundingClientRect().left)))]
+  log(lefts.length === 1, "agent titles line up: " + lefts.join(","))
+  const glyph = $$(".group .row-child .row-glyph").find((g) => g.offsetParent)?.querySelector("svg")
+  log(!!glyph && Math.abs(glyph.getBoundingClientRect().left - lefts[0]) <= 2, "a child's glyph sits under its parent's title")
+  log($$(".row-ask").every((a) => a.scrollHeight <= 20), "second lines are one line")
   // A header folds its toggles into its ⋯ by its own width, not the viewport's.
   location.hash = "#/bot/jessica/threads"; await wait(300)
   const barWidth = $(".bar").getBoundingClientRect().width
@@ -327,6 +338,41 @@ async function run() {
   }
   location.hash = "#/agent/lasso-7"; await wait(300)
   log(barWidth > 520 ? shown($(".bar .split-toggle")) && shown($(".bar .changes-toggle")) : !shown($(".bar .split-toggle")), "the agent header follows the same rule")
+  // Header controls are one family: one height (28px), 8px apart, nothing touching, none taller than the header.
+  const shownEl = (el) => el.offsetParent !== null && getComputedStyle(el).display !== "none" && getComputedStyle(el).visibility !== "hidden"
+  const spacing = []
+  const gapCheck = (where, rects, min) => {
+    rects.sort((a, b) => a.left - b.left)
+    for (let i = 1; i < rects.length; i++) {
+      const a = rects[i - 1], b = rects[i]
+      if (b.top >= a.bottom || a.top >= b.bottom) continue
+      const gap = b.left - a.right
+      if (gap < min - 0.5) spacing.push(where + ": " + Math.round(gap) + "px between controls")
+    }
+  }
+  for (const route of ["#/now", "#/agents", "#/bots", "#/agent/lasso-7", "#/agent/lasso-5", "#/agent/shell-1", "#/bot/jessica/threads", "#/bot/clem/threads", "#/bot/jessica/jobs", "#/bot/harbor/setup", "#/settings/models", "#/settings/notifications"]) {
+    location.hash = route; await wait(250)
+    for (const bar of $$(".bar").filter(shownEl)) {
+      const controls = $$(".bar-controls > *, .bar > .new-agent", bar).filter(shownEl)
+      const inner = bar.clientHeight
+      const rects = controls.map((c) => c.getBoundingClientRect())
+      for (const [i, r] of rects.entries()) {
+        if (Math.abs(r.height - 28) > 0.5) spacing.push(route + ": " + (controls[i].className || controls[i].tagName) + " is " + Math.round(r.height) + "px tall")
+        if (r.height > inner) spacing.push(route + ": a control is taller than its header")
+      }
+      gapCheck(route + " header", rects, 8)
+    }
+    for (const row of $$(".card-choices").filter(shownEl)) gapCheck(route + " card actions", $$(":scope > *", row).filter(shownEl).map((c) => c.getBoundingClientRect()), 8)
+    for (const more of $$(".row-more").filter((m) => shownEl(m) && getComputedStyle(m).opacity !== "0")) {
+      const row = more.closest(".row")
+      const r = more.getBoundingClientRect()
+      for (const end of $$(".row-time, .row-count", row).filter(shownEl)) {
+        const e = end.getBoundingClientRect()
+        if (e.width > 0 && !(e.bottom <= r.top || e.top >= r.bottom) && r.left - e.right < 8 - 0.5 && e.left < r.right) spacing.push(route + ": a row's ⋯ is within 8px of its " + end.className)
+      }
+    }
+  }
+  log(spacing.length === 0, "header controls, card actions and row ⋯ keep one height and 8px apart" + (spacing.length ? ": " + [...new Set(spacing)].slice(0, 6).join(" | ") : ""))
   for (const route of ["#/now", "#/agents", "#/bots", "#/agent/lasso-7", "#/agent/lasso-7/changes", "#/agent/shell-1", "#/bot/jessica/threads", "#/bot/jessica/threads/j-week", "#/bot/jessica/jobs", "#/bot/jessica/terminal", "#/bot/olivia/setup", "#/bot/ledger/threads", "#/settings/models", "#/settings/machines", "#/settings/access", "#/settings/projects"]) {
     location.hash = route; await wait(250)
     const w = document.documentElement.scrollWidth

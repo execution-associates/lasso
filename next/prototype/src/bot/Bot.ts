@@ -1,4 +1,5 @@
 import type { View } from "@effect/ui"
+import { Icon } from "../icons.ts"
 import { Markdown, MarkdownParser, type Html } from "@effect/ui/html"
 import type { Bot } from "../protocol.ts"
 import { botState, openAsks, unreadOf, whereOf } from "../domain/fleet.ts"
@@ -226,7 +227,7 @@ const Jobs = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
                       h.span.class("switch-track").attr("aria-hidden", "true"),
                     ),
                   ),
-                  h.td.children(
+                  h.td.class("cell-wrap").children(
                     h.div.class("job-name").children(job.name, job.command ? h.span.class("tag").children("Watch") : false),
                     h.div.class("job-message").children(job.command ? h.span.class("mono").children(job.command) : job.message),
                   ),
@@ -237,7 +238,7 @@ const Jobs = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
                   h.td.class("nowrap").children(
                     next === null ? h.span.class("muted").children(job.enabled ? "Bot stopped" : "Off") : when(model.now, next),
                   ),
-                  h.td.children(
+                  h.td.class("cell-wrap").children(
                     h.div.class("job-result", failed && "text-error").children(
                       job.last_status ?? "Never run",
                       failed &&
@@ -613,7 +614,7 @@ const Setup = (h: Html.H<AppMessage>, model: AppModel, bot: Bot) => {
     h.div.class("dl-row").children(h.dt.children(term), h.dd.children(value))
   return h.div.class("setup page").children(
     h.section.class("setup-section").children(
-      h.h2.class("section-label").children("Where it runs"),
+      h.div.class("section-head").children(h.h2.class("section-label").children("Where it runs")),
       h.dl.class("dl").children(
         row("Folder", h.span.class("mono").children(bot.folder)),
         row("Runs on", RunsOn(h, model, bot)),
@@ -685,8 +686,14 @@ export const BotView = (h: Html.H<AppMessage>, model: AppModel, bot: Bot, tab: B
             .class("toggle threads-toggle", model.threadsOpen && "toggle-on")
             .attr("type", "button")
             .attr("aria-expanded", model.threadsOpen ? "true" : "false")
+            .attr("aria-pressed", model.threadsOpen ? "true" : "false")
+            .attr("aria-label", `Threads, ${threads}${unread > 0 ? `, ${unread} unread` : ""}`)
             .on("click", AppMessage.ToggledThreads())
-            .children("Threads", h.span.class("toggle-count", unread > 0 && "toggle-count-unread").children(String(unread > 0 ? unread : threads))),
+            .children(
+              Icon(h, "threads"),
+              h.span.class("toggle-label").children("Threads"),
+              h.span.class("toggle-count", unread > 0 && "toggle-count-unread").children(String(unread > 0 ? unread : threads)),
+            ),
         stopped &&
           h.button
             .class("button button-primary button-small")

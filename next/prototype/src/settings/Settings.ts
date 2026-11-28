@@ -6,7 +6,7 @@ import { type KindDef, notifyKinds } from "../domain/notify.ts"
 import { AppMessage, type Chain } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
 import { botRoute, href, type SettingsSection, settingsRoute } from "../routes.ts"
-import { Bar, Mark } from "../ui.ts"
+import { Bar, Mark, Switch } from "../ui.ts"
 import { Appearance } from "./Appearance.ts"
 
 const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: string; readonly blurb: string }> = [
@@ -26,6 +26,83 @@ const chains: ReadonlyArray<{ readonly id: Chain; readonly label: string; readon
 
 const tokens = (n: number | undefined) =>
   n === undefined ? "" : n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n / 1024)}K`
+
+/** The sample a Test names: a new agent's first prompt. */
+const namingSample = "The file viewer still follows a process-wide host. Make it per tab, like the terminal, and drop the global if nothing needs it."
+
+/**
+ * Naming: the model lasso asks for its own small errands (a new agent's
+ * title from its prompt, a terminal's from its command and folder), then the
+ * CLI chain, as today's lasso does with its llm setting and auto-title toggles.
+ */
+const Naming = (h: Html.H<AppMessage>, model: AppModel, known: ReadonlyArray<string>) => {
+  const naming = model.world.naming
+  const test = naming.test
+  return h.section.class("setup-section").attr("aria-label", "Naming").children(
+    h.div.class("section-head").children(
+      h.h2.class("section-label").children("Naming"),
+      h.span.class("muted small").children("Lasso's own errands: the titles of new agents and terminals."),
+    ),
+    h.dl.class("dl").children(
+      h.div.class("dl-row").children(
+        h.dt.children(h.label.attr("for", "naming-model").children("Ask first")),
+        h.dd.children(
+          h.select
+            .id("naming-model")
+            .class("field naming-field")
+            .on("change", ({ value }) => AppMessage.PickedNamingModel({ model: value }))
+            .children(
+              h.option.attr("value", "").selected(naming.model === "").children("No model: the CLIs only"),
+              known.map((id) => h.option.key(id).attr("value", id).selected(naming.model === id).children(id)),
+            ),
+        ),
+      ),
+      h.div.class("dl-row").children(
+        h.dt.children(h.label.attr("for", "naming-fallback").children("Then")),
+        h.dd.children(
+          h.select
+            .id("naming-fallback")
+            .class("field naming-field")
+            .on("change", ({ value }) => AppMessage.PickedNamingFallback({ fallback: value === "none" ? "none" : "clis" }))
+            .children(
+              h.option.attr("value", "clis").selected(naming.fallback === "clis").children("claude -p, then codex, opencode, omp, pi"),
+              h.option.attr("value", "none").selected(naming.fallback === "none").children("Nothing: leave the default name"),
+            ),
+        ),
+      ),
+      h.div.class("dl-row").children(
+        h.dt.children("Name"),
+        h.dd.class("naming-what").children(
+          Switch(h, { on: naming.agents, label: "New agents, from their prompt", message: AppMessage.ToggledNaming({ what: "agents" }) }),
+          Switch(h, { on: naming.terminals, label: "Terminals, from their command and folder", message: AppMessage.ToggledNaming({ what: "terminals" }) }),
+        ),
+      ),
+      h.div.class("dl-row").children(
+        h.dt.children("Test"),
+        h.dd.class("naming-test").children(
+          h.button
+            .class("button button-small")
+            .attr("type", "button")
+            .disabled(test?.running === true)
+            .on("click", AppMessage.ClickedTestNaming())
+            .children(test?.running ? "Naming…" : "Name a sample"),
+          h.span.class("naming-result").attr("role", "status").children(
+            test === null
+              ? h.span.class("muted small").attr("title", namingSample).children("Names a sample prompt and shows how long it took.")
+              : test.running
+                ? h.span.class("muted small").children(`Asking ${test.by}…`)
+                : test.by === ""
+                  ? h.span.class("muted small").children("Nothing to ask: agents keep their default names.")
+                  : [
+                      h.span.class("naming-title").children(`"${test.title}"`),
+                      h.span.class("muted small mono").children(` ${test.by} · ${test.ms < 1000 ? `${test.ms} ms` : `${(test.ms / 1000).toFixed(1)} s`}`),
+                    ],
+          ),
+        ),
+      ),
+    ),
+  )
+}
 
 const Models = (h: Html.H<AppMessage>, model: AppModel) => {
   const settings = model.world.models
@@ -117,6 +194,7 @@ const Models = (h: Html.H<AppMessage>, model: AppModel) => {
         }),
       ),
     ),
+    Naming(h, model, known),
     h.section.class("setup-section").children(
       h.div.class("section-head").children(
         h.h2.class("section-label").children("Providers"),
@@ -213,7 +291,7 @@ const Machines = (h: Html.H<AppMessage>, model: AppModel) => {
                   ),
                 ),
                 h.td.children(row.kind),
-                h.td.class("runs").children(row.runs.length === 0 ? h.span.class("muted").children("Nothing") : row.runs.join(", ")),
+                h.td.class("runs cell-wrap").children(row.runs.length === 0 ? h.span.class("muted").children("Nothing") : row.runs.join(", ")),
                 h.td.class("cell-action").children(
                   row.removable && row.runs.length === 0
                     ? h.button
@@ -365,8 +443,8 @@ const Access = (h: Html.H<AppMessage>, model: AppModel) => {
               const drifted = model.world.drifted[bot.name] === true
               return h.tr.key(bot.name).children(
                 h.th.attr("scope", "row").children(h.a.attr("href", href(botRoute(bot.name, "setup"))).children(bot.name)),
-                h.td.class("mono small").children(`lasso · ${bot.name}`),
-                h.td.class("mono small").children(`${access.hostname}/b/${bot.name}/`),
+                h.td.class("mono small").attr("title", `lasso · ${bot.name}`).children(h.span.class("trunc").children(`lasso · ${bot.name}`)),
+                h.td.class("mono small").attr("title", `${access.hostname}/b/${bot.name}/`).children(h.span.class("trunc").children(`${access.hostname}/b/${bot.name}/`)),
                 h.td.class("num").children(String((model.world.people[bot.name] ?? []).length)),
                 h.td.children(
                   drifted
@@ -399,6 +477,10 @@ const Preview = (h: Html.H<AppMessage>, kind: KindDef) =>
   )
 
 type Device = AppModel["world"]["push"]["devices"][number]
+
+/** "Stephan's iPhone · Safari": the device, then the browser on a line of its own. */
+const deviceName = (device: Device) => device.name.split(" · ")[0] ?? device.name
+const deviceBrowser = (device: Device) => device.name.split(" · ").slice(1).join(" · ")
 
 const KindSwitch = (h: Html.H<AppMessage>, device: Device, kind: KindDef) =>
   h.input
@@ -441,9 +523,9 @@ const Notifications = (h: Html.H<AppMessage>, model: AppModel) => {
                 h.tr.children(
                   h.th.attr("scope", "col").children("Kind"),
                   devices.map((device) =>
-                    h.th.key(device.id).attr("scope", "col").class("notif-device").children(
-                      h.span.class("notif-device-name").children(device.name),
-                      h.span.class("muted small").children(`added ${addedOn(device.added)}`),
+                    h.th.key(device.id).attr("scope", "col").class("notif-device").attr("title", device.name).children(
+                      h.span.class("notif-device-name").children(deviceName(device)),
+                      h.span.class("notif-device-meta").children(`${deviceBrowser(device)} · added ${addedOn(device.added)}`),
                       DeviceActions(h, device),
                     ),
                   ),
@@ -468,8 +550,8 @@ const Notifications = (h: Html.H<AppMessage>, model: AppModel) => {
         devices.map((device) =>
           h.section.key(device.id).class("notif-phone-device").attr("aria-label", device.name).children(
             h.div.class("notif-phone-head").children(
-              h.h3.class("notif-device-name").children(device.name),
-              h.span.class("muted small").children(`added ${addedOn(device.added)}`),
+              h.h3.class("notif-device-name").children(deviceName(device)),
+              h.span.class("notif-device-meta").children(`${deviceBrowser(device)} · added ${addedOn(device.added)}`),
               DeviceActions(h, device),
             ),
             h.ul.class("plain-list").children(

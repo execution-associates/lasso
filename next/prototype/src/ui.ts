@@ -60,9 +60,13 @@ export const Bar = <M>(
           .attr("aria-label", options.back.label)
           .children(h.span.class("bar-back-text").children(options.back.label))
       : false,
-    h.h1.class("bar-title").attr("title", options.title).children(options.title),
+    // The meta shows only where it has room for a dozen characters; the title's tooltip always carries it.
+    h.h1
+      .class("bar-title")
+      .attr("title", options.meta && options.meta.length > 0 ? `${options.title} · ${options.meta.join(" · ")}` : options.title)
+      .children(options.title),
     options.meta && options.meta.length > 0
-      ? h.p.class("bar-meta").attr("title", options.meta.join(" · ")).children(options.meta.join(" · "))
+      ? h.p.class("bar-meta").attr("title", options.meta.join(" · ")).children(h.span.class("bar-meta-text").children(options.meta.join(" · ")))
       : h.span.class("bar-spacer"),
     options.controls && options.controls.length > 0
       ? h.div.class("bar-controls").children(options.controls)

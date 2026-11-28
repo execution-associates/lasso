@@ -341,14 +341,19 @@ const menuItemsOf = (model: AppModel, target: string): { label: string; items: R
     return {
       label: titleOf(terminal),
       items: [
+        // The same menu on a row's ⋯, its right click and the header's ⋯: open it, its views, then what ends it.
         ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
-        ...(parentOf(terminal) === undefined ? [{ id: "split", label: "Split", danger: false }] : []),
-        // On a phone the header keeps its room for the title: Changes is here.
-        ...(onPage && folded && (model.world.details[terminal.address]?.files.length ?? 0) > 0
-          ? [{ id: "changes", label: here.kind === "agent" && here.tab === "changes" ? "Hide changes" : "Changes", danger: false }]
+        ...(terminal.program === "claude"
+          ? [viewOf(model, terminal) === "chat" || !onPage
+              ? { id: "view:terminal", label: "Terminal", danger: false }
+              : { id: "view:chat", label: "Chat", danger: false }]
           : []),
-        ...(parkable(terminal) ? [{ id: "park", label: "Park", danger: false }] : []),
-        { id: "close", label: "Close", danger: true },
+        ...((model.world.details[terminal.address]?.files.length ?? 0) > 0
+          ? [{ id: "changes", label: onPage && here.kind === "agent" && here.tab === "changes" ? "Hide changes" : "Changes", danger: false }]
+          : []),
+        ...(folded && parentOf(terminal) === undefined ? [{ id: "split", label: "Split", danger: false }] : []),
+        ...(parkable(terminal) ? [{ id: "park", label: "Park", danger: false, apart: true }] : []),
+        { id: "close", label: "Close", danger: true, apart: !parkable(terminal) },
       ],
     }
   }
@@ -359,18 +364,13 @@ const menuItemsOf = (model: AppModel, target: string): { label: string; items: R
   const onPage = here.kind === "bot" && here.name === id
   return {
     label: bot.name,
+    // The same everywhere: its places (the chat, its Setup, jobs, terminal), then start, stop, restart.
     items: [
-      ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
-      // On a phone the header has no room for the toggle; its places are here.
-      ...(onPage && folded
-        ? [
-            { id: "nav:threads", label: "Chat", danger: false },
-            { id: "nav:jobs", label: "Jobs", danger: false },
-            { id: "nav:terminal", label: "Terminal", danger: false },
-            { id: "nav:setup", label: "Setup", danger: false },
-          ]
-        : []),
-      running ? { id: "stop", label: "Stop", danger: true } : { id: "start", label: "Start", danger: false },
+      { id: "nav:threads", label: onPage ? "Chat" : "Open", danger: false },
+      { id: "nav:setup", label: "Settings", danger: false },
+      { id: "nav:jobs", label: "Jobs", danger: false },
+      { id: "nav:terminal", label: "Terminal", danger: false },
+      running ? { id: "stop", label: "Stop", danger: false, apart: true } : { id: "start", label: "Start", danger: false, apart: true },
       ...(running ? [{ id: "restart", label: "Restart", danger: false }] : []),
     ],
   }
@@ -762,6 +762,12 @@ export const App = Html.component({
               return park([id])
             case "split":
               return split(id)
+            case "view:chat":
+            case "view:terminal": {
+              const terminal = agentById(world, id)
+              const key = terminal ? (terminal.name ?? terminal.address) : id
+              return $.set({ ...closed, agentView: { ...model.agentView, [key]: message.id === "view:chat" ? "chat" : "terminal" } }).run(go(agentRoute(id)))
+            }
             case "changes": {
               const here = placeOf(model.route)
               return $.set(closed).run(go(agentRoute(id, here.kind === "agent" && here.tab === "changes" ? "terminal" : "changes")))
@@ -1815,6 +1821,24 @@ export const App = Html.component({
           },
         })
       }
+      case "PickedNamingModel":
+        return $.set({ ...model, world: { ...world, naming: { ...world.naming, model: message.model, test: null } } })
+      case "PickedNamingFallback":
+        return $.set({ ...model, world: { ...world, naming: { ...world.naming, fallback: message.fallback, test: null } } })
+      case "ToggledNaming":
+        return $.set({ ...model, world: { ...world, naming: { ...world.naming, [message.what]: !world.naming[message.what] } } })
+      case "ClickedTestNaming": {
+        // The mock: a small model answers in well under a second, Haiku in about one, the CLI chain in a few.
+        const naming = world.naming
+        const by = naming.model !== "" ? naming.model : naming.fallback === "clis" ? "claude -p" : ""
+        const ms = by === "" ? 0 : by.startsWith("refuseless/") ? 420 : by.startsWith("anthropic/") ? 860 : 4100
+        const title = by === "" ? "" : "Per-tab host for the file viewer"
+        return $.set({ ...model, world: { ...world, naming: { ...naming, test: { running: by !== "", title, ms, by } } } }).run(
+          Later.make({ ms: Math.min(ms, 1200), message: AppMessage.LaterNamingTested({ title, ms, by }) }),
+        )
+      }
+      case "LaterNamingTested":
+        return $.set({ ...model, world: { ...world, naming: { ...world.naming, test: { running: false, title: message.title, ms: message.ms, by: message.by } } } })
       case "MadeDefault":
         return $.set(notice({ ...model, world: { ...world, models: { ...world.models, active: message.profile } } }, `${message.profile} is the default profile. Sessions pick it up at their next turn.`))
       case "ClickedAddSandbox": {

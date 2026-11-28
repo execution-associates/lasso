@@ -1225,6 +1225,7 @@ export const seed = (now: number): World => {
         ],
       },
     ],
+    naming: { model: "refuseless/deepseek-v4.1-flash-fast", fallback: "clis", agents: true, terminals: true, test: null },
     machines: [
       { name: "minime", state: "connected", target: "minime", via: false, temporary: false },
       {

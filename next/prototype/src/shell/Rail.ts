@@ -91,7 +91,7 @@ const Row = (
             .attr("aria-expanded", options.fold.open ? "true" : "false")
             .attr("aria-label", `${options.fold.open ? "Hide" : "Show"} the terminals of ${options.title}`)
             .on("click", AppMessage.ToggledRailSection({ section: options.fold.section }))
-            .children(h.span.class("caret", options.fold.open && "caret-open").attr("aria-hidden", "true"))
+            .children(Icon(h, "chevron"))
         : false,
       h.a
         .class("row-link")
@@ -99,7 +99,7 @@ const Row = (
         .attr("aria-current", options.here ? "page" : undefined)
         .attr("title", options.title)
         .children(
-          Mark(h, options.kind),
+          options.child ? h.span.class("row-glyph").children(Icon(h, "prompt")) : Mark(h, options.kind),
           h.span.class("row-title").children(
             options.title,
             options.fold && !options.fold.open
