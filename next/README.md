@@ -35,6 +35,15 @@ a door on lasso's server so its token never reaches a browser.
   - `parked.ts`, `changes.ts`, `projects.ts`, `models.ts`, `upstream.ts`:
     parking and seen marks, a folder's changes, the project list, the model
     settings the mod reads, and the door to gate.
+  - `api-terminals.ts`, `transcript.ts`, `dialogs.ts`: plain terminals and
+    splits, an agent's session as its transcript (found from Claude Code's
+    `~/.claude/sessions/<pid>.json`, read through herdr-core on its machine),
+    sending, interrupting, and answering its dialogs with keys
+    (`docs/spikes/dialog-keys.md`); a dialog's questions on the fleet.
+  - `api-settings.ts`, `usage.ts`, `push.ts`, `cloudflare.ts`, `skills.ts`:
+    the appearance, Claude Code's usage windows, the admin's Web Push devices
+    and kinds (on parley's push system), Access (each bot's Cloudflare Access
+    app and its people, the admins), a bot's skills.
   - `parley.ts`, `provision.ts`: parley in lasso (its tables in `lasso.db`,
     `/api/parley` as the administrator, the bot routes, the one-time import),
     and connecting a bot (its inbox, its gate agent, its `.mcp.json`).
@@ -119,26 +128,29 @@ read fail before it is sent, for proving that a deploy writes nothing there.
 
 All from the environment.
 
-| variable                                |                                                                                                                |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `LASSO_PORT`                            | the local listener's port (default 8290). It trusts loopback.                                                  |
-| `LASSO_HOSTNAMES`                       | extra host names the local listener answers to, comma-separated                                                |
-| `LASSO_LISTEN_ACCESS`                   | a second loopback listener for a tunnel, where every request must carry a verified Cloudflare Access assertion |
-| `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD` | the Access team and application audiences that are accepted                                                    |
-| `LASSO_ACCESS_EMAILS`                   | when set, only these people are admitted, and no service token; `/mcp` there is served to them only            |
-| `LASSO_STATE_DIR`                       | lasso's own state (default `~/.lasso/next`)                                                                    |
-| `LASSO_CHECKOUTS_DIR`                   | where agents' worktrees go (default `~/.lasso/checkouts`)                                                      |
-| `LASSO_PROJECT_ROOTS`                   | folders searched for repositories, colon-separated (default `~/projects`)                                      |
-| `LASSO_MODELS_FILE`                     | the model settings file (default `~/.config/lasso/models.json`)                                                |
-| `LASSO_LISTEN_BOTS`                     | a loopback listener serving only what bots reach with their own token; the port forwarded into bots' sandboxes |
-| `LASSO_RELAY`                           | the `parley-relay` bots run (default: beside the binary, else `dist/parley-relay`)                             |
-| `LASSO_ADMIN_PERSON`                    | the parley person the administrator is, by id or name, when several people own bots                            |
-| `LASSO_VAPID_SUBJECT`                   | the contact Web Push services are given, a `mailto:` or `https:` URL                                           |
-| `LASSO_IMPORT_PARLEY_DB`                | a standalone parley database to import at start, once; it is only read                                         |
-| `LASSO_IMPORT_PARLEY_DATA`              | that parley's data folder, for attachments (default: `parley-data` beside it)                                  |
-| `LASSO_GATE_URL`, `LASSO_GATE_TOKEN`    | gate's admin API on loopback and a secret reference for its admin token                                        |
-| `LASSO_LAUNCH_SHELL`                    | `0` starts programs with herdr-core's own environment instead of the login shell                               |
-| `LASSO_UI_DIR`                          | serve the UI from a folder; a release binary carries it inside                                                 |
+| variable                                |                                                                                                                            |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `LASSO_PORT`                            | the local listener's port (default 8290). It trusts loopback.                                                              |
+| `LASSO_HOSTNAMES`                       | extra host names the local listener answers to, comma-separated                                                            |
+| `LASSO_LISTEN_ACCESS`                   | a second loopback listener for a tunnel, where every request must carry a verified Cloudflare Access assertion             |
+| `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD` | the Access team and application audiences that are accepted                                                                |
+| `LASSO_ACCESS_EMAILS`                   | the admins: only they are admitted, and no service token; `/mcp` there is served to them only. Settings › Access adds more |
+| `LASSO_STATE_DIR`                       | lasso's own state (default `~/.lasso/next`)                                                                                |
+| `LASSO_CHECKOUTS_DIR`                   | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                  |
+| `LASSO_PROJECT_ROOTS`                   | folders searched for repositories, colon-separated (default `~/projects`)                                                  |
+| `LASSO_MODELS_FILE`                     | the model settings file (default `~/.config/lasso/models.json`)                                                            |
+| `LASSO_LISTEN_BOTS`                     | a loopback listener serving only what bots reach with their own token; the port forwarded into bots' sandboxes             |
+| `LASSO_RELAY`                           | the `parley-relay` bots run (default: beside the binary, else `dist/parley-relay`)                                         |
+| `LASSO_ADMIN_PERSON`                    | the parley person the administrator is, by id or name, when several people own bots                                        |
+| `LASSO_VAPID_SUBJECT`                   | the contact Web Push services are given, a `mailto:` or `https:` URL                                                       |
+| `LASSO_IMPORT_PARLEY_DB`                | a standalone parley database to import at start, once; it is only read                                                     |
+| `LASSO_IMPORT_PARLEY_DATA`              | that parley's data folder, for attachments (default: `parley-data` beside it)                                              |
+| `LASSO_GATE_URL`, `LASSO_GATE_TOKEN`    | gate's admin API on loopback and a secret reference for its admin token                                                    |
+| `LASSO_PUBLIC_HOSTNAME`                 | the hostname bots are served under, `<hostname>/b/<bot>/` (default: the first of `LASSO_HOSTNAMES`)                        |
+| `LASSO_CLOUDFLARE_API_TOKEN`            | lasso's token for its bots' Access apps and policies; without it Access reads as not connected                             |
+| `LASSO_CLOUDFLARE_ACCOUNT_ID`           | the Cloudflare account those apps are in                                                                                   |
+| `LASSO_LAUNCH_SHELL`                    | `0` starts programs with herdr-core's own environment instead of the login shell                                           |
+| `LASSO_UI_DIR`                          | serve the UI from a folder; a release binary carries it inside                                                             |
 
 A secret reference, for lasso's own secrets, is `op://vault/item/field` or
 `env:NAME`. A bot's environment is its folder's fnox store, set with
