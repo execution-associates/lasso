@@ -27,6 +27,7 @@ import { Chat } from "./chat.ts"
 import { Projects } from "./projects.ts"
 import { AdminPush, AgentNotices } from "./push.ts"
 import { ProvisionError, type ProvisionSettings, toolsPath } from "./provision.ts"
+import { serveAvatar } from "./avatar.ts"
 import { localFolder, packFolder, remoteFolder } from "./folder.ts"
 import { readModels, writeAgents } from "./models.ts"
 import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
@@ -108,11 +109,14 @@ const call = <T>(method: string, params: Record<string, unknown>): Promise<T> =>
 }
 
 /** Starts a program in a new terminal, from the person's login shell. */
-const runProgram = (params: Record<string, unknown>): Promise<{ address?: string }> =>
-  call<{ address?: string }>("terminal.run", {
-    ...params,
-    argv: fromLoginShell(params.argv as ReadonlyArray<string>),
+const runProgram = (params: Record<string, unknown>): Promise<{ address?: string }> => {
+  // `stay`: a shell takes the program's place when it exits (agents).
+  const { stay, ...rest } = params
+  return call<{ address?: string }>("terminal.run", {
+    ...rest,
+    argv: fromLoginShell(rest.argv as ReadonlyArray<string>, { stay: stay === true }),
   })
+}
 
 const store = openStore()
 // Model profiles are lasso's own (profiles.ts): those an older models.json
@@ -479,6 +483,13 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         if (forBot) return forBot
       }
       if (role === "bots") return new Response("not found", { status: 404 })
+      // A bot's picture: raw bytes in and out, never JSON (avatar.ts).
+      const pictured = /^\/api\/bots\/([^/]+)\/avatar$/.exec(url.pathname)
+      if (pictured) {
+        const bot = bots.list().find((one) => one.name === decodeURIComponent(pictured[1]!))
+        if (!bot) return new Response("no such bot", { status: 404 })
+        return serveAvatar(request, folderOf(bot))
+      }
       // Chat's People API, as lasso's administrator: whoever this listener admits.
       if (url.pathname === "/api/chat" || url.pathname.startsWith("/api/chat/")) {
         return chat.serveAdmin(request, url.pathname.slice("/api/chat".length))
