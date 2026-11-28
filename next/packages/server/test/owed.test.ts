@@ -98,6 +98,8 @@ function world(
     store: db,
     provision: async () => ({}),
     projects: () => projectList.list(),
+    gatewayUrl: "http://127.0.0.1:8390/llm",
+    resolve: async (reference) => `resolved(${reference})`,
     terminals: { transcripts: new Transcripts(call, () => "/home/u"), sleep: async () => {} },
     settings: {
       usage: options.usage ?? new Usage({ credentials: async () => undefined }),
@@ -310,6 +312,9 @@ test("a question by its number, in the person's own words, or every question at 
 
 test("an agent starts with its title, machine, profile, branch, base, in a scratch folder, or with no prompt", async () => {
   const w = world()
+  expect(
+    (await w.http("PUT", "profiles/cheap", { name: "cheap", model: "deepseek/v4-flash" })).status,
+  ).toBe(200)
   const started = await w.http("POST", "agents", {
     cwd: "/p/lasso",
     prompt: "",
@@ -321,8 +326,21 @@ test("an agent starts with its title, machine, profile, branch, base, in a scrat
   expect(w.runs[0]).toMatchObject({
     argv: ["claude"],
     cwd: "/p/lasso",
-    labels: { "lasso.kind": "agent", "lasso.title": "Look around", "lasso.project": "lasso" },
-    env: { LASSO_MODEL_PROFILE: "cheap" },
+    labels: {
+      "lasso.kind": "agent",
+      "lasso.title": "Look around",
+      "lasso.project": "lasso",
+      "lasso.profile": "cheap",
+    },
+    env: {
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:8390/llm",
+      ANTHROPIC_MODEL: "deepseek/v4-flash",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek/v4-flash",
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek/v4-flash",
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek/v4-flash",
+      CLAUDE_CODE_SUBAGENT_MODEL: "deepseek/v4-flash",
+      ANTHROPIC_AUTH_TOKEN: "lasso-gateway",
+    },
   })
   await w.http("POST", "agents", {
     cwd: "fix-it-3f",
@@ -352,9 +370,19 @@ test("an agent starts with its title, machine, profile, branch, base, in a scrat
   ).toBe(400)
   await w.http("POST", "agents", { cwd: "/r", prompt: "x", machine: "box" })
   expect(w.runs[2]).toMatchObject({ on: "box", cwd: "/r", argv: ["claude", "x"] })
-  expect((await w.http("POST", "agents", { cwd: "/p", prompt: "x", profile: "../x" })).status).toBe(
-    400,
-  )
+  // On no profile: nothing added. An unknown profile, or the gateway from elsewhere, is refused.
+  expect(w.runs[2]?.env).toBeUndefined()
+  const unknown = await w.http("POST", "agents", { cwd: "/p", prompt: "x", profile: "../x" })
+  expect(unknown.status).toBe(400)
+  expect(unknown.json.error).toContain("list_profiles")
+  const away = await w.http("POST", "agents", {
+    cwd: "/r",
+    prompt: "x",
+    machine: "box",
+    profile: "cheap",
+  })
+  expect(away.status).toBe(400)
+  expect(away.json.error).toContain("cannot reach")
   // A branch lasso will not hand to git.
   expect(
     (

@@ -1,5 +1,5 @@
-// Model settings: the file the lasso mod reads at each turn start
-// (`~/.config/lasso/models.json`, described by `mod/models.schema.json`).
+// The subagent types the lasso mod offers, in the file it reads at each turn
+// start (`~/.config/lasso/models.json`, described by `mod/models.schema.json`).
 // The mod writes it too, so every write here re-reads first, keeps the keys
 // it does not own, and replaces the file whole so the mod never sees half.
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises"
@@ -24,29 +24,10 @@ const chain = (value: unknown, what: string): Array<string> => {
   })
 }
 
-/** Checks what a person sent and answers it in the file's own shape. */
-export function validateModels(input: unknown): ModelSettings {
+/** The subagent types a person sent, checked; answered in the file's own shape. */
+export function validateAgents(input: unknown): ModelSettings["agents"] {
   const body = (input ?? {}) as Record<string, unknown>
-  const profiles: Record<
-    string,
-    { session: Array<string>; subagent: Array<string>; fast: Array<string> }
-  > = {}
-  for (const [name, value] of Object.entries((body.profiles ?? {}) as Record<string, unknown>)) {
-    if (!nameRule.test(name)) throw new ModelsError(`${name} is not a profile name`)
-    const profile = (value ?? {}) as Record<string, unknown>
-    profiles[name] = {
-      // Keys the mod's schema allows beyond the three chains are kept as sent.
-      ...profile,
-      session: chain(profile.session, `${name}'s session chain`),
-      subagent: chain(profile.subagent, `${name}'s subagent chain`),
-      fast: chain(profile.fast, `${name}'s fast chain`),
-    }
-  }
-  const active = typeof body.active === "string" && body.active !== "" ? body.active : null
-  if (active !== null && !(active in profiles)) {
-    throw new ModelsError(`the active profile ${active} does not exist`)
-  }
-  const agents = (Array.isArray(body.agents) ? body.agents : []).map((value) => {
+  return (Array.isArray(body.agents) ? body.agents : []).map((value) => {
     const agent = (value ?? {}) as Record<string, unknown>
     const name = String(agent.name ?? "")
     if (!nameRule.test(name)) throw new ModelsError(`${name} is not an agent name`)
@@ -58,7 +39,6 @@ export function validateModels(input: unknown): ModelSettings {
       ...(typeof agent.description === "string" ? { description: agent.description } : {}),
     }
   })
-  return { profiles, active, agents }
 }
 
 export async function readModels(path = modelsPath()): Promise<Record<string, unknown>> {
@@ -70,18 +50,24 @@ export async function readModels(path = modelsPath()): Promise<Record<string, un
   }
 }
 
-/** Replaces the settings lasso owns and keeps every other key of the file. */
-export async function writeModels(input: unknown, path = modelsPath()): Promise<ModelSettings> {
-  const next = validateModels(input)
+/**
+ * Replaces the subagent types and keeps every other key of the file, except
+ * what it no longer means: profiles and an active one (profiles are lasso's
+ * own, `profiles.ts`) and a gateway (the gateway is lasso itself).
+ */
+export async function writeAgents(
+  input: unknown,
+  path = modelsPath(),
+): Promise<ModelSettings["agents"]> {
+  const agents = validateAgents(input)
   const current = await readModels(path)
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   const temporary = `${path}.${process.pid}.tmp`
-  // The gateway is lasso itself: a `gateway` an older file names is dropped.
-  const { gateway: _gateway, ...kept } = current as Record<string, unknown>
-  await writeFile(temporary, `${JSON.stringify({ ...kept, ...next }, null, 2)}\n`, {
+  const { gateway: _gateway, profiles: _profiles, active: _active, ...kept } = current
+  await writeFile(temporary, `${JSON.stringify({ ...kept, agents }, null, 2)}\n`, {
     mode: 0o600,
   })
   await chmod(temporary, 0o600)
   await rename(temporary, path)
-  return next
+  return agents
 }

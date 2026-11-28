@@ -55,10 +55,16 @@ export interface Core {
   readonly keys: (terminal: string, keys: ReadonlyArray<string>) => Promise<void>
   /**
    * Where the bot's session finds the lasso mod, as a path the bot itself
-   * sees, or null when the mod is not installed. The mod is what makes the
-   * gateway's skills native to Claude Code and what follows model profiles.
+   * sees, or null when the mod is not installed. The mod keeps the chat's
+   * channel tools in front and offers its subagent types.
    */
   readonly mod: (spec: BotSpec) => Promise<string | null>
+  /**
+   * The environment of the model profile the bot names, which its session
+   * starts with; rejects (the launch fails, saying why) for a profile that
+   * does not exist or cannot be reached from its machine.
+   */
+  readonly profileEnv?: (spec: BotSpec) => Promise<Record<string, string>>
   /**
    * The bot's environment: its folder's fnox store, driven on the machine
    * it runs on. Undefined where lasso cannot drive one.
@@ -198,7 +204,7 @@ export class Bots {
     }
     const args = Array.isArray(input.args) ? input.args.map(String) : []
     const profile = input.profile ? String(input.profile) : null
-    if (profile !== null && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(profile)) {
+    if (profile !== null && !/^[A-Za-z0-9._-]{1,64}$/.test(profile)) {
       throw new BotError("a profile is a profile's name, or none", 400)
     }
     // A bot's environment is its fnox store, set through its own routes: a
@@ -387,9 +393,9 @@ export class Bots {
     }
     if (machine) params.on = machine
     const browserEnv = await this.core.browsers?.(spec).catch(() => ({}))
-    const env: Record<string, string> = { ...store?.env, ...browserEnv }
-    // The mod follows this profile for the bot's session instead of the active one.
-    if (spec.profile) env.LASSO_MODEL_PROFILE = spec.profile
+    // On a model profile, its environment; on none, nothing: plain claude.
+    const profileEnv = spec.profile && this.core.profileEnv ? await this.core.profileEnv(spec) : {}
+    const env: Record<string, string> = { ...store?.env, ...browserEnv, ...profileEnv }
     if (Object.keys(env).length > 0) params.env = env
     const ran = await this.core.run(params)
     this.db.query("UPDATE bots SET started = 1 WHERE name = $name").run({ name: row.name })

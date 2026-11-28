@@ -59,16 +59,14 @@ The work spans two repositories:
 ### Mod (`lasso` Claude Code mod)
 
 - [x] Status needs no mod: Claude Code reports idle, working, blocked and done to herdr-core by itself, with the question or a one-line summary as the message (verified with a real session; permission prompts not yet seen)
-- [x] Model profiles with fallbacks for the session, subagents and the small/fast model (`next/mod`, configured in `~/.config/lasso/models.json`)
-- [x] The session's own model is always asked first; the profile is the fallback order, chosen per session by `LASSO_MODEL_PROFILE` (else the file's `active`)
-- [x] `lasso:<name>` agents on gateway models; `<provider>/<model>` requests go to lasso's own model gateway in plain Anthropic Messages; the pane and `/lasso` (`status`, `profile <name>`)
+- [x] A model profile is the environment lasso starts an agent or bot with (`profiles.ts`), not the mod's: no profile is plain `claude`, and there is no default or active profile. Profiles an older `models.json` held moved into lasso.db once (an empty `default` dropped)
+- [x] `lasso:<name>` agents on gateway models; `<provider>/<model>` requests go to lasso's own model gateway in plain Anthropic Messages; the pane and `/lasso status`
 - [x] Channel tools (`mcp__lasso-chat__*`) described not deferred
 - [x] On a gateway model, one system-prompt line: load the skills that cover a task before the first reply
 - [x] On a gateway model, a conversation's first `chat reply` is refused once unless a skill was loaded first; the retry goes through (3 of 3 fresh trials loaded the skill first, against 1 of 3 with instructions alone)
 - [ ] Teach sessions to split with `hc run --bg` (a child terminal) instead of `herdr pane split` or tmux, and check whether a session lasso starts already knows
 - [x] A session or `lasso:` agent on a gateway model compacts at the model's `context_window` from the gateway's `/v1/models`
-- [x] Models screen (`/models`) over `GET/PUT /api/models`: the profile in force, each profile's three chains (add, remove, reorder by button or Alt+Up/Alt+Down), new and delete profile, the subagent types, the gateway URL; Save sends all of it and shows the server's refusal in its own words
-- [ ] `PUT /api/models` keeps only a profile's three chains, so any other key a profile holds in `models.json` is dropped by a save
+- [ ] Models screen: profiles as environment mappings over `list_profiles`/`set_profile`/`delete_profile` (name, endpoint lasso/Claude Code's own/URL, model, opus, sonnet, haiku, subagent, auth token reference, more variables); the subagent types over `GET/PUT /api/models`, which names the profiles with empty chains and no active one until the screen moves over, and then drops `profiles` and `active`; every profile picker offers None first and by default
 - [ ] Try the mod against lasso's model gateway and real Anthropic failures (verified against a fake gateway only)
 - [ ] Send questions and permission prompts to the Now queue and type the answer back
 - [ ] Checkouts through the mod's `vcs.isolate` and `vcs.release` hooks
@@ -165,7 +163,7 @@ The work spans two repositories:
 - [x] A bot is a row (folder, machine, model, channel, extra arguments) and, while it runs, a terminal labelled with its name; `GET/POST /api/bots`, start, stop (held), delete (8 tests)
 - [x] The supervisor starts bots every five seconds, resumes the conversation after a crash, starts fresh when a resume dies at once, backs off 2s to 60s, and confirms the development-channel warning. Seen with a real session: killed, back in about ten seconds with `--continue`
 - [x] Connecting a bot (`POST /api/bots/<name>/connect`): lasso makes its chat inbox (in-process, owned by the administrator) and its gate agent, and writes both entries into the folder's `.mcp.json` (mode 600), where the tokens live and nowhere else. The relay entry points at lasso: its local listener for a bot on this machine, `LASSO_LISTEN_BOTS` (through the ssh RemoteForward) for one on another machine; connecting again keeps a token that is still the bot's and repoints the relay. Seen on the deployed service with a real session: created, connected, started with the mod and only its own MCP servers, and a message sent as the owner through lasso came back answered in the thread
-- [x] A model profile per bot (`profile`), passed to its session; the mod tries the session's own model first and uses a profile only for fallbacks
+- [x] A model profile per bot (`profile`, none by default): its session starts with that profile's environment; a profile that does not exist, or lasso's gateway for a bot on another machine, fails the launch with the reason
 - [x] Connect for a bot with no chat inbox, from its Chat and Jobs
 - [ ] Disconnecting or deleting a bot also removes its chat inbox and gate agent, after asking, since a chat bot's threads are deleted for good
 - [ ] A bot on another machine signed in: it needs `CLAUDE_CODE_OAUTH_TOKEN` (or another credential) in its fnox store (`set_bot_env`); without one it stops at Claude Code's first-run screens
@@ -261,6 +259,6 @@ The work spans two repositories:
 ## Open questions
 
 - Custom channels need `--dangerously-load-development-channels` while channels are a research preview.
-- Anthropic's docs say routing Claude Code to non-Claude models through a gateway is unsupported. Fallback chains that leave Claude rest on that.
+- Anthropic's docs say routing Claude Code to non-Claude models through a gateway is unsupported. Profiles on lasso's gateway and `lasso:` agents rest on that.
 - Whether a bot behind a gateway keeps channels, which need claude.ai or Console sign-in.
 - Effect UI is installed from a pinned snapshot commit; it is not on npm.

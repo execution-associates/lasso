@@ -32,6 +32,14 @@ a door on lasso's server so its token never reaches a browser.
   - `fnox.ts`, `botmcp.ts`: a bot's environment, its folder's fnox store (its
     own age key, values on stdin, the session under `fnox exec`); its MCP
     servers, its `.mcp.json`, where a credential is a `${NAME}` of its store.
+  - `profiles.ts`: model profiles, each a named set of environment variables
+    an agent or bot that names it starts with (`ANTHROPIC_BASE_URL` from its
+    endpoint: lasso's model gateway, Claude Code's own, or a URL;
+    `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS/SONNET/HAIKU_MODEL`,
+    `CLAUDE_CODE_SUBAGENT_MODEL`, `ANTHROPIC_AUTH_TOKEN` from a reference, and
+    more). On no profile a session is plain `claude` on the person's own
+    subscription; there is no default profile. Tools `list_profiles`,
+    `set_profile`, `delete_profile`.
   - `browsers.ts`, `cdp.ts`, `handoff.ts`, `api-browsers.ts`: browsers for
     agents and bots, each launched by lasso with a profile of its own
     (`LASSO_STATE_DIR/browsers/<id>`, optionally through a socks5 or http
@@ -70,8 +78,9 @@ a door on lasso's server so its token never reaches a browser.
 - `packages/ui`: the web UI on [Effect UI](https://github.com/Effect-TS/ui),
   with xterm.js mounted for terminals. Effect UI is installed from a pinned
   snapshot commit; its guide is `node_modules/@effect/ui/AGENTS.md`.
-- `mod`: the lasso mod for Claude Code: model profiles with fallbacks and
-  subagents on other models. `mod/README.md` describes it.
+- `mod`: the lasso mod for Claude Code: subagents on other models through
+  lasso's model gateway, and the chat's channel tools kept in front.
+  `mod/README.md` describes it.
 - `infra`: the deployment, an [Alchemy](https://alchemy.run) stack run only in the
   sandbox (`alchemy.run.ts`; `src/Release.ts` is the release resource).
 - `deploy/host`: the host's half of a deploy, a systemd path unit and the installer it runs.
@@ -164,7 +173,7 @@ All from the environment.
 | `LASSO_STATE_DIR`                        | lasso's own state (default `~/.lasso/next`)                                                                                                            |
 | `LASSO_CHECKOUTS_DIR`                    | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                              |
 | `LASSO_PROJECT_ROOTS`                    | folders searched for repositories, colon-separated (default `~/projects`)                                                                              |
-| `LASSO_MODELS_FILE`                      | the model settings file (default `~/.config/lasso/models.json`)                                                                                        |
+| `LASSO_MODELS_FILE`                      | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                       |
 | `LASSO_LISTEN_BOTS`                      | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`      |
 | `LASSO_RELAY`                            | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                             |
 | `LASSO_ADMIN_PERSON`                     | the chat person the administrator is, by id or name, when several people own bots                                                                      |
