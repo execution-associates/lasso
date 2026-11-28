@@ -54,6 +54,7 @@
       "name": "@lasso/server",
       "dependencies": {
         "@lasso/protocol": "workspace:*",
+        "@parley/server": "workspace:*",
         "effect": "^4.1.7",
       },
     },

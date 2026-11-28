@@ -67,9 +67,16 @@ async function bytes(req: Request, max: number): Promise<Uint8Array> {
   if (!req.body) return new Uint8Array(0)
   const chunks: Uint8Array[] = []
   let size = 0
-  for await (const chunk of req.body) {
+  // A reader, not `for await`: lasso typechecks this with the DOM's stream types too.
+  const reader = req.body.getReader()
+  for (;;) {
+    const { done, value: chunk } = await reader.read()
+    if (done) break
     size += chunk.byteLength
-    if (size > max) throw tooLarge(max)
+    if (size > max) {
+      void reader.cancel()
+      throw tooLarge(max)
+    }
     chunks.push(chunk)
   }
   const out = new Uint8Array(size)

@@ -1,8 +1,8 @@
-// Connecting a bot: its inbox in parley, its agent in gate, and the two
-// entries in its folder's `.mcp.json` that make its session use them. Each
-// service gives a token once, at creation; lasso writes it into the bot's
-// own `.mcp.json` (mode 600) and keeps no copy. When the entry is missing
-// the token is replaced, since the old one cannot be read back.
+// Connecting a bot: its inbox in parley (lasso's own, in-process), its agent
+// in gate, and the two entries in its folder's `.mcp.json` that make its
+// session use them. A token is given once, at creation; lasso writes it into
+// the bot's own `.mcp.json` (mode 600) and keeps no copy. When the entry is
+// missing the token is replaced, since the old one cannot be read back.
 import { chmod, copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { BotSpec } from "@lasso/protocol"
@@ -15,14 +15,22 @@ export interface Service {
 
 export interface ProvisionSettings {
   readonly parley?:
-    | (Service & {
-        /** Where a bot's channel reaches parley, such as `http://127.0.0.1:8787`. */
+    | {
+        /**
+         * Makes the bot's inbox, owned by lasso's administrator, and answers
+         * the token its relay presents: `keep` while it is still the bot's.
+         */
+        readonly inbox: (name: string, keep?: string) => string
+        /** Where a bot on this machine reaches lasso's bot API, such as `http://127.0.0.1:8390`. */
         readonly url: string
-        /** The compiled channel on this machine. */
-        readonly channel: string
-        /** The person who owns every bot lasso connects: lasso's own person. */
-        readonly owner: string
-      })
+        /**
+         * Where a sandboxed bot reaches it: lasso's bots-only listener, the one
+         * port forwarded into the sandbox. Absent when there is none.
+         */
+        readonly sandboxUrl?: string | undefined
+        /** `parley-relay` on this machine. */
+        readonly relay: string
+      }
     | undefined
   readonly gate?:
     | (Service & {
@@ -114,10 +122,11 @@ export interface Connected {
 }
 
 /**
- * Connects a bot to parley and gate, whichever are configured. An entry
- * that is already in the bot's `.mcp.json` is left as it is, so connecting
- * twice changes nothing and replaces no token. Every other entry of the
- * file is the bot's own and is kept.
+ * Connects a bot to parley and gate, whichever are configured. A gate entry
+ * already in the bot's `.mcp.json` is left as it is; a parley entry is
+ * written again with the token it holds, while that token is still the bot's,
+ * so connecting twice replaces no token and moves a relay to this lasso.
+ * Every other entry of the file is the bot's own and is kept.
  */
 export async function connectBot(
   bot: BotSpec,
@@ -133,32 +142,31 @@ export async function connectBot(
 
   if (settings.parley) {
     const parley = settings.parley
-    if (!servers.parley) {
-      const token = await freshToken(fetcher, parley, "bots", bot.name)
-      const granted = await admin(
-        fetcher,
-        parley,
-        "PUT",
-        `/grants/${encodeURIComponent(parley.owner)}/${encodeURIComponent(bot.name)}`,
-        { owner: true },
+    const url = bot.sandbox ? parley.sandboxUrl : parley.url
+    if (!url) {
+      throw new ProvisionError(
+        "a sandboxed bot reaches parley through lasso's bots listener: set LASSO_LISTEN_BOTS",
       )
-      if (granted.status >= 300)
-        throw new ProvisionError(`could not grant ${bot.name} to its owner`)
-      let command = parley.channel
-      if (bot.sandbox) {
-        // The sandbox holds only the bot's folder, so the relay travels in it.
-        await mkdir(join(bot.folder, ".lasso"), { recursive: true })
-        await copyFile(parley.channel, join(bot.folder, ".lasso", "parley-relay"))
-        await chmod(join(bot.folder, ".lasso", "parley-relay"), 0o755)
-        command = "/home/dev/bot/.lasso/parley-relay"
-      }
-      servers.parley = {
-        command,
-        args: [],
-        env: { PARLEY_URL: parley.url, PARLEY_BOT_TOKEN: token },
-      }
     }
-    forwards.push(port(parley.url))
+    // An entry already there keeps its token while that is still the bot's,
+    // and is pointed at this lasso: connecting again is how a relay moves.
+    const had = servers.parley?.env as Record<string, unknown> | undefined
+    const held = typeof had?.PARLEY_BOT_TOKEN === "string" ? had.PARLEY_BOT_TOKEN : undefined
+    const token = parley.inbox(bot.name, held)
+    let command = parley.relay
+    if (bot.sandbox) {
+      // The sandbox holds only the bot's folder, so the relay travels in it.
+      await mkdir(join(bot.folder, ".lasso"), { recursive: true })
+      await copyFile(parley.relay, join(bot.folder, ".lasso", "parley-relay"))
+      await chmod(join(bot.folder, ".lasso", "parley-relay"), 0o755)
+      command = "/home/dev/bot/.lasso/parley-relay"
+    }
+    servers.parley = {
+      command,
+      args: [],
+      env: { PARLEY_URL: url, PARLEY_BOT_TOKEN: token },
+    }
+    forwards.push(port(url))
   }
 
   if (settings.gate) {
