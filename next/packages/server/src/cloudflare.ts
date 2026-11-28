@@ -148,8 +148,9 @@ export class Access {
   }
 
   sessionHours(): number {
-    const hours = Number(this.kv("access_session_hours") ?? 24)
-    return Number.isFinite(hours) && hours > 0 ? hours : 24
+    // Two weeks unless set: a bot's people sign in rarely, on a phone.
+    const hours = Number(this.kv("access_session_hours") ?? 336)
+    return Number.isFinite(hours) && hours > 0 ? hours : 336
   }
 
   people(bot: string): ReadonlyArray<Person> {
@@ -365,25 +366,6 @@ export class Access {
     for (const bot of this.bots().filter((one) => botName.test(one))) {
       await this.fix(bot).catch(() => undefined)
     }
-  }
-
-  async addAdmin(email: string): Promise<ReadonlyArray<string>> {
-    const clean = cleanEmail(email)
-    this.putKv("access_admins", JSON.stringify([...new Set([...this.added(), clean])]))
-    await this.fixAll()
-    return this.admins()
-  }
-
-  async removeAdmin(email: string): Promise<ReadonlyArray<string>> {
-    const clean = email.trim().toLowerCase()
-    if (this.settings.envAdmins.some((one) => one.toLowerCase() === clean)) {
-      throw new AccessError(`${clean} is an admin in LASSO_ACCESS_EMAILS; remove it there`, 409)
-    }
-    if (!this.added().includes(clean)) throw new AccessError("no such admin", 404)
-    if (this.admins().length <= 1) throw new AccessError("lasso keeps at least one admin", 409)
-    this.putKv("access_admins", JSON.stringify(this.added().filter((one) => one !== clean)))
-    await this.fixAll()
-    return this.admins()
   }
 
   async setSessionHours(hours: number): Promise<number> {

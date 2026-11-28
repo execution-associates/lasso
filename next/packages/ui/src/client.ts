@@ -276,10 +276,11 @@ export const addMachine = (target: string, name?: string) =>
   done("POST", "/api/machines", name ? { target, name } : { target })
 export const removeMachine = (name: string) => done("DELETE", `/api/machines/${path(name)}`)
 
-/**
- * OWED: `POST /api/projects {path}` and `DELETE /api/projects?path=` keep
- * the launcher's list; today it is the repositories under LASSO_PROJECT_ROOTS.
- */
-export const addProject = (folder: string) => done("POST", "/api/projects", { path: folder })
-export const removeProject = (folder: string) =>
-  done("DELETE", `/api/projects?path=${encodeURIComponent(folder)}`)
+/** The folders lasso looks in for repositories: `GET|POST|DELETE /api/projects/roots`. */
+const rootsOf = (body: unknown) =>
+  Schema.decodeUnknownSync(Schema.Struct({ roots: Schema.Array(Schema.String) }))(body).roots
+export const loadProjectRoots = () => read(rootsOf)("GET", "/api/projects/roots")
+export const addProjectRoot = (folder: string) =>
+  read(rootsOf)("POST", "/api/projects/roots", { path: folder })
+export const removeProjectRoot = (folder: string) =>
+  read(rootsOf)("DELETE", "/api/projects/roots", { path: folder })

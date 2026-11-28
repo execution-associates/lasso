@@ -45,7 +45,10 @@ const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
 })
 
 function world(
-  options: { usage?: Usage; scan?: () => Promise<Array<{ name: string; path: string }>> } = {},
+  options: {
+    usage?: Usage
+    scan?: (roots: ReadonlyArray<string>) => Promise<Array<{ name: string; path: string }>>
+  } = {},
 ) {
   const db = openStore(":memory:")
   const terminals: Array<Terminal> = [terminal("t1"), terminal("box/t2", { cwd: "/r" })]
@@ -80,7 +83,7 @@ function world(
   const bots = new Bots(db, core, Date.now, 5)
   const projectList = new Projects(
     db,
-    options.scan ?? (async () => [{ name: "lasso", path: "/p/lasso" }]),
+    options.scan ?? (async (_roots) => [{ name: "lasso", path: "/p/lasso" }]),
   )
   const sandboxes: Array<string> = []
   const deps: ApiDeps = {
@@ -458,16 +461,25 @@ test("usage: Claude Code's windows, cached, and the last good reading through a 
   expect(claudeLimits({}, now)).toEqual([])
 })
 
-test("projects: a folder added, one found taken off, both kept", async () => {
+test("projects: the folders looked in are the whole setting, and the repositories come from them", async () => {
   const dir = temp()
-  const w = world({ scan: async () => [{ name: "lasso", path: "/p/lasso" }] })
-  const added = await w.http("POST", "projects", { path: dir })
-  expect(added.json.projects.map((one: { path: string }) => one.path)).toEqual(["/p/lasso", dir])
-  expect((await w.http("POST", "projects", { path: join(dir, "missing") })).status).toBe(400)
-  expect((await w.http("POST", "projects", { path: "relative" })).status).toBe(400)
-  const removed = await w.http("DELETE", `projects?path=${encodeURIComponent("/p/lasso")}`)
-  expect(removed.json.projects).toEqual([{ name: dir.split("/").at(-1), path: dir }])
-  expect((await w.http("GET", "projects")).json.projects.length).toBe(1)
+  const scanned: Array<ReadonlyArray<string>> = []
+  const w = world({
+    scan: async (roots) => {
+      scanned.push(roots)
+      return roots.map((root) => ({ name: root.split("/").at(-1) ?? root, path: `${root}/repo` }))
+    },
+  })
+  const initial = (await w.http("GET", "projects/roots")).json.roots as Array<string>
+  const added = await w.http("POST", "projects/roots", { path: dir })
+  expect(added.json.roots).toEqual([...initial, dir])
+  expect((await w.http("POST", "projects/roots", { path: join(dir, "missing") })).status).toBe(400)
+  expect((await w.http("POST", "projects/roots", { path: "relative" })).status).toBe(400)
+  for (const root of initial) await w.http("DELETE", "projects/roots", { path: root })
+  expect((await w.http("GET", "projects/roots")).json.roots).toEqual([dir])
+  expect((await w.http("GET", "projects")).json.projects).toEqual([
+    { name: dir.split("/").at(-1), path: `${dir}/repo` },
+  ])
 })
 
 test("a sandbox as a machine, by a name of its own; a target stays an ssh host", async () => {

@@ -5,7 +5,6 @@ import type { AppModel } from "../model.ts"
 import { href, type SettingsSection, settingsRoute } from "../routes.ts"
 import { Bar } from "../ui.ts"
 import { cx } from "../ui/cx.ts"
-import { AccessSection } from "./AccessSection.ts"
 import { Appearance } from "./Appearance.ts"
 import { MachinesSection } from "./MachinesSection.ts"
 import { ModelsSection } from "./ModelsSection.ts"
@@ -20,8 +19,7 @@ const sections: ReadonlyArray<{
   { id: "appearance", label: "Appearance", blurb: "Themes, texture, backdrop" },
   { id: "models", label: "Models", blurb: "Profiles and providers" },
   { id: "machines", label: "Machines", blurb: "This machine and its sandboxes" },
-  { id: "projects", label: "Projects", blurb: "Folders agents start in" },
-  { id: "access", label: "Access", blurb: "Lasso's front door" },
+  { id: "projects", label: "Projects", blurb: "Where to look for repositories" },
   { id: "notifications", label: "Notifications", blurb: "Web Push to your devices" },
 ]
 
@@ -50,21 +48,6 @@ const runsByMachine = (model: AppModel): Record<string, ReadonlyArray<string>> =
   return runs
 }
 
-/** How many agents work in each project, by its path: live terminals, not a bot's, in its folder. */
-const agentsByProject = (model: AppModel): Record<string, number> =>
-  Object.fromEntries(
-    model.world.projects.map((project) => [
-      project.path,
-      model.world.terminals.filter(
-        (terminal) =>
-          terminal.live &&
-          !isBot(terminal) &&
-          terminal.cwd !== null &&
-          (terminal.cwd === project.path || terminal.cwd.startsWith(`${project.path}/`)),
-      ).length,
-    ]),
-  )
-
 const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSection) => {
   const world = model.world
   switch (section) {
@@ -82,11 +65,9 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
       return MachinesSection(h, { props: { core: world.core, runs: runsByMachine(model) }, onEmit })
     case "projects":
       return ProjectsSection(h, {
-        props: { projects: world.projects, agents: agentsByProject(model) },
+        props: { projects: world.projects },
         onEmit,
       })
-    case "access":
-      return AccessSection(h, { onEmit })
     case "notifications":
       return NotificationsSection(h, { props: { now: model.now }, onEmit })
   }

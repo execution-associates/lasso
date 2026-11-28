@@ -2,7 +2,7 @@ import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Project } from "@lasso/protocol"
 import { Effect, Schema } from "effect"
-import { addProject, removeProject } from "../client.ts"
+import { addProjectRoot, loadProjectRoots, removeProjectRoot } from "../client.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
@@ -11,65 +11,68 @@ import { SettingsSectionEvents } from "./events.ts"
 import { AddForm, Empty, ErrorLine } from "./parts.ts"
 
 export const ProjectsSectionMessage = UiSchema.TaggedEnum({
+  SucceededLoadRoots: { roots: Schema.Array(Schema.String) },
+  FailedRoots: { reason: Schema.String },
   UpdatedPath: { value: Schema.String },
-  SubmittedProject: {},
-  SucceededAddProject: { path: Schema.String },
-  FailedAddProject: { reason: Schema.String, absent: Schema.Boolean },
-  ClickedRemoveProject: { path: Schema.String },
-  SucceededRemoveProject: { path: Schema.String },
-  FailedRemoveProject: { reason: Schema.String, absent: Schema.Boolean },
+  SubmittedRoot: {},
+  SucceededChangeRoots: { roots: Schema.Array(Schema.String), text: Schema.String },
+  ClickedRemoveRoot: { path: Schema.String },
 })
 export type ProjectsSectionMessage = typeof ProjectsSectionMessage.Type
+const M = ProjectsSectionMessage
 
-export const AddProject = Command.make(
-  "settings/AddProject",
+export const LoadRoots = Command.make("settings/LoadRoots", {}, () =>
+  Effect.promise(async () => {
+    const answer = await loadProjectRoots()
+    return answer.ok
+      ? M.SucceededLoadRoots({ roots: answer.value })
+      : M.FailedRoots({ reason: answer.reason })
+  }),
+)
+
+export const AddRoot = Command.make(
+  "settings/AddRoot",
   { args: { path: Schema.String } },
   ({ path }) =>
     Effect.promise(async () => {
-      const answer = await addProject(path)
+      const answer = await addProjectRoot(path)
       return answer.ok
-        ? ProjectsSectionMessage.SucceededAddProject({ path })
-        : ProjectsSectionMessage.FailedAddProject({ reason: answer.reason, absent: answer.absent })
+        ? M.SucceededChangeRoots({ roots: answer.value, text: `Looking in ${path}` })
+        : M.FailedRoots({ reason: answer.reason })
     }),
 )
 
-export const RemoveProject = Command.make(
-  "settings/RemoveProject",
+export const RemoveRoot = Command.make(
+  "settings/RemoveRoot",
   { args: { path: Schema.String } },
   ({ path }) =>
     Effect.promise(async () => {
-      const answer = await removeProject(path)
+      const answer = await removeProjectRoot(path)
       return answer.ok
-        ? ProjectsSectionMessage.SucceededRemoveProject({ path })
-        : ProjectsSectionMessage.FailedRemoveProject({
-            reason: answer.reason,
-            absent: answer.absent,
-          })
+        ? M.SucceededChangeRoots({ roots: answer.value, text: `No longer looking in ${path}` })
+        : M.FailedRoots({ reason: answer.reason })
     }),
 )
 
 const ProjectsSectionProps = Schema.Struct({
+  /** The repositories found under the folders, as the shell last read them. */
   projects: Schema.Array(Project),
-  /** How many agents run in each project, by its path. */
-  agents: Schema.Record(Schema.String, Schema.Number),
 })
 
 const ProjectsSectionModel = Schema.Struct({
+  /** Null until the server has answered. */
+  roots: Schema.NullOr(Schema.Array(Schema.String)),
   path: Schema.String,
-  adding: Schema.Boolean,
-  /** The folder whose removal is on its way. */
-  removing: Schema.NullOr(Schema.String),
+  busy: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
-  /** The server keeps no list of its own yet. */
-  absent: Schema.Boolean,
 })
 
-const lastSegment = (path: string) => path.replace(/\/+$/, "").split("/").pop() || path
+const under = (root: string, path: string) => path === root || path.startsWith(`${root}/`)
 
 /**
- * Settings › Projects: the folders Now's launcher offers, from the shell's
- * world, with how many agents work in each. Adding and removing ask the
- * server, then the shell reads the list again.
+ * Settings › Projects: the folders lasso looks in for git repositories, one
+ * or two levels down, which the new-agent dialog then offers. That list is
+ * the whole of the setting, as in today's lasso.
  */
 export const ProjectsSection = Html.component({
   name: "ProjectsSection",
@@ -79,102 +82,76 @@ export const ProjectsSection = Html.component({
   events: SettingsSectionEvents,
   restore: false,
 }).make({
-  init: ($) => $.set({ path: "", adding: false, removing: null, error: null, absent: false }),
+  init: ($) => $.set({ roots: null, path: "", busy: false, error: null }).run(LoadRoots.make()),
   update: {
+    SucceededLoadRoots: ($, { roots }) => $.evolve({ roots, error: null }),
+    FailedRoots: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     UpdatedPath: ($, { value }) => $.evolve({ path: value, error: null }),
-    SubmittedProject: ($) => {
+    SubmittedRoot: ($) => {
       const path = $.model.path.trim()
-      return $.model.adding || $.model.absent || !path.startsWith("/")
+      return $.model.busy || !path.startsWith("/")
         ? $.model
-        : $.evolve({ adding: true, error: null }).run(AddProject.make({ path }))
+        : $.evolve({ busy: true, error: null }).run(AddRoot.make({ path }))
     },
-    SucceededAddProject: ($, { path }) =>
-      $.evolve({ adding: false, path: "" }).emit(
+    ClickedRemoveRoot: ($, { path }) =>
+      $.model.busy ? $.model : $.evolve({ busy: true, error: null }).run(RemoveRoot.make({ path })),
+    SucceededChangeRoots: ($, { roots, text }) =>
+      $.evolve({ roots, busy: false, path: "" }).emit(
         SettingsSectionEvents.Changed({ what: "projects" }),
-        SettingsSectionEvents.Noticed({ text: `Added ${lastSegment(path)}` }),
+        SettingsSectionEvents.Noticed({ text }),
       ),
-    FailedAddProject: ($, { reason, absent }) =>
-      $.evolve({ adding: false, absent, error: absent ? null : reason }),
-    ClickedRemoveProject: ($, { path }) =>
-      $.model.removing !== null || $.model.absent
-        ? $.model
-        : $.evolve({ removing: path, error: null }).run(RemoveProject.make({ path })),
-    SucceededRemoveProject: ($, { path }) =>
-      $.evolve({ removing: null }).emit(
-        SettingsSectionEvents.Changed({ what: "projects" }),
-        SettingsSectionEvents.Noticed({ text: `Removed ${lastSegment(path)}` }),
-      ),
-    FailedRemoveProject: ($, { reason, absent }) =>
-      $.evolve({ removing: null, absent, error: absent ? null : reason }),
   },
   view: (h, model) => {
-    const { projects, agents } = h.props
+    const roots = model.roots
     const draft = model.path.trim()
     return PanelStack(
       h,
       Panel(
         h,
-        { title: "Projects", description: "The folders Now's launcher offers." },
+        {
+          title: "Projects",
+          description: "Where lasso looks for git repositories to start agents in.",
+        },
         model.error !== null && ErrorLine(h, model.error),
-        model.absent &&
-          h.p
-            .class("section-intro max-w-prose text-13 text-muted")
-            .attr("role", "status")
-            .children(
-              "Not available yet: this lasso keeps no list of its own. The launcher offers the repositories under LASSO_PROJECT_ROOTS.",
-            ),
-        projects.length === 0
-          ? Empty(h, "No projects yet.")
-          : Table(h, {
-              label: "Projects",
-              rowHeader: true,
-              columns: [
-                { label: "Name" },
-                { label: "Folder" },
-                { label: "Agents", num: true },
-                { label: "Actions", hidden: true },
-              ],
-              rows: projects.map((project) => ({
-                key: project.path,
-                cells: [
-                  project.name,
-                  Trunc(h, project.path, "font-mono text-12"),
-                  String(agents[project.path] ?? 0),
-                  !model.absent &&
-                    Button(h, {
-                      kind: "link",
-                      label: model.removing === project.path ? "Removing…" : "Remove",
-                      ariaLabel: `Remove ${project.name}`,
-                    })
-                      .disabled(model.removing !== null)
-                      .on(
-                        "click",
-                        ProjectsSectionMessage.ClickedRemoveProject({ path: project.path }),
-                      ),
+        roots === null
+          ? Empty(h, "Reading the folders…", true)
+          : roots.length === 0
+            ? Empty(h, "No folders yet: the new-agent dialog offers only folders typed into it.")
+            : Table(h, {
+                label: "Folders",
+                rowHeader: true,
+                columns: [
+                  { label: "Folder" },
+                  { label: "Repositories", num: true },
+                  { label: "Actions", hidden: true },
                 ],
-              })),
-            }),
-        !model.absent &&
-          AddForm(
-            h,
-            {
-              label: "Add a folder",
-              for: h.id("path"),
-              submit: ProjectsSectionMessage.SubmittedProject(),
-            },
-            h.input
-              .id(h.id("path"))
-              .class(fieldClass("flex-1 font-mono"))
-              .attr("placeholder", "/home/stephan/projects/monicron")
-              .attr("autocomplete", "off")
-              .attr("autocapitalize", "none")
-              .attr("spellcheck", "false")
-              .value(model.path)
-              .on("input", ({ value }) => ProjectsSectionMessage.UpdatedPath({ value })),
-            Button(h, { label: model.adding ? "Adding…" : "Add project", type: "submit" }).disabled(
-              model.adding || !draft.startsWith("/"),
-            ),
+                rows: roots.map((root) => ({
+                  key: root,
+                  cells: [
+                    Trunc(h, root, "font-mono text-12"),
+                    String(h.props.projects.filter((one) => under(root, one.path)).length),
+                    Button(h, { kind: "link", label: "Remove", ariaLabel: `Remove ${root}` })
+                      .disabled(model.busy)
+                      .on("click", M.ClickedRemoveRoot({ path: root })),
+                  ],
+                })),
+              }),
+        AddForm(
+          h,
+          { label: "Add a folder", for: h.id("path"), submit: M.SubmittedRoot() },
+          h.input
+            .id(h.id("path"))
+            .class(fieldClass("flex-1 font-mono"))
+            .attr("placeholder", "/home/stephan/projects")
+            .attr("autocomplete", "off")
+            .attr("autocapitalize", "none")
+            .attr("spellcheck", "false")
+            .value(model.path)
+            .on("input", ({ value }) => M.UpdatedPath({ value })),
+          Button(h, { label: model.busy ? "Adding…" : "Add folder", type: "submit" }).disabled(
+            model.busy || !draft.startsWith("/"),
           ),
+        ),
       ),
     )
   },
