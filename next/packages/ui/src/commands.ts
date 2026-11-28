@@ -610,3 +610,21 @@ export const OpenTab = Command.make("app/OpenTab", { args: { url: Schema.String 
     return Component.noop
   }),
 )
+
+/** An ask's own thread, made the first time: where its card's Open thread goes. */
+export const OpenAskThread = Command.make(
+  "app/OpenAskThread",
+  { args: { ask: Schema.String } },
+  ({ ask }) =>
+    Effect.promise(async () => {
+      const answer = await request("POST", `/api/chat/asks/${encodeURIComponent(ask)}/thread`)
+      const thread = answer.ok
+        ? (answer.body as { thread?: { id?: unknown; bot?: unknown } }).thread
+        : undefined
+      return typeof thread?.id === "string" && typeof thread.bot === "string"
+        ? AppMessage.GotAskThread({ bot: thread.bot, thread: thread.id })
+        : AppMessage.Noticed({
+            text: `The ask's thread did not open: ${answer.ok ? "lasso's answer made no sense" : answer.reason}`,
+          })
+    }),
+)

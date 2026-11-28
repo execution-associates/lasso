@@ -433,18 +433,10 @@ export const ThreadsFace = Html.component({
           List(
             h,
             { divided: true, hook: "threads-list min-h-0 flex-1 overflow-y-auto" },
-            Row(h, {
-              key: "session",
-              href: href(botRoute(bot)),
-              inset: "page",
-              here: h.props.thread === null,
-              hook: cx("thread thread-session", h.props.thread === null && "thread-on"),
-              title: "Session",
-              titleText: "Session",
-              titleTone: h.props.thread === null ? "strong" : "ink",
-              second: h.span.class("thread-last").children(`${bot}'s own conversation`),
-              secondTone: "muted",
-            }),
+            threads.length === 0 &&
+              h.li
+                .class("threads-empty px-page py-3 text-13 text-muted")
+                .children(model.threads === null ? "Reading the threads…" : "No threads yet."),
             ...threads.map((thread) => {
               const asked = asking(thread)
               const seen = model.activity[thread.id]

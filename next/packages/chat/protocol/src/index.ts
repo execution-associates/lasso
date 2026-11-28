@@ -154,6 +154,8 @@ export const Ask = Schema.Struct({
   created_at: Schema.String,
   updated_at: Schema.String,
   closed_at: Schema.optionalKey(Schema.String),
+  /** The ask's own thread, once someone opened it (`POST asks/:ask/thread`). */
+  discussion_thread_id: Schema.optionalKey(Schema.String),
 })
 export type Ask = typeof Ask.Type
 

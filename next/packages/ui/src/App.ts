@@ -46,6 +46,7 @@ import {
   agentOrderKey,
   LoadRemote,
   LoadUiState,
+  OpenAskThread,
   OpenTab,
   SaveUiState,
   SaveAgentDefaults,
@@ -122,6 +123,7 @@ import {
   type SettingsSection,
   settingsRoute,
   askRoute,
+  threadRoute,
 } from "./routes.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
@@ -1397,6 +1399,10 @@ export const App = Html.component({
           botSessionOnScreen(model) ?? agentOnScreen(model) ?? botTerminalOnScreen(model)
         return terminal ? $.run(LoadRemote.make({ address: terminal.address })) : $.model
       }
+      case "OpenedAskThread":
+        return $.run(OpenAskThread.make({ ask: message.ask }))
+      case "GotAskThread":
+        return $.set({ ...model, inbox: false }).run(go(threadRoute(message.bot, message.thread)))
       case "LoadedRemote":
         return model.remote[message.address] === message.url
           ? $.model
