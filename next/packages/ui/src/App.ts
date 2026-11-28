@@ -290,9 +290,9 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     })
   }
   const sections: ReadonlyArray<[SettingsSection, string]> = [
-    ["models", "Models: providers and naming"],
-    ["profiles", "Profiles"],
-    ["machines", "Machines: and the folders to look in for repositories"],
+    ["models", "Models: providers, profiles, subagents and fallbacks"],
+    ["agents", "Agents: repos directories and naming"],
+    ["machines", "Machines"],
     ["browsers", "Browsers"],
     ["appearance", "Appearance: themes and texture"],
     ["notifications", "Notifications"],
@@ -1895,8 +1895,13 @@ export const App = Html.component({
       case "PickedMode":
         return restyle({ ...model, appearance: { ...model.appearance, mode: message.mode } })
       case "CycledMode": {
-        const order = ["system", "light", "dark"] as const
-        const mode = order[(order.indexOf(model.appearance.mode) + 1) % 3]!
+        // From System, first to the opposite of what System shows now, so a
+        // click always changes the screen; then the other; then System again.
+        const shown = model.systemDark ? "dark" : "light"
+        const opposite = shown === "dark" ? "light" : "dark"
+        const current = model.appearance.mode
+        const mode =
+          current === "system" ? opposite : current === opposite ? shown : ("system" as const)
         return restyle(
           notice(
             { ...model, appearance: { ...model.appearance, mode } },

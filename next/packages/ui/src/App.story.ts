@@ -473,6 +473,30 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("a click from System goes first to the opposite of what System shows", () =>
+    Effect.gen(function* () {
+      for (const [dark, first, second] of [
+        [true, "light", "dark"],
+        [false, "dark", "light"],
+      ] as const) {
+        const s = yield* story()
+        const settle = () => {
+          while (s.pending.some((run) => run.command.name === RenderTexture.name))
+            s.resolve(RenderTexture, Component.noop)
+        }
+        s.send(AppMessage.ChangedSystemDark({ dark }))
+        settle()
+        const steps: Array<string> = []
+        for (let i = 0; i < 3; i += 1) {
+          s.send(AppMessage.CycledMode())
+          steps.push(s.model.appearance.mode)
+          settle()
+        }
+        assert.deepStrictEqual(steps, [first, second, "system"])
+      }
+    }),
+  )
+
   it.effect("cycles the appearance in memory while the server cannot keep it", () =>
     Effect.gen(function* () {
       const s = yield* story()
