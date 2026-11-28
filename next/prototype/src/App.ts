@@ -29,7 +29,9 @@ import type { Message } from "./domain/parley.ts"
 import { cannedReply, seed } from "./domain/seed.ts"
 import type { AgentDetail, Line, World } from "./domain/world.ts"
 import { AppMessage } from "./messages.ts"
-import { AppModel, draftOf } from "./model.ts"
+import { activeTheme, allThemes, AppModel, draftOf, prefsOf, themeById } from "./model.ts"
+import { drawGlow, drawGrain, STRENGTH } from "./domain/character.ts"
+import { builtInThemes, parseTheme, themeVars, type ThemeDef } from "./domain/themes.ts"
 import { cardRefs, currentQuestion } from "./now/Cards.ts"
 import { Creator, remembered as rememberedCreator } from "./now/Creator.ts"
 import { NowView } from "./now/Now.ts"
@@ -52,6 +54,53 @@ import { Menu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
 import { Rail, RailStrip, TabBar } from "./shell/Rail.ts"
 import { UsageFooter } from "./shell/Usage.ts"
+
+/** Draws the active theme's texture: the glow pools and the grain tile, as blob URLs for CSS. */
+export const RenderTexture = Command.make(
+  "app/RenderTexture",
+  {
+    args: {
+      key: Schema.String,
+      a: Schema.String,
+      b: Schema.String,
+      c: Schema.String,
+      light: Schema.Boolean,
+      k: Schema.Number,
+    },
+  },
+  ({ key, a, b, c, light, k }) =>
+    Effect.promise(async () => {
+      const [glow, grain] = await Promise.all([drawGlow(a, b, c, light, k), drawGrain(light, k)])
+      return AppMessage.TexturesDrawn({ key, glow, grain })
+    }),
+)
+
+/** Reads an imported theme's file. */
+export const ReadThemeFile = Command.make("app/ReadThemeFile", { args: { file: Schema.instanceOf(File) } }, ({ file }) =>
+  Effect.promise(async () => AppMessage.LaterThemeFileRead({ text: await file.text().catch(() => "") })),
+)
+
+/** What the texture images are drawn for: a change in any of it draws them again. */
+const textureKey = (model: AppModel): string => {
+  const theme = activeTheme(model)
+  return JSON.stringify([theme.id, theme.ansi.blue, theme.ansi.magenta, theme.ansi.yellow, theme.ui.panelBg, prefsOf(model, theme).texture])
+}
+
+/** The command that draws the texture for the model, when what is on screen is not already it. */
+const retexture = (model: AppModel) => {
+  const key = textureKey(model)
+  if (key === model.fx.key) return null
+  const theme = activeTheme(model)
+  const k = STRENGTH[prefsOf(model, theme).texture]
+  return RenderTexture.make({
+    key,
+    a: theme.ansi.blue,
+    b: theme.ansi.magenta,
+    c: theme.ansi.yellow,
+    light: theme.scheme === "light",
+    k,
+  })
+}
 
 /** Puts text on the clipboard where the browser allows it; a sandboxed frame may not. */
 export const CopyText = Command.make("app/CopyText", { args: { text: Schema.String } }, ({ text }) =>
@@ -220,6 +269,7 @@ const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
   const sections: ReadonlyArray<[SettingsSection, string]> = [
     ["models", "Models: profiles and providers"],
     ["machines", "Machines"],
+    ["appearance", "Appearance: themes and texture"],
     ["access", "Access: the front door"],
     ["notifications", "Notifications"],
     ["usage", "Usage footer"],
@@ -296,7 +346,7 @@ export const App = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    const start = $.set({
+    const initial: AppModel = {
       world: seed($.props.now),
       route: $.props.route,
       now: $.props.now,
@@ -324,6 +374,12 @@ export const App = Html.component({
       notice: null,
       creator: { open: false, kind: "git", preset: "", n: 0, opened: $.props.now },
       made: 100,
+      appearance: { mode: "system", light: "ocai", dark: "execution-associates", systemDark: true, prefs: {} },
+      customThemes: [],
+      fx: { key: "", glow: "", grain: "" },
+      themeCard: "execution-associates",
+      editingTheme: null,
+      importProblems: [],
       splits: {},
       focusedPane: null,
       drag: null,
@@ -335,9 +391,13 @@ export const App = Html.component({
       folded: {},
       noteHidden: false,
       help: false,
-    })
+    }
+    const start = $.set(initial)
     const tag = $.props.route._tag
-    return tag === "Home" || tag === "NotFound" ? start.run(replace(nowRoute)) : start
+    // The texture is drawn for the theme the page opens on; the device's scheme may change it a moment later.
+    const draw = retexture(initial)
+    const drawn = draw ? start.run(draw) : start
+    return tag === "Home" || tag === "NotFound" ? drawn.run(replace(nowRoute)) : drawn
   },
   update: ($, message) => {
     // A menu's choice acts on the model with the menu already gone.
@@ -1240,6 +1300,120 @@ export const App = Html.component({
         }
         return $.set(notice({ ...model, made, world: { ...world, jobs: [...world.jobs, job] } }, `Added ${message.name} to ${message.bot}.`))
       }
+      case "PickedMode":
+      case "CycledMode":
+      case "PickedSchemeTheme":
+      case "ChangedSystemDark":
+      case "PickedTexture":
+      case "PickedBackdrop":
+      case "ChangedDim":
+      case "EditedRole":
+      case "DeletedTheme": {
+        const a = model.appearance
+        const prefsFor = (id: string) => prefsOf(model, themeById(model, id))
+        const next: AppModel = (() => {
+          switch (message._tag) {
+            case "PickedMode":
+              return { ...model, appearance: { ...a, mode: message.mode } }
+            case "CycledMode": {
+              const order = ["system", "light", "dark"] as const
+              return { ...model, appearance: { ...a, mode: order[(order.indexOf(a.mode) + 1) % 3]! } }
+            }
+            case "PickedSchemeTheme":
+              return { ...model, appearance: message.scheme === "light" ? { ...a, light: message.id } : { ...a, dark: message.id } }
+            case "ChangedSystemDark":
+              return { ...model, appearance: { ...a, systemDark: message.dark } }
+            case "PickedTexture":
+              return { ...model, appearance: { ...a, prefs: { ...a.prefs, [message.id]: { ...prefsFor(message.id), texture: message.texture } } } }
+            case "PickedBackdrop":
+              return { ...model, appearance: { ...a, prefs: { ...a.prefs, [message.id]: { ...prefsFor(message.id), backdrop: message.backdrop } } } }
+            case "ChangedDim":
+              return {
+                ...model,
+                appearance: { ...a, prefs: { ...a.prefs, [message.id]: { ...prefsFor(message.id), dim: Math.min(0.95, Math.max(0, message.dim)) } } },
+              }
+            case "EditedRole":
+              return {
+                ...model,
+                customThemes: model.customThemes.map((theme) =>
+                  theme.id === message.id && /^#[0-9a-f]{6}$/i.test(message.value)
+                    ? { ...theme, ui: { ...theme.ui, [message.role]: message.value } }
+                    : theme,
+                ),
+              }
+            case "DeletedTheme": {
+              // A built-in cannot go; a scheme that used the deleted one falls back to its default.
+              if (builtInThemes.some((theme) => theme.id === message.id)) return model
+              return {
+                ...model,
+                customThemes: model.customThemes.filter((theme) => theme.id !== message.id),
+                appearance: {
+                  ...a,
+                  light: a.light === message.id ? "ocai" : a.light,
+                  dark: a.dark === message.id ? "execution-associates" : a.dark,
+                },
+                themeCard: model.themeCard === message.id ? "execution-associates" : model.themeCard,
+                editingTheme: model.editingTheme === message.id ? null : model.editingTheme,
+              }
+            }
+          }
+        })()
+        const draw = retexture(next)
+        const said =
+          message._tag === "CycledMode"
+            ? notice(next, `Appearance: ${next.appearance.mode === "system" ? "System" : next.appearance.mode === "light" ? "Light" : "Dark"}`)
+            : next
+        return draw ? $.set(said).run(draw) : $.set(said)
+      }
+      case "TexturesDrawn": {
+        // Older images are let go; a draw that was overtaken is dropped.
+        if (message.key !== textureKey(model) && model.fx.key !== "") {
+          for (const url of [message.glow, message.grain]) if (url) URL.revokeObjectURL(url)
+          return model
+        }
+        for (const url of [model.fx.glow, model.fx.grain]) if (url) URL.revokeObjectURL(url)
+        const next = { ...model, fx: { key: message.key, glow: message.glow, grain: message.grain } }
+        const draw = retexture(next)
+        return draw ? $.set(next).run(draw) : $.set(next)
+      }
+      case "SelectedThemeCard":
+        return $.set({ ...model, themeCard: message.id })
+      case "DuplicatedTheme": {
+        const source = themeById(model, message.id)
+        const taken = allThemes(model).map((theme) => theme.id)
+        let n = 1
+        while (taken.includes(`${source.id}-copy${n === 1 ? "" : `-${n}`}`)) n += 1
+        const id = `${source.id}-copy${n === 1 ? "" : `-${n}`}`
+        const copy: ThemeDef = { ...source, id, name: `${source.name} copy${n === 1 ? "" : ` ${n}`}`, builtIn: false }
+        return $.set({ ...model, customThemes: [...model.customThemes, copy], themeCard: id, editingTheme: id })
+      }
+      case "RenamedTheme":
+        return $.set({
+          ...model,
+          customThemes: model.customThemes.map((theme) => (theme.id === message.id ? { ...theme, name: message.name } : theme)),
+        })
+      case "ClosedThemeEditor":
+        return $.set({ ...model, editingTheme: null })
+      case "ImportedTheme":
+      case "LaterThemeFileRead": {
+        const text = message._tag === "ImportedTheme" ? draftOf(model, "import") : message.text
+        const parsed = parseTheme(text, allThemes(model).map((theme) => theme.id))
+        if (!parsed.ok) return $.set({ ...model, importProblems: parsed.problems, drafts: { ...model.drafts, import: text } })
+        return $.set(
+          notice(
+            {
+              ...model,
+              customThemes: [...model.customThemes, parsed.theme],
+              importProblems: [],
+              drafts: { ...model.drafts, import: "" },
+              themeCard: parsed.theme.id,
+            },
+            `Imported ${parsed.theme.name}.`,
+          ),
+        )
+      }
+      case "PickedThemeFile":
+        return $.run(ReadThemeFile.make({ file: message.file }))
       case "ClickedSignIn":
         // Lasso runs the OAuth flow and its callback; the mock signs in a moment later.
         return $.set(notice(model, `Signing ${message.bot} in to ${message.server} through lasso…`)).run(
@@ -1537,6 +1711,7 @@ export const App = Html.component({
       Stream.tick(every).pipe(Stream.map(() => AppMessage.Ticked({ now: Date.now() }))),
     ),
     HtmlSubscription.onMediaQuery("(max-width: 859.98px)", (narrow) => AppMessage.ChangedNarrow({ narrow })),
+    HtmlSubscription.onMediaQuery("(prefers-color-scheme: dark)", (dark) => AppMessage.ChangedSystemDark({ dark })),
     HtmlSubscription.onMediaQuery("(min-width: 1440px)", (on) => AppMessage.ChangedWide({ at: "1440", on })),
     HtmlSubscription.onMediaQuery("(min-width: 1248px)", (on) => AppMessage.ChangedWide({ at: "1248", on })),
     HtmlSubscription.shortcuts([
@@ -1550,6 +1725,8 @@ export const App = Html.component({
       // ⌘I is today's "New terminal…"; ⌘D splits the agent on screen.
       { key: "i", mod: true, whileTyping: true, whileModal: true, message: AppMessage.OpenedCreator({ kind: "terminal", path: "" }) },
       { key: "d", mod: true, whileTyping: true, message: AppMessage.PressedSplit() },
+      { key: "l", mod: true, shift: true, whileTyping: true, message: AppMessage.CycledMode() },
+      { key: "L", mod: true, shift: true, whileTyping: true, message: AppMessage.CycledMode() },
       { key: "Enter", mod: true, shift: true, whileTyping: true, message: AppMessage.PressedExpand() },
       // Now's keys, while Now is on screen and nothing covers it.
       ...(placeOf(model.route).kind === "now"
@@ -1616,7 +1793,25 @@ export const App = Html.component({
       }
     })()
     const inside = place.kind === "agent" || place.kind === "bot"
-    return h.div.class("app", !model.railOpen && "app-rail-closed", inside && "app-inside").children(
+    const theme = activeTheme(model)
+    const prefs = prefsOf(model, theme)
+    const wallpaper = prefs.backdrop === "none" ? undefined : theme.wallpapers.find((one) => one.id === prefs.backdrop)
+    const scrim = `color-mix(in srgb, ${theme.ui.panelBg} ${Math.round(prefs.dim * 100)}%, transparent)`
+    return h.div
+      .class("app", !model.railOpen && "app-rail-closed", inside && "app-inside")
+      .attr("data-theme", theme.id)
+      .attr("data-scheme", theme.scheme)
+      .attr("data-fx", prefs.texture === "off" || model.fx.grain === "" ? undefined : prefs.texture)
+      .attr("data-backdrop", wallpaper ? "on" : undefined)
+      .style({
+        ...themeVars(theme),
+        colorScheme: theme.scheme,
+        "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
+        "--fx-glow": model.fx.glow ? `url("${model.fx.glow}")` : "none",
+        "--fx-k": String(STRENGTH[prefs.texture] * (theme.scheme === "light" ? 0.6 : 1)),
+        backgroundImage: wallpaper ? `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.image}")` : undefined,
+      })
+      .children(
       model.railOpen ? Rail(h, model, place) : RailStrip(h, model),
       h.main.class("main").attr("id", "main").children(
         h.div.class("main-body").children(screen),

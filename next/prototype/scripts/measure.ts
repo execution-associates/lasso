@@ -11,7 +11,7 @@ const pct = (el) => (el ? Math.round((el.getBoundingClientRect().height / innerH
 const topOf = (el) => (el ? Math.round((el.getBoundingClientRect().top / innerHeight) * 100) : -1)
 async function run() {
   const out = { width: innerWidth, height: innerHeight }
-  location.hash = "#/agent/lasso-7"; await wait(500)
+  await wait(600); location.hash = "#/agent/lasso-7"; await wait(600)
   const term = document.querySelector(".term")
   out.agentTerminal = pct(term); out.agentTerminalTop = topOf(term)
   const dialog = document.querySelector(".td")

@@ -3,3 +3,4 @@ build
 !dist/
 dist/*
 !dist/lasso-prototype.html
+!dist/wallpapers/

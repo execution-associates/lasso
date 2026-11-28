@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { MenuAt } from "./shell/Menu.ts"
 import { AppRoute } from "./routes.ts"
 import { World } from "./domain/world.ts"
+import { builtInThemes, Texture, ThemeDef } from "./domain/themes.ts"
 
 /** A line at the foot of the screen about what just happened, with an undo when there is one. */
 export const Notice = Schema.Struct({
@@ -122,9 +123,45 @@ export const AppModel = Schema.Struct({
       height: Schema.Number,
     }),
   ),
+  /**
+   * Appearance: System, Light or Dark; the theme for each scheme; what the
+   * device's own scheme is now; and per theme, its texture, backdrop and dim.
+   * The real app keeps all but `systemDark` in ui_state on the server.
+   */
+  appearance: Schema.Struct({
+    mode: Schema.Literals(["system", "light", "dark"]),
+    light: Schema.String,
+    dark: Schema.String,
+    systemDark: Schema.Boolean,
+    prefs: Schema.Record(Schema.String, Schema.Struct({ texture: Texture, backdrop: Schema.String, dim: Schema.Number })),
+  }),
+  /** Themes the person imported or duplicated; here in memory, server-side in the real app. */
+  customThemes: Schema.Array(ThemeDef),
+  /** The texture images for the active theme, as blob URLs, and what they were drawn for. */
+  fx: Schema.Struct({ key: Schema.String, glow: Schema.String, grain: Schema.String }),
+  /** The theme whose card Settings › Appearance has open, and the custom one being edited. */
+  themeCard: Schema.String,
+  editingTheme: Schema.NullOr(Schema.String),
+  importProblems: Schema.Array(Schema.String),
   /** Counts everything the mock makes, so each gets a fresh id. */
   made: Schema.Number,
 })
 export type AppModel = typeof AppModel.Type
 
 export const draftOf = (model: AppModel, key: string): string => model.drafts[key] ?? ""
+
+export const allThemes = (model: AppModel): ReadonlyArray<ThemeDef> => [...builtInThemes, ...model.customThemes]
+
+export const themeById = (model: AppModel, id: string): ThemeDef =>
+  allThemes(model).find((theme) => theme.id === id) ?? builtInThemes[0]!
+
+/** The theme on screen: the mode's, with System following the device. */
+export const activeTheme = (model: AppModel): ThemeDef => {
+  const a = model.appearance
+  const dark = a.mode === "dark" || (a.mode === "system" && a.systemDark)
+  return themeById(model, dark ? a.dark : a.light)
+}
+
+/** A theme's texture, backdrop and dim: the person's choice, else the theme's defaults. */
+export const prefsOf = (model: AppModel, theme: ThemeDef) =>
+  model.appearance.prefs[theme.id] ?? { texture: theme.texture, backdrop: theme.backdrop, dim: theme.dim }

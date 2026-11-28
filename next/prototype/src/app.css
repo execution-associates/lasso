@@ -1,37 +1,74 @@
-/* Lasso, in EXA's One Evening: night only, square, structured by hairlines.
-   Peach is the one colour that means "you can act" or "this needs you".
-   Type scale: 11, 12, 13, 14, 16, 18, 22, plus the Now sentence and the
-   wordmark, which are the only Archivo left. */
+/* Lasso's chrome, painted from the active theme. App.ts sets the theme's
+   own tokens on .app from domain/themes.ts (the palettes of today's lasso:
+   src/theme.go); this block holds Execution Associates as the default and
+   derives every tint, rule and field from them, so a light theme flips with
+   no rule of its own. The accent is the one colour that means "you can act"
+   or "this needs you". Type scale: 11, 12, 13, 14, 16, 18, 22, plus the Now
+   sentence and the wordmark in the theme's display face. */
 
 :root {
   color-scheme: dark;
   --ink: #1b0a2c;
   --ink-deep: #12071f;
-  --stage: #0b0413;
-  --white: #fdf6fa;
-  --text: rgba(253, 246, 250, 0.86);
-  --muted: rgba(253, 246, 250, 0.68);
-  --rule: rgba(253, 246, 250, 0.14);
-  --faint: rgba(253, 246, 250, 0.16);
-  --input: rgba(253, 246, 250, 0.26);
-  --input-hover: rgba(253, 246, 250, 0.45);
-  --outline: rgba(253, 246, 250, 0.42);
-  --fill: rgba(253, 246, 250, 0.045);
-  --hover: rgba(253, 246, 250, 0.06);
-  --here: rgba(253, 246, 250, 0.1);
+  --panel: #240934;
+  --stage: #1b0a2c;
+  --fg: #ede4eb;
+  --white: #ede4eb;
+  --muted: #c9bdc9;
   --peach: #febe75;
-  --peach-tint: rgba(254, 190, 117, 0.12);
   --magenta: #dd519b;
-  --coral: #f78478;
-  --shadow: 0 30px 80px rgba(8, 3, 16, 0.6);
-  --display: "Archivo", "Helvetica Neue", Arial, sans-serif;
-  --sans: "Geist", ui-sans-serif, system-ui, sans-serif;
-  --mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --coral: #f2607a;
+  --good: #6fc7d1;
+  --warn: #febe75;
+  --diff-add: #febe75;
+  --diff-del: #f2607a;
+  --fx-ink: #0b0412;
+  --ansi-dim: #6b5a80;
+  --ansi-green: #7fd1a8;
+  --ansi-red: #f2607a;
+  --ansi-magenta: #dd519b;
+  --ansi-yellow: #febe75;
+  --ansi-blue: #8a8ff0;
+  --display: "Doto", "Space Grotesk", system-ui, sans-serif;
+  --sans: "Space Grotesk", "Geist", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --label: "Space Mono", "JetBrains Mono", ui-monospace, monospace;
   --rail: 240px;
   --bar: 46px;
   --footer: 32px;
   --tabbar: 56px;
   --pad: 16px;
+}
+
+/* Derived where the theme is set, so they follow it. */
+:root,
+.app {
+  --text: color-mix(in srgb, var(--fg) 92%, var(--ink));
+  --rule: color-mix(in srgb, var(--fg) 14%, transparent);
+  --faint: color-mix(in srgb, var(--fg) 16%, transparent);
+  --input: color-mix(in srgb, var(--fg) 30%, transparent);
+  --input-hover: color-mix(in srgb, var(--fg) 50%, transparent);
+  --outline: color-mix(in srgb, var(--fg) 45%, transparent);
+  --fill: color-mix(in srgb, var(--fg) 4.5%, transparent);
+  --hover: color-mix(in srgb, var(--fg) 6%, transparent);
+  --here: color-mix(in srgb, var(--fg) 10%, transparent);
+  --peach-tint: color-mix(in srgb, var(--peach) 12%, transparent);
+  --shadow: 0 30px 80px -20px color-mix(in srgb, var(--fx-ink) 60%, transparent);
+}
+
+.app {
+  background-color: var(--ink);
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+  color: var(--text);
+  font-family: var(--sans);
+  caret-color: var(--peach);
+}
+
+.app ::selection {
+  background: var(--peach);
+  color: var(--ink);
 }
 
 *,
@@ -155,7 +192,7 @@ kbd {
 }
 
 .label {
-  font-family: var(--mono);
+  font-family: var(--label);
   font-size: 11px;
   letter-spacing: 0.06em;
   color: var(--muted);
@@ -366,7 +403,7 @@ kbd {
 .tag-kind {
   text-transform: uppercase;
   color: var(--peach);
-  border-color: rgba(254, 190, 117, 0.45);
+  border-color: color-mix(in srgb, var(--peach) 45%, transparent);
 }
 
 .tag-on {
@@ -431,7 +468,7 @@ kbd {
 .field::placeholder,
 textarea::placeholder,
 input::placeholder {
-  color: rgba(253, 246, 250, 0.6);
+  color: color-mix(in srgb, var(--fg) 60%, transparent);
 }
 
 .field:hover {
@@ -1190,7 +1227,7 @@ textarea.field {
 }
 
 .tb {
-  border: 1px solid rgba(253, 246, 250, 0.3);
+  border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent);
   padding: 6px 12px;
   margin-bottom: 14px;
   max-width: 72ch;
@@ -1256,7 +1293,7 @@ textarea.field {
 }
 
 .tl-prompt {
-  background: rgba(253, 246, 250, 0.06);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
   padding: 3px 8px 3px 0;
 }
 
@@ -1370,7 +1407,7 @@ textarea.field {
 }
 
 .td-body:first-of-type {
-  background: rgba(253, 246, 250, 0.05);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
   padding: 2px 8px;
   margin: 6px 0;
 }
@@ -1575,24 +1612,24 @@ textarea.field {
 }
 
 .diff-add {
-  background: rgba(254, 190, 117, 0.12);
+  background: color-mix(in srgb, var(--diff-add) 14%, transparent);
 }
 
 .diff-add .diff-gutter {
-  color: var(--peach);
+  color: var(--diff-add);
 }
 
 .diff-del {
-  background: rgba(247, 132, 120, 0.12);
+  background: color-mix(in srgb, var(--diff-del) 14%, transparent);
 }
 
 .diff-del .diff-gutter {
-  color: var(--coral);
+  color: var(--diff-del);
 }
 
 .diff-hunk .diff-code {
   color: var(--muted);
-  background: rgba(253, 246, 250, 0.04);
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
 }
 
 .changes-empty {
@@ -1677,7 +1714,7 @@ textarea.field {
 
 .msg-person {
   align-self: flex-end;
-  background: rgba(253, 246, 250, 0.07);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
   border: 1px solid var(--rule);
   padding: 7px 12px 9px;
 }
@@ -1834,7 +1871,7 @@ textarea.field {
   position: absolute;
   inset: 0;
   z-index: 5;
-  background: rgba(8, 3, 16, 0.5);
+  background: color-mix(in srgb, var(--fx-ink) 50%, transparent);
 }
 
 @container main (min-width: 1000px) {
@@ -2028,7 +2065,7 @@ textarea.field {
 
 .card-inline {
   background: transparent;
-  border-color: rgba(254, 190, 117, 0.5);
+  border-color: color-mix(in srgb, var(--peach) 50%, transparent);
 }
 
 .card-head {
@@ -2194,7 +2231,7 @@ a.card-who:hover .card-who-name {
 }
 
 .chip-primary .chip-key {
-  border-color: rgba(27, 10, 44, 0.5);
+  border-color: color-mix(in srgb, var(--ink) 50%, transparent);
 }
 
 .chip-key {
@@ -2840,7 +2877,7 @@ a.card-who:hover .card-who-name {
 }
 
 .profile-on {
-  border-color: rgba(253, 246, 250, 0.4);
+  border-color: color-mix(in srgb, var(--fg) 40%, transparent);
 }
 
 .profile-head {
@@ -3016,7 +3053,7 @@ a.card-who:hover .card-who-name {
 
 .cell-on {
   background: var(--here);
-  border-color: rgba(253, 246, 250, 0.35);
+  border-color: color-mix(in srgb, var(--fg) 35%, transparent);
   color: var(--white);
 }
 
@@ -3121,7 +3158,7 @@ a.card-who:hover .card-who-name {
 .palette::backdrop,
 .confirm::backdrop,
 .help::backdrop {
-  background: rgba(8, 3, 16, 0.6);
+  background: color-mix(in srgb, var(--fx-ink) 60%, transparent);
 }
 
 .palette-field {
@@ -3372,7 +3409,7 @@ a.card-who:hover .card-who-name {
   display: inline-block;
   width: 34px;
   height: 6px;
-  background: rgba(253, 246, 250, 0.12);
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
   overflow: hidden;
 }
 
@@ -3975,7 +4012,7 @@ a.card-who:hover .card-who-name {
 }
 
 .creator::backdrop {
-  background: rgba(8, 3, 16, 0.6);
+  background: color-mix(in srgb, var(--fx-ink) 60%, transparent);
 }
 
 .creator-form {
@@ -4150,7 +4187,7 @@ a.card-who:hover .card-who-name {
   width: 6px;
   height: 6px;
   margin-left: 1px;
-  box-shadow: inset 0 0 0 1px rgba(253, 246, 250, 0.5);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 50%, transparent);
 }
 
 .row-terminal .row-title {
@@ -4853,4 +4890,453 @@ a.card-who:hover .card-who-name {
   .inline-confirm {
     margin-left: 0;
   }
+}
+
+/* ------------------------------------------------------- texture and backdrop */
+
+/* Grounds carry the grain and the light pools, fixed to the viewport so they
+   read as one field (lasso's fx.css). Plates (the terminal, the chat, cards,
+   dialogs, menus) never do: what is read sits on a clean surface. */
+.app[data-fx] :is(.rail, .rail-strip, .usage, .tabbar, .view-now, .view-page, .view-list, .work-scroll) {
+  position: relative;
+  isolation: isolate;
+}
+
+.app[data-fx] :is(.rail, .rail-strip, .usage, .tabbar, .view-now, .view-page, .view-list, .work-scroll)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--fx-grain, none), var(--fx-glow, none);
+  background-size:
+    256px 256px,
+    100vw 100vh;
+  background-repeat: repeat, no-repeat;
+  background-attachment: fixed, fixed;
+  image-rendering: pixelated;
+}
+
+.app[data-fx="subtle"] :is(.rail, .rail-strip, .usage, .tabbar, .view-now, .view-page, .view-list, .work-scroll)::before {
+  opacity: 0.8;
+}
+
+/* Plates: a faint wash of the theme's own colours (lasso's palette shading), never grain. */
+.app[data-fx] :is(.card, .menu, .palette, .confirm, .help, .creator, .composer-list, .env-form, .invite-link, .jobform) {
+  background-image:
+    radial-gradient(90% 70% at 100% 0%, color-mix(in srgb, var(--ansi-yellow) calc(var(--fx-k) * 5%), transparent), transparent 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--fg) calc(var(--fx-k) * 3%), transparent), transparent 45%);
+}
+
+/* A backdrop shows through the grounds, dimmed by the scrim App.ts lays over it;
+   reading surfaces keep a solid-enough plate of their own. */
+.app[data-backdrop] .main-body,
+.app[data-backdrop] .bar,
+.app[data-backdrop] .chat,
+.app[data-backdrop] .changes {
+  background-color: transparent;
+}
+
+.app[data-backdrop] :is(.rail, .rail-strip, .usage, .tabbar) {
+  background-color: color-mix(in srgb, var(--ink-deep) 88%, transparent);
+}
+
+.app[data-backdrop] .bar {
+  background-color: color-mix(in srgb, var(--ink) 72%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+.app[data-backdrop] .term {
+  background-color: color-mix(in srgb, var(--stage) 84%, transparent);
+}
+
+.app[data-backdrop] .msgs-scroll,
+.app[data-backdrop] .threads {
+  background-color: color-mix(in srgb, var(--ink) 80%, transparent);
+}
+
+.app[data-backdrop] :is(.lines, .table-wrap, .plain-list, .env-list, .dl, .profiles, .now-head, .list-head, .section-head) {
+  background-color: color-mix(in srgb, var(--ink) 62%, transparent);
+}
+
+/* The terminals draw with the theme's ANSI colours. */
+.tl-ok .tl-mark,
+.tl-ok .tl-text {
+  color: var(--ansi-green);
+}
+
+.tl-err .tl-text {
+  color: var(--ansi-red);
+}
+
+.tl-star {
+  color: var(--ansi-magenta);
+}
+
+.tl-tool .tl-mark {
+  color: var(--ansi-dim);
+}
+
+/* -------------------------------------------------------------- appearance */
+
+.mode-glyph {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+}
+
+.mode-toggle[data-mode="light"] .mode-glyph {
+  background: transparent;
+}
+
+.mode-toggle[data-mode="dark"] .mode-glyph {
+  background: currentColor;
+}
+
+.rail-foot .mode-toggle {
+  margin-right: 4px;
+}
+
+.appearance-modes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 20px;
+  margin-top: 12px;
+}
+
+.seg-large {
+  height: 32px;
+}
+
+.seg button.seg-item {
+  background: none;
+  border: none;
+  border-left: 1px solid var(--faint);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.seg button.seg-item:first-child {
+  border-left: none;
+}
+
+.seg button.seg-on {
+  background: var(--here);
+  color: var(--white);
+}
+
+.appearance-pick {
+  display: grid;
+}
+
+.theme-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.theme-card {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  background: transparent;
+  border: 1px solid var(--faint);
+  color: var(--text);
+  text-align: left;
+}
+
+.theme-card:hover {
+  border-color: var(--outline);
+}
+
+.theme-card-on {
+  border-color: var(--peach);
+}
+
+.theme-card-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--white);
+}
+
+.theme-card-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* A theme drawn small in its own colours. */
+.preview {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30% 1fr;
+  height: 130px;
+  background-color: var(--ink);
+  background-size: cover;
+  background-position: center;
+  color: var(--fg);
+  overflow: hidden;
+  border: 1px solid var(--rule);
+}
+
+.preview-live::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: var(--fx-grain, none);
+  background-size: 256px 256px;
+}
+
+.preview-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 6px;
+  background: color-mix(in srgb, var(--ink-deep) 90%, transparent);
+  border-right: 1px solid var(--rule);
+}
+
+.preview-word {
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--white);
+}
+
+.preview-row {
+  height: 5px;
+  width: 80%;
+  background: color-mix(in srgb, var(--fg) 30%, transparent);
+}
+
+.preview-row-on {
+  background: color-mix(in srgb, var(--fg) 70%, transparent);
+}
+
+.preview-row-asks {
+  background: var(--peach);
+  width: 60%;
+}
+
+.preview-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  min-width: 0;
+}
+
+.preview-title {
+  font-family: var(--display);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--white);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.preview-card {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  background: var(--ink-deep);
+  border: 1px solid var(--faint);
+}
+
+.preview-line {
+  height: 4px;
+  background: color-mix(in srgb, var(--fg) 55%, transparent);
+}
+
+.preview-line-short {
+  width: 60%;
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+
+.preview-chips {
+  display: flex;
+  gap: 4px;
+}
+
+.preview-chip-primary,
+.preview-chip {
+  width: 26px;
+  height: 8px;
+  border: 1px solid var(--outline);
+}
+
+.preview-chip-primary {
+  background: var(--white);
+}
+
+.preview-term {
+  display: flex;
+  gap: 3px;
+  padding: 5px 6px;
+  margin-top: auto;
+  background: var(--stage);
+  border: 1px solid var(--rule);
+}
+
+.preview-ansi {
+  width: 10px;
+  height: 6px;
+}
+
+.contrast {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 8px 0 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ratio-low {
+  color: var(--coral);
+}
+
+.texture-hint {
+  display: block;
+  margin-top: 4px;
+}
+
+.backdrops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.backdrop {
+  width: 96px;
+  height: 56px;
+  border: 1px solid var(--faint);
+  background-color: var(--fill);
+  background-size: cover;
+  background-position: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.backdrop:hover {
+  border-color: var(--outline);
+}
+
+.backdrop-on {
+  outline: 2px solid var(--peach);
+  outline-offset: 2px;
+}
+
+.dim-row {
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.dim {
+  width: 200px;
+  accent-color: var(--peach);
+}
+
+.theme-editor {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: var(--ink-deep);
+  border: 1px solid var(--faint);
+}
+
+.theme-editor-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 320px) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.theme-editor-head .field-label {
+  margin: 0;
+}
+
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 8px 16px;
+}
+
+.swatch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.swatch-input {
+  width: 34px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--outline);
+  background: none;
+  cursor: pointer;
+}
+
+.swatch-text {
+  display: grid;
+  font-size: 13px;
+}
+
+.theme-json {
+  margin-top: 12px;
+}
+
+.theme-json summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.theme-json-field {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.theme-import {
+  display: grid;
+  gap: 8px;
+  max-width: 720px;
+}
+
+.import-problems {
+  list-style: square;
+  padding-left: 1.2em;
+  color: var(--coral);
+  font-size: 13px;
+}
+
+.file-button {
+  cursor: pointer;
+}
+
+.file-button:focus-within {
+  outline: 2px solid var(--peach);
+  outline-offset: 2px;
+}
+
+@media (max-width: 859.98px) {
+  .theme-editor-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Fields over a backdrop get a plate of their own, so what is typed reads. */
+.app[data-backdrop] :is(.field, .compose-box, .jump, .composer-box) {
+  background-color: color-mix(in srgb, var(--ink) 94%, var(--fg));
 }

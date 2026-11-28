@@ -16,7 +16,7 @@ if (/\uFFFD/.test(css)) throw new Error("the stylesheet holds U+FFFD")
 if (/<\/style/i.test(css)) throw new Error("the stylesheet holds </style")
 
 const fonts =
-  "https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Geist:wght@300..600&family=Geist+Mono:wght@400;500&display=swap"
+  "https://fonts.googleapis.com/css2?family=Doto:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@300..700&family=Space+Mono:wght@400;700&display=swap"
 
 const html = `<title>Lasso prototype</title>
 <meta name="claude:viewport-fit-sides" content="cover">

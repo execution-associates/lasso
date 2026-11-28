@@ -12,10 +12,13 @@ rm -rf shots && mkdir -p shots build
   cat dist/lasso-prototype.html
   printf '</body></html>'
 } > build/preview.html
+rm -rf build/wallpapers && cp -r dist/wallpapers build/wallpapers
 page="file://$PWD/build/preview.html"
+# The device's scheme decides System's theme: dark is Execution Associates, light Orange County AI.
+scheme=(--blink-settings=preferredColorScheme=0)
 
 shot() { # name route width height
-  "$chrome" --headless --no-sandbox --disable-gpu --hide-scrollbars --force-device-scale-factor=1 \
+  "$chrome" --headless --no-sandbox --disable-gpu --hide-scrollbars --force-device-scale-factor=1 "${scheme[@]}" \
     --window-size="$3,$4" --virtual-time-budget=5000 --screenshot="shots/$1.png" "$page#$2" >/dev/null 2>&1
 }
 
@@ -26,11 +29,25 @@ for size in "1440 900 1440" "1000 800 1000" "400 860 400"; do
     shot "${view%%:*}-$3" "${view#*:}" "$1" "$2"
   done
 done
+# Both themes: Now, an agent, a bot's chat and Settings › Appearance, in light (OCAI) and dark (EXA).
+for theme in "dark 0" "light 1"; do
+  set -- $theme
+  scheme=(--blink-settings=preferredColorScheme=$2)
+  for size in "1440 900 1440" "400 860 400"; do
+    set -- $1 $size
+    for view in now:/now agent:/agent/lasso-7 bot-chat:/bot/jessica/threads appearance:/settings/appearance; do
+      shot "theme-$1-${view%%:*}-$4" "${view#*:}" "$2" "$3"
+    done
+    set -- $1
+  done
+done
+scheme=(--blink-settings=preferredColorScheme=0)
+
 # A child expanded over the work area: a double click on its strip.
 sed 's#</body></html>#<script>setTimeout(()=>{const s=document.querySelector(".split .pane-strip");if(s)s.dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))},900)</script></body></html>#' build/preview.html > build/expanded.html
 for size in "1440 900 1440" "1000 800 1000"; do
   set -- $size
-  "$chrome" --headless --no-sandbox --disable-gpu --hide-scrollbars --force-device-scale-factor=1 \
+  "$chrome" --headless --no-sandbox --disable-gpu --hide-scrollbars --force-device-scale-factor=1 "${scheme[@]}" \
     --window-size="$1,$2" --virtual-time-budget=5000 --screenshot="shots/agent-expanded-$3.png" "file://$PWD/build/expanded.html#/agent/lasso-7" >/dev/null 2>&1
 done
 
@@ -38,7 +55,7 @@ done
 sed 's#</body></html>#<script>setTimeout(()=>document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"o",ctrlKey:true,bubbles:true,cancelable:true})),900)</script></body></html>#' build/preview.html > build/creator.html
 for size in "1440 900 1440" "1000 800 1000" "400 860 400"; do
   set -- $size
-  "$chrome" --headless --no-sandbox --disable-gpu --hide-scrollbars --force-device-scale-factor=1 \
+  "$chrome" --headless --no-sandbox --disable-gpu --hide-scrollbars --force-device-scale-factor=1 "${scheme[@]}" \
     --window-size="$1,$2" --virtual-time-budget=5000 --screenshot="shots/new-agent-$3.png" "file://$PWD/build/creator.html#/now" >/dev/null 2>&1
 done
 ls shots | wc -l
