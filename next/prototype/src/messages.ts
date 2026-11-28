@@ -109,6 +109,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** On a phone one pane shows at a time: 0 is the agent, then its children. */
   PickedPane: { id: Schema.String, pane: Schema.Number },
   ConfirmedCloseOnly: { id: Schema.String },
+  /** Expand a pane over the work area, or restore the split: the strip's control, a double click, Esc, ⌘⇧Enter. */
+  ToggledPaneExpand: { id: Schema.String, address: Schema.String },
+  RestoredSplit: { id: Schema.String },
+  FocusedPane: { address: Schema.String },
+  PressedExpand: {},
   LaterFinishedTurn: { address: Schema.String },
   UpdatedDraft: { key: Schema.String, value: Schema.String },
   SentToAgent: { id: Schema.String },

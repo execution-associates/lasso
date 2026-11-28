@@ -4474,3 +4474,112 @@ a.card-who:hover .card-who-name {
     display: none;
   }
 }
+
+/* ------------------------------------------------------------ expanded split */
+
+.glyph-expand {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+}
+
+.glyph-restore {
+  position: relative;
+  width: 10px;
+  height: 10px;
+}
+
+.glyph-restore::before,
+.glyph-restore::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid currentColor;
+}
+
+.glyph-restore::before {
+  right: 0;
+  top: 0;
+}
+
+.glyph-restore::after {
+  left: 0;
+  bottom: 0;
+  background: var(--ink-deep);
+}
+
+.pane-back {
+  flex: none;
+  max-width: 40%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 6px 0 2px;
+  margin-left: -6px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pane-back::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-left: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.pane-back:hover {
+  color: var(--peach);
+}
+
+.split-main {
+  flex-direction: column;
+}
+
+.split-main > .term {
+  flex: 1;
+}
+
+/* Expanded: one pane fills the work area; the rest stay mounted, hidden. */
+.split-expanded > .split-divider,
+.split-expanded .pane-tabs,
+.split-expanded .pane:not(.pane-expanded) {
+  display: none;
+}
+
+.split-expanded:not(.split-parent-expanded) > .split-main {
+  display: none;
+}
+
+.split-parent-expanded > .split-kids {
+  display: none;
+}
+
+.split-expanded > .pane-expanded,
+.split-expanded > .split-main.pane-expanded {
+  flex: 1 1 100% !important;
+}
+
+.split-expanded:not(.split-parent-expanded) > .split-kids {
+  flex: 1 1 100%;
+}
+
+.split-expanded .pane-expanded + .pane {
+  border: none;
+}
+
+@media (max-width: 859.98px) {
+  .pane-expand {
+    display: none;
+  }
+}

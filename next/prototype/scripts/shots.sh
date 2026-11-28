@@ -26,6 +26,14 @@ for size in "1440 900 1440" "1000 800 1000" "400 860 400"; do
     shot "${view%%:*}-$3" "${view#*:}" "$1" "$2"
   done
 done
+# A child expanded over the work area: a double click on its strip.
+sed 's#</body></html>#<script>setTimeout(()=>{const s=document.querySelector(".split .pane-strip");if(s)s.dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))},900)</script></body></html>#' build/preview.html > build/expanded.html
+for size in "1440 900 1440" "1000 800 1000"; do
+  set -- $size
+  "$chrome" --headless --no-sandbox --disable-gpu --hide-scrollbars --force-device-scale-factor=1 \
+    --window-size="$1,$2" --virtual-time-budget=5000 --screenshot="shots/agent-expanded-$3.png" "file://$PWD/build/expanded.html#/agent/lasso-7" >/dev/null 2>&1
+done
+
 # The new-agent dialog, opened with Ctrl+O after the app has drawn.
 sed 's#</body></html>#<script>setTimeout(()=>document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"o",ctrlKey:true,bubbles:true,cancelable:true})),900)</script></body></html>#' build/preview.html > build/creator.html
 for size in "1440 900 1440" "1000 800 1000" "400 860 400"; do

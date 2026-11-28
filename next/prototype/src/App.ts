@@ -110,10 +110,13 @@ const childTerminal = (parent: Terminal, address: string, name: string, command:
 const arrange = (
   model: AppModel,
   id: string,
-  change: Partial<{ size: number; tab: number; pane: number }>,
+  change: Partial<{ size: number; tab: number; pane: number; expanded: string | null }>,
 ): AppModel => ({
   ...model,
-  splits: { ...model.splits, [id]: { size: shownDefault(model), tab: 0, pane: 0, ...model.splits[id], ...change } },
+  splits: {
+    ...model.splits,
+    [id]: { size: shownDefault(model), tab: 0, pane: 0, expanded: null, ...model.splits[id], ...change },
+  },
 })
 
 /** The split size an agent shows before it is moved: the same rule the view draws by (Splits.ts). */
@@ -310,6 +313,7 @@ export const App = Html.component({
       creator: { open: false, kind: "git", preset: "", n: 0, opened: $.props.now },
       made: 100,
       splits: {},
+      focusedPane: null,
       drag: null,
       atLeast1440: false,
       atLeast1248: false,
@@ -661,7 +665,32 @@ export const App = Html.component({
       case "ClosedChild": {
         const child = world.terminals.find((t) => t.address === message.address)
         if (!child) return model
-        return $.set(notice({ ...model, world: withoutTerminal(world, child.address) }, `Closed ${titleOf(child)}.`, world))
+        const parent = world.terminals.find((t) => t.address === parentOf(child))
+        // Closing the expanded child brings the split back.
+        const restored =
+          parent && model.splits[idOf(parent)]?.expanded === child.address ? arrange(model, idOf(parent), { expanded: null }) : model
+        return $.set(notice({ ...restored, world: withoutTerminal(world, child.address) }, `Closed ${titleOf(child)}.`, world))
+      }
+      case "ToggledPaneExpand": {
+        const now = model.splits[message.id]?.expanded ?? null
+        return $.set(arrange(model, message.id, { expanded: now === message.address ? null : message.address }))
+      }
+      case "RestoredSplit":
+        return $.set(arrange(model, message.id, { expanded: null }))
+      case "FocusedPane":
+        return model.focusedPane === message.address ? model : $.set({ ...model, focusedPane: message.address })
+      case "PressedExpand": {
+        const place = placeOf(model.route)
+        if (place.kind !== "agent" || model.narrow) return model
+        const parent = agentById(world, place.id)
+        if (!parent) return model
+        const kids = childrenOf(world, parent.address)
+        if (kids.length === 0) return model
+        const expanded = model.splits[place.id]?.expanded ?? null
+        if (expanded !== null) return $.set(arrange(model, place.id, { expanded: null }))
+        const focused = model.focusedPane
+        const target = kids.some((kid) => kid.address === focused) ? focused! : parent.address
+        return $.set(arrange(model, place.id, { expanded: target }))
       }
       case "LaterAgentSpawned": {
         const parent = world.terminals.find((t) => t.address === message.address)
@@ -1323,6 +1352,7 @@ export const App = Html.component({
       // ⌘I is today's "New terminal…"; ⌘D splits the agent on screen.
       { key: "i", mod: true, whileTyping: true, whileModal: true, message: AppMessage.OpenedCreator({ kind: "terminal", path: "" }) },
       { key: "d", mod: true, whileTyping: true, message: AppMessage.PressedSplit() },
+      { key: "Enter", mod: true, shift: true, whileTyping: true, message: AppMessage.PressedExpand() },
       // Now's keys, while Now is on screen and nothing covers it.
       ...(placeOf(model.route).kind === "now"
         ? [
