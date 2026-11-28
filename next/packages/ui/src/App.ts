@@ -47,7 +47,6 @@ import {
 import { PLATE, STRENGTH } from "./domain/character.ts"
 import {
   agentById,
-  agents,
   attention,
   rowTitleOf,
   runningAgents,
@@ -70,6 +69,7 @@ import {
   unseen,
   waiting,
   whereOf,
+  reachOf,
 } from "./domain/fleet.ts"
 import { ago } from "./domain/time.ts"
 import { openAsks, withAsk, withOpenAsks } from "./domain/parley.ts"
@@ -2162,6 +2162,7 @@ export const App = Html.component({
               asks: world.asks,
               state: botState(world, bot),
               where: whereOf(bot, world.core),
+              reach: reachOf(bot.machine, world.machines),
               narrow: model.narrow,
               threadsOpen: model.threadsOpen,
               now: model.now,
@@ -2290,7 +2291,7 @@ export const App = Html.component({
                 },
                 ...world.machines.map((machine) => ({
                   name: machine.name,
-                  label: machine.via ? `${machine.name} (sandbox)` : machine.name,
+                  label: machine.name,
                   ready: machine.state === "connected",
                 })),
               ],

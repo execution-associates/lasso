@@ -1,8 +1,7 @@
 // A bot's skills: the folders under its own `.claude/skills/`, each with a
 // SKILL.md whose frontmatter names and describes it. Read only; a skill is
 // made or changed by writing its folder.
-import { readdir, readFile } from "node:fs/promises"
-import { join } from "node:path"
+import type { BotFolder } from "./folder.ts"
 
 export interface Skill {
   readonly name: string
@@ -52,16 +51,15 @@ export function frontmatter(text: string): Record<string, string> {
 }
 
 /** The skills in a folder's `.claude/skills/`, by name. */
-export async function listSkills(folder: string): Promise<ReadonlyArray<Skill>> {
-  const root = join(folder, ".claude", "skills")
-  const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
+export async function listSkills(folder: BotFolder): Promise<ReadonlyArray<Skill>> {
+  const root = ".claude/skills"
   const skills: Array<Skill> = []
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith(".")) continue
-    const text = await readFile(join(root, entry.name, "SKILL.md"), "utf8").catch(() => undefined)
+  for (const entry of await folder.folders(root)) {
+    if (entry.startsWith(".")) continue
+    const text = await folder.read(`${root}/${entry}/SKILL.md`)
     if (text === undefined) continue
     const meta = frontmatter(text.slice(0, 64 * 1024))
-    skills.push({ name: meta.name || entry.name, description: meta.description ?? "" })
+    skills.push({ name: meta.name || entry, description: meta.description ?? "" })
   }
   return skills.toSorted((a, b) => a.name.localeCompare(b.name))
 }

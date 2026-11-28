@@ -26,8 +26,9 @@ a door on lasso's server so its token never reaches a browser.
   - `actions.ts`, `api.ts`: every `/api` route as an action with one schema,
     served both as the route and as an MCP tool on `/mcp` (`mcp.ts`); parley's
     person actions are tools too.
-  - `bots.ts`, `sandboxes.ts`: bots and the supervisor that keeps them running;
-    a bot's isb sandbox.
+  - `bots.ts`, `folder.ts`: bots and the supervisor that keeps them running;
+    a bot's folder on whichever machine it runs (here, or another machine
+    herdr-core reaches over ssh, through its `machine.exec`).
   - `fnox.ts`, `botmcp.ts`: a bot's environment, its folder's fnox store (its
     own age key, values on stdin, the session under `fnox exec`); its MCP
     servers, its `.mcp.json`, where a credential is a `${NAME}` of its store.
@@ -145,7 +146,7 @@ All from the environment.
 | `LASSO_CHECKOUTS_DIR`                   | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                  |
 | `LASSO_PROJECT_ROOTS`                   | folders searched for repositories, colon-separated (default `~/projects`)                                                  |
 | `LASSO_MODELS_FILE`                     | the model settings file (default `~/.config/lasso/models.json`)                                                            |
-| `LASSO_LISTEN_BOTS`                     | a loopback listener serving only what bots reach with their own token; the port forwarded into bots' sandboxes             |
+| `LASSO_LISTEN_BOTS`                     | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward` |
 | `LASSO_RELAY`                           | the `parley-relay` bots run (default: beside the binary, else `dist/parley-relay`)                                         |
 | `LASSO_ADMIN_PERSON`                    | the parley person the administrator is, by id or name, when several people own bots                                        |
 | `LASSO_VAPID_SUBJECT`                   | the contact Web Push services are given, a `mailto:` or `https:` URL                                                       |

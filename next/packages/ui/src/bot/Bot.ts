@@ -8,15 +8,7 @@ import { parleyEvents } from "../parley/stream.ts"
 import { ThreadsFace } from "../parley/ThreadsFace.ts"
 import { AppRoute, BotTab, botRoute, botsRoute, href } from "../routes.ts"
 import { TerminalPane } from "../terminal/TerminalPane.ts"
-import {
-  connectBot,
-  deleteBot,
-  loadParleyBots,
-  moveToSandbox,
-  saveBot,
-  specOf,
-  startBot,
-} from "./client.ts"
+import { connectBot, deleteBot, loadParleyBots, saveBot, specOf, startBot } from "./client.ts"
 import { Button } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { fieldClass } from "../ui/Field.ts"
@@ -45,9 +37,6 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   ToggledOwnMcp: { on: Schema.Boolean },
   ToggledAutostart: { on: Schema.Boolean },
   PickedProfile: { value: Schema.String },
-  ClickedMove: {},
-  ClickedCancelMove: {},
-  ClickedConfirmMove: {},
   CompletedSaveBot: { text: Schema.String, reason: Schema.NullOr(Schema.String) },
   ClickedDelete: {},
   ClickedKeep: {},
@@ -109,17 +98,6 @@ export const StartBot = Command.make(
     }),
 )
 
-/** Moves a bot on this machine into its own sandbox (move_bot_to_sandbox). */
-export const MoveBot = Command.make("bot/MoveBot", { args: { name: Schema.String } }, ({ name }) =>
-  Effect.promise(async () => {
-    const done = await moveToSandbox(name)
-    return BotPageMessage.CompletedSaveBot({
-      text: `${name} moves into lasso-bot-${name}.`,
-      reason: done.ok ? null : done.reason,
-    })
-  }),
-)
-
 /** Saves the bot's whole spec; `text` is what to say once it is saved. */
 export const SaveBot = Command.make(
   "bot/SaveBot",
@@ -151,8 +129,10 @@ const BotPageProps = Schema.Struct({
   /** The asks the shell holds: open, or dropped a moment ago. */
   asks: Schema.Array(Ask),
   state: BotState,
-  /** Where it runs, in words. */
+  /** Where it runs, in words: its machine's name. */
   where: Schema.String,
+  /** How lasso reaches that machine (`via ssh eba-box`); null for this machine. */
+  reach: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** The phone layout: the tabs move into the ⋯ menu and the threads into a drawer. */
   narrow: Schema.Boolean,
   threadsOpen: Schema.Boolean,
@@ -172,8 +152,8 @@ const BotPageModel = Schema.Struct({
   starting: Schema.Boolean,
   /** The settings on their way to the server, shown meanwhile. */
   saving: Schema.NullOr(BotSpec),
-  /** Waiting for the second press: moving into a sandbox, or deleting. */
-  confirming: Schema.NullOr(Schema.Literals(["move", "delete"])),
+  /** Waiting for the second press before deleting. */
+  confirming: Schema.NullOr(Schema.Literals(["delete"])),
   error: Schema.NullOr(Schema.String),
 })
 type BotPageModel = typeof BotPageModel.Type
@@ -185,9 +165,6 @@ const tabNames: Readonly<Record<BotTab, string>> = {
   setup: "Setup",
 }
 const tabs: ReadonlyArray<BotTab> = ["threads", "jobs", "terminal", "setup"]
-
-/** The sandbox a bot runs in, or would. */
-const sandboxOf = (bot: BotSpec) => bot.machine ?? `lasso-bot-${bot.name}`
 
 const noFallbacks = "none"
 
@@ -245,8 +222,8 @@ export const BotPage = Html.component({
         .emit(
           BotPageEvents.Noticed({
             text: parley
-              ? `${$.props.bot.name} has a parley inbox. It loads it at its next start.`
-              : "Nothing was connected: this lasso has no parley.",
+              ? `${$.props.bot.name} is connected to lasso's chat. It loads it at its next start.`
+              : "Nothing was connected: this lasso has no chat for bots.",
           }),
         ),
     FailedConnectBot: ($, { reason }) => $.evolve({ connecting: false, error: reason }),
@@ -304,16 +281,6 @@ export const BotPage = Html.component({
                   : `its fallbacks come from ${value}.`,
             }),
           ),
-    ClickedMove: ($) => $.evolve({ confirming: "move" }),
-    ClickedCancelMove: ($) => $.evolve({ confirming: null }),
-    ClickedConfirmMove: ($) =>
-      $.model.saving !== null
-        ? $.model
-        : $.evolve({
-            saving: specWith($.props.bot, { sandbox: true, machine: null }),
-            error: null,
-            confirming: null,
-          }).run(MoveBot.make({ name: $.props.bot.name })),
     CompletedSaveBot: ($, { text, reason }) =>
       reason === null
         ? $.evolve({ saving: null })
@@ -354,6 +321,7 @@ export const BotPage = Html.component({
   ],
   view: (h, model) => {
     const { tab, state, where, narrow, threadsOpen, now, asks } = h.props
+    const reach = h.props.reach ?? null
     const bot: Bot = model.saving === null ? h.props.bot : { ...h.props.bot, ...model.saving }
     const name = bot.name
     const stopped = state === "stopped" || state === "starting"
@@ -370,10 +338,10 @@ export const BotPage = Html.component({
           model.parley === "unknown"
             ? h.p.children("Reading…")
             : model.parley === "absent"
-              ? h.p.children(`This lasso has no parley, so ${name} has no ${what}.`)
+              ? h.p.children(`This lasso has no chat for bots, so ${name} has no ${what}.`)
               : [
                   h.p.children(
-                    `${name} has no inbox in parley yet, so it has no ${what}. Connect gives it one and writes it into its folder's .mcp.json; it loads it at its next start.`,
+                    `${name} is not connected to lasso's chat yet, so it has no ${what}. Connect writes the connection into its folder's .mcp.json; it loads it at its next start.`,
                   ),
                   Button(h, {
                     kind: "primary",
@@ -449,7 +417,6 @@ export const BotPage = Html.component({
     function Setup() {
       const profile = bot.profile ?? ""
       const known = h.props.profiles.filter((one) => one !== noFallbacks)
-      const channels = [bot.channel, ...(bot.channels ?? [])].filter((one) => one !== null)
       const busy = model.saving !== null
       const mono = (text: string) =>
         h.span.class("min-w-0 font-mono text-13 break-all").children(text)
@@ -466,59 +433,23 @@ export const BotPage = Html.component({
               FormRow(
                 h,
                 { label: "Runs on", key: "runs" },
-                bot.sandbox
-                  ? h.div
-                      .class("runs-on flex min-w-0 flex-1 flex-col gap-1")
-                      .children(
-                        h.span.children(
-                          "its own sandbox ",
-                          h.span.class("font-mono").children(sandboxOf(bot)),
-                        ),
-                        h.span
-                          .class(why)
-                          .children(
-                            "An isb sandbox that holds only its folder. Its network and its secrets go through isb, never your home or your keys.",
-                          ),
-                      )
-                  : h.div.class("runs-on flex min-w-0 flex-1 flex-col items-start gap-1").children(
-                      h.span.children(
-                        h.span.class("font-mono").children(where),
-                        bot.machine === null ? " (host)" : "",
-                      ),
+                h.div
+                  .class("runs-on flex min-w-0 flex-1 flex-col items-start gap-1")
+                  .children(
+                    h.span.children(
                       h.span
-                        .class(why)
-                        .children(
-                          `Runs as you on ${where}: it can read your files and reach your network.`,
-                        ),
-                      model.confirming === "move"
-                        ? h.div
-                            .class("runs-on-confirm mt-1 flex flex-wrap items-center gap-2")
-                            .attr("role", "group")
-                            .attr("aria-label", "Move into a sandbox")
-                            .children(
-                              h.span
-                                .class("text-13")
-                                .children(
-                                  `Restart ${name} in a new isb sandbox, `,
-                                  h.span.class("font-mono").children(`lasso-bot-${name}`),
-                                  ", with its folder?",
-                                ),
-                              Button(h, { kind: "primary", label: "Move and restart" })
-                                .disabled(busy)
-                                .on("click", BotPageMessage.ClickedConfirmMove()),
-                              Button(h, { kind: "quiet", label: "Cancel" }).on(
-                                "click",
-                                BotPageMessage.ClickedCancelMove(),
-                              ),
-                            )
-                        : Button(h, {
-                            kind: "link",
-                            label: "Move into a sandbox",
-                            hook: "runs-on-move",
-                          })
-                            .disabled(busy)
-                            .on("click", BotPageMessage.ClickedMove()),
+                        .class("font-mono")
+                        .children(bot.machine === null ? "this machine" : where),
+                      reach !== null ? h.span.class("text-muted").children(` ${reach}`) : "",
                     ),
+                    h.span
+                      .class(why)
+                      .children(
+                        bot.machine === null
+                          ? `Runs as you here, on ${where}: it can read your files and reach your network.`
+                          : `Its folder, its fnox store and its session are on ${where}. It reaches lasso at 127.0.0.1 there, through its ssh connection's RemoteForward of lasso's bots listener.`,
+                      ),
+                  ),
               ),
               FormRow(
                 h,
@@ -556,28 +487,17 @@ export const BotPage = Html.component({
                       .children("No fallbacks"),
                   ),
               ),
-              FormRow(
-                h,
-                { label: "Channels", key: "channels" },
-                mono(channels.length === 0 ? "none" : channels.join(", ")),
-                model.parley === "present" &&
-                  !hasInbox &&
+              model.parley === "present" &&
+                !hasInbox &&
+                FormRow(
+                  h,
+                  { label: "Chat", key: "chat" },
                   Button(h, {
                     kind: "link",
-                    label: model.connecting ? "Connecting…" : "Connect to parley",
+                    label: model.connecting ? "Connecting…" : "Connect it to lasso's chat",
                   })
                     .disabled(model.connecting)
                     .on("click", BotPageMessage.ClickedConnect()),
-              ),
-              bot.forwards.length > 0 &&
-                FormRow(
-                  h,
-                  { label: "Forwards", key: "forwards" },
-                  mono(
-                    bot.forwards
-                      .map((one) => (typeof one === "number" ? `127.0.0.1:${one}` : one))
-                      .join(", "),
-                  ),
                 ),
             ),
             h.div.class("switches flex flex-col gap-3 border-t border-line pt-3").children(
@@ -591,7 +511,7 @@ export const BotPage = Html.component({
               Switch(h, {
                 on: bot.autostart,
                 label: "Keep it running",
-                hint: `Lasso starts it with ${where} and brings it back when it stops.`,
+                hint: `Lasso starts it on ${bot.machine === null ? "this machine" : where} and brings it back when it stops.`,
                 disabled: busy,
                 message: BotPageMessage.ToggledAutostart({ on: !bot.autostart }),
               }),

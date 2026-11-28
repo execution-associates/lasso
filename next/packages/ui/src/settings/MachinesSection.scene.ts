@@ -6,7 +6,6 @@ import { Effect } from "effect"
 import { SettingsSectionEvents } from "./events.ts"
 import {
   AddMachine,
-  AddSandbox,
   ListMachines,
   MachinesSection,
   MachinesSectionMessage,
@@ -34,7 +33,7 @@ const listed = (machines: ReadonlyArray<Machine>) =>
 
 describe("MachinesSection", () => {
   it.effect(
-    "lists this machine first, then ssh machines and sandboxes with their state and what runs on them",
+    "lists this machine first, then the ssh machines with their state and what runs on them",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(MachinesSection, props)
@@ -49,7 +48,7 @@ describe("MachinesSection", () => {
         )
           .expect(table)
           .toHaveText(
-            /titan.*This machine.*Rotate the tunnel.*citadel.*Connected.*ssh.*Nothing.*minime.*stephan@minime.*ssh: connection refused.*lasso-bot-stub.*isb sandbox.*bot stub/s,
+            /titan.*This machine.*Rotate the tunnel.*citadel.*Connected.*ssh.*Nothing.*minime.*stephan@minime.*ssh: connection refused.*lasso-bot-stub.*through a command.*ssh.*bot stub/s,
           )
           .expect(button("Remove citadel"))
           .toExist()
@@ -112,25 +111,6 @@ describe("MachinesSection", () => {
         .toHaveValue("")
         .expect(button("Remove giga"))
         .toExist()
-    }),
-  )
-
-  it.effect("a sandbox is asked for by name, and says so when the server cannot make one yet", () =>
-    Effect.gen(function* () {
-      const sandbox = HtmlLocator.role("textbox", { name: "Add a sandbox" })
-      const s = yield* HtmlScene.make(MachinesSection, props)
-      s.resolve(ListMachines, listed([]))
-      s.type(sandbox, "Bad Name").expect(button("Add sandbox")).toBeDisabled()
-      s.type(sandbox, "lasso-scratch").submit(sandbox).expectExact(AddSandbox)
-      assert.deepStrictEqual(s.pending[0]?.command.args, { name: "lasso-scratch" })
-      s.resolve(
-        AddSandbox,
-        MachinesSectionMessage.FailedAddSandbox({ reason: "not available yet", absent: true }),
-      )
-        .expect(HtmlLocator.role("status"))
-        .toHaveText(/Not available yet/)
-        .expect(button("Add sandbox"))
-        .toBeDisabled()
     }),
   )
 })

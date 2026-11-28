@@ -2,7 +2,7 @@
 // Loopback only; other devices come in through a tunnel in front of it.
 import { existsSync } from "node:fs"
 import { join, normalize } from "node:path"
-import { cp, mkdir, stat } from "node:fs/promises"
+import { stat } from "node:fs/promises"
 import { dirname } from "node:path"
 import type { BotSpec, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
@@ -12,7 +12,7 @@ import { dialogQuestions } from "./api-terminals.ts"
 import { Access, publicHostname } from "./cloudflare.ts"
 import { Bots } from "./bots.ts"
 import { FleetWatch } from "./fleet.ts"
-import { BotEnvironment, BotKeys, hostPlace } from "./fnox.ts"
+import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
 import { refuse } from "./guard.ts"
 import { fromLoginShell } from "./launch.ts"
 import { serveLlm } from "./llm/gateway.ts"
@@ -23,7 +23,7 @@ import { Parley } from "./parley.ts"
 import { Projects } from "./projects.ts"
 import { AdminPush, AgentNotices } from "./push.ts"
 import { ProvisionError, type ProvisionSettings } from "./provision.ts"
-import { ensureSandbox, machineSandboxName, sandboxPlace } from "./sandboxes.ts"
+import { localFolder, packFolder, remoteFolder } from "./folder.ts"
 import { resolveRef } from "./secrets.ts"
 import { openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
@@ -126,39 +126,23 @@ const seen = new Seen(store)
 // Each bot's own age key, for the fnox store lasso makes when it has none.
 const botKeys = new BotKeys(join(stateDir(), "bot-keys"))
 
-// A bot's sandbox, brought up (and its key and fnox installed) at most once a
-// minute however often its store is driven.
-const sandboxes = new Map<string, { at: number; ready: Promise<string> }>()
-const ensureBotSandbox = (bot: BotSpec): Promise<string> => {
-  const known = sandboxes.get(bot.name)
-  if (known && Date.now() - known.at < 60_000) return known.ready
-  const ready = botKeys.ensure(bot.name).then((key) =>
-    ensureSandbox({
-      name: bot.name,
-      folder: bot.folder,
-      forwards: bot.forwards,
-      ageIdentity: key.identity,
-    }),
-  )
-  sandboxes.set(bot.name, { at: Date.now(), ready })
-  ready.catch(() => sandboxes.delete(bot.name))
-  return ready
-}
+/** A bot's folder, on whichever machine it runs: there through herdr-core. */
+const folderOf = (bot: BotSpec) =>
+  bot.machine === null ? localFolder(bot.folder) : remoteFolder(call, bot.machine, bot.folder)
 
 /**
- * A bot's environment, its folder's fnox store: driven on this machine for a
- * bot here, inside its sandbox for a sandboxed one, where whatever the bot
- * wrote into its fnox.toml runs. A bot on another machine keeps its own.
+ * A bot's environment, its folder's fnox store, driven on the machine the
+ * bot runs on: here with its key in lasso's state, elsewhere through
+ * herdr-core with its key installed as that machine's fnox default.
  */
 const environmentOf = (bot: BotSpec): BotEnvironment | undefined => {
   const recipient = async () => (await botKeys.ensure(bot.name)).recipient
-  if (bot.sandbox) {
+  if (bot.machine !== null) {
     return new BotEnvironment(
-      sandboxPlace(bot.name, bot.folder, () => ensureBotSandbox(bot)),
+      remotePlace(folderOf(bot), async () => (await botKeys.ensure(bot.name)).identity),
       recipient,
     )
   }
-  if (bot.machine !== null) return undefined
   const place = hostPlace({
     folder: bot.folder,
     keyFile: botKeys.path(bot.name),
@@ -191,16 +175,16 @@ const bots = new Bots(store, {
   keys: async (terminal, keys) => {
     await call("terminal.keys", { terminal, keys })
   },
-  sandbox: (bot) => ensureBotSandbox(bot),
   mod: async (bot) => {
     // A release keeps the mod beside the binary; a checkout has it in mod/.
     const installed = process.env.LASSO_MOD_DIR ?? join(import.meta.dir, "../../../mod")
     const there = await stat(join(installed, ".claude-plugin", "plugin.json")).catch(() => null)
     if (!there) return null
-    if (!bot.sandbox) return bot.machine === null ? installed : null
-    // A sandbox sees only the bot's folder, so the mod travels in it.
-    await cp(installed, join(bot.folder, ".lasso", "mod"), { recursive: true, force: true })
-    return "/home/dev/bot/.lasso/mod"
+    if (bot.machine === null) return installed
+    // On another machine the mod travels in the bot's folder.
+    const folder = folderOf(bot)
+    await folder.unpack(".lasso/mod", await packFolder(installed))
+    return `${folder.path.replace(/\/+$/, "")}/.lasso/mod`
   },
   environment: environmentOf,
   resolveOnce: resolveRef,
@@ -233,7 +217,8 @@ async function provisionSettings(): Promise<ProvisionSettings> {
     parley: {
       inbox: (name, keep) => parley.inbox(name, keep),
       url: `http://127.0.0.1:${server.port}`,
-      sandboxUrl: botsServer ? `http://127.0.0.1:${botsServer.port}` : undefined,
+      // On another machine, its ssh connection's RemoteForward of the bots listener.
+      remoteUrl: botsServer ? `http://127.0.0.1:${botsServer.port}` : undefined,
       relay,
     },
   }
@@ -276,13 +261,6 @@ const deps: ApiDeps = {
   store,
   provision: provisionSettings,
   projects: () => projectList.list(),
-  // A machine of the person's own: an isb sandbox holding only its folder.
-  addSandbox: async (name) => {
-    const folder = join(stateDir(), "machines", name)
-    await mkdir(folder, { recursive: true, mode: 0o700 })
-    await ensureSandbox({ name, folder, forwards: [], kind: "machine" })
-    return machineSandboxName(name)
-  },
   terminals: {
     transcripts,
     annotate: (address, msg, questions) => fleet.annotate(address, msg, questions),
@@ -376,9 +354,10 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
 // A listener's role decides whom it trusts. `local` trusts whoever can reach
 // loopback, as a terminal multiplexer does. `access` is what a tunnel points
 // at: every request there must carry an assertion Cloudflare Access signed.
-// `bots` is the one port forwarded into bots' sandboxes: it serves only what
+// `bots` is the one port a bot on another machine reaches (its ssh
+// connection forwards it back here): it serves only what
 // a bot reaches with its own token (parley's relay wire, its MCP, its API and
-// jobs' webhooks), so a sandboxed bot never reaches the rest of lasso.
+// jobs' webhooks), so a bot elsewhere never reaches the rest of lasso.
 // The role comes from the socket a request arrived on, never from a header.
 type Role = "local" | "access" | "bots"
 const access = accessFromEnv(process.env, () => frontDoor.admins())

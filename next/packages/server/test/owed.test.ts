@@ -11,6 +11,7 @@ import { type ApiDeps, lassoActions } from "../src/api.ts"
 import { Bots, type Core } from "../src/bots.ts"
 import { Access } from "../src/cloudflare.ts"
 import { ParkedAgents, Seen } from "../src/parked.ts"
+import { localFolder } from "../src/folder.ts"
 import { Projects } from "../src/projects.ts"
 import { frontmatter, listSkills } from "../src/skills.ts"
 import { openStore } from "../src/store.ts"
@@ -75,7 +76,6 @@ function world(
     kill: async () => {},
     read: async () => "",
     keys: async () => {},
-    sandbox: async (bot) => `lasso-bot-${bot.name}`,
     mod: async () => null,
     environment: () => undefined,
     resolveOnce: async (reference) => reference,
@@ -85,7 +85,6 @@ function world(
     db,
     options.scan ?? (async (_roots) => [{ name: "lasso", path: "/p/lasso" }]),
   )
-  const sandboxes: Array<string> = []
   const deps: ApiDeps = {
     fleet,
     call,
@@ -99,10 +98,6 @@ function world(
     store: db,
     provision: async () => ({}),
     projects: () => projectList.list(),
-    addSandbox: async (name) => {
-      sandboxes.push(name)
-      return `lasso-machine-${name}`
-    },
     terminals: { transcripts: new Transcripts(call, () => "/home/u"), sleep: async () => {} },
     settings: {
       usage: options.usage ?? new Usage({ credentials: async () => undefined }),
@@ -132,7 +127,6 @@ function world(
     terminals,
     db,
     bots,
-    sandboxes,
     setScreen: (text: string) => (screen = text),
   }
 }
@@ -482,16 +476,11 @@ test("projects: the folders looked in are the whole setting, and the repositorie
   ])
 })
 
-test("a sandbox as a machine, by a name of its own; a target stays an ssh host", async () => {
+test("a machine is an ssh target, never an option or a command", async () => {
   const w = world()
-  expect(await w.http("POST", "machines", { sandbox: "scratch-1" })).toMatchObject({
-    status: 200,
-    json: { machine: { name: "lasso-machine-scratch-1" } },
-  })
-  expect(w.sandboxes).toEqual(["scratch-1"])
-  expect((await w.http("POST", "machines", { sandbox: "Bad Name" })).status).toBe(400)
-  expect((await w.http("POST", "machines", { sandbox: "x", target: "host" })).status).toBe(400)
   expect((await w.http("POST", "machines", { target: "-oProxyCommand=x" })).status).toBe(400)
+  expect((await w.http("POST", "machines", { target: "a b" })).status).toBe(400)
+  expect((await w.http("POST", "machines", { sandbox: "scratch-1" })).status).toBe(400)
 })
 
 test("a bot's skills from its folder's SKILL.md frontmatter", async () => {
@@ -504,7 +493,7 @@ test("a bot's skills from its folder's SKILL.md frontmatter", async () => {
   skill("long", "---\nname: long-one\ndescription: >\n  Folded over\n  two lines.\n---\n")
   skill("bare", "No frontmatter here")
   mkdirSync(join(folder, ".claude", "skills", "empty"), { recursive: true })
-  expect(await listSkills(folder)).toEqual([
+  expect(await listSkills(localFolder(folder))).toEqual([
     { name: "bare", description: "" },
     { name: "greet", description: "Say hello: warmly" },
     { name: "long-one", description: "Folded over two lines." },

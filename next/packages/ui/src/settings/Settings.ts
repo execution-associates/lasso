@@ -1,5 +1,5 @@
 import type { Html } from "@effect/ui/html"
-import { agents, isBot, machineOf } from "../domain/fleet.ts"
+import { agents, machineOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { href, type SettingsSection, settingsRoute } from "../routes.ts"
@@ -18,7 +18,7 @@ const sections: ReadonlyArray<{
 }> = [
   { id: "appearance", label: "Appearance", blurb: "Themes, texture, backdrop" },
   { id: "models", label: "Models", blurb: "Profiles and providers" },
-  { id: "machines", label: "Machines", blurb: "This machine and its sandboxes" },
+  { id: "machines", label: "Machines", blurb: "This machine and those ssh reaches" },
   { id: "projects", label: "Projects", blurb: "Where to look for repositories" },
   { id: "notifications", label: "Notifications", blurb: "Web Push to your devices" },
 ]

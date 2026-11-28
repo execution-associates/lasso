@@ -18,7 +18,8 @@ import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
 import { type TerminalDeps, terminalActions } from "./api-terminals.ts"
-import { listServers, readMcpFile, referencesIn, removeServer, setServer } from "./botmcp.ts"
+import { listServers, referencesIn, removeServer, setServer } from "./botmcp.ts"
+import { type BotFolder, localFolder, remoteFolder } from "./folder.ts"
 import type { Bots } from "./bots.ts"
 import { readChanges } from "./changes.ts"
 import { CheckoutError, checkoutName, createCheckout, removeCheckout } from "./checkouts.ts"
@@ -42,8 +43,6 @@ export interface ApiDeps {
   /** What connecting a bot needs, read when it is asked for. */
   readonly provision: () => Promise<ProvisionSettings>
   readonly projects: () => Promise<ReadonlyArray<Project>>
-  /** Makes an isb sandbox with a folder of its own and adds it as a machine; its name. */
-  readonly addSandbox?: (name: string) => Promise<string>
   readonly terminals: Omit<TerminalDeps, "fleet" | "call" | "runProgram">
   readonly settings: Omit<SettingsDeps, "store">
   /** Names new agents and terminals; without one, only a gateway model can (no `claude -p`). */
@@ -89,29 +88,21 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return { ok: true, checkout: { path, ...checkout } }
   }
 
-  /** A bot's folder as this machine sees it: a bot elsewhere keeps its own. */
-  const folderOf = (name: string): string => {
+  /** A bot's folder, on whichever machine it runs: there through herdr-core. */
+  const folderOf = (name: string): BotFolder => {
     const spec = bots.spec(name)
-    if (spec.machine !== null && !spec.sandbox) {
-      throw new ActionError(
-        `${name} runs on ${spec.machine}, whose folder lasso does not reach; change its .mcp.json there`,
-        409,
-      )
-    }
-    return spec.folder
+    return spec.machine === null
+      ? localFolder(spec.folder)
+      : remoteFolder(call, spec.machine, spec.folder)
   }
 
   /** Connects a bot and records what that changed in its settings. */
   const connect = async (name: string, settings?: ProvisionSettings) => {
     const bot = bots.get(name)
-    const connected = await connectBot(bot, settings ?? (await deps.provision()))
-    // Its channel is now parley's, and a sandbox must reach what was connected.
+    const connected = await connectBot(bot, settings ?? (await deps.provision()), folderOf(name))
+    // Its channel is now lasso's own.
     const spec = bots.spec(name)
-    const saved = bots.save({
-      ...spec,
-      channel: connected.parley ? "parley" : spec.channel,
-      forwards: [...new Set([...spec.forwards, ...(spec.sandbox ? connected.forwards : [])])],
-    })
+    const saved = bots.save({ ...spec, channel: connected.parley ? "parley" : spec.channel })
     return { bot: saved, connected: { parley: connected.parley, gate: connected.gate } }
   }
 
@@ -124,25 +115,17 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     channels: optional(S.Array(S.String)),
     args: optional(S.Array(S.String)),
     autostart: optional(S.Boolean),
-    sandbox: optional(S.Boolean),
-    forwards: optional(S.Array(S.Union([S.Number, S.String]))),
     ownMcpOnly: optional(S.Boolean),
   }
   type BotInput = Partial<BotSpec> & { name: string }
 
-  /** Saves settings over what is stored; a move into a sandbox has its own action. */
+  /** Saves settings over what is stored. */
   const saveBot = (input: BotInput, merge: boolean): BotSpec => {
     const known = bots.list().find((one) => one.name === input.name)
     const defined = Object.fromEntries(
       Object.entries(input).filter(([, value]) => value !== undefined),
     ) as BotInput
     if (merge && !known) throw new ActionError("no such bot", 404)
-    if (known && !known.sandbox && defined.sandbox === true) {
-      throw new ActionError(
-        `${input.name} runs on this machine: move_bot_to_sandbox moves it, its store and its connections`,
-        409,
-      )
-    }
     const { held: _h, terminal: _t, status: _s, error: _e, ...stored } = known ?? ({} as Bot)
     return bots.save(merge ? { ...stored, ...defined } : defined)
   }
@@ -635,7 +618,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "create_bot",
       description:
-        "Create a bot, or replace every setting of the bot with that name: a long-lived Claude Code session in a folder (an absolute path), on this machine, another machine herdr-core knows, or its own isb sandbox (`sandbox: true`, for a new bot). Lasso starts it and keeps it running unless autostart is false. Its environment is its folder's fnox store (set_bot_env); its MCP servers are its folder's .mcp.json (set_bot_mcp_server).",
+        "Create a bot, or replace every setting of the bot with that name: a long-lived Claude Code session in a folder (an absolute path), on this machine or another machine herdr-core reaches over ssh (machine; the folder is then a path there). Lasso starts it and keeps it running unless autostart is false. Its environment is its folder's fnox store (set_bot_env); its MCP servers are its folder's .mcp.json (set_bot_mcp_server).",
       method: "POST",
       path: "bots",
       input: S.Struct({ ...botFields, name: S.String, folder: S.String }),
@@ -644,7 +627,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "update_bot",
       description:
-        "Change some of a bot's settings; what is not given stays. A change reaches its session at its next start (restart_bot). Moving it into a sandbox is move_bot_to_sandbox.",
+        "Change some of a bot's settings; what is not given stays. A change reaches its session at its next start (restart_bot).",
       method: "PATCH",
       path: "bots/:name",
       input: S.Struct({ ...botFields, name: S.String }),
@@ -699,32 +682,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       input: S.Struct({ name: S.String }),
       run: ({ name }) => connect(name),
     }),
-    action({
-      name: "move_bot_to_sandbox",
-      description:
-        "Move a bot on this machine into its own isb sandbox, which holds only its folder: it is stopped, marked sandboxed, its parley and gate entries are pointed into the sandbox, and it is started there again unless it was stopped. Its fnox store travels with its folder and must be encrypted to the bot's own key (a store lasso made is).",
-      method: "POST",
-      path: "bots/:name/move-to-sandbox",
-      input: S.Struct({ name: S.String }),
-      run: async ({ name }) => {
-        const before = bots.get(name)
-        const servers = (await readMcpFile(before.folder)).mcpServers ?? {}
-        const connected = servers.parley !== undefined || servers.gate !== undefined
-        // Checked before anything moves: a connected bot needs the bots listener.
-        const settings = connected ? await deps.provision() : undefined
-        if (servers.parley !== undefined && !settings?.parley?.sandboxUrl) {
-          throw new ActionError(
-            "a sandboxed bot reaches parley through lasso's bots listener: set LASSO_LISTEN_BOTS first",
-            409,
-          )
-        }
-        await bots.toSandbox(name)
-        if (connected) await connect(name, settings)
-        const started = before.held ? null : await bots.start(name)
-        return { bot: bots.get(name), terminal: started }
-      },
-    }),
-
     // ---- a bot's environment: its fnox store ------------------------------------
     action({
       name: "list_bot_env",
@@ -846,7 +803,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_machines",
       description:
-        "The machines herdr-core reaches besides this one, with their state; a bot's sandbox is one, reached through a command.",
+        "The machines herdr-core reaches besides this one (over ssh), with their state and how each is reached. A bot can run on any of them.",
       method: "GET",
       path: "machines",
       run: async () => {
@@ -865,27 +822,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "add_machine",
       description:
-        "Add a machine: one herdr-core reaches over ssh (target: a host or user@host), or a new isb sandbox of lasso's with only a folder of its own (sandbox: its name).",
+        "Add a machine herdr-core reaches over ssh (target: a Host from ~/.ssh/config, or user@host). A bot on it reaches lasso through its ssh connection's RemoteForward of lasso's bots listener.",
       method: "POST",
       path: "machines",
-      input: S.Struct({
-        target: optional(S.String),
-        name: optional(S.String),
-        sandbox: optional(S.String),
-      }),
-      run: async ({ target, name, sandbox }) => {
-        if (sandbox !== undefined) {
-          if (target !== undefined) throw new ActionError("a machine is a target or a sandbox")
-          if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(sandbox)) {
-            throw new ActionError("a sandbox's name is lowercase letters, digits and -")
-          }
-          if (!deps.addSandbox) throw new ActionError("lasso cannot make sandboxes here", 503)
-          return { machine: { name: await deps.addSandbox(sandbox) } }
-        }
-        const clean = (target ?? "").trim()
+      input: S.Struct({ target: S.String, name: optional(S.String) }),
+      run: async ({ target, name }) => {
+        const clean = target.trim()
         // An ssh target only: a letter-led host or user@host, never an option
-        // and never a command. A machine reached through a command is lasso's
-        // to make, as a bot's sandbox is.
+        // and never a command.
         if (!/^[A-Za-z0-9][A-Za-z0-9._@-]{0,252}$/.test(clean)) {
           throw new ActionError("a target is an ssh host or user@host")
         }

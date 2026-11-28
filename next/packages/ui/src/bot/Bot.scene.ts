@@ -16,7 +16,6 @@ import {
   ConnectBot,
   DeleteBot,
   LoadParleyBots,
-  MoveBot,
   SaveBot,
   StartBot,
 } from "./Bot.ts"
@@ -33,8 +32,6 @@ export const bot = (name: string, fields: Partial<Bot> = {}): Bot => ({
   args: [],
   ownMcpOnly: true,
   autostart: true,
-  sandbox: false,
-  forwards: [],
   held: false,
   terminal: "t5",
   status: null,
@@ -148,10 +145,10 @@ describe("BotPage", () => {
     }),
   )
 
-  it.effect("a bot with no parley inbox shows Connect in place of its chat and jobs", () =>
+  it.effect("a bot not connected to lasso's chat shows Connect in place of its chat and jobs", () =>
     Effect.gen(function* () {
       const s = yield* page({}, BotPageMessage.SucceededLoadParleyBots({ bots: [] }))
-      s.expect(Locator.text("stub has no inbox in parley yet", { exact: false }))
+      s.expect(Locator.text("stub is not connected to lasso's chat yet", { exact: false }))
         .toExist()
         .click(button("Connect"))
         .expectExact(ConnectBot)
@@ -161,7 +158,7 @@ describe("BotPage", () => {
         .emitted(
           BotPageEvents.ChangedBot(),
           BotPageEvents.Noticed({
-            text: "stub has a parley inbox. It loads it at its next start.",
+            text: "stub is connected to lasso's chat. It loads it at its next start.",
           }),
         )
         .expectExact(LoadParleyBots)
@@ -170,7 +167,7 @@ describe("BotPage", () => {
         .emitted(BotPageEvents.ToggledThreads())
       const bare = yield* page({ tab: "jobs" }, noParley)
       bare
-        .expect(Locator.text("This lasso has no parley, so stub has no jobs."))
+        .expect(Locator.text("This lasso has no chat for bots, so stub has no jobs."))
         .toExist()
         .expect(button("Connect"))
         .toBeAbsent()
@@ -182,8 +179,10 @@ describe("BotPage", () => {
       const s = yield* page({ tab: "setup", bot: bot("stub", { error: null }) })
       s.expect(HtmlLocator.role("region", { name: "Where it runs" }))
         .toHaveText(
-          /Folder.*\/home\/you\/bots\/stub.*Runs on.*titan \(host\).*Runs as you on titan.*Channels.*parley, gmail-push/s,
+          /Folder.*\/home\/you\/bots\/stub.*Runs on.*this machine.*Runs as you here, on titan/s,
         )
+        .expect(button("Move into a sandbox"))
+        .toBeAbsent()
         .expect(HtmlLocator.role("switch", { name: /Own MCP servers only/ }))
         .toBeChecked()
         .expect(HtmlLocator.role("switch", { name: /Keep it running/ }))
@@ -198,13 +197,11 @@ describe("BotPage", () => {
         "channel",
         "channels",
         "folder",
-        "forwards",
         "machine",
         "model",
         "name",
         "ownMcpOnly",
         "profile",
-        "sandbox",
       ])
       assert.strictEqual(saved.spec["autostart"], false)
       // Shown as asked while the save is on its way.
@@ -218,39 +215,26 @@ describe("BotPage", () => {
     }),
   )
 
-  it.effect("a host bot moves into a sandbox after a confirm, and a profile is picked", () =>
-    Effect.gen(function* () {
-      const s = yield* page({ tab: "setup" })
-      s.click(button("Move into a sandbox"))
-        .expect(HtmlLocator.role("group", { name: "Move into a sandbox" }))
-        .toHaveText(/Restart stub in a new isb sandbox, lasso-bot-stub, with its folder\?/)
-        .click(button("Move and restart"))
-        .expectExact(MoveBot)
-      // The server's move_bot_to_sandbox does it: stops, makes the sandbox, connects and starts it there.
-      assert.deepStrictEqual(s.pending[0]!.command.args, { name: "stub" })
-      s.resolve(
-        MoveBot,
-        BotPageMessage.CompletedSaveBot({ text: "stub moves", reason: "isb is down" }),
-      )
-        .expect(HtmlLocator.role("alert"))
-        .toHaveText("isb is down")
-        .change(HtmlLocator.role("combobox", { name: "Model profile" }), "careful")
-        .expectExact(SaveBot)
-      assert.strictEqual((s.pending[0]!.command.args as Saved).spec["profile"], "careful")
-      s.resolve(SaveBot, BotPageMessage.CompletedSaveBot({ text: "x", reason: null })).emitted(
-        BotPageEvents.ChangedBot(),
-        BotPageEvents.Noticed({ text: "Saved: x" }),
-      )
-      const boxed = yield* page({
-        tab: "setup",
-        bot: bot("stub", { sandbox: true, machine: "lasso-bot-stub" }),
-      })
-      boxed
-        .expect(HtmlLocator.role("region", { name: "Where it runs" }))
-        .toHaveText(/its own sandbox lasso-bot-stub/)
-        .expect(button("Move into a sandbox"))
-        .toBeAbsent()
-    }),
+  it.effect(
+    "a bot on another machine says which and how lasso reaches it, and a profile is picked",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* page({
+          tab: "setup",
+          bot: bot("eba", { machine: "eba-box", folder: "/home/dev/bot" }),
+          where: "eba-box",
+          reach: "via ssh eba-box",
+        })
+        s.expect(HtmlLocator.role("region", { name: "Where it runs" }))
+          .toHaveText(/Runs on.*eba-box via ssh eba-box.*RemoteForward/s)
+          .change(HtmlLocator.role("combobox", { name: "Model profile" }), "careful")
+          .expectExact(SaveBot)
+        assert.strictEqual((s.pending[0]!.command.args as Saved).spec["profile"], "careful")
+        s.resolve(SaveBot, BotPageMessage.CompletedSaveBot({ text: "x", reason: null })).emitted(
+          BotPageEvents.ChangedBot(),
+          BotPageEvents.Noticed({ text: "Saved: x" }),
+        )
+      }),
   )
 
   it.effect("why its last launch failed shows under the header", () =>

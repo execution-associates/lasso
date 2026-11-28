@@ -27,9 +27,8 @@ function world() {
   let gate: Promise<void> | null = null
   const terminals: Array<Terminal> = []
   const runs: Array<Record<string, unknown>> = []
-  // Each bot's fnox store, faked: its entries, and whether it can go into a sandbox.
+  // Each bot's fnox store, faked: its entries.
   const stores = new Map<string, Map<string, { value: string; secret: boolean }>>()
-  const unportable = new Map<string, string>()
   const environment = (name: string): Environment => {
     const entries = () => {
       const found = stores.get(name) ?? new Map()
@@ -37,7 +36,7 @@ function world() {
       return found
     }
     return {
-      exists: () => stores.has(name),
+      exists: async () => stores.has(name),
       list: async () =>
         [...entries()].map(([key, one]) => ({
           name: key,
@@ -60,7 +59,6 @@ function world() {
         stores.has(name)
           ? { argv: ["fnox", "exec", "--"], env: { FNOX_AGE_KEY_FILE: `/keys/${name}.txt` } }
           : undefined,
-      portable: async () => unportable.get(name),
     }
   }
   const core: Core = {
@@ -83,10 +81,8 @@ function world() {
     },
     read: async () => "",
     keys: async () => {},
-    sandbox: async (bot) => `lasso-bot-${bot.name}`,
     mod: async (bot) => (bot.name === "modded" ? "/opt/mod" : null),
-    environment: (spec) =>
-      spec.machine !== null && !spec.sandbox ? undefined : environment(spec.name),
+    environment: (spec) => environment(spec.name),
     resolveOnce: async (reference) => `resolved(${reference})`,
   }
   const db = openStore(":memory:")
@@ -95,7 +91,6 @@ function world() {
     bots,
     db,
     stores,
-    unportable,
     runs,
     terminals,
     advance: (ms: number) => (clock += ms),
@@ -128,8 +123,6 @@ test("the launch resumes only a bot that has run, and carries model, channel and
     channel: "parley",
     args: ["--verbose"],
     autostart: true,
-    sandbox: false,
-    forwards: [],
     ownMcpOnly: false,
   }
   expect(botArgv(full, false)).toEqual([
@@ -235,26 +228,18 @@ test("a bot on a machine runs there, and is found only there", async () => {
   expect(bots.list()[0]?.terminal).toBe("sandbox/t1")
 })
 
-test("a sandboxed bot runs in its sandbox's folder, under fnox once it has a store", async () => {
+test("a bot on another machine runs in its folder there, under fnox driven there once it has a store", async () => {
   const { bots, runs, stores } = world()
-  const saved = bots.save({
-    name: "boxed",
-    folder: "/home/x/bots/boxed",
-    machine: "ignored",
-    sandbox: true,
-    forwards: [28787],
-  })
-  expect(saved.machine).toBe("lasso-bot-boxed")
+  const saved = bots.save({ name: "boxed", folder: "/home/dev/bot", machine: "eba-box" })
+  expect(saved.machine).toBe("eba-box")
   await bots.tick()
-  expect(runs[0]).toMatchObject({ on: "lasso-bot-boxed", cwd: "/home/dev/bot", argv: mine })
+  expect(runs[0]).toMatchObject({ on: "eba-box", cwd: "/home/dev/bot", argv: mine })
   expect(runs[0]?.env).toBeUndefined()
   await bots.environment("boxed").set("CLAUDE_CODE_OAUTH_TOKEN", "tok")
   await bots.restart("boxed")
   expect(runs[1]?.argv).toEqual(["fnox", "exec", "--", "claude", "--continue", ...mine.slice(1)])
-  expect(runs[1]?.env).toEqual({ FNOX_AGE_KEY_FILE: "/keys/boxed.txt" })
   expect(JSON.stringify(runs)).not.toContain("tok")
   expect(stores.get("boxed")?.get("CLAUDE_CODE_OAUTH_TOKEN")?.value).toBe("tok")
-  expect(() => bots.save({ name: "x", folder: "/b", forwards: [0] })).toThrow()
 })
 
 test("references a bot had are moved into its store at its first launch, and dropped", async () => {
@@ -295,31 +280,13 @@ test("references a bot had are moved into its store at its first launch, and dro
   expect(JSON.stringify(bots.list())).not.toContain("resolved(")
 })
 
-test("a bot elsewhere with references left is not started, and says why", async () => {
-  const { bots, db, runs } = world()
+test("a bot elsewhere has the references it had moved into its store there, like any other", async () => {
+  const { bots, db, runs, stores } = world()
   bots.save({ name: "far", folder: "/home/me/far", machine: "box" })
   db.query("UPDATE bots SET env = ? WHERE name = 'far'").run(JSON.stringify({ A: "env:A" }))
   await bots.tick()
-  expect(runs.length).toBe(0)
-  expect(bots.get("far").error).toContain("from before its environment was its fnox store")
-  expect(() => bots.environment("far")).toThrow(BotError)
-})
-
-test("a host bot moves into a sandbox only with a store a sandbox can decrypt", async () => {
-  const { bots, unportable, terminals } = world()
-  bots.save({ name: "home", folder: "/bots/home" })
-  await bots.tick()
-  expect(terminals.length).toBe(1)
-  unportable.set("home", "its provider op (1password) cannot go")
-  await expect(bots.toSandbox("home")).rejects.toThrow("cannot go")
-  expect(terminals.length).toBe(1)
-  unportable.delete("home")
-  const moved = await bots.toSandbox("home")
-  expect(moved).toMatchObject({ sandbox: true, machine: "lasso-bot-home" })
-  expect(bots.get("home")).toMatchObject({ held: true, terminal: null })
-  await expect(bots.toSandbox("home")).rejects.toThrow("already")
-  bots.save({ name: "far", folder: "/f", machine: "box" })
-  await expect(bots.toSandbox("far")).rejects.toThrow("only a bot on this machine")
+  expect(stores.get("far")?.get("A")?.value).toBe("resolved(env:A)")
+  expect(runs[0]).toMatchObject({ on: "box", cwd: "/home/me/far" })
 })
 
 test("a launch that fails is said on the bot until one takes", async () => {

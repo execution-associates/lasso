@@ -18,7 +18,7 @@ import {
 import { Tag } from "../ui/Badge.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
-import { Form, FormRow, Hint } from "../ui/FormRow.ts"
+import { Form, FormRow } from "../ui/FormRow.ts"
 import { Intro, Panel, PanelStack } from "../ui/Panel.ts"
 import { List } from "../ui/Row.ts"
 import { Table } from "../ui/Table.ts"

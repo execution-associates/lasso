@@ -203,10 +203,3 @@ export const testNaming = (prompt: string) =>
   send(Schema.decodeUnknownSync(NamingTest))("POST", "/api/naming/test", { prompt })
 
 // ---------------------------------------------------------------- machines
-
-/**
- * OWED: `POST /api/machines {sandbox: name}` makes an isb sandbox with only
- * its own folder mounted and adds it as a machine. Answers anything. Today
- * the endpoint takes only `{target, name?}`, and refuses this body.
- */
-export const addSandbox = (name: string) => ignored("POST", "/api/machines", { sandbox: name })
