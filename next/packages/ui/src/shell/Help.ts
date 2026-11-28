@@ -1,6 +1,7 @@
 import type { Html } from "@effect/ui/html"
 import { AppMessage } from "../messages.ts"
 import { buttonClass } from "../ui/Button.ts"
+import { Modal } from "../ui/Modal.ts"
 
 const groups: ReadonlyArray<{
   readonly title: string
@@ -45,30 +46,24 @@ const groups: ReadonlyArray<{
   },
 ]
 
-/** The keyboard shortcuts, opened with ?, closed with Esc. */
-export const Help = (h: Html.H<AppMessage>) =>
-  h.dialog
-    .class(
-      "help dialog m-auto w-dialog flex-col overflow-hidden border border-faint bg-surface-deep p-0 text-ink shadow-float open:flex",
-      "backdrop:bg-surface-deep/70",
-    )
-    .attr("aria-labelledby", "help-title")
-    .modal(true)
-    .on("cancel", AppMessage.ClosedHelp())
-    .children(
+/** The keyboard shortcuts, opened with ? or the footer's keys button. */
+export const Help = (h: Html.H<AppMessage>, open: boolean) =>
+  Modal(h, {
+    key: "help",
+    open,
+    onClose: AppMessage.ClosedHelp(),
+    popupClass: "help flex max-h-full flex-col overflow-hidden",
+    content: (dialog) => [
       h.div
         .class(
           "help-head flex flex-none items-center justify-between gap-3 border-b border-line py-2 pl-4 pr-2",
         )
         .children(
-          h.h2
-            .id("help-title")
-            .class("help-title text-16 font-medium text-strong")
+          dialog
+            .title(h.h2.class("help-title text-16 font-medium text-strong"))
             .children("Keyboard shortcuts"),
-          h.button
-            .class("button button-small button-quiet", buttonClass("quiet"))
-            .attr("type", "button")
-            .on("click", AppMessage.ClosedHelp())
+          dialog
+            .close(h.button.class("button button-small button-quiet", buttonClass("quiet")))
             .children("Close"),
         ),
       h.div.class("help-groups grid min-h-0 gap-4 overflow-y-auto px-4 pb-4 pt-2").children(
@@ -94,4 +89,5 @@ export const Help = (h: Html.H<AppMessage>) =>
             ),
         ),
       ),
-    )
+    ],
+  })

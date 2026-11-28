@@ -97,8 +97,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedInbox: {},
   MovedInbox: { by: Schema.Number },
   WentInbox: { to: Schema.Number },
-  PressedInbox: { x: Schema.Number, y: Schema.Number },
-  ReleasedInbox: { x: Schema.Number, y: Schema.Number },
   ToggledExpand: { key: Schema.String },
   ToggledThreads: {},
   ToggledRailSection: { section: Schema.String },

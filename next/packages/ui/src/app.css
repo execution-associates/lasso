@@ -343,6 +343,8 @@
   body {
     height: 100%;
     background: var(--ink);
+    /* A sideways trackpad swipe stays lasso's (the inbox's carousel), never the browser's Back. */
+    overscroll-behavior-x: none;
   }
 
   body {
@@ -646,7 +648,7 @@
 }
 
 /* Cards and dialogs: a faint wash of the theme's own colours, never grain. */
-.app[data-fx] :is(.card, .menu, .dialog) {
+.app[data-fx] :is(.card, .menu, .modal-popup) {
   background-image:
     radial-gradient(
       90% 70% at 100% 0%,
