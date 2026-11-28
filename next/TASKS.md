@@ -34,15 +34,18 @@ The work spans two repositories:
 - [x] Live fleet from the event stream, pushed whole over SSE (`fleet.ts`)
 - [x] Terminal over a websocket: output, keys, resize, focus (`main.ts`)
 - [x] Local guard: unknown host 421, cross-site 403, a link from another site still opens the page (`guard.ts`)
-- [x] Effect UI app with a fleet strip and a live xterm.js terminal
+- [x] Effect UI app with a live xterm.js terminal
 - [x] Watch terminals lasso did not start, scaled to fit, until the person takes one over, so looking never resizes them
 - [x] Reconnect a terminal when its stream drops or the terminal restarts, 0.5s to 5s apart; the fleet stream recovers and says when herdr-core is not connected
-- [x] UI split into `App`, `now/Now`, `deck/Deck`, `deck/Strip`, `parley/` (asks, threads, jobs and the one shared stream) and one file per route under `pages/`, the rules pure in `domain/` (180 UI tests: `bun run test` in `packages/ui`, vitest with happy-dom)
-- [x] URLs on Effect UI's router: `/` Now, `/t/<address>` a terminal, `/bots`, `/bots/<name>` and its faces, `/machines`, `/models`; reload, Back and Forward work
+- [x] The UI is the prototype's (`next/prototype/`), ported onto the real server: one root (`App.ts`) holds what the server said (`domain/world.ts`) and draws the screens as pure views (`shell/`, `now/`, `agent/`); a bot's page (`bot/`, on `parley/`) and each Settings section (`settings/`) are components that read and write lasso themselves. Requests go through `client.ts` and `commands.ts`; what the server cannot do yet is marked OWED there and says "not available yet" on a 404 (137 UI tests: `bun run test` in `packages/ui`, vitest with happy-dom)
+- [x] URLs on Effect UI's router: `/now`, `/agents`, `/agent/<id>[/changes]` (the herdr name, else the address with `~` for the machine's slash), `/bots`, `/bot/<name>/<threads|jobs|terminal|setup>`, `/bot/<name>/threads/<id>`, `/settings/<section>`; reload, Back and Forward work
+- [x] Screenshots of the real UI against a running lasso, over CDP in the sandbox's headless Chrome (`packages/ui/scripts/shots.ts`), to compare with `prototype/shots`
+- [ ] The UI's owed endpoints, each an action in `actions.ts`: a plain terminal and a split (`POST /api/terminals {cwd, command, title, machine, parent}`, labelled `lasso.kind=terminal`, `lasso.parent`, `lasso.by`); a child an agent starts itself (`hc run --bg`) reported with its parent; an agent's transcript (`GET /api/terminals/<address>/transcript?after=` → `{records, cursor}`), sending into it (`POST …/send {text}`, a bracketed paste then Enter) and interrupting it (`POST …/interrupt`); Allow/Deny a permission (`POST /api/permission {terminal, allow, expect}`); an answer in the person's own words (`POST /api/answer {terminal, text, expect}`) and a multi-question dialog's answers (`POST /api/answers {terminal, answers, expect}`, with the questions on the status); `POST /api/agents` honouring `title`, `machine`, `profile`, `branch`, `base`, `scratch` and an empty prompt; the appearance (`GET/PUT /api/appearance {appearance, themes}`); Claude Code's usage windows (`GET /api/usage`); projects (`POST /api/projects {path}`, `DELETE /api/projects?path=`); a sandbox machine (`POST /api/machines {sandbox}`); Access (`GET /api/access`, reconnect, admins, session hours, a bot's app fixed); Web Push devices (`GET /api/push`, remove, test); a bot's people (`GET/POST /api/bots/<name>/people`, `DELETE …/people/<email>`, `POST …/people/fix`) and skills (`GET /api/bots/<name>/skills`)
+- [ ] Unread counts per thread (parley keeps no read marks): the rail's and the threads list's counts stay empty until it does
 - [x] Tests for the frame codec, the fleet's event handling and the guard (126 server tests in all)
 - [x] oxlint and oxfmt for lint and format
 - [x] mise tasks: install, check, test, format, build, deploy
-- [ ] Vite dev server with hot reload, proxied to the host server
+- [ ] Vite dev server with hot reload, proxied to the host server (for now: `vite build` in the sandbox and a lasso in the sandbox with `LASSO_UI_DIR` and `LASSO_HC_SOCKET` pointing at the sandbox's own herdr-core)
 - [ ] The server cuts an idle event stream after about ten seconds (`/api/fleet` when the fleet is quiet; `/api/parley/stream` did always while it was proxied, and is not yet checked now that lasso serves it itself): the browser reopens it three seconds later and nothing is lost, but each stream needs a heartbeat or no idle timeout. Until then the UI waits six seconds before it says herdr-core is not connected
 
 ### Mod (`lasso` Claude Code mod)
@@ -89,11 +92,12 @@ The work spans two repositories:
 - [x] A bot that is blocked raises a card; bots stay out of Working and Quiet and have a list of their own
 - [x] Bot asks from parley in the same queue, ordered with agent questions by age (money, people and permission asks first within a minute): a button per option, an answer in the person's own words, Drop with its undo, the thread a click away, live from parley's stream. A lasso with no parley has no asks and says nothing
 - [x] Answer a question from its card: one button per option, refused when the question is no longer on screen
-- [x] Keys on Now: `1`-`9` for the first question's options, `Enter` opens the first card, `d` dismisses the first finished one, `/` goes to the prompt
-- [ ] Multi-question dialogs
-- [ ] An agent's question answered in the person's own words: Claude Code's last choice, "Type something.", picked and then the text typed. `AnswerQuestion` carries only a choice today; bot asks already take free text
-- [ ] An agent opens on a chat view of its Claude Code session, rendered from the session's transcript JSONL (read on its machine), with Terminal one toggle away (⌘⇧J); sending types into the terminal. Fills in per message, not per token
-- [ ] Rebuild the UI from the prototype (`next/prototype/`, published as the "Lasso prototype" artifact): rail with Now, Bots, Agents, Parked and one Settings; Needs you above the composer; the usage footer
+- [x] Keys on Now: `j`/`k` move between cards, `1`-`9` pick the focused card's option, `y`/`d` allow or deny, approve or decline, `Enter` opens it, `n` a new agent
+- [x] Undo on Close and Park: the agent goes at once and the request is sent five seconds later unless Undo was pressed
+- [~] Multi-question dialogs: the card asks them one at a time and submits them together; the server has to report a dialog's questions and take the answers (owed above)
+- [~] An agent's question answered in the person's own words: the card's field sends it (`POST /api/answer {text}`, owed); bot asks already take free text
+- [~] An agent opens on a chat view of its Claude Code session, rendered from the session's transcript JSONL (read on its machine), with Terminal one toggle away (⌘⇧J); sending types into the terminal. Fills in per message, not per token. UI done (`agent/Chat.ts`, `domain/transcript.ts` reads Claude Code's JSONL records: replies, thinking, tool calls with their results, edits as diffs, todos, subagent tasks, `hc run --bg` children, interruptions, slash commands); it shows Terminal until the server serves the transcript
+- [x] Rebuild the UI from the prototype (`next/prototype/`, published as the "Lasso prototype" artifact): rail with Now, Bots, Agents (child terminals nested), Parked and one Settings; Needs you; the usage footer (Claude Code only); themes, textures and backdrops; phone layouts
 - [x] Working and quiet lists
 - [x] Close on finished cards and quiet rows, only for terminals lasso started
 - [x] Seen marks kept on the server: loaded at start, marked when a terminal goes on stage or a card is dismissed (the card goes at once and comes back if the mark fails), read again every 15 s while the page is in view
@@ -104,14 +108,13 @@ The work spans two repositories:
 
 ### Deck (terminals)
 
-- [x] Fleet strip grouped by project with status dots
-- [x] One focused terminal, full size
-- [x] Live peeks of the other terminals that need you or are working: up to four, watch only, in a column that collapses
+- [x] The rail groups agents by project with status marks; an agent's page is its terminal, full size (the strip and peeks are gone with the prototype)
+- [x] Splits: an agent's child terminals beside it (right where wide, below where not, one at a time on a phone), the divider dragged or moved with the arrows, a pane expanded over the rest (⌘⇧Enter), ⌘D a shell beside it (owed: `POST /api/terminals`)
 - [x] Jump to the next terminal that needs you (`Alt+J`), and to Now (`Alt+N`), from inside a terminal too
 - [x] Phone width: thumb-sized cards and targets on Now, a strip that scrolls, no peeks
 - [x] Phone width for asks, a bot's faces, Access and Jobs: the thread list and the open thread are two screens, an open thread has the whole screen, the matrix scrolls sideways under its own bot names, and nothing makes the page wider than the screen
 - [x] Changes API: branch, changed files and diff for a terminal's folder, on any machine (`GET /api/changes`)
-- [x] Changes face beside Terminal (`Alt+C`): branch, files and diff, read again after each turn, the terminal still connected underneath
+- [x] Changes beside the terminal where wide, in its place where not: files with their counts and each file's diff, read again after each turn
 - [ ] Files and Browser faces
 - [ ] Layouts beyond focus and peek (tiles), kept per project
 
@@ -141,7 +144,8 @@ The work spans two repositories:
 - [x] Inside a bot's sandbox fnox runs in there, never on this machine: lasso installs it (`mise use -g fnox`, at `~/.local/bin/fnox`) and writes the bot's key, on stdin, to `~/.config/fnox/age.txt` in the sandbox's home, which is fnox's default and outside the folder. The store travels with the folder; the key decrypts that bot's store only, so the sandbox holds nothing the bot does not already get as its environment. Driving a sandboxed bot's store (list, set, reveal) runs `isb exec … fnox` in its sandbox, so whatever the bot wrote into its own `fnox.toml` runs in there too
 - [x] Environment references a bot's row still holds (`op://`, `env:`, `fnox:`, a value as written) move into its store at its next launch, one at a time, and are dropped; `fnox:NAME` under its own name is already there. A copied `op://` value no longer follows 1Password. A bot on another machine with references left is not started, and its `error` says why
 - [x] `shellSandbox` (Claude Code's own sandbox) and its hosts are gone from the spec, the launch and the tests: isolation is the bot's isb sandbox. `POST /api/bots/<name>/move-to-sandbox` (`move_bot_to_sandbox`) stops a host bot, marks it sandboxed, points its parley and gate entries into the sandbox and starts it there unless it was stopped; refused when its store is not encrypted to its own key or a connected bot has no bots listener
-- [ ] Setup face in the UI: where the bot runs, Move into a sandbox, its environment (names, set, reveal, remove) and its MCP servers, over the routes above. The UI still reads `shellSandbox`, `shellHosts` and `env` from a bot, which the server no longer sends
+- [x] Setup in the UI: where the bot runs, Move into a sandbox (`move_bot_to_sandbox`), the model profile, Own MCP servers only and Keep it running, its environment (names, set, reveal, remove) and its MCP servers, over the routes above. People and Skills say "not available yet" (owed above)
+- [ ] Adding or changing a bot's MCP servers from Setup (the list only; `set_bot_mcp_server` and `remove_bot_mcp_server` exist)
 - [ ] Moving one of the running bots into a sandbox: their stores are encrypted to `~/.lasso/age.txt` (a `key_file`), which must never go into a sandbox, so `move_bot_to_sandbox` refuses them. They need re-keying to their own key first (decrypt on the host, `fnox set` again under a store lasso made), which nothing does yet
 - [ ] A bot on another machine: its store and `.mcp.json` are that machine's; lasso neither lists nor changes them, and it launches the bot without fnox
 - [ ] Not yet seen for real: fnox installing in a new bot sandbox, a sandboxed bot launched under fnox, a move into a sandbox, a reveal through `isb exec`
@@ -149,16 +153,16 @@ The work spans two repositories:
 - [x] The supervisor starts bots every five seconds, resumes the conversation after a crash, starts fresh when a resume dies at once, backs off 2s to 60s, and confirms the development-channel warning. Seen with a real session: killed, back in about ten seconds with `--continue`
 - [x] Connecting a bot (`POST /api/bots/<name>/connect`): lasso makes its parley inbox (in-process, owned by the administrator) and its gate agent, and writes both entries into the folder's `.mcp.json` (mode 600), where the tokens live and nowhere else. The relay entry points at lasso: its local listener for a bot on this machine, `LASSO_LISTEN_BOTS` for a sandboxed one; connecting again keeps a token that is still the bot's and repoints the relay. Seen on the deployed service with a real session: created, connected, started with the mod and only its own MCP servers, and a message sent as the owner through lasso came back answered in the thread
 - [x] A model profile per bot (`profile`), passed to its session; the mod tries the session's own model first and uses a profile only for fallbacks
-- [x] Setup face: what the bot is connected to (parley inbox, gate agent), Connect for what is missing with what it made said once, and the model profile picked from the settings' profiles, the active one or none
+- [x] Connect for a bot with no parley inbox, from its Chat and Jobs
 - [ ] Disconnecting or deleting a bot also removes its parley inbox and gate agent, after asking, since a parley bot's threads are deleted for good
 - [x] Spike: an isb sandbox is a herdr-core machine (`hc machine add --via 'isb exec -i -u dev -l <sandbox> -- sh -c' --install`); its terminals appear in the fleet and take typing through lasso with no lasso changes
 - [x] A bot can be marked `sandbox`: lasso makes an isb container holding only its folder, installs Claude Code and herdr-core in it, adds it as a machine and runs the bot there (39 s the first time, seen for real). Only the loopback ports named in `forwards` reach this machine
 - [ ] A sandboxed bot signed in: it needs `CLAUDE_CODE_OAUTH_TOKEN` (or another credential) in its fnox store (`set_bot_env`); without one it stops at Claude Code's first-run screens
 - [ ] Narrow a bot sandbox's egress to what it needs
 - [ ] Relaunch after a reboot: `lasso-next.service` starts after the user session and the supervisor does the rest (not yet tried with a real reboot)
-- [x] Bots screen and bot page: state, where it runs, Start, Stop, Delete, a form for a new bot and for its settings, its terminal on stage
-- [x] Bot form: a machine picker (this machine or one herdr-core reaches, off while sandboxed) and whether it loads only its own folder's MCP servers
-- [x] Bot page: Threads, Terminal and Setup as faces in the URL (`/bots/<name>/threads/<id>`), threads first for a bot with a parley inbox: the list (main first, new, rename, archive), the open thread with earlier messages on scroll up, a composer whose draft is kept per thread, sends shown at once and reconciled by `client_id`, each message's state, the thread's asks as cards, and the inbox's presence in the head. Seen with a real session: a question sent, its ask answered from Now, the answer back in the thread
+- [x] Bots list and bot page: state, where it runs, Start, Stop, Restart, Delete (in Setup), why its last launch failed, its terminal
+- [ ] A new bot from the UI (the prototype has none; `create_bot` exists): today a bot is made by telling Claude, or with the API
+- [x] Bot page: Chat, Jobs, Terminal and Setup in the URL (`/bot/<name>/threads/<id>`), chat first with its threads in a sidebar or a drawer for a bot with a parley inbox: the list (main first, new, rename, archive), the open thread with earlier messages on scroll up, a composer whose draft is kept per thread, sends shown at once and reconciled by `client_id`, each message's state, the thread's asks as cards, and the inbox's presence in the head. Seen with a real session: a question sent, its ask answered from Now, the answer back in the thread
 - [x] Jobs face for a bot with an inbox: each job's schedule in words and its next run on the job's own clock, on/off, Run now, Delete after asking once, and a form with a schedule builder (every N minutes or hours, daily or weekdays at a time, raw cron), a required IANA time zone that starts as the browser's, and parley's next five fire times before saving
 - [ ] Change a job's prompt or schedule from the Jobs face (today: delete and make it again), and its webhook
 - [ ] Threads list by last activity needs a `last_message_at` on parley's thread; until then the order is by what this page has seen arrive, else by creation
@@ -177,8 +181,7 @@ The work spans two repositories:
 
 ### Access
 
-- [x] Access screen (`/access`) over gate's admin API: bots by servers with each server's status, all / n of m / none in each cell, and a panel per cell for all, named or no tools (searched by name or description), which are always loaded, and the server's skills; a last column for gate's own skills and the agent's mode. Every change is sent at once; a cell says saving, saved or gate's refusal, and a refused change is put back. Servers are added (a command or a URL, with references for secrets), connected again and deleted after asking once. Seen against the deployed gate: a grant made and removed, a mode changed, a server that does not answer shown as down
-- [ ] Change an existing server's command, URL or default pins from the Access screen
+- [~] Settings › Access is lasso's own front door (the Cloudflare connection, the hostname, admins, client session length, each bot's Access app and its drift); the UI is built, the server's side is owed. The gate grant matrix is gone with gate
 
 ### Shells and release
 
@@ -227,7 +230,6 @@ The work spans two repositories:
 - [ ] An OS-level jail around the code sandbox; per-agent rate limits; OAuth to upstreams
 - [ ] Browser and computer use as upstream servers, split out of lasso
 - [x] Deployed on titan: `gate.service` as its own user, data in `/var/lib/gate`, `/mcp` on loopback 8730 and the admin API on 8731, reached from lasso through `/api/gate`
-- [x] Lasso's Access screen over the admin API
 - [ ] `/mcp` reachable by sandboxed bots (a forward) and by bots elsewhere (a tunnel)
 
 ### Retiring what this replaces
