@@ -1,0 +1,26 @@
+# Installs, checks and builds run in this directory's isb sandbox (isb.yaml),
+# never on the host. The server itself runs on the host, where herdr-core is.
+
+[tasks.install]
+description = "Install dependencies in the sandbox"
+run = "isb up -d && isb exec dev -- bun install"
+
+[tasks.check]
+description = "Typecheck, lint and format check"
+run = "isb up -d && isb exec dev -- bash -lc '(cd packages/server && bunx tsc -p .) && (cd packages/ui && bunx tsc -p .) && bunx oxlint && bunx oxfmt --check'"
+
+[tasks.test]
+description = "Run the tests"
+run = "isb up -d && isb exec dev -- bun test packages"
+
+[tasks.format]
+description = "Apply formatting"
+run = "isb up -d && isb exec dev -- bunx oxfmt"
+
+[tasks.build]
+description = "Build the UI and the single binary into dist/"
+run = "isb up -d && isb exec dev -- bash -lc '(cd packages/ui && bunx vite build) && mkdir -p dist && bun build --compile --minify packages/server/src/main.ts --outfile dist/lasso'"
+
+[tasks.deploy]
+description = "Build and restart lasso-next.service on this host"
+run = "scripts/deploy.sh"

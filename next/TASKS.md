@@ -32,7 +32,7 @@ The work spans three repositories:
 - [ ] Reconnect a terminal when its stream drops or the terminal restarts
 - [ ] Tests for the frame codec, the fleet's event handling and the guard
 - [x] oxlint and oxfmt for lint and format
-- [ ] mise tasks for check, build, dev and test
+- [x] mise tasks: install, check, test, format, build, deploy
 - [ ] Vite dev server with hot reload, proxied to the host server
 
 ### Mod (`lasso` Claude Code mod)
@@ -88,7 +88,10 @@ The work spans three repositories:
 
 - [ ] Desktop shell (webview)
 - [ ] Phone shell (webview) for Now and threads, handing terminals to herdr's app
-- [ ] Single-binary build, systemd unit, self-update
+- [x] Cloudflare Access verified on a listener of its own, fail closed, people named in `/etc/lasso-next.env` (6 tests)
+- [x] Deployed: `lasso-next.service` on titan (local 8390, access 8396), `lasso.knowsuchagency.ai` through the titan tunnel behind the existing "Lasso" Access app. `mise run deploy` rebuilds and restarts
+- [ ] Signed-in path checked in a browser (the edge shows the Access sign-in; nobody has signed in yet)
+- [ ] Embed the UI in the binary; self-update
 - [ ] Cut over from the current release as the next major version
 
 ## Parley
