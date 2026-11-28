@@ -37,3 +37,15 @@ export const working = (address: string): Terminal =>
 
 /** A terminal lasso started. */
 export const lassos = { "lasso.kind": "agent" }
+
+/** A bot's terminal: `from`, or a quiet one, labelled as lasso labels a bot's. */
+export const bot = (
+  name: string,
+  address: string,
+  from: Terminal = terminal(address),
+): Terminal => ({
+  ...from,
+  address,
+  name,
+  labels: { "lasso.kind": "bot", "lasso.bot": name },
+})

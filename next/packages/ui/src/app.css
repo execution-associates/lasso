@@ -90,9 +90,28 @@ kbd {
   text-transform: uppercase;
 }
 
+.strip-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+  margin-left: auto;
+}
+
+.strip-link {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.strip-link:hover,
+.strip-link-here {
+  color: var(--ink);
+}
+
 .strip-core {
   flex: none;
-  margin-left: auto;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
   color: var(--muted);
 }
 
@@ -563,6 +582,12 @@ kbd {
   .chip {
     min-height: 44px;
     padding: 0 12px;
+  }
+
+  .strip-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
   }
 
   .now {
