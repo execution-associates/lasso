@@ -93,7 +93,9 @@ The work spans three repositories:
 ## Parley
 
 - [x] Slice 1 (58 tests pass): schema, people and bot APIs, the channel (reply, ask, ask_withdraw, ask_resolve, thread_read), admin CLI, end-to-end test
-- [ ] Verify the channel against a real Claude Code session
+- [x] Verified against a real Claude Code session: events arrive with their attributes, and the reply reaches the thread. The tools must be always loaded (`anthropic/alwaysLoad`), or the bot answers in its terminal
+- [ ] Ship the channel as one compiled binary, so a bot runs no dependency tree
+- [ ] Asks verified against a real session
 - [ ] Scheduled jobs and webhooks as channel events
 - [ ] Permission relay for the owner only
 - [ ] Push notifications, quiet hours, only decisions interrupt
@@ -104,7 +106,9 @@ The work spans three repositories:
 
 ## Gate
 
-- [~] Slice 1: agents, upstreams, grants, per-token tool lists, live `list_changed`, secret references, admin API and CLI
+- [x] Slice 1 (18 tests pass): agents, upstreams, grants, per-token tool lists, live `list_changed`, secret references, admin API and CLI
+- [ ] Verify with Claude Code as the client and a real upstream; `op://` secrets were never exercised
+- [ ] An admin credential; kill a stdio upstream's whole process group
 - [ ] MCP Skills extension: each agent sees only its granted skills
 - [ ] Code mode: `search` and `execute`, so tool lists stay small and large results are filtered before they reach the model
 - [ ] OAuth to upstreams
