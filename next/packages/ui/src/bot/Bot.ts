@@ -209,7 +209,7 @@ export const BotPage = Html.component({
   events: BotPageEvents,
   restore: false,
   // The bot's own session as a chat, drawn by the App (an agent's Chat view).
-  slots: ["session"],
+  slots: ["session", "usage"],
 }).make({
   init: ($) =>
     $.set({
@@ -555,6 +555,8 @@ export const BotPage = Html.component({
             ),
         ],
       }),
+      // A phone's usage bar, on its chat only.
+      tab === "threads" && h.slots.usage,
       model.error !== null && notice("alert", model.error),
       model.error === null &&
         typeof bot.error === "string" &&

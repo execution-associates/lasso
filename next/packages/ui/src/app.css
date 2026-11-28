@@ -633,6 +633,33 @@
   background-color: var(--ink-deep);
 }
 
+/* A chat is never wider than its column (agents, a bot's session, its
+   threads): prose wraps even a long token or URL, and code, pre, tables and
+   tool output scroll sideways inside their own block, so the page never pans. */
+:is(.chat-scroll, .msgs-scroll, .chat-session) {
+  overflow-x: hidden;
+}
+:is(.chat-stream, .msgs) {
+  min-width: 0;
+  max-width: 100%;
+}
+:is(.chat-stream, .msgs) :is(div, li, p, span, a, blockquote, h1, h2, h3, h4, h5, h6) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+:is(.chat-stream, .msgs) :is(pre, table) {
+  max-width: 100%;
+  overflow-x: auto;
+}
+:is(.chat-stream, .msgs) table {
+  display: block;
+}
+:is(.chat-stream, .msgs) img {
+  max-width: 100%;
+  height: auto;
+}
+
 /* A bot's session is one scrolling column (ThreadsFace): its chat is not a
    scroller of its own there, and the composer stays docked at the foot. */
 .chat-session .chat-view,

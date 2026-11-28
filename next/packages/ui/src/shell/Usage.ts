@@ -79,7 +79,13 @@ const narrowOnly = "hidden max-lg:inline"
 const dollars = (usd: number, cents = false) =>
   `$${cents ? usd.toFixed(2) : Math.round(usd).toString()}`
 
-const Metric = (h: Html.H<AppMessage>, limit: UsageLimit, now: number, tip: string | null) => {
+const Metric = (
+  h: Html.H<AppMessage>,
+  limit: UsageLimit,
+  now: number,
+  tip: string | null,
+  where = "usage",
+) => {
   const elapsed = elapsedOf(limit, now)
   const p = Math.max(0, Math.min(100, limit.percent))
   const onPace = Math.min(p, elapsed)
@@ -87,7 +93,7 @@ const Metric = (h: Html.H<AppMessage>, limit: UsageLimit, now: number, tip: stri
   const reset = resetText(limit, now)
   const pace = paceText(limit, elapsed)
   const tone = level(limit.percent)
-  const id = `usage:${limit.label}`
+  const id = `${where}:${limit.label}`
   return Tip(h, {
     id,
     shown: tip,
@@ -171,6 +177,7 @@ const Provider = (
   provider: UsageProvider,
   now: number,
   tip: string | null,
+  where = "usage",
 ) =>
   h.span
     .key(provider.name)
@@ -187,8 +194,31 @@ const Provider = (
         ),
       provider.err
         ? h.span.class("text-muted").children("—")
-        : provider.limits.map((limit) => Metric(h, limit, now, tip)),
+        : provider.limits.map((limit) => Metric(h, limit, now, tip, where)),
     )
+
+/** What the footer and the phone's strip show: Claude Code's quotas, then the API's credits. */
+const providers = (model: AppModel): ReadonlyArray<UsageProvider> => [
+  model.world.usage.find((one) => one.name === "Claude Code") ?? {
+    name: "Claude Code",
+    limits: [],
+    err: "not available yet",
+  },
+  ...model.world.usage.filter((one) => one.name === "API"),
+]
+
+/**
+ * A phone's thin usage bar under a chat's header: the footer's meters (the
+ * footer is hidden there), compact, each tappable for its details.
+ */
+export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
+  h.div
+    .class(
+      "usage-strip flex h-7 flex-none items-center gap-4 overflow-x-auto border-b border-line bg-plate-deep px-3",
+      "font-mono text-11 uppercase tracking-label whitespace-nowrap text-muted md:hidden",
+    )
+    .attr("aria-label", "Usage")
+    .children(providers(model).map((one) => Provider(h, one, model.now, model.tip, "strip")))
 
 /**
  * The foot of the main view at desktop widths: usage on the left, and on the
@@ -204,21 +234,8 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
     .attr("aria-label", "Usage")
     .children(
       h.div.class("usage-metrics flex min-w-0 flex-1 items-center gap-6 max-lg:gap-4").children(
-        // Claude Code's quotas only; a server that cannot read them shows a dash.
-        Provider(
-          h,
-          model.world.usage.find((one) => one.name === "Claude Code") ?? {
-            name: "Claude Code",
-            limits: [],
-            err: "not available yet",
-          },
-          model.now,
-          model.tip,
-        ),
-        // The plan's monthly API credits, once the Claude API is set up.
-        ...model.world.usage
-          .filter((one) => one.name === "API")
-          .map((api) => Provider(h, api, model.now, model.tip)),
+        // Claude Code's quotas, then the API's credits; a server that cannot read them shows a dash.
+        ...providers(model).map((one) => Provider(h, one, model.now, model.tip)),
       ),
       h.div
         .class("usage-end flex flex-none items-center gap-4")

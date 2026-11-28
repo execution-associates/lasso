@@ -67,7 +67,7 @@ export const chatInput = (id: string) => {
 const toolClass = "chat-tool flex min-w-0 items-baseline gap-2 font-mono text-12"
 const verbClass = "chat-verb flex-none font-medium text-strong"
 const targetClass = "chat-target truncate-1 text-ink"
-const summaryClass = "chat-summary flex-none whitespace-nowrap text-muted"
+const summaryClass = "chat-summary min-w-0 shrink truncate-1 text-muted"
 const ioLabelClass = "chat-io-label text-11 text-muted"
 const preClass =
   "chat-pre mt-px overflow-y-auto border border-line bg-fill px-3 py-2 font-mono text-12 whitespace-pre-wrap wrap-anywhere"
