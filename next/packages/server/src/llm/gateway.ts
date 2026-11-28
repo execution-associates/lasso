@@ -1,0 +1,527 @@
+// Lasso's model gateway: what lets a Claude Code session use a model that is
+// not Anthropic's. It takes an Anthropic Messages request for a model named
+// `<provider>/<model>`, asks that provider with lasso's own key for it, and
+// answers in Anthropic's format, streaming. It is mounted on the local
+// listener only, and a caller's own credentials never leave lasso.
+import type { Database } from "bun:sqlite"
+import type { Provider, ProviderModel } from "@lasso/protocol"
+import { openStore } from "../store.ts"
+import {
+  errorBody,
+  errorResponse,
+  type Failure,
+  failureFor,
+  isObject,
+  type Json,
+  messagesUrl,
+  passThroughBody,
+  passThroughHeaders,
+  passThroughResponse,
+  scrub,
+  signatureFor,
+  streamFailure,
+} from "./anthropic.ts"
+import {
+  type ChatContext,
+  ChatStream,
+  estimateTokens,
+  fromChatResponse,
+  type StreamEvent,
+  toChatRequest,
+  type Usage,
+  usageFrom,
+} from "./openai.ts"
+import { findModel, forgetKeys, listProviders, providerKey } from "./providers.ts"
+import { parseSse, sseFrame, sseHeaders } from "./sse.ts"
+
+/** Everything here has a default; `main.ts` passes its store, tests pass the rest. */
+export interface LlmOptions {
+  /** Where the providers are kept. Lasso's own store when not given. */
+  readonly db?: Database
+  readonly fetch?: typeof fetch
+  /** Reads a secret reference. `resolveRef` when not given. */
+  readonly resolve?: (ref: string) => Promise<string>
+  /** Where an access-log line goes when `LASSO_LLM_LOG=1`. */
+  readonly log?: (line: string) => void
+  /** A `ping` goes out when a stream has been silent this long. */
+  readonly pingMs?: number
+  /** The wait before the one retry of a connection that failed. */
+  readonly retryMs?: number
+  /** How long a provider may take to begin answering. */
+  readonly answerMs?: number
+  /** How long a provider's stream may say nothing before it is given up on. */
+  readonly idleMs?: number
+}
+
+let ownStore: Database | undefined
+
+const refusal = (status: number, type: string, message: string): Response =>
+  errorResponse({ status, type, message })
+
+/**
+ * About how many tokens a request is: characters over 3.5 across its system
+ * prompt, messages and tools as JSON, rounded up, with each inline image or
+ * file counted as 1,500 rather than by its base64 length.
+ */
+export function estimateRequest(body: Json): number {
+  let files = 0
+  const text = JSON.stringify(
+    { system: body.system, messages: body.messages, tools: body.tools },
+    (_key, value: unknown) => {
+      if (isObject(value) && value.type === "base64" && typeof value.data === "string") {
+        files += 1
+        return { type: "base64" }
+      }
+      return value
+    },
+  )
+  return estimateTokens(text.length) + files * 1500
+}
+
+interface Entry {
+  readonly provider: string
+  readonly model: string
+  readonly stream: boolean
+  readonly startedMs: number
+}
+
+const shown = (value: number | undefined): string => (value === undefined ? "-" : String(value))
+
+const logLine = (
+  options: LlmOptions,
+  entry: Entry,
+  status: number | string,
+  usage?: Usage | undefined,
+): void => {
+  if (process.env.LASSO_LLM_LOG !== "1") return
+  ;(options.log ?? console.log)(
+    `llm provider=${entry.provider} model=${entry.model} status=${status} ms=${Date.now() - entry.startedMs} stream=${entry.stream ? 1 : 0} in=${shown(usage?.input_tokens)} out=${shown(usage?.output_tokens)} cached=${shown(usage?.cache_read_input_tokens)}`,
+  )
+}
+
+class CallFailed extends Error {
+  constructor(readonly failure: Failure) {
+    super(failure.message)
+  }
+}
+
+/**
+ * Asks a provider. A connection that fails before anything came back is tried
+ * once more after a pause; nothing is retried once the provider has answered,
+ * whatever it answered. The returned `abort` stops the answer's stream.
+ */
+async function call(
+  provider: Provider,
+  url: string,
+  headers: Headers,
+  body: string,
+  caller: AbortSignal,
+  options: LlmOptions,
+): Promise<{ response: Response; abort: AbortController }> {
+  const send = options.fetch ?? fetch
+  for (let attempt = 0; ; attempt += 1) {
+    const abort = new AbortController()
+    const gone = () => abort.abort()
+    caller.addEventListener("abort", gone, { once: true })
+    let late = false
+    const timer = setTimeout(() => {
+      late = true
+      abort.abort()
+    }, options.answerMs ?? 300_000)
+    try {
+      const response = await send(url, {
+        method: "POST",
+        headers,
+        body,
+        signal: abort.signal,
+        // A redirect could carry the key to another host.
+        redirect: "manual",
+      })
+      return { response, abort }
+    } catch {
+      caller.removeEventListener("abort", gone)
+      if (caller.aborted) {
+        throw new CallFailed({ status: 499, type: "api_error", message: "the caller went away" })
+      }
+      if (late) {
+        throw new CallFailed({
+          status: 529,
+          type: "overloaded_error",
+          message: `${provider.name} did not answer in time`,
+        })
+      }
+      if (attempt >= 1) {
+        throw new CallFailed({
+          status: 529,
+          type: "overloaded_error",
+          message: `${provider.name} could not be reached`,
+        })
+      }
+      await Bun.sleep(options.retryMs ?? 500)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+}
+
+/** A provider's refusal as the caller reads it. A refused key is read afresh next time. */
+async function refused(provider: Provider, key: string, response: Response): Promise<Failure> {
+  const text = scrub(await response.text().catch(() => ""), key)
+  if (response.status === 401 || response.status === 403) forgetKeys(provider.name)
+  const failure = failureFor(
+    provider.name,
+    response.status,
+    text,
+    response.headers.get("retry-after"),
+  )
+  return failure
+}
+
+const statusOf: Readonly<Record<string, number>> = {
+  invalid_request_error: 400,
+  rate_limit_error: 429,
+  overloaded_error: 529,
+}
+
+async function viaOpenAi(
+  request: Request,
+  body: Json,
+  provider: Provider,
+  model: ProviderModel,
+  key: string,
+  entry: Entry,
+  options: LlmOptions,
+): Promise<Response> {
+  const context: ChatContext = {
+    model: `${provider.name}/${model.id}`,
+    signature: signatureFor(`${provider.name}/${model.id}`),
+    inputEstimate: estimateRequest(body),
+  }
+  const headers = new Headers(provider.headers ?? {})
+  headers.set("content-type", "application/json")
+  headers.set("authorization", `Bearer ${key}`)
+  if (entry.stream) headers.set("accept", "text/event-stream")
+  const { response, abort } = await call(
+    provider,
+    `${provider.baseUrl}/chat/completions`,
+    headers,
+    JSON.stringify(toChatRequest(body, model, context.signature)),
+    request.signal,
+    options,
+  )
+  if (!response.ok) throw new CallFailed(await refused(provider, key, response))
+
+  if (!entry.stream) {
+    let answer: unknown
+    try {
+      answer = await response.json()
+    } catch {
+      answer = undefined
+    }
+    if (!isObject(answer)) {
+      throw new CallFailed({
+        status: 529,
+        type: "overloaded_error",
+        message: `${provider.name} sent an answer lasso could not read`,
+      })
+    }
+    if (answer.error !== undefined && answer.error !== null) {
+      const failure = streamFailure(provider.name, answer.error)
+      throw new CallFailed({
+        status: statusOf[failure.type] ?? 529,
+        type: failure.type,
+        message: scrub(failure.message, key),
+      })
+    }
+    const message = fromChatResponse(answer, context)
+    logLine(options, entry, 200, usageFrom(answer.usage))
+    return new Response(scrub(JSON.stringify(message), key), {
+      headers: { "content-type": "application/json" },
+    })
+  }
+
+  const translator = new ChatStream(context, provider.name)
+  const encoder = new TextEncoder()
+  const pingMs = options.pingMs ?? 15_000
+  const idleMs = options.idleMs ?? 300_000
+  let timer: ReturnType<typeof setInterval> | undefined
+  // Set once nobody is reading: the caller left, or the stream was closed.
+  let closed = false
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      let lastOut = Date.now()
+      let lastIn = Date.now()
+      let idle = false
+      const write = (events: ReadonlyArray<StreamEvent>) => {
+        if (closed || events.length === 0) return
+        try {
+          for (const one of events) {
+            controller.enqueue(encoder.encode(scrub(sseFrame(one.event, one.data), key)))
+          }
+        } catch {
+          closed = true
+        }
+        lastOut = Date.now()
+      }
+      write(translator.start())
+      timer = setInterval(
+        () => {
+          const now = Date.now()
+          if (now - lastIn >= idleMs) {
+            idle = true
+            abort.abort()
+          } else if (now - lastOut >= pingMs) {
+            write([{ event: "ping", data: { type: "ping" } }])
+          }
+        },
+        Math.max(5, Math.floor(pingMs / 5)),
+      )
+      void (async () => {
+        let complete = false
+        try {
+          if (response.body) {
+            for await (const event of parseSse(response.body)) {
+              lastIn = Date.now()
+              if (event.data === "[DONE]") {
+                complete = true
+                break
+              }
+              let chunk: unknown
+              try {
+                chunk = JSON.parse(event.data)
+              } catch {
+                continue
+              }
+              if (event.event === "error" && isObject(chunk) && chunk.error === undefined) {
+                chunk = { error: chunk }
+              }
+              write(translator.push(chunk))
+              if (translator.failed !== undefined) break
+            }
+          }
+          write(translator.end(complete))
+        } catch {
+          write(
+            translator.fail(
+              "overloaded_error",
+              idle ? `${provider.name} stopped answering` : `${provider.name}'s answer broke off`,
+            ),
+          )
+        } finally {
+          clearInterval(timer)
+          logLine(options, entry, translator.failed ?? 200, translator.usage)
+          if (!closed) {
+            closed = true
+            try {
+              controller.close()
+            } catch {
+              // The caller had already gone.
+            }
+          }
+        }
+      })()
+    },
+    cancel() {
+      closed = true
+      clearInterval(timer)
+      abort.abort()
+    },
+  })
+  return new Response(stream, { headers: sseHeaders })
+}
+
+/** Reads the usage out of an Anthropic answer, whole or streamed, for the access log. */
+const anthropicUsage = (into: { usage?: Usage }, value: unknown): void => {
+  if (!isObject(value)) return
+  const usage = isObject(value.usage)
+    ? value.usage
+    : isObject(value.message) && isObject(value.message.usage)
+      ? value.message.usage
+      : undefined
+  if (!usage) return
+  const count = (name: string, fallback: number) =>
+    typeof usage[name] === "number" ? usage[name] : fallback
+  into.usage = {
+    input_tokens: count("input_tokens", into.usage?.input_tokens ?? 0),
+    output_tokens: count("output_tokens", into.usage?.output_tokens ?? 0),
+    cache_read_input_tokens: count(
+      "cache_read_input_tokens",
+      into.usage?.cache_read_input_tokens ?? 0,
+    ),
+    cache_creation_input_tokens: 0,
+  }
+}
+
+async function viaAnthropic(
+  request: Request,
+  body: Json,
+  provider: Provider,
+  model: ProviderModel,
+  key: string,
+  entry: Entry,
+  options: LlmOptions,
+): Promise<Response> {
+  const { response } = await call(
+    provider,
+    messagesUrl(provider.baseUrl),
+    passThroughHeaders(provider, key, request.headers),
+    JSON.stringify(passThroughBody(body, model.id)),
+    request.signal,
+    options,
+  )
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403 || response.status < 400) {
+      throw new CallFailed(await refused(provider, key, response))
+    }
+    // Already in Anthropic's shape and status: passed on, minus any echo of the key.
+    const text = scrub(await response.text().catch(() => ""), key)
+    logLine(options, entry, response.status)
+    return passThroughResponse(response, text)
+  }
+  if (process.env.LASSO_LLM_LOG !== "1" || !response.body) {
+    return passThroughResponse(response, response.body)
+  }
+  const seen: { usage?: Usage } = {}
+  if (!entry.stream) {
+    const text = await response.text()
+    try {
+      anthropicUsage(seen, JSON.parse(text))
+    } catch {
+      // Logged without counts.
+    }
+    logLine(options, entry, response.status, seen.usage)
+    return passThroughResponse(response, text)
+  }
+  const [out, watched] = response.body.tee()
+  void (async () => {
+    try {
+      for await (const event of parseSse(watched)) {
+        try {
+          anthropicUsage(seen, JSON.parse(event.data))
+        } catch {
+          // Not an event with counts.
+        }
+      }
+    } catch {
+      // The stream broke; the caller saw the same.
+    }
+    logLine(options, entry, response.status, seen.usage)
+  })()
+  return passThroughResponse(response, out)
+}
+
+const modelEntry = (id: string): Json => ({
+  type: "model",
+  id,
+  display_name: id,
+  created_at: "1970-01-01T00:00:00Z",
+})
+
+/**
+ * The gateway's one entry point. `path` is what follows `/llm` in the URL:
+ * `POST /v1/messages`, `POST /v1/messages/count_tokens`, `GET /v1/models`
+ * and `GET /v1/models/<provider>/<model>`. It always answers, never throws,
+ * and every failure is in Anthropic's error shape.
+ */
+export async function serveLlm(
+  request: Request,
+  path: string,
+  options: LlmOptions = {},
+): Promise<Response> {
+  // A browser has no business here, whatever page it is on.
+  if (request.headers.has("origin")) {
+    return refusal(403, "permission_error", "the model gateway does not answer browsers")
+  }
+  const route = (path.split("?")[0] ?? "").replace(/\/+$/, "")
+  let db: Database
+  try {
+    db = options.db ?? (ownStore ??= openStore())
+  } catch {
+    return refusal(500, "api_error", "lasso could not open its store")
+  }
+
+  if (route === "/v1/models" || route.startsWith("/v1/models/")) {
+    if (request.method !== "GET")
+      return refusal(405, "invalid_request_error", "models are read with GET")
+    const ids = listProviders(db).flatMap((provider) =>
+      provider.models.map((model) => `${provider.name}/${model.id}`),
+    )
+    if (route === "/v1/models") {
+      return Response.json({
+        data: ids.map(modelEntry),
+        has_more: false,
+        first_id: ids[0] ?? null,
+        last_id: ids.at(-1) ?? null,
+      })
+    }
+    const id = decodeURIComponent(route.slice("/v1/models/".length))
+    return ids.includes(id)
+      ? Response.json(modelEntry(id))
+      : refusal(404, "not_found_error", `lasso's model gateway has no model ${id.slice(0, 200)}`)
+  }
+
+  const counting = route === "/v1/messages/count_tokens"
+  if (route !== "/v1/messages" && !counting) {
+    return refusal(404, "not_found_error", "the model gateway has no such path")
+  }
+  if (request.method !== "POST") {
+    return refusal(405, "invalid_request_error", "messages are sent with POST")
+  }
+  let body: unknown
+  try {
+    body = await request.json()
+  } catch {
+    body = undefined
+  }
+  if (!isObject(body) || typeof body.model !== "string" || !Array.isArray(body.messages)) {
+    return refusal(400, "invalid_request_error", "a request is JSON with a model and messages")
+  }
+  const found = findModel(listProviders(db), body.model)
+  if (!found) {
+    return refusal(
+      404,
+      "not_found_error",
+      `lasso's model gateway has no model ${body.model.slice(0, 200)}`,
+    )
+  }
+  if (counting) {
+    return Response.json(
+      { input_tokens: estimateRequest(body) },
+      { headers: { "x-lasso-token-count": "estimate" } },
+    )
+  }
+
+  const { provider, model } = found
+  const entry: Entry = {
+    provider: provider.name,
+    model: model.id,
+    stream: body.stream === true,
+    startedMs: Date.now(),
+  }
+  let key: string
+  try {
+    key = await providerKey(provider, Date.now(), options.resolve)
+  } catch {
+    // The reason could name the reference; the provider's name is enough.
+    logLine(options, entry, 502)
+    return refusal(502, "authentication_error", `lasso could not read its key for ${provider.name}`)
+  }
+  try {
+    return provider.api === "anthropic"
+      ? await viaAnthropic(request, body, provider, model, key, entry, options)
+      : await viaOpenAi(request, body, provider, model, key, entry, options)
+  } catch (error) {
+    const failure: Failure =
+      error instanceof CallFailed
+        ? error.failure
+        : { status: 500, type: "api_error", message: "the model gateway failed" }
+    logLine(options, entry, failure.status)
+    return new Response(scrub(JSON.stringify(errorBody(failure.type, failure.message)), key), {
+      status: failure.status,
+      headers: {
+        "content-type": "application/json",
+        ...(failure.retryAfter === undefined ? {} : { "retry-after": failure.retryAfter }),
+      },
+    })
+  }
+}
