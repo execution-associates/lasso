@@ -2,7 +2,7 @@ import { Command, Component, Router, Subscription } from "@effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import type { Terminal } from "@lasso/protocol"
-import { Schema, Stream } from "effect"
+import { Schedule, Schema, Stream } from "effect"
 import { AgentView } from "./agent/Agent.ts"
 import { clampSplit, splitBox, splitDefault, splitDefaultBelow } from "./agent/Splits.ts"
 import { BotPage } from "./bot/Bot.ts"
@@ -2070,10 +2070,14 @@ export const App = Html.component({
         ),
       ),
     HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
-    // Remote control is toggled in the session (/rc): its link is read again every ten seconds.
+    // Remote control is toggled in the session (/rc): its link is read again every five seconds.
     (placeOf(model.route).kind === "agent" || placeOf(model.route).kind === "bot") &&
       Subscription.make("remote", AppRoute.print(model.route), () =>
-        Stream.tick("10 seconds").pipe(Stream.map(() => AppMessage.TickedRemote())),
+        // At once (and again in a second, for a fleet still arriving), then every five seconds.
+        Stream.concat(
+          Stream.make(0, 1).pipe(Stream.schedule(Schedule.spaced("1 second"))),
+          Stream.tick("5 seconds"),
+        ).pipe(Stream.map(() => AppMessage.TickedRemote())),
       ),
     // Another tab's or device's change to the sidebar's state arrives within five seconds.
     model.visible &&
