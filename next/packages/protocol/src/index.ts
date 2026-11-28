@@ -90,3 +90,14 @@ export const parseQuestion = (message: string | null | undefined): Question | un
   }
   return { text: match[1], options }
 }
+
+/** A repository an agent can be started in. `GET /api/projects` lists them. */
+export const Project = Schema.Struct({
+  name: Schema.String,
+  path: Schema.String,
+})
+export type Project = typeof Project.Type
+
+/** The body of `POST /api/terminals/close`: end a terminal and forget it. */
+export const CloseTerminal = Schema.Struct({ terminal: Schema.String })
+export type CloseTerminal = typeof CloseTerminal.Type
