@@ -15,7 +15,7 @@ import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
 import { foldClass, HeaderBar, unfoldClass } from "../ui/HeaderBar.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
-import { Segmented } from "../ui/Segmented.ts"
+import { ModeMenu } from "../ui/ModeMenu.ts"
 import { Switch } from "../ui/Switch.ts"
 import { emptyClass, errorClass, MoreButton } from "./parts.ts"
 import { BotEnv, BotMcp, BotPeople, BotSkills } from "./Sections.ts"
@@ -44,6 +44,7 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   CompletedDeleteBot: { reason: Schema.NullOr(Schema.String) },
   SettledAskThreads: { ask: Ask },
   ToggledThreadsChat: {},
+  ChoseTab: { tab: Schema.String },
   NoticedJobs: { text: Schema.String },
   NoticedEnv: { text: Schema.String },
   ChangedBotEnv: {},
@@ -301,6 +302,12 @@ export const BotPage = Html.component({
         : $.evolve({ error: reason }),
     SettledAskThreads: ($, { ask }) => $.emit(BotPageEvents.SettledAsk({ ask })),
     ToggledThreadsChat: ($) => $.emit(BotPageEvents.ToggledThreads()),
+    ChoseTab: ($, { tab }) =>
+      (tabs as ReadonlyArray<string>).includes(tab)
+        ? $.run(
+            Router.push(AppRoute, botRoute($.props.bot.name, tab as BotTab)).pipe(Command.asNoop),
+          )
+        : $.model,
     NoticedJobs: ($, { text }) => $.emit(BotPageEvents.Noticed({ text })),
     NoticedEnv: ($, { text }) => $.emit(BotPageEvents.Noticed({ text })),
     ChangedBotEnv: ($) => $.emit(BotPageEvents.ChangedBot()),
@@ -581,15 +588,19 @@ export const BotPage = Html.component({
         controls: [
           // On a phone the views are in the ⋯ menu; elsewhere they fold into it below 520px of header.
           !narrow &&
-            Segmented(h, {
-              label: name,
-              hook: foldClass,
-              items: tabs.map((one) => ({
-                href: href(botRoute(name, one)),
-                label: tabNames[one],
-                on: tab === one,
-              })),
-            }),
+            h.span.class(foldClass).children(
+              ModeMenu(h, {
+                key: "mode",
+                props: {
+                  label: name,
+                  current: tab,
+                  items: tabs.map((one) => ({ value: one, label: tabNames[one] })),
+                },
+                onEmit: {
+                  Chose: ({ value }) => BotPageMessage.ChoseTab({ tab: value }),
+                },
+              }),
+            ),
           // The threads sit beside the chat from 1200px; below it this opens their drawer.
           tab === "threads" &&
             hasInbox &&

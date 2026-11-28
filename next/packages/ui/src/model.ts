@@ -227,7 +227,9 @@ export const viewOf = (
   },
 ): "chat" | "terminal" =>
   model.agentView[terminal.name ?? terminal.address.replaceAll("/", "~")] ??
-  (terminal.program === "claude" &&
+  // A phone opens a Claude Code agent on its Chat; a desktop on its Terminal.
+  (model.narrow &&
+  terminal.program === "claude" &&
   terminal.labels["lasso.kind"] !== "terminal" &&
   model.world.transcripts[terminal.address]?.state !== "absent"
     ? "chat"

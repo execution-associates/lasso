@@ -289,6 +289,9 @@ describe("the app", () => {
         s.model.world.transcripts.t1?.events.map((event) => event.text),
         ["Fix it", "Done."],
       )
+      assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "terminal")
+      // A phone opens it on its Chat; a desktop on its Terminal.
+      s.send(AppMessage.ChangedNarrow({ narrow: true }))
       assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "chat")
     }),
   )
