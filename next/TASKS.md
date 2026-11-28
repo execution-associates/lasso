@@ -74,10 +74,12 @@ The work spans three repositories:
 
 ### Bots
 
-- [ ] A bot is a folder and a manifest: sandbox, model profile, gate token, parley channel
+- [x] A bot is a row (folder, machine, model, channel, extra arguments) and, while it runs, a terminal labelled with its name; `GET/POST /api/bots`, start, stop (held), delete (8 tests)
+- [x] The supervisor starts bots every five seconds, resumes the conversation after a crash, starts fresh when a resume dies at once, backs off 2s to 60s, and confirms the development-channel warning. Seen with a real session: killed, back in about ten seconds with `--continue`
+- [ ] A bot's gate token and parley token: where they live and how the launch gets them
 - [x] Spike: an isb sandbox is a herdr-core machine (`hc machine add --via 'isb exec -i -u dev -l <sandbox> -- sh -c' --install`); its terminals appear in the fleet and take typing through lasso with no lasso changes
 - [ ] Run a bot in an isb sandbox with its own herdr-core, added as a machine: Claude Code signed in inside it, the channel binary, the gate token
-- [ ] Relaunch after a reboot (herdr-core never reruns a command; the sandbox's start command does)
+- [ ] Relaunch after a reboot: `lasso-next.service` starts after the user session and the supervisor does the rest (not yet tried with a real reboot)
 - [ ] Bot page: threads in front, terminal behind, setup
 - [ ] Liveness and alerts
 - [ ] Migrate the running bots (jessica, exa, flaco, ragnar and the rest)

@@ -1,0 +1,36 @@
+// Lasso's own state: one SQLite file. The schema is additive and its
+// migrations are idempotent, run at every start.
+import { Database } from "bun:sqlite"
+import { mkdirSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+
+export const stateDir = (): string =>
+  process.env.LASSO_STATE_DIR ?? join(homedir(), ".lasso", "next")
+
+export function openStore(path?: string): Database {
+  const file = path ?? join(stateDir(), "lasso.db")
+  if (file !== ":memory:") mkdirSync(join(file, ".."), { recursive: true, mode: 0o700 })
+  const db = new Database(file, { create: true, strict: true })
+  db.exec("PRAGMA journal_mode = WAL")
+  db.exec("PRAGMA busy_timeout = 5000")
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS bots (
+      name       TEXT PRIMARY KEY,
+      folder     TEXT NOT NULL,
+      machine    TEXT,
+      model      TEXT,
+      channel    TEXT,
+      args       TEXT NOT NULL DEFAULT '[]',
+      autostart  INTEGER NOT NULL DEFAULT 1,
+      held       INTEGER NOT NULL DEFAULT 0,
+      started    INTEGER NOT NULL DEFAULT 0,
+      created_ms INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS kv (
+      key   TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `)
+  return db
+}

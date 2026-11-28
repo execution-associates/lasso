@@ -113,3 +113,33 @@ export type Project = typeof Project.Type
 /** The body of `POST /api/terminals/close`: end a terminal and forget it. */
 export const CloseTerminal = Schema.Struct({ terminal: Schema.String })
 export type CloseTerminal = typeof CloseTerminal.Type
+
+/**
+ * A bot's settings: a long-lived Claude Code session in a folder, on this
+ * machine or another one herdr-core knows.
+ */
+export const BotSpec = Schema.Struct({
+  name: Schema.String,
+  folder: Schema.String,
+  /** A machine's name in herdr-core, or null for this one. */
+  machine: Schema.NullOr(Schema.String),
+  model: Schema.NullOr(Schema.String),
+  /** The server in the bot's `.mcp.json` that is its channel, such as `parley`. */
+  channel: Schema.NullOr(Schema.String),
+  /** Extra arguments for `claude`. */
+  args: Schema.Array(Schema.String),
+  /** Whether lasso starts it and brings it back when it is gone. */
+  autostart: Schema.Boolean,
+})
+export type BotSpec = typeof BotSpec.Type
+
+/** A bot as `GET /api/bots` lists it. */
+export const Bot = Schema.Struct({
+  ...BotSpec.fields,
+  /** Stopped by the person; lasso leaves it alone until it is started again. */
+  held: Schema.Boolean,
+  /** Its terminal while it runs. */
+  terminal: Schema.NullOr(Schema.String),
+  status: Schema.NullOr(TerminalStatus),
+})
+export type Bot = typeof Bot.Type

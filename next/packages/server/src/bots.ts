@@ -1,0 +1,239 @@
+// Bots: long-lived Claude Code sessions lasso keeps running. A bot is a row
+// (its folder, its machine, how to launch it) and, while it runs, a terminal
+// carrying its name as a label. herdr-core never reruns a program, so lasso
+// is what brings a bot back: after a crash, a reboot, or its own restart.
+import type { Database } from "bun:sqlite"
+import { isAbsolute } from "node:path"
+import type { Bot, BotSpec, Fleet, Terminal } from "@lasso/protocol"
+
+export const botLabel = "lasso.bot"
+
+export class BotError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+  }
+}
+
+interface Row {
+  name: string
+  folder: string
+  machine: string | null
+  model: string | null
+  channel: string | null
+  args: string
+  autostart: number
+  held: number
+  started: number
+}
+
+/** What the supervisor needs from herdr-core, so tests can stand in for it. */
+export interface Core {
+  readonly connected: () => boolean
+  readonly fleet: () => Fleet
+  readonly run: (params: Record<string, unknown>) => Promise<{ address?: string }>
+  readonly kill: (terminal: string) => Promise<void>
+  readonly read: (terminal: string) => Promise<string>
+  readonly keys: (terminal: string, keys: ReadonlyArray<string>) => Promise<void>
+}
+
+const nameRule = /^[a-z0-9][a-z0-9-]{0,30}$/
+const channelRule = /^[a-z0-9][a-z0-9_-]{0,30}$/
+
+const specOf = (row: Row): BotSpec => ({
+  name: row.name,
+  folder: row.folder,
+  machine: row.machine,
+  model: row.model,
+  channel: row.channel,
+  args: JSON.parse(row.args) as ReadonlyArray<string>,
+  autostart: row.autostart === 1,
+})
+
+/** How a bot is launched. A bot that has run before resumes its conversation. */
+export function botArgv(spec: BotSpec, resume: boolean): ReadonlyArray<string> {
+  return [
+    "claude",
+    ...(resume ? ["--continue"] : []),
+    ...(spec.model ? ["--model", spec.model] : []),
+    ...(spec.channel ? ["--dangerously-load-development-channels", `server:${spec.channel}`] : []),
+    ...spec.args,
+  ]
+}
+
+interface Attempt {
+  at: number
+  resumed: boolean
+  failures: number
+}
+
+export class Bots {
+  private readonly attempts = new Map<string, Attempt>()
+  private ticking = false
+
+  constructor(
+    private readonly db: Database,
+    private readonly core: Core,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  list(): ReadonlyArray<Bot> {
+    const rows = this.db.query<Row, []>("SELECT * FROM bots ORDER BY name").all()
+    const fleet = this.core.fleet()
+    return rows.map((row) => {
+      const terminal = this.terminalOf(row.name, row.machine, fleet)
+      return {
+        ...specOf(row),
+        held: row.held === 1,
+        terminal: terminal?.address ?? null,
+        status: terminal?.status ?? null,
+      }
+    })
+  }
+
+  /** Creates a bot, or replaces the settings of the one with that name. */
+  save(input: Partial<BotSpec>): BotSpec {
+    const name = String(input.name ?? "")
+    const folder = String(input.folder ?? "").trim()
+    if (!nameRule.test(name)) {
+      throw new BotError("a name is 1-31 of a-z, 0-9 and -, starting with a letter or digit", 400)
+    }
+    if (!isAbsolute(folder)) throw new BotError("the folder must be an absolute path", 400)
+    const channel = input.channel ? String(input.channel) : null
+    if (channel !== null && !channelRule.test(channel)) {
+      throw new BotError("the channel is the name of a server in the bot's .mcp.json", 400)
+    }
+    const args = Array.isArray(input.args) ? input.args.map(String) : []
+    this.db
+      .query(
+        `INSERT INTO bots (name, folder, machine, model, channel, args, autostart, created_ms)
+         VALUES ($name, $folder, $machine, $model, $channel, $args, $autostart, $now)
+         ON CONFLICT (name) DO UPDATE SET folder = $folder, machine = $machine, model = $model,
+           channel = $channel, args = $args, autostart = $autostart`,
+      )
+      .run({
+        name,
+        folder,
+        machine: input.machine ? String(input.machine) : null,
+        model: input.model ? String(input.model) : null,
+        channel,
+        args: JSON.stringify(args),
+        autostart: input.autostart === false ? 0 : 1,
+        now: this.now(),
+      })
+    return specOf(this.row(name))
+  }
+
+  async remove(name: string): Promise<void> {
+    await this.stop(name)
+    this.db.query("DELETE FROM bots WHERE name = $name").run({ name })
+    this.attempts.delete(name)
+  }
+
+  /** Starts a bot now and lets the supervisor keep it running again. */
+  async start(name: string): Promise<string | null> {
+    const row = this.row(name)
+    this.db.query("UPDATE bots SET held = 0 WHERE name = $name").run({ name })
+    this.attempts.delete(name)
+    return this.launch(row)
+  }
+
+  /** Stops a bot and holds it: the supervisor leaves a held bot alone. */
+  async stop(name: string): Promise<void> {
+    const row = this.row(name)
+    this.db.query("UPDATE bots SET held = 1 WHERE name = $name").run({ name })
+    const terminal = this.terminalOf(name, row.machine, this.core.fleet())
+    if (terminal) await this.core.kill(terminal.address)
+  }
+
+  /**
+   * One pass of the supervisor: every bot that should be running and is not
+   * gets started, each on its own backoff (2s doubling to 60s) so a bot that
+   * cannot start does not spin.
+   */
+  async tick(): Promise<void> {
+    if (this.ticking || !this.core.connected()) return
+    this.ticking = true
+    try {
+      const fleet = this.core.fleet()
+      const rows = this.db
+        .query<Row, []>("SELECT * FROM bots WHERE autostart = 1 AND held = 0")
+        .all()
+      for (const row of rows) {
+        const attempt = this.attempts.get(row.name)
+        if (this.terminalOf(row.name, row.machine, fleet)) {
+          // Up for a minute means the last start took.
+          if (attempt && this.now() - attempt.at > 60_000) attempt.failures = 0
+          continue
+        }
+        const wait = attempt ? Math.min(2000 * 2 ** attempt.failures, 60_000) : 0
+        if (attempt && this.now() - attempt.at < wait) continue
+        await this.launch(row).catch(() => null)
+      }
+    } finally {
+      this.ticking = false
+    }
+  }
+
+  private row(name: string): Row {
+    const row = this.db.query<Row, { name: string }>("SELECT * FROM bots WHERE name = $name").get({
+      name,
+    })
+    if (!row) throw new BotError("no such bot", 404)
+    return row
+  }
+
+  private terminalOf(name: string, machine: string | null, fleet: Fleet): Terminal | undefined {
+    return fleet.terminals.find(
+      (terminal) =>
+        terminal.live &&
+        terminal.labels[botLabel] === name &&
+        (machine === null
+          ? !terminal.address.includes("/")
+          : terminal.address.startsWith(`${machine}/`)),
+    )
+  }
+
+  private async launch(row: Row): Promise<string | null> {
+    const running = this.terminalOf(row.name, row.machine, this.core.fleet())
+    if (running) return running.address
+    const previous = this.attempts.get(row.name)
+    // A resume that died at once had no conversation to resume: start fresh.
+    const diedResuming =
+      previous !== undefined && previous.resumed && this.now() - previous.at < 20_000
+    const resume = row.started === 1 && !diedResuming
+    const attempt: Attempt = {
+      at: this.now(),
+      resumed: resume,
+      failures: (previous?.failures ?? -1) + 1,
+    }
+    this.attempts.set(row.name, attempt)
+    const spec = specOf(row)
+    const params: Record<string, unknown> = {
+      argv: botArgv(spec, resume),
+      cwd: row.folder,
+      labels: { "lasso.kind": "bot", [botLabel]: row.name },
+    }
+    if (row.machine) params.on = row.machine
+    const ran = await this.core.run(params)
+    this.db.query("UPDATE bots SET started = 1 WHERE name = $name").run({ name: row.name })
+    if (ran.address && spec.channel) void this.confirmChannel(ran.address)
+    return ran.address ?? null
+  }
+
+  // Loading a development channel opens a warning that reports no status and
+  // waits for Enter with "I am using this for local development" selected.
+  private async confirmChannel(address: string): Promise<void> {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      const screen = await this.core.read(address).catch(() => "")
+      if (screen.includes("I am using this for local development")) {
+        await this.core.keys(address, ["enter"]).catch(() => undefined)
+        return
+      }
+      if (screen.includes("Channels (experimental)")) return
+    }
+  }
+}
