@@ -44,8 +44,22 @@ export const AppModel = Schema.Struct({
   answering: Schema.NullOr(Schema.Struct({ id: Schema.String, q: Schema.Number })),
   /** Asks whose "Reply…" field is open. */
   replying: Schema.Record(Schema.String, Schema.Boolean),
-  /** Env values shown in full, by `<bot>.<key>`. */
-  revealed: Schema.Record(Schema.String, Schema.Boolean),
+  /** Env values shown in full, by `<bot>.<key>`, until the time given: ten seconds after Reveal. */
+  revealed: Schema.Record(Schema.String, Schema.Number),
+  /** The env variable being added or edited: `original` is its name before the edit, empty for a new one. */
+  envForm: Schema.NullOr(
+    Schema.Struct({
+      bot: Schema.String,
+      original: Schema.String,
+      name: Schema.String,
+      value: Schema.String,
+      secret: Schema.Boolean,
+      show: Schema.Boolean,
+      problem: Schema.NullOr(Schema.String),
+    }),
+  ),
+  /** The host bot whose move into a sandbox waits for a second word. */
+  moving: Schema.NullOr(Schema.String),
   quietOpen: Schema.Boolean,
   parkedOpen: Schema.Boolean,
   notice: Schema.NullOr(Notice),

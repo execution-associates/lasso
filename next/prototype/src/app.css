@@ -4583,3 +4583,154 @@ a.card-who:hover .card-who-name {
     display: none;
   }
 }
+
+/* ------------------------------------------------------------- environment */
+
+.env-list {
+  margin-top: 6px;
+  border-top: 1px solid var(--rule);
+}
+
+.env-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 15em) minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 36px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.env-name {
+  color: var(--white);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.env-value {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  letter-spacing: 0.08em;
+}
+
+.env-shown {
+  color: var(--white);
+  letter-spacing: 0;
+}
+
+.tag-secret {
+  color: var(--text);
+  border-color: var(--outline);
+}
+
+.env-actions {
+  display: flex;
+  gap: 12px;
+  opacity: 0;
+}
+
+.env-row:hover .env-actions,
+.env-row:focus-within .env-actions {
+  opacity: 1;
+}
+
+.env-note {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.env-form {
+  display: grid;
+  gap: 10px;
+  margin: 8px 0;
+  padding: 12px 14px;
+  background: var(--ink-deep);
+  border: 1px solid var(--faint);
+}
+
+.env-form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 10px;
+}
+
+.env-form-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.env-form-foot .check {
+  margin-right: auto;
+}
+
+.env-secret-box {
+  display: flex;
+  gap: 4px;
+}
+
+.env-problem {
+  flex: 1;
+  font-size: 12px;
+  color: var(--coral);
+}
+
+.runs-on {
+  display: grid;
+  gap: 2px;
+}
+
+.runs-on-why {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.runs-on-move {
+  justify-self: start;
+  margin-top: 2px;
+}
+
+.runs-on-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--faint);
+  background: var(--ink-deep);
+  font-size: 13px;
+}
+
+@media (pointer: coarse) {
+  .env-actions {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 859.98px) {
+  .env-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 2px;
+    padding: 8px 0;
+  }
+
+  .env-value {
+    grid-column: 1;
+  }
+
+  .env-actions {
+    grid-column: 1 / -1;
+    opacity: 1;
+  }
+
+  .env-actions .link-button {
+    min-height: 36px;
+  }
+
+  .env-form-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
