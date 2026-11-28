@@ -569,6 +569,13 @@
     white-space: nowrap;
   }
 
+  /* Opens leftwards from its parent's right edge: for a control near the
+     rail's right edge, whose tip would otherwise run under the main view. */
+  .tip-end {
+    left: auto;
+    right: 0;
+  }
+
   .has-tip:hover > .tip,
   .has-tip:focus-visible > .tip {
     display: flex;

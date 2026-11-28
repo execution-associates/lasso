@@ -523,7 +523,7 @@ export const AppearanceToggle = (h: Html.H<AppMessage>, model: AppModel) => {
       .children(
         Icon(h, modeIcon[mode]),
         h.span
-          .class("tip tip-up")
+          .class("tip tip-up tip-end")
           .attr("aria-hidden", "true")
           .children(`Appearance: ${modeWords[mode]} · `, h.kbd.children("⌘⇧L")),
       )
@@ -574,7 +574,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
   const tab = (to: string, label: string, on: boolean, count: number) =>
     h.a
       .class(
-        "tabbar-tab flex min-h-touch-2 min-w-0 items-center justify-center gap-2 px-2 text-13 font-medium no-underline",
+        "tabbar-tab flex min-h-touch-2 min-w-0 flex-1 items-center justify-center gap-2 px-2 text-13 font-medium no-underline",
         on ? "tabbar-tab-on bg-here text-strong" : "text-muted hover:text-strong",
       )
       .attr("href", to)
@@ -589,7 +589,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
           : false,
       )
   return h.nav
-    .class("tabbar hidden flex-none grid-cols-4 border-t border-faint bg-plate-deep max-md:grid")
+    .class("tabbar hidden flex-none items-stretch border-t border-faint bg-plate-deep max-md:flex")
     .attr("aria-label", "Sections")
     .style({ paddingBottom: "env(safe-area-inset-bottom)" })
     .children(
@@ -602,5 +602,14 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
         agentsNeed,
       ),
       tab(href(settingsRoute()), "Settings", place.kind === "settings", 0),
+      // Search, as ⌘K: an icon, narrower than the tabs.
+      h.button
+        .class(
+          "tabbar-search flex min-h-touch-2 flex-none cursor-pointer items-center justify-center border-l border-line px-4 text-muted hover:text-strong",
+        )
+        .attr("type", "button")
+        .attr("aria-label", "Search")
+        .on("click", AppMessage.OpenedPalette())
+        .children(Icon(h, "search")),
     )
 }

@@ -33,6 +33,7 @@ import {
   SendToTerminal,
   MarkSeen,
   RenameParked,
+  swipeSteps,
   RenameTerminal,
   ParkTerminal,
   ReadThemeFile,
@@ -47,6 +48,10 @@ import { PLATE, STRENGTH } from "./domain/character.ts"
 import {
   agentById,
   agents,
+  attention,
+  rowTitleOf,
+  runningAgents,
+  shells,
   asksTrust,
   botState,
   childrenOf,
@@ -66,6 +71,7 @@ import {
   waiting,
   whereOf,
 } from "./domain/fleet.ts"
+import { ago } from "./domain/time.ts"
 import { openAsks, withAsk, withOpenAsks } from "./domain/parley.ts"
 import { parleyEvents } from "./parley/stream.ts"
 import { builtInThemes, parseTheme, type ThemeDef, themeVars, xtermTheme } from "./domain/themes.ts"
@@ -170,28 +176,47 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
   const items: Array<PaletteItem> = []
   for (const one of waiting(world)) {
     if (one.kind === "agent") {
-      const question = questionOf(one.terminal)
       items.push({
         id: `agent:${idOf(one.terminal)}`,
-        label: question ? `Answer ${titleOf(one.terminal)}` : `Review ${titleOf(one.terminal)}`,
+        label: rowTitleOf(one.terminal),
         hint: statusLine(one.terminal),
+        meta: projectOf(one.terminal),
+        mark: "needs-you",
         group: "Needs you",
       })
     } else {
       items.push({
         id: `ask:${one.ask.id}`,
-        label: `Answer ${one.ask.bot}`,
-        hint: one.ask.question,
+        label: one.ask.question,
+        hint: `${one.ask.bot} asks`,
+        meta: one.ask.bot,
+        mark: "needs-you",
         group: "Needs you",
       })
     }
   }
-  for (const terminal of agents(world)) {
+  const asking = new Set(
+    waiting(world).flatMap((one) => (one.kind === "agent" ? [one.terminal.address] : [])),
+  )
+  for (const terminal of runningAgents(world)) {
+    if (asking.has(terminal.address)) continue
     items.push({
       id: `agent:${idOf(terminal)}`,
-      label: titleOf(terminal),
-      hint: projectOf(terminal),
+      label: rowTitleOf(terminal),
+      hint: statusLine(terminal),
+      meta: projectOf(terminal),
+      mark: attention(terminal),
       group: "Agents",
+    })
+  }
+  for (const terminal of shells(world)) {
+    items.push({
+      id: `agent:${idOf(terminal)}`,
+      label: rowTitleOf(terminal),
+      hint: terminal.cwd ?? "",
+      meta: projectOf(terminal),
+      mark: "terminal",
+      group: "Terminals",
     })
   }
   for (const bot of world.bots) {
@@ -199,7 +224,18 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       id: `bot:${bot.name}`,
       label: bot.name,
       hint: whereOf(bot, world.core),
+      mark: botState(world, bot),
       group: "Bots",
+    })
+  }
+  for (const parked of world.parked) {
+    items.push({
+      id: `parked:${parked.id}`,
+      label: parked.title,
+      hint: parked.summary ?? "",
+      meta: `parked ${ago(model.now, parked.parkedMs)}`,
+      mark: "quiet",
+      group: "Parked",
     })
   }
   const sections: ReadonlyArray<[SettingsSection, string]> = [
@@ -210,9 +246,14 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     ["projects", "Projects: where to look for repositories"],
   ]
   for (const [section, label] of sections) {
-    items.push({ id: `settings:${section}`, label, hint: "Settings", group: "Settings" })
+    items.push({ id: `settings:${section}`, label, hint: "", group: "Settings" })
   }
-  items.push({ id: "now", label: "Go to Now", hint: "Home", group: "Actions" })
+  items.push({
+    id: "now",
+    label: "Go to Now",
+    hint: "What needs you, what is working",
+    group: "Actions",
+  })
   for (const project of world.projects) {
     items.push({
       id: `new:${project.path}`,
@@ -795,6 +836,8 @@ export const App = Html.component({
             return $.set(closed).run(go(agentRoute(rest)))
           case "bot":
             return $.set(closed).run(go(botRoute(rest)))
+          case "parked":
+            return $.set(closed).run(go(parkedRoute(Number(rest))))
           case "settings":
             return $.set(closed).run(go(settingsRoute(rest as SettingsSection)))
           case "ask": {
@@ -1901,6 +1944,11 @@ export const App = Html.component({
           ),
           Stream.filter((one) => one !== null),
         ),
+      ),
+    // A trackpad's sideways swipe pages the inbox, as a touch swipe does.
+    model.inbox &&
+      Subscription.make("inbox-swipe", "open", () =>
+        swipeSteps.pipe(Stream.map((by) => AppMessage.MovedInbox({ by }))),
       ),
     HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
     HtmlSubscription.onMediaQuery("(max-width: 859.98px)", (narrow) =>

@@ -1,16 +1,36 @@
 import { Component, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand } from "@effect/ui/html"
+import { Icon } from "../icons.ts"
 import { Schema } from "effect"
+import { Mark, type MarkKind } from "../ui.ts"
+import { kickerClass } from "../ui/Kicker.ts"
+
+export const paletteGroups = [
+  "Needs you",
+  "Agents",
+  "Terminals",
+  "Bots",
+  "Parked",
+  "Settings",
+  "Actions",
+] as const
 
 /** One thing the palette can jump to or do. */
 export const PaletteItem = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
-  /** A muted second part: its project, its status. */
+  /** Its second line: what it is doing, what it asks; or a short note. */
   hint: Schema.String,
-  group: Schema.Literals(["Needs you", "Agents", "Bots", "Settings", "Actions"]),
+  /** At the right: its project and machine, or how long. */
+  meta: Schema.optionalKey(Schema.String),
+  /** Its status mark, for what runs. */
+  mark: Schema.optionalKey(Schema.String),
+  group: Schema.Literals(paletteGroups),
 })
 export type PaletteItem = typeof PaletteItem.Type
+
+/** The groups shown before anything is typed: what is live, not every setting and action. */
+const browsing = new Set<string>(["Needs you", "Agents", "Terminals", "Bots", "Parked"])
 
 /**
  * How well `query` matches `text` as a subsequence: higher is better, and
@@ -35,20 +55,65 @@ export const fuzzy = (query: string, text: string): number | null => {
   return score - t.length * 0.01
 }
 
-/** The items a query shows, best first, at most `limit`. */
+/** Which letters of `text` a query matched, as `fuzzy` takes them: for drawing them bold. */
+export const matchedAt = (query: string, text: string): ReadonlySet<number> => {
+  const t = text.toLowerCase()
+  const at = new Set<number>()
+  let from = 0
+  for (const char of query.trim().toLowerCase()) {
+    if (char === " ") continue
+    const found = t.indexOf(char, from)
+    if (found === -1) return new Set()
+    at.add(found)
+    from = found + 1
+  }
+  return at
+}
+
+/**
+ * The items a query shows. With nothing typed, everything live in its
+ * groups' order and Go to Now; typed, the best matches first, kept in their
+ * groups so each group reads together, its best group first.
+ */
 export const matches = (
   items: ReadonlyArray<PaletteItem>,
   query: string,
-  limit = 12,
-): ReadonlyArray<PaletteItem> =>
-  query.trim() === ""
-    ? items.slice(0, limit)
-    : items
-        .map((item) => ({ item, score: fuzzy(query, `${item.label} ${item.hint}`) }))
-        .filter((one): one is { item: PaletteItem; score: number } => one.score !== null)
-        .toSorted((a, b) => b.score - a.score)
-        .slice(0, limit)
-        .map((one) => one.item)
+  limit = 40,
+): ReadonlyArray<PaletteItem> => {
+  if (query.trim() === "") {
+    return items.filter((item) => browsing.has(item.group) || item.id === "now").slice(0, limit)
+  }
+  const scored = items
+    .map((item) => ({
+      item,
+      score: Math.max(
+        fuzzy(query, item.label) ?? Number.NEGATIVE_INFINITY,
+        (fuzzy(query, `${item.label} ${item.hint} ${item.meta ?? ""}`) ??
+          Number.NEGATIVE_INFINITY) - 2,
+      ),
+    }))
+    .filter((one) => one.score > Number.NEGATIVE_INFINITY)
+    .toSorted((a, b) => b.score - a.score)
+    .slice(0, limit)
+  const best = new Map<string, number>()
+  for (const one of scored) if (!best.has(one.item.group)) best.set(one.item.group, one.score)
+  return scored
+    .toSorted((a, b) =>
+      a.item.group === b.item.group
+        ? b.score - a.score
+        : (best.get(b.item.group) ?? 0) - (best.get(a.item.group) ?? 0),
+    )
+    .map((one) => one.item)
+}
+
+/** A label with the letters the query matched in bold. */
+const Highlighted = <M>(h: Html.H<M>, text: string, query: string) => {
+  const at = matchedAt(query, text)
+  if (at.size === 0) return text
+  return [...text].map((char, index) =>
+    at.has(index) ? h.b.class("font-bold text-accent").children(char) : char,
+  )
+}
 
 const PaletteMessage = UiSchema.TaggedEnum({
   UpdatedQuery: { value: Schema.String },
@@ -66,7 +131,9 @@ export const PaletteEvents = UiSchema.TaggedEnum({
 const Field = Html.ref("Palette.field", "input")
 
 /**
- * ⌘K: a field over every agent, bot and settings section, and a few actions.
+ * ⌘K, and the search button: a field over everything live (what needs you,
+ * agents, terminals, bots, parked agents), every settings section and a few
+ * actions, filtered as you type.
  * The arrow keys move the highlight, Enter picks it, Escape closes.
  */
 export const Palette = Html.component({
@@ -107,29 +174,31 @@ export const Palette = Html.component({
     let group = ""
     return h.dialog
       .class(
-        "palette dialog bottom-auto top-1/8 mx-auto mb-auto mt-0 w-dialog flex-col overflow-hidden border border-faint bg-surface-deep p-0 text-ink shadow-float open:flex max-md:top-3",
+        "palette dialog bottom-auto top-1/8 mx-auto mb-auto mt-0 max-h-3/4 w-dialog max-w-full flex-col overflow-hidden border border-faint bg-surface-deep p-0 text-ink shadow-float open:flex max-md:top-3",
         "backdrop:bg-surface-deep/70",
       )
-      .attr("aria-label", "Jump to")
+      .attr("aria-label", "Search")
       .modal(true)
       .on("cancel", PaletteMessage.Cancelled())
       .children(
         h.div
-          .class("palette-field flex flex-none items-center gap-3 border-b border-line pr-3")
+          .class("palette-field flex flex-none items-center gap-3 border-b border-line px-4")
           .children(
+            h.span.class("flex-none text-muted").children(Icon(h, "search")),
             h.input
               .ref(Field)
               .class(
-                "palette-input min-w-0 flex-1 bg-transparent px-4 py-3 text-16 text-strong placeholder:text-muted focus:outline-none",
+                "palette-input min-w-0 flex-1 bg-transparent py-4 text-16 text-strong placeholder:text-muted focus:outline-none",
               )
-              .attr("type", "text")
+              .attr("type", "search")
               .attr("role", "combobox")
+              .attr("aria-label", "Search")
               .attr("aria-expanded", "true")
               .attr("aria-controls", h.id("results"))
               .attr("aria-activedescendant", shown.length > 0 ? h.id(`r${model.index}`) : undefined)
               .attr("autocomplete", "off")
               .attr("spellcheck", "false")
-              .attr("placeholder", "Jump to an agent, a bot, a setting…")
+              .attr("placeholder", "Agents, terminals, bots, settings…")
               .value(model.query)
               .on("input", ({ value }) => PaletteMessage.UpdatedQuery({ value }))
               .on(
@@ -140,60 +209,76 @@ export const Palette = Html.component({
                     : undefined,
                 { preventDefault: true },
               ),
-            h.kbd.class("palette-esc").children("esc"),
+            h.kbd.class("palette-esc max-md:hidden").children("esc"),
           ),
         h.ul
-          .class("palette-list min-h-0 flex-1 overflow-y-auto py-1")
+          .class("palette-list min-h-0 flex-1 overflow-y-auto pb-2")
           .id(h.id("results"))
           .attr("role", "listbox")
+          .attr("aria-label", "Results")
           .children(
             shown.length === 0
-              ? h.li.class("palette-none p-4 text-13 text-muted").children("Nothing matches.")
+              ? h.li
+                  .class("palette-none px-4 py-6 text-14 text-muted")
+                  .children(
+                    model.query.trim() === ""
+                      ? "Nothing is running."
+                      : `Nothing matches “${model.query.trim()}”.`,
+                  )
               : shown.flatMap((item, index) => {
                   const head =
                     item.group !== group
                       ? [
                           h.li
-                            .class("palette-group px-4 pb-1 pt-2 text-12 text-muted")
+                            .class("palette-group px-4 pb-1 pt-4", kickerClass)
                             .attr("role", "presentation")
                             .children(item.group),
                         ]
                       : []
                   group = item.group
+                  const on = index === model.index
                   return [
                     ...head,
                     h.li
                       .id(h.id(`r${index}`))
                       .class(
-                        "palette-item flex min-h-row min-w-0 cursor-pointer items-center gap-3 px-4 text-13",
-                        index === model.index && "palette-item-on bg-accent-tint",
+                        "palette-item grid min-w-0 cursor-pointer grid-row-bare items-center gap-x-3 px-4 py-2",
+                        on && "palette-item-on bg-accent-tint",
                       )
                       .attr("role", "option")
-                      .attr("aria-selected", index === model.index ? "true" : "false")
+                      .attr("aria-selected", on ? "true" : "false")
                       .on("pointermove", PaletteMessage.HoveredItem({ index }))
                       .on("click", PaletteMessage.ClickedItem({ id: item.id }))
                       .children(
+                        item.mark !== undefined
+                          ? Mark(h, item.mark as MarkKind)
+                          : h.span.attr("aria-hidden", "true"),
+                        h.span
+                          .class("palette-label truncate-1 text-14 font-medium text-strong")
+                          .children(Highlighted(h, item.label, model.query)),
                         h.span
                           .class(
-                            "palette-label max-w-3/5 flex-none truncate-1",
-                            index === model.index ? "text-accent" : "text-strong",
+                            "palette-meta justify-self-end font-mono text-11 text-muted whitespace-nowrap",
                           )
-                          .children(item.label),
-                        h.span
-                          .class("palette-hint min-w-0 truncate-1 text-12 text-muted")
-                          .children(item.hint),
+                          .children(item.meta ?? ""),
+                        item.hint !== "" &&
+                          h.span
+                            .class(
+                              "palette-hint col-start-2 col-span-2 truncate-1 text-12 text-muted",
+                            )
+                            .children(item.hint),
                       ),
                   ]
                 }),
           ),
         h.div
           .class(
-            "palette-foot flex flex-none flex-wrap gap-4 border-t border-line px-4 py-2 text-12 text-muted",
+            "palette-foot flex flex-none flex-wrap gap-4 border-t border-line px-4 py-2 text-12 text-muted max-md:hidden",
           )
           .children(
-            h.span.children(h.kbd.children("Arrows"), " move"),
-            h.span.children(h.kbd.children("Enter"), " opens"),
-            h.span.children(h.kbd.children("Alt J"), " next that needs you"),
+            h.span.children(h.kbd.children("↑↓"), " move"),
+            h.span.children(h.kbd.children("↵"), " open"),
+            h.span.children(h.kbd.children("⌥J"), " next that needs you"),
           ),
       )
   },

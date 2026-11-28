@@ -6,11 +6,13 @@ import {
   ChevronRight,
   Columns2,
   Inbox,
+  Keyboard,
   Maximize2,
   Minimize2,
   Moon,
   PanelRight,
   Rows2,
+  Search,
   SlidersHorizontal,
   Sun,
   SunMoon,
@@ -39,6 +41,8 @@ const icons = {
   close: X,
   beside: Columns2,
   below: Rows2,
+  search: Search,
+  keys: Keyboard,
 } as const
 
 export type IconName = keyof typeof icons

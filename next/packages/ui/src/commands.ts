@@ -527,3 +527,42 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
     )
   }),
 )
+
+/**
+ * A trackpad's two-finger swipe as carousel steps: horizontal wheel motion
+ * past a threshold is one step, and the rest of that gesture (its momentum)
+ * is ignored until the wheel has been still a moment. The host's event
+ * vocabulary has no `wheel` (browsers make it passive on the document), so
+ * this listens on the window itself, only while the inbox is open.
+ */
+export const swipeSteps: Stream.Stream<1 | -1> = Stream.callback<1 | -1>(
+  Effect.fnUntraced(function* (steps) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const threshold = 60
+        const stillMs = 180
+        let sum = 0
+        let spent = false
+        let quiet: ReturnType<typeof setTimeout> | undefined
+        const onWheel = (event: WheelEvent) => {
+          clearTimeout(quiet)
+          quiet = setTimeout(() => {
+            sum = 0
+            spent = false
+          }, stillMs)
+          if (spent || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return
+          sum += event.deltaX
+          if (Math.abs(sum) < threshold) return
+          spent = true
+          Queue.offerUnsafe(steps, sum > 0 ? 1 : -1)
+        }
+        window.addEventListener("wheel", onWheel, { passive: true })
+        return () => {
+          clearTimeout(quiet)
+          window.removeEventListener("wheel", onWheel)
+        }
+      }),
+      (close) => Effect.sync(close),
+    )
+  }),
+)
