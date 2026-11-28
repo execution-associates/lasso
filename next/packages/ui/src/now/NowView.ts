@@ -14,12 +14,11 @@ import {
   working,
 } from "../domain/fleet.ts"
 import { ago, elapsed } from "../domain/time.ts"
-import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { agentRoute, href } from "../routes.ts"
 import { countWord, Mark, MoreButton, NewAgentButton } from "../ui.ts"
-import { Button, buttonClass } from "../ui/Button.ts"
+import { Button } from "../ui/Button.ts"
 import { HeaderBar, headerBandClass } from "../ui/HeaderBar.ts"
 import { List, Row } from "../ui/Row.ts"
 
