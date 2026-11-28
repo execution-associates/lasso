@@ -343,27 +343,42 @@ export const TerminalPane = Html.component({
     EndedStream: ($, { reason }) => $.evolve({ stream: "ended", reason }),
   },
   view: (h, model) =>
-    h.div.class("xterm-pane", h.props.watching && "xterm-pane-watching").children(
-      h.div.class("xterm-host").onMount(
-        AttachTerminal({
-          address: h.props.address,
-          watching: h.props.watching,
-          cols: h.props.cols,
-          rows: h.props.rows,
-          painting: h.props.painting,
-        }).pipe(
-          Mount.map((report) =>
-            report.state === "live"
-              ? TerminalPaneMessage.JoinedStream()
-              : report.state === "reconnecting"
-                ? TerminalPaneMessage.LostStream()
-                : TerminalPaneMessage.EndedStream({ reason: report.reason }),
+    h.div
+      .class(
+        "xterm-pane relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+        h.props.watching ? "xterm-pane-watching pointer-events-none" : "pt-2 pr-1 pl-4",
+      )
+      .children(
+        h.div.class("xterm-host min-h-0 min-w-0 flex-1 overflow-hidden").onMount(
+          AttachTerminal({
+            address: h.props.address,
+            watching: h.props.watching,
+            cols: h.props.cols,
+            rows: h.props.rows,
+            painting: h.props.painting,
+          }).pipe(
+            Mount.map((report) =>
+              report.state === "live"
+                ? TerminalPaneMessage.JoinedStream()
+                : report.state === "reconnecting"
+                  ? TerminalPaneMessage.LostStream()
+                  : TerminalPaneMessage.EndedStream({ reason: report.reason }),
+            ),
           ),
         ),
+        model.stream === "reconnecting" &&
+          h.div
+            .class(
+              "xterm-note absolute right-4 bottom-3 border border-line bg-surface-deep px-2 py-1 text-12 text-muted",
+            )
+            .attr("role", "status")
+            .children("Reconnecting…"),
+        model.stream === "ended" &&
+          h.div
+            .class(
+              "xterm-note absolute right-4 bottom-3 border border-line bg-surface-deep px-2 py-1 text-12 text-muted",
+            )
+            .attr("role", "status")
+            .children(`Ended: ${model.reason}`),
       ),
-      model.stream === "reconnecting" &&
-        h.div.class("xterm-note").attr("role", "status").children("Reconnecting…"),
-      model.stream === "ended" &&
-        h.div.class("xterm-note").attr("role", "status").children(`Ended: ${model.reason}`),
-    ),
 })

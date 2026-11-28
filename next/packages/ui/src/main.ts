@@ -1,6 +1,5 @@
 import "@xterm/xterm/css/xterm.css"
 import "./app.css"
-import "./lasso.css"
 import { Router } from "@effect/ui"
 import { BrowserHost, BrowserRouter } from "@effect/ui/html"
 import { Effect, Layer } from "effect"

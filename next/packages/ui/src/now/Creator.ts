@@ -1,7 +1,12 @@
 import { Command, Component, UiSchema, type View } from "@effect/ui"
 import { Html, HtmlCommand } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
+import { Icon } from "../icons.ts"
 import { Project } from "@lasso/protocol"
+import { Switch } from "../ui.ts"
+import { Button } from "../ui/Button.ts"
+import { areaClass, fieldClass } from "../ui/Field.ts"
+import { Form, FormRow } from "../ui/FormRow.ts"
 import { fuzzy } from "../shell/Palette.ts"
 
 // The new-agent dialog, after today's components/NewDialog.tsx: Git or
@@ -381,7 +386,10 @@ export const Creator = Html.component({
     const kindTab = (value: typeof kind, label: string, keys: string, ref: typeof GitTab) =>
       h.button
         .ref(ref)
-        .class("creator-kind", kind === value && "creator-kind-on")
+        .class(
+          "creator-kind inline-flex min-w-0 cursor-pointer items-center justify-center gap-2 text-12 font-medium not-first:border-l not-first:border-faint",
+          kind === value ? "creator-kind-on bg-here text-strong" : "text-muted hover:text-strong",
+        )
         .attr("type", "button")
         .attr("role", "tab")
         .attr("aria-selected", kind === value ? "true" : "false")
@@ -397,16 +405,15 @@ export const Creator = Html.component({
             preventDefault: true,
           },
         )
-        .children(label, h.kbd.children(keys))
-    const field = (id: string, label: string, control: View.Input<any>) =>
-      h.div
-        .class("creator-field")
-        .children(h.label.class("field-label").attr("for", h.id(id)).children(label), control)
-    const machineField = h.div.class("creator-field").children(
-      h.label.class("field-label").attr("for", h.id("machine")).children("Machine"),
+        .children(label, h.kbd.class("max-md:hidden").children(keys))
+    const row = (id: string, label: string, ...control: View.Children<any, never>) =>
+      FormRow(h, { label, for: h.id(id), key: id, hook: "creator-field" }, ...control)
+    const machineRow = row(
+      "machine",
+      "Machine",
       h.select
         .id(h.id("machine"))
-        .class("field")
+        .class(fieldClass())
         .on("change", ({ value }) => CreatorMessage.PickedMachine({ value }))
         .children(
           machines.map((machine) =>
@@ -421,69 +428,242 @@ export const Creator = Html.component({
     )
     // The project picker; for a terminal it is the folder, and a typed /path is taken as one.
     const picker = (label: string) =>
-      h.div.class("creator-field creator-project").children(
-        h.label.class("field-label").attr("for", h.id("project")).children(label),
-        h.input
-          .id(h.id("project"))
-          .ref(Picker)
-          .class("field")
-          .attr("role", "combobox")
-          .attr("aria-expanded", model.picking ? "true" : "false")
-          .attr("aria-controls", h.id("projects"))
-          .attr("aria-invalid", model.problem !== null && model.project === "" ? "true" : undefined)
-          .attr("autocomplete", "off")
-          .attr("spellcheck", "false")
-          .attr("placeholder", terminal ? "~ (home), a project, or a /path" : "Select a project…")
-          .value(model.picking ? model.filter : nameOf(projects, model.project) || model.project)
-          .on("focus", CreatorMessage.FocusedProject())
-          .on("blur", CreatorMessage.BlurredProject())
-          .on("input", ({ value }) => CreatorMessage.UpdatedFilter({ value }))
-          .on(
-            "keydown",
-            ({ key }) =>
-              model.picking &&
-              (key === "ArrowDown" || key === "ArrowUp" || key === "Enter" || key === "Escape")
-                ? CreatorMessage.PressedProjectKey({ key })
-                : undefined,
-            { preventDefault: true },
-          ),
-        model.picking &&
-          h.ul
-            .class("composer-list")
-            .id(h.id("projects"))
-            .attr("role", "listbox")
-            .children(
-              choices.length === 0
-                ? h.li
-                    .class("composer-none")
-                    .children(
-                      terminal ? "No project matches; a /path works too." : "No project matches.",
-                    )
-                : choices.map((project, index) =>
-                    h.li
-                      .key(project.path)
-                      .class("composer-option", index === model.highlighted && "composer-option-on")
-                      .attr("role", "option")
-                      .attr("aria-selected", index === model.highlighted ? "true" : "false")
-                      .on("mousedown", CreatorMessage.PickedProject({ path: project.path }), {
-                        preventDefault: true,
-                      })
-                      .children(
-                        h.span.class("composer-option-name").children(project.name),
-                        // Cut from the left, where paths agree; the mark keeps the slashes in place.
-                        h.span.class("composer-option-path").children(`\u200e${project.path}`),
-                      ),
-                  ),
+      row(
+        "project",
+        label,
+        h.div.class("creator-project relative w-full").children(
+          h.input
+            .id(h.id("project"))
+            .ref(Picker)
+            .class(
+              fieldClass(
+                model.problem !== null && model.project === ""
+                  ? "border-bad hover:border-bad"
+                  : undefined,
+              ),
+            )
+            .attr("role", "combobox")
+            .attr("aria-expanded", model.picking ? "true" : "false")
+            .attr("aria-controls", h.id("projects"))
+            .attr(
+              "aria-invalid",
+              model.problem !== null && model.project === "" ? "true" : undefined,
+            )
+            .attr("autocomplete", "off")
+            .attr("spellcheck", "false")
+            .attr("placeholder", terminal ? "~ (home), a project, or a /path" : "Select a project…")
+            .value(model.picking ? model.filter : nameOf(projects, model.project) || model.project)
+            .on("focus", CreatorMessage.FocusedProject())
+            .on("blur", CreatorMessage.BlurredProject())
+            .on("input", ({ value }) => CreatorMessage.UpdatedFilter({ value }))
+            .on(
+              "keydown",
+              ({ key }) =>
+                model.picking &&
+                (key === "ArrowDown" || key === "ArrowUp" || key === "Enter" || key === "Escape")
+                  ? CreatorMessage.PressedProjectKey({ key })
+                  : undefined,
+              { preventDefault: true },
             ),
+          model.picking &&
+            h.ul
+              .class(
+                "composer-list absolute top-full left-0 z-20 mt-1 w-full border border-faint bg-surface-deep py-1 shadow-float",
+              )
+              .id(h.id("projects"))
+              .attr("role", "listbox")
+              .children(
+                choices.length === 0
+                  ? h.li
+                      .class("composer-none px-3 py-2 text-13 text-muted")
+                      .children(
+                        terminal ? "No project matches; a /path works too." : "No project matches.",
+                      )
+                  : choices.map((project, index) =>
+                      h.li
+                        .key(project.path)
+                        .class(
+                          "composer-option flex cursor-pointer items-baseline justify-between gap-3 px-3 py-2 text-13",
+                          index === model.highlighted
+                            ? "composer-option-on bg-accent-tint"
+                            : "hover:bg-accent-tint",
+                        )
+                        .attr("role", "option")
+                        .attr("aria-selected", index === model.highlighted ? "true" : "false")
+                        .on("mousedown", CreatorMessage.PickedProject({ path: project.path }), {
+                          preventDefault: true,
+                        })
+                        .children(
+                          h.span
+                            .class(
+                              "composer-option-name flex-none",
+                              index === model.highlighted ? "text-accent" : "text-strong",
+                            )
+                            .children(project.name),
+                          // Cut from the left, where paths agree; the mark keeps the slashes in place.
+                          h.span
+                            .class("composer-option-path truncate-1 font-mono text-11 text-muted")
+                            .attr("dir", "rtl")
+                            .children(`\u200e${project.path}`),
+                        ),
+                    ),
+              ),
+        ),
+        model.problem !== null &&
+          h.p
+            .class("creator-problem basis-full text-12 text-bad")
+            .attr("role", "alert")
+            .children(model.problem),
       )
+    const rows = terminal
+      ? [
+          row(
+            "command",
+            "Command",
+            h.input
+              .id(h.id("command"))
+              .ref(CommandField)
+              .class(fieldClass("mono font-mono"))
+              .attr("spellcheck", "false")
+              .attr("autocomplete", "off")
+              .attr("placeholder", "bun test --watch, htop, ssh minime; empty for the login shell")
+              .value(model.command)
+              .on("input", ({ value }) => CreatorMessage.UpdatedCommand({ value })),
+          ),
+          picker("Folder"),
+          machineRow,
+          row(
+            "name",
+            "Name (optional)",
+            h.input
+              .id(h.id("name"))
+              .class(fieldClass())
+              .attr("placeholder", model.command.trim() || "shell")
+              .value(model.name)
+              .on("input", ({ value }) => CreatorMessage.UpdatedName({ value })),
+          ),
+        ]
+      : [
+          row(
+            "prompt",
+            "Prompt (optional)",
+            h.textarea
+              .id(h.id("prompt"))
+              .ref(Prompt)
+              .class(areaClass("creator-prompt resize-y"))
+              .attr("rows", "4")
+              .attr("placeholder", PROMPT_PLACEHOLDERS[opened % PROMPT_PLACEHOLDERS.length] ?? "")
+              .value(model.prompt)
+              .on("input", ({ value }) => CreatorMessage.UpdatedPrompt({ value })),
+          ),
+          git && picker("Project"),
+          git &&
+            row(
+              "base",
+              "Base branch",
+              h.select
+                .id(h.id("base"))
+                .class(fieldClass())
+                .disabled(model.project === "")
+                .on("change", ({ value }) => CreatorMessage.PickedBase({ value }))
+                .children(
+                  ["main", "next", "release/7.41"].map((name) =>
+                    h.option
+                      .key(name)
+                      .attr("value", name)
+                      .selected(model.base === name)
+                      .children(name),
+                  ),
+                ),
+            ),
+          git &&
+            FormRow(
+              h,
+              { label: "Worktree", key: "worktree" },
+              Switch(h, {
+                on: model.worktree,
+                label: "In a new worktree, on a new branch",
+                message: CreatorMessage.ToggledWorktree({ on: !model.worktree }),
+              }),
+            ),
+          // Outside a Git agent the problem has no picker to sit under.
+          !git &&
+            model.problem !== null &&
+            h.p
+              .class("creator-problem text-12 text-bad")
+              .attr("role", "alert")
+              .children(model.problem),
+          machineRow,
+          row(
+            "profile",
+            "Model profile",
+            h.select
+              .id(h.id("profile"))
+              .class(fieldClass())
+              .on("change", ({ value }) => CreatorMessage.PickedProfile({ value }))
+              .children(
+                profiles.map((name) =>
+                  h.option
+                    .key(name)
+                    .attr("value", name)
+                    .selected((model.profile === "" ? defaultProfile : model.profile) === name)
+                    .children(
+                      name === defaultProfile && name !== "default" ? `${name} (default)` : name,
+                    ),
+                ),
+              ),
+          ),
+          git &&
+            model.worktree &&
+            model.advanced &&
+            row(
+              "prefix",
+              "Branch prefix",
+              h.input
+                .id(h.id("prefix"))
+                .class(fieldClass("mono font-mono"))
+                .attr("placeholder", "feat/")
+                .attr("spellcheck", "false")
+                .value(model.prefix)
+                .on("input", ({ value }) => CreatorMessage.UpdatedPrefix({ value })),
+            ),
+          git &&
+            model.worktree &&
+            model.advanced &&
+            row(
+              "branch",
+              "Branch name",
+              h.input
+                .id(h.id("branch"))
+                .class(fieldClass("mono font-mono"))
+                .attr("placeholder", generateName(title, suffixOf(opened)) || "auto-generated")
+                .attr("spellcheck", "false")
+                .value(model.branch)
+                .on("input", ({ value }) => CreatorMessage.UpdatedBranch({ value })),
+            ),
+          preview !== "" &&
+            FormRow(
+              h,
+              { label: git ? "Branch" : "Folder", key: "preview", hook: "creator-preview" },
+              h.span
+                .class("mono min-w-0 font-mono text-12 text-strong wrap-anywhere")
+                .children(git ? preview : `~/scratch/${preview}`),
+            ),
+        ]
     return h.dialog
-      .class("creator")
+      .class(
+        "creator dialog @container/panel w-full max-w-dialog border border-faint bg-surface-deep p-0 text-ink shadow-float",
+        // Centred across, 32px from the top so Advanced grows it downwards; the project list may hang below it.
+        "m-auto open:flex open:flex-col md:mt-8 md:overflow-visible backdrop:bg-surface-deep/60",
+        // A full-screen sheet on a phone.
+        "max-md:m-0 max-md:h-dvh max-md:max-h-dvh max-md:w-screen max-md:max-w-none max-md:border-0",
+      )
       .attr("aria-labelledby", h.id("title"))
       .modal(h.props.open)
       .on("cancel", CreatorMessage.Cancelled())
       .children(
         h.form
-          .class("creator-form")
+          .class("creator-form flex min-h-0 flex-1 flex-col")
           .on("submit", CreatorMessage.Submitted(), { preventDefault: true })
           .on(
             "keydown",
@@ -494,194 +674,66 @@ export const Creator = Html.component({
             },
           )
           .children(
-            h.header.class("creator-head").children(
-              h.h2
-                .id(h.id("title"))
-                .class("creator-title")
-                .children(terminal ? "New terminal" : "New agent"),
-              h.button
-                .class("button button-small button-quiet")
-                .attr("type", "button")
-                .on("click", CreatorMessage.Cancelled())
-                .children("Close"),
-            ),
-            h.div
-              .class("creator-kinds")
-              .attr("role", "tablist")
-              .attr("aria-label", "What to start")
+            h.header
+              .class(
+                "creator-head flex h-bar flex-none items-center justify-between gap-3 border-b border-line pr-3 pl-4",
+              )
               .children(
-                kindTab("git", "Git", "⌘O", GitTab),
-                kindTab("scratch", "Scratch", "⌘⇧O", ScratchTab),
-                kindTab("terminal", "Terminal", "⌘I", TerminalTab),
-              ),
-            terminal
-              ? h.div.class("creator-body").children(
-                  field(
-                    "command",
-                    "Command",
-                    h.input
-                      .id(h.id("command"))
-                      .ref(CommandField)
-                      .class("field mono")
-                      .attr("spellcheck", "false")
-                      .attr("autocomplete", "off")
-                      .attr(
-                        "placeholder",
-                        "bun test --watch, htop, ssh minime; empty for the login shell",
-                      )
-                      .value(model.command)
-                      .on("input", ({ value }) => CreatorMessage.UpdatedCommand({ value })),
-                  ),
-                  picker("Folder"),
-                  h.div.class("creator-row").children(
-                    machineField,
-                    field(
-                      "name",
-                      "Name (optional)",
-                      h.input
-                        .id(h.id("name"))
-                        .class("field")
-                        .attr("placeholder", model.command.trim() || "shell")
-                        .value(model.name)
-                        .on("input", ({ value }) => CreatorMessage.UpdatedName({ value })),
-                    ),
-                  ),
-                )
-              : h.div.class("creator-body").children(
-                  field(
-                    "prompt",
-                    "Prompt (optional)",
-                    h.textarea
-                      .id(h.id("prompt"))
-                      .ref(Prompt)
-                      .class("field creator-prompt")
-                      .attr("rows", "4")
-                      .attr(
-                        "placeholder",
-                        PROMPT_PLACEHOLDERS[opened % PROMPT_PLACEHOLDERS.length] ?? "",
-                      )
-                      .value(model.prompt)
-                      .on("input", ({ value }) => CreatorMessage.UpdatedPrompt({ value })),
-                  ),
-                  git &&
-                    h.div.class("creator-row").children(
-                      picker("Project"),
-                      field(
-                        "base",
-                        "Base branch",
-                        h.input
-                          .id(h.id("base"))
-                          .class("field mono")
-                          .attr("placeholder", "its default branch")
-                          .attr("spellcheck", "false")
-                          .disabled(model.project === "" || !model.worktree)
-                          .value(model.base)
-                          .on("input", ({ value }) => CreatorMessage.PickedBase({ value })),
-                      ),
-                    ),
-                  git &&
-                    h.label.class("check").children(
-                      h.input
-                        .attr("type", "checkbox")
-                        .class("check-box")
-                        .checked(model.worktree)
-                        .on("change", ({ checked }) =>
-                          CreatorMessage.ToggledWorktree({ on: checked }),
-                        ),
-                      h.span.children("In a new worktree, on a new branch"),
-                    ),
-                  (model.problem ?? h.props.refused) !== null &&
-                    h.p
-                      .class("creator-problem")
-                      .attr("role", "alert")
-                      .children(model.problem ?? h.props.refused ?? ""),
-                  h.div.class("creator-row").children(
-                    machineField,
-                    field(
-                      "profile",
-                      "Model profile",
-                      h.select
-                        .id(h.id("profile"))
-                        .class("field")
-                        .on("change", ({ value }) => CreatorMessage.PickedProfile({ value }))
-                        .children(
-                          profiles.map((name) =>
-                            h.option
-                              .key(name)
-                              .attr("value", name)
-                              .selected(
-                                (model.profile === "" ? defaultProfile : model.profile) === name,
-                              )
-                              .children(
-                                name === defaultProfile && name !== "default"
-                                  ? `${name} (default)`
-                                  : name,
-                              ),
-                          ),
-                        ),
-                    ),
-                  ),
-                  git &&
-                    model.worktree &&
-                    model.advanced &&
-                    h.div.class("creator-row").children(
-                      field(
-                        "prefix",
-                        "Branch prefix",
-                        h.input
-                          .id(h.id("prefix"))
-                          .class("field mono")
-                          .attr("placeholder", "feat/")
-                          .attr("spellcheck", "false")
-                          .value(model.prefix)
-                          .on("input", ({ value }) => CreatorMessage.UpdatedPrefix({ value })),
-                      ),
-                      field(
-                        "branch",
-                        "Branch name",
-                        h.input
-                          .id(h.id("branch"))
-                          .class("field mono")
-                          .attr(
-                            "placeholder",
-                            generateName(title, suffixOf(opened)) || "auto-generated",
-                          )
-                          .attr("spellcheck", "false")
-                          .value(model.branch)
-                          .on("input", ({ value }) => CreatorMessage.UpdatedBranch({ value })),
-                      ),
-                    ),
-                  preview !== "" &&
-                    h.p
-                      .class("creator-preview")
-                      .children(
-                        h.span.class("muted").children(git ? "Branch " : "Folder "),
-                        h.span.class("mono").children(git ? preview : `~/scratch/${preview}`),
-                      ),
+                h.h2
+                  .id(h.id("title"))
+                  .class("creator-title text-16 font-medium text-strong")
+                  .children(terminal ? "New terminal" : "New agent"),
+                Button(h, { kind: "quiet", label: "Close" }).on(
+                  "click",
+                  CreatorMessage.Cancelled(),
                 ),
-            h.footer.class("creator-foot").children(
-              git &&
-                model.worktree &&
-                h.button
-                  .class("button button-small button-quiet")
-                  .attr("type", "button")
-                  .attr("aria-expanded", model.advanced ? "true" : "false")
-                  .on("click", CreatorMessage.ToggledAdvanced())
+              ),
+            h.div
+              .class(
+                "creator-body flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:overflow-visible",
+              )
+              .children(
+                h.div
+                  .class("creator-kinds grid h-control flex-none grid-cols-3 border border-faint")
+                  .attr("role", "tablist")
+                  .attr("aria-label", "What to start")
                   .children(
-                    h.span
-                      .class("caret", model.advanced && "caret-open")
-                      .attr("aria-hidden", "true"),
-                    "Advanced",
+                    kindTab("git", "Git", "⌘O", GitTab),
+                    kindTab("scratch", "Scratch", "⌘⇧O", ScratchTab),
+                    kindTab("terminal", "Terminal", "⌘I", TerminalTab),
                   ),
-              h.span
-                .class("creator-hint")
-                .children(h.kbd.children("⌘ Enter"), terminal ? " opens it" : " creates"),
-              h.button
-                .class("button button-primary")
-                .attr("type", "submit")
-                .disabled(h.props.busy)
-                .children(h.props.busy ? "Starting…" : terminal ? "Open terminal" : "Create agent"),
-            ),
+                Form(h, ...rows),
+              ),
+            h.footer
+              .class(
+                "creator-foot flex flex-none items-center gap-3 border-t border-line px-4 py-3",
+              )
+              .children(
+                git &&
+                  model.worktree &&
+                  Button(h, {
+                    kind: "quiet",
+                    label: [
+                      h.span
+                        .class("inline-flex transition-transform", model.advanced && "rotate-90")
+                        .attr("aria-hidden", "true")
+                        .children(Icon(h, "chevron")),
+                      "Advanced",
+                    ],
+                  })
+                    .attr("aria-expanded", model.advanced ? "true" : "false")
+                    .on("click", CreatorMessage.ToggledAdvanced()),
+                h.div.class("ml-auto flex items-center gap-3").children(
+                  h.span
+                    .class("creator-hint text-12 text-muted max-md:hidden")
+                    .children(h.kbd.children("⌘ Enter"), terminal ? " opens it" : " creates"),
+                  Button(h, {
+                    kind: "primary",
+                    label: terminal ? "Open terminal" : "Create agent",
+                    type: "submit",
+                  }),
+                ),
+              ),
           ),
       )
   },

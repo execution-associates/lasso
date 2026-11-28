@@ -17,7 +17,9 @@
   },
   "devDependencies": {
     "@effect/vitest": "^4.1.7",
+    "@tailwindcss/vite": "4.3.5",
     "happy-dom": "^21.0.4",
+    "tailwindcss": "4.3.5",
     "vite": "latest",
     "vitest": "^5.1.2"
   }
