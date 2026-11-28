@@ -58,24 +58,7 @@ export function validateModels(input: unknown): ModelSettings {
       ...(typeof agent.description === "string" ? { description: agent.description } : {}),
     }
   })
-  const gateway = (body.gateway ?? {}) as Record<string, unknown>
-  const url = typeof gateway.url === "string" ? gateway.url.trim() : ""
-  if (url !== "") {
-    let parsed: URL
-    try {
-      parsed = new URL(url)
-    } catch {
-      throw new ModelsError("the gateway is a URL")
-    }
-    if (
-      parsed.protocol !== "https:" &&
-      parsed.hostname !== "127.0.0.1" &&
-      parsed.hostname !== "localhost"
-    ) {
-      throw new ModelsError("the gateway is https, or on loopback")
-    }
-  }
-  return { gateway: { ...gateway, url }, profiles, active, agents }
+  return { profiles, active, agents }
 }
 
 export async function readModels(path = modelsPath()): Promise<Record<string, unknown>> {
@@ -93,7 +76,9 @@ export async function writeModels(input: unknown, path = modelsPath()): Promise<
   const current = await readModels(path)
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   const temporary = `${path}.${process.pid}.tmp`
-  await writeFile(temporary, `${JSON.stringify({ ...current, ...next }, null, 2)}\n`, {
+  // The gateway is lasso itself: a `gateway` an older file names is dropped.
+  const { gateway: _gateway, ...kept } = current as Record<string, unknown>
+  await writeFile(temporary, `${JSON.stringify({ ...kept, ...next }, null, 2)}\n`, {
     mode: 0o600,
   })
   await chmod(temporary, 0o600)

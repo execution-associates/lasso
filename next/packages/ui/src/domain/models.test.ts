@@ -10,7 +10,6 @@ import {
 } from "./models.ts"
 
 const answer = {
-  gateway: { url: "https://gw.example", region: "eu" },
   profiles: {
     default: { session: ["opus", "deepseek/v4"], subagent: ["haiku"], fast: [] },
     cheap: { session: ["deepseek/v4"], subagent: [], fast: ["haiku"] },
@@ -28,21 +27,19 @@ describe("model settings", () => {
   })
 
   it("refuse an answer that makes no sense", () => {
-    expect(() => draftOf({ gateway: {}, profiles: {}, active: null, agents: [] })).toThrow()
+    expect(() => draftOf({ profiles: {}, active: 7, agents: [] })).toThrow()
     expect(() => draftOf(null)).toThrow()
   })
 
   it("leave an empty agent row out, and trim what was typed", () => {
     const draft: ModelsDraft = {
       ...draftOf(answer),
-      gatewayUrl: " https://gw.example ",
       agents: [
         { name: " scout ", model: " opus ", description: "  ", rest: {} },
         { name: "", model: " ", description: "", rest: {} },
       ],
     }
     expect(settingsOf(draft)).toMatchObject({
-      gateway: { url: "https://gw.example" },
       agents: [{ name: "scout", model: "opus" }],
     })
   })

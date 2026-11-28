@@ -6,7 +6,6 @@ import type { Fleet, Terminal } from "@lasso/protocol"
 import { actionTools, serveAction } from "../src/actions.ts"
 import { type ApiDeps, lassoActions } from "../src/api.ts"
 import { Bots, type Core } from "../src/bots.ts"
-import { saveProviders } from "../src/llm/providers.ts"
 import { handleRpc } from "../src/mcp.ts"
 import {
   claudeAsker,
@@ -20,7 +19,7 @@ import {
 import { ParkedAgents, Seen } from "../src/parked.ts"
 import { openStore } from "../src/store.ts"
 
-// ---- a fake provider, reached through lasso's own gateway ------------------------
+// ---- a fake OpenAI-compatible endpoint ------------------------------------------------
 
 process.env.NAMING_TEST_KEY = "sk-naming-test-key"
 const asked: Array<{ model: string; text: string }> = []
@@ -33,6 +32,11 @@ const provider = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   async fetch(request) {
+    if (request.method === "GET") {
+      return request.headers.get("authorization") === "Bearer sk-naming-test-key"
+        ? Response.json({ data: [{ id: "small" }, { id: "large" }] })
+        : new Response("no", { status: 401 })
+    }
     const body = (await request.json()) as {
       model: string
       messages: Array<{ content: string | Array<{ text?: string }> }>
@@ -66,22 +70,21 @@ const fakeClaude = script(
 const slowClaude = script("slow-claude", "sleep 5; echo late")
 const failingClaude = script("failing-claude", "echo 'not logged in' >&2; exit 1")
 
-const storeWithProvider = () => {
-  const store = openStore(":memory:")
-  saveProviders(store, [
-    {
-      name: "fake",
-      baseUrl: `http://127.0.0.1:${provider.port}/v1`,
-      api: "openai-chat",
-      key: "env:NAMING_TEST_KEY",
-      models: [{ id: "small" }],
-    },
-  ])
-  return store
-}
+/** The endpoint as the person enters it: a base URL, a model, a key by its variable's name. */
+const fake = () => ({
+  baseUrl: `http://127.0.0.1:${provider.port}/v1/`,
+  model: "small",
+  key: "NAMING_TEST_KEY",
+})
+/** As it is kept: no trailing slash, the key an env: reference. */
+const kept = () => ({
+  baseUrl: `http://127.0.0.1:${provider.port}/v1`,
+  model: "small",
+  key: "env:NAMING_TEST_KEY",
+})
 
 const namer = (more: Partial<NamerDeps> = {}) => {
-  const store = storeWithProvider()
+  const store = openStore(":memory:")
   return new Namer({ store, askClaude: claudeAsker(fakeClaude, 5_000, "haiku"), ...more })
 }
 
@@ -109,9 +112,9 @@ test("a trivial command is its own name; a secret never leaves", () => {
 
 // ---- sources ---------------------------------------------------------------------------
 
-test("the chosen model names first, through the gateway", async () => {
+test("the endpoint names first, as an OpenAI-compatible chat completion", async () => {
   const one = namer()
-  one.save({ ...defaultNaming, model: "fake/small" })
+  one.save({ ...defaultNaming, llm: fake() })
   asked.length = 0
   const named = await one.nameAgent("Fix the redirect loop after SSO sign-in")
   expect(named).toMatchObject({ title: "Fix the login redirect", source: "model" })
@@ -140,11 +143,11 @@ test("claude is asked when there is no model, with no tools, no MCP and the inst
 
 test("a failing model falls back to claude; with no fallback the failure is the answer", async () => {
   const one = namer()
-  one.save({ ...defaultNaming, model: "fake/small" })
+  one.save({ ...defaultNaming, llm: fake() })
   reply = () => Response.json({ error: { message: "overloaded" } }, { status: 503 })
   try {
     expect(await one.nameAgent("anything at all")).toMatchObject({ source: "claude" })
-    one.save({ ...defaultNaming, model: "fake/small", fallback: "none" })
+    one.save({ ...defaultNaming, llm: fake(), fallback: "none" })
     await expect(one.nameAgent("anything at all")).rejects.toThrow(/^model: /)
   } finally {
     reply = () =>
@@ -249,17 +252,35 @@ const settle = async (until: () => boolean) => {
   for (let i = 0; i < 100 && !until(); i++) await Bun.sleep(10)
 }
 
-test("GET and PUT /api/naming keep the settings in lasso.db, and refuse a model the gateway lacks", async () => {
+test("GET and PUT /api/naming keep the settings in lasso.db, and never a key itself", async () => {
   const { http, tool } = world(namer())
   expect((await http("GET", "naming")).json).toEqual(defaultNaming)
-  const saved = { model: "fake/small", fallback: "none", agents: false, terminals: true }
-  expect(await http("PUT", "naming", saved)).toEqual({ status: 200, json: saved })
-  expect((await http("GET", "naming")).json).toEqual(saved)
-  const unknown = await http("PUT", "naming", { ...saved, model: "fake/large" })
-  expect(unknown.status).toBe(400)
-  expect(unknown.json.error).toContain("no model fake/large")
+  const saved = { llm: fake(), fallback: "none", agents: false, terminals: true }
+  const stored = { ...saved, llm: kept() }
+  expect(await http("PUT", "naming", saved)).toEqual({ status: 200, json: stored })
+  expect((await http("GET", "naming")).json).toEqual(stored)
+  const literal = await http("PUT", "naming", { ...saved, llm: { ...fake(), key: "sk-abc def" } })
+  expect(literal.status).toBe(400)
+  expect(literal.json.error).toContain("never the key itself")
+  const plain = await http("PUT", "naming", {
+    ...saved,
+    llm: { ...fake(), baseUrl: "http://example.com/v1" },
+  })
+  expect(plain.status).toBe(400)
   expect((await http("PUT", "naming", { ...saved, fallback: "codex" })).status).toBe(400)
-  expect((await tool("get_naming")).text).toContain('"fake/small"')
+  expect((await tool("get_naming")).text).toContain('"env:NAMING_TEST_KEY"')
+})
+
+test("POST /api/naming/models lists the endpoint's models through the key's reference", async () => {
+  const { http } = world(namer())
+  const listed = await http("POST", "naming/models", {
+    baseUrl: fake().baseUrl,
+    key: "NAMING_TEST_KEY",
+  })
+  expect(listed).toEqual({ status: 200, json: { models: ["large", "small"] } })
+  expect(
+    (await http("POST", "naming/models", { baseUrl: fake().baseUrl, key: "sk literal" })).status,
+  ).toBe(400)
 })
 
 test("POST /api/naming/test names a sample and says which source did", async () => {
@@ -268,7 +289,7 @@ test("POST /api/naming/test names a sample and says which source did", async () 
   expect(tested.status).toBe(200)
   expect(tested.json).toMatchObject({ title: "Tidy the deploy task", source: "claude" })
   expect(typeof tested.json.ms).toBe("number")
-  await http("PUT", "naming", { ...defaultNaming, model: "fake/small" })
+  await http("PUT", "naming", { ...defaultNaming, llm: fake() })
   expect((await tool("test_naming", { prompt: "x" })).text).toContain('"source": "model"')
   await http("PUT", "naming", { ...defaultNaming, fallback: "none" })
   const none = await http("POST", "naming/test", { prompt: "x" })

@@ -6,14 +6,22 @@ import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Switch } from "../ui/Switch.ts"
-import { loadNaming, NamingSettings, saveNaming, testNaming } from "./client.ts"
+import { listNamingModels, loadNaming, NamingSettings, saveNaming, testNaming } from "./client.ts"
 
 const NamingWhat = Schema.Literals(["agents", "terminals"])
+const EndpointField = Schema.Literals(["baseUrl", "model", "key"])
+const Endpoint = Schema.Struct({ baseUrl: Schema.String, model: Schema.String, key: Schema.String })
+type Endpoint = typeof Endpoint.Type
 
 export const NamingPanelMessage = UiSchema.TaggedEnum({
   SucceededLoadNaming: { naming: NamingSettings },
   FailedLoadNaming: { reason: Schema.String, absent: Schema.Boolean },
-  PickedNamingModel: { model: Schema.String },
+  EditedEndpoint: { field: EndpointField, value: Schema.String },
+  SavedEndpoint: {},
+  ClearedEndpoint: {},
+  ClickedListModels: {},
+  SucceededListModels: { models: Schema.Array(Schema.String) },
+  FailedListModels: { reason: Schema.String },
   PickedNamingFallback: { fallback: Schema.String },
   ToggledNaming: { what: NamingWhat },
   SucceededSaveNaming: { naming: NamingSettings },
@@ -53,6 +61,18 @@ export const SaveNaming = Command.make(
     }),
 )
 
+export const ListNamingModels = Command.make(
+  "settings/ListNamingModels",
+  { args: { baseUrl: Schema.String, key: Schema.String } },
+  ({ baseUrl, key }) =>
+    Effect.promise(async () => {
+      const answer = await listNamingModels(baseUrl, key)
+      return answer.ok
+        ? M.SucceededListModels({ models: answer.value })
+        : M.FailedListModels({ reason: answer.reason })
+    }),
+)
+
 export const TestNaming = Command.make(
   "settings/TestNaming",
   { args: { prompt: Schema.String } },
@@ -69,14 +89,16 @@ export const TestNaming = Command.make(
 export const namingSample =
   "The file viewer still follows a process-wide host. Make it per tab, like the terminal, and drop the global if nothing needs it."
 
-const NamingPanelProps = Schema.Struct({
-  /** The model ids the Models section knows, as `<provider>/<model>`. */
-  known: Schema.Array(Schema.String),
-})
+const NamingPanelProps = Schema.Struct({})
 
 const NamingPanelModel = Schema.Struct({
   /** Null until the server has answered. */
   naming: Schema.NullOr(NamingSettings),
+  /** The endpoint as typed, saved with Save. */
+  endpoint: Endpoint,
+  /** The endpoint's models, once listed: suggestions, since any id may be typed. */
+  models: Schema.Array(Schema.String),
+  listing: Schema.Boolean,
   /** The server has no naming settings yet. */
   absent: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
@@ -93,9 +115,15 @@ const NamingPanelModel = Schema.Struct({
   ),
 })
 
-/** Who a Test asks first, in words: the model, the first CLI, or nobody. */
+/** Who a Test asks first, in words: the endpoint's model, the CLI, or nobody. */
 const askedBy = (naming: NamingSettings) =>
-  naming.model !== "" ? naming.model : naming.fallback === "claude" ? "claude -p" : ""
+  naming.baseUrl !== "" ? naming.model : naming.fallback === "claude" ? "claude -p" : ""
+
+const endpointOf = (naming: NamingSettings): Endpoint => ({
+  baseUrl: naming.baseUrl,
+  model: naming.model,
+  key: naming.key,
+})
 
 const duration = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`)
 
@@ -114,21 +142,51 @@ export const NamingPanel = Html.component({
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ naming: null, absent: false, error: null, saves: 0, test: null }).run(
-      LoadNaming.make(),
-    ),
+    $.set({
+      naming: null,
+      endpoint: { baseUrl: "", model: "", key: "" },
+      models: [],
+      listing: false,
+      absent: false,
+      error: null,
+      saves: 0,
+      test: null,
+    }).run(LoadNaming.make()),
   update: {
-    SucceededLoadNaming: ($, { naming }) => $.evolve({ naming, absent: false, error: null }),
+    SucceededLoadNaming: ($, { naming }) =>
+      $.evolve({ naming, endpoint: endpointOf(naming), absent: false, error: null }),
     FailedLoadNaming: ($, { reason, absent }) =>
       $.evolve({ absent, error: absent ? null : reason }),
-    PickedNamingModel: ($, { model }) => {
+    EditedEndpoint: ($, { field, value }) =>
+      $.evolve({ endpoint: (endpoint) => ({ ...endpoint, [field]: value }) }),
+    SavedEndpoint: ($) => {
       const naming = $.model.naming
-      if (naming === null || naming.model === model) return $.model
-      const next = { ...naming, model }
+      if (naming === null) return $.model
+      const next = { ...naming, ...$.model.endpoint }
       return $.evolve({ naming: next, test: null, error: null, saves: (n) => n + 1 }).run(
         SaveNaming.make({ naming: next }),
       )
     },
+    ClearedEndpoint: ($) => {
+      const naming = $.model.naming
+      if (naming === null) return $.model
+      const next = { ...naming, baseUrl: "", model: "", key: "" }
+      return $.evolve({
+        naming: next,
+        endpoint: endpointOf(next),
+        models: [],
+        test: null,
+        error: null,
+        saves: (n) => n + 1,
+      }).run(SaveNaming.make({ naming: next }))
+    },
+    ClickedListModels: ($) => {
+      const { baseUrl, key } = $.model.endpoint
+      if (baseUrl.trim() === "" || $.model.listing) return $.model
+      return $.evolve({ listing: true, error: null }).run(ListNamingModels.make({ baseUrl, key }))
+    },
+    SucceededListModels: ($, { models }) => $.evolve({ models, listing: false }),
+    FailedListModels: ($, { reason }) => $.evolve({ listing: false, error: reason }),
     PickedNamingFallback: ($, { fallback }) => {
       const naming = $.model.naming
       if (naming === null || naming.fallback === fallback) return $.model
@@ -149,7 +207,7 @@ export const NamingPanel = Html.component({
     SucceededSaveNaming: ($, { naming }) =>
       $.model.saves > 1
         ? $.evolve({ saves: (n) => n - 1 })
-        : $.evolve({ naming, saves: 0, error: null }).emit(
+        : $.evolve({ naming, endpoint: endpointOf(naming), saves: 0, error: null }).emit(
             NamingPanelEvents.Noticed({ text: "Saved naming." }),
           ),
     FailedSaveNaming: ($, { reason, absent }) =>
@@ -177,7 +235,6 @@ export const NamingPanel = Html.component({
   },
   view: (h, model) => {
     const naming = model.naming
-    const known = h.props.known
     const panel = {
       title: "Naming",
       description: "Lasso's own errands: the titles of new agents and terminals.",
@@ -205,9 +262,22 @@ export const NamingPanel = Html.component({
       )
     }
     const test = model.test
-    // A model the settings name stays offered even when no provider lists it.
-    const choices =
-      naming.model === "" || known.includes(naming.model) ? known : [naming.model, ...known]
+    const endpoint = model.endpoint
+    const changed =
+      endpoint.baseUrl !== naming.baseUrl ||
+      endpoint.model !== naming.model ||
+      endpoint.key !== naming.key
+    const field = (which: "baseUrl" | "model" | "key", placeholder: string, list?: string) =>
+      h.input
+        .id(h.id(`naming-${which}`))
+        .class(fieldClass("naming-field max-w-field min-w-0 flex-1 font-mono"))
+        .attr("type", "text")
+        .attr("spellcheck", "false")
+        .attr("autocomplete", "off")
+        .attr("placeholder", placeholder)
+        .attr("list", list)
+        .value(endpoint[which])
+        .on("input", ({ value }) => M.EditedEndpoint({ field: which, value }))
     const fallbacks: ReadonlyArray<readonly [string, string]> = [
       ["claude", "claude -p, with no tools"],
       ["none", "Nothing: leave the default name"],
@@ -223,15 +293,50 @@ export const NamingPanel = Html.component({
         h,
         FormRow(
           h,
-          { label: "Ask first", for: h.id("naming-model") },
-          h.select
-            .id(h.id("naming-model"))
-            .class(fieldClass("naming-field max-w-field"))
-            .value(naming.model)
-            .on("change", ({ value }) => M.PickedNamingModel({ model: value }))
+          { label: "Endpoint", for: h.id("naming-baseUrl") },
+          field("baseUrl", "https://api.openai.com/v1"),
+          h.p
+            .class("hint text-12 text-muted")
+            .children("Any OpenAI-compatible API, asked first. Empty: the fallback alone."),
+        ),
+        FormRow(
+          h,
+          { label: "API key", for: h.id("naming-key") },
+          field("key", "OPENAI_API_KEY or op://vault/item/field"),
+          h.p
+            .class("hint text-12 text-muted")
             .children(
-              h.option.attr("value", "").children("No model: the CLIs only"),
-              choices.map((id) => h.option.key(id).attr("value", id).children(id)),
+              "The name of an environment variable lasso has, or a 1Password reference. The key itself is never stored.",
+            ),
+        ),
+        FormRow(
+          h,
+          { label: "Model", for: h.id("naming-model") },
+          h.div.class("flex min-w-0 max-w-field items-center gap-2").children(
+            field("model", "gpt-5-mini", h.id("naming-models")),
+            Button(h, { label: model.listing ? "Listing…" : "List models" })
+              .disabled(model.listing || endpoint.baseUrl.trim() === "")
+              .on("click", M.ClickedListModels()),
+          ),
+          h.datalist
+            .id(h.id("naming-models"))
+            .children(model.models.map((id) => h.option.key(id).attr("value", id))),
+          model.models.length > 0 &&
+            h.p
+              .class("hint text-12 text-muted")
+              .children(`${model.models.length} models listed; any id may be typed.`),
+        ),
+        FormRow(
+          h,
+          { label: "" },
+          h.div
+            .class("flex flex-wrap gap-2")
+            .children(
+              Button(h, { kind: "primary", label: "Save endpoint" })
+                .disabled(!changed)
+                .on("click", M.SavedEndpoint()),
+              naming.baseUrl !== "" &&
+                Button(h, { label: "Remove endpoint" }).on("click", M.ClearedEndpoint()),
             ),
         ),
         FormRow(

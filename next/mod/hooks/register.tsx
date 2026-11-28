@@ -96,7 +96,7 @@ let configStamp = ""
 let configError: string | null = null
 const warned = new Set<string>()
 
-/** The gateway in use: LASSO_GATEWAY_URL, else the file's `gateway.url`, else lasso's own server. */
+/** The gateway in use: lasso's own server, at LASSO_GATEWAY_URL when lasso gives one. */
 let gateway: GatewayView = NO_GATEWAY
 let envGateway: string | null = null
 let gatewayKey: string | null = null
@@ -187,9 +187,7 @@ async function followProfile($: EngineInterface) {
 function useGateway() {
   const [url, source] = envGateway
     ? [envGateway, "LASSO_GATEWAY_URL"]
-    : config.gateway.url
-      ? [config.gateway.url, "models.json"]
-      : [DEFAULT_GATEWAY, "default"]
+    : [DEFAULT_GATEWAY, "default"]
   if (url === gateway.url && source === gateway.source) return
   gateway = { url, source, answers: null, models: [], error: null }
   gatewayCheckedAt = 0

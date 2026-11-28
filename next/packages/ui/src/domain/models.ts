@@ -29,9 +29,6 @@ export type AgentDraft = typeof AgentDraft.Type
 
 /** The model settings as the screen holds them: every field as the person left it. */
 export const ModelsDraft = Schema.Struct({
-  gatewayUrl: Schema.String,
-  /** The gateway's other keys, kept as they came. */
-  gatewayRest: Rest,
   profiles: Schema.Array(ProfileDraft),
   active: Schema.NullOr(Schema.String),
   agents: Schema.Array(AgentDraft),
@@ -49,11 +46,8 @@ const record = (value: unknown): Record<string, unknown> =>
 export const draftOf = (answer: unknown): ModelsDraft => {
   const settings = decodeSettings(answer)
   const raw = record(answer)
-  const { url: _url, ...gatewayRest } = record(raw.gateway)
   const rawAgents = Array.isArray(raw.agents) ? raw.agents : []
   return {
-    gatewayUrl: settings.gateway.url,
-    gatewayRest,
     profiles: Object.entries(settings.profiles).map(([name, profile]) => ({ name, ...profile })),
     active: settings.active,
     agents: settings.agents.map((agent, index) => {
@@ -70,7 +64,6 @@ export const draftOf = (answer: unknown): ModelsDraft => {
 
 /** The body of `PUT /api/models`: the whole of the settings. A row left empty is no agent. */
 export const settingsOf = (draft: ModelsDraft): ModelSettings => ({
-  gateway: { ...draft.gatewayRest, url: draft.gatewayUrl.trim() },
   profiles: Object.fromEntries(
     draft.profiles.map((profile) => [
       profile.name,
