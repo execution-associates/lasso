@@ -3,10 +3,9 @@
 What the next major version of lasso needs, and where each piece stands.
 Status: `[x]` done and verified, `[~]` in progress, `[ ]` not started.
 
-The work spans three repositories:
+The work spans two repositories:
 
-- **lasso** (this directory, `next/`): the single-user cockpit over herdr-core.
-- **parley** (`~/projects/exa/parley`, private): the bot inbox. People, threads, asks, and the Claude Code channel.
+- **lasso** (this directory, `next/`): the cockpit over herdr-core, with **parley**, the bot inbox (people, threads, asks, jobs and the Claude Code channel), inside it: `packages/parley` and `relay/`. Titan still runs the standalone parley (`~/projects/exa/parley`, `parley.service`) until the cutover under Parley below.
 - **gate** (`~/projects/exa/gate`, private): the MCP gateway. Which bot sees which servers, tools and skills.
 
 ## Decisions
@@ -44,7 +43,7 @@ The work spans three repositories:
 - [x] oxlint and oxfmt for lint and format
 - [x] mise tasks: install, check, test, format, build, deploy
 - [ ] Vite dev server with hot reload, proxied to the host server
-- [ ] The server cuts an idle event stream after about ten seconds (`/api/fleet` when the fleet is quiet, `/api/parley/stream` always): the browser reopens it three seconds later and nothing is lost, but each stream needs a heartbeat or no idle timeout. Until then the UI waits six seconds before it says herdr-core is not connected
+- [ ] The server cuts an idle event stream after about ten seconds (`/api/fleet` when the fleet is quiet; `/api/parley/stream` did always while it was proxied, and is not yet checked now that lasso serves it itself): the browser reopens it three seconds later and nothing is lost, but each stream needs a heartbeat or no idle timeout. Until then the UI waits six seconds before it says herdr-core is not connected
 
 ### Mod (`lasso` Claude Code mod)
 
@@ -136,7 +135,7 @@ The work spans three repositories:
 - [ ] Drop `shellSandbox` (Claude Code's own sandbox) and its allowed hosts: isolation is the bot's isb sandbox; Setup says where it runs and can move a host bot into a sandbox
 - [x] A bot is a row (folder, machine, model, channel, extra arguments) and, while it runs, a terminal labelled with its name; `GET/POST /api/bots`, start, stop (held), delete (8 tests)
 - [x] The supervisor starts bots every five seconds, resumes the conversation after a crash, starts fresh when a resume dies at once, backs off 2s to 60s, and confirms the development-channel warning. Seen with a real session: killed, back in about ten seconds with `--continue`
-- [x] Connecting a bot (`POST /api/bots/<name>/connect`): lasso makes its parley inbox and its gate agent, grants it to the owner, and writes both entries into the folder's `.mcp.json` (mode 600), where the tokens live and nowhere else. Seen on the deployed service with a real session: created, connected, started with the mod and only its own MCP servers, and a message sent as the owner through lasso came back answered in the thread
+- [x] Connecting a bot (`POST /api/bots/<name>/connect`): lasso makes its parley inbox (in-process, owned by the administrator) and its gate agent, and writes both entries into the folder's `.mcp.json` (mode 600), where the tokens live and nowhere else. The relay entry points at lasso: its local listener for a bot on this machine, `LASSO_LISTEN_BOTS` for a sandboxed one; connecting again keeps a token that is still the bot's and repoints the relay. Seen on the deployed service with a real session: created, connected, started with the mod and only its own MCP servers, and a message sent as the owner through lasso came back answered in the thread
 - [x] A model profile per bot (`profile`), passed to its session; the mod tries the session's own model first and uses a profile only for fallbacks
 - [x] Setup face: what the bot is connected to (parley inbox, gate agent), Connect for what is missing with what it made said once, and the model profile picked from the settings' profiles, the active one or none
 - [ ] Disconnecting or deleting a bot also removes its parley inbox and gate agent, after asking, since a parley bot's threads are deleted for good
@@ -188,11 +187,16 @@ The work spans three repositories:
 - [x] Slice 1: schema, people and bot APIs, the channel (reply, ask, ask_withdraw, ask_resolve, thread_read), admin CLI, end-to-end test
 - [x] Verified against a real Claude Code session: messages, asks with options and free text, `ask_resolve`, and permission relay (Allow from the inbox closed the terminal's dialog). The channel's tools are always loaded, and it holds the first event until the session has settled, because Claude Code drops events sent the moment a channel connects
 - [x] Slice 2 (165 tests): the owner's API; asks with categories, deadlines, drop with undo; jobs with a required time zone, cron with DST tests, webhooks and the bot's own job tools; permission relay for the owner only, off unless turned on from the CLI; attachments confined to the bot's folder; Web Push with quiet hours; one compiled channel binary
-- [x] Deployed on titan: `parley.service` as its own user, data in `/var/lib/parley`, loopback 8787, reached from lasso through `/api/parley` as the owner
-- [x] An admin API on a listener of its own (185 tests), bot presence for the owner, pruning after 30 days, job commands in the CLI; deployed
+- [x] An admin API (kept in the library; lasso does not serve it), bot presence for the owner, pruning after 30 days, job commands in the CLI
+- [x] Inside lasso: one process, one database, one deploy. Parley's tables are `parley_…` in `lasso.db`; lasso runs its store, push and loops (`packages/server/src/parley.ts`). `/api/parley/*` is the People API served in-process as the administrator (the one person who owns bots, else `LASSO_ADMIN_PERSON`, else a new person), so the UI is unchanged. `/relay/v1`, `/bot/v1`, jobs' webhooks and `/mcp` with a bot token are served on the local listener and on `LASSO_LISTEN_BOTS`, which serves nothing else. Provisioning calls the store. Parley's 210 tests (26 end to end through the relay binary) and the relay's `go test` run in lasso's `mise run test`, and lasso's own test drives the relay through lasso's routing
+- [x] Owner-side operations are one table of actions each for a person and for the administrator (`server/src/actions.ts`: name, description, route, query, body schema, a plain function), which `/v1`, `/api/parley` and the Admin API dispatch through
+- [ ] Serve the action tables as MCP tools on lasso's `/mcp` under the roles, with the test that fails when a route has no tool
+- [x] A one-time import of a standalone parley database (`LASSO_IMPORT_PARLEY_DB`, `LASSO_IMPORT_PARLEY_DATA`): rows, token hashes, counters and attachments, the source only read; tested on databases made by parley's fixtures
+- [ ] Cut over on titan: import `/var/lib/parley`, stop `parley.service`, deploy lasso with `LASSO_LISTEN_BOTS`, and connect each parley bot again so its relay points at lasso; then retire the standalone repository
 - [~] A thin relay in place of the channel binary (measured: 82 MB on disk, 64 MB of memory per bot): a small native program beside the bot that passes messages to the server, where the logic lives, and runs only watch commands and attachment file moves locally
 - [ ] Web Push against a real push service; jobs and attachments with a real session
-- [ ] Reachable by other people's devices (a tunnel in front of the people API) and by sandboxed bots (a forward)
+- [ ] Reachable by other people's devices: per-bot paths behind their own Access applications (see Decisions)
+- [ ] A sandboxed bot's relay through `LASSO_LISTEN_BOTS` (forwarded into its sandbox; tested only in unit tests)
 - [ ] Bridges into the same thread model: Mattermost, the hotline, SMS
 - [ ] Phone client for other people (the existing app's replacement)
 - [ ] Migrate people, grants and threads from the current lasso
