@@ -369,11 +369,12 @@
     -webkit-font-smoothing: antialiased;
     -webkit-text-size-adjust: 100%;
     overflow: hidden;
-    /* The caret is the text colour: an accent can be as light as the paper it sits on. */
-    caret-color: var(--text);
   }
 
   * {
+    /* The caret is each field's own text colour: an accent can be as light as the
+       paper it sits on, and body is outside .app, where the theme's colours are set. */
+    caret-color: currentColor;
     scrollbar-width: thin;
     scrollbar-color: var(--faint) transparent;
   }
