@@ -1,12 +1,14 @@
 // ~/.config/lasso/models.json: the file the lasso server and this mod both read and
 // write. Pure (no `$`), so tests run it directly. models.schema.json is its contract.
 
-export const HOSTED_GATEWAY = "https://llm-gateway.execution.associates";
+/** The model gateway of lasso's own server, on loopback: where gateway requests go unless told otherwise. */
+export const DEFAULT_GATEWAY = "http://127.0.0.1:8390/llm";
 
 export type Profile = { session: string[]; subagent: string[]; fast: string[] };
 export type AgentEntry = { name: string; model: string; description: string; prompt: string | null; effort: string | null };
 export type Config = {
-  gateway: { url: string };
+  /** `url` is null when the file names none: the default, or LASSO_GATEWAY_URL, is used. */
+  gateway: { url: string | null };
   profiles: Record<string, Profile>;
   /** The profile in force; "" when the file names none that exists. */
   active: string;
@@ -16,9 +18,8 @@ export type Config = {
 export const EMPTY_PROFILE: Profile = { session: [], subagent: [], fast: [] };
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
-/** What a missing file is created as: the hosted gateway, one profile that changes nothing. */
+/** What a missing file is created as: one profile with no fallbacks. */
 export const DEFAULT_FILE = {
-  gateway: { url: HOSTED_GATEWAY },
   profiles: { default: { session: [], subagent: [], fast: [] } },
   active: "default",
   agents: [],
@@ -57,11 +58,11 @@ export function parseConfig(text: string): Parsed {
   if (!isObject(raw)) return { ok: false, error: "models.json must hold a JSON object" };
   const warnings: string[] = [];
 
-  let url = HOSTED_GATEWAY;
+  let url: string | null = null;
   const g = raw.gateway;
   if (isObject(g) && typeof g.url === "string" && g.url.trim()) {
     if (/^https?:\/\/[^/\s]+/.test(g.url.trim())) url = g.url.trim().replace(/\/+$/, "");
-    else warnings.push(`gateway.url ${JSON.stringify(g.url)} is not an http(s) URL; using ${HOSTED_GATEWAY}`);
+    else warnings.push(`gateway.url ${JSON.stringify(g.url)} is not an http(s) URL; ignored`);
   }
 
   const profiles: Record<string, Profile> = {};
@@ -100,7 +101,7 @@ export function parseConfig(text: string): Parsed {
   return { ok: true, config: { gateway: { url }, profiles, active, agents }, raw, warnings };
 }
 
-export const EMPTY_CONFIG: Config = { gateway: { url: HOSTED_GATEWAY }, profiles: {}, active: "", agents: [] };
+export const EMPTY_CONFIG: Config = { gateway: { url: null }, profiles: {}, active: "", agents: [] };
 
 export const activeProfile = (c: Config): Profile => c.profiles[c.active] ?? EMPTY_PROFILE;
 
@@ -129,19 +130,24 @@ export function followedProfile(c: Config, env: string | undefined | null): Foll
   return { name: "", profile: EMPTY_PROFILE, source: "environment", problem: `LASSO_MODEL_PROFILE names profile ${JSON.stringify(name)}, which models.json does not define; this session has no fallbacks` };
 }
 
-/** Every model id the file names: the agents' and every chain's. */
-export function namedModels(c: Config): string[] {
-  const out = new Set<string>();
-  for (const a of c.agents) out.add(a.model);
-  for (const p of Object.values(c.profiles)) for (const m of [...p.session, ...p.subagent, ...p.fast]) out.add(m);
-  return [...out];
-}
-
 // ---- edits: each takes the file's object as read and returns the one to write,
 // leaving every key it does not own as it was (the server may keep more there).
 
 export function withActive(raw: Record<string, unknown>, name: string): Record<string, unknown> {
   return { ...raw, active: name };
+}
+
+/** A chain typed as text: ids split on commas, spaces or arrows, each kept once. */
+export function parseChainText(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.split(/[\s,]+|->|→/).map(s => s.trim()).filter(Boolean)) if (!out.includes(m)) out.push(m);
+  return out;
+}
+
+export function withChain(raw: Record<string, unknown>, profile: string, which: "session" | "subagent" | "fast", chain: readonly string[]): Record<string, unknown> {
+  const profiles = isObject(raw.profiles) ? raw.profiles : {};
+  const before = isObject(profiles[profile]) ? (profiles[profile] as Record<string, unknown>) : {};
+  return { ...raw, profiles: { ...profiles, [profile]: { ...before, [which]: [...chain] } } };
 }
 
 export function withAgent(raw: Record<string, unknown>, agent: { name: string; model: string; description?: string; prompt?: string | null; effort?: string | null }, replaces?: string): Record<string, unknown> {

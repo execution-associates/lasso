@@ -1,6 +1,6 @@
 // Run with: claude plugin test next/mod
 // The mod against the engine's `$`. The test's own hooks sit beneath it and stand for
-// the engine: the disk, the network, the store, and the model request of a step.
+// the engine: the disk, the network, and the model request of a step.
 import { describe, expect, mock, test } from "claude-code/testing";
 import { DEFAULT_FILE, serialize } from "./config";
 
@@ -15,7 +15,7 @@ const FILE = {
   active: "default",
   agents: [{ name: "deep", model: "deepseek/v4-flash", description: "Bulk reading." }],
 };
-const VIEW = { models: { "deepseek/v4-flash": { name: "DeepSeek", contextWindow: 131072, maxTokens: 8192 } }, claudeFallbacks: {}, providers: ["deepseek", "kimi"] };
+const MODELS = { data: [{ id: "deepseek/v4-flash", type: "model" }, { id: "kimi/k2", type: "model" }] };
 
 // What stands for a step's model request. The kit raises no engine `http.fetch`, and
 // a test's hook cannot call `$`, so the failures a real request reports to the mod's
@@ -35,7 +35,7 @@ async function* stepBeneath(_$: unknown, e: any): AsyncGenerator<any, any> {
 type Sent = { url: string; model: string | null; headers: Record<string, string>; body?: string };
 
 /** The engine beneath the mod. `status(model, url)` is what a model request is answered with. */
-function world(on: any, o: { file?: unknown | null; key?: string | null; down?: string[]; agents?: { id: string; type: string }[]; device?: boolean; profileEnv?: string; sessionModel?: string } = {}) {
+function world(on: any, o: { file?: unknown | null; env?: Record<string, string>; down?: string[]; profileEnv?: string; sessionModel?: string; gateway?: "down" | "html" } = {}) {
   const files = new Map<string, { text: string; mtimeMs: number }>();
   if (o.file !== null) files.set(PATH, { text: typeof o.file === "string" ? o.file : JSON.stringify(o.file ?? FILE), mtimeMs: 1 });
   const sent: Sent[] = [];
@@ -44,22 +44,19 @@ function world(on: any, o: { file?: unknown | null; key?: string | null; down?: 
   const status: (string | undefined)[] = [];
   const ran: string[][] = [];
   let clockMs = 10;
-  mock.store(on, {});
   on("session.model", async () => ({ value: o.sessionModel ?? "claude-haiku-5-5" }));
   on("prompt.compose", async () => ({ sections: [{ id: "intro", text: "You are Claude Code.", scope: "shared" }, { id: "env", text: "cwd", scope: "session" }] }));
-  mock.env(on, { HOME: "/home/t", ...(o.profileEnv === undefined ? {} : { LASSO_MODEL_PROFILE: o.profileEnv }), ...(o.key === null ? {} : { LASSO_GATEWAY_KEY: o.key ?? "smk_test" }) });
+  mock.env(on, { HOME: "/home/t", ...(o.profileEnv === undefined ? {} : { LASSO_MODEL_PROFILE: o.profileEnv }), ...(o.env ?? {}) });
   on("session.start", async (_$: any, e: any) => ({ cwd: e.cwd }));
   on("command.register", async () => ({ value: { command: "lasso" } }));
   on("ui.open", async () => ({ value: { isPlaced: false } }));
   on("ui.log", async (_$: any, e: any) => { logs.push(String(e?.text ?? JSON.stringify(e))); return { value: undefined }; });
   on("ui.status", async (_$: any, e: any) => { status.push(e?.text); return { value: undefined }; });
-  on("ui.toast", async () => ({ value: undefined }));
   on("fs.stat", async (_$: any, e: any) => { const f = files.get(e.path); return f ? { value: { kind: "file", size: f.text.length, mtimeMs: f.mtimeMs, isLink: false } } : { deny: "ENOENT" }; });
   on("fs.read", async (_$: any, e: any) => { const f = files.get(e.path); return f ? { value: f.text } : { deny: "ENOENT" }; });
   on("fs.write", async (_$: any, e: any) => { files.set(e.path, { text: e.text, mtimeMs: ++clockMs }); return { value: undefined }; });
   on("process.run", async (_$: any, e: any) => { ran.push([...e.argv]); return { value: { exitCode: 0, stdout: "", stderr: "", isStdoutTruncated: false, isStderrTruncated: false } }; });
   on("agent.register", async (_$: any, e: any) => { registered.push(e); return { value: { agent: `lasso:${e.name}` } }; });
-  on("agent.list", async () => ({ value: o.agents ?? [] }));
   on("agent.offer", async () => ({ isOffered: true }));
   on("tool.describe", async (_$: any, e: any) => ({ description: e.description, ...(e.isDeferred ? { isDeferred: true } : {}) }));
   on("turn.start", async (_$: any, e: any) => ({ turnId: e.turnId }));
@@ -68,9 +65,10 @@ function world(on: any, o: { file?: unknown | null; key?: string | null; down?: 
     let model: string | null = null;
     try { model = JSON.parse(e.init?.body ?? "null")?.model ?? null; } catch {}
     sent.push({ url: e.url, model, headers: e.init?.headers ?? {}, body: e.init?.body });
-    if (o.device && e.url === `${GATEWAY}/api/device/code`) return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ device_code: "smd_1", user_code: "ABCD-EFGH", verification_uri_complete: `${GATEWAY}/device?code=ABCD-EFGH`, expires_in: 900, interval: 2 }) } };
-    if (o.device) return { value: { status: 400, ok: false, headers: {}, text: JSON.stringify({ error: "authorization_pending" }) } };
-    if (e.url === `${GATEWAY}/mod-config`) return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ ok: true, config: VIEW }) } };
+    if (e.url.endsWith("/v1/models")) {
+      if (o.gateway === "down") return { deny: "ECONNREFUSED" };
+      return { value: { status: 200, ok: true, headers: {}, text: o.gateway === "html" ? "<html>" : JSON.stringify(MODELS) } };
+    }
     return { value: { status: 404, ok: false, headers: {}, text: "" } };
   });
   on("turn.step", stepBeneath);
@@ -112,14 +110,6 @@ describe("models.json", () => {
     expect(w.registered.at(-1).description).toBe("Bulk reading.");
     expect(w.registered.at(-1).prompt).toContain("You are an agent for Claude Code");
     expect(w.ran).toEqual([]);
-  });
-
-  test("the gateway's report of a smaller context window lowers the agent's compaction window", async ($, on) => {
-    const w = world(on);
-    await start($);
-    await $.turn.start({ text: "hi", turnId: "t1" });
-    expect(w.sent.some(s => s.url === `${GATEWAY}/mod-config` && s.headers.authorization === "Bearer smk_test")).toBe(true);
-    expect(w.registered.at(-1).autoCompactWindow).toBe(131072);
   });
 
   test("a change is picked up at the next turn's start; an unchanged file is not read again", async ($, on) => {
@@ -315,11 +305,10 @@ describe("/lasso", () => {
     world(on);
     await start($);
     const { text } = await run($, "status");
-    expect(text).toContain("Using a gateway key for gateway.example.test");
+    expect(text).toContain(`Model gateway: ${GATEWAY} (models.json) answers, 2 models.`);
     expect(text).toContain("Fallbacks: session claude-fable-5-2 → claude-opus-5-5 → deepseek/v4-flash; subagents claude-sonnet-5-5 → kimi/k2; small/fast claude-haiku-5-5 → deepseek/v4-flash.");
     expect(text).toContain("lasso:deep (deepseek/v4-flash)");
     expect(text).toContain(PATH);
-    expect(text).not.toContain("smk_test");
   });
 
   test("profile <name> writes the file's active profile, which this session then follows", async ($, on) => {
@@ -332,13 +321,52 @@ describe("/lasso", () => {
     expect((await run($, "profile nope")).text).toContain("no profile named nope");
   });
 
-  test("login starts a device sign-in and names the link and the code", async ($, on) => {
-    const w = world(on, { key: null, device: true });
-    mock.clock(on, { now: 1_000_000 });
+  test("the gateway in use: lasso's own server by default, the file's, or LASSO_GATEWAY_URL; its key is never shown", async ($, on) => {
+    const { gateway: _g, ...noGateway } = FILE;
+    const w = world(on, { file: noGateway, env: { LASSO_GATEWAY_KEY: "gw-secret" } });
     await start($);
-    const { text } = await run($, "login");
-    expect(text).toContain(`${GATEWAY}/device?code=ABCD-EFGH`);
-    expect(text).toContain("ABCD-EFGH");
+    const { text } = await run($, "status");
+    expect(text).toContain("Model gateway: http://127.0.0.1:8390/llm (the default, lasso's own server) answers, 2 models.");
+    expect(text).not.toContain("gw-secret");
+    const asked = w.sent.filter(s => s.url.endsWith("/v1/models"));
+    expect(asked.every(s => s.url === "http://127.0.0.1:8390/llm/v1/models" && s.headers.authorization === "Bearer gw-secret")).toBe(true);
+  });
+
+  test("LASSO_GATEWAY_URL wins over the file", async ($, on) => {
+    const w = world(on, { env: { LASSO_GATEWAY_URL: "http://127.0.0.1:9999/llm/" } });
+    await start($);
+    expect((await run($, "status")).text).toContain("Model gateway: http://127.0.0.1:9999/llm (LASSO_GATEWAY_URL) answers, 2 models.");
+    expect(w.sent.filter(s => s.url.endsWith("/v1/models")).every(s => s.url === "http://127.0.0.1:9999/llm/v1/models" && s.headers.authorization === undefined)).toBe(true);
+  });
+
+  test("a gateway that does not answer is said so, and nothing else fails", async ($, on) => {
+    const w = world(on, { gateway: "down" });
+    await start($);
+    expect((await run($, "status")).text).toContain(`Model gateway: ${GATEWAY} (models.json) does not answer (`);
     expect(w.logs).toEqual([]);
+    const r = await step($, { turnId: "t1", model: "claude-haiku-5-5" });
+    expect(r.result.answer).toBe("from claude-haiku-5-5");
+  });
+
+  test("the pane: the profile, the session's fallback order, the agents and the gateway, with its ids offered for a chain", async ($, on) => {
+    const w = world(on);
+    await start($);
+    await run($, "status");
+    for (const surface of ["terminal", "desktop"] as const) {
+      const ui = await $.ui.mount({ plugin: "lasso", component: "Pane", requestId: "lasso", surface, props: { title: "Lasso models", isFocused: true, bodyColumns: 80, placement: "dock", scroll: { offset: 0, bodyRows: 40 }, view: {} } });
+      expect(await ui.find({ type: "Text", text: /This session follows profile default \(the file's active one\)\./ })).toBeTruthy();
+      expect(await ui.find({ type: "Text", text: /On claude-haiku-5-5, a failed request falls back to claude-fable-5-2/ })).toBeTruthy();
+      expect(await ui.find({ key: "agent:deep" })).toBeTruthy();
+      expect(await ui.find({ type: "Text", text: /Answers: 2 models\./ })).toBeTruthy();
+      await ui.press({ key: "chain:fast" });
+      expect(await ui.find({ key: "suggest:kimi/k2" })).toBeTruthy();
+      expect(await ui.find({ key: "suggest:deepseek/v4-flash" })).toBeFalsy();
+      await ui.press({ key: "suggest:kimi/k2" });
+      await ui.press({ key: "chain-save" });
+      expect(JSON.parse(w.files.get(PATH)!.text).profiles.default.fast).toEqual(["claude-haiku-5-5", "deepseek/v4-flash", "kimi/k2"]);
+      await ui.unmount();
+      w.touch(FILE);
+      await run($, "status");
+    }
   });
 });

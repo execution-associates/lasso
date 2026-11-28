@@ -1,6 +1,6 @@
 // Run with: claude plugin test next/mod
 import { describe, expect, test } from "claude-code/testing";
-import { DEFAULT_FILE, HOSTED_GATEWAY, activeProfile, defaultDescription, followedProfile, namedModels, parseConfig, serialize, withActive, withAgent, withoutAgent } from "./config";
+import { DEFAULT_FILE, activeProfile, defaultDescription, followedProfile, parseChainText, parseConfig, serialize, withActive, withAgent, withChain, withoutAgent } from "./config";
 
 const FILE = {
   gateway: { url: "https://gateway.example.test/" },
@@ -30,20 +30,20 @@ describe("parsing models.json", () => {
       { name: "deepseek", model: "deepseek/deepseek-v4-flash", description: "Bulk reading.", prompt: null, effort: null },
       { name: "kimi", model: "moonshot/kimi-k2", description: defaultDescription("moonshot/kimi-k2"), prompt: null, effort: null },
     ]);
-    expect(namedModels(config).sort()).toEqual(["claude-fable-5-2", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "deepseek/deepseek-v4-flash", "moonshot/kimi-k2"]);
   });
 
-  test("the file a missing one is created as changes nothing", () => {
+  test("the file a missing one is created as has no fallbacks and names no gateway", () => {
     const { config, warnings } = parsed(JSON.parse(serialize(DEFAULT_FILE)));
     expect(warnings).toEqual([]);
-    expect(config.gateway.url).toBe(HOSTED_GATEWAY);
+    expect(config.gateway.url).toBe(null);
+    expect(JSON.parse(serialize(DEFAULT_FILE)).gateway).toBe(undefined);
     expect(activeProfile(config)).toEqual({ session: [], subagent: [], fast: [] });
     expect(config.agents).toEqual([]);
   });
 
-  test("an empty object is the hosted gateway with no profile and no agents", () => {
+  test("an empty object is no gateway override, no profile and no agents", () => {
     const { config } = parsed({});
-    expect(config).toEqual({ gateway: { url: HOSTED_GATEWAY }, profiles: {}, active: "", agents: [] });
+    expect(config).toEqual({ gateway: { url: null }, profiles: {}, active: "", agents: [] });
   });
 
   test("text that is not a JSON object fails, with the reason", () => {
@@ -58,7 +58,7 @@ describe("parsing models.json", () => {
       active: "missing",
       agents: [{ name: "ok", model: "a/b" }, { name: "No", model: "a/b" }, { name: "nomodel" }, { name: "ok", model: "c/d" }, "x"],
     });
-    expect(config.gateway.url).toBe(HOSTED_GATEWAY);
+    expect(config.gateway.url).toBe(null);
     expect(config.profiles).toEqual({ default: { session: ["a/b"], subagent: [], fast: [] } });
     expect(config.active).toBe("");
     expect(activeProfile(config).session).toEqual([]);
@@ -97,6 +97,15 @@ describe("which profile a session follows", () => {
 describe("editing models.json", () => {
   test("switching the profile keeps every other key", () => {
     expect(withActive(FILE, "cheap")).toEqual({ ...FILE, active: "cheap" });
+  });
+  test("a chain typed as text, and written into a profile", () => {
+    expect(parseChainText(" claude-opus-5-5, deepseek/v4 → kimi/k2 -> deepseek/v4  ")).toEqual(["claude-opus-5-5", "deepseek/v4", "kimi/k2"]);
+    expect(parseChainText("")).toEqual([]);
+    const next = withChain(FILE, "default", "fast", ["kimi/k2"]) as typeof FILE;
+    expect(next.profiles.default).toEqual({ ...FILE.profiles.default, fast: ["kimi/k2"] });
+    expect(next.profiles.cheap).toEqual(FILE.profiles.cheap);
+    expect(next.server).toEqual({ kept: true });
+    expect((withChain({}, "new", "session", ["a/b"]) as any).profiles).toEqual({ new: { session: ["a/b"] } });
   });
   test("adding, changing, renaming and removing an agent keep what the mod does not own", () => {
     const raw = { ...FILE, agents: [{ name: "deepseek", model: "deepseek/deepseek-v4-flash", description: "Bulk reading.", tools: ["Read"] }] };
