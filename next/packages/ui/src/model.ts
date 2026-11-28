@@ -131,6 +131,8 @@ export const AppModel = Schema.Struct({
   help: Schema.Boolean,
   /** The rail's and the Agents page's agents: most urgent first, or by project. Kept by lasso. */
   agentOrder: Schema.Literals(["priority", "grouped"]),
+  /** Each bot's picture's revision, bumped when it is set or removed here. */
+  pictureRev: Schema.Record(Schema.String, Schema.Number),
   /** A session's claude.ai page, by terminal address, when its remote control is on; null when off. */
   remote: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   /** Whether lasso's kept UI state has been read once (seeding it from this browser if empty). */

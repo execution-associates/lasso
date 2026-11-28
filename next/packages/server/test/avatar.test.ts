@@ -1,0 +1,52 @@
+import { expect, test } from "bun:test"
+import { mkdtempSync } from "node:fs"
+import { readdir } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { readAvatar, serveAvatar, sniffImage, writeAvatar } from "../src/avatar.ts"
+import { localFolder } from "../src/folder.ts"
+
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+const gif = new TextEncoder().encode("GIF89a....")
+const svg = new TextEncoder().encode(
+  '<svg xmlns="http://www.w3.org/2000/svg"><script>x</script></svg>',
+)
+
+test("a picture is told by its bytes: PNG, JPEG, WebP and GIF, never an SVG", () => {
+  expect(sniffImage(png)?.mime).toBe("image/png")
+  expect(sniffImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))?.mime).toBe("image/jpeg")
+  expect(sniffImage(new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8 "))?.mime).toBe("image/webp")
+  expect(sniffImage(gif)?.mime).toBe("image/gif")
+  expect(sniffImage(svg)).toBeUndefined()
+})
+
+test("it lives in the folder as .lasso/avatar.<ext>, one at a time, and is served revalidated", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lasso-avatar-"))
+  const folder = localFolder(dir)
+  expect(await readAvatar(folder)).toBeUndefined()
+  await writeAvatar(folder, png)
+  await writeAvatar(folder, gif)
+  expect(await readdir(join(dir, ".lasso"))).toEqual(["avatar.gif"])
+  const got = await serveAvatar(new Request("http://x/api/bots/b/avatar"), folder)
+  expect(got.status).toBe(200)
+  expect(got.headers.get("content-type")).toBe("image/gif")
+  expect(got.headers.get("cache-control")).toBe("no-cache")
+  const again = await serveAvatar(
+    new Request("http://x/api/bots/b/avatar", {
+      headers: { "if-none-match": got.headers.get("etag")! },
+    }),
+    folder,
+  )
+  expect(again.status).toBe(304)
+  const refused = await serveAvatar(
+    new Request("http://x/api/bots/b/avatar", { method: "PUT", body: svg }),
+    folder,
+  )
+  expect(refused.status).toBe(400)
+  const removed = await serveAvatar(
+    new Request("http://x/api/bots/b/avatar", { method: "DELETE" }),
+    folder,
+  )
+  expect(removed.status).toBe(200)
+  expect((await serveAvatar(new Request("http://x/api/bots/b/avatar"), folder)).status).toBe(404)
+})
