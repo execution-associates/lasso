@@ -33,7 +33,13 @@ export const Appearance = Schema.Struct({
   dark: Schema.String,
   prefs: Schema.Record(
     Schema.String,
-    Schema.Struct({ texture: Texture, backdrop: Schema.String, dim: Schema.Number }),
+    Schema.Struct({
+      texture: Texture,
+      backdrop: Schema.String,
+      dim: Schema.Number,
+      /** How opaque the surfaces are with the backdrop across the whole window. */
+      surface: Schema.optionalKey(Schema.Number),
+    }),
   ),
   /** The backdrop under the whole window, every theme: absent is on. */
   whole: Schema.optionalKey(Schema.Boolean),

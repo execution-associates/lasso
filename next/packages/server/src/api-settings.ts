@@ -34,7 +34,16 @@ const Appearance = S.Struct({
   mode: S.Literals(["system", "light", "dark"]),
   light: S.String,
   dark: S.String,
-  prefs: S.Record(S.String, S.Struct({ texture: S.String, backdrop: S.String, dim: S.Number })),
+  prefs: S.Record(
+    S.String,
+    S.Struct({
+      texture: S.String,
+      backdrop: S.String,
+      dim: S.Number,
+      /** How opaque the surfaces are over a backdrop across the whole window, 0 to 1. */
+      surface: S.optional(S.Number),
+    }),
+  ),
   /** The backdrop under the whole window (the rail, bars and work areas see-through), or only at its edges. */
   whole: S.optional(S.Boolean),
 })

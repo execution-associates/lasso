@@ -591,30 +591,29 @@
 }
 
 /* The backdrop across the whole window (Appearance; data-backdrop="whole"):
-   one picture under the rail, the bars, the footers and the work areas, as
-   herdr draws its theme. Plates go see-through (--plate-a is WHOLE_PLATE,
-   set inline), the stage and the deep bars become plates too, and a blur
-   behind each keeps text off the picture's detail; the scrim is raised by
-   wholeDim where text needs it. What floats over the page (dialogs, menus,
-   tooltips, lists, notices) keeps its solid ground. */
+   one picture under everything, as herdr draws its theme. The surfaces (the
+   rail, bars, footers, panels, the chat) are --plate-a opaque, Appearance's
+   Surface opacity, with a light blur behind the rail and bars only; the work
+   areas (terminals, diffs) have no surface at all: their text sits on the
+   picture under the scrim, which wholeDim raises as far as that needs. What
+   floats over the page (dialogs, menus, tooltips, lists, notices) keeps a
+   solid ground. */
 .app[data-backdrop="whole"] {
-  --color-stage: var(--plate-stage);
+  --color-stage: transparent;
   --color-surface-deep: var(--plate-deep);
 }
 
-.app[data-backdrop="whole"]
-  :is(.modal-popup, .menu, .tip-popup, .composer-list, .slash-list, .notice) {
+.app[data-backdrop="whole"] :is(.modal-popup, .menu, .tip-popup, .composer-list, .slash-list, .notice) {
   --color-surface-deep: var(--ink-deep);
 }
 
-.app[data-backdrop="whole"] :is(.bg-plate, .bg-plate-deep, .bg-stage, .bg-surface-deep) {
-  backdrop-filter: blur(14px);
+.app[data-backdrop="whole"] :is(.rail, .rail-strip, .tabbar, .usage, .bar, .pane-strip, .pane-tabs) {
+  backdrop-filter: blur(4px);
 }
 
-/* The rail is one plate: its bands are not plates over it again. */
+/* The rail is one surface: its bands are not surfaces over it again. */
 .app[data-backdrop="whole"] .rail :is(.bg-plate-deep, .bg-plate) {
   background-color: transparent;
-  backdrop-filter: none;
 }
 
 .app[data-fx] .ground {

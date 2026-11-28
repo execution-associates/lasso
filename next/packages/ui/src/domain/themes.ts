@@ -4,7 +4,6 @@
 // from the CSS custom properties `themeVars` makes of one; nothing in a
 // component names a colour.
 import { Schema } from "effect"
-import { WHOLE_PLATE } from "./character.ts"
 import { thumbs } from "./thumbs.ts"
 
 const Hex = Schema.String
@@ -273,24 +272,20 @@ export const legibleMuted = (theme: ThemeDef): string => {
 
 /**
  * The scrim with the backdrop across the whole window: the person's dim,
- * raised only as far as it takes for body text (6.25:1) and muted text
- * (4.5:1) to read on a WHOLE_PLATE surface over the backdrop's black or
- * white pixel. Blur is not counted, so this is a floor.
+ * raised only as far as it takes for text set straight on the dimmed picture
+ * (a terminal's, which has no surface of its own) to read at WCAG AA, body
+ * 4.5:1 and muted 3:1, over the picture's black or white pixel. Surfaces over
+ * it only add contrast, and the blur behind the rail and bars adds more than
+ * this counts. The full 6.25:1 floor would need a scrim of 75-85%, which
+ * hides the picture the setting is for.
  */
 export const wholeDim = (theme: ThemeDef, dim: number): number => {
   const u = theme.ui
   const muted = legibleMuted(theme)
-  const surfaces = [u.panelBg, u.surface0, u.surfaceDim].flatMap((one) => [
-    one,
-    mix(one, u.text, 0.1),
-  ])
   const reads = (d: number) =>
     ["#000000", "#ffffff"].every((pixel) => {
       const under = mix(pixel, u.panelBg, d)
-      return surfaces.every((surface) => {
-        const seen = mix(surface, under, 1 - WHOLE_PLATE)
-        return contrast(u.text, seen) >= 6.25 && contrast(muted, seen) >= 4.5
-      })
+      return contrast(u.text, under) >= 4.5 && contrast(muted, under) >= 3
     })
   for (let d = Math.round(dim * 20) / 20; d < 0.95; d += 0.05) if (reads(d)) return d
   return 0.95
