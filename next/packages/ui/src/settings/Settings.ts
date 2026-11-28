@@ -11,7 +11,6 @@ import { MachinesSection } from "./MachinesSection.ts"
 import { ModelsSection } from "./ModelsSection.ts"
 import { NotificationsSection } from "./NotificationsSection.ts"
 import { ProfilesSection } from "./ProfilesSection.ts"
-import { ProjectsSection } from "./ProjectsSection.ts"
 
 const sections: ReadonlyArray<{
   readonly id: SettingsSection
@@ -21,9 +20,8 @@ const sections: ReadonlyArray<{
   { id: "appearance", label: "Appearance", blurb: "Themes, texture, backdrop" },
   { id: "models", label: "Models", blurb: "Providers and naming" },
   { id: "profiles", label: "Profiles", blurb: "Environments for agents and bots" },
-  { id: "machines", label: "Machines", blurb: "This machine and those ssh reaches" },
+  { id: "machines", label: "Machines", blurb: "Where to look for repositories, and ssh" },
   { id: "browsers", label: "Browsers", blurb: "Chromiums for agents and bots" },
-  { id: "projects", label: "Projects", blurb: "Where to look for repositories" },
   { id: "notifications", label: "Notifications", blurb: "Web Push to your devices" },
 ]
 
@@ -72,11 +70,6 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
     case "browsers":
       return BrowsersSection(h, {
         props: { bots: world.bots.map((bot) => bot.name) },
-        onEmit,
-      })
-    case "projects":
-      return ProjectsSection(h, {
-        props: { projects: world.projects },
         onEmit,
       })
     case "notifications":

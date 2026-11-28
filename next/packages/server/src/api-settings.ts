@@ -148,22 +148,13 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       run: () => ({ roots: deps.projectList.roots() }),
     }),
     action({
-      name: "add_project_root",
+      name: "set_project_roots",
       description:
-        "Look for repositories in another folder on this machine (an absolute path). Returns the folders.",
-      method: "POST",
+        "Replace the folders lasso looks in for git repositories, one each: ~ is the home folder, and each must then be absolute. The folders themselves are not touched. Returns the folders.",
+      method: "PUT",
       path: "projects/roots",
-      input: S.Struct({ path: S.String }),
-      run: ({ path }) => refusing(async () => ({ roots: await deps.projectList.addRoot(path) })),
-    }),
-    action({
-      name: "remove_project_root",
-      description:
-        "Stop looking in a folder. The folder itself is not touched. Returns the folders.",
-      method: "DELETE",
-      path: "projects/roots",
-      input: S.Struct({ path: S.String }),
-      run: ({ path }) => refusing(() => ({ roots: deps.projectList.removeRoot(path) })),
+      input: S.Struct({ roots: S.Array(S.String) }),
+      run: ({ roots }) => refusing(() => ({ roots: deps.projectList.setRoots(roots) })),
     }),
 
     // ---- notifications ------------------------------------------------------------

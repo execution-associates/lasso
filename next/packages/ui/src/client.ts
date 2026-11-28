@@ -311,11 +311,9 @@ export const addMachine = (target: string, name?: string) =>
   done("POST", "/api/machines", name ? { target, name } : { target })
 export const removeMachine = (name: string) => done("DELETE", `/api/machines/${path(name)}`)
 
-/** The folders lasso looks in for repositories: `GET|POST|DELETE /api/projects/roots`. */
+/** The folders lasso looks in for repositories: `GET|PUT /api/projects/roots`. */
 const rootsOf = (body: unknown) =>
   Schema.decodeUnknownSync(Schema.Struct({ roots: Schema.Array(Schema.String) }))(body).roots
 export const loadProjectRoots = () => read(rootsOf)("GET", "/api/projects/roots")
-export const addProjectRoot = (folder: string) =>
-  read(rootsOf)("POST", "/api/projects/roots", { path: folder })
-export const removeProjectRoot = (folder: string) =>
-  read(rootsOf)("DELETE", "/api/projects/roots", { path: folder })
+export const setProjectRoots = (roots: ReadonlyArray<string>) =>
+  read(rootsOf)("PUT", "/api/projects/roots", { roots })

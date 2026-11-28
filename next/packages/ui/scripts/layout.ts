@@ -33,7 +33,6 @@ const paths =
         "/settings/appearance",
         "/settings/models",
         "/settings/machines",
-        "/settings/projects",
         "/settings/access",
         "/settings/notifications",
       ]

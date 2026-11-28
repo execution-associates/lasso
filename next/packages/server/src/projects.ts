@@ -103,21 +103,25 @@ export class Projects {
     return this.scan(this.roots())
   }
 
-  /** Adds a folder on this machine to look in; it must exist. */
-  async addRoot(path: string): Promise<ReadonlyArray<string>> {
-    const folder = path.trim().replace(/\/+$/, "")
-    if (!folder.startsWith("/") || folder.split("/").includes("..")) {
-      throw new ProjectError("a folder to look in is an absolute path")
+  /**
+   * Replaces the folders to look in, as the person wrote them, one a line: `~`
+   * is the home folder, each must then be an absolute path, and repeats and
+   * blank lines drop. The folders themselves are not touched or required.
+   */
+  setRoots(paths: ReadonlyArray<string>): ReadonlyArray<string> {
+    const folders = paths
+      .map((one) => one.trim())
+      .filter((one) => one !== "")
+      .map((one) =>
+        one === "~" ? homedir() : one.startsWith("~/") ? join(homedir(), one.slice(2)) : one,
+      )
+      .map((one) => (one === "/" ? one : one.replace(/\/+$/, "")))
+    for (const folder of folders) {
+      if (!folder.startsWith("/") || folder.split("/").includes("..")) {
+        throw new ProjectError(`${folder} is not an absolute path (or one under ~)`)
+      }
     }
-    const info = await stat(folder).catch(() => undefined)
-    if (!info?.isDirectory()) throw new ProjectError(`${folder} is not a folder here`)
-    return this.put([...this.roots(), folder])
-  }
-
-  /** Stops looking in a folder; the folder itself is left alone. */
-  removeRoot(path: string): ReadonlyArray<string> {
-    const folder = path.trim().replace(/\/+$/, "")
-    return this.put(this.roots().filter((one) => one !== folder))
+    return this.put(folders)
   }
 }
 
