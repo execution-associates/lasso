@@ -56,7 +56,7 @@ export const AgentsList = (h: Html.H<AppMessage>, model: AppModel, place: Place)
         `${plain} ${plain === 1 ? "terminal" : "terminals"}`,
         `${model.world.parked.length} parked`,
       ],
-      controls: [NewAgentButton(h)],
+      controls: [NewAgentButton(h, model.tip, "agents")],
     }),
     h.div
       .class(bodyClass)

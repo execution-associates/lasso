@@ -57,7 +57,7 @@ export const Modal = <Msg>(h: Html.H<Msg>, options: ModalOptions<Msg>) =>
               dialog
                 .viewport(
                   h.div.class(
-                    "modal-viewport fixed inset-0 grid justify-items-center overflow-y-auto p-4",
+                    "modal-viewport fixed inset-0 flex justify-center overflow-y-auto p-4",
                     options.place === undefined || options.place === "center"
                       ? "items-center max-md:p-3"
                       : "items-start pt-8",

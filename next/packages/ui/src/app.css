@@ -550,44 +550,6 @@
     outline-offset: 2px;
   }
 
-  /* A tooltip that a hover or focus of its parent (.has-tip) shows. */
-  .tip {
-    display: none;
-    position: absolute;
-    bottom: calc(100% + 8px);
-    left: 0;
-    z-index: 30;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 8px;
-    border: 1px solid var(--faint);
-    background: var(--ink-deep);
-    box-shadow: var(--shadow);
-    font-family: var(--sans);
-    font-size: 12px;
-    font-weight: 400;
-    letter-spacing: 0;
-    text-transform: none;
-    color: var(--text);
-    white-space: nowrap;
-  }
-
-  /* Opens leftwards from its parent's right edge: for a control near the
-     rail's right edge, whose tip would otherwise run under the main view. */
-  .tip-end {
-    left: auto;
-    right: 0;
-  }
-
-  .has-tip:hover > .tip,
-  .has-tip:focus-visible > .tip {
-    display: flex;
-  }
-
-  .has-tip[aria-expanded="true"] > .tip {
-    display: none;
-  }
-
   /* The visually hidden: read, not shown. */
   .visually-hidden {
     position: absolute;

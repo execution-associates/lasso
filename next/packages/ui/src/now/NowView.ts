@@ -145,7 +145,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
     HeaderBar(h, {
       title: "Now",
       hook: "now-bar md:hidden",
-      controls: [NewAgentButton(h)],
+      controls: [NewAgentButton(h, model.tip, "now")],
     }),
     // One row: the sentence and its meta on one baseline, Keys at the right. On a phone the meta sits under the sentence.
     h.header
