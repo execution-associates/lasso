@@ -17,6 +17,7 @@ The work spans three repositories:
 - UI on Effect UI, web first, desktop and phone as webview shells. Nothing bends for native; state and update logic stay host-neutral so a React Native phone app can come later.
 - A mod's hooks module reaches the session's terminal through `$.process.run` and `/dev/tty` (verified), should lasso ever need to write to it.
 - Lasso is single-user. Everything multi-user lives in parley.
+- Every bot is Claude Code. A bot on a non-Claude model (the DeepSeek bots) names it as its model, `refuseless/deepseek-v4.1-flash-fast`, and the lasso mod routes its requests to the model gateway on this host (`LASSO_GATEWAY_URL=http://127.0.0.1:8110`). Seen on the deployed stack with a real session: the channel delivered and the reply came back, and the gate skill loaded natively.
 - Bots on the host: jessica, stub, clem, ledger and exa. Every other bot (fitty, flaco, homebody, luna, mdm, norm, olivia, ragnar) runs in its own sandbox.
 - The server runs on the host with no runtime dependencies. Installs and builds run in the isb sandbox.
 
@@ -166,5 +167,4 @@ The work spans three repositories:
 - Custom channels need `--dangerously-load-development-channels` while channels are a research preview.
 - Anthropic's docs say routing Claude Code to non-Claude models through a gateway is unsupported. Fallback chains that leave Claude rest on that.
 - Whether a bot behind a gateway keeps channels, which need claude.ai or Console sign-in.
-- MCP skills are not supported with a custom `ANTHROPIC_BASE_URL`, `apiKeyHelper` or `ANTHROPIC_AUTH_TOKEN`, nor in `claude -p`. A bot pointed at an LLM gateway by base URL would lose its skills; the mod routes per request instead, which should not count, but that is untested.
 - Effect UI is installed from a pinned snapshot commit; it is not on npm.
