@@ -7,3 +7,14 @@ test("a program starts from the login shell with its arguments untouched", async
   const child = Bun.spawn([...argv], { stdout: "pipe", stderr: "ignore", stdin: "ignore" })
   expect(await new Response(child.stdout).text()).toBe('a b|$HOME|it\'s|"q"|')
 })
+
+test("with stay, a shell takes the program's place when it exits", async () => {
+  const argv = fromLoginShell(["printf", "%s|", "a b"], { stay: true })
+  expect(argv.slice(0, 4)).toEqual(["bash", "-lic", '"$@"; exec bash -li', "lasso"])
+  // The shell after it reads its commands from stdin: here one echo, then EOF.
+  const child = Bun.spawn([...argv], { stdout: "pipe", stderr: "ignore", stdin: "pipe" })
+  child.stdin.write("echo after\n")
+  child.stdin.end()
+  expect(await new Response(child.stdout).text()).toContain("a b|")
+  expect(await child.exited).toBe(0)
+})

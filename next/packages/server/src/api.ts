@@ -349,6 +349,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             argv: prompt === "" ? claude : [...claude, prompt],
             cwd,
             labels,
+            // Its terminal outlives claude: ctrl+c leaves a prompt for `claude -c`.
+            stay: true,
             ...(machine === null ? {} : { on: machine }),
             ...(Object.keys(env).length > 0 ? { env } : {}),
           })
