@@ -32,6 +32,19 @@ export const projectOf = (terminal: Terminal): string =>
 export const titleOf = (terminal: Terminal): string =>
   terminal.name ?? (terminal.title !== "" ? terminal.title : (terminal.program ?? terminal.address))
 
+/** Whether the terminal is a bot's: a long-lived session lasso keeps running. */
+export const isBot = (terminal: Terminal): boolean => terminal.labels[kindLabel] === "bot"
+
+/** The bot a terminal belongs to, by name. */
+export const botOf = (terminal: Terminal): string | null =>
+  isBot(terminal) ? (terminal.labels["lasso.bot"] ?? terminal.name) : null
+
+/** A running bot's terminal. */
+export const terminalOfBot = (
+  terminals: ReadonlyArray<Terminal>,
+  name: string,
+): Terminal | undefined => terminals.find((terminal) => terminal.live && botOf(terminal) === name)
+
 export interface Project {
   readonly name: string
   readonly terminals: ReadonlyArray<Terminal>
