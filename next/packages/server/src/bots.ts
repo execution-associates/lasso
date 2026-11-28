@@ -17,7 +17,7 @@ export class BotError extends Error {
   }
 }
 
-interface Row {
+export interface Row {
   name: string
   folder: string
   machine: string | null
@@ -66,7 +66,7 @@ export const sandboxFolder = "/home/dev/bot"
 const nameRule = /^[a-z0-9][a-z0-9-]{0,30}$/
 const channelRule = /^[a-z0-9][a-z0-9_-]{0,30}$/
 
-const specOf = (row: Row): BotSpec => ({
+export const specOf = (row: Row): BotSpec => ({
   name: row.name,
   folder: row.folder,
   machine: row.machine,
@@ -165,10 +165,10 @@ export class Bots {
   private ticking = false
 
   constructor(
-    private readonly db: Database,
-    private readonly core: Core,
-    private readonly now: () => number = Date.now,
-    private readonly settle = 8000,
+    protected readonly db: Database,
+    protected readonly core: Core,
+    protected readonly now: () => number = Date.now,
+    protected readonly settle = 8000,
   ) {}
 
   list(): ReadonlyArray<Bot> {
@@ -320,7 +320,7 @@ export class Bots {
     }
   }
 
-  private row(name: string): Row {
+  protected row(name: string): Row {
     const row = this.db.query<Row, { name: string }>("SELECT * FROM bots WHERE name = $name").get({
       name,
     })
@@ -328,7 +328,7 @@ export class Bots {
     return row
   }
 
-  private terminalOf(name: string, machine: string | null, fleet: Fleet): Terminal | undefined {
+  protected terminalOf(name: string, machine: string | null, fleet: Fleet): Terminal | undefined {
     return fleet.terminals.find(
       (terminal) =>
         terminal.live &&
@@ -353,6 +353,13 @@ export class Bots {
       failures: (previous?.failures ?? -1) + 1,
     }
     this.attempts.set(row.name, attempt)
+    const address = await this.run(row, resume)
+    if (address && channelsOf(specOf(row)).length > 0) void this.confirmChannel(address)
+    return address
+  }
+
+  /** Runs the bot's session once, resumed or fresh, and marks it as having run. */
+  protected async run(row: Row, resume: boolean): Promise<string | null> {
     const spec = specOf(row)
     const machine = spec.sandbox ? await this.core.sandbox(spec) : row.machine
     const params: Record<string, unknown> = {
@@ -367,7 +374,6 @@ export class Bots {
     if (Object.keys(env).length > 0) params.env = env
     const ran = await this.core.run(params)
     this.db.query("UPDATE bots SET started = 1 WHERE name = $name").run({ name: row.name })
-    if (ran.address && channelsOf(spec).length > 0) void this.confirmChannel(ran.address)
     return ran.address ?? null
   }
 

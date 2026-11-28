@@ -6,6 +6,7 @@ import { basename, isAbsolute } from "node:path"
 import type { AnswerQuestion, StartAgent, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { accessFromEnv, accessHeader } from "./access.ts"
 import { BotError, Bots } from "./bots.ts"
+import { MachineBots } from "./bots-machine.ts"
 import { readChanges } from "./changes.ts"
 import { CheckoutError, checkoutName, createCheckout, removeCheckout } from "./checkouts.ts"
 import { FleetWatch } from "./fleet.ts"
@@ -159,7 +160,9 @@ async function parkTerminal(request: Request): Promise<Response> {
   }
 }
 
-const bots = new Bots(store, {
+// The statechart supervisor is a spike (bots-machine.ts), used only when asked for.
+const Supervisor = process.env.LASSO_BOTS_SUPERVISOR === "machine" ? MachineBots : Bots
+const bots = new Supervisor(store, {
   connected: () => fleet.client() !== undefined,
   fleet: () => fleet.snapshot(),
   run: runProgram,
