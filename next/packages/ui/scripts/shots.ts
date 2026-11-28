@@ -23,6 +23,12 @@ const sizes = option("sizes", "1440x900,1000x800,400x860")
 const wait = Number(option("wait", "3500"))
 // --click "<css selector>": clicked once the page has settled, then shot again as <name>-click.
 const click = option("click", "")
+// --steps "click:<css>;shot;at:20,20;probe:<js>;key:Escape;shot": real input
+// through CDP, so pointer and key handlers see what a person does; each
+// shot is <name>-<n>-<width>, each probe prints what its expression gives.
+const steps = option("steps", "")
+  .split(";")
+  .filter((one) => one !== "")
 const views = args.length > 0 ? args : ["now:/now"]
 mkdirSync(out, { recursive: true })
 
@@ -105,6 +111,60 @@ for (const [width, height] of sizes) {
     await Bun.sleep(wait)
     const shot = await send("Page.captureScreenshot", { format: "png" })
     writeFileSync(`${out}/${name}-${width}.png`, Buffer.from(shot.data, "base64"))
+    let n = 0
+    for (const step of steps) {
+      const [verb, rest = ""] = step.split(/:(.*)/s) as [string, string?]
+      if (verb === "shot") {
+        const shot = await send("Page.captureScreenshot", { format: "png" })
+        writeFileSync(`${out}/${name}-${++n}-${width}.png`, Buffer.from(shot.data, "base64"))
+      } else if (verb === "probe") {
+        const result = await send("Runtime.evaluate", { expression: rest, returnByValue: true })
+        console.log(`${name}@${width} probe ${rest} →`, JSON.stringify(result.result?.value))
+      } else if (verb === "key") {
+        // "Escape", "?", or with modifiers: "Alt+j", "Meta+k".
+        const parts = rest.split("+")
+        const key = parts.pop()!
+        const bits: Record<string, number> = { Alt: 1, Control: 2, Meta: 4, Shift: 8 }
+        const modifiers = parts.reduce((all, one) => all | (bits[one] ?? 0), 0)
+        const code =
+          key === "Escape"
+            ? 27
+            : key === "Enter"
+              ? 13
+              : key.length === 1
+                ? key.toUpperCase().charCodeAt(0)
+                : 0
+        for (const type of ["keyDown", "keyUp"])
+          await send("Input.dispatchKeyEvent", {
+            type,
+            key,
+            code: key.length === 1 ? `Key${key.toUpperCase()}` : key,
+            modifiers,
+            windowsVirtualKeyCode: code,
+            ...(key.length === 1 && type === "keyDown" && modifiers === 0 ? { text: key } : {}),
+          })
+        await Bun.sleep(600)
+      } else if (verb === "click" || verb === "at") {
+        let x = 0
+        let y = 0
+        if (verb === "at") [x, y] = rest.split(",").map(Number) as [number, number]
+        else {
+          const box = await send("Runtime.evaluate", {
+            expression: `(() => { const r = document.querySelector(${JSON.stringify(rest)})?.getBoundingClientRect(); return r ? [r.x + r.width / 2, r.y + r.height / 2] : null })()`,
+            returnByValue: true,
+          })
+          const at = box.result?.value as [number, number] | null
+          if (at === null) {
+            console.log(`${name}@${width}: nothing matches ${rest}`)
+            continue
+          }
+          ;[x, y] = at
+        }
+        for (const type of ["mousePressed", "mouseReleased"])
+          await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 })
+        await Bun.sleep(700)
+      }
+    }
     if (click !== "") {
       await send("Runtime.evaluate", {
         expression: `document.querySelector(${JSON.stringify(click)})?.click()`,

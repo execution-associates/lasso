@@ -3,6 +3,7 @@ import type { UsageLimit, UsageProvider } from "../domain/world.ts"
 import { needsCount } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
+import { Tip } from "../ui/Tip.ts"
 import { InboxButton } from "./Inbox.ts"
 
 // The usage line along the foot of the main view, ported from the current
@@ -74,7 +75,7 @@ const levelTone = { bad: "text-bad", warn: "text-warn", ok: "text-ink" } as cons
 const wideOnly = "max-lg:hidden"
 const narrowOnly = "hidden max-lg:inline"
 
-const Metric = (h: Html.H<AppMessage>, limit: UsageLimit, now: number, _first: boolean) => {
+const Metric = (h: Html.H<AppMessage>, limit: UsageLimit, now: number, tip: string | null) => {
   const elapsed = elapsedOf(limit, now)
   const p = Math.max(0, Math.min(100, limit.percent))
   const onPace = Math.min(p, elapsed)
@@ -82,47 +83,63 @@ const Metric = (h: Html.H<AppMessage>, limit: UsageLimit, now: number, _first: b
   const reset = resetText(limit, now)
   const pace = paceText(limit, elapsed)
   const tone = level(limit.percent)
-  return h.span
-    .key(limit.label)
-    .class("metric has-tip relative inline-flex cursor-default items-center gap-2 max-lg:gap-1")
-    .attr("tabindex", "0")
-    .attr(
-      "aria-label",
-      [limit.label, `${limit.percent}%`, reset, pace].filter((one) => one !== "").join(". "),
-    )
-    .children(
-      h.span.class("metric-label").children(shortLabel(limit.label)),
-      h.span
-        .class("pace relative inline-block h-2 w-8 flex-none overflow-hidden bg-badge")
-        .attr("aria-hidden", "true")
+  const id = `usage:${limit.label}`
+  return Tip(h, {
+    id,
+    shown: tip,
+    onOpen: AppMessage.OpenedTip({ id }),
+    onClose: AppMessage.ClosedTip({ id }),
+    align: "start",
+    popupClass: "flex-col items-start gap-0",
+    trigger: (tooltip) =>
+      tooltip
+        .trigger(
+          h.button.class(
+            "metric inline-flex cursor-default items-center gap-2 font-mono text-11 uppercase tracking-label text-muted max-lg:gap-1",
+          ),
+        )
+        .attr("type", "button")
+        .attr(
+          "aria-label",
+          [limit.label, `${limit.percent}%`, reset, pace].filter((one) => one !== "").join(". "),
+        )
         .children(
-          h.span.class("pace-fill absolute inset-y-0 left-0 bg-ink").style({ width: `${onPace}%` }),
-          over > 0
-            ? h.span
-                .class("pace-over absolute inset-y-0 bg-bad")
-                .style({ left: `${onPace}%`, width: `${over}%` })
-            : false,
+          h.span.class("metric-label").children(shortLabel(limit.label)),
           h.span
-            .class("pace-notch absolute inset-y-0 w-px bg-strong ring-1 ring-surface-deep")
-            .style({ left: `${elapsed}%` }),
+            .class("pace relative inline-block h-2 w-8 flex-none overflow-hidden bg-badge")
+            .attr("aria-hidden", "true")
+            .children(
+              h.span
+                .class("pace-fill absolute inset-y-0 left-0 bg-ink")
+                .style({ width: `${onPace}%` }),
+              over > 0
+                ? h.span
+                    .class("pace-over absolute inset-y-0 bg-bad")
+                    .style({ left: `${onPace}%`, width: `${over}%` })
+                : false,
+              h.span
+                .class("pace-notch absolute inset-y-0 w-px bg-strong ring-1 ring-surface-deep")
+                .style({ left: `${elapsed}%` }),
+            ),
+          h.span
+            .class("metric-pct", levelTone[tone])
+            .attr("data-level", tone)
+            .children(`${limit.percent}%`),
         ),
-      h.span
-        .class("metric-pct", levelTone[tone])
-        .attr("data-level", tone)
-        .children(`${limit.percent}%`),
-      h.span
-        .class("tip flex-col items-start gap-0")
-        .attr("role", "tooltip")
-        .attr("aria-hidden", "true")
-        .children(
-          h.span.class("tip-title font-medium text-strong").children(limit.label),
-          reset !== "" ? h.span.children(reset) : false,
-          pace !== "" ? h.span.children(pace) : false,
-        ),
-    )
+    content: [
+      h.span.class("tip-title font-medium text-strong").children(limit.label),
+      reset !== "" ? h.span.children(reset) : false,
+      pace !== "" ? h.span.children(pace) : false,
+    ],
+  })
 }
 
-const Provider = (h: Html.H<AppMessage>, provider: UsageProvider, now: number) =>
+const Provider = (
+  h: Html.H<AppMessage>,
+  provider: UsageProvider,
+  now: number,
+  tip: string | null,
+) =>
   h.span
     .key(provider.name)
     .class("usage-provider inline-flex items-center gap-3 max-lg:gap-2")
@@ -138,7 +155,7 @@ const Provider = (h: Html.H<AppMessage>, provider: UsageProvider, now: number) =
         ),
       provider.err
         ? h.span.class("text-muted").children("—")
-        : provider.limits.map((limit, index) => Metric(h, limit, now, index === 0)),
+        : provider.limits.map((limit) => Metric(h, limit, now, tip)),
     )
 
 /**
@@ -164,6 +181,7 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
             err: "not available yet",
           },
           model.now,
+          model.tip,
         ),
       ),
       h.div

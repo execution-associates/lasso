@@ -111,7 +111,7 @@ import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { ParkedView, parkedAddress, parkedTerminal } from "./agent/Parked.ts"
 import { AgentsList, BotsList } from "./shell/Lists.ts"
-import { Menu, type MenuItem } from "./shell/Menu.ts"
+import { RowMenu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
 import { Rail, RailStrip, TabBar } from "./shell/Rail.ts"
 import { UsageFooter } from "./shell/Usage.ts"
@@ -446,6 +446,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   threadsOpen: false,
   folded: {},
   help: false,
+  tip: null,
   inbox: false,
   splits: {},
   focusedPane: null,
@@ -1249,6 +1250,10 @@ export const App = Html.component({
         const to = message._tag === "WentInbox" ? message.to : from + message.by
         return $.set({ ...model, focusCard: Math.max(0, Math.min(count - 1, to)) })
       }
+      case "OpenedTip":
+        return $.set({ ...model, tip: message.id })
+      case "ClosedTip":
+        return model.tip === message.id ? $.set({ ...model, tip: null }) : $.model
       case "ClosedHelp":
         return $.set({ ...model, help: false })
       case "ToggledExpand":
@@ -2250,13 +2255,14 @@ export const App = Html.component({
         menu !== null &&
           menuFor !== null &&
           menuFor.items.length > 0 &&
-          Menu(h, {
+          RowMenu(h, {
             key: `menu-${menu.n}`,
-            props: { x: menu.x, y: menu.y, label: menuFor.label, items: menuFor.items },
-            onEmit: {
-              Chose: ({ id }) => AppMessage.ChoseMenu({ target: menu.target, id }),
-              Dismissed: () => AppMessage.DismissedMenu({ n: menu.n }),
-            },
+            x: menu.x,
+            y: menu.y,
+            label: menuFor.label,
+            items: menuFor.items,
+            onChose: (id) => AppMessage.ChoseMenu({ target: menu.target, id }),
+            onDismissed: AppMessage.DismissedMenu({ n: menu.n }),
           }),
         Help(h, model.help),
         Inbox(h, model),

@@ -4,6 +4,7 @@ import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import type { Attention, BotState } from "./domain/fleet.ts"
 import { AppMessage } from "./messages.ts"
+import { Tip } from "./ui/Tip.ts"
 import { buttonClass } from "./ui/Button.ts"
 import { HeaderBar } from "./ui/HeaderBar.ts"
 import { Segmented } from "./ui/Segmented.ts"
@@ -99,25 +100,24 @@ export const Plus = <M>(h: Html.H<M>) => h.span.class("plus").attr("aria-hidden"
  * The square "+" that opens the new-agent dialog, with its shortcut in a
  * tooltip. It is the same everywhere: the rail's foot, its folded strip,
  * and the app bars of Now and Agents on a phone. 28px, the button family.
+ * `place` tells its tooltip apart from the other buttons'.
  */
-export const NewAgentButton = (h: Html.H<AppMessage>, extra?: string) =>
-  h.button
-    .class(
-      "new-agent has-tip relative",
-      extra ?? false,
-      buttonClass("icon"),
-      "border-outline text-strong",
-    )
-    .attr("type", "button")
-    .attr("aria-label", "New agent")
-    .attr("aria-keyshortcuts", "Meta+O Control+O")
-    .on("click", AppMessage.OpenedCreator({ kind: "last", path: "" }))
-    .children(
-      Plus(h),
-      h.span
-        .class("tip tip-up right-0 left-auto")
-        .attr("aria-hidden", "true")
-        .children("New agent · ", h.kbd.children("⌘O")),
-    )
+export const NewAgentButton = (h: Html.H<AppMessage>, tip: string | null, place: string) =>
+  Tip(h, {
+    id: `new-agent:${place}`,
+    shown: tip,
+    onOpen: AppMessage.OpenedTip({ id: `new-agent:${place}` }),
+    onClose: AppMessage.ClosedTip({ id: `new-agent:${place}` }),
+    align: "end",
+    trigger: (tooltip) =>
+      tooltip
+        .trigger(h.button.class("new-agent", buttonClass("icon"), "border-outline text-strong"))
+        .attr("type", "button")
+        .attr("aria-label", "New agent")
+        .attr("aria-keyshortcuts", "Meta+O Control+O")
+        .on("click", AppMessage.OpenedCreator({ kind: "last", path: "" }))
+        .children(Plus(h)),
+    content: ["New agent · ", h.kbd.children("⌘O")],
+  })
 
 export { Switch } from "./ui/Switch.ts"

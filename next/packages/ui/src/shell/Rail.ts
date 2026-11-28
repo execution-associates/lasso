@@ -36,6 +36,7 @@ import {
 } from "../routes.ts"
 import { Mark, MoreButton, NewAgentButton } from "../ui.ts"
 import { Badge } from "../ui/Badge.ts"
+import { Tip } from "../ui/Tip.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { List, Row, rowFoldClass } from "../ui/Row.ts"
@@ -494,7 +495,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             .attr("aria-current", place.kind === "settings" ? "page" : undefined)
             .children("Settings"),
           AppearanceToggle(h, model),
-          NewAgentButton(h),
+          NewAgentButton(h, model.tip, "rail"),
         ),
     )
 }
@@ -508,31 +509,31 @@ const modeWords = { system: "System", light: "Light", dark: "Dark" } as const
  */
 export const AppearanceToggle = (h: Html.H<AppMessage>, model: AppModel) => {
   const mode = model.appearance.mode
-  return (
-    h.button
-      .class("icon mode-toggle has-tip relative", buttonClass("icon"))
-      .attr("type", "button")
-      .attr("data-mode", mode)
-      .attr("aria-label", `Appearance: ${modeWords[mode]} · ⌘⇧L`)
-      .attr("aria-haspopup", "menu")
-      .attr("aria-expanded", model.menu?.target === "appearance" ? "true" : "false")
-      .attr("aria-keyshortcuts", "Meta+Shift+L Control+Shift+L")
-      // From the keyboard there is no pointer: the menu rises from the foot's left end.
-      .on("click", ({ x, y }) =>
-        AppMessage.OpenedMenu({
-          target: "appearance",
-          x: x === 0 && y === 0 ? 12 : x,
-          y: x === 0 && y === 0 ? 4000 : y,
-        }),
-      )
-      .children(
-        Icon(h, modeIcon[mode]),
-        h.span
-          .class("tip tip-up tip-end")
-          .attr("aria-hidden", "true")
-          .children(`Appearance: ${modeWords[mode]} · `, h.kbd.children("⌘⇧L")),
-      )
-  )
+  return Tip(h, {
+    id: "appearance",
+    shown: model.menu?.target === "appearance" ? null : model.tip,
+    onOpen: AppMessage.OpenedTip({ id: "appearance" }),
+    onClose: AppMessage.ClosedTip({ id: "appearance" }),
+    trigger: (tooltip) =>
+      tooltip
+        .trigger(h.button.class("icon mode-toggle", buttonClass("icon")))
+        .attr("type", "button")
+        .attr("data-mode", mode)
+        .attr("aria-label", `Appearance: ${modeWords[mode]} · ⌘⇧L`)
+        .attr("aria-haspopup", "menu")
+        .attr("aria-expanded", model.menu?.target === "appearance" ? "true" : "false")
+        .attr("aria-keyshortcuts", "Meta+Shift+L Control+Shift+L")
+        // From the keyboard there is no pointer: the menu rises from the foot's left end.
+        .on("click", ({ x, y }) =>
+          AppMessage.OpenedMenu({
+            target: "appearance",
+            x: x === 0 && y === 0 ? 12 : x,
+            y: x === 0 && y === 0 ? 4000 : y,
+          }),
+        )
+        .children(Icon(h, modeIcon[mode])),
+    content: [`Appearance: ${modeWords[mode]} · `, h.kbd.children("⌘⇧L")],
+  })
 }
 
 /** The rail folded to a strip: its toggle, Now's count and the jump field. */
@@ -564,8 +565,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel) => {
         .on("click", AppMessage.OpenedPalette())
         .children("⌘K"),
       h.span.class("strip-fill flex-1"),
-      // The strip is at the screen's left edge: the tooltip opens to the right.
-      NewAgentButton(h, "strip-new *:left-0 *:right-auto"),
+      NewAgentButton(h, model.tip, "strip"),
     )
 }
 
