@@ -48,6 +48,7 @@ The work spans three repositories:
 - [x] `lasso:<name>` agents on gateway models; `<provider>/<model>` requests go to lasso's own model gateway in plain Anthropic Messages; the pane and `/lasso` (`status`, `profile <name>`)
 - [x] Channel tools (`mcp__parley__*`) described not deferred
 - [x] On a gateway model, one system-prompt line: load the skills that cover a task before the first reply
+- [x] A session or `lasso:` agent on a gateway model compacts at the model's `context_window` from the gateway's `/v1/models`
 - [x] Models screen (`/models`) over `GET/PUT /api/models`: the profile in force, each profile's three chains (add, remove, reorder by button or Alt+Up/Alt+Down), new and delete profile, the subagent types, the gateway URL; Save sends all of it and shows the server's refusal in its own words
 - [ ] `PUT /api/models` keeps only a profile's three chains, so any other key a profile holds in `models.json` is dropped by a save
 - [ ] Try the mod against lasso's model gateway and real Anthropic failures (verified against a fake gateway only)

@@ -21,7 +21,7 @@ import {
   parseChainText, parseConfig, serialize, validModel, validName, withActive, withAgent, withChain, withoutAgent,
 } from "./config";
 import {
-  type RouteContext, agentSpec, errorValue, failureIn, fastFetch, isAbort, isGatewayModel, messagesPath, parseModelList, routeFetch,
+  type RouteContext, agentSpec, compactWindow, errorValue, failureIn, fastFetch, isAbort, isGatewayModel, messagesPath, parseModelList, routeFetch,
   topModel, unretried,
 } from "./route";
 import { bodyWithNote, noteApplies, withNote } from "./skillsnote";
@@ -48,6 +48,10 @@ let gateway: GatewayView = NO_GATEWAY;
 let envGateway: string | null = null;
 let gatewayKey: string | null = null;
 let gatewayCheckedAt = 0;
+/** Each gateway model's context window, where its `/v1/models` entry gives one. */
+let windows = new Map<string, number>();
+/** The compaction window the mod put in the environment for a session on a gateway model; null when it set none. */
+let ownWindow: string | null = null;
 /** Model ids the environment names as the small/fast model. */
 let fastIds: string[] = [];
 
@@ -119,6 +123,7 @@ function useGateway() {
   if (url === gateway.url && source === gateway.source) return;
   gateway = { url, source, answers: null, models: [], error: null };
   gatewayCheckedAt = 0;
+  windows = new Map();
 }
 
 /**
@@ -132,16 +137,44 @@ async function checkGateway($: EngineInterface, force = false) {
   gatewayCheckedAt = now;
   const url = gateway.url;
   let next: Pick<GatewayView, "answers" | "models" | "error">;
+  let found: { id: string; contextWindow: number | null }[] | null = null;
   try {
     const r = await $.http.fetch(`${url}/v1/models`, { method: "GET", headers: gatewayKey ? { authorization: `Bearer ${gatewayKey}` } : {} });
     const models = r.status === 200 ? parseModelList(r.text) : null;
-    next = models ? { answers: true, models, error: null } : { answers: false, models: [], error: r.status === 200 ? "its /v1/models answer is not a model list" : `HTTP ${r.status} for /v1/models` };
+    if (models) found = models;
+    next = models ? { answers: true, models: models.map(m => m.id), error: null } : { answers: false, models: [], error: r.status === 200 ? "its /v1/models answer is not a model list" : `HTTP ${r.status} for /v1/models` };
   } catch (e) {
     next = { answers: false, models: [], error: message(e) };
   }
   if (url !== gateway.url) return;
   gateway = { ...gateway, ...next };
   await setPane($, s => ({ ...s, gateway }));
+  // A gateway that did not answer leaves the windows it gave before in force.
+  if (!found) return;
+  const before = JSON.stringify([...windows]);
+  windows = new Map(found.filter(m => m.contextWindow !== null).map(m => [m.id, m.contextWindow!]));
+  if (JSON.stringify([...windows]) !== before) await registerAgents($);
+  await applySessionWindow($);
+}
+
+/**
+ * A session whose own model is a gateway model compacts at that model's window:
+ * CLAUDE_CODE_AUTO_COMPACT_WINDOW, set for this process while the session's model
+ * has a known window smaller than Claude Code's, and unset again when it has not.
+ * A value the mod did not put there is the person's and is left alone.
+ */
+async function applySessionWindow($: EngineInterface) {
+  try {
+    const model = await $.session.model();
+    const win = isGatewayModel(model) ? compactWindow(windows.get(model)) : null;
+    const want = win === null ? undefined : String(win);
+    const now = await $.env.get("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
+    if (now === want) { ownWindow = want ?? null; return; }
+    if (now !== undefined && now !== ownWindow) return;
+    const r = await $.env.set("CLAUDE_CODE_AUTO_COMPACT_WINDOW", want);
+    if (r?.deny) { warnOnce($, `the compaction window for ${model} was not set: ${r.deny}`); return; }
+    ownWindow = want ?? null;
+  } catch {}
 }
 
 // ---- models.json
@@ -157,7 +190,7 @@ async function resolveConfigPath($: EngineInterface): Promise<string> {
 async function registerAgents($: EngineInterface) {
   for (const a of config.agents) {
     try {
-      await $.agent.register(agentSpec(a) as Parameters<EngineInterface["agent"]["register"]>[0]);
+      await $.agent.register(agentSpec(a, windows.get(a.model)) as Parameters<EngineInterface["agent"]["register"]>[0]);
     } catch (e) {
       $.ui.log(`agent ${a.name} not registered: ${message(e)}`);
     }
@@ -202,6 +235,8 @@ async function loadConfig($: EngineInterface, force = false): Promise<boolean> {
   useGateway();
   await registerAgents($);
   await setPane($, s => ({ ...s, file: fileView(), gateway }));
+  // The gateway's model list is read again with the file: its windows, and its ids for the pane.
+  void checkGateway($, true).catch(() => {});
   return true;
 }
 
@@ -294,7 +329,6 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
 
   await $.command.register({ name: COMMAND, description: "Model profiles and fallbacks, agents on other models, and the model gateway (status, profile <name>)" }).catch(() => {});
   isNoteShown = false;
-  void checkGateway($, true).catch(() => {});
   return next(e);
 }
 
@@ -349,6 +383,8 @@ async function onTurnStart($: EngineInterface, e: any, next: any) {
     if (e.agentId === undefined) {
       await loadConfig($);
       void checkGateway($).catch(() => {});
+      // The session's model may have changed with /model since the window was set.
+      void applySessionWindow($);
       mainModel = "";
       // A fallback note lasts until the next turn, which starts from the session's own model again.
       if (isNoteShown) { isNoteShown = false; $.ui.status(undefined); }

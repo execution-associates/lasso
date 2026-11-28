@@ -2,20 +2,21 @@
 // The http.fetch decisions, with `send` standing for the hook's `next`.
 import { describe, expect, test } from "claude-code/testing";
 import {
-  type RouteContext, GATEWAY_THINKING_SIGNATURE, agentSpec, anthropicBody, failureIn, fastFetch, gatewayHeaders, isGatewayModel,
+  type RouteContext, GATEWAY_THINKING_PREFIX, agentSpec, anthropicBody, compactWindow, failureIn, fastFetch, gatewayHeaders, isGatewayModel,
   messagesPath, parseModelList, routeFetch, swapModel, topModel, unretried,
 } from "./route";
 
 const URL = "https://api.anthropic.com/v1/messages?beta=true";
 const GATEWAY = "http://127.0.0.1:8390/llm";
 const ctx = (over: Partial<RouteContext> = {}): RouteContext => ({ base: GATEWAY, key: null, ...over });
+const SIGNED = `${GATEWAY_THINKING_PREFIX}deepseek/v4-flash`;
 const body = (model: string) => JSON.stringify({
   model, stream: true, max_tokens: 100,
   system: [{ type: "text", text: "You are Claude Code." }],
   messages: [
     { role: "user", content: [{ type: "text", text: "hi" }] },
-    { role: "assistant", content: [{ type: "thinking", thinking: "provider reasoning", signature: GATEWAY_THINKING_SIGNATURE }, { type: "text", text: "ok" }] },
-    { role: "assistant", content: [{ type: "thinking", thinking: "only reasoning", signature: GATEWAY_THINKING_SIGNATURE }] },
+    { role: "assistant", content: [{ type: "thinking", thinking: "provider reasoning", signature: SIGNED }, { type: "text", text: "ok" }] },
+    { role: "assistant", content: [{ type: "thinking", thinking: "only reasoning", signature: `${GATEWAY_THINKING_PREFIX}moonshot/kimi-k2` }] },
     { role: "assistant", content: [{ type: "thinking", thinking: "c", signature: "EqClaudeOwn" }, { type: "text", text: "mine" }] },
     { role: "user", content: "go on" },
   ],
@@ -110,7 +111,8 @@ describe("a request for a gateway model", () => {
   test("its thinking blocks stay in a request that goes back to the gateway", async () => {
     const b = body("deepseek/v4-flash");
     const { sent } = await run(b, () => ok());
-    expect(sent[0].init.body).toContain(GATEWAY_THINKING_SIGNATURE);
+    expect(sent[0].init.body).toContain(SIGNED);
+    expect(sent[0].init.body).toBe(b);
   });
 
   test("a request the person stopped rejects as it did: no error of the mod's, no other model", async () => {
@@ -139,8 +141,11 @@ describe("a request for a Claude model", () => {
     expect(m[1].content).toEqual([{ type: "text", text: "ok" }]);
     expect(m[2].content).toEqual([{ type: "text", text: "(no content)" }]);
     expect(m[3].content).toEqual([{ type: "thinking", thinking: "c", signature: "EqClaudeOwn" }, { type: "text", text: "mine" }]);
-    expect(sent[0].init.body).not.toContain(GATEWAY_THINKING_SIGNATURE);
+    expect(sent[0].init.body).not.toContain(GATEWAY_THINKING_PREFIX);
     expect(anthropicBody('{"model":"x"}')).toBe('{"model":"x"}');
+    // only the prefix marks a block as the gateway's: a signature that merely contains it is kept
+    const other = JSON.stringify({ model: "claude-x", messages: [{ role: "assistant", content: [{ type: "thinking", thinking: "t", signature: "Eq-lasso-llm:x" }, { type: "text", text: "lasso-llm:quoted" }] }] });
+    expect(anthropicBody(other)).toBe(other);
   });
 });
 
@@ -202,13 +207,26 @@ describe("what a step's request reports", () => {
 });
 
 describe("helpers", () => {
-  test("agentSpec passes the model, effort and prompt on", () => {
+  test("agentSpec passes the model, effort and prompt on, and a smaller context window as the agent's compaction window", () => {
     expect(agentSpec({ name: "s", model: "deepseek/v4-flash", effort: "high", description: "d", prompt: "p" })).toEqual({ name: "s", description: "d", prompt: "p", model: "deepseek/v4-flash", effort: "high" });
     expect(agentSpec({ name: "s", model: "kimi/k2", effort: null, description: "d", prompt: null }).prompt).toContain("You are an agent for Claude Code");
+    expect(agentSpec({ name: "s", model: "kimi/k2", effort: null, description: "d", prompt: "p" }, 262144).autoCompactWindow).toBe(262144);
+    expect(agentSpec({ name: "s", model: "kimi/k2", effort: null, description: "d", prompt: "p" }, null).autoCompactWindow).toBe(undefined);
   });
-  test("the gateway's /v1/models answer", () => {
-    expect(parseModelList(JSON.stringify({ data: [{ id: "kimi/k2", type: "model" }, { id: "deepseek/v4-flash" }, { id: "kimi/k2" }, { name: "no id" }] }))).toEqual(["deepseek/v4-flash", "kimi/k2"]);
-    expect(parseModelList(JSON.stringify(["b/y", "a/x"]))).toEqual(["a/x", "b/y"]);
+  test("the compaction window: the model's own when it is known and smaller than Claude Code's, 100K at least", () => {
+    expect(compactWindow(131072)).toBe(131072);
+    expect(compactWindow(64000)).toBe(100000);
+    expect(compactWindow(1_000_000)).toBe(null);
+    expect(compactWindow(2_000_000)).toBe(null);
+    for (const v of [null, undefined, 0, -5, NaN]) expect(compactWindow(v as number)).toBe(null);
+  });
+  test("the gateway's /v1/models answer, with each model's window where it gives one", () => {
+    expect(parseModelList(JSON.stringify({ data: [{ id: "kimi/k2", type: "model", context_window: 262144, max_output_tokens: 32000 }, { id: "deepseek/v4-flash" }, { id: "kimi/k2", context_window: 1 }, { name: "no id" }] }))).toEqual([
+      { id: "deepseek/v4-flash", contextWindow: null, maxOutputTokens: null },
+      { id: "kimi/k2", contextWindow: 262144, maxOutputTokens: 32000 },
+    ]);
+    expect(parseModelList(JSON.stringify(["b/y", "a/x"]))?.map(m => m.id)).toEqual(["a/x", "b/y"]);
+    expect(parseModelList(JSON.stringify({ data: [{ id: "a/x", context_window: "big" }] }))).toEqual([{ id: "a/x", contextWindow: null, maxOutputTokens: null }]);
     expect(parseModelList(JSON.stringify({ data: [] }))).toEqual([]);
     expect(parseModelList(JSON.stringify({ error: "no" }))).toBe(null);
     expect(parseModelList("<html>")).toBe(null);

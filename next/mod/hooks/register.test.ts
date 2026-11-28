@@ -1,8 +1,10 @@
 // Run with: claude plugin test next/mod
 // The mod against the engine's `$`. The test's own hooks sit beneath it and stand for
 // the engine: the disk, the network, and the model request of a step.
-import { describe, expect, mock, test } from "claude-code/testing";
+import { describe, expect, test } from "claude-code/testing";
 import { DEFAULT_FILE, serialize } from "./config";
+
+declare const setTimeout: (fn: () => void, ms: number) => unknown;
 
 const PATH = "/home/t/.config/lasso/models.json";
 const GATEWAY = "https://gateway.example.test";
@@ -15,7 +17,7 @@ const FILE = {
   active: "default",
   agents: [{ name: "deep", model: "deepseek/v4-flash", description: "Bulk reading." }],
 };
-const MODELS = { data: [{ id: "deepseek/v4-flash", type: "model" }, { id: "kimi/k2", type: "model" }] };
+const MODELS = { data: [{ id: "deepseek/v4-flash", type: "model", context_window: 131072, max_output_tokens: 8192 }, { id: "kimi/k2", type: "model" }] };
 
 // What stands for a step's model request. The kit raises no engine `http.fetch`, and
 // a test's hook cannot call `$`, so the failures a real request reports to the mod's
@@ -35,7 +37,7 @@ async function* stepBeneath(_$: unknown, e: any): AsyncGenerator<any, any> {
 type Sent = { url: string; model: string | null; headers: Record<string, string>; body?: string };
 
 /** The engine beneath the mod. `status(model, url)` is what a model request is answered with. */
-function world(on: any, o: { file?: unknown | null; env?: Record<string, string>; down?: string[]; profileEnv?: string; sessionModel?: string; gateway?: "down" | "html" } = {}) {
+function world(on: any, o: { file?: unknown | null; env?: Record<string, string>; down?: string[]; profileEnv?: string; sessionModel?: string | (() => string); gateway?: "down" | "html" } = {}) {
   const files = new Map<string, { text: string; mtimeMs: number }>();
   if (o.file !== null) files.set(PATH, { text: typeof o.file === "string" ? o.file : JSON.stringify(o.file ?? FILE), mtimeMs: 1 });
   const sent: Sent[] = [];
@@ -44,9 +46,11 @@ function world(on: any, o: { file?: unknown | null; env?: Record<string, string>
   const status: (string | undefined)[] = [];
   const ran: string[][] = [];
   let clockMs = 10;
-  on("session.model", async () => ({ value: o.sessionModel ?? "claude-haiku-5-5" }));
+  on("session.model", async () => ({ value: typeof o.sessionModel === "function" ? o.sessionModel() : o.sessionModel ?? "claude-haiku-5-5" }));
   on("prompt.compose", async () => ({ sections: [{ id: "intro", text: "You are Claude Code.", scope: "shared" }, { id: "env", text: "cwd", scope: "session" }] }));
-  mock.env(on, { HOME: "/home/t", ...(o.profileEnv === undefined ? {} : { LASSO_MODEL_PROFILE: o.profileEnv }), ...(o.env ?? {}) });
+  const env = new Map<string, string>(Object.entries({ HOME: "/home/t", ...(o.profileEnv === undefined ? {} : { LASSO_MODEL_PROFILE: o.profileEnv }), ...(o.env ?? {}) }));
+  on("env.get", async (_$: any, e: any) => ({ value: env.get(e.name) }));
+  on("env.set", async (_$: any, e: any) => { if (e.value === undefined) env.delete(e.name); else env.set(e.name, e.value); return { value: {} }; });
   on("session.start", async (_$: any, e: any) => ({ cwd: e.cwd }));
   on("command.register", async () => ({ value: { command: "lasso" } }));
   on("ui.open", async () => ({ value: { isPlaced: false } }));
@@ -75,7 +79,7 @@ function world(on: any, o: { file?: unknown | null; env?: Record<string, string>
   steps = [];
   down = o.down ?? [];
   const touch = (v: unknown) => files.set(PATH, { text: typeof v === "string" ? v : JSON.stringify(v), mtimeMs: ++clockMs });
-  return { files, sent, logs, registered, status, ran, get steps() { return steps; }, touch };
+  return { files, sent, logs, registered, status, ran, env, get steps() { return steps; }, touch };
 }
 
 const start = ($: any) => $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
@@ -242,6 +246,70 @@ describe("a step, through the engine", () => {
     w.touch({ ...FILE, profiles: { ...FILE.profiles, later: { session: ["kimi/k2"] } } });
     await $.turn.start({ text: "hi", turnId: "t1" });
     expect((await run($, "status")).text).toContain("On claude-haiku-5-5, a failed request falls back to kimi/k2.");
+  });
+});
+
+describe("a gateway model's context window", () => {
+  const settle = () => new Promise<void>(r => setTimeout(() => r(), 60));
+  const WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+
+  test("a lasso agent on a model whose window the gateway gives compacts at it; one without a window is left alone", async ($, on) => {
+    const w = world(on, { file: { ...FILE, agents: [...FILE.agents, { name: "second", model: "kimi/k2" }] } });
+    await start($);
+    await settle();
+    const last = (name: string) => w.registered.filter(r => r.name === name).at(-1);
+    expect(last("deep").autoCompactWindow).toBe(131072);
+    expect(last("second").autoCompactWindow).toBe(undefined);
+  });
+
+  test("a session on a gateway model compacts at its window; back on a Claude model the setting is removed", async ($, on) => {
+    let model = "deepseek/v4-flash";
+    const w = world(on, { sessionModel: () => model });
+    await start($);
+    await settle();
+    expect(w.env.get(WINDOW)).toBe("131072");
+    model = "claude-fable-5-2";
+    await $.turn.start({ text: "hi", turnId: "t1" });
+    await settle();
+    expect(w.env.has(WINDOW)).toBe(false);
+    model = "kimi/k2";
+    await $.turn.start({ text: "hi", turnId: "t2" });
+    await settle();
+    expect(w.env.has(WINDOW)).toBe(false);
+  });
+
+  test("a Claude session's window is never touched, nor one the person set themselves", async ($, on) => {
+    const w = world(on);
+    await start($);
+    await settle();
+    expect(w.env.has(WINDOW)).toBe(false);
+  });
+
+  test("the person's own CLAUDE_CODE_AUTO_COMPACT_WINDOW stands on a gateway session", async ($, on) => {
+    const w = world(on, { env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "150000" }, sessionModel: "deepseek/v4-flash" });
+    await start($);
+    await settle();
+    expect(w.env.get(WINDOW)).toBe("150000");
+  });
+
+  test("a gateway that does not answer: no window set, the agent registered without one, nothing logged", async ($, on) => {
+    const w = world(on, { gateway: "down", sessionModel: "deepseek/v4-flash" });
+    await start($);
+    await settle();
+    expect(w.env.has(WINDOW)).toBe(false);
+    expect(w.registered.at(-1).autoCompactWindow).toBe(undefined);
+    expect(w.logs).toEqual([]);
+  });
+
+  test("the list is read again when the file reloads", async ($, on) => {
+    const w = world(on);
+    await start($);
+    await settle();
+    const before = w.sent.filter(s => s.url.endsWith("/v1/models")).length;
+    w.touch({ ...FILE, active: "cheap" });
+    await $.turn.start({ text: "hi", turnId: "t1" });
+    await settle();
+    expect(w.sent.filter(s => s.url.endsWith("/v1/models")).length).toBe(before + 1);
   });
 });
 
