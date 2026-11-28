@@ -18,7 +18,6 @@ import { listProjects } from "./projects.ts"
 import { connectBot, ProvisionError, type ProvisionSettings } from "./provision.ts"
 import { ensureSandbox } from "./sandboxes.ts"
 import { resolveEnv, resolveRef } from "./secrets.ts"
-import { syncSkills } from "./skillsync.ts"
 import { openStore } from "./store.ts"
 import { embedded } from "./ui.generated.ts"
 import { passThrough, upstreamsFromEnv } from "./upstream.ts"
@@ -182,21 +181,6 @@ const bots = new Bots(store, {
     // A sandbox sees only the bot's folder, so the mod travels in it.
     await cp(installed, join(bot.folder, ".lasso", "mod"), { recursive: true, force: true })
     return "/home/dev/bot/.lasso/mod"
-  },
-  syncSkills: async (bot) => {
-    // The gateway knows a bot as an agent of the same name. A bot on another
-    // machine keeps its folder there, out of this process's reach.
-    const gate = doors.find((door) => door.prefix === "/api/gate")
-    if (!gate || (bot.machine !== null && !bot.sandbox)) return
-    const token = await resolveRef(gate.token)
-    await syncSkills(bot.folder, bot.name, async (agent, ifNoneMatch) => {
-      const query = ifNoneMatch ? `?if_none_match=${encodeURIComponent(ifNoneMatch)}` : ""
-      const answer = await fetch(
-        `${gate.base}/agents/${encodeURIComponent(agent)}/skills/export${query}`,
-        { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) },
-      )
-      return answer.ok ? ((await answer.json()) as never) : undefined
-    })
   },
   resolve: resolveEnv,
 })
