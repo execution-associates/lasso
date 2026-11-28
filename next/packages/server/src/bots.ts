@@ -50,6 +50,12 @@ export interface Core {
    * fail a launch: a gateway that is away leaves the folder as it was.
    */
   readonly syncSkills: (spec: BotSpec) => Promise<void>
+  /**
+   * Where the bot's session finds the lasso mod, as a path the bot itself
+   * sees, or null when the mod is not installed. The mod is what makes the
+   * gateway's skills native to Claude Code and what follows model profiles.
+   */
+  readonly mod: (spec: BotSpec) => Promise<string | null>
   /** Turns a bot's env references into values, at launch and nowhere else. */
   readonly resolve: (
     env: Readonly<Record<string, string>>,
@@ -121,10 +127,15 @@ export function shellSandboxSettings(spec: BotSpec): Record<string, unknown> {
 }
 
 /** How a bot is launched. A bot that has run before resumes its conversation. */
-export function botArgv(spec: BotSpec, resume: boolean): ReadonlyArray<string> {
+export function botArgv(
+  spec: BotSpec,
+  resume: boolean,
+  mod: string | null = null,
+): ReadonlyArray<string> {
   return [
     "claude",
     ...(resume ? ["--continue"] : []),
+    ...(mod ? ["--plugin-dir", mod] : []),
     ...(spec.model ? ["--model", spec.model] : []),
     ...(spec.channel ? ["--dangerously-load-development-channels", `server:${spec.channel}`] : []),
     // The bot's folder is its working directory, on this machine or in its sandbox.
@@ -318,7 +329,7 @@ export class Bots {
     await this.core.syncSkills(spec).catch(() => undefined)
     const machine = spec.sandbox ? await this.core.sandbox(spec) : row.machine
     const params: Record<string, unknown> = {
-      argv: botArgv(spec, resume),
+      argv: botArgv(spec, resume, await this.core.mod(spec).catch(() => null)),
       cwd: spec.sandbox ? sandboxFolder : row.folder,
       labels: { "lasso.kind": "bot", [botLabel]: row.name },
     }

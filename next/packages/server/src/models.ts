@@ -35,6 +35,8 @@ export function validateModels(input: unknown): ModelSettings {
     if (!nameRule.test(name)) throw new ModelsError(`${name} is not a profile name`)
     const profile = (value ?? {}) as Record<string, unknown>
     profiles[name] = {
+      // Keys the mod's schema allows beyond the three chains are kept as sent.
+      ...profile,
       session: chain(profile.session, `${name}'s session chain`),
       subagent: chain(profile.subagent, `${name}'s subagent chain`),
       fast: chain(profile.fast, `${name}'s fast chain`),

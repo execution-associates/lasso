@@ -1,6 +1,7 @@
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
 import { join, normalize } from "node:path"
+import { cp, stat } from "node:fs/promises"
 import { basename, isAbsolute } from "node:path"
 import type { AnswerQuestion, StartAgent, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { accessFromEnv, accessHeader } from "./access.ts"
@@ -110,6 +111,18 @@ async function parkedRoutes(request: Request, path: string): Promise<Response> {
     if (!taken) return json({ error: "not found" }, 404)
     try {
       const ran = await runProgram(taken.params)
+      // A resume with no conversation to continue exits at once. The agent
+      // must not vanish with it: if its terminal is gone within a few
+      // seconds, it goes back on the parked list.
+      if (ran.address) {
+        const address = ran.address
+        setTimeout(() => {
+          const alive = fleet
+            .snapshot()
+            .terminals.some((one) => one.address === address && one.live)
+          if (!alive) parkedAgents.restore(taken.parked)
+        }, 8000)
+      }
       return json({ address: ran.address ?? null })
     } catch (error) {
       parkedAgents.restore(taken.parked)
@@ -158,6 +171,16 @@ const bots = new Bots(store, {
     await call("terminal.keys", { terminal, keys })
   },
   sandbox: (bot) => ensureSandbox({ name: bot.name, folder: bot.folder, forwards: bot.forwards }),
+  mod: async (bot) => {
+    // A release keeps the mod beside the binary; a checkout has it in mod/.
+    const installed = process.env.LASSO_MOD_DIR ?? join(import.meta.dir, "../../../mod")
+    const there = await stat(join(installed, ".claude-plugin", "plugin.json")).catch(() => null)
+    if (!there) return null
+    if (!bot.sandbox) return bot.machine === null ? installed : null
+    // A sandbox sees only the bot's folder, so the mod travels in it.
+    await cp(installed, join(bot.folder, ".lasso", "mod"), { recursive: true, force: true })
+    return "/home/dev/bot/.lasso/mod"
+  },
   syncSkills: async (bot) => {
     // The gateway knows a bot as an agent of the same name. A bot on another
     // machine keeps its folder there, out of this process's reach.
