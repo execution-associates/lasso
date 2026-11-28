@@ -1,6 +1,15 @@
 // Run with: claude plugin test next/mod
 import { describe, expect, test } from "claude-code/testing"
-import { SKILLS_NOTE, SKILLS_NOTE_ID, bodyWithNote, noteApplies, withNote } from "./skillsnote"
+import {
+  REPLY_CHECK,
+  SKILLS_NOTE,
+  SKILLS_NOTE_ID,
+  bodyWithNote,
+  checkReply,
+  freshReplyCheck,
+  noteApplies,
+  withNote,
+} from "./skillsnote"
 
 const routed = (id: string) => id.includes("/")
 const BASE = [
@@ -51,5 +60,26 @@ describe("the skills note", () => {
     ).toBe(`Be brief.\n\n${SKILLS_NOTE}`)
     expect(JSON.parse(bodyWithNote(JSON.stringify({ model: "m" }))).system).toBe(SKILLS_NOTE)
     expect(bodyWithNote("{ not json")).toBe("{ not json")
+  })
+})
+
+describe("the first-reply check", () => {
+  test("a gateway model's first reply is refused once, and the retry goes through", () => {
+    const s = freshReplyCheck()
+    expect(checkReply(s, "mcp__parley__reply", true)).toBe(REPLY_CHECK)
+    expect(checkReply(s, "mcp__parley__reply", true)).toBe(null)
+    expect(checkReply(s, "mcp__parley__reply", true)).toBe(null)
+  })
+  test("a skill loaded first lets the first reply through", () => {
+    const s = freshReplyCheck()
+    expect(checkReply(s, "Skill", true)).toBe(null)
+    expect(checkReply(s, "mcp__parley__reply", true)).toBe(null)
+  })
+  test("a Claude model and other tools are never refused", () => {
+    const s = freshReplyCheck()
+    expect(checkReply(s, "mcp__parley__reply", false)).toBe(null)
+    expect(checkReply(s, "mcp__parley__ask", true)).toBe(null)
+    expect(checkReply(s, "Bash", true)).toBe(null)
+    expect(s.checked).toBe(false)
   })
 })

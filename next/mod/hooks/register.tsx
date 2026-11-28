@@ -58,7 +58,7 @@ import {
   topModel,
   unretried,
 } from "./route"
-import { bodyWithNote, noteApplies, withNote } from "./skillsnote"
+import { bodyWithNote, checkReply, freshReplyCheck, noteApplies, withNote } from "./skillsnote"
 
 const PANE = "lasso"
 const COMMAND = "lasso"
@@ -121,6 +121,8 @@ let stoppedAt = 0
 let isNoteShown = false
 /** The model the main loop's turn is on now, for the skills note; "" from its turn.start to its first request. */
 let mainModel = ""
+// The first-reply check, per conversation: a new session or /clear starts it over.
+let replyCheck = freshReplyCheck()
 
 const message = (e: unknown) => (e as Error)?.message ?? String(e)
 const routeContext = (): RouteContext => ({ base: gateway.url, key: gatewayKey })
@@ -434,6 +436,7 @@ function statusText(model: string): string {
 // ---- the hooks
 
 async function onSessionStart($: EngineInterface, e: any, next: any) {
+  replyCheck = freshReplyCheck()
   try {
     const url = ((await $.env.get("LASSO_GATEWAY_URL")) || "").trim()
     envGateway = /^https?:\/\/[^/\s]+/.test(url) ? url.replace(/\/+$/, "") : null
@@ -546,6 +549,17 @@ async function onTurnStart($: EngineInterface, e: any, next: any) {
     $.ui.log(message(err))
   }
   return next(e)
+}
+
+/** A gateway model's first reply of a conversation waits until it has looked at its skills. */
+async function onToolCall($: EngineInterface, e: any, next: any) {
+  if (e.agentId !== undefined) return next(e)
+  const refusal = checkReply(
+    replyCheck,
+    String(e.tool),
+    mainModel !== "" && isGatewayModel(mainModel),
+  )
+  return refusal === null ? next(e) : { deny: refusal }
 }
 
 async function onTurnComplete($: EngineInterface, e: any, next: any) {
@@ -969,6 +983,8 @@ export const register: Register = (on) => {
   on("turn.start", onTurnStart)
   on("turn.step", onTurnStep)
   on("turn.complete", onTurnComplete)
+  // A guard that fails is skipped and the tool runs.
+  on("tool.call", { tool: /^(Skill|mcp__parley__reply)$/ }, onToolCall)
   on("session.stop", onSessionStop)
   on("http.fetch", onHttpFetch).catch(onHttpFetchFailed)
   on("ui.render", { component: "Pane", requestId: PANE }, onPane)
