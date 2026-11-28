@@ -1,0 +1,10 @@
+{
+  "name": "@parley/e2e",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.20.0",
+    "@parley/server": "workspace:*"
+  }
+}

@@ -7,19 +7,23 @@ run = "isb up -d && isb exec dev -- bun install"
 
 [tasks.check]
 description = "Typecheck, lint and format check"
-run = "isb up -d && isb exec dev -- bash -lc '(cd packages/server && bunx tsc -p .) && (cd packages/ui && bunx tsc -p .) && bunx oxlint && bunx oxfmt --check'"
+run = "isb up -d && isb exec dev -- bash -lc '(cd packages/server && bunx tsc -p .) && (cd packages/ui && bunx tsc -p .) && (cd packages/parley && bunx tsc -p .) && bunx oxlint && bunx oxfmt --check && test -z \"$(gofmt -l relay)\" && (cd relay && go vet ./...)'"
 
 [tasks.test]
-description = "Run the tests"
-run = "isb up -d && isb exec dev -- bash -lc 'bun test packages/server && cd packages/ui && bun run test'"
+description = "Run the tests: lasso's server, parley (its end-to-end suite builds and runs the relay), the relay's own, and the UI's"
+run = "isb up -d && isb exec dev -- bash -lc 'bun test packages/server && bun test packages/parley && (cd relay && go vet ./... && go test ./...) && cd packages/ui && bun run test'"
 
 [tasks.format]
 description = "Apply formatting"
 run = "isb up -d && isb exec dev -- bunx oxfmt"
 
 [tasks.build]
-description = "Build the UI and the single binary into dist/"
-run = "isb up -d && isb exec dev -- bash -lc '(cd packages/ui && bunx vite build) && mkdir -p dist && bun build --compile --minify packages/server/src/main.ts --outfile dist/lasso'"
+description = "Build the UI and the single binary into dist/, and parley-relay for each platform"
+run = "isb up -d && isb exec dev -- bash -lc '(cd packages/ui && bunx vite build) && mkdir -p dist && bun build --compile --minify packages/server/src/main.ts --outfile dist/lasso && scripts/build-relay.sh'"
+
+[tasks."build:relay"]
+description = "Build parley-relay (Go, static) for linux/amd64, linux/arm64 and darwin/arm64 into dist/"
+run = "isb up -d && isb exec dev -- bash -lc 'scripts/build-relay.sh'"
 
 [tasks.deploy]
 description = "Build and restart lasso-next.service on this host"

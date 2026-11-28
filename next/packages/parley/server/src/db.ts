@@ -1,0 +1,350 @@
+import { Database } from "bun:sqlite"
+import { mkdirSync } from "node:fs"
+import { dirname } from "node:path"
+
+/**
+ * The schema, as ordered steps. A step is applied once and recorded in
+ * `schema_migrations`; a new step is appended, never edited.
+ */
+const migrations: readonly string[] = [
+  `
+  CREATE TABLE people (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    disabled INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE bots (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE bot_tokens (
+    id TEXT PRIMARY KEY,
+    bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT
+  );
+  CREATE TABLE grants (
+    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    owner INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (person_id, bot_id)
+  );
+  CREATE TABLE devices (
+    id TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT,
+    revoked_at TEXT
+  );
+  CREATE TABLE threads (
+    id TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('main', 'thread')),
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX threads_main ON threads(person_id, bot_id) WHERE kind = 'main';
+  CREATE TABLE messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('person', 'bot')),
+    text TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 1,
+    state TEXT,
+    client_id TEXT,
+    in_reply_to TEXT,
+    reply_token_hash TEXT,
+    reply_opened_at INTEGER,
+    reply_closed_at INTEGER,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX messages_thread ON messages(thread_id, seq);
+  CREATE UNIQUE INDEX messages_client ON messages(thread_id, client_id) WHERE client_id IS NOT NULL;
+  CREATE INDEX messages_reply_token ON messages(reply_token_hash) WHERE reply_token_hash IS NOT NULL;
+  CREATE TABLE asks (
+    id TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    question TEXT NOT NULL,
+    why TEXT,
+    options TEXT NOT NULL,
+    allow_other INTEGER NOT NULL,
+    dedupe_key TEXT,
+    state TEXT NOT NULL CHECK (state IN ('open', 'answered', 'withdrawn')),
+    revision INTEGER NOT NULL DEFAULT 1,
+    answer TEXT,
+    resolved_at TEXT,
+    resolution TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    closed_at TEXT
+  );
+  CREATE UNIQUE INDEX asks_open_key ON asks(person_id, bot_id, dedupe_key)
+    WHERE state = 'open' AND dedupe_key IS NOT NULL;
+  CREATE INDEX asks_person ON asks(person_id, state);
+  CREATE TABLE bot_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('message', 'ask_answered')),
+    person_id TEXT NOT NULL,
+    device_id TEXT,
+    thread_id TEXT NOT NULL,
+    message_id TEXT,
+    ask_id TEXT,
+    body TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('queued', 'claimed', 'acked', 'dropped')),
+    claim_session TEXT,
+    claimed_at INTEGER,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX bot_events_queue ON bot_events(bot_id, state, id);
+  CREATE TABLE events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    bot_id TEXT NOT NULL,
+    type TEXT NOT NULL,
+    data TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX events_person ON events(person_id, id);
+  `,
+  // Slice 2: the owner's API, complete asks, jobs, permission relay,
+  // attachments and push. `asks` and `bot_events` are rebuilt because their
+  // CHECKs list the states and kinds, and SQLite cannot alter a CHECK.
+  `
+  ALTER TABLE people ADD COLUMN time_zone TEXT;
+  ALTER TABLE people ADD COLUMN quiet_start INTEGER;
+  ALTER TABLE people ADD COLUMN quiet_end INTEGER;
+  ALTER TABLE bots ADD COLUMN permission_relay INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE bots ADD COLUMN channel_seen_at INTEGER;
+  ALTER TABLE threads ADD COLUMN archived_at TEXT;
+  ALTER TABLE messages ADD COLUMN ask_id TEXT;
+  ALTER TABLE messages ADD COLUMN job_id TEXT;
+
+  CREATE TABLE asks_next (
+    id TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    question TEXT NOT NULL,
+    why TEXT,
+    category TEXT NOT NULL DEFAULT 'other'
+      CHECK (category IN ('money', 'people', 'other', 'permission')),
+    options TEXT NOT NULL,
+    allow_other INTEGER NOT NULL,
+    dedupe_key TEXT,
+    state TEXT NOT NULL
+      CHECK (state IN ('open', 'answered', 'withdrawn', 'dropped', 'expired')),
+    revision INTEGER NOT NULL DEFAULT 1,
+    answer TEXT,
+    resolved_at TEXT,
+    resolution TEXT,
+    -- when an open ask expires, in milliseconds
+    deadline_at INTEGER,
+    -- on a dropped ask: when the bot is told; NULL once it was (or never will be)
+    drop_tell_at INTEGER,
+    -- a relayed approval: Claude Code's request id and what it said of the call
+    permission_request_id TEXT,
+    permission TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    closed_at TEXT
+  );
+  INSERT INTO asks_next (id, person_id, bot_id, thread_id, question, why, options, allow_other,
+      dedupe_key, state, revision, answer, resolved_at, resolution, created_at, updated_at, closed_at)
+    SELECT id, person_id, bot_id, thread_id, question, why, options, allow_other,
+      dedupe_key, state, revision, answer, resolved_at, resolution, created_at, updated_at, closed_at
+    FROM asks;
+  DROP TABLE asks;
+  ALTER TABLE asks_next RENAME TO asks;
+  CREATE UNIQUE INDEX asks_open_key ON asks(person_id, bot_id, dedupe_key)
+    WHERE state = 'open' AND dedupe_key IS NOT NULL;
+  CREATE UNIQUE INDEX asks_open_permission ON asks(bot_id, permission_request_id)
+    WHERE state = 'open' AND permission_request_id IS NOT NULL;
+  CREATE INDEX asks_person ON asks(person_id, state);
+  CREATE INDEX asks_deadline ON asks(deadline_at) WHERE state = 'open' AND deadline_at IS NOT NULL;
+  CREATE INDEX asks_drop_tell ON asks(drop_tell_at) WHERE drop_tell_at IS NOT NULL;
+
+  CREATE TABLE bot_events_next (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN
+      ('message', 'ask_answered', 'ask_expired', 'ask_dropped', 'job', 'permission')),
+    -- NULL on a job's event: no person sent it
+    person_id TEXT,
+    device_id TEXT,
+    thread_id TEXT,
+    message_id TEXT,
+    ask_id TEXT,
+    job_id TEXT,
+    body TEXT NOT NULL,
+    -- how many firings a job's undelivered event stands for
+    count INTEGER NOT NULL DEFAULT 1,
+    state TEXT NOT NULL CHECK (state IN ('queued', 'claimed', 'acked', 'dropped')),
+    claim_session TEXT,
+    claimed_at INTEGER,
+    created_at TEXT NOT NULL
+  );
+  INSERT INTO bot_events_next (id, bot_id, kind, person_id, device_id, thread_id, message_id,
+      ask_id, body, state, claim_session, claimed_at, created_at)
+    SELECT id, bot_id, kind, person_id, device_id, thread_id, message_id,
+      ask_id, body, state, claim_session, claimed_at, created_at
+    FROM bot_events;
+  DROP TABLE bot_events;
+  ALTER TABLE bot_events_next RENAME TO bot_events;
+  CREATE INDEX bot_events_queue ON bot_events(bot_id, state, id);
+  CREATE INDEX bot_events_job ON bot_events(job_id, state) WHERE job_id IS NOT NULL;
+
+  -- The key a job's delivery carries: it opens the owner's main thread for
+  -- that run's reply, as a message's reply token opens its thread.
+  CREATE TABLE event_tokens (
+    token_hash TEXT PRIMARY KEY,
+    event_id INTEGER NOT NULL,
+    bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    job_id TEXT,
+    opened_at INTEGER NOT NULL,
+    closed_at INTEGER
+  );
+  CREATE INDEX event_tokens_event ON event_tokens(event_id);
+
+  CREATE TABLE jobs (
+    id TEXT PRIMARY KEY,
+    bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    message TEXT NOT NULL,
+    cron TEXT NOT NULL,
+    -- an IANA zone, always: a schedule has no default clock
+    time_zone TEXT NOT NULL CHECK (time_zone <> ''),
+    enabled INTEGER NOT NULL DEFAULT 1,
+    next_run INTEGER,
+    last_run INTEGER,
+    last_status TEXT,
+    webhook_key_hash TEXT,
+    created_by TEXT NOT NULL CHECK (created_by IN ('owner', 'bot')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (bot_id, name)
+  );
+  CREATE INDEX jobs_due ON jobs(next_run) WHERE enabled = 1 AND next_run IS NOT NULL;
+
+  -- Who runs the loops (schedules, expiry, held pushes): one process at a time.
+  CREATE TABLE locks (
+    name TEXT PRIMARY KEY,
+    holder TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE attachments (
+    id TEXT PRIMARY KEY,
+    -- whose it is: the uploader, or the person a bot's file is for
+    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('person', 'bot')),
+    bot_id TEXT,
+    thread_id TEXT,
+    -- NULL until a message takes it
+    message_id TEXT,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('image', 'file')),
+    size INTEGER NOT NULL,
+    created_ms INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX attachments_message ON attachments(message_id) WHERE message_id IS NOT NULL;
+  CREATE INDEX attachments_person ON attachments(person_id);
+
+  CREATE TABLE push_subscriptions (
+    device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+    transport TEXT NOT NULL,
+    endpoint TEXT NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  -- The notifier's outbox. A row held for quiet hours waits for not_before.
+  CREATE TABLE notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    bot_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('ask', 'message')),
+    -- the ask's id, or the thread's for a reply
+    ref TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'sent', 'skipped', 'failed')),
+    not_before INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    updated_ms INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX notifications_due ON notifications(state, not_before);
+
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  `,
+  // Whether a bot's channel was last announced as connected, so that a change
+  // is told to the people who hold the bot exactly once.
+  `
+  ALTER TABLE bots ADD COLUMN presence INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX asks_closed ON asks(closed_at) WHERE state <> 'open';
+  `,
+  // Watches: a job with a command, which the bot's channel runs. run_* is the
+  // one run a watch may have at a time: queued for the channel, or under way.
+  `
+  ALTER TABLE jobs ADD COLUMN command TEXT;
+  ALTER TABLE jobs ADD COLUMN timeout_seconds INTEGER NOT NULL DEFAULT 120;
+  ALTER TABLE jobs ADD COLUMN last_exit INTEGER;
+  ALTER TABLE jobs ADD COLUMN last_ms INTEGER;
+  ALTER TABLE jobs ADD COLUMN fail_streak INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE jobs ADD COLUMN run_id TEXT;
+  ALTER TABLE jobs ADD COLUMN run_state TEXT CHECK (run_state IN ('queued', 'running'));
+  ALTER TABLE jobs ADD COLUMN run_at INTEGER;
+  ALTER TABLE jobs ADD COLUMN run_trigger TEXT;
+  CREATE INDEX jobs_run ON jobs(bot_id, run_state) WHERE run_state IS NOT NULL;
+  `,
+]
+
+/** Opens the database and brings its schema up to date. Safe on every start. */
+export function openDatabase(path: string): Database {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true })
+  const db = new Database(path, { create: true, strict: true })
+  db.exec("PRAGMA journal_mode = WAL")
+  db.exec("PRAGMA foreign_keys = ON")
+  db.exec("PRAGMA busy_timeout = 5000")
+  migrate(db)
+  return db
+}
+
+/** Applies the steps not yet applied. `upTo` stops early: tests build an older database with it. */
+export function migrate(db: Database, upTo = migrations.length): void {
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+  )
+  const apply = db.transaction(() => {
+    const row = db
+      .query<{ v: number | null }, []>("SELECT MAX(version) AS v FROM schema_migrations")
+      .get()
+    const current = row?.v ?? 0
+    for (let v = current; v < upTo; v++) {
+      db.exec(migrations[v] as string)
+      db.query("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)").run(
+        v + 1,
+        new Date().toISOString(),
+      )
+    }
+  })
+  apply.immediate()
+}

@@ -1,0 +1,12 @@
+{
+  "name": "@parley/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "effect": "^4.1.7"
+  }
+}
