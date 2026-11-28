@@ -12,7 +12,6 @@ export const SettingsSection = Schema.Literals([
   "models",
   "machines",
   "projects",
-  "access",
   "notifications",
 ])
 export type SettingsSection = typeof SettingsSection.Type

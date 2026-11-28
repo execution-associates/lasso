@@ -112,7 +112,7 @@ test("without a token: not connected, nothing is asked of Cloudflare, and Cloudf
     team: "",
     hostname: "lasso.example.com",
     admins: ["me@example.com"],
-    sessionHours: 24,
+    sessionHours: 336,
     bots: [
       { name: "jess", app: "", drifted: false, clients: 0 },
       { name: "fitty", app: "", drifted: false, clients: 0 },
@@ -151,7 +151,7 @@ test("with a token: an invite makes the bot's app with one policy, and drift is 
   expect(app).toMatchObject({
     domain: "lasso.example.com/b/jess",
     type: "self_hosted",
-    session_duration: "24h",
+    session_duration: "336h",
   })
   expect(app.policies.map((one) => one.include.map((rule) => rule.email.email))).toEqual([
     ["ann@example.com", "me@example.com"],
@@ -185,27 +185,13 @@ test("with a token: an invite makes the bot's app with one policy, and drift is 
   expect((await w.http("POST", "bots/jess/people", { email: "not an email" })).status).toBe(400)
 })
 
-test("admins and the session length reach every bot's app; the environment's admin and the last stay", async () => {
+test("the session length, two weeks unless set, reaches every bot's app", async () => {
   const w = world({ token: "cf-token", account: "acct-1" })
   await w.http("POST", "access/bots/jess/fix")
-  expect((await w.http("POST", "access/admins", { email: "two@example.com" })).json.admins).toEqual(
-    ["me@example.com", "two@example.com"],
-  )
-  expect(w.cf.apps[0]?.policies[0]?.include.map((rule) => rule.email.email)).toEqual([
-    "me@example.com",
-    "two@example.com",
-  ])
-  expect((await w.http("DELETE", "access/admins/me%40example.com")).status).toBe(409)
-  expect((await w.http("DELETE", "access/admins/two%40example.com")).json.admins).toEqual([
-    "me@example.com",
-  ])
+  expect(w.cf.apps[0]?.session_duration).toBe("336h")
   expect((await w.http("PUT", "access", { sessionHours: 8 })).json).toEqual({ sessionHours: 8 })
   expect(w.cf.apps[0]?.session_duration).toBe("8h")
   expect((await w.http("PUT", "access", { sessionHours: 0 })).status).toBe(400)
-
-  const alone = world({ envAdmins: [] })
-  await alone.http("POST", "access/admins", { email: "a@example.com" })
-  expect((await alone.http("DELETE", "access/admins/a%40example.com")).status).toBe(409)
 })
 
 test("a refused token says why, and reconnect checks again", async () => {

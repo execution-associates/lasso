@@ -1,12 +1,14 @@
 // The folders an agent can be started in: every repository found under the
-// project roots, one or two levels down.
+// folders the person names (the roots), one or two levels down. The roots are
+// the whole of the configuration, as in today's lasso.
 import type { Database } from "bun:sqlite"
 import { readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import type { Project } from "@lasso/protocol"
 
-const roots = (): ReadonlyArray<string> =>
+/** The roots a lasso that was never told starts with: LASSO_PROJECT_ROOTS, else ~/projects. */
+export const defaultRoots = (): ReadonlyArray<string> =>
   (process.env.LASSO_PROJECT_ROOTS ?? join(homedir(), "projects"))
     .split(":")
     .map((root) => root.trim())
@@ -35,12 +37,16 @@ const folders = async (parent: string): Promise<ReadonlyArray<string>> => {
   }
 }
 
-let cache: { at: number; projects: ReadonlyArray<Project> } | undefined
+let cache: { at: number; key: string; projects: ReadonlyArray<Project> } | undefined
 
-export async function listProjects(now = Date.now()): Promise<ReadonlyArray<Project>> {
-  if (cache && now - cache.at < 30_000) return cache.projects
+export async function listProjects(
+  roots: ReadonlyArray<string>,
+  now = Date.now(),
+): Promise<ReadonlyArray<Project>> {
+  const key = roots.join("\0")
+  if (cache && cache.key === key && now - cache.at < 30_000) return cache.projects
   const found: Array<Project> = []
-  for (const root of roots()) {
+  for (const root of roots) {
     for (const folder of await folders(root)) {
       if (await isRepository(folder)) {
         found.push({ name: basename(folder), path: folder })
@@ -55,80 +61,63 @@ export async function listProjects(now = Date.now()): Promise<ReadonlyArray<Proj
     }
   }
   found.sort((a, b) => a.name.localeCompare(b.name))
-  cache = { at: now, projects: found }
+  cache = { at: now, key, projects: found }
   return found
 }
 
-/**
- * The launcher's list: the repositories found under the roots, less the ones
- * the person removed, plus the folders they added. Both lists are kept in
- * the store's `kv`, so every browser sees one list.
- */
+/** The roots, kept in the store's `kv` so every browser sees one list, and the repositories under them. */
 export class Projects {
   constructor(
     private readonly db: Database,
-    private readonly scan: () => Promise<ReadonlyArray<Project>> = () => listProjects(),
+    private readonly scan: (
+      roots: ReadonlyArray<string>,
+    ) => Promise<ReadonlyArray<Project>> = listProjects,
   ) {}
 
-  private get(key: string): Array<string> {
+  roots(): ReadonlyArray<string> {
     const row = this.db
       .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-      .get(key)
+      .get("project_roots")
+    if (!row) return defaultRoots()
     try {
-      const parsed: unknown = row ? JSON.parse(row.value) : []
+      const parsed: unknown = JSON.parse(row.value)
       return Array.isArray(parsed)
         ? parsed.filter((one): one is string => typeof one === "string")
-        : []
+        : defaultRoots()
     } catch {
-      return []
+      return defaultRoots()
     }
   }
 
-  private put(key: string, value: ReadonlyArray<string>): void {
+  private put(roots: ReadonlyArray<string>): ReadonlyArray<string> {
+    const unique = [...new Set(roots)]
     this.db
       .query(
         "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       )
-      .run(key, JSON.stringify([...new Set(value)]))
+      .run("project_roots", JSON.stringify(unique))
+    return unique
   }
 
-  async list(): Promise<ReadonlyArray<Project>> {
-    const removed = new Set(this.get("projects_removed"))
-    const found = (await this.scan()).filter((one) => !removed.has(one.path))
-    const have = new Set(found.map((one) => one.path))
-    const added = this.get("projects_added")
-      .filter((path) => !have.has(path) && !removed.has(path))
-      .map((path) => ({ name: basename(path), path }))
-    return [...found, ...added].toSorted((a, b) => a.name.localeCompare(b.name))
+  list(): Promise<ReadonlyArray<Project>> {
+    return this.scan(this.roots())
   }
 
-  /** Adds a folder on this machine; it must exist. */
-  async add(path: string): Promise<ReadonlyArray<Project>> {
-    const folder = path.replace(/\/+$/, "")
+  /** Adds a folder on this machine to look in; it must exist. */
+  async addRoot(path: string): Promise<ReadonlyArray<string>> {
+    const folder = path.trim().replace(/\/+$/, "")
     if (!folder.startsWith("/") || folder.split("/").includes("..")) {
-      throw new ProjectError("a project is an absolute folder")
+      throw new ProjectError("a folder to look in is an absolute path")
     }
     const info = await stat(folder).catch(() => undefined)
     if (!info?.isDirectory()) throw new ProjectError(`${folder} is not a folder here`)
-    this.put(
-      "projects_removed",
-      this.get("projects_removed").filter((one) => one !== folder),
-    )
-    this.put("projects_added", [...this.get("projects_added"), folder])
-    return this.list()
+    return this.put([...this.roots(), folder])
   }
 
-  /** Takes a folder off the list; the folder itself is left alone. */
-  async remove(path: string): Promise<ReadonlyArray<Project>> {
-    const folder = path.replace(/\/+$/, "")
-    this.put(
-      "projects_added",
-      this.get("projects_added").filter((one) => one !== folder),
-    )
-    if ((await this.scan()).some((one) => one.path === folder)) {
-      this.put("projects_removed", [...this.get("projects_removed"), folder])
-    }
-    return this.list()
+  /** Stops looking in a folder; the folder itself is left alone. */
+  removeRoot(path: string): ReadonlyArray<string> {
+    const folder = path.trim().replace(/\/+$/, "")
+    return this.put(this.roots().filter((one) => one !== folder))
   }
 }
 

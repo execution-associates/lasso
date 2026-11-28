@@ -129,22 +129,30 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
 
     // ---- projects ------------------------------------------------------------------
     action({
-      name: "add_project",
+      name: "get_project_roots",
       description:
-        "Add a folder on this machine to the projects an agent can be started in. Returns the list.",
-      method: "POST",
-      path: "projects",
-      input: S.Struct({ path: S.String }),
-      run: ({ path }) => refusing(async () => ({ projects: await deps.projectList.add(path) })),
+        "The folders lasso looks in for git repositories, which the new-agent dialog offers (each repository one or two levels down).",
+      method: "GET",
+      path: "projects/roots",
+      run: () => ({ roots: deps.projectList.roots() }),
     }),
     action({
-      name: "remove_project",
+      name: "add_project_root",
       description:
-        "Take a folder off the projects list. The folder itself is not touched. Returns the list.",
-      method: "DELETE",
-      path: "projects",
+        "Look for repositories in another folder on this machine (an absolute path). Returns the folders.",
+      method: "POST",
+      path: "projects/roots",
       input: S.Struct({ path: S.String }),
-      run: ({ path }) => refusing(async () => ({ projects: await deps.projectList.remove(path) })),
+      run: ({ path }) => refusing(async () => ({ roots: await deps.projectList.addRoot(path) })),
+    }),
+    action({
+      name: "remove_project_root",
+      description:
+        "Stop looking in a folder. The folder itself is not touched. Returns the folders.",
+      method: "DELETE",
+      path: "projects/roots",
+      input: S.Struct({ path: S.String }),
+      run: ({ path }) => refusing(() => ({ roots: deps.projectList.removeRoot(path) })),
     }),
 
     // ---- notifications ------------------------------------------------------------
@@ -220,27 +228,9 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       run: () => refusing(() => access.reconnect()),
     }),
     action({
-      name: "add_access_admin",
-      description:
-        "Add an admin, who reaches everything (and lasso's tools behind Access); every bot's application admits them too.",
-      method: "POST",
-      path: "access/admins",
-      input: S.Struct({ email: S.String }),
-      run: ({ email }) => refusing(async () => ({ admins: await access.addAdmin(email) })),
-    }),
-    action({
-      name: "remove_access_admin",
-      description:
-        "Remove an admin added here. The last admin stays, and one named in LASSO_ACCESS_EMAILS is removed there.",
-      method: "DELETE",
-      path: "access/admins/:email",
-      input: S.Struct({ email: S.String }),
-      run: ({ email }) => refusing(async () => ({ admins: await access.removeAdmin(email) })),
-    }),
-    action({
       name: "update_access",
       description:
-        "Set how long a bot's client stays signed in, in hours (1-720); every bot's application follows.",
+        "Set how long a bot's people stay signed in, in hours (1-720; two weeks, 336, unless set); every bot's application follows.",
       method: "PUT",
       path: "access",
       input: S.Struct({ sessionHours: S.Number }),

@@ -206,9 +206,8 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     ["models", "Models: profiles and providers"],
     ["machines", "Machines"],
     ["appearance", "Appearance: themes and texture"],
-    ["access", "Access: the front door"],
     ["notifications", "Notifications"],
-    ["projects", "Projects"],
+    ["projects", "Projects: where to look for repositories"],
   ]
   for (const [section, label] of sections) {
     items.push({ id: `settings:${section}`, label, hint: "Settings", group: "Settings" })
