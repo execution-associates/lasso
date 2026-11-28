@@ -66,6 +66,217 @@ kbd {
   grid-template-columns: minmax(0, 1fr) 320px;
 }
 
+.deck-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+.deck-face {
+  height: 100%;
+}
+
+/* Lies over the terminal, which keeps its size and its stream underneath. */
+.changes {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+
+.changes-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.changes-branch {
+  overflow: hidden;
+  font: 600 13px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.changes-count {
+  flex: none;
+  color: var(--muted);
+}
+
+.changes-refresh {
+  flex: none;
+  margin-left: auto;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.changes-refresh:hover {
+  border-color: var(--muted);
+  color: var(--ink);
+}
+
+.changes-note {
+  margin: 0;
+  padding: 12px 14px;
+  color: var(--muted);
+}
+
+.changes-error {
+  color: var(--error);
+}
+
+.changes-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(180px, 260px) minmax(0, 1fr);
+  min-height: 0;
+}
+
+.changes-files {
+  margin: 0;
+  padding: 8px 6px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  list-style: none;
+}
+
+.changes-file {
+  display: flex;
+  gap: 8px;
+  padding: 3px 8px;
+  font: 13px/1.5 var(--font-mono);
+}
+
+.changes-mark {
+  flex: none;
+  width: 1ch;
+  color: var(--working);
+}
+
+[data-status="added"] .changes-mark {
+  color: var(--done);
+}
+
+[data-status="deleted"] .changes-mark {
+  color: var(--error);
+}
+
+[data-status="untracked"] .changes-mark {
+  color: var(--muted);
+}
+
+.changes-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+}
+
+.diff {
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.diff-file {
+  border-bottom: 1px solid var(--line);
+}
+
+.diff-name {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 6px 14px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+  font: 600 13px/1.5 var(--font-mono);
+}
+
+/* A long line scrolls its own file sideways, never the page. */
+.diff-scroll {
+  overflow-x: auto;
+}
+
+.diff-lines {
+  width: max-content;
+  min-width: 100%;
+  padding: 4px 0;
+  font: 13px/1.5 var(--font-mono);
+}
+
+.diff-line {
+  padding: 0 14px 0 0;
+  white-space: pre;
+}
+
+.diff-sign {
+  display: inline-block;
+  width: 3ch;
+  color: var(--muted);
+  text-align: center;
+  user-select: none;
+}
+
+.diff-added {
+  background: color-mix(in srgb, var(--done) 13%, transparent);
+}
+
+.diff-added .diff-sign {
+  color: var(--done);
+}
+
+.diff-removed {
+  background: color-mix(in srgb, var(--error) 13%, transparent);
+}
+
+.diff-removed .diff-sign {
+  color: var(--error);
+}
+
+.diff-hunk {
+  margin-top: 4px;
+  padding-left: 3ch;
+  color: var(--working);
+}
+
+.diff-note {
+  padding-left: 3ch;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.bar-faces {
+  display: flex;
+  flex: none;
+  margin: -2px 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+.bar-face {
+  padding: 0 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.bar-face[aria-selected="true"] {
+  background: var(--line);
+  color: var(--ink);
+}
+
 .strip {
   display: flex;
   align-items: center;
@@ -717,6 +928,31 @@ kbd {
   .peeks,
   .bar-toggle {
     display: none;
+  }
+
+  .bar {
+    align-items: center;
+  }
+
+  .bar-face,
+  .changes-refresh {
+    min-height: 44px;
+    padding: 0 14px;
+  }
+
+  .changes-body {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .changes-files {
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .diff {
+    overflow: visible;
   }
 
   .bar > .bar-cwd {

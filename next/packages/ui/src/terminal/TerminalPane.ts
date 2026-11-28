@@ -34,7 +34,7 @@ export const isLassoKey = (event: {
   event.altKey &&
   !event.ctrlKey &&
   !event.metaKey &&
-  (event.code === "KeyN" || event.code === "KeyJ")
+  (event.code === "KeyN" || event.code === "KeyJ" || event.code === "KeyC")
 
 // Puts an xterm.js terminal in the element and joins it to the terminal's
 // attach stream. A stream that drops while the terminal lives is rejoined,
