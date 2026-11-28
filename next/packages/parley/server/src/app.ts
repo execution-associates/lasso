@@ -1,30 +1,22 @@
 import {
   AckRequest,
-  AnswerAskRequest,
   AskRequest,
   AskResolveRequest,
   AskWithdrawRequest,
   type Attachment,
   CreateJobRequest,
-  CreateThreadRequest,
   decode,
   JobDeleteRequest,
   JobListRequest,
   JobUpdateRequest,
   Limits,
   PermissionRequest,
-  PreviewRequest,
-  PushSubscribeRequest,
   ReplyRequest,
-  SendMessageRequest,
   ThreadReadRequest,
-  UpdateBotRequest,
-  UpdateJobRequest,
-  UpdateSettingsRequest,
-  UpdateThreadRequest,
   WatchReport,
 } from "@parley/protocol"
 import type { Schema } from "effect"
+import { match, personActions, statusOf } from "./actions.ts"
 import { ApiError, invalid, notFound, unauthorized } from "./errors.ts"
 import { tooLarge } from "./files.ts"
 import type { Notifier } from "./push.ts"
@@ -43,6 +35,12 @@ export interface AppOptions extends RelayOptions {
 
 export interface App {
   fetch(req: Request): Promise<Response>
+  /**
+   * The People API (`path` is what follows `/v1/`) as the person `auth`
+   * names, for a caller that proved who they are some other way than a
+   * device token: lasso's own door for its administrator.
+   */
+  person(req: Request, auth: DeviceAuth, path: string[]): Promise<Response>
   /** Ends every open stream and long-poll. */
   close(): void
 }
@@ -126,14 +124,6 @@ function download(file: { attachment: Attachment; bytes: Uint8Array }): Response
   })
 }
 
-function count(url: URL, name: string, max: number): number | undefined {
-  const raw = url.searchParams.get(name)
-  if (raw === null) return undefined
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n < 1 || n > max) throw invalid()
-  return n
-}
-
 /** Sleepers keyed by what they wait on: a bot's queue or a person's stream. */
 class Waiters {
   private readonly waiting = new Map<string, Set<() => void>>()
@@ -186,153 +176,37 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     // Authentication runs before routing: without a token, no route exists.
     const auth = store.authDevice(bearer(req))
     if (!auth) throw unauthorized()
-    const [a, b, c, d] = path
+    return personRoute(req, url, path, auth)
+  }
+
+  /** The People API as one person, however the caller proved who they are. */
+  async function personRoute(
+    req: Request,
+    url: URL,
+    path: string[],
+    auth: DeviceAuth,
+  ): Promise<Response> {
+    const [a, b, c] = path
     const method = req.method
     if (path.length > 4) throw notFound()
-    if (a === "me" && b === undefined && method === "GET") return json(200, store.me(auth))
-    if (a === "me" && b === "settings" && c === undefined && method === "PUT") {
-      const r = await body(req, UpdateSettingsRequest)
-      return json(200, { settings: store.updateSettings(auth.personId, r) })
-    }
-    if (a === "bots" && b === undefined && method === "GET") {
-      return json(200, { bots: store.listBots(auth.personId) })
-    }
-    if (a === "bots" && b !== undefined && c === undefined && method === "PATCH") {
-      const r = await body(req, UpdateBotRequest)
-      return json(200, { bot: store.updateBot(auth.personId, b, r) })
-    }
-    if (a === "bots" && b !== undefined && c === "jobs" && d === undefined) {
-      // The owner's side of a bot. For anyone else the route is the one 404.
-      const owned = store.ownedBot(auth.personId, b)
-      if (method === "GET") return json(200, { jobs: store.jobs.list(owned.id) })
-      if (method === "POST") {
-        const r = await body(req, CreateJobRequest)
-        return json(201, { job: store.jobs.create(owned.id, r, "owner") })
-      }
-    }
-    if (a === "bots" && b !== undefined && c === "jobs" && d === "preview" && method === "POST") {
-      store.ownedBot(auth.personId, b)
-      const r = await body(req, PreviewRequest)
-      return json(200, store.jobs.preview(r.cron, r.time_zone, r.count))
-    }
-    if (a === "jobs" && b === "preview" && c === undefined && method === "POST") {
-      const r = await body(req, PreviewRequest)
-      return json(200, store.jobs.preview(r.cron, r.time_zone, r.count))
-    }
-    if (a === "jobs" && b !== undefined && d === undefined) {
-      const { botId, job } = store.jobs.owned(auth.personId, b)
-      if (c === undefined) {
-        if (method === "GET") return json(200, { job })
-        if (method === "PATCH") {
-          const r = await body(req, UpdateJobRequest)
-          return json(200, { job: store.jobs.update(botId, job.id, r) })
-        }
-        if (method === "DELETE") {
-          store.jobs.delete(botId, job.id)
-          return json(200, { deleted: true })
-        }
-      }
-      if (c === "run" && method === "POST") return json(202, store.jobs.runNow(botId, job.id))
-      if (c === "preview" && method === "GET") {
-        return json(
-          200,
-          store.jobs.preview(job.cron, job.time_zone, count(url, "count", Limits.previewMax)),
-        )
-      }
-      if (c === "webhook" && method === "POST") {
-        return json(200, store.jobs.enableWebhook(botId, job.id))
-      }
-      if (c === "webhook" && method === "DELETE") {
-        return json(200, { job: store.jobs.disableWebhook(botId, job.id) })
-      }
-    }
+    // A file's bytes and the stream are routes, not actions.
     if (a === "attachments" && b === undefined && method === "POST") {
       const data = await bytes(req, store.files.maxBytes)
       return json(201, { attachment: store.files.upload(auth, data, fileName(req)) })
     }
-    if (a === "attachments" && b !== undefined && c === undefined) {
-      if (method === "GET") return download(store.files.readForPerson(auth.personId, b))
-      if (method === "DELETE") {
-        store.files.delete(auth.personId, b)
-        return json(200, { deleted: true })
-      }
+    if (a === "attachments" && b !== undefined && c === undefined && method === "GET") {
+      return download(store.files.readForPerson(auth.personId, b))
     }
-    if (a === "push" && b === "key" && c === undefined && method === "GET") {
-      return json(200, { public_key: await notifier.webpush.publicKey() })
-    }
-    if (a === "push" && b === "subscription" && c === undefined) {
-      if (method === "GET") return json(200, { subscribed: notifier.subscribed(auth) })
-      if (method === "PUT") {
-        notifier.subscribe(auth, await body(req, PushSubscribeRequest))
-        return json(200, { subscribed: true })
-      }
-      if (method === "DELETE") {
-        notifier.unsubscribe(auth)
-        return json(200, { subscribed: false })
-      }
-    }
-    if (a === "threads" && b === undefined) {
-      if (method === "GET") {
-        const archived = url.searchParams.get("archived")
-        if (archived !== null && archived !== "true" && archived !== "false") throw invalid()
-        return json(200, { threads: store.listThreads(auth.personId, archived === "true") })
-      }
-      if (method === "POST") {
-        const r = await body(req, CreateThreadRequest)
-        return json(201, {
-          thread: store.createThread(auth.personId, r.bot, r.title),
-        })
-      }
-    }
-    if (a === "threads" && b !== undefined && c === undefined) {
-      if (method === "GET") return json(200, { thread: store.getThread(auth.personId, b) })
-      if (method === "PATCH") {
-        const r = await body(req, UpdateThreadRequest)
-        return json(200, { thread: store.updateThread(auth.personId, b, r) })
-      }
-    }
-    if (a === "threads" && b !== undefined && c === "messages") {
-      if (method === "GET") {
-        const q: { limit?: number; before?: string; after?: string } = {}
-        const limit = count(url, "limit", Limits.pageMax)
-        if (limit !== undefined) q.limit = limit
-        const before = url.searchParams.get("before")
-        const after = url.searchParams.get("after")
-        if (before !== null && after !== null) throw invalid()
-        if (before !== null) q.before = before
-        if (after !== null) q.after = after
-        return json(200, store.listMessages(auth.personId, b, q))
-      }
-      if (method === "POST") {
-        // Only `text`, `client_id` and `attachments` are read. Anything else
-        // in the body, a claimed identity included, is ignored.
-        const r = await body(req, SendMessageRequest)
-        const out = store.sendMessage(auth, b, r.text, r.client_id, r.attachments)
-        return json(out.replayed ? 200 : 202, out)
-      }
-    }
-    if (a === "stream" && b === undefined && method === "GET") {
-      return stream(req, url, auth)
-    }
-    if (a === "asks" && b === undefined && method === "GET") {
-      const state = url.searchParams.get("state") ?? "open"
-      if (state !== "open" && state !== "closed" && state !== "all") throw invalid()
-      return json(200, {
-        asks: store.listAsks(auth.personId, state, count(url, "limit", 500)),
-      })
-    }
-    if (a === "asks" && b !== undefined && d === undefined) {
-      if (c === undefined && method === "GET") {
-        return json(200, { ask: store.getAsk(auth.personId, b) })
-      }
-      if (c === "answer" && method === "POST") {
-        const r = await body(req, AnswerAskRequest)
-        return json(200, { ask: store.answerAsk(auth, b, r) })
-      }
-      if (c === "drop" && method === "POST") return json(200, { ask: store.dropAsk(auth, b) })
-      if (c === "reopen" && method === "POST") return json(200, { ask: store.reopenAsk(auth, b) })
-    }
-    throw notFound()
+    if (a === "stream" && b === undefined && method === "GET") return stream(req, url, auth)
+    const found = match(personActions, method, path)
+    if (!found) throw notFound()
+    const { action, params } = found
+    const input = action.input ? await body(req, action.input) : undefined
+    const out = await action.run(
+      { store, notifier, auth },
+      { params, query: url.searchParams, input },
+    )
+    return json(statusOf(action, out), out)
   }
 
   function stream(req: Request, url: URL, auth: DeviceAuth): Response {
@@ -521,7 +395,22 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     return json(202, store.jobs.webhook(path[1], key, text))
   }
 
+  const answer = (err: unknown): Response => {
+    if (err instanceof ApiError) return json(err.status, err.body())
+    // Nothing of the request or the failure is logged or returned.
+    return json(500, {
+      error: { code: "internal", message: "Internal error." },
+    })
+  }
+
   return {
+    async person(req, auth, path) {
+      try {
+        return await personRoute(req, new URL(req.url), path, auth)
+      } catch (err) {
+        return answer(err)
+      }
+    },
     async fetch(req) {
       try {
         const url = new URL(req.url)
@@ -535,11 +424,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
         }
         throw notFound()
       } catch (err) {
-        if (err instanceof ApiError) return json(err.status, err.body())
-        // Nothing of the request or the failure is logged or returned.
-        return json(500, {
-          error: { code: "internal", message: "Internal error." },
-        })
+        return answer(err)
       }
     },
     close() {

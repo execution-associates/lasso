@@ -9,18 +9,11 @@
  * this port by DNS rebinding sends another), it must carry no Origin (no
  * browser page is a client of this API), and its bearer must be the admin
  * token. A token is in the response that makes it and nowhere afterwards.
+ * The routes are `adminActions`, served here and nowhere else over HTTP.
  */
-import {
-  AdminCreateBot,
-  AdminCreateDevice,
-  AdminCreatePerson,
-  AdminGrant,
-  AdminUpdateBot,
-  CreateJobRequest,
-  decode,
-  UpdateJobRequest,
-} from "@parley/protocol"
+import { decode } from "@parley/protocol"
 import type { Schema } from "effect"
+import { adminActions, match, statusOf } from "./actions.ts"
 import { ApiError, invalid, notFound, unauthorized } from "./errors.ts"
 import type { Store } from "./store.ts"
 
@@ -54,95 +47,18 @@ async function body<S extends Schema.Top>(req: Request, schema: S): Promise<S["T
 }
 
 export function createAdmin(store: Store): { fetch(req: Request): Promise<Response> } {
-  async function route(req: Request, path: string[]): Promise<Response> {
-    const [a, b, c, d, e] = path.map((p) => decodeURIComponent(p))
-    const method = req.method
+  async function route(req: Request, url: URL, path: string[]): Promise<Response> {
     if (path.length > 5) throw notFound()
-    if (a === "bots" && b !== undefined && c === "jobs") {
-      // A bot's jobs, watches included, as its owner's API has them.
-      const bot = store.botByName(b)
-      if (d === undefined && method === "GET") return json(200, { jobs: store.jobs.list(bot.id) })
-      if (d === undefined && method === "POST") {
-        const r = await body(req, CreateJobRequest)
-        return json(201, { job: store.jobs.create(bot.id, r, "owner") })
-      }
-      if (d !== undefined && e === undefined && method === "PATCH") {
-        const r = await body(req, UpdateJobRequest)
-        return json(200, { job: store.jobs.update(bot.id, d, r) })
-      }
-      if (d !== undefined && e === undefined && method === "DELETE") {
-        store.jobs.delete(bot.id, d)
-        return json(200, { deleted: true })
-      }
-      if (d !== undefined && e === "run" && method === "POST") {
-        return json(202, store.jobs.runNow(bot.id, d))
-      }
-      throw notFound()
-    }
-    if (path.length > 3) throw notFound()
-    if (a === "overview" && b === undefined && method === "GET") return json(200, store.overview())
-
-    if (a === "people" && b === undefined) {
-      if (method === "GET") return json(200, { people: store.overview().people })
-      if (method === "POST") {
-        const r = await body(req, AdminCreatePerson)
-        return json(201, { person: store.addPerson(r.name) })
-      }
-    }
-    if (a === "people" && b !== undefined && d === undefined && method === "POST") {
-      if (c === "disable" || c === "enable") {
-        store.setPersonDisabled(b, c === "disable")
-        return json(200, { disabled: c === "disable" })
-      }
-      if (c === "devices") {
-        const r = await body(req, AdminCreateDevice)
-        // The device token is in this response and nowhere afterwards.
-        return json(201, { device: store.addDevice(b, r.label) })
-      }
-    }
-    if (a === "devices" && b !== undefined && c === undefined && method === "DELETE") {
-      store.revokeDevice(b)
-      return json(200, { revoked: true })
-    }
-
-    if (a === "bots" && b === undefined) {
-      if (method === "GET") return json(200, { bots: store.overview().bots })
-      if (method === "POST") {
-        const r = await body(req, AdminCreateBot)
-        // The bot token is in this response and nowhere afterwards.
-        return json(201, { bot: store.addBot(r.name) })
-      }
-    }
-    if (a === "bots" && b !== undefined && c === undefined) {
-      if (method === "PATCH") {
-        const r = await body(req, AdminUpdateBot)
-        store.setPermissionRelay(b, r.permission_relay)
-        return json(200, { bot: store.overview().bots.find((x) => x.name === b) })
-      }
-      if (method === "DELETE") {
-        store.deleteBot(b)
-        return json(200, { deleted: true })
-      }
-    }
-    if (a === "bots" && b !== undefined && c === "token" && d === undefined && method === "POST") {
-      return json(200, store.rotateBotToken(b))
-    }
-
-    if (a === "grants" && b === undefined && method === "GET") {
-      return json(200, { grants: store.overview().grants })
-    }
-    if (a === "grants" && b !== undefined && c !== undefined && d === undefined) {
-      if (method === "PUT") {
-        const r = await body(req, AdminGrant)
-        store.grant(b, c, r.owner ?? false)
-        return json(200, { granted: true, owner: r.owner ?? false })
-      }
-      if (method === "DELETE") {
-        store.revokeGrant(b, c)
-        return json(200, { revoked: true })
-      }
-    }
-    throw notFound()
+    const found = match(
+      adminActions,
+      req.method,
+      path.map((p) => decodeURIComponent(p)),
+    )
+    if (!found) throw notFound()
+    const { action, params } = found
+    const input = action.input ? await body(req, action.input) : undefined
+    const out = await action.run({ store }, { params, query: url.searchParams, input })
+    return json(statusOf(action, out), out)
   }
 
   return {
@@ -154,9 +70,10 @@ export function createAdmin(store: Store): { fetch(req: Request): Promise<Respon
         // Authentication before routing: without the token, no route exists.
         const h = req.headers.get("authorization") ?? ""
         if (!h.startsWith("Bearer ") || !store.authAdmin(h.slice(7).trim())) throw unauthorized()
-        const path = new URL(req.url).pathname.split("/").filter(Boolean)
+        const url = new URL(req.url)
+        const path = url.pathname.split("/").filter(Boolean)
         if (path[0] !== "admin" || path[1] !== "v1") throw notFound()
-        return await route(req, path.slice(2))
+        return await route(req, url, path.slice(2))
       } catch (err) {
         if (err instanceof ApiError) return json(err.status, err.body())
         if (err instanceof URIError) return json(404, notFound().body())
