@@ -7,7 +7,7 @@ export type AgentTab = typeof AgentTab.Type
 export const BotTab = Schema.Literals(["threads", "jobs", "terminal", "setup"])
 export type BotTab = typeof BotTab.Type
 
-export const SettingsSection = Schema.Literals(["models", "machines", "access", "projects"])
+export const SettingsSection = Schema.Literals(["models", "machines", "projects", "access", "notifications", "usage"])
 export type SettingsSection = typeof SettingsSection.Type
 
 /**

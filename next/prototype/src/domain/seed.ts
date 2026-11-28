@@ -1,7 +1,6 @@
 // The prototype's sample data: a believable evening on titan. Every time is
 // relative to `now`, so the elapsed counters read right whenever it opens.
 import type { Bot, Terminal } from "../protocol.ts"
-import type { Grant, Upstream } from "./gate.ts"
 import type { Ask, Message, Thread } from "./parley.ts"
 import type { AgentDetail, FileChange, JobRow, Line, World } from "./world.ts"
 
@@ -438,7 +437,7 @@ export const seed = (now: number): World => {
         labels: { "lasso.kind": "bot", "lasso.bot": name },
       }),
     ),
-    ...["olivia", "fitty"].map((name) =>
+    ...["olivia", "fitty", "harbor"].map((name) =>
       terminal({
         address: `lasso-bot-${name}/t1`,
         name,
@@ -689,6 +688,7 @@ export const seed = (now: number): World => {
     t22: detail({ screen: [dim("Waiting for the next event on parley.")] }),
     t23: detail({ screen: [dim("Waiting for the next event on parley.")] }),
     "lasso-bot-olivia/t1": detail({ screen: [dim("Waiting for the next event on parley.")] }),
+    "lasso-bot-harbor/t1": detail({ screen: [dim("Waiting for the next event on parley.")] }),
     "lasso-bot-fitty/t1": detail({
       screen: [
         dim("parley: job Sunday meal plan fired"),
@@ -780,6 +780,16 @@ export const seed = (now: number): World => {
       shellHosts: ["www.strava.com"],
       env: { STRAVA_TOKEN: "2f9c71a4e8b05d36c1a9f7e42b8d0c5a" },
     }),
+    bot({
+      name: "harbor",
+      folder: "~/bots/harbor",
+      machine: "lasso-bot-harbor",
+      sandbox: true,
+      terminal: "lasso-bot-harbor/t1",
+      profile: "frugal",
+      forwards: [8090],
+      env: { CALENDAR_TOKEN: "ya29.c0Hb7Xq2Mv9Lt4Rz8Wk3", PRACTICE_TZ: "America/Los_Angeles" },
+    }),
   ]
 
   const roles: Record<string, string> = {
@@ -790,6 +800,7 @@ export const seed = (now: number): World => {
     exa: "EXA team assistant",
     olivia: "Research and reading list",
     fitty: "Training log and meals",
+    harbor: "Front desk for Harbor Dental",
   }
 
   const iso = (ms: number) => new Date(ms).toISOString()
@@ -816,6 +827,8 @@ export const seed = (now: number): World => {
     thread("e-guests", "exa", "Guest access for Northwind", 30 * 60 * min),
     thread("o-memory", "olivia", "Reading list: agent memory", 9 * 60 * min),
     thread("f-meals", "fitty", "Meal plan for the week", 40 * min),
+    thread("f-strava", "fitty", "Connect Strava", 15 * min),
+    thread("h-week", "harbor", "Front desk this week", 50 * min),
   ]
 
   let cursor = 0
@@ -884,6 +897,14 @@ export const seed = (now: number): World => {
     message("e-guests", "bot", "Northwind asked for guest access for two people. That adds them to the Northwind team only.", 30 * 60 * min),
     message("o-memory", "bot", "Five papers on agent memory this week. The best two:\n\n- *Episodic Recall for Long-Horizon Agents* (sharp ablations)\n- *Notes as State* (close to how the bots keep NOTES.md)\n\nSummaries are in `reading/2026-11-28.md`.", 9 * 60 * min),
     message("f-meals", "bot", "The Sunday meal plan job fired. I want to size portions to this week's runs, which needs one Strava call.", 40 * min),
+    message(
+      "f-strava",
+      "bot",
+      "I added Strava's MCP server to my `.mcp.json` so I can read runs without your token in my env. It needs you to sign in once.\n\n[Sign in to Strava](https://lasso.knowsuchagency.ai/b/fitty/oauth/start?server=strava)\n\nLasso runs the sign-in and keeps the token in my fnox store.",
+      15 * min,
+    ),
+    message("h-week", "person", "How many new-patient bookings came in this week?", 52 * min),
+    message("h-week", "bot", "Seven new patients booked this week, **three** of them for Saturday cleanings. Two asked about insurance; I answered from the practice's coverage sheet.", 50 * min),
   ]
 
   const unread: Record<string, number> = {
@@ -893,6 +914,7 @@ export const seed = (now: number): World => {
     "s-release": 1,
     "o-memory": 1,
     "f-meals": 1,
+    "f-strava": 1,
   }
 
   const asks: Array<Ask> = [
@@ -988,137 +1010,14 @@ export const seed = (now: number): World => {
     }),
   ]
 
-  const skill = (name: string, description: string) => ({ name, description })
-  const upstream = (
+  const mcp = (
     name: string,
-    spec: Upstream["spec"],
-    skills: Upstream["skills"],
-    tools: ReadonlyArray<string>,
-    fields: Partial<Upstream> = {},
-  ): Upstream => ({
-    name,
-    spec,
-    status: "running",
-    detail: "",
-    tools: tools.map((tool) => ({ name: tool })),
-    pinned: [],
-    skills,
-    ...fields,
-  })
-  const upstreams: Array<Upstream> = [
-    upstream(
-      "lasso",
-      { kind: "http", url: "http://127.0.0.1:8090/mcp" },
-      [
-        skill("agents", "Start, read and message coding agents on any host."),
-        skill("bots-manage", "Change a bot's settings, env and jobs."),
-        skill("browser-etiquette", "Open your own page, close it when done, never post as Stephan."),
-      ],
-      ["create_agent", "list_agents", "read_agent", "send_agent", "notify"],
-    ),
-    upstream(
-      "browser",
-      { kind: "stdio", command: "chrome-devtools-mcp", args: ["--browser-url", "http://127.0.0.1:8090/cdp"] },
-      [
-        skill("web-research", "Read pages and cite what they say."),
-        skill("form-fill", "Fill forms and stop before anything that submits."),
-      ],
-      ["new_page", "navigate_page", "take_snapshot", "click", "fill"],
-    ),
-    upstream(
-      "gmail",
-      { kind: "http", url: "https://gmail.mcp.claude.com/mcp" },
-      [
-        skill("inbox-triage", "Sort the three inboxes; archive what needs no answer."),
-        skill("draft-replies", "Draft replies in Stephan's voice, never send."),
-        skill("receipts", "File receipts into the bookkeeping folder."),
-      ],
-      ["search_threads", "get_thread", "create_draft", "label_thread"],
-    ),
-    upstream(
-      "todoist",
-      { kind: "http", url: "https://ai.todoist.net/mcp" },
-      [
-        skill("task-capture", "Turn a message into a task with a due date."),
-        skill("weekly-review", "Close the week: overdue, done, next."),
-        skill("project-health", "Spot projects with nothing moving."),
-      ],
-      ["find-tasks", "add-tasks", "complete-tasks", "reschedule-tasks"],
-    ),
-    upstream(
-      "linear",
-      { kind: "http", url: "https://mcp.linear.app/mcp" },
-      [
-        skill("issue-triage", "Label and route new issues."),
-        skill("release-notes", "Write release notes from merged issues."),
-      ],
-      ["list_issues", "create_issue", "update_issue"],
-      { status: "error", detail: "401 from mcp.linear.app: the token expired on Nov 26." },
-    ),
-    upstream(
-      "odoo",
-      { kind: "http", url: "https://odoo.mcp.knowsuchagency.com/mcp" },
-      [
-        skill("invoices", "Read invoices and check them against past months."),
-        skill("contacts", "Find and update contacts."),
-        skill("bookkeeping-close", "Run the month-end close checklist."),
-        skill("e-sign", "Prepare documents for signature, never send."),
-      ],
-      ["search_read", "read", "write", "call_method"],
-    ),
-    upstream(
-      "calendar",
-      { kind: "http", url: "https://calendar.mcp.claude.com/mcp" },
-      [
-        skill("scheduling", "Find times that work and hold them."),
-        skill("travel-holds", "Block travel time around flights."),
-        skill("meeting-prep", "Gather notes and threads before a meeting."),
-        skill("decline-politely", "Decline invites with a reason, after asking."),
-      ],
-      ["list_events", "create_event", "update_event", "suggest_time"],
-    ),
-    upstream(
-      "imessage",
-      { kind: "stdio", command: "bluebubbles-mcp", args: ["--read-only-default"] },
-      [
-        skill("family-updates", "Send short updates to family after asking."),
-        skill("summaries", "Summarize unread threads without replying."),
-      ],
-      ["find_chats", "read_thread", "send_message"],
-      { status: "idle" },
-    ),
-  ]
-
-  const all = { mode: "all" } as const
-  const named = (...names: Array<string>) => ({ mode: "named" as const, names })
-  const grant = (agent: string, upstreamName: string, skills: Grant["skills"]): Grant => ({
-    agent,
-    upstream: upstreamName,
-    access: all,
-    skills,
-  })
-  const grants: Array<Grant> = [
-    grant("jessica", "lasso", named("agents")),
-    grant("jessica", "browser", all),
-    grant("jessica", "gmail", all),
-    grant("jessica", "todoist", all),
-    grant("jessica", "odoo", named("invoices")),
-    grant("jessica", "calendar", all),
-    grant("jessica", "imessage", named("family-updates")),
-    grant("stub", "lasso", all),
-    grant("stub", "linear", all),
-    grant("stub", "gmail", named("inbox-triage")),
-    grant("clem", "calendar", all),
-    grant("clem", "gmail", named("draft-replies")),
-    grant("ledger", "odoo", all),
-    grant("ledger", "gmail", named("receipts")),
-    grant("exa", "lasso", named("agents")),
-    grant("exa", "todoist", all),
-    grant("exa", "linear", named("issue-triage")),
-    grant("olivia", "browser", named("web-research")),
-    grant("fitty", "browser", named("web-research")),
-    grant("fitty", "calendar", named("scheduling")),
-  ]
+    kind: "stdio" | "http",
+    target: string,
+    auth: "signed-in" | "needs-sign-in" | "none",
+    addedBy: "bot" | "person",
+  ) => ({ name, kind, target, auth, addedBy })
+  const skill = (name: string, description: string) => ({ name, description })
 
   /** A quota window `gone` into a window of `length`, reset when it ends. */
   const limit = (label: string, percent: number, length: number, gone: number, countdown = false) => ({
@@ -1141,6 +1040,7 @@ export const seed = (now: number): World => {
       exa: { provider: "age", secret: secret("MATTERMOST_TOKEN", "KANEO_TOKEN") },
       olivia: { provider: "age", secret: secret("SEMANTIC_SCHOLAR_KEY") },
       fitty: { provider: "age", secret: secret("STRAVA_TOKEN") },
+      harbor: { provider: "age", secret: secret("CALENDAR_TOKEN") },
     },
     terminals,
     details,
@@ -1254,9 +1154,77 @@ export const seed = (now: number): World => {
         via: true,
         temporary: false,
       },
+      {
+        name: "lasso-bot-harbor",
+        state: "connected",
+        target: "isb exec lasso-bot-harbor",
+        via: true,
+        temporary: false,
+      },
     ],
-    upstreams,
-    grants,
+    mcp: {
+      jessica: [
+        mcp("parley", "stdio", "lasso channel --bot jessica", "none", "person"),
+        mcp("gmail", "http", "https://gmail.mcp.claude.com/mcp", "signed-in", "person"),
+        mcp("todoist", "http", "https://ai.todoist.net/mcp", "signed-in", "bot"),
+        mcp("calendar", "http", "https://calendar.mcp.claude.com/mcp", "signed-in", "bot"),
+        mcp("odoo", "http", "https://odoo.mcp.knowsuchagency.com/mcp", "signed-in", "person"),
+      ],
+      stub: [
+        mcp("parley", "stdio", "lasso channel --bot stub", "none", "person"),
+        mcp("linear", "http", "https://mcp.linear.app/mcp", "needs-sign-in", "bot"),
+        mcp("github", "stdio", "github-mcp-server stdio", "none", "bot"),
+      ],
+      clem: [mcp("parley", "stdio", "lasso channel --bot clem", "none", "person"), mcp("calendar", "http", "https://calendar.mcp.claude.com/mcp", "signed-in", "bot")],
+      ledger: [mcp("odoo", "http", "https://odoo.mcp.knowsuchagency.com/mcp", "signed-in", "person")],
+      exa: [mcp("parley", "stdio", "lasso channel --bot exa", "none", "person"), mcp("kaneo", "http", "https://projects.execution.associates/mcp", "signed-in", "bot")],
+      olivia: [mcp("parley", "stdio", "lasso channel --bot olivia", "none", "person"), mcp("browser", "stdio", "chrome-devtools-mcp --browser-url http://127.0.0.1:8090/cdp", "none", "bot")],
+      fitty: [
+        mcp("parley", "stdio", "lasso channel --bot fitty", "none", "person"),
+        mcp("strava", "http", "https://mcp.strava.com/mcp", "needs-sign-in", "bot"),
+      ],
+      harbor: [
+        mcp("parley", "stdio", "lasso channel --bot harbor", "none", "person"),
+        mcp("calendar", "http", "https://calendar.mcp.claude.com/mcp", "signed-in", "person"),
+      ],
+    },
+    skills: {
+      jessica: [
+        skill("inbox-triage", "Sort the three inboxes; archive what needs no answer."),
+        skill("weekly-review", "Close the week: overdue, done, next."),
+        skill("invoices", "Check an invoice against past months before asking to pay."),
+      ],
+      stub: [skill("release-notes", "Write release notes from merged pull requests.")],
+      olivia: [skill("paper-summary", "One paragraph per paper, with what it changes for the bots.")],
+      fitty: [skill("meal-plan", "Plan the week's meals around the training load.")],
+      harbor: [
+        skill("appointments", "Book, move and cancel appointments; never give medical advice."),
+        skill("insurance-questions", "Answer coverage questions from the practice's own sheet."),
+      ],
+    },
+    people: {
+      harbor: [
+        { email: "frontdesk@harbordental.example", invited: now - 9 * 24 * 60 * min },
+        { email: "dr.okafor@harbordental.example", invited: now - 2 * 24 * 60 * min },
+      ],
+    },
+    drifted: { olivia: true },
+    access: {
+      team: "knowsuchagency.cloudflareaccess.com",
+      account: "Knowsuchagency",
+      connected: true,
+      hostname: "lasso.knowsuchagency.ai",
+      admins: ["stephan@knowsuchagency.com"],
+      sessionHours: 168,
+    },
+    push: {
+      key: true,
+      devices: [
+        { id: "d1", name: "iPhone · Safari", added: now - 21 * 24 * 60 * min },
+        { id: "d2", name: "MacBook Pro · Chrome", added: now - 60 * 24 * 60 * min },
+      ],
+    },
+    usageShown: { "Claude Code": true, Codex: true, "Kimi Code": false, "Z.ai": false },
     usage: [
       {
         name: "Claude Code",

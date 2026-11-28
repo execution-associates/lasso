@@ -1,5 +1,5 @@
 // Everything the prototype knows, as one value: the shapes lasso's server
-// sends (protocol.ts, parley.ts, gate.ts), plus the few facts the mock needs
+// sends (protocol.ts, parley.ts), plus the few facts the mock needs
 // that the server would compute or hold elsewhere. In the real app each part
 // comes from its own endpoint; here the root component holds them all.
 import { Schema } from "effect"
@@ -13,7 +13,6 @@ import {
   Provider,
   Terminal,
 } from "../protocol.ts"
-import { Grant, Upstream } from "./gate.ts"
 import { Ask, Job, Message, Thread } from "./parley.ts"
 
 /** One line of a Claude Code screen, as the mock draws it. */
@@ -102,6 +101,16 @@ export const FnoxStore = Schema.Struct({
 })
 export type FnoxStore = typeof FnoxStore.Type
 
+/** One of a bot's MCP servers, from its `.mcp.json`. */
+export const McpServer = Schema.Struct({
+  name: Schema.String,
+  kind: Schema.Literals(["stdio", "http"]),
+  target: Schema.String,
+  auth: Schema.Literals(["signed-in", "needs-sign-in", "none"]),
+  addedBy: Schema.Literals(["bot", "person"]),
+})
+export type McpServer = typeof McpServer.Type
+
 export const World = Schema.Struct({
   connected: Schema.Boolean,
   fnox: Schema.Record(Schema.String, FnoxStore),
@@ -120,8 +129,30 @@ export const World = Schema.Struct({
   models: ModelSettings,
   providers: Schema.Array(Provider),
   machines: Schema.Array(Machine),
-  upstreams: Schema.Array(Upstream),
-  grants: Schema.Array(Grant),
+  /** Each bot's own MCP servers, as its `.mcp.json` lists them; the bot edits that file itself. */
+  mcp: Schema.Record(Schema.String, Schema.Array(McpServer)),
+  /** Each bot's skills: folders in the bot, listed read-only. */
+  skills: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String }))),
+  /** Who may use each bot besides the admin: clients, by email. */
+  people: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ email: Schema.String, invited: Schema.Number }))),
+  /** Bots whose Access application has drifted from what lasso keeps. */
+  drifted: Schema.Record(Schema.String, Schema.Boolean),
+  /** Lasso's front door: the Cloudflare connection, the hostname, the admins, client sessions. */
+  access: Schema.Struct({
+    team: Schema.String,
+    account: Schema.String,
+    connected: Schema.Boolean,
+    hostname: Schema.String,
+    admins: Schema.Array(Schema.String),
+    sessionHours: Schema.Number,
+  }),
+  /** Web Push: this lasso's key, and the admin's devices. */
+  push: Schema.Struct({
+    key: Schema.Boolean,
+    devices: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String, added: Schema.Number })),
+  }),
+  /** Which providers' quotas the footer shows. */
+  usageShown: Schema.Record(Schema.String, Schema.Boolean),
   projects: Schema.Array(Project),
   usage: Schema.Array(UsageProvider),
 })
