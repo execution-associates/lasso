@@ -2100,6 +2100,23 @@ export const App = Html.component({
       },
       { key: "b", mod: true, whileTyping: true, message: AppMessage.ToggledRail() },
       { key: "?", message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp() },
+      // ⌘? as well (⌘⇧/), from anywhere, a field included.
+      {
+        key: "?",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        whileModal: true,
+        message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp(),
+      },
+      {
+        key: "/",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        whileModal: true,
+        message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp(),
+      },
       // ⌘O a Git agent, ⌘⇧O a Scratch one, the browser's open-file kept out.
       {
         key: "o",

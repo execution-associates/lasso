@@ -682,3 +682,19 @@
   background-color: transparent !important;
   scrollbar-width: thin;
 }
+
+/* Now's header is see-through over the backdrop at the top, and goes solid
+   once the page scrolls under it, so rows never show through its text. */
+@supports (animation-timeline: scroll()) {
+  .now-head {
+    animation: now-head-solid linear both;
+    animation-timeline: scroll(nearest block);
+    animation-range: 0 16px;
+  }
+}
+
+@keyframes now-head-solid {
+  to {
+    background-color: var(--ink);
+  }
+}

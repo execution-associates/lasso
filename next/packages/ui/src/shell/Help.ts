@@ -22,7 +22,7 @@ const groups: ReadonlyArray<{
       ["Alt J", "The inbox: what needs you, one at a time"],
       ["⌘B", "Hide or show the sidebar"],
       ["⌘⇧L", "Appearance: System, Light, Dark"],
-      ["?", "These keys"],
+      ["?  ·  ⌘?", "These keys"],
       ["Esc", "Close a menu, the palette or this"],
     ],
   },
