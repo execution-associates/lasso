@@ -132,6 +132,10 @@ The work spans two repositories:
 - [x] Machines screen: list with state, add by ssh target, remove; sandboxes listed apart
 - [ ] Start agents on another machine
 
+### Naming
+
+- [ ] Lasso names new agents (from the prompt) and terminals (from the command and folder) with a model chosen in Settings › Models from the configured providers, falling back to `claude -p`; each on or off; a Test that names a sample. Port of today's lasso `llm.go`, `autotitle.go`, `terminaltitle.go`
+
 ### Notifications
 
 - [ ] Web Push for the admin on: an agent's question, an agent's permission request, a bot's ask, and (off by default) finished work; from herdr-core's status and parley's asks, so every Claude Code session counts, with or without the mod
