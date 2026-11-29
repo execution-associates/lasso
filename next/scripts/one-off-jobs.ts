@@ -6,9 +6,14 @@
 // and its cron cleared; its message and command are not touched. A webhook
 // job is left alone (the migration gave each a disabled `0 0 1 1 *` because a
 // cron was required), and so is a disabled one. A dated cron whose time has
-// passed is only reported: a one-off cannot be set in the past. Without
-// --apply it changes nothing. LASSO_NEXT_URL names this lasso (default
-// http://127.0.0.1:8390).
+// passed (it fired as a cron) becomes a done one-off: the API refuses a
+// once_at in the past, so that row alone is written in the database
+// (LASSO_CHAT_DB, default ~/.lasso/next/lasso.db): cron '', once_at, next_run
+// NULL. Without --apply it changes nothing. LASSO_NEXT_URL names this lasso
+// (default http://127.0.0.1:8390).
+import { Database } from "bun:sqlite"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import { datedCronAt } from "../packages/chat/server/src/cron.ts"
 
 const apply = process.argv.includes("--apply")
@@ -45,12 +50,22 @@ for (const bot of bots) {
       continue
     }
     const once_at = new Date(at).toISOString()
-    if (at <= now) {
-      console.log(`passed  ${line}: was due ${once_at}; left as it is`)
+    if (!apply) {
+      console.log(`would   ${line} -> once_at ${once_at}${at <= now ? " (passed: done)" : ""}`)
       continue
     }
-    if (!apply) {
-      console.log(`would   ${line} -> once_at ${once_at}`)
+    if (at <= now) {
+      const db = new Database(process.env.LASSO_CHAT_DB ?? join(homedir(), ".lasso/next/lasso.db"))
+      db.exec("PRAGMA busy_timeout = 5000")
+      const changed = db
+        .query(
+          "UPDATE chat_jobs SET cron = '', once_at = ?, next_run = NULL, updated_at = ? WHERE id = ? AND cron = ?",
+        )
+        .run(at, new Date().toISOString(), job.id, job.cron).changes
+      db.close()
+      console.log(
+        `${changed === 1 ? "done   " : "FAILED "} ${line} -> once_at ${once_at} (passed: done)`,
+      )
       continue
     }
     const answer = await fetch(`${next}/api/chat/jobs/${encodeURIComponent(job.id)}`, {
