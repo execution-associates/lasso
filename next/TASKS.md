@@ -11,6 +11,7 @@ The work lives in one repository:
 
 Everything the owner has asked for that is not finished, with where it stands. A request goes here the moment it is made, and moves to its section below once it is done and verified live.
 
+- [~] An agent whose claude exited to its shell shows under Terminals, and moves back to Agents when `claude -c` runs (committed, not yet seen live)
 - [ ] Heavier default text in chat and terminal for legibility, and typography settings (fonts, size, weight, line height, letter spacing for chat and terminal) as the current lasso has them, kept by lasso
 - [x] The new-agent form follows the current lasso's (NewDialog.tsx) as the spec: AI agent | Model | Thinking effort in one row for every harness (Claude Code included: --model and --effort), Machine beside Advanced at the foot, and Model profile under Advanced
 - [x] The new-agent form's Advanced has what today's lasso has there, in its order: Start in plan mode, auto-title from the prompt, extra CLI args, the branch, attachments (then lasso-next's own model profile and browser). Compared live against today's lasso's dev server
