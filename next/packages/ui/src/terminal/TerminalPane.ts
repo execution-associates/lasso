@@ -51,9 +51,20 @@ const paintingOf = (json: string | undefined): Painting => {
   }
 }
 
-// The background is see-through, so the page's own ground (and its backdrop) shows behind the text.
-const xtermColours = (painting: Painting) => ({
-  background: "#00000000",
+/**
+ * The least contrast the terminal lets text have with the cell behind it: a
+ * colour a program pairs badly (a theme's white as text on a light ground,
+ * default text on a dark band) is moved until it reads.
+ */
+const minimumContrast = 4.5
+
+// The background is see-through, so the page's own ground (and its backdrop)
+// shows behind the text. It keeps the theme's colour under the zero alpha:
+// the contrast rule above measures text against these channels.
+export const xtermColours = (painting: Painting) => ({
+  background: /^#[0-9a-f]{6}$/i.test(painting.background)
+    ? `${painting.background}00`
+    : "#00000000",
   foreground: painting.foreground,
   cursor: painting.cursor,
   cursorAccent: painting.background,
@@ -126,6 +137,7 @@ export const AttachTerminal = Mount.makeStream(
               scrollback: 5000,
               allowProposedApi: true,
               allowTransparency: true,
+              minimumContrastRatio: minimumContrast,
               theme: xtermColours(first),
             })
             const fit = new FitAddon()

@@ -127,6 +127,13 @@
   min-height: 30px;
 }
 
+/* A picture's thumbnail in the new-agent form, as today's lasso draws it. */
+@utility thumb {
+  width: auto;
+  height: 64px;
+  max-width: 128px;
+}
+
 /* A skeleton's rows: a table row's height (8px padding, a 20px line, a
    hairline) and a card's. */
 @utility h-row {

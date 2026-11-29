@@ -15,6 +15,7 @@ import { Picker as PickerField } from "../ui/Picker.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { fuzzy } from "../shell/Palette.ts"
 import { pastedFile, uploadPaste } from "../terminal/clipboard.ts"
+import { imagePaths, isImagePath } from "../domain/images.ts"
 
 // The new-agent dialog, after today's components/NewDialog.tsx: Git or
 // Scratch (⌘O, ⌘⇧O), the prompt first and optional, then where it works
@@ -903,6 +904,12 @@ export const Creator = Html.component({
     const terminal = kind === "terminal"
     const choices = choicesOf(projects, model.filter)
     const title = promptTitle(model.prompt)
+    const pictures = [
+      ...new Set([...imagePaths(model.prompt), ...model.attachments.filter(isImagePath)]),
+    ]
+    const pictureHost = model.machine === (machines[0]?.name ?? "") ? "" : model.machine
+    const pictureSrc = (path: string) =>
+      `/api/file/raw?path=${encodeURIComponent(path)}${pictureHost === "" ? "" : `&host=${encodeURIComponent(pictureHost)}`}`
     const preview = git
       ? model.worktree
         ? branchOf(model, opened)
@@ -1404,6 +1411,35 @@ export const Creator = Html.component({
               .class("creator-paste text-12 text-muted")
               .attr("role", "status")
               .children(model.pasteNote),
+          // The pictures it will see, as today's lasso shows them: each image the
+          // prompt names or that is attached, read from the agent's machine,
+          // opening full size in a tab of its own.
+          pictures.length > 0 &&
+            h.ul
+              .class("creator-images flex flex-wrap gap-2")
+              .attr("aria-label", "Images")
+              .children(
+                pictures.map((path) =>
+                  h.li.key(path).children(
+                    h.a
+                      .class(
+                        "creator-image block rounded-input border border-line p-1 hover:border-input-hover focus-visible:outline-2 focus-visible:outline-accent",
+                      )
+                      .attr("href", pictureSrc(path))
+                      .attr("target", "_blank")
+                      .attr("rel", "noreferrer")
+                      .attr("title", path)
+                      .children(
+                        h.img
+                          .class("thumb block object-contain")
+                          .attr("src", pictureSrc(path))
+                          .attr("alt", path.split("/").at(-1) ?? path)
+                          .attr("loading", "lazy")
+                          .attr("decoding", "async"),
+                      ),
+                  ),
+                ),
+              ),
           // The files it is handed, each removable; named to it after the prompt.
           model.attachments.length > 0 &&
             h.ul
