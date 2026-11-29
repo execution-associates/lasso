@@ -1,0 +1,6 @@
+{
+  "name": "lasso-sidebar",
+  "description": "lasso's sidebar in a Claude Code pane: your agents across machines, the asks waiting on you, and subscription usage.",
+  "version": "0.1.0",
+  "types": "./types/index.d.ts"
+}

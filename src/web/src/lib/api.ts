@@ -2343,7 +2343,43 @@ function operatorThreadURL(id: string, rest = ""): string {
   return `/api/operator/threads/${encodeURIComponent(id)}${rest}`
 }
 
+// A Claude Code mod's pane as lasso mirrors it (modpanes.go): plain data the
+// server has already cut down to Box, Text, Button and Code.
+export type ModPaneNode =
+  | string
+  | number
+  | boolean
+  | ModPaneNode[]
+  | {
+      type?: "Box" | "Text" | "Button" | "Code"
+      props?: Record<string, string | number | boolean>
+      children?: ModPaneNode[]
+    }
+
+export interface ModPane {
+  mod: string
+  id: string
+  title: string
+  rev: number
+  beat: number
+  stale: boolean
+  tree: ModPaneNode
+}
+
 export const api = {
+  modPanes: {
+    list: (pane: string) =>
+      getJSON<{ host: string; panes: ModPane[] }>(
+        `/api/mod-panes?pane=${encodeURIComponent(pane)}`
+      ),
+    press: (body: {
+      pane: string
+      mod: string
+      id: string
+      key: string
+      rev: number
+    }) => postJSON<{ ok: true }>("/api/mod-panes/press", body),
+  },
   threads: {
     list: (bot: string) =>
       getJSON<{ threads: BotThread[] }>(

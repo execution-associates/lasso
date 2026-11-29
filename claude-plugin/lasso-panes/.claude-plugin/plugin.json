@@ -1,0 +1,1 @@
+{ "name": "lasso-panes", "version": "0.1.0", "description": "Mirror this session's pane into lasso's Panes tab", "types": "./types/index.d.ts" }

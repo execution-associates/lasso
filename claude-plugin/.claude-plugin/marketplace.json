@@ -1,11 +1,23 @@
 {
   "name": "lasso",
-  "owner": { "name": "lasso" },
+  "owner": {
+    "name": "lasso"
+  },
   "plugins": [
     {
       "name": "lasso-asks",
       "source": "./lasso-asks",
       "description": "Puts the questions Claude Code asks you into your lasso Inbox, and types your answer back."
+    },
+    {
+      "name": "lasso-panes",
+      "source": "./lasso-panes",
+      "description": "Mirror this session's mod pane into lasso's Panes tab, buttons included."
+    },
+    {
+      "name": "lasso-sidebar",
+      "source": "./lasso-sidebar",
+      "description": "lasso's sidebar in a Claude Code pane: your agents across machines, the asks waiting on you, and subscription usage."
     }
   ]
 }

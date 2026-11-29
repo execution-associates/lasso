@@ -86,6 +86,16 @@ description = "Build the OpenBot example plugin's page into examples/plugins/ope
 dir = "{{config_root}}"
 run = "./scripts/container-openbot.sh build"
 
+[tasks."sidebar:build"]
+description = "Bundle the lasso-sidebar Claude Code mod's Effect UI app into claude-plugin/lasso-sidebar/hooks/vendor, inside this worktree's dev container"
+dir = "{{config_root}}"
+run = "./scripts/container-sidebar.sh build"
+
+[tasks."sidebar:typecheck"]
+description = "tsc on the lasso-sidebar Claude Code mod's Effect UI app, inside this worktree's dev container"
+dir = "{{config_root}}"
+run = "./scripts/container-sidebar.sh typecheck"
+
 [tasks."openbot:check"]
 description = "biome check --write on the OpenBot example plugin, inside this worktree's dev container"
 dir = "{{config_root}}"

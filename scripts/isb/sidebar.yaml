@@ -1,0 +1,8 @@
+# Overlay for the lasso-sidebar Claude Code mod's tasks (scripts/container-sidebar.sh):
+# claude-plugin/lasso-sidebar at its real position under the fake repo root. The
+# whole mod directory, not just app/, because the build writes the bundle into
+# its hooks/vendor/. Nothing else from the repo is mounted.
+services:
+  web:
+    volumes:
+      - "${LASSO_SIDEBAR:?set by container-sidebar.sh}:/home/dev/repo/claude-plugin/lasso-sidebar:device=sidebar"

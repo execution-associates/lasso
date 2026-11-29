@@ -23,6 +23,7 @@ Backend (run from repo root, via [mise](https://mise.jdx.dev); Go sources are in
 - `mise run dev` — Vite dev server with HMR, proxying to the Go backend (requires tailscale up; auto-bumps the dev port from 8190 if busy)
 - `mise run test` — stages `src/skill`, then `go test .` in `src/`
 - `mise run typecheck` / `mise run lint` / `mise run check` — the frontend checks (typecheck and lint also cover the OpenBot example plugin)
+- `mise run sidebar:build` / `mise run sidebar:typecheck` — bundle / type-check the `lasso-sidebar` Claude Code mod's Effect UI app (`claude-plugin/lasso-sidebar/app`) into `hooks/vendor/sidebar.js` (committed, so the mod installs with no build), in the dev container via `scripts/isb/sidebar.yaml`
 - `mise run openbot:build` / `mise run openbot:check` — build the OpenBot example plugin's page into `examples/plugins/openbot/ui` (committed, so the plugin needs no build to install) / biome-fix it
 - `mise run icons` — re-render the favicons and home-screen icons from the raster mascot in `brand/icon/`
 - `mise run diagram` — render `docs/assets/architecture/*.reladraw` to SVG, in the `sandbox` incus container

@@ -26,6 +26,7 @@ export const BUILTIN_TABS = [
   "files",
   "scratch",
   "browser",
+  "panes",
   "inbox",
   "usage",
   "settings",
@@ -39,6 +40,7 @@ export const BUILTIN_LABELS: Record<BuiltinTab, string> = {
   files: "Files",
   scratch: "Scratch",
   browser: "Browser",
+  panes: "Panes",
   usage: "Usage",
   settings: "Settings",
 }

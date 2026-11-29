@@ -1,0 +1,16 @@
+{
+  "name": "lasso-sidebar-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/main.ts --target browser --format esm --minify --outfile ../hooks/vendor/sidebar.js",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@c9f4f6e",
+    "effect": "4.1.7"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
+}

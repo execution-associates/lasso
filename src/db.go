@@ -560,7 +560,7 @@ type sidebarTab struct {
 }
 
 // sidebarBuiltinTabs are the right sidebar's own tabs, in default order.
-var sidebarBuiltinTabs = []string{"agents", "files", "scratch", "browser", "inbox", "usage", "settings"}
+var sidebarBuiltinTabs = []string{"agents", "files", "scratch", "browser", "panes", "inbox", "usage", "settings"}
 
 const (
 	sidebarTabsMax  = 64

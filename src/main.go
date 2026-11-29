@@ -374,6 +374,8 @@ func runServer() {
 	mux.HandleFunc("/api/file-stat", serveFileStat)
 	mux.HandleFunc("/api/file-find", serveFileFind)
 	mux.HandleFunc("/api/file-zip", serveFileZip)
+	mux.HandleFunc("/api/mod-panes", serveModPanes)
+	mux.HandleFunc("/api/mod-panes/press", serveModPanePress)
 	mux.HandleFunc("/api/panes", servePanes)
 	mux.HandleFunc("/api/chat", serveChat)
 	mux.HandleFunc("/api/chat/send", serveChatSend)

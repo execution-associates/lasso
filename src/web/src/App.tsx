@@ -16,6 +16,7 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  PanelsTopLeft,
   Plus,
   Search,
   Server,
@@ -39,6 +40,7 @@ import { ChatView } from "@/components/ChatView"
 import { FilesPanel } from "@/components/FilesPanel"
 import { GitStatusBadge } from "@/components/GitStatusBadge"
 import { HostSwitcher } from "@/components/HostSwitcher"
+import { ModPanesTab } from "@/components/ModPanesTab"
 import {
   type AgentType,
   NewDialog,
@@ -1240,6 +1242,7 @@ function Shell() {
     },
     scratch: { value: "scratch", label: "Scratch", icon: NotebookPen },
     browser: { value: "browser", label: "Browser", icon: Globe },
+    panes: { value: "panes", label: "Panes", icon: PanelsTopLeft },
     usage: { value: "usage", label: "Usage", icon: Gauge },
     settings: { value: "settings", label: "Settings", icon: Settings },
   }
@@ -1545,6 +1548,9 @@ function Shell() {
                   {/* Live mode streams only while this is on screen, so an
                       unwatched shared browser can idle out. */}
                   <BrowserTab active={rightView === "browser" && !collapsed} />
+                </Pane>
+                <Pane show={rightView === "panes"}>
+                  <ModPanesTab active={rightView === "panes" && !collapsed} />
                 </Pane>
                 <Pane show={rightView === "usage"}>
                   <UsageTab active={rightView === "usage"} />
