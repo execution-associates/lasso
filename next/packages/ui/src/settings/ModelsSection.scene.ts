@@ -13,6 +13,7 @@ import {
 } from "./FallbacksPanel.ts"
 import { poolOf } from "./ModelsSection.ts"
 import {
+  ProbeModels,
   ProvidersPanel,
   ProvidersPanelMessage,
   SaveProviders,
@@ -120,27 +121,70 @@ describe("Settings › Models", () => {
       }),
   )
 
-  it.effect("adding a provider sends the saved ones whole, never the detected", () =>
+  it.effect(
+    "adding a provider reads its models from the endpoint, sends the saved ones whole, and switches off the unticked",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ProvidersPanel, { providers })
+        s.click(button("Add a provider"))
+        s.type(field("Name"), "openrouter")
+          .type(field("Endpoint"), "https://openrouter.ai/api/v1")
+          .type(field("API key"), "env:OPENROUTER_API_KEY")
+        s.click(button("Find its models")).expectExact(ProbeModels)
+        assert.deepStrictEqual(s.pending[0]!.command.args, {
+          baseUrl: "https://openrouter.ai/api/v1",
+          api: "openai-chat",
+          key: "env:OPENROUTER_API_KEY",
+        })
+        s.resolve(ProbeModels, ProvidersPanelMessage.SucceededFind({ ids: ["kimi-k3", "glm-5"] }))
+        s.expect(Locator.text("2 of 2 on")).toExist()
+        s.click(HtmlLocator.role("checkbox", { name: "glm-5" }))
+        s.expect(Locator.text("1 of 2 on")).toExist()
+        s.click(button("Add provider")).expectExact(SaveProviders)
+        const args = s.pending[0]!.command.args as {
+          providers: ReadonlyArray<Provider>
+          off: ReadonlyArray<string>
+        }
+        assert.deepStrictEqual(
+          args.providers.map((one) => one.name),
+          ["refuseless", "openrouter"],
+        )
+        // Every model found is saved, so a refresh never offers the unticked one as new.
+        assert.deepStrictEqual(args.providers[1]?.models, [{ id: "kimi-k3" }, { id: "glm-5" }])
+        assert.deepStrictEqual(args.off, ["openrouter/glm-5"])
+        s.resolve(
+          SaveProviders,
+          ProvidersPanelMessage.SucceededSave({ text: "Saved openrouter" }),
+        ).emitted(
+          SettingsSectionEvents.Changed({ what: "providers" }),
+          SettingsSectionEvents.Noticed({ text: "Saved openrouter" }),
+        )
+      }),
+  )
+
+  it.effect("an endpoint with no model list falls back to ids by hand", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProvidersPanel, { providers })
       s.click(button("Add a provider"))
-      s.type(field("Name"), "openrouter")
-        .type(field("Endpoint"), "https://openrouter.ai/api/v1")
-        .type(field("API key"), "env:OPENROUTER_API_KEY")
-        .type(field("Models"), "kimi-k3, glm-5")
+      s.type(field("Name"), "local")
+        .type(field("Endpoint"), "http://127.0.0.1:8000/v1")
+        .type(field("API key"), "env:LOCAL_KEY")
+      s.click(button("Find its models"))
+      s.resolve(
+        ProbeModels,
+        ProvidersPanelMessage.FailedFind({ reason: "127.0.0.1:8000 has no model list" }),
+      )
+      s.expect(Locator.text("127.0.0.1:8000 has no model list")).toExist()
+      s.type(field("By hand"), "qwen-4, llama-5")
       s.click(button("Add provider")).expectExact(SaveProviders)
       const sent = (s.pending[0]!.command.args as { providers: ReadonlyArray<Provider> }).providers
-      assert.deepStrictEqual(
-        sent.map((one) => one.name),
-        ["refuseless", "openrouter"],
-      )
-      assert.deepStrictEqual(sent[1]?.models, [{ id: "kimi-k3" }, { id: "glm-5" }])
+      assert.deepStrictEqual(sent[1]?.models, [{ id: "qwen-4" }, { id: "llama-5" }])
       s.resolve(
         SaveProviders,
-        ProvidersPanelMessage.SucceededSave({ text: "Saved openrouter" }),
+        ProvidersPanelMessage.SucceededSave({ text: "Saved local" }),
       ).emitted(
         SettingsSectionEvents.Changed({ what: "providers" }),
-        SettingsSectionEvents.Noticed({ text: "Saved openrouter" }),
+        SettingsSectionEvents.Noticed({ text: "Saved local" }),
       )
     }),
   )

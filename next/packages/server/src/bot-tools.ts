@@ -81,6 +81,8 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   list_profiles: "admin",
   list_providers: "admin",
   set_model_available: "admin",
+  refresh_provider_models: "admin",
+  probe_provider_models: "admin",
   get_fallbacks: "admin",
   set_fallbacks: "admin",
   list_subagents: "admin",

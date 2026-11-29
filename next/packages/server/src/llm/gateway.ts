@@ -43,6 +43,7 @@ import {
   codexToken,
 } from "./codex.ts"
 import { FallbackState, readFallbacks, type Trigger, Triggers, triggerOf } from "./fallbacks.ts"
+import { refreshStale, refreshStatus } from "./model-list.ts"
 import {
   findModel,
   forgetKeys,
@@ -683,7 +684,10 @@ export async function gatewayProviders(
   const off = unavailableModels(db)
   return (await everyProvider(db, options)).map((provider) => ({
     ...provider,
-    models: provider.models.filter((model) => !off.has(`${provider.name}/${model.id}`)),
+    // A model its provider stopped offering is served to no one.
+    models: provider.models.filter(
+      (model) => !off.has(`${provider.name}/${model.id}`) && model.gone !== true,
+    ),
   }))
 }
 
@@ -713,8 +717,14 @@ export async function listedProviders(
   options: LlmOptions = {},
 ): Promise<Array<Provider>> {
   const off = unavailableModels(db)
+  // Lists older than an hour are read again, in the background, while lasso is in use.
+  if (options.fetch === undefined) refreshStale(db)
+  const status = refreshStatus(db)
   return [subscriptionProvider, ...(await everyProvider(db, options))].map((provider) => ({
     ...provider,
+    ...(provider.detected !== true && status[provider.name]
+      ? { refreshed: status[provider.name] }
+      : {}),
     models: provider.models.map((model) => ({
       ...model,
       available: !off.has(`${provider.name}/${model.id}`),

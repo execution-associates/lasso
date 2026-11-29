@@ -366,6 +366,10 @@ export const ProviderModel = Schema.Struct({
   reasoningEfforts: Schema.optional(Schema.Array(Schema.String)),
   /** Listed only: false when it is switched off (offered nowhere, served by no one). */
   available: Schema.optional(Schema.Boolean),
+  /** When a refresh of the provider's model list first found it (ISO); none for one named by hand. */
+  addedAt: Schema.optional(Schema.String),
+  /** The provider's model list stopped offering it: kept so nothing naming it breaks silently. */
+  gone: Schema.optional(Schema.Boolean),
 })
 export type ProviderModel = typeof ProviderModel.Type
 
@@ -385,6 +389,10 @@ export const Provider = Schema.Struct({
   models: Schema.Array(ProviderModel),
   /** Found on this machine (the Codex login), not set up: read-only, never saved. */
   detected: Schema.optional(Schema.Boolean),
+  /** Listed only: the last time lasso read its model list (ISO), and why the last try failed. */
+  refreshed: Schema.optional(
+    Schema.Struct({ at: Schema.String, error: Schema.optional(Schema.String) }),
+  ),
 })
 export type Provider = typeof Provider.Type
 
