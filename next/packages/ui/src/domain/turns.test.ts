@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest"
+import type { ChatEvent } from "./transcript.ts"
+import { commandHead, countsOf, runLine, toolLabel, turnsOf, workLine } from "./turns.ts"
+
+const tool = (name: string, input: Record<string, unknown>, rest: Partial<ChatEvent> = {}) =>
+  ({
+    kind: "tool",
+    name,
+    target: String(input.file_path ?? input.command ?? input.pattern ?? ""),
+    input: JSON.stringify(input),
+    output: "ok",
+    done: true,
+    ...rest,
+  }) as ChatEvent
+
+describe("a session as turns", () => {
+  it("heads each turn with what was asked, folds the work, and ends on the answer", () => {
+    const turns = turnsOf([
+      { kind: "user", text: "Fix the login", at: 0 },
+      { kind: "text", text: "Looking at the form.", at: 1000 },
+      tool("Read", { file_path: "/w/src/login.ts" }, { at: 2000 }),
+      tool("Bash", { command: "cd /w && bun test" }, { at: 3000 }),
+      { kind: "text", text: "Fixed: the form posts to /api/login now.", at: 192_000 },
+      { kind: "turnEnd", files: [{ path: "src/login.ts", added: 3, removed: 1 }] },
+      { kind: "user", text: "Thanks" },
+      { kind: "text", text: "Any time." },
+    ])
+    expect(turns).toHaveLength(2)
+    const [first, second] = turns
+    expect(first!.prompt?.text).toBe("Fix the login")
+    expect(first!.work.map(({ event }) => event.kind)).toEqual(["text", "tool", "tool"])
+    expect(first!.answer.map(({ event }) => event.text)).toEqual([
+      "Fixed: the form posts to /api/login now.",
+    ])
+    expect(first!.after.map(({ event }) => event.kind)).toEqual(["turnEnd"])
+    expect(workLine(first!, false)).toBe("Worked for 3m 12s · read 1 file, ran 1 command")
+    // A turn with no work is all answer.
+    expect(second!.work).toEqual([])
+    expect(second!.answer.map(({ event }) => event.text)).toEqual(["Any time."])
+  })
+
+  it("a running turn says so, and what it is doing now", () => {
+    const [turn] = turnsOf([
+      { kind: "user", text: "Go", at: 0 },
+      { kind: "tool", name: "Bash", target: "cd /w && npm run build", input: "{}", at: 1000 },
+    ])
+    expect(workLine(turn!, true, 100_000)).toBe("Working 1m 40s · ran 1 command")
+  })
+})
+
+describe("a tool call as a row", () => {
+  it("says what it did by state, the target first and its context quieter", () => {
+    expect(
+      toolLabel(tool("Read", { file_path: "/w/src/a/login.ts", offset: 10, limit: 20 })),
+    ).toMatchObject({
+      kind: "read",
+      verb: "Read",
+      target: "login.ts",
+      context: "/w/src/a",
+      detail: "lines 10–29",
+    })
+    expect(
+      toolLabel(tool("Bash", { command: "cd ~/scratch/x && cd ui && sed -n 1,200p a.ts" })),
+    ).toMatchObject({ kind: "command", verb: "Ran", target: "sed -n 1,200p a.ts" })
+    expect(
+      toolLabel({ kind: "tool", name: "Bash", target: "ls", input: '{"command":"ls"}' }),
+    ).toMatchObject({ verb: "Running", running: true })
+    expect(
+      toolLabel(
+        tool("Edit", { file_path: "/w/a.ts" }, { failed: true, summary: "failed: no match" }),
+      ),
+    ).toMatchObject({ verb: "Tried to edit", failed: true })
+    expect(toolLabel(tool("mcp__lasso__list_agents", {}))).toMatchObject({
+      kind: "mcp",
+      target: "list_agents",
+      context: "lasso",
+    })
+  })
+
+  it("a run of calls reads as counts by kind", () => {
+    const run = [
+      tool("Bash", { command: "a" }),
+      tool("Bash", { command: "b" }),
+      tool("Read", { file_path: "/x" }),
+      tool("Edit", { file_path: "/y" }),
+    ]
+    expect(countsOf(run)).toEqual(["ran 2 commands", "read 1 file", "edited 1 file"])
+    expect(runLine(run)).toBe("Ran 2 commands · Read 1 file · Edited 1 file")
+    expect(commandHead('cd "/a b" ; cd c && git status')).toBe("git status")
+  })
+})

@@ -3,11 +3,20 @@ import type { Terminal } from "@lasso/protocol"
 import { asksTrust, attention, botOf, idOf, permissionOf, questionOf } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
 import type { ChatEvent, Todo } from "../domain/transcript.ts"
+import {
+  nowDoing,
+  runLine,
+  type ToolKind,
+  toolLabel,
+  type Turn,
+  turnsOf,
+  workLine,
+} from "../domain/turns.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
 import { AgentCard } from "../now/Cards.ts"
 import { agentRoute, href } from "../routes.ts"
-import { Icon } from "../icons.ts"
+import { Icon, type IconName } from "../icons.ts"
 import { Plus } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
@@ -63,27 +72,10 @@ export const chatInput = (id: string) => {
   return made
 }
 
-/** A tool call's line: mono, the verb bright, the target cut to the line, the summary and counts after it. */
-const toolClass = "chat-tool flex min-w-0 items-baseline gap-2 font-mono text-12"
-const verbClass = "chat-verb flex-none font-medium text-strong"
-const targetClass = "chat-target truncate-1 text-ink"
-const summaryClass = "chat-summary min-w-0 shrink truncate-1 text-muted"
-const ioLabelClass = "chat-io-label text-11 text-muted"
 const preClass =
   "chat-pre mt-px overflow-y-auto border border-line bg-fill px-3 py-2 font-mono text-12 whitespace-pre-wrap wrap-anywhere"
 /** One of the three working dots. */
 const dotClass = "size-1 animate-pulse bg-working"
-
-const verbs: Record<string, string> = {
-  Read: "Read",
-  Bash: "Bash",
-  Edit: "Edit",
-  Write: "Write",
-  Grep: "Grep",
-  Glob: "Glob",
-  TodoWrite: "Todos",
-  WebFetch: "Fetch",
-}
 
 /** A diff's lines as a table: each row tinted by its kind, its gutter saying + or − so hue is never the only cue. */
 export const DiffTable = (h: Html.H<AppMessage>, diff: string, minus: string) =>
@@ -184,55 +176,158 @@ const Disclosure = (
     )
 }
 
+const toolIcon: Record<ToolKind, IconName> = {
+  command: "tool-command",
+  read: "tool-read",
+  edit: "tool-edit",
+  write: "tool-write",
+  search: "search",
+  list: "tool-list",
+  fetch: "tool-web",
+  web: "tool-web",
+  subagent: "tool-subagent",
+  todos: "tool-todos",
+  mcp: "tool-mcp",
+  other: "tool-other",
+}
+
+/** Kinds whose target is code (a command, a pattern): set in mono. */
+const monoKinds = new Set<ToolKind>(["command", "search", "list", "mcp"])
+
+/** How many lines of a tool's output show before "Show all". */
+const clipLines = 12
+
+/** A tool's output, its first lines and a way to the rest. */
+const Output = (h: Html.H<AppMessage>, model: AppModel, key: string, output: string) => {
+  const all = output.replace(/\n+$/, "").split("\n")
+  const whole = model.chatOpen[`${key}:all`] === true || all.length <= clipLines
+  return h.div.class("chat-output flex min-w-0 flex-col gap-1").children(
+    h.pre.class(preClass).children(whole ? all.join("\n") : all.slice(0, clipLines).join("\n")),
+    all.length > clipLines
+      ? h.button
+          .class("chat-output-more self-start text-12 text-muted underline hover:text-strong")
+          .attr("type", "button")
+          .on("click", AppMessage.ToggledChatItem({ key: `${key}:all` }))
+          .children(whole ? "Show less" : `Show all ${all.length} lines`)
+      : false,
+  )
+}
+
+/** What a tool row shows when opened: the command, the diff, the range, then the output. */
+const ToolDetail = (h: Html.H<AppMessage>, model: AppModel, key: string, event: ChatEvent) => {
+  const label = toolLabel(event)
+  const parts: Array<Html.Element<AppMessage, never, any, any, any>> = []
+  if (label.kind === "command" && label.detail !== "")
+    parts.push(h.pre.class(preClass, "chat-command text-strong").children(`$ ${label.detail}`))
+  else if (
+    (label.kind === "read" || label.kind === "edit" || label.kind === "write") &&
+    event.target
+  )
+    parts.push(
+      h.p
+        .class("chat-path font-mono text-12 text-muted wrap-anywhere")
+        .children(label.detail ? `${event.target} · ${label.detail}` : event.target),
+    )
+  else if (label.detail !== "")
+    parts.push(
+      h.p.class("chat-path font-mono text-12 text-muted wrap-anywhere").children(label.detail),
+    )
+  if (event.diff) parts.push(DiffCard(h, event.diff))
+  if (event.output && !(label.kind === "edit" && !label.failed))
+    parts.push(Output(h, model, key, event.output))
+  if (parts.length === 0 && event.input) parts.push(h.pre.class(preClass).children(event.input))
+  return h.div.class("chat-io mt-1 mb-2 ml-5 flex min-w-0 flex-col gap-2").children(parts)
+}
+
+/** A tool call as one row: its glyph, the verb by state, what it acted on, quieter context after. */
 const ToolLine = (h: Html.H<AppMessage>, model: AppModel, key: string, event: ChatEvent) => {
-  const counts =
+  const label = toolLabel(event)
+  const edits =
     event.added !== undefined || event.removed !== undefined
       ? h.span
           .class("chat-counts inline-flex flex-none gap-2")
           .children(Counts(h, event.added ?? 0, event.removed ?? 0, "-", true))
       : false
-  const line = Disclosure(
+  return Disclosure(
     h,
     model,
     key,
-    h.span.class(toolClass).children(
-      h.span.class(verbClass).children(verbs[event.name ?? ""] ?? event.name ?? "Tool"),
-      h.span
-        .class(targetClass)
-        .attr("title", event.target ?? "")
-        .children(event.target ?? ""),
-      event.summary && !(event.name === "Edit" || event.name === "Write")
-        ? h.span.class(summaryClass).children(`· ${event.summary}`)
-        : false,
-      counts,
-    ),
+    h.span
+      .class("chat-tool flex min-w-0 flex-1 items-center gap-2 text-13")
+      .attr("data-tool", label.kind)
+      .children(
+        Icon(h, toolIcon[label.kind]).class(
+          "size-3 flex-none",
+          label.failed ? "text-bad" : label.running ? "text-working" : "text-muted",
+        ),
+        h.span
+          .class(
+            "chat-verb flex-none",
+            label.failed ? "text-bad" : label.running ? "text-strong" : "text-muted",
+          )
+          .children(label.verb),
+        h.span
+          .class(
+            "chat-target min-w-0 truncate-1 text-ink",
+            monoKinds.has(label.kind) && "font-mono text-12",
+          )
+          .attr("title", label.kind === "command" ? label.detail : (event.target ?? ""))
+          .children(label.target),
+        label.context !== ""
+          ? h.span
+              .class("chat-context min-w-0 shrink truncate-1 text-12 text-faint")
+              .children(label.context)
+          : false,
+        edits,
+      ),
+    () => ToolDetail(h, model, key, event),
+    cx("chat-tool-fold", label.failed && "chat-tool-failed"),
+  )
+}
+
+/** A subagent's task as its own row: who it is and what it was asked, its result when it ends. */
+const SubagentLine = (h: Html.H<AppMessage>, model: AppModel, key: string, event: ChatEvent) =>
+  Disclosure(
+    h,
+    model,
+    key,
+    h.span
+      .class("chat-subagent flex min-w-0 flex-1 items-center gap-2 text-13")
+      .children(
+        Icon(h, "tool-subagent").class("size-3 flex-none text-accent"),
+        h.span.class("chat-verb flex-none text-strong").children(event.name ?? "Subagent"),
+        h.span.class("chat-target min-w-0 truncate-1 text-ink").children(event.text ?? ""),
+        event.summary && event.summary !== "working"
+          ? false
+          : h.span.class("chat-context flex-none text-12 text-working").children("working"),
+      ),
     () =>
       h.div
-        .class("chat-io mt-1 mb-2 ml-4 grid gap-2")
+        .class("chat-subagent-body", nestClass)
         .children(
-          event.input
-            ? h.div.children(
-                h.span.class(ioLabelClass).children("Input"),
-                h.pre.class(preClass).children(event.input),
-              )
-            : false,
-          event.output
-            ? h.div.children(
-                h.span.class(ioLabelClass).children("Output"),
-                h.pre.class(preClass).children(event.output),
-              )
-            : false,
-          event.diff && !event.output
-            ? h.span.class(ioLabelClass).children("The diff is below.")
+          event.summary && event.summary !== "working"
+            ? h.p
+                .class("text-13 text-ink whitespace-pre-wrap wrap-anywhere")
+                .children(event.summary)
+            : h.p.class("text-13 text-muted").children("Still working."),
+          (event.tools ?? []).length > 0
+            ? h.ul
+                .class("mt-1 grid gap-1")
+                .children(
+                  (event.tools ?? []).map((tool, i) =>
+                    h.li
+                      .key(String(i))
+                      .class("flex min-w-0 gap-2 font-mono text-12 text-muted")
+                      .children(
+                        h.span.class("text-ink").children(tool.name),
+                        h.span.class("truncate-1").children(tool.target),
+                      ),
+                  ),
+                )
             : false,
         ),
-    "chat-tool-fold",
+    "chat-subagent-fold",
   )
-  // An edit carries its diff as a small card under its line.
-  return event.diff
-    ? h.div.key(`${key}-edit`).class("chat-edit min-w-0").children(line, DiffCard(h, event.diff))
-    : line
-}
 
 const TodoList = (h: Html.H<AppMessage>, todos: ReadonlyArray<Todo>) =>
   h.ul.class("todos mt-px mb-2 ml-4 grid gap-1 text-13").children(
@@ -276,9 +371,9 @@ const TodoList = (h: Html.H<AppMessage>, todos: ReadonlyArray<Todo>) =>
   )
 
 /**
- * The events of one session, drawn as a chat. Tool calls that come three or
- * more together fold into one run; the latest todo list docks above the
- * composer rather than repeating in the stream.
+ * The session as turns, as orca's native chat draws it: each turn headed by
+ * what the person asked, its work folded into one line (open while it
+ * runs), and its answer in full under it, the files it changed after.
  */
 const Stream = (
   h: Html.H<AppMessage>,
@@ -287,39 +382,133 @@ const Stream = (
   events: ReadonlyArray<ChatEvent>,
 ) => {
   const id = idOf(terminal)
+  const working = attention(terminal) === "working"
+  const turns = turnsOf(events)
+  return turns.map((turn, at) => {
+    const live = working && at === turns.length - 1
+    return h.section
+      .key(`turn${turn.index}`)
+      .class(
+        "chat-turn flex min-w-0 flex-col gap-2",
+        at > 0 && "mt-4 border-t border-line pt-4",
+        live && "chat-turn-live",
+      )
+      .children(
+        turn.prompt ? Prompt(h, turn.prompt, turn.index) : false,
+        turn.work.length > 0 ? Work(h, model, id, turn, live) : false,
+        turn.answer.map(({ event, index }) =>
+          h.div
+            .key(`a${index}`)
+            .class("chat-text chat-answer max-w-prose text-14 text-ink")
+            .children(Rich(h, event.text ?? "")),
+        ),
+        turn.after.map(({ event, index }) => After(h, id, event, index)),
+      )
+  })
+}
+
+/** What the person asked, heading its turn. */
+const Prompt = (h: Html.H<AppMessage>, event: ChatEvent, index: number) =>
+  event.kind === "note"
+    ? h.p
+        .key(`p${index}`)
+        .class("chat-prompt chat-note font-mono text-12 text-muted")
+        .children(event.text ?? "")
+    : h.div
+        .key(`p${index}`)
+        .class(
+          "chat-prompt chat-user flex max-w-prose flex-col gap-1 border-l border-accent bg-here px-3 py-2",
+        )
+        .children(
+          h.span
+            .class("chat-prompt-who text-11 font-medium tracking-wide text-muted uppercase")
+            .children("You"),
+          h.p
+            .class("text-14 font-medium text-strong whitespace-pre-wrap wrap-anywhere")
+            .children(event.text ?? ""),
+        )
+
+/** A turn's work as one line, opened to the narration and the tool runs in order. */
+const Work = (h: Html.H<AppMessage>, model: AppModel, id: string, turn: Turn, live: boolean) => {
+  const key = `${id}:work${turn.index}`
+  // A running turn shows its work until folded; a finished one opens on demand.
+  const open = live ? model.chatOpen[key] !== true : model.chatOpen[key] === true
+  const doing = live ? nowDoing(turn) : undefined
+  return h.div
+    .key(key)
+    .class("chat-work min-w-0", open && "chat-work-open")
+    .children(
+      h.button
+        .class(
+          "chat-work-head flex min-h-child w-full cursor-pointer items-center gap-2 text-left text-13 text-muted hover:text-strong",
+        )
+        .attr("type", "button")
+        .attr("aria-expanded", open ? "true" : "false")
+        .on("click", AppMessage.ToggledChatItem({ key }))
+        .children(
+          h.span
+            .class(
+              "caret grid size-3 flex-none place-items-center transition-transform",
+              open && "caret-open rotate-90",
+            )
+            .attr("aria-hidden", "true")
+            .children(Icon(h, "chevron").class("size-3")),
+          live
+            ? h.span
+                .class("typing-dots inline-flex flex-none gap-1")
+                .attr("aria-hidden", "true")
+                .children(h.span.class(dotClass), h.span.class(dotClass), h.span.class(dotClass))
+            : false,
+          h.span
+            .class("chat-work-line min-w-0 truncate-1")
+            .children(workLine(turn, live, model.now), doing ? ` · ${doing}` : ""),
+        ),
+      open
+        ? h.div
+            .class("chat-work-body flex min-w-0 flex-col gap-1", nestClass)
+            .children(WorkBody(h, model, id, turn))
+        : false,
+    )
+}
+
+/** A turn's work in order: narration quieter than an answer, tool calls grouped into runs. */
+const WorkBody = (h: Html.H<AppMessage>, model: AppModel, id: string, turn: Turn) => {
   const out: Array<Html.Element<AppMessage, never, any, any, any>> = []
   let run: Array<{ event: ChatEvent; index: number }> = []
   const flush = () => {
     if (run.length === 0) return
-    if (run.length < 3) {
-      for (const { event, index } of run) out.push(ToolLine(h, model, `${id}:${index}`, event))
+    if (run.length === 1) {
+      const { event, index } = run[0]!
+      out.push(ToolLine(h, model, `${id}:${index}`, event))
     } else {
-      const first = run[0]!.index
-      const edits = run.filter(
-        ({ event }) => event.name === "Edit" || event.name === "Write",
-      ).length
       const items = run
+      const first = items[0]!.index
+      const failed = items.filter(({ event }) => toolLabel(event).failed).length
       out.push(
         Disclosure(
           h,
           model,
           `${id}:run${first}`,
           h.span
-            .class(toolClass)
+            .class("chat-run-line flex min-w-0 flex-1 items-center gap-2 text-13")
             .children(
-              h.span.class(verbClass).children(`${items.length} tool calls`),
               h.span
-                .class(summaryClass)
+                .class("chat-run-glyphs inline-flex flex-none gap-1 text-muted")
                 .children(
-                  [
-                    ...new Set(items.map(({ event }) => verbs[event.name ?? ""] ?? event.name)),
-                  ].join(", "),
-                  edits > 0 ? ` · ${edits} edits` : "",
+                  [...new Set(items.map(({ event }) => toolLabel(event).kind))]
+                    .slice(0, 3)
+                    .map((kind) => Icon(h, toolIcon[kind]).class("size-3")),
                 ),
+              h.span
+                .class("chat-verb min-w-0 truncate-1 text-ink")
+                .children(runLine(items.map(({ event }) => event))),
+              failed > 0
+                ? h.span.class("flex-none text-12 text-bad").children(`· ${failed} failed`)
+                : false,
             ),
           () =>
             h.div
-              .class("chat-run", nestClass)
+              .class("chat-run flex min-w-0 flex-col", nestClass)
               .children(
                 items.map(({ event, index }) => ToolLine(h, model, `${id}:${index}`, event)),
               ),
@@ -329,32 +518,22 @@ const Stream = (
     }
     run = []
   }
-  events.forEach((event, index) => {
+  for (const { event, index } of turn.work) {
     if (event.kind === "tool") {
       run.push({ event, index })
-      return
+      continue
     }
-    if (event.kind === "todos") return
+    if (event.kind === "todos") continue
     flush()
     switch (event.kind) {
-      case "user":
-        out.push(
-          h.div
-            .key(`u${index}`)
-            .class(
-              "chat-user mt-2 max-w-4/5 self-end border border-line bg-here px-3 py-2 text-14 text-strong whitespace-pre-wrap wrap-anywhere max-md:max-w-11/12",
-            )
-            .children(h.p.children(event.text ?? "")),
-        )
-        return
       case "text":
         out.push(
           h.div
-            .key(`t${index}`)
-            .class("chat-text max-w-prose text-14 text-ink")
+            .key(`n${index}`)
+            .class("chat-narration max-w-prose text-13 text-muted")
             .children(Rich(h, event.text ?? "")),
         )
-        return
+        break
       case "thinking":
         out.push(
           Disclosure(
@@ -370,88 +549,59 @@ const Stream = (
                 .children(event.text ?? ""),
           ),
         )
-        return
+        break
       case "task":
-        out.push(
-          Disclosure(
-            h,
-            model,
-            `${id}:${index}`,
-            h.span
-              .class(toolClass)
-              .children(
-                h.span.class(verbClass).children("Task"),
-                h.span.class(targetClass).children(event.text ?? ""),
-                h.span.class(summaryClass).children(`· ${event.summary ?? ""}`),
-              ),
-            () =>
-              h.ul.class("chat-task grid gap-1", nestClass).children(
-                (event.tools ?? []).map((tool, i) =>
-                  h.li
-                    .key(String(i))
-                    .class(toolClass)
-                    .children(
-                      h.span.class(verbClass).children(tool.name),
-                      h.span.class(targetClass).children(tool.target),
-                      h.span.class(summaryClass).children(`· ${tool.summary}`),
-                    ),
-                ),
-              ),
-            "chat-task-fold",
-          ),
-        )
-        return
+        out.push(SubagentLine(h, model, `${id}:${index}`, event))
+        break
       case "spawn":
         out.push(
           h.div
             .key(`s${index}`)
             .class("chat-spawn flex flex-wrap items-baseline gap-2 py-1 text-12")
             .children(
-              h.span.class(verbClass, "font-mono").children("Started"),
+              h.span.class("text-muted").children("Started"),
               h.span.class("mono font-mono text-strong").children(event.text ?? ""),
               h.span.class("muted text-muted").children("in a terminal beside it"),
             ),
         )
-        return
-      case "turnEnd": {
-        const files = event.files ?? []
-        const added = files.reduce((sum, f) => sum + f.added, 0)
-        const removed = files.reduce((sum, f) => sum + f.removed, 0)
-        out.push(
-          h.a
-            .key(`e${index}`)
-            .class(
-              "chat-rollup my-1 inline-flex items-baseline gap-3 self-start border border-faint bg-plate-deep px-3 py-2 text-13 text-ink no-underline hover:border-accent",
-            )
-            .attr("href", href(agentRoute(id, "changes")))
-            .children(
-              h.span.children(`${files.length} ${files.length === 1 ? "file" : "files"} changed`),
-              Counts(h, added, removed, "-"),
-              h.span.class("chat-rollup-open text-12 text-accent").children("Changes"),
-            ),
-        )
-        return
-      }
-      case "interrupted":
-        out.push(
-          h.p
-            .key(`i${index}`)
-            .class("chat-interrupted self-center text-12 text-bad")
-            .children("Interrupted"),
-        )
-        return
+        break
       case "note":
         out.push(
           h.p
-            .key(`n${index}`)
-            .class("chat-note self-center text-12 text-muted")
+            .key(`o${index}`)
+            .class("chat-note text-12 text-muted")
             .children(event.text ?? ""),
         )
-        return
+        break
+      default:
+        break
     }
-  })
+  }
   flush()
   return out
+}
+
+/** What ends a turn after its answer: the files it changed, an interruption. */
+const After = (h: Html.H<AppMessage>, id: string, event: ChatEvent, index: number) => {
+  if (event.kind === "interrupted")
+    return h.p
+      .key(`i${index}`)
+      .class("chat-interrupted self-center text-12 text-bad")
+      .children("Interrupted")
+  const files = event.files ?? []
+  const added = files.reduce((sum, f) => sum + f.added, 0)
+  const removed = files.reduce((sum, f) => sum + f.removed, 0)
+  return h.a
+    .key(`e${index}`)
+    .class(
+      "chat-rollup my-1 inline-flex items-baseline gap-3 self-start border border-faint bg-plate-deep px-3 py-2 text-13 text-ink no-underline hover:border-accent",
+    )
+    .attr("href", href(agentRoute(id, "changes")))
+    .children(
+      h.span.children(`${files.length} ${files.length === 1 ? "file" : "files"} changed`),
+      Counts(h, added, removed, "-"),
+      h.span.class("chat-rollup-open text-12 text-accent").children("Changes"),
+    )
 }
 
 /**

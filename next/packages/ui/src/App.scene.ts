@@ -130,6 +130,84 @@ describe("the app on screen", () => {
   )
 
   it.effect(
+    "a chat is turns: the ask heads it, the work folds into one line that opens onto runs of tool calls, the answer reads in full",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene(agentRoute("t1"))
+        s.subscription(
+          'fleet:"live"',
+          AppMessage.ChangedFleet({
+            fleet: fleetOf(
+              terminal("t1", { title: "Login fix", program: "claude", labels: lassos }),
+            ),
+          }),
+        )
+        if (s.pending.some((run) => run.command.name === MarkSeen.name))
+          s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 0 }))
+        if (s.pending.some((run) => run.command.name === LoadChanges.name))
+          s.resolve(LoadChanges, Component.noop)
+        if (s.pending.some((run) => run.command.name === LoadTranscript.name))
+          s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
+        // A phone opens an agent on its Chat.
+        s.subscription(
+          '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+          AppMessage.ChangedNarrow({ narrow: true }),
+        )
+        s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+        const call = (id: string, name: string, input: Record<string, unknown>) => ({
+          type: "assistant",
+          message: { content: [{ type: "tool_use", id, name, input }] },
+        })
+        const result = (id: string, content: string) => ({
+          type: "user",
+          message: { content: [{ type: "tool_result", tool_use_id: id, content }] },
+        })
+        if (s.pending.some((run) => run.command.name === LoadTranscript.name))
+          s.resolve(
+            LoadTranscript,
+            AppMessage.LoadedTranscript({
+              address: "t1",
+              from: "",
+              cursor: "s:9",
+              records: [
+                { type: "user", message: { content: "Fix the login" } },
+                {
+                  type: "assistant",
+                  message: { content: [{ type: "text", text: "Looking at the form." }] },
+                },
+                call("a", "Bash", { command: "cd /w && bun test" }),
+                result("a", "1 failing"),
+                call("b", "Bash", { command: "cd /w && git diff" }),
+                result("b", "diff --git"),
+                call("c", "Read", { file_path: "/w/src/login.ts" }),
+                result("c", "export const login"),
+                {
+                  type: "assistant",
+                  message: {
+                    content: [{ type: "text", text: "Fixed: the form posts to /api/login now." }],
+                  },
+                },
+              ],
+            }),
+          )
+        const turn = HtmlLocator.role("region", { name: "Chat with Login fix" })
+        s.expect(turn).toHaveText(/You\s*Fix the login/)
+        s.expect(turn).toHaveText(/Fixed: the form posts/)
+        // The work is one line, folded: its narration and calls are not on screen.
+        const work = button(/Worked · ran 2 commands, read 1 file/)
+        s.expect(work).toExist()
+        s.expect(turn).toHaveText(/^(?![\s\S]*Looking at the form)/)
+        s.click(work)
+        s.expect(turn).toHaveText(/Looking at the form/)
+        const run = button(/Ran 2 commands · Read 1 file/)
+        s.expect(run).toExist()
+        s.click(run)
+        s.expect(turn).toHaveText(/Ran\s*bun test/)
+        s.expect(turn).toHaveText(/Read\s*login\.ts\s*\/w\/src/)
+      }),
+  )
+
+  it.effect(
     "the rail lists agents by priority, each naming its project, and the word at the head flips them to grouped",
     () =>
       Effect.gen(function* () {

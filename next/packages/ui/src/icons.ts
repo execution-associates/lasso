@@ -1,24 +1,34 @@
 import type { Html } from "@effect/ui/html"
 
 import {
+  Bot,
   Check,
   ChevronLeft,
   ChevronRight,
   Columns2,
   ExternalLink,
+  FilePen,
+  FilePlus,
+  FileText,
+  FolderSearch,
+  Globe,
   Inbox,
   Keyboard,
+  ListTodo,
   Maximize2,
   Minimize2,
   Moon,
   PanelRight,
+  Plug,
   Rows2,
   Search,
   Settings,
   SlidersHorizontal,
+  SquareTerminal,
   Sun,
   SunMoon,
   Terminal,
+  Wrench,
   X,
 } from "lucide"
 
@@ -47,6 +57,17 @@ const icons = {
   below: Rows2,
   search: Search,
   keys: Keyboard,
+  // A chat's tool calls, one glyph per kind (as orca's native chat draws them).
+  "tool-command": SquareTerminal,
+  "tool-read": FileText,
+  "tool-edit": FilePen,
+  "tool-write": FilePlus,
+  "tool-list": FolderSearch,
+  "tool-web": Globe,
+  "tool-subagent": Bot,
+  "tool-todos": ListTodo,
+  "tool-mcp": Plug,
+  "tool-other": Wrench,
 } as const
 
 export type IconName = keyof typeof icons
