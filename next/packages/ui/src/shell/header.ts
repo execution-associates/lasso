@@ -3,7 +3,7 @@
 // it, so the buttons drawn and the ⋯'s items are cut from one list and never
 // show one thing twice. The views (the dropdown, a bot's Settings) never fold.
 import type { Terminal } from "@lasso/protocol"
-import { parentOf, terminalOfBot } from "../domain/fleet.ts"
+import { parentOf, parkable, terminalOfBot } from "../domain/fleet.ts"
 import type { AppModel } from "../model.ts"
 
 /**
@@ -23,9 +23,11 @@ export const agentOverflow = (model: AppModel, terminal: Terminal): ReadonlyArra
     ...((model.world.changes[terminal.address]?.files.length ?? 0) > 0 ? ["changes"] : []),
     // A phone has no terminal, so nothing to split beside.
     ...(parentOf(terminal) === undefined && !model.narrow ? ["split"] : []),
+    ...(parkable(terminal) ? ["park"] : []),
+    "close",
   ]
-  // Between a phone and a wide window the link and Changes fold; Split folds on a phone.
-  const folds = { wide: [], medium: ["remote", "changes"], narrow: order }
+  // Every action is an icon, so all fit from a tablet up; a phone folds them into the ⋯.
+  const folds = { wide: [], medium: [], narrow: order }
   return order.filter((one) => (folds[headerTier(model)] as ReadonlyArray<string>).includes(one))
 }
 
@@ -41,7 +43,7 @@ export const botOverflow = (model: AppModel, name: string): ReadonlyArray<string
       : []),
     "run",
   ]
-  // Between a phone and a wide window Restart and the link fold; Start or Stop on a phone.
-  const folds = { wide: [], medium: ["restart", "remote"], narrow: order }
+  // Every action is an icon, so all fit from a tablet up; a phone folds them into the ⋯.
+  const folds = { wide: [], medium: [], narrow: order }
   return order.filter((one) => (folds[headerTier(model)] as ReadonlyArray<string>).includes(one))
 }

@@ -50,10 +50,12 @@ export const Bar = <M>(
     readonly meta?: ReadonlyArray<string>
     readonly back?: { readonly href: string; readonly label: string } | null
     readonly controls?: View.Children<M, never>
+    readonly rename?: Parameters<typeof HeaderBar<M>>[1]["rename"]
   },
 ) =>
   HeaderBar(h, {
     title: options.title,
+    ...(options.rename ? { rename: options.rename } : {}),
     ...(options.meta ? { meta: options.meta } : {}),
     back: options.back ?? null,
     ...(options.controls ? { controls: options.controls } : {}),

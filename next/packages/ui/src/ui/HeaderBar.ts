@@ -4,8 +4,9 @@
 // tooltip carries it); controls sit at the right, 28px, 8px apart. The header
 // is a container: below `fold` (520px) it folds the controls marked
 // `foldClass` into its ⋯ and shows the ones marked `unfoldClass`.
-import type { View } from "@effect/ui"
+import { Mount, type View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
+import { Effect, Stream } from "effect"
 import { cx } from "./cx.ts"
 
 /** Shown while the header has room; folded into the ⋯ below 520px. */
@@ -22,6 +23,19 @@ export const HeaderBar = <M>(
     readonly back?: { readonly href: string; readonly label: string } | null
     readonly controls?: View.Children<M, never>
     readonly hook?: string
+    /**
+     * A title that can be renamed: a double click or a right click on it starts
+     * editing it in place, Enter (or leaving the field) saves, Escape cancels.
+     */
+    readonly rename?: {
+      readonly start: M
+      readonly editing: {
+        readonly draft: string
+        readonly typed: (text: string) => M
+        readonly save: M
+        readonly cancel: M
+      } | null
+    }
   },
 ) => {
   const meta = options.meta && options.meta.length > 0 ? options.meta.join(" · ") : ""
@@ -45,10 +59,37 @@ export const HeaderBar = <M>(
               h.span.class("bar-back-text").children(options.back.label),
             )
         : false,
-      h.h1
-        .class("bar-title min-w-0 shrink truncate-1 text-16 font-medium text-strong")
-        .attr("title", meta === "" ? text : `${text} · ${meta}`)
-        .children(options.title),
+      options.rename?.editing
+        ? h.input
+            .class(
+              "bar-title-edit min-w-0 flex-1 rounded-input border border-accent bg-fill px-2 text-16 font-medium text-strong focus:outline-none",
+            )
+            .attr("aria-label", "New name")
+            .value(options.rename.editing.draft)
+            .onMount(FocusAndSelect())
+            .on("input", ({ value }) => options.rename!.editing!.typed(value))
+            .on("keydown", ({ key }) =>
+              key === "Enter"
+                ? options.rename!.editing!.save
+                : key === "Escape"
+                  ? options.rename!.editing!.cancel
+                  : undefined,
+            )
+            .on("blur", () => options.rename!.editing!.save)
+        : h.h1
+            .class(
+              "bar-title min-w-0 shrink truncate-1 text-16 font-medium text-strong",
+              options.rename !== undefined && "cursor-text",
+            )
+            .attr(
+              "title",
+              `${meta === "" ? text : `${text} · ${meta}`}${options.rename ? " (double-click to rename)" : ""}`,
+            )
+            .on("dblclick", () => options.rename?.start)
+            .on("contextmenu", () => options.rename?.start, {
+              preventDefault: options.rename !== undefined,
+            })
+            .children(options.title),
       meta !== ""
         ? h.p
             .class("bar-meta @container flex-meta font-mono text-12 text-muted")
@@ -62,6 +103,16 @@ export const HeaderBar = <M>(
         : false,
     )
 }
+
+/** Puts the caret in a field that has just appeared, its text selected. */
+export const FocusAndSelect = Mount.makeStream("FocusAndSelect", {}, (node: HTMLInputElement) =>
+  Stream.fromEffect(
+    Effect.sync(() => {
+      node.focus()
+      node.select()
+    }),
+  ).pipe(Stream.drain),
+)
 
 /** A header band's plain class list, for headers that are not a view's (Now's sentence). */
 export const headerBandClass = cx(

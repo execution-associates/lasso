@@ -108,9 +108,9 @@ describe("BotPage", () => {
         .emitted(BotPageEvents.SettledAsk({ ask: answered }))
         .childEmit(ThreadsFace, "stub", ThreadsFaceEvents.ToggledThreads())
         .emitted(BotPageEvents.ToggledThreads())
-        // Asks are pinned in the session, never counted as threads on the toggle.
+        // Asks are pinned in the session, never counted as threads on the toggle: an icon, no count.
         .expect(button(/Threads/))
-        .toHaveText("Threads")
+        .toHaveText("")
         .click(button(/Threads/))
         .emitted(BotPageEvents.ToggledThreads())
       // The views are one dropdown, Chat, Terminal and Settings: a pick goes to that page.

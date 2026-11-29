@@ -2,7 +2,7 @@ import type { Html } from "@effect/ui/html"
 import type { Changes as FolderChanges, Terminal } from "@lasso/protocol"
 import { UsageStrip } from "../shell/Usage.ts"
 import { type DiffFile, parseDiff } from "../domain/diff.ts"
-import { childrenOf, idOf, machineOf, projectOf, titleOf } from "../domain/fleet.ts"
+import { childrenOf, idOf, machineOf, parkable, projectOf, titleOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, hasClaudeSession, viewOf } from "../model.ts"
 import { agentRoute, agentsRoute, type AgentTab, href } from "../routes.ts"
@@ -183,6 +183,19 @@ export const AgentView = (
       title: titleOf(terminal),
       meta,
       back: model.narrow ? { href: href(agentsRoute), label: "Agents" } : null,
+      // Its title renames it: a double or right click, edited in place.
+      rename: {
+        start: AppMessage.StartedRename({ id }),
+        editing:
+          model.renaming?.inline === true && model.renaming.id === id
+            ? {
+                draft: model.renaming.draft,
+                typed: (text) => AppMessage.TypedRename({ text }),
+                save: AppMessage.SubmittedRename(),
+                cancel: AppMessage.CancelledRename(),
+              }
+            : null,
+      },
       controls: [
         // A phone has the Chat only, so nothing to choose.
         !model.narrow &&
@@ -202,27 +215,28 @@ export const AgentView = (
                 AppMessage.ToggledAgentView({ id, view: value === "chat" ? "chat" : "terminal" }),
             },
           }),
-        // Remote control on: the session's own page on claude.ai.
-        typeof model.remote[terminal.address] === "string" &&
-          !folded.includes("remote") &&
-          RemoteLink(h, model.remote[terminal.address]!),
         (files > 0 || changes) &&
           !folded.includes("changes") &&
           ButtonLink(h, href(agentRoute(id, changes ? "terminal" : "changes")), {
             hook: cx("toggle changes-toggle", changes && "toggle-on"),
-            label: "Changes",
-            badge: { text: String(files) },
+            icon: "changes",
+            label: String(files),
+            ariaLabel: `Changes, ${files} ${files === 1 ? "file" : "files"}`,
             pressed: changes,
-          }).attr("role", "button"),
+          })
+            .attr("role", "button")
+            .attr("title", "Changes"),
         !model.narrow &&
           !folded.includes("split") &&
           Button(h, {
+            kind: "icon",
+            icon: "split",
             hook: "toggle split-toggle",
-            label: "Split",
+            ariaLabel: "Split",
             ...(kids > 0 ? { badge: { text: String(kids) } } : {}),
           })
             .attr("aria-keyshortcuts", "Meta+D Control+D")
-            .attr("title", "Open a shell beside this terminal (⌘D). Right click: right or down")
+            .attr("title", "Split · right-click for down")
             .on("click", AppMessage.ClickedSplit({ id }))
             .on(
               "contextmenu",
@@ -231,10 +245,24 @@ export const AgentView = (
                 preventDefault: true,
               },
             ),
-        // The ⋯: what the group could not fit, then rename, park and close.
-        MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) =>
-          AppMessage.OpenedMenu({ target: `agent:${id}`, x, y }),
-        ),
+        // Remote control on: the session's own page on claude.ai.
+        typeof model.remote[terminal.address] === "string" &&
+          !folded.includes("remote") &&
+          RemoteLink(h, model.remote[terminal.address]!),
+        parkable(terminal) &&
+          !folded.includes("park") &&
+          Button(h, { kind: "icon", icon: "park", hook: "agent-park", ariaLabel: "Park" })
+            .attr("title", "Park: end its terminal, keep its conversation to resume later")
+            .on("click", AppMessage.ChoseMenu({ target: `agent:${id}`, id: "park" })),
+        !folded.includes("close") &&
+          Button(h, { kind: "icon", icon: "close-agent", hook: "agent-close", ariaLabel: "Close" })
+            .attr("title", "Close")
+            .on("click", AppMessage.ChoseMenu({ target: `agent:${id}`, id: "close" })),
+        // The ⋯ only when the group did not fit, holding just what folded.
+        folded.length > 0 &&
+          MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) =>
+            AppMessage.OpenedMenu({ target: `agent:${id}`, x, y }),
+          ),
       ],
     }),
     // A phone's usage bar under the header, on the chat.
