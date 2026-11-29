@@ -307,7 +307,7 @@ describe("the new-agent dialog", () => {
         )
         s.expect(field("Extra CLI args")).toHaveValue("--verbose")
         s.click(HtmlLocator.role("switch", { name: "Start in plan mode" }))
-        s.click(HtmlLocator.role("switch", { name: /Name it from its prompt/ }))
+        s.click(HtmlLocator.role("switch", { name: /Auto-title from the prompt/ }))
         s.mounted(AttachPicker, { state: "landed", text: "/u/a.png\n/u/b.txt" })
         s.expect(HtmlLocator.role("list", { name: "Attachments" })).toHaveText(/a\.png.*b\.txt/s)
         s.click(HtmlLocator.role("button", { name: "Remove b.txt" }))

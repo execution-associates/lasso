@@ -1128,122 +1128,129 @@ export const Creator = Html.component({
     // the worktree and its branch, and the browser, for a scratch agent too.
     const advanced =
       model.advanced &&
-      h.div.class("creator-advanced grid grid-cols-2 gap-3 max-md:grid-cols-1").children(
-        claude && h.div.class("col-span-2 max-md:col-span-1").children(profileRow),
-        // Plan mode: claude's --permission-mode plan, omp's plan overlay.
-        !sdk &&
+      h.div
+        .class(
+          "creator-advanced grid grid-cols-2 gap-3 border-l border-line pl-3 max-md:grid-cols-1",
+        )
+        .children(
+          // Plan mode: claude's --permission-mode plan, omp's plan overlay.
+          !sdk &&
+            h.div.class("col-span-2 max-md:col-span-1").children(
+              Switch(h, {
+                on: model.planMode,
+                label: "Start in plan mode",
+                message: CreatorMessage.ToggledPlanMode(),
+              }),
+            ),
+          // Off keeps the prompt with the agent's own models: no titling model reads it.
           h.div.class("col-span-2 max-md:col-span-1").children(
             Switch(h, {
-              on: model.planMode,
-              label: "Start in plan mode",
-              message: CreatorMessage.ToggledPlanMode(),
+              on: model.autoTitle,
+              label: "Auto-title from the prompt",
+              hint: "Sends the prompt to the titling model. Off names the agent from the prompt's first line.",
+              message: CreatorMessage.ToggledAutoTitle(),
             }),
           ),
-        // Off keeps the prompt with the agent's own models: no titling model reads it.
-        h.div.class("col-span-2 max-md:col-span-1").children(
-          Switch(h, {
-            on: model.autoTitle,
-            label: "Name it from its prompt (lasso's titling model reads it)",
-            message: CreatorMessage.ToggledAutoTitle(),
-          }),
-        ),
-        !sdk &&
+          !sdk &&
+            h.div.class("col-span-2 max-md:col-span-1").children(
+              row(
+                "extraArgs",
+                "Extra CLI args",
+                h.input
+                  .id(h.id("extraArgs"))
+                  .class(fieldClass("mono font-mono"))
+                  .attr("spellcheck", "false")
+                  .attr("autocomplete", "off")
+                  .attr("placeholder", "appended to the launch command")
+                  .value(model.extraArgs)
+                  .on("input", ({ value }) => CreatorMessage.UpdatedExtraArgs({ value })),
+              ),
+            ),
+          git &&
+            h.div.class("col-span-2 max-md:col-span-1").children(
+              Switch(h, {
+                on: model.worktree,
+                label: "In a new worktree, on a new branch",
+                message: CreatorMessage.ToggledWorktree({ on: !model.worktree }),
+              }),
+            ),
+          git &&
+            model.worktree &&
+            row(
+              "prefix",
+              "Branch prefix",
+              h.input
+                .id(h.id("prefix"))
+                .class(fieldClass("mono font-mono"))
+                .attr("placeholder", "feat/")
+                .attr("spellcheck", "false")
+                .value(model.prefix)
+                .on("input", ({ value }) => CreatorMessage.UpdatedPrefix({ value })),
+            ),
+          git &&
+            model.worktree &&
+            row(
+              "branch",
+              "Branch name",
+              h.input
+                .id(h.id("branch"))
+                .class(fieldClass("mono font-mono"))
+                .attr("placeholder", generateName(title || "agent", suffixOf(opened)))
+                .attr("spellcheck", "false")
+                .value(model.branch)
+                .on("input", ({ value }) => CreatorMessage.UpdatedBranch({ value })),
+            ),
+          git &&
+            preview !== "" &&
+            h.p
+              .class("creator-preview col-span-2 text-12 text-muted max-md:col-span-1")
+              .children(
+                "Branch ",
+                h.span.class("mono font-mono text-strong wrap-anywhere").children(preview),
+              ),
           h.div.class("col-span-2 max-md:col-span-1").children(
             row(
-              "extraArgs",
-              "Extra CLI args",
+              "attach",
+              "Attachments",
               h.input
-                .id(h.id("extraArgs"))
-                .class(fieldClass("mono font-mono"))
-                .attr("spellcheck", "false")
-                .attr("autocomplete", "off")
-                .attr("placeholder", claude ? "--add-dir ../shared --verbose" : "--no-skills")
-                .value(model.extraArgs)
-                .on("input", ({ value }) => CreatorMessage.UpdatedExtraArgs({ value })),
-            ),
-          ),
-        h.div.class("col-span-2 max-md:col-span-1").children(
-          row(
-            "attach",
-            "Attachments",
-            h.input
-              .id(h.id("attach"))
-              .class(fieldClass("cursor-pointer py-1 text-muted"))
-              .attr("type", "file")
-              .attr("multiple", "")
-              .onMount(
-                AttachPicker({
-                  machine: model.machine === (h.props.machines[0]?.name ?? "") ? "" : model.machine,
-                }).pipe(Mount.map((done) => CreatorMessage.Attached(done))),
-              ),
-          ),
-        ),
-        git &&
-          h.div.class("col-span-2 max-md:col-span-1").children(
-            Switch(h, {
-              on: model.worktree,
-              label: "In a new worktree, on a new branch",
-              message: CreatorMessage.ToggledWorktree({ on: !model.worktree }),
-            }),
-          ),
-        git &&
-          model.worktree &&
-          row(
-            "prefix",
-            "Branch prefix",
-            h.input
-              .id(h.id("prefix"))
-              .class(fieldClass("mono font-mono"))
-              .attr("placeholder", "feat/")
-              .attr("spellcheck", "false")
-              .value(model.prefix)
-              .on("input", ({ value }) => CreatorMessage.UpdatedPrefix({ value })),
-          ),
-        git &&
-          model.worktree &&
-          row(
-            "branch",
-            "Branch name",
-            h.input
-              .id(h.id("branch"))
-              .class(fieldClass("mono font-mono"))
-              .attr("placeholder", generateName(title || "agent", suffixOf(opened)))
-              .attr("spellcheck", "false")
-              .value(model.branch)
-              .on("input", ({ value }) => CreatorMessage.UpdatedBranch({ value })),
-          ),
-        model.browsers.length > 0 &&
-          row(
-            "browser",
-            "Browser",
-            h.select
-              .id(h.id("browser"))
-              .class(fieldClass())
-              .on("change", ({ value }) => CreatorMessage.PickedBrowser({ value }))
-              .children(
-                h.option
-                  .key("")
-                  .attr("value", "")
-                  .selected(model.browser === "")
-                  .children("None"),
-                model.browsers.map((one) =>
-                  h.option
-                    .key(one.id)
-                    .attr("value", one.id)
-                    .selected(model.browser === one.id)
-                    .children(one.name),
+                .id(h.id("attach"))
+                .class(fieldClass("cursor-pointer py-1 text-muted"))
+                .attr("type", "file")
+                .attr("multiple", "")
+                .onMount(
+                  AttachPicker({
+                    machine:
+                      model.machine === (h.props.machines[0]?.name ?? "") ? "" : model.machine,
+                  }).pipe(Mount.map((done) => CreatorMessage.Attached(done))),
                 ),
-              ),
-          ),
-        git &&
-          preview !== "" &&
-          h.p
-            .class("creator-preview col-span-2 text-12 text-muted max-md:col-span-1")
-            .children(
-              "Branch ",
-              h.span.class("mono font-mono text-strong wrap-anywhere").children(preview),
             ),
-      )
+          ),
+          claude && h.div.class("col-span-2 max-md:col-span-1").children(profileRow),
+          model.browsers.length > 0 &&
+            row(
+              "browser",
+              "Browser",
+              h.select
+                .id(h.id("browser"))
+                .class(fieldClass())
+                .on("change", ({ value }) => CreatorMessage.PickedBrowser({ value }))
+                .children(
+                  h.option
+                    .key("")
+                    .attr("value", "")
+                    .selected(model.browser === "")
+                    .children("None"),
+                  model.browsers.map((one) =>
+                    h.option
+                      .key(one.id)
+                      .attr("value", one.id)
+                      .selected(model.browser === one.id)
+                      .children(one.name),
+                  ),
+                ),
+            ),
+        )
+
     const grid = (...cells: View.Children<any, never>) =>
       h.div
         .class("creator-grid grid grid-cols-2 gap-x-4 gap-y-3 max-md:grid-cols-1")
