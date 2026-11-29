@@ -251,7 +251,7 @@ test("b: held while the terminal is blocked on a dialog, delivered when it clear
 })
 
 test("c: delivery follows the session: a resumed agent's new terminal, an agent closed and resumed later", async () => {
-  const { asks, ask, world, delivery } = setup()
+  const { asks, ask, world, delivery, now } = setup()
   const pusher = delivery()
   const id = ask()
   // The agent was closed: no terminal runs its session.
@@ -269,6 +269,31 @@ test("c: delivery follows the session: a resumed agent's new terminal, an agent 
   await Bun.sleep(10)
   await pusher.pass()
   expect(world.sent).toEqual([])
+  // Looked for again and again while it runs nowhere, less and less often, reading no terminal twice.
+  const reads: string[] = []
+  const looking = new AskDelivery({
+    asks,
+    terminals: () => world.terminals,
+    session: async (address) => {
+      reads.push(address)
+      return world.sessions[address]
+    },
+    send: async () => {},
+    now: () => now.ms,
+    delayMs: 0,
+  })
+  await looking.pass()
+  expect(reads).toEqual(["t7", "t3"])
+  now.ms += 19_000
+  await looking.pass()
+  expect(reads.length).toBe(2)
+  now.ms += 2_000
+  await looking.pass()
+  // The address it was filed from is read afresh; the other is known for five minutes.
+  expect(reads).toEqual(["t7", "t3", "t7"])
+  now.ms += 39_000
+  await looking.pass()
+  expect(reads.length).toBe(3)
   // Resumed (`claude --resume`): the same session in a new terminal.
   world.terminals = [...world.terminals, terminal("t9", { createdMs: 9 })]
   world.sessions.t9 = { id: SESSION }
