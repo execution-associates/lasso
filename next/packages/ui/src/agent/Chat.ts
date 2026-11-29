@@ -1,5 +1,5 @@
 import { Mount } from "@effect/ui"
-import { Html, Markdown, MarkdownParser } from "@effect/ui/html"
+import { Html } from "@effect/ui/html"
 import type { Terminal } from "@lasso/protocol"
 import { Effect, Queue, Stream as EffectStream } from "effect"
 import { asksTrust, attention, botOf, idOf, permissionOf, questionOf } from "../domain/fleet.ts"
@@ -14,6 +14,7 @@ import { Icon, type IconName } from "../icons.ts"
 import { Plus } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
+import { Prose } from "../ui/Prose.ts"
 import { fieldClass } from "../ui/Field.ts"
 
 // An agent's session as a chat, after Orca's terminal-backed chat: the
@@ -54,27 +55,8 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
   ),
 )
 
-const parsed = new Map<string, Markdown.Document>()
-
-/** A reply as light Markdown, parsed once per text. */
-const Rich = (h: Html.H<AppMessage>, text: string) => {
-  let document = parsed.get(text)
-  if (!document) {
-    document = MarkdownParser.parseMarkdown(text)
-    if (parsed.size > 500) parsed.clear()
-    parsed.set(text, document)
-  }
-  return Markdown.view(h, document, {
-    views: {
-      Link: (h, link, content) =>
-        h.a
-          .attr("href", link.url)
-          .attr("target", "_blank")
-          .attr("rel", "noreferrer")
-          .children(content),
-    },
-  }).class("prose")
-}
+/** A reply as Markdown, in claude.ai's chat layout. */
+const Rich = (h: Html.H<AppMessage>, text: string) => Prose(h, text)
 
 /** The slash commands the composer offers: Claude Code's own. */
 export const slashCommands: ReadonlyArray<{ readonly name: string; readonly what: string }> = [
@@ -412,22 +394,22 @@ const Stream = (
   const turns = turnsOf(events)
   return turns.map((turn, at) => {
     const live = working && at === turns.length - 1
+    const answer = turn.answer.filter(({ event }) => (event.text ?? "").trim() !== "")
+    // A turn with nothing to show draws nothing: no empty block, no stray gap.
+    if (!turn.prompt && turn.work.length === 0 && answer.length === 0 && turn.after.length === 0)
+      return false
     return h.section
       .key(`turn${turn.index}`)
-      .class(
-        "chat-turn flex min-w-0 flex-col gap-2",
-        at > 0 && "mt-4 border-t border-line pt-4",
-        live && "chat-turn-live",
-      )
+      .class("chat-turn flex min-w-0 flex-col gap-3", at > 0 && "mt-8", live && "chat-turn-live")
       .children(
         turn.prompt ? Prompt(h, turn.prompt, turn.index) : false,
         turn.work.length > 0
           ? Work(h, model, id, turn, live, cut && at === 0 && turn.prompt === undefined)
           : false,
-        turn.answer.map(({ event, index }) =>
+        answer.map(({ event, index }) =>
           h.div
             .key(`a${index}`)
-            .class("chat-text chat-answer max-w-prose text-14 text-ink")
+            .class("chat-text chat-answer text-ink")
             .children(Rich(h, event.text ?? "")),
         ),
         turn.after.map(({ event, index }) => After(h, id, event, index)),
@@ -470,7 +452,7 @@ const Prompt = (h: Html.H<AppMessage>, event: ChatEvent, index: number) =>
     : h.div
         .key(`p${index}`)
         .class(
-          "chat-prompt chat-user flex max-w-prose flex-col gap-1 border-l border-accent bg-here px-3 py-2",
+          "chat-prompt chat-user flex flex-col gap-1 border-l-2 border-accent bg-here px-4 py-3",
         )
         .children(
           h.span
@@ -479,7 +461,7 @@ const Prompt = (h: Html.H<AppMessage>, event: ChatEvent, index: number) =>
           Thumbs(h, event.images),
           (event.text ?? "") !== ""
             ? h.p
-                .class("text-14 font-medium text-strong whitespace-pre-wrap wrap-anywhere")
+                .class("chat-user-text font-medium text-strong whitespace-pre-wrap wrap-anywhere")
                 .children(event.text ?? "")
             : false,
         )
@@ -598,7 +580,7 @@ const WorkBody = (h: Html.H<AppMessage>, model: AppModel, id: string, turn: Turn
         out.push(
           h.div
             .key(`n${index}`)
-            .class("chat-narration max-w-prose text-13 text-muted")
+            .class("chat-narration text-13 text-muted")
             .children(Rich(h, event.text ?? "")),
         )
         break
@@ -613,7 +595,7 @@ const WorkBody = (h: Html.H<AppMessage>, model: AppModel, id: string, turn: Turn
               .children(event.seconds !== undefined ? `Thought for ${event.seconds}s` : "Thought"),
             () =>
               h.p
-                .class("chat-thinking max-w-prose text-13 text-muted italic", nestClass)
+                .class("chat-thinking text-13 text-muted italic", nestClass)
                 .children(event.text ?? ""),
           ),
         )
@@ -749,7 +731,7 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
         )
         .children(
           h.div
-            .class("chat-stream flex w-full max-w-chat flex-col gap-2 px-4 pt-4 pb-3")
+            .class("chat-stream chat-column flex w-full flex-col gap-2 pt-6 pb-4")
             .attr("aria-live", "polite")
             .children(
               // The chat opens on its newest page; scrolled to the top it reads the one before.
@@ -829,11 +811,11 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
                   ),
               ),
             () => TodoList(h, todos),
-            "todos-dock mx-4 max-w-chat flex-none border-t border-line pt-1",
+            "todos-dock chat-column w-full flex-none border-t border-line pt-1",
           )
         : false,
       h.form
-        .class("compose chat-compose relative max-w-chat flex-none px-4 pt-2 pb-3")
+        .class("compose chat-compose chat-column relative w-full flex-none pt-2 pb-3")
         .on("submit", AppMessage.SentChat({ id }), { preventDefault: true })
         .children(
           slash.length > 0 &&

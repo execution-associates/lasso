@@ -623,7 +623,8 @@
   background-color: var(--plate-deep);
 }
 
-.app[data-backdrop="whole"] :is(.rail, .rail-strip, .tabbar, .usage, .bar, .pane-strip, .pane-tabs) {
+.app[data-backdrop="whole"]
+  :is(.rail, .rail-strip, .tabbar, .usage, .bar, .pane-strip, .pane-tabs) {
   backdrop-filter: blur(4px);
 }
 
@@ -813,4 +814,188 @@
 
 :is(.chat-stream, .msgs) .msg:not(.msg-ask) {
   max-width: var(--chat-measure, 72ch);
+}
+
+/* An agent's chat is one centred reading column, as claude.ai's is: the stream,
+   the todos and the composer share its edges, and it is as wide as the
+   person's chat measure (Settings › Appearance › Text) at their chat size. */
+.chat-column {
+  max-width: calc(var(--chat-measure, 72ch) + 2.5rem);
+  margin-inline: auto;
+  padding-inline: 1.25rem;
+  font-size: var(--chat-size, 14px);
+}
+
+.chat-user-text {
+  font-size: inherit;
+}
+
+/* Markdown (ui/Prose.ts) laid out like claude.ai's chat: blocks a line apart,
+   lists marked and indented, code on a fill, links that look like links.
+   Everything is in em, so it follows the person's chat size. */
+.prose {
+  min-width: 0;
+}
+.prose > * + *,
+.prose li > * + *,
+.prose blockquote > * + * {
+  margin-top: 0.85em;
+}
+.prose :is(p, ul, ol, pre, blockquote, table, h1, h2, h3, h4, h5, h6) {
+  margin-bottom: 0;
+}
+.prose :is(ul, ol) {
+  padding-left: 1.6em;
+}
+.prose ul {
+  list-style: disc;
+}
+.prose ul ul {
+  list-style: circle;
+}
+.prose ol {
+  list-style: decimal;
+}
+.prose li {
+  padding-left: 0.2em;
+}
+.prose li + li {
+  margin-top: 0.4em;
+}
+.prose li::marker {
+  color: var(--muted);
+}
+.prose :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--white);
+  font-weight: 650;
+  line-height: 1.3;
+}
+.prose > :is(h1, h2, h3, h4, h5, h6):not(:first-child) {
+  margin-top: 1.4em;
+}
+.prose h1 {
+  font-size: 1.4em;
+}
+.prose h2 {
+  font-size: 1.22em;
+}
+.prose h3 {
+  font-size: 1.08em;
+}
+.prose :is(h4, h5, h6) {
+  font-size: 1em;
+}
+.prose strong {
+  color: var(--white);
+  font-weight: 650;
+}
+.prose em {
+  font-style: italic;
+}
+.prose del {
+  text-decoration: line-through;
+  opacity: 0.75;
+}
+.prose :not(pre) > code {
+  padding: 0.1em 0.38em;
+  border-radius: 0.3em;
+  background-color: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}
+.prose-link {
+  color: var(--peach);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 0.22em;
+  text-decoration-thickness: 1px;
+}
+.prose-link:hover {
+  text-decoration-color: currentColor;
+}
+.prose-link .glyph {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.3em;
+  vertical-align: -0.15em;
+}
+.prose-code {
+  position: relative;
+}
+.prose-code pre {
+  padding: 0.8em 1em;
+  border-radius: 0.45em;
+  background-color: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  font-size: 0.84em;
+  line-height: 1.55;
+  white-space: pre;
+  overflow-x: auto;
+}
+.prose-copy {
+  position: absolute;
+  top: 0.4em;
+  right: 0.4em;
+  display: grid;
+  place-items: center;
+  width: 1.9em;
+  height: 1.9em;
+  border-radius: 0.35em;
+  color: var(--muted);
+  background-color: var(--fill);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 120ms;
+}
+.prose-code:hover .prose-copy,
+.prose-copy:focus-visible,
+.prose-copy[data-copied] {
+  opacity: 1;
+}
+.prose-copy:hover {
+  color: var(--white);
+}
+.prose-copy[data-copied] {
+  color: var(--good);
+}
+@media (hover: none) {
+  .prose-copy {
+    opacity: 1;
+  }
+}
+.prose blockquote {
+  padding-left: 1em;
+  border-left: 2px solid var(--rule);
+  color: var(--muted);
+}
+.prose hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin-block: 1.4em;
+}
+.prose-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.prose-table table {
+  display: table;
+  border-collapse: collapse;
+  font-size: 0.92em;
+}
+.prose-table :is(th, td) {
+  padding: 0.4em 0.75em;
+  border: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+.prose-table th {
+  background-color: var(--fill);
+  color: var(--white);
+  font-weight: 600;
+}
+.prose img {
+  max-width: 100%;
+  border-radius: 0.4em;
 }
