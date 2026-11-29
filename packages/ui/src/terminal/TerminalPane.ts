@@ -136,6 +136,11 @@ export const AttachTerminal = Mount.makeStream(
               cursorBlink: true,
               scrollback: 5000,
               allowProposedApi: true,
+              // A program that asks for the kitty keyboard (Claude Code does;
+              // herdr-core hands its request to every viewer) gets keys it can
+              // tell apart: Ctrl+Enter ("send now" for a queued message) and
+              // Shift+Enter arrive as themselves, not as a plain Enter.
+              vtExtensions: { kittyKeyboard: true },
               allowTransparency: true,
               minimumContrastRatio: minimumContrast,
               theme: xtermColours(first),
