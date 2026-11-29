@@ -119,28 +119,28 @@ export const AgentRow = (
     mark: Mark(h, kind),
     title:
       (kids.length > 0 && !open) || project !== "" || pinned
-        ? h.span
-            .class("flex min-w-0 items-baseline gap-2")
-            .children(
-              h.span.class("min-w-0 truncate-1").children(title),
-              pinned &&
-                h.span
-                  .class("row-pin flex-none self-center text-muted [&_svg]:size-3")
-                  .attr("role", "img")
-                  .attr("title", "Pinned to the top")
-                  .attr("aria-label", "pinned")
-                  .children(Icon(h, "pin")),
-              kids.length > 0 &&
-                !open &&
-                Badge(h, String(kids.length), "outline", "row-kids").attr(
-                  "aria-label",
-                  `${kids.length} terminals`,
-                ),
-              project !== "" &&
-                h.span
-                  .class("row-project min-w-0 flex-none truncate-1 text-12 font-normal text-muted")
-                  .children(project),
-            )
+        ? h.span.class("flex min-w-0 items-baseline gap-2").children(
+            // The title keeps its width and the project takes what is left:
+            // a long project name never squeezes the title away.
+            h.span.class("min-w-0 max-w-full shrink-0 truncate-1").children(title),
+            pinned &&
+              h.span
+                .class("row-pin flex-none self-center text-muted [&_svg]:size-3")
+                .attr("role", "img")
+                .attr("title", "Pinned to the top")
+                .attr("aria-label", "pinned")
+                .children(Icon(h, "pin")),
+            kids.length > 0 &&
+              !open &&
+              Badge(h, String(kids.length), "outline", "row-kids").attr(
+                "aria-label",
+                `${kids.length} terminals`,
+              ),
+            project !== "" &&
+              h.span
+                .class("row-project min-w-0 shrink truncate-1 text-12 font-normal text-muted")
+                .children(project),
+          )
         : title,
     titleText: title,
     titleTone: asks ? "strong" : "ink",
