@@ -220,15 +220,31 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "read_transcript",
       description:
-        "An agent's Claude Code session as its transcript's records (Claude Code's JSONL, as written, long strings cut), a page at a time after a cursor; empty for the first page. A new session in the terminal starts again from its first record.",
+        "An agent's Claude Code session as its transcript's records (Claude Code's JSONL, as written, long strings cut), a page at a time after a cursor; empty for the first page. tail=1 reads the newest page at once from the end; before (a page's older) reads back. A new session in the terminal starts again from its first record.",
       method: "GET",
       path: "terminals/:address/transcript",
-      input: S.Struct({ address: S.String, after: optional(S.String) }),
-      run: async ({ address, after }) => {
+      input: S.Struct({
+        address: S.String,
+        after: optional(S.String),
+        tail: optional(
+          S.String.annotate({
+            description:
+              "1: the newest page at once, read from the file's end, with `older` to read back and `cursor` to follow on.",
+          }),
+        ),
+        before: optional(
+          S.String.annotate({
+            description: "A page's `older`: the page that ends just before it, for scrolling back.",
+          }),
+        ),
+      }),
+      run: async ({ address, after, tail, before }) => {
         const found = find(address)
         if (!found) throw new ActionError("no such terminal", 404)
         const session = await sessionOf(found)
         if (!session) throw new ActionError("no Claude Code session runs in that terminal", 409)
+        if (before) return deps.transcripts.before(session, before)
+        if (tail === "1" || tail === "true") return deps.transcripts.tail(session)
         return deps.transcripts.page(session, after ?? "")
       },
     }),

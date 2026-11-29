@@ -47,6 +47,11 @@ export interface TranscriptPage {
   readonly session: string
   /** Lines are left after this page. */
   readonly more: boolean
+  /**
+   * Where the page before this one ends (`<session>:<line>`, exclusive), for a
+   * tail or a backward read; null when this page starts at the first record.
+   */
+  readonly older?: string | null
 }
 
 /** The machine a terminal's address names, or null for this one. */
@@ -289,6 +294,112 @@ export class Transcripts {
       }
     }
     return { records, cursor: at(next), session: session.id, more: next <= file.lines }
+  }
+
+  /** A run of whole lines as records, in order; the line numbers they came from. */
+  private parseLines(session: Session, text: string, first: number) {
+    const parsed: Array<{ line: number; records: ReadonlyArray<unknown>; size: number }> = []
+    let line = first
+    for (const raw of text.split("\n")) {
+      if (raw.trim() !== "") {
+        try {
+          const value: unknown = JSON.parse(raw)
+          const records = (session.kind === "omp" ? ompToClaude(value) : [value]).map(elide)
+          parsed.push({
+            line,
+            records,
+            size: Math.min(raw.length, JSON.stringify(records).length),
+          })
+        } catch {
+          // A line that is not JSON carries nothing to show.
+        }
+      }
+      line += 1
+    }
+    return parsed
+  }
+
+  /**
+   * The newest records, read from the file's end at once rather than paged up
+   * from its first line: what a chat opens on. `cursor` follows on from the
+   * last whole line; `older` reads further back. A page holds at most
+   * `pageLines` lines and `pageBytes` of records, the newest kept.
+   */
+  async tail(session: Session): Promise<TranscriptPage> {
+    const at = (line: number) => `${session.id}:${line}`
+    const head = await this.read(session, 1, 1).catch(() => undefined)
+    if (!head || head.lines === 0) {
+      return { records: [], cursor: at(1), session: session.id, more: false, older: null }
+    }
+    return this.before(session, at(head.lines + 1), true)
+  }
+
+  /**
+   * The page that ends just before `before` (`<session>:<line>`, exclusive):
+   * scrolling a chat back. Its `older` reads on further back; its `cursor`,
+   * for a tail, is where following the file forward goes on.
+   */
+  async before(session: Session, before: string, following = false): Promise<TranscriptPage> {
+    const match = /^([A-Za-z0-9_-]{1,128}):(\d{1,9})$/.exec(before)
+    const at = (line: number) => `${session.id}:${line}`
+    if (!match || match[1] !== session.id) {
+      return { records: [], cursor: at(1), session: session.id, more: false, older: null }
+    }
+    let end = Number(match[2])
+    const start = Math.max(1, end - pageLines)
+    if (end <= start) {
+      return { records: [], cursor: at(end), session: session.id, more: false, older: null }
+    }
+    // Read the range forward. A line too long for herdr-core to hand over ends
+    // its read early: it is marked elided and the read goes on after it.
+    const lines: Array<{ line: number; records: ReadonlyArray<unknown>; size: number }> = []
+    let pos = start
+    while (pos < end) {
+      const file = await this.read(session, pos, end - pos).catch(() => undefined)
+      if (!file) break
+      const text = file.text
+      const whole = text.lastIndexOf("\n") + 1
+      const count = text.slice(0, whole).match(/\n/g)?.length ?? 0
+      lines.push(...this.parseLines(session, text.slice(0, Math.max(0, whole - 1)), pos))
+      pos += count
+      if (pos >= end) break
+      // Whole lines, but fewer than asked: herdr-core's own limit. Read on.
+      if (whole === text.length) {
+        if (count === 0) break
+        continue
+      }
+      if (following && pos === end - 1) {
+        // The last line, still being written: following picks it up next.
+        end = pos
+        break
+      }
+      if (count === 0) {
+        lines.push({
+          line: pos,
+          records: [{ type: "lasso-elided", line: pos, reason: "too long to read" }],
+          size: 0,
+        })
+        pos += 1
+      }
+    }
+    // Newest first until the page is full; then in order.
+    const kept: typeof lines = []
+    let bytes = 0
+    for (let at_ = lines.length - 1; at_ >= 0; at_ -= 1) {
+      const one = lines[at_]!
+      if (kept.length > 0 && bytes + one.size > pageBytes) break
+      kept.unshift(one)
+      bytes += one.size
+    }
+    const first = kept[0]?.line ?? start
+    const from = kept.length === lines.length ? start : first
+    return {
+      records: kept.flatMap((one) => one.records),
+      cursor: at(end),
+      session: session.id,
+      more: false,
+      older: from > 1 ? at(from) : null,
+    }
   }
 
   /**

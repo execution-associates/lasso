@@ -1,3 +1,4 @@
+import { Mount } from "@effect/ui"
 import { Html, Markdown, MarkdownParser } from "@effect/ui/html"
 import type { Terminal } from "@lasso/protocol"
 import { asksTrust, attention, botOf, idOf, permissionOf, questionOf } from "../domain/fleet.ts"
@@ -6,6 +7,7 @@ import type { ChatEvent, Todo } from "../domain/transcript.ts"
 import { runLine, type ToolKind, toolLabel, type Turn, turnsOf, workLine } from "../domain/turns.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
+import { WatchTop } from "../chat/ThreadPane.ts"
 import { AgentCard } from "../now/Cards.ts"
 import { agentRoute, href } from "../routes.ts"
 import { Icon, type IconName } from "../icons.ts"
@@ -673,6 +675,18 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
           .class("chat-stream flex w-full max-w-chat flex-col gap-2 px-4 pt-4 pb-3")
           .attr("aria-live", "polite")
           .children(
+            // The chat opens on its newest page; scrolled to the top it reads the one before.
+            transcript?.older
+              ? h.div
+                  .key(`earlier-${transcript.older}`)
+                  .class("chat-earlier self-center py-2 text-12 text-muted")
+                  .onMount(
+                    WatchTop().pipe(
+                      Mount.map(() => AppMessage.ReachedChatTop({ address: terminal.address })),
+                    ),
+                  )
+                  .children(transcript.loadingOlder ? "Loading earlier…" : "Earlier messages")
+              : false,
             transcript?.state === "absent"
               ? h.div
                   .class("chat-absent flex flex-col items-start gap-3 py-6")

@@ -30,6 +30,7 @@ import {
   LoadProviders,
   LoadSeen,
   LoadThreads,
+  LoadOlderTranscript,
   LoadTranscript,
   LoadUsage,
   InterruptTerminal,
@@ -1858,6 +1859,8 @@ export const App = Html.component({
         const same = held !== undefined && (was === null || now === null || was === now)
         const records = [...(same ? held.records : []), ...message.records].slice(-4000)
         const cwd = world.terminals.find((one) => one.address === message.address)?.cwd ?? null
+        // A first read (or a new session) is the newest page: it says where earlier ones are.
+        const older = same ? (held.older ?? null) : (message.older ?? null)
         return $.set(
           withWorld({
             transcripts: {
@@ -1867,6 +1870,40 @@ export const App = Html.component({
                 records,
                 events: chatOfRecords(records, cwd),
                 cursor: message.cursor,
+                older,
+              },
+            },
+          }),
+        )
+      }
+      case "ReachedChatTop": {
+        const held = world.transcripts[message.address]
+        if (!held?.older || held.loadingOlder) return model
+        return $.set(
+          withWorld({
+            transcripts: {
+              ...world.transcripts,
+              [message.address]: { ...held, loadingOlder: true },
+            },
+          }),
+        ).run(LoadOlderTranscript.make({ address: message.address, before: held.older }))
+      }
+      case "LoadedOlderTranscript": {
+        const held = world.transcripts[message.address]
+        // Only the page for where the chat begins now: another read (a new session) moved on.
+        if (!held || held.older !== message.before) return model
+        const records = [...message.records, ...held.records]
+        const cwd = world.terminals.find((one) => one.address === message.address)?.cwd ?? null
+        return $.set(
+          withWorld({
+            transcripts: {
+              ...world.transcripts,
+              [message.address]: {
+                ...held,
+                records,
+                events: chatOfRecords(records, cwd),
+                older: message.older,
+                loadingOlder: false,
               },
             },
           }),

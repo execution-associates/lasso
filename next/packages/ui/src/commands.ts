@@ -161,8 +161,26 @@ export const LoadTranscript = Command.make(
             records: read.value.records,
             cursor: read.value.cursor,
             from: after,
+            older: read.value.older ?? null,
           })
         : AppMessage.LostTranscript({ address, absent: read.absent })
+    }),
+)
+
+/** The page before what a chat shows: it was scrolled to its top. */
+export const LoadOlderTranscript = Command.make(
+  "app/LoadOlderTranscript",
+  { args: { address: Schema.String, before: Schema.String } },
+  ({ address, before }) =>
+    Effect.promise(async () => {
+      const read = await client.loadOlderTranscript(address, before)
+      return AppMessage.LoadedOlderTranscript({
+        address,
+        before,
+        records: read.ok ? read.value.records : [],
+        older: read.ok ? (read.value.older ?? null) : before,
+        failed: !read.ok,
+      })
     }),
 )
 

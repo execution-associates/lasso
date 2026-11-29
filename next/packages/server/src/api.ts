@@ -1131,10 +1131,17 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         "A parked agent's conversation, as read_transcript reads a running one's: a page of its transcript's records after a cursor. 409 when lasso did not keep its session.",
       method: "GET",
       path: "parked/:id/transcript",
-      input: S.Struct({ id: S.String, after: optional(S.String) }),
-      run: ({ id, after }) => {
+      input: S.Struct({
+        id: S.String,
+        after: optional(S.String),
+        tail: optional(S.String),
+        before: optional(S.String),
+      }),
+      run: ({ id, after, tail, before }) => {
         const session = deps.parked.sessionOf(Number(id))
         if (!session) throw new ActionError("lasso did not keep this agent's session", 409)
+        if (before) return deps.terminals.transcripts.before(session, before)
+        if (tail === "1" || tail === "true") return deps.terminals.transcripts.tail(session)
         return deps.terminals.transcripts.page(session, after ?? "")
       },
     }),

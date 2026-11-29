@@ -186,7 +186,18 @@ export const loadTranscript = (address: string, after: string) =>
       address.startsWith("parked:")
         ? `/api/parked/${address.slice("parked:".length)}`
         : `/api/terminals/${encodeURIComponent(address)}`
-    }/transcript${after === "" ? "" : `?after=${encodeURIComponent(after)}`}`,
+    }/transcript${after === "" ? "?tail=1" : `?after=${encodeURIComponent(after)}`}`,
+  )
+
+/** The page of a transcript before `before` (a page's `older`): a chat scrolled back. */
+export const loadOlderTranscript = (address: string, before: string) =>
+  read(Schema.decodeUnknownSync(TranscriptPage))(
+    "GET",
+    `${
+      address.startsWith("parked:")
+        ? `/api/parked/${address.slice("parked:".length)}`
+        : `/api/terminals/${encodeURIComponent(address)}`
+    }/transcript?before=${encodeURIComponent(before)}`,
   )
 
 /**

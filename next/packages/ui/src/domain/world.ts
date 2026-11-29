@@ -71,6 +71,13 @@ export const Transcript = Schema.Struct({
   records: Schema.Array(Schema.Unknown),
   events: Schema.Array(ChatEvent),
   cursor: Schema.String,
+  /**
+   * Where the records shown begin, to read further back from (a chat opens on
+   * the newest page); null or absent once the first record is shown.
+   */
+  older: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** An earlier page is on its way. */
+  loadingOlder: Schema.optionalKey(Schema.Boolean),
 })
 export type Transcript = typeof Transcript.Type
 
