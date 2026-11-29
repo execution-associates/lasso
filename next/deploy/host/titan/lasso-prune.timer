@@ -1,0 +1,16 @@
+[Unit]
+Description=Daily prune of stale lasso/herdr worktrees, scratch dirs and dev containers
+Documentation=file:%h/.local/bin/lasso-prune
+
+[Timer]
+# Daily, because the closed-agent gate is 1 day: on a weekly timer a closed
+# worktree could sit for 8, and at ~20 agent worktrees a day (each with a
+# ~1.9G dev container) that was the root disk's growth rate. A run with
+# nothing to do is ~20s of idle-class I/O. Persistent catches a day the host
+# was down, and the delay keeps it off the top of the hour.
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target
