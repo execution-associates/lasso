@@ -185,6 +185,8 @@ const ThreadsFaceProps = Schema.Struct({
   /** The bot's folder and machine, for its Files. */
   folder: Schema.String,
   machine: Schema.NullOr(Schema.String),
+  /** What fills the work beside the sidebar: the chat, or the bot's terminal (the `terminal` slot). */
+  view: Schema.optionalKey(Schema.Literals(["chat", "terminal"])),
 })
 
 const ThreadsFaceModel = Schema.Struct({
@@ -252,7 +254,8 @@ export const ThreadsFace = Html.component({
   events: ThreadsFaceEvents,
   restore: false,
   // The bot's own Claude Code session, as an agent's Chat shows it: the App's to draw.
-  slots: ["session"],
+  // Its terminal, the bot page's, fills the work in the Terminal view.
+  slots: ["session", "terminal"],
 }).make({
   init: ($) =>
     $.set({
@@ -481,289 +484,314 @@ export const ThreadsFace = Html.component({
       )
     }
 
-    return h.div.class("work chat relative flex min-h-0 flex-1 bg-plate").children(
-      open !== undefined
-        ? h.section
-            .class("chat-main flex min-h-0 min-w-0 flex-1 flex-col")
-            .attr("aria-label", titleOfThread(open))
-            .children(
-              head(open),
-              error,
-              ThreadPane(h, {
-                key: open.id,
-                props: {
-                  thread: open.id,
-                  bot,
-                  // Filed here, or talked over here: an ask's own thread draws its live card.
-                  asks: asks.filter(
-                    (ask) => ask.thread_id === open.id || ask.discussion_thread_id === open.id,
-                  ),
-                  running,
-                },
-                onEmit: { SettledAsk: ({ ask }) => ThreadsFaceMessage.SettledAskPane({ ask }) },
-              }),
-            )
-        : h.props.thread === null
-          ? // The session: what the bot asks pinned above its conversation, answerable here.
-            // One scrolling column: the asks, the conversation, the composer docked
-            // at its foot (app.css). Reversed, so it opens on the newest message.
-            h.section
-              .class(
-                "chat-main chat-session flex min-h-0 min-w-0 flex-1 flex-col-reverse overflow-y-auto",
-              )
-              .attr("aria-label", `${bot}'s session`)
-              .children(
-                h.div.class("session-column flex min-h-full min-w-0 flex-none flex-col").children(
+    const terminalView = h.props.view === "terminal"
+    return h.div
+      .class(
+        terminalView
+          ? "work bot-terminal relative flex min-h-0 min-w-0 flex-1 bg-plate"
+          : "work chat relative flex min-h-0 flex-1 bg-plate",
+      )
+      .children(
+        // The Terminal view: the bot's terminal beside the same sidebar. A thread
+        // picked there is a link to its route, which is the Chat view at that thread.
+        terminalView
+          ? h.slots.terminal
+          : open !== undefined
+            ? h.section
+                .class("chat-main flex min-h-0 min-w-0 flex-1 flex-col")
+                .attr("aria-label", titleOfThread(open))
+                .children(
+                  head(open),
                   error,
-                  openAsks.length > 0 &&
-                    h.div
-                      .class("session-asks flex flex-none flex-col gap-3 border-b border-line p-4")
-                      .attr(
-                        "aria-label",
-                        `${openAsks.length} ${openAsks.length === 1 ? "ask" : "asks"}`,
-                      )
-                      .children(
-                        openAsks.map((ask) =>
-                          AskCard(h, {
-                            key: ask.id,
-                            props: { ask, first: false, keyed: false, linked: false },
-                            onEmit: {
-                              Settled: ({ ask: settled }) =>
-                                ThreadsFaceMessage.SettledAskPane({ ask: settled }),
-                              OpenedAsk: () => undefined,
-                            },
-                          }),
-                        ),
+                  ThreadPane(h, {
+                    key: open.id,
+                    props: {
+                      thread: open.id,
+                      bot,
+                      // Filed here, or talked over here: an ask's own thread draws its live card.
+                      asks: asks.filter(
+                        (ask) => ask.thread_id === open.id || ask.discussion_thread_id === open.id,
                       ),
-                  h.div
-                    .class("session-chat flex min-w-0 flex-1 flex-col")
-                    .children(h.slots.session),
-                ),
-              )
-          : h.div.class("chat-main flex min-w-0 flex-1 flex-col").children(
-              error,
-              model.threads === null
-                ? h.div.class("chat-empty px-4 py-6").children(Loading(h, "Loading the threads…"))
-                : h.p.class("empty chat-empty px-4 py-6 text-13 text-muted").children([
-                    "That thread is not here: archived, or another bot's. ",
-                    h.a
-                      .class("underline decoration-faint underline-offset-4 hover:text-accent")
-                      .attr("href", href(botRoute(bot)))
-                      .children(`Back to ${bot}'s session`),
-                  ]),
-            ),
-      // The threads: from a tablet up, docked beside the chat while open (the
-      // chat narrows, nothing dims); a whole sheet on a phone.
-      RightSidebar(h, {
-        shown: threadsOpen,
-        label: `${bot}'s threads`,
-        hook: "threads-open",
-        tabs: [
-          { id: "threads", label: "Threads", icon: "threads" },
-          { id: "files", label: "Files", icon: "folder" },
-        ],
-        active: h.props.tab,
-        width: h.props.width,
-        dragging: h.props.dragging,
-        picked: (tab) =>
-          ThreadsFaceMessage.SidebarOp({
-            op: "tab",
-            tab: tab === "threads" ? "threads" : "files",
-            value: 0,
-          }),
-        close: ThreadsFaceMessage.ClickedToggleThreads(),
-        dragStart: ThreadsFaceMessage.SidebarOp({ op: "start", tab: null, value: 0 }),
-        dragTo: (width) => ThreadsFaceMessage.SidebarOp({ op: "drag", tab: null, value: width }),
-        dragEnd: ThreadsFaceMessage.SidebarOp({ op: "end", tab: null, value: 0 }),
-        reset: ThreadsFaceMessage.SidebarOp({ op: "reset", tab: null, value: 0 }),
-        nudge: (by) => ThreadsFaceMessage.SidebarOp({ op: "nudge", tab: null, value: by }),
-        content:
-          h.props.tab === "files"
-            ? FilesFace(h, {
-                key: `files-${bot}`,
-                props: { host: h.props.machine, root: h.props.folder, request: null },
-                onEmit: { OpenedImage: ({ src }) => ThreadsFaceMessage.ClickedFileImage({ src }) },
-              })
-            : h.div.class("threads-tab flex min-h-0 flex-1 flex-col").children(
-                h.div.class("threads-head", bandClass, "gap-2 pl-2 pr-2").children(
-                  Button(h, {
-                    kind: "quiet",
-                    label: [Icon(h, "plus"), "New thread"],
-                    hook: "threads-new",
-                  })
-                    .attr("title", "New thread")
-                    .disabled(model.busy)
-                    .on("click", ThreadsFaceMessage.ClickedNew()),
-                ),
-                List(
-                  h,
-                  { divided: true, hook: "threads-list min-h-0 flex-1 overflow-y-auto" },
-                  threads.length === 0 &&
-                    (model.threads === null
-                      ? h.li
-                          .class("threads-loading px-page")
-                          .children(Skeleton(h, { label: "Loading the threads…", rows: 3 }))
-                      : h.li
-                          .class("threads-empty px-page py-3 text-13 text-muted")
-                          .children("No threads yet.")),
-                  ...threads.map((thread) => {
-                    const asked = asking(thread)
-                    const seen = model.activity[thread.id]
-                    const on = thread.id === open?.id
-                    const naming = model.naming.includes(thread.id)
-                    // Renamed in place: Enter saves, Escape puts it back.
-                    if (model.renaming?.id === thread.id && model.renaming.where === "row") {
-                      return h.li
-                        .key(thread.id)
-                        .class("row thread thread-renaming px-page py-1")
-                        .children(
-                          h.form
-                            .class("flex items-center")
-                            .on("submit", ThreadsFaceMessage.SubmittedRename(), {
-                              preventDefault: true,
-                            })
-                            .children(
-                              h.input
-                                .class(fieldClass("thread-rename flex-1"))
-                                .attr("aria-label", `New title for ${titleOfThread(thread)}`)
-                                .attr("maxlength", "120")
-                                .attr("autofocus", "")
-                                .value(model.renaming.title)
-                                .on("input", ({ value }) =>
-                                  ThreadsFaceMessage.UpdatedRename({ value }),
-                                )
-                                .on("keydown", ({ key }) =>
-                                  key === "Escape"
-                                    ? ThreadsFaceMessage.ClickedCancelRename()
-                                    : undefined,
-                                ),
-                            ),
-                        )
-                    }
-                    return Row(h, {
-                      context: (x, y) =>
-                        ThreadsFaceMessage.OpenedThreadMenu({ id: thread.id, x, y }),
-                      key: thread.id,
-                      href: href(threadRoute(bot, thread.id)),
-                      inset: "page",
-                      here: on,
-                      hook: cx("thread", on && "thread-on", asked !== undefined && "thread-unread"),
-                      ...(asked !== undefined ? { mark: Mark(h, "needs-you") } : {}),
-                      title: h.span
-                        .on("dblclick", ThreadsFaceMessage.DoubleClickedThread({ id: thread.id }))
-                        .children(titleOfThread(thread)),
-                      titleText: titleOfThread(thread),
-                      titleTone: on || asked !== undefined ? "strong" : "ink",
-                      second: h.span
-                        .class("thread-last")
-                        .attr("aria-busy", naming ? "true" : undefined)
-                        .children(
-                          naming
-                            ? h.span.class("thread-naming text-muted").children("Naming…")
-                            : asked !== undefined
-                              ? [
-                                  h.span.class("thread-asks text-accent").children("Asks you: "),
-                                  asked.question,
-                                ]
-                              : seen !== undefined
-                                ? plain(seen.text)
-                                : "",
-                        ),
-                      secondTone: "muted",
-                      meta: h.span
-                        .class("thread-time")
-                        .children(ago(now, seen?.at ?? Date.parse(thread.created_at))),
-                    })
+                      running,
+                    },
+                    onEmit: { SettledAsk: ({ ask }) => ThreadsFaceMessage.SettledAskPane({ ask }) },
                   }),
-                ),
-                // The bot's open asks at the foot, one card at a time: a swipe, a
-                // trackpad's two-finger swipe or the dots move along; answerable here.
-                pending.length > 0 &&
-                  h.section
-                    .class(
-                      "threads-asks flex max-h-1/3 flex-none flex-col overflow-y-auto border-t border-line",
-                    )
-                    .attr("aria-label", `${bot}'s asks`)
-                    .children(
-                      h.div.class("flex items-center gap-2 px-page pt-2").children(
-                        h.h3.class("min-w-0 flex-1 text-12 font-medium text-ink").children("Asks"),
-                        h.span
-                          .class("threads-asks-at font-mono text-12 tabular text-muted")
-                          .attr("aria-live", "polite")
-                          .children(`${askAt + 1} of ${pending.length}`),
+                )
+            : h.props.thread === null
+              ? // The session: what the bot asks pinned above its conversation, answerable here.
+                // One scrolling column: the asks, the conversation, the composer docked
+                // at its foot (app.css). Reversed, so it opens on the newest message.
+                h.section
+                  .class(
+                    "chat-main chat-session flex min-h-0 min-w-0 flex-1 flex-col-reverse overflow-y-auto",
+                  )
+                  .attr("aria-label", `${bot}'s session`)
+                  .children(
+                    h.div
+                      .class("session-column flex min-h-full min-w-0 flex-none flex-col")
+                      .children(
+                        error,
+                        openAsks.length > 0 &&
+                          h.div
+                            .class(
+                              "session-asks flex flex-none flex-col gap-3 border-b border-line p-4",
+                            )
+                            .attr(
+                              "aria-label",
+                              `${openAsks.length} ${openAsks.length === 1 ? "ask" : "asks"}`,
+                            )
+                            .children(
+                              openAsks.map((ask) =>
+                                AskCard(h, {
+                                  key: ask.id,
+                                  props: { ask, first: false, keyed: false, linked: false },
+                                  onEmit: {
+                                    Settled: ({ ask: settled }) =>
+                                      ThreadsFaceMessage.SettledAskPane({ ask: settled }),
+                                    OpenedAsk: () => undefined,
+                                  },
+                                }),
+                              ),
+                            ),
+                        h.div
+                          .class("session-chat flex min-w-0 flex-1 flex-col")
+                          .children(h.slots.session),
                       ),
-                      h.div
-                        .class("threads-asks-slide carousel overflow-hidden overscroll-x-none")
-                        .attr("aria-roledescription", "carousel")
-                        .onMount(
-                          InboxCarousel({ index: askAt }).pipe(
-                            Mount.map((to) => ThreadsFaceMessage.WentAsk({ to })),
+                  )
+              : h.div.class("chat-main flex min-w-0 flex-1 flex-col").children(
+                  error,
+                  model.threads === null
+                    ? h.div
+                        .class("chat-empty px-4 py-6")
+                        .children(Loading(h, "Loading the threads…"))
+                    : h.p.class("empty chat-empty px-4 py-6 text-13 text-muted").children([
+                        "That thread is not here: archived, or another bot's. ",
+                        h.a
+                          .class("underline decoration-faint underline-offset-4 hover:text-accent")
+                          .attr("href", href(botRoute(bot)))
+                          .children(`Back to ${bot}'s session`),
+                      ]),
+                ),
+        // The threads: from a tablet up, docked beside the chat while open (the
+        // chat narrows, nothing dims); a whole sheet on a phone.
+        RightSidebar(h, {
+          shown: threadsOpen,
+          label: `${bot}'s threads`,
+          hook: "threads-open",
+          tabs: [
+            { id: "threads", label: "Threads", icon: "threads" },
+            { id: "files", label: "Files", icon: "folder" },
+          ],
+          active: h.props.tab,
+          width: h.props.width,
+          dragging: h.props.dragging,
+          picked: (tab) =>
+            ThreadsFaceMessage.SidebarOp({
+              op: "tab",
+              tab: tab === "threads" ? "threads" : "files",
+              value: 0,
+            }),
+          close: ThreadsFaceMessage.ClickedToggleThreads(),
+          dragStart: ThreadsFaceMessage.SidebarOp({ op: "start", tab: null, value: 0 }),
+          dragTo: (width) => ThreadsFaceMessage.SidebarOp({ op: "drag", tab: null, value: width }),
+          dragEnd: ThreadsFaceMessage.SidebarOp({ op: "end", tab: null, value: 0 }),
+          reset: ThreadsFaceMessage.SidebarOp({ op: "reset", tab: null, value: 0 }),
+          nudge: (by) => ThreadsFaceMessage.SidebarOp({ op: "nudge", tab: null, value: by }),
+          content:
+            h.props.tab === "files"
+              ? FilesFace(h, {
+                  key: `files-${bot}`,
+                  props: { host: h.props.machine, root: h.props.folder, request: null },
+                  onEmit: {
+                    OpenedImage: ({ src }) => ThreadsFaceMessage.ClickedFileImage({ src }),
+                  },
+                })
+              : h.div.class("threads-tab flex min-h-0 flex-1 flex-col").children(
+                  h.div.class("threads-head", bandClass, "gap-2 pl-2 pr-2").children(
+                    Button(h, {
+                      kind: "quiet",
+                      label: [Icon(h, "plus"), "New thread"],
+                      hook: "threads-new",
+                    })
+                      .attr("title", "New thread")
+                      .disabled(model.busy)
+                      .on("click", ThreadsFaceMessage.ClickedNew()),
+                  ),
+                  List(
+                    h,
+                    { divided: true, hook: "threads-list min-h-0 flex-1 overflow-y-auto" },
+                    threads.length === 0 &&
+                      (model.threads === null
+                        ? h.li
+                            .class("threads-loading px-page")
+                            .children(Skeleton(h, { label: "Loading the threads…", rows: 3 }))
+                        : h.li
+                            .class("threads-empty px-page py-3 text-13 text-muted")
+                            .children("No threads yet.")),
+                    ...threads.map((thread) => {
+                      const asked = asking(thread)
+                      const seen = model.activity[thread.id]
+                      const on = thread.id === open?.id
+                      const naming = model.naming.includes(thread.id)
+                      // Renamed in place: Enter saves, Escape puts it back.
+                      if (model.renaming?.id === thread.id && model.renaming.where === "row") {
+                        return h.li
+                          .key(thread.id)
+                          .class("row thread thread-renaming px-page py-1")
+                          .children(
+                            h.form
+                              .class("flex items-center")
+                              .on("submit", ThreadsFaceMessage.SubmittedRename(), {
+                                preventDefault: true,
+                              })
+                              .children(
+                                h.input
+                                  .class(fieldClass("thread-rename flex-1"))
+                                  .attr("aria-label", `New title for ${titleOfThread(thread)}`)
+                                  .attr("maxlength", "120")
+                                  .attr("autofocus", "")
+                                  .value(model.renaming.title)
+                                  .on("input", ({ value }) =>
+                                    ThreadsFaceMessage.UpdatedRename({ value }),
+                                  )
+                                  .on("keydown", ({ key }) =>
+                                    key === "Escape"
+                                      ? ThreadsFaceMessage.ClickedCancelRename()
+                                      : undefined,
+                                  ),
+                              ),
+                          )
+                      }
+                      return Row(h, {
+                        context: (x, y) =>
+                          ThreadsFaceMessage.OpenedThreadMenu({ id: thread.id, x, y }),
+                        key: thread.id,
+                        href: href(threadRoute(bot, thread.id)),
+                        inset: "page",
+                        here: on,
+                        hook: cx(
+                          "thread",
+                          on && "thread-on",
+                          asked !== undefined && "thread-unread",
+                        ),
+                        ...(asked !== undefined ? { mark: Mark(h, "needs-you") } : {}),
+                        title: h.span
+                          .on("dblclick", ThreadsFaceMessage.DoubleClickedThread({ id: thread.id }))
+                          .children(titleOfThread(thread)),
+                        titleText: titleOfThread(thread),
+                        titleTone: on || asked !== undefined ? "strong" : "ink",
+                        second: h.span
+                          .class("thread-last")
+                          .attr("aria-busy", naming ? "true" : undefined)
+                          .children(
+                            naming
+                              ? h.span.class("thread-naming text-muted").children("Naming…")
+                              : asked !== undefined
+                                ? [
+                                    h.span.class("thread-asks text-accent").children("Asks you: "),
+                                    asked.question,
+                                  ]
+                                : seen !== undefined
+                                  ? plain(seen.text)
+                                  : "",
                           ),
-                        )
-                        .children(
-                          h.div.class("threads-asks-strip flex items-start touch-pan-y").children(
-                            pending.map((ask, index) =>
-                              h.div
-                                .key(ask.id)
-                                .class("min-w-0 flex-none basis-full p-3")
-                                .attr("role", "group")
-                                .attr("aria-roledescription", "card")
-                                .attr("aria-label", `${index + 1} of ${pending.length}`)
-                                .attr("aria-hidden", index === askAt ? undefined : "true")
-                                .children(
-                                  AskCard(h, {
-                                    key: `carousel-${ask.id}`,
-                                    props: {
-                                      ask,
-                                      first: false,
-                                      keyed: false,
-                                      linked: false,
-                                      compact: true,
-                                    },
-                                    onEmit: {
-                                      Settled: ({ ask: settled }) =>
-                                        ThreadsFaceMessage.SettledAskPane({ ask: settled }),
-                                      OpenedAsk: () =>
-                                        ThreadsFaceMessage.ClickedAsk({ id: ask.id }),
-                                    },
-                                  }),
-                                ),
+                        secondTone: "muted",
+                        meta: h.span
+                          .class("thread-time")
+                          .children(ago(now, seen?.at ?? Date.parse(thread.created_at))),
+                      })
+                    }),
+                  ),
+                  // The bot's open asks at the foot, one card at a time: a swipe, a
+                  // trackpad's two-finger swipe or the dots move along; answerable here.
+                  pending.length > 0 &&
+                    h.section
+                      .class(
+                        "threads-asks flex max-h-1/3 flex-none flex-col overflow-y-auto border-t border-line",
+                      )
+                      .attr("aria-label", `${bot}'s asks`)
+                      .children(
+                        h.div.class("flex items-center gap-2 px-page pt-2").children(
+                          h.h3
+                            .class("min-w-0 flex-1 text-12 font-medium text-ink")
+                            .children("Asks"),
+                          h.span
+                            .class("threads-asks-at font-mono text-12 tabular text-muted")
+                            .attr("aria-live", "polite")
+                            .children(`${askAt + 1} of ${pending.length}`),
+                        ),
+                        h.div
+                          .class("threads-asks-slide carousel overflow-hidden overscroll-x-none")
+                          .attr("aria-roledescription", "carousel")
+                          .onMount(
+                            InboxCarousel({ index: askAt }).pipe(
+                              Mount.map((to) => ThreadsFaceMessage.WentAsk({ to })),
+                            ),
+                          )
+                          .children(
+                            h.div.class("threads-asks-strip flex items-start touch-pan-y").children(
+                              pending.map((ask, index) =>
+                                h.div
+                                  .key(ask.id)
+                                  .class("min-w-0 flex-none basis-full p-3")
+                                  .attr("role", "group")
+                                  .attr("aria-roledescription", "card")
+                                  .attr("aria-label", `${index + 1} of ${pending.length}`)
+                                  .attr("aria-hidden", index === askAt ? undefined : "true")
+                                  .children(
+                                    AskCard(h, {
+                                      key: `carousel-${ask.id}`,
+                                      props: {
+                                        ask,
+                                        first: false,
+                                        keyed: false,
+                                        linked: false,
+                                        compact: true,
+                                      },
+                                      onEmit: {
+                                        Settled: ({ ask: settled }) =>
+                                          ThreadsFaceMessage.SettledAskPane({ ask: settled }),
+                                        OpenedAsk: () =>
+                                          ThreadsFaceMessage.ClickedAsk({ id: ask.id }),
+                                      },
+                                    }),
+                                  ),
+                              ),
                             ),
                           ),
-                        ),
-                      pending.length > 1 &&
-                        h.div.class("flex items-center justify-center gap-1 pb-2").children(
-                          pending.map((ask, index) =>
-                            h.button
-                              .key(`dot-${ask.id}`)
-                              .class(
-                                "size-2 cursor-pointer rounded-full",
-                                index === askAt ? "bg-strong" : "bg-badge hover:bg-muted",
-                              )
-                              .attr("type", "button")
-                              .attr("aria-label", `Ask ${index + 1}`)
-                              .attr("aria-current", index === askAt ? "true" : undefined)
-                              .on("click", ThreadsFaceMessage.WentAsk({ to: index })),
+                        pending.length > 1 &&
+                          h.div.class("flex items-center justify-center gap-1 pb-2").children(
+                            pending.map((ask, index) =>
+                              h.button
+                                .key(`dot-${ask.id}`)
+                                .class(
+                                  "size-2 cursor-pointer rounded-full",
+                                  index === askAt ? "bg-strong" : "bg-badge hover:bg-muted",
+                                )
+                                .attr("type", "button")
+                                .attr("aria-label", `Ask ${index + 1}`)
+                                .attr("aria-current", index === askAt ? "true" : undefined)
+                                .on("click", ThreadsFaceMessage.WentAsk({ to: index })),
+                            ),
                           ),
-                        ),
-                    ),
-              ),
-      }),
-      // A thread row's menu: rename it here, have the naming model name it, or archive it.
-      model.menu !== null &&
-        RowMenu(h, {
-          key: `thread-menu-${model.menu.n}`,
-          x: model.menu.x,
-          y: model.menu.y,
-          label: "Thread",
-          items: [
-            { id: "rename", label: "Rename…", danger: false },
-            { id: "name", label: "Name with AI", danger: false },
-            { id: "archive", label: "Archive", danger: false, apart: true },
-          ],
-          onChose: (value) => ThreadsFaceMessage.ChoseThreadMenu({ value }),
-          onDismissed: ThreadsFaceMessage.ClosedThreadMenu(),
+                      ),
+                ),
         }),
-    )
+        // A thread row's menu: rename it here, have the naming model name it, or archive it.
+        model.menu !== null &&
+          RowMenu(h, {
+            key: `thread-menu-${model.menu.n}`,
+            x: model.menu.x,
+            y: model.menu.y,
+            label: "Thread",
+            items: [
+              { id: "rename", label: "Rename…", danger: false },
+              { id: "name", label: "Name with AI", danger: false },
+              { id: "archive", label: "Archive", danger: false, apart: true },
+            ],
+            onChose: (value) => ThreadsFaceMessage.ChoseThreadMenu({ value }),
+            onDismissed: ThreadsFaceMessage.ClosedThreadMenu(),
+          }),
+      )
   },
 })
