@@ -32,6 +32,12 @@ export const MenuItem = Schema.Struct({
   checked: Schema.optional(Schema.Boolean),
   /** Set the item apart with a rule above it, without the danger colour. */
   apart: Schema.optional(Schema.Boolean),
+  /**
+   * A link: drawn as a real `<a>` in a new tab, so a tap, click or Enter
+   * follows it natively. A window opened later, from a message, is one iOS
+   * blocks (the home-screen app above all).
+   */
+  href: Schema.optional(Schema.String),
 })
 export type MenuItem = typeof MenuItem.Type
 
@@ -121,9 +127,19 @@ export const RowMenu = <Msg>(h: Html.H<Msg>, options: RowMenuOptions<Msg>) => {
                 const radio = item.checked !== undefined
                 const element = h.div.key(item.id).class(...itemClass(item))
                 return (
-                  radio
-                    ? menu.radioItem({ element, value: item.id })
-                    : menu.item({ element, value: item.id })
+                  item.href !== undefined
+                    ? menu.linkItem({
+                        element: h.a
+                          .key(item.id)
+                          .class(...itemClass(item))
+                          .attr("href", item.href)
+                          .attr("target", "_blank")
+                          .attr("rel", "noopener noreferrer"),
+                        value: item.id,
+                      })
+                    : radio
+                      ? menu.radioItem({ element, value: item.id })
+                      : menu.item({ element, value: item.id })
                 ).children(
                   item.icon !== undefined && Icon(h, item.icon as IconName),
                   h.span.class("menu-item-label min-w-0 flex-1 truncate-1").children(item.label),

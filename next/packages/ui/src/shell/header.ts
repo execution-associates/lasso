@@ -21,7 +21,8 @@ export const agentOverflow = (model: AppModel, terminal: Terminal): ReadonlyArra
   const order = [
     ...(typeof model.remote[terminal.address] === "string" ? ["remote"] : []),
     ...((model.world.changes[terminal.address]?.files.length ?? 0) > 0 ? ["changes"] : []),
-    ...(parentOf(terminal) === undefined ? ["split"] : []),
+    // A phone has no terminal, so nothing to split beside.
+    ...(parentOf(terminal) === undefined && !model.narrow ? ["split"] : []),
   ]
   // Between a phone and a wide window the link and Changes fold; Split folds on a phone.
   const folds = { wide: [], medium: ["remote", "changes"], narrow: order }
