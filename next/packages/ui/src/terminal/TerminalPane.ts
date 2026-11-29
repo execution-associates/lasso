@@ -12,6 +12,7 @@ import {
   uploadPaste,
   writeClipboard,
 } from "./clipboard.ts"
+import { installKittyPlaceholders } from "./kittyPlaceholders.ts"
 import { installKittyPlacementTracking } from "./kittyPlacements.ts"
 
 /**
@@ -143,6 +144,11 @@ export const AttachTerminal = Mount.makeStream(
             // per placement that the addon does not keep (kittyPlacements.ts).
             if (!installKittyPlacementTracking(images, term)) {
               console.warn("kitty placement tracking is off: the image addon has changed shape")
+            }
+            // Pictures drawn with kitty's Unicode placeholders (Claude Code's
+            // inline images), which the addon does not draw (kittyPlaceholders.ts).
+            if (!installKittyPlaceholders(images, term)) {
+              console.warn("kitty placeholders are off: the image addon has changed shape")
             }
             term.attachCustomKeyEventHandler((event) => !isLassoKey(event))
             // The clipboard as today's lasso has it: a program's OSC 52 write
