@@ -569,7 +569,8 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   lastKind: null,
   focusCard: 0,
   expanded: {},
-  threadsOpen: false,
+  // Beside the chat by default; a phone starts with the sheet shut (ChangedNarrow).
+  threadsOpen: true,
   folded: {},
   help: false,
   agentOrder: "priority",
@@ -914,7 +915,9 @@ export const App = Html.component({
           route,
           menu: null,
           palette: false,
-          threadsOpen: false,
+          // Beside the chat the Threads panel stays as the person left it; on a
+          // phone it is a sheet over the chat, so picking a thread closes it.
+          threadsOpen: model.threadsOpen && !model.narrow,
           help: false,
           inbox: false,
         }
@@ -942,7 +945,11 @@ export const App = Html.component({
       case "Ticked":
         return $.set({ ...model, now: message.now })
       case "ChangedNarrow":
-        return $.set({ ...model, narrow: message.narrow })
+        return $.set({
+          ...model,
+          narrow: message.narrow,
+          threadsOpen: message.narrow ? false : model.threadsOpen,
+        })
       case "ChangedWide":
         return $.set(
           message.at === "1440"

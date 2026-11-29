@@ -212,7 +212,8 @@ export const ThreadsFace = Html.component({
       const made = $.evolve({ busy: false, threads: (threads) => upsert(threads, thread) }).run(
         go(threadRoute($.props.bot, thread.id)),
       )
-      return $.props.threadsOpen ? made.emit(ThreadsFaceEvents.ToggledThreads()) : made
+      // The route change closes the phone's sheet; a docked panel stays open.
+      return made
     },
     FailedCreateThread: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     ClickedRename: ($) => {
@@ -432,8 +433,8 @@ export const ThreadsFace = Html.component({
                     ],
               ),
             ),
-      // The threads: always beside the chat from 1200px; from a tablet up, docked
-      // beside it when opened (the chat narrows, nothing dims); a whole sheet on a phone.
+      // The threads: from a tablet up, docked beside the chat while open (the
+      // chat narrows, nothing dims); a whole sheet on a phone.
       h.aside
         .class(
           // Its own solid ground (app.css), never the see-through plate.
@@ -441,20 +442,12 @@ export const ThreadsFace = Html.component({
           threadsOpen
             ? "threads-open flex max-md:absolute max-md:inset-0 max-md:z-20 max-md:w-full max-md:border-l-0"
             : "hidden",
-          "lg:flex",
         )
         .attr("aria-label", `${bot}'s threads`)
         .children(
-          // A phone's sheet covers the header's toggle, so it has its own way back;
-          // beside the chat, the header's Threads button opens and closes it.
+          // New thread first; its close in the corner, as the header's Threads
+          // button also does (and the only way back on a phone, whose sheet covers it).
           h.div.class("threads-head", bandClass, "gap-2 pl-2 pr-2").children(
-            Button(h, {
-              kind: "quiet",
-              label: [Icon(h, "left"), "Chat"],
-              hook: "threads-close md:hidden",
-              ariaLabel: "Back to chat",
-            }).on("click", ThreadsFaceMessage.ClickedToggleThreads()),
-            h.span.class("flex-1").attr("aria-hidden", "true"),
             Button(h, {
               kind: "quiet",
               label: [Icon(h, "plus"), "New thread"],
@@ -463,6 +456,15 @@ export const ThreadsFace = Html.component({
               .attr("title", "New thread")
               .disabled(model.busy)
               .on("click", ThreadsFaceMessage.ClickedNew()),
+            h.span.class("flex-1").attr("aria-hidden", "true"),
+            Button(h, {
+              kind: "icon",
+              icon: "close",
+              hook: "threads-close",
+              ariaLabel: "Close threads",
+            })
+              .attr("title", "Close threads")
+              .on("click", ThreadsFaceMessage.ClickedToggleThreads()),
           ),
           List(
             h,
