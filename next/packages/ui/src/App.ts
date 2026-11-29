@@ -1715,7 +1715,14 @@ export const App = Html.component({
       case "WentInbox": {
         const count = waiting(shownWorld(model)).length
         const from = Math.min(model.focusCard, Math.max(0, count - 1))
-        const to = message._tag === "WentInbox" ? message.to : from + message.by
+        // A step past either end wraps, as the looping carousel's drag does:
+        // back from the first card is the last one.
+        const to =
+          message._tag === "WentInbox"
+            ? message.to
+            : count > 0
+              ? (((from + message.by) % count) + count) % count
+              : 0
         return $.set({ ...model, focusCard: Math.max(0, Math.min(count - 1, to)) })
       }
       case "ToggledAgentOrder": {
