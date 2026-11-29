@@ -150,7 +150,7 @@ export interface FnoxPlace {
 interface Toml {
   default_provider?: unknown
   providers?: Record<string, { type?: unknown; recipients?: unknown; key_file?: unknown }>
-  secrets?: Record<string, { provider?: unknown }>
+  secrets?: Record<string, { provider?: unknown; value?: unknown }>
 }
 
 // A terminal colour code, which fnox's errors carry.
@@ -215,7 +215,7 @@ export class BotEnvironment {
     await this.place.writeStore(storeFile(await this.recipient()))
   }
 
-  /** Every entry of the store, by name, with no value. */
+  /** Every entry of the store, by name; a value only for one that is not secret. */
   async list(): Promise<ReadonlyArray<BotEnvEntry>> {
     if (!(await this.exists())) return []
     const toml = await this.toml()
@@ -234,7 +234,11 @@ export class BotEnvironment {
         const named = toml.secrets?.[name]?.provider
         const provider = typeof named === "string" ? named : fallback
         const type = provider ? toml.providers?.[provider]?.type : undefined
-        return { name, secret: type !== "plain", provider }
+        const value = toml.secrets?.[name]?.value
+        // A plain provider keeps the value in fnox.toml as written: nothing to hide.
+        return type === "plain" && typeof value === "string"
+          ? { name, secret: false, provider, value }
+          : { name, secret: type !== "plain", provider }
       })
   }
 

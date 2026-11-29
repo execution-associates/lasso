@@ -59,7 +59,8 @@ test.skipIf(!fnox)("a store lasso makes keeps secrets encrypted to the bot's own
   expect((await stat(join(folder, "fnox.toml"))).mode & 0o777).toBe(0o600)
   expect(await env.list()).toEqual([
     { name: "ISB_TOKEN", secret: true, provider: "lasso" },
-    { name: "MODE", secret: false, provider: "plain" },
+    // A plain value is shown; a secret never is.
+    { name: "MODE", secret: false, provider: "plain", value: "quiet" },
   ])
   expect(await env.get("ISB_TOKEN")).toBe("s3cret value")
   // A value that was plain becomes a secret when it is set again as one.

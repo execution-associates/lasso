@@ -214,6 +214,8 @@ export const BotEnvEntry = Schema.Struct({
   secret: Schema.Boolean,
   /** The fnox provider that holds it, by name, when the store says. */
   provider: Schema.NullOr(Schema.String),
+  /** The value of an entry that is not secret (a `plain` provider's, kept in fnox.toml as written). */
+  value: Schema.optionalKey(Schema.String),
 })
 export type BotEnvEntry = typeof BotEnvEntry.Type
 
