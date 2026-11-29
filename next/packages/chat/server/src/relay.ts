@@ -80,9 +80,9 @@ const descriptions: Record<BotToolName, string> = {
     "Read the earlier messages of the thread a message came from. Pass that message's thread_id and reply_token.",
   job_list: "List your own jobs: the prompts Chat hands you on a schedule, and your watches.",
   job_create:
-    'Make a job: a prompt you are handed on a cron schedule, as an event="job". With a command it is a watch: the command runs on the schedule and you hear of it only when it prints something or fails. time_zone is required.',
+    'Make a job: a prompt you are handed on a cron schedule, or once at once_at (a one-off: a reminder for a date), as an event="job". With a command it is a watch: the command runs on the schedule and you hear of it only when it prints something or fails. time_zone is required.',
   job_update:
-    "Change one of your own jobs, by id or name: its prompt, schedule, zone, command or enabled.",
+    "Change one of your own jobs, by id or name: its prompt, schedule (cron or once_at; setting one clears the other), zone, command or enabled.",
   job_delete: "Delete one of your own jobs, by id or name.",
 }
 

@@ -1,7 +1,7 @@
 export { createAdmin } from "./admin.ts"
 export { type App, type AppOptions, createApp } from "./app.ts"
 export { migrate, openDatabase, SCHEMA_VERSION } from "./db.ts"
-export { CronError, nextFire, nextFires, parseCron } from "./cron.ts"
+export { CronError, datedCronAt, nextFire, nextFires, parseCron } from "./cron.ts"
 export { ApiError } from "./errors.ts"
 export { safeName, sniff } from "./files.ts"
 export { cleanAttr, hashToken, neutralizeBody } from "./ids.ts"

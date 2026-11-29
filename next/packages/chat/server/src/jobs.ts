@@ -12,7 +12,7 @@ import { CronError, nextFire, nextFires, parseCron } from "./cron.ts"
 import { ApiError, invalid, notFound, unauthorized } from "./errors.ts"
 import { cleanAttr, cleanText, hashToken, neutralizeBody, newId, newToken } from "./ids.ts"
 import type { BotEventRow, Store, StoreOptions } from "./store.ts"
-import { isZone, stampOf } from "./tz.ts"
+import { instantsOf, isZone, stampOf } from "./tz.ts"
 
 interface JobRow {
   id: string
@@ -21,6 +21,7 @@ interface JobRow {
   name: string
   message: string
   cron: string
+  once_at: number | null
   time_zone: string
   enabled: number
   next_run: number | null
@@ -75,7 +76,7 @@ interface Firings {
 }
 
 const JOB_COLS =
-  "j.id, j.bot_id, b.name AS bot, j.name, j.message, j.cron, j.time_zone, j.enabled, j.next_run, j.last_run, j.last_status, j.webhook_key_hash, j.legacy_hook, j.command, j.timeout_seconds, j.last_exit, j.last_ms, j.fail_streak, j.run_id, j.run_state, j.run_at, j.run_trigger, j.created_by, j.created_at, j.updated_at"
+  "j.id, j.bot_id, b.name AS bot, j.name, j.message, j.cron, j.once_at, j.time_zone, j.enabled, j.next_run, j.last_run, j.last_status, j.webhook_key_hash, j.legacy_hook, j.command, j.timeout_seconds, j.last_exit, j.last_ms, j.fail_streak, j.run_id, j.run_state, j.run_at, j.run_trigger, j.created_by, j.created_at, j.updated_at"
 
 const MAX_PAYLOADS = 5
 const MAX_PAYLOAD_CHARS = 128 * 1024
@@ -97,6 +98,9 @@ function toJob(r: JobRow): Job {
     name: r.name,
     message: r.message,
     cron: r.cron,
+    ...(r.once_at !== null
+      ? { once_at: new Date(r.once_at).toISOString(), done: r.next_run === null }
+      : {}),
     time_zone: r.time_zone,
     enabled: r.enabled === 1,
     ...(next ? { next_run: next } : {}),
@@ -170,6 +174,48 @@ function checkCron(source: string) {
   }
 }
 
+const onceInvalid = (s: string) =>
+  invalid(
+    `once_at "${cleanAttr(s).slice(0, 64)}": use a date and time like 2026-12-03T09:00 (read in the job's time_zone) or ISO 8601 with an offset.`,
+  )
+
+const WALL = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/
+const OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/
+
+/**
+ * A one-off's instant: ISO 8601 with an offset (or Z) is that instant; a bare
+ * wall-clock date and time is read on the zone's clock. A time the zone's
+ * clock skips (spring forward) is refused; one it repeats is the first.
+ */
+export function parseOnceAt(source: string, zone: string): number {
+  const s = source.trim()
+  if (OFFSET.test(s)) {
+    const t = Date.parse(s)
+    if (Number.isNaN(t)) throw onceInvalid(s)
+    return t
+  }
+  const m = WALL.exec(s)
+  if (!m) throw onceInvalid(s)
+  const [year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0] = m
+    .slice(1)
+    .map((n) => Number(n ?? 0))
+  const probe = new Date(Date.UTC(year, month - 1, day))
+  if (probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) throw onceInvalid(s)
+  if (hour > 23 || minute > 59 || second > 59) throw onceInvalid(s)
+  const t = instantsOf({ year, month, day, hour, minute }, zone)[0]
+  if (t === undefined) {
+    throw invalid(`once_at ${s}: ${zone}'s clock skips that time (a daylight-saving change).`)
+  }
+  return t + second * 1000
+}
+
+const oncePassed = (t: number) =>
+  new ApiError(400, "once_at_passed", `once_at ${new Date(t).toISOString()} has already passed.`)
+
+const cronOrOnce = () =>
+  invalid("A job runs on a repeating schedule (cron) or once (once_at), not both.")
+const noSchedule = () => invalid("A job needs a schedule: a cron, or once_at for a one-off.")
+
 function jobName(name: string): string {
   const clean = cleanAttr(name)
   if (!clean || clean !== name || clean.length > Limits.jobName) {
@@ -185,6 +231,7 @@ function jobName(name: string): string {
 export class Jobs {
   private readonly offlineMs: number
   private readonly graceMs: number
+  private readonly onceGraceMs: number
 
   constructor(
     private readonly store: Store,
@@ -192,6 +239,7 @@ export class Jobs {
   ) {
     this.offlineMs = options.jobOfflineMs ?? 10 * 60_000
     this.graceMs = options.jobGraceMs ?? 10 * 60_000
+    this.onceGraceMs = options.jobOnceGraceMs ?? 60 * 60_000
   }
 
   private get db() {
@@ -240,14 +288,31 @@ export class Jobs {
     return toJob(this.row(botId, ref))
   }
 
+  /** A saved job's next fire times: a one-off's one time while it is ahead, else its cron's. */
+  previewJob(job: Job, count?: number): { time_zone: string; times: string[] } {
+    if (job.once_at !== undefined) {
+      return { time_zone: job.time_zone, times: job.done ? [] : [job.once_at] }
+    }
+    return this.preview(job.cron, job.time_zone, count)
+  }
+
   /** The next `count` fire times of a schedule, as instants. */
   preview(
-    cron: string,
+    cron: string | undefined,
     zone: string | undefined,
     count = 5,
+    onceAt?: string,
   ): { time_zone: string; times: string[] } {
     const tz = checkZone(zone)
-    const times = nextFires(checkCron(cron), this.store.clock(), tz, count)
+    const once = onceAt?.trim() ?? ""
+    if (once !== "") {
+      if ((cron ?? "").trim() !== "") throw cronOrOnce()
+      const t = parseOnceAt(once, tz)
+      if (t <= this.store.clock()) throw oncePassed(t)
+      return { time_zone: tz, times: [new Date(t).toISOString()] }
+    }
+    if ((cron ?? "").trim() === "") throw noSchedule()
+    const times = nextFires(checkCron(cron as string), this.store.clock(), tz, count)
     return { time_zone: tz, times: times.map((t) => new Date(t).toISOString()) }
   }
 
@@ -255,7 +320,13 @@ export class Jobs {
     const name = jobName(req.name)
     // A job without a zone is refused, never read in UTC.
     const zone = checkZone(req.time_zone)
-    const cron = checkCron(req.cron)
+    const source = req.cron?.trim() ?? ""
+    const onceSource = req.once_at?.trim() ?? ""
+    if (source !== "" && onceSource !== "") throw cronOrOnce()
+    if (source === "" && onceSource === "") throw noSchedule()
+    const once = onceSource === "" ? null : parseOnceAt(onceSource, zone)
+    if (once !== null && once <= this.store.clock()) throw oncePassed(once)
+    const cron = once === null ? checkCron(source) : null
     const enabled = req.enabled ?? true
     const command = req.command?.trim() || null
     const message = req.message ?? ""
@@ -274,18 +345,19 @@ export class Jobs {
       const now = this.store.iso()
       this.db
         .query(
-          `INSERT INTO chat_jobs (id, bot_id, name, message, cron, time_zone, enabled, next_run, command, timeout_seconds, created_by, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO chat_jobs (id, bot_id, name, message, cron, once_at, time_zone, enabled, next_run, command, timeout_seconds, created_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
           botId,
           name,
           message,
-          req.cron.trim(),
+          source,
+          once,
           zone,
           enabled ? 1 : 0,
-          nextFire(cron, this.store.clock(), zone) ?? null,
+          cron === null ? once : (nextFire(cron, this.store.clock(), zone) ?? null),
           command,
           req.timeout_seconds ?? Limits.watchTimeoutDefault,
           by,
@@ -307,8 +379,25 @@ export class Jobs {
         throw new ApiError(409, "exists", "This bot has a job with that name.")
       }
       const zone = patch.time_zone === undefined ? row.time_zone : checkZone(patch.time_zone)
-      const source = (patch.cron ?? row.cron).trim()
-      const cron = checkCron(source)
+      const cronIn = patch.cron?.trim()
+      const onceIn = patch.once_at?.trim()
+      if (cronIn && onceIn) throw cronOrOnce()
+      // Setting one clears the other; "" on once_at removes it.
+      let source = cronIn !== undefined ? cronIn : onceIn ? "" : row.cron
+      let once: number | null = onceIn ? parseOnceAt(onceIn, zone) : cronIn ? null : row.once_at
+      if (onceIn === "") once = null
+      if (once !== null) source = ""
+      if (source === "" && once === null) throw noSchedule()
+      // A new or moved one-off must be ahead; leaving a fired one alone is not a change.
+      const onceMoved = once !== null && once !== row.once_at
+      if (onceMoved && once !== null && once <= this.store.clock()) throw oncePassed(once)
+      const cron = once === null ? checkCron(source) : null
+      const nextRun =
+        cron !== null
+          ? (nextFire(cron, this.store.clock(), zone) ?? null)
+          : onceMoved || row.once_at === null
+            ? once
+            : row.next_run
       const enabled = patch.enabled ?? row.enabled === 1
       const command = patch.command === undefined ? row.command : patch.command.trim() || null
       const message = patch.message ?? row.message
@@ -316,16 +405,17 @@ export class Jobs {
       if (command !== null && row.webhook_key_hash !== null) throw watchNoWebhook()
       this.db
         .query(
-          `UPDATE chat_jobs SET name = ?, message = ?, cron = ?, time_zone = ?, enabled = ?, next_run = ?,
+          `UPDATE chat_jobs SET name = ?, message = ?, cron = ?, once_at = ?, time_zone = ?, enabled = ?, next_run = ?,
              command = ?, timeout_seconds = ?, updated_at = ? WHERE id = ?`,
         )
         .run(
           name,
           message,
           source,
+          once,
           zone,
           enabled ? 1 : 0,
-          nextFire(cron, this.store.clock(), zone) ?? null,
+          nextRun,
           command,
           patch.timeout_seconds ?? row.timeout_seconds,
           this.store.iso(),
@@ -533,6 +623,9 @@ export class Jobs {
    * The runner's pass: fires every enabled job whose time has come, once
    * however many times it was missed, and moves it to its next time. A time
    * found too late (the server was down) is skipped, not fired hours on.
+   * A one-off fires once and is then done (next_run NULL, never again); one
+   * found late fires late within the one-off grace, and while its bot's
+   * channel is away it waits for it within that grace, then is missed.
    */
   fireDue(): number {
     const now = this.store.clock()
@@ -544,6 +637,10 @@ export class Jobs {
       .all(now)
     let fired = 0
     for (const row of due) {
+      if (row.once_at !== null) {
+        if (this.fireOnce(row, now)) fired++
+        continue
+      }
       const next = nextFire(parseCron(row.cron), now, row.time_zone) ?? null
       // Only the process that moves next_run fires: the claim is this update.
       const mine = this.db
@@ -563,6 +660,33 @@ export class Jobs {
       }
     }
     return fired
+  }
+
+  /** A one-off's turn in the runner's pass: whether it fired. */
+  private fireOnce(row: JobRow, now: number): boolean {
+    const late = now - (row.next_run as number) > this.onceGraceMs
+    // Within the grace a one-off waits for its bot's channel (or its watch's
+    // last run) rather than being dropped: it has no next time to wait for.
+    if (!late && (!this.connected(row.bot_id) || row.run_state !== null)) return false
+    // Only the process that clears next_run fires: the claim is this update.
+    const mine = this.db
+      .query("UPDATE chat_jobs SET next_run = NULL WHERE id = ? AND next_run = ?")
+      .run(row.id, row.next_run)
+    if (mine.changes === 0) return false
+    if (late) {
+      this.db
+        .query("UPDATE chat_jobs SET last_run = ?, last_status = 'missed' WHERE id = ?")
+        .run(now, row.id)
+      return false
+    }
+    try {
+      if (row.command !== null) this.queueRun(row, "schedule")
+      else this.fire(row, "schedule")
+      return true
+    } catch (err) {
+      if (!(err instanceof ApiError)) throw err
+      return false
+    }
   }
 
   /**

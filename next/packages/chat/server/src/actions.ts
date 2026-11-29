@@ -153,7 +153,8 @@ export const personActions: readonly Action<PersonContext>[] = [
   }),
   person({
     name: "job_list",
-    description: "A bot's jobs and watches, for its owner.",
+    description:
+      "A bot's jobs and watches, for its owner. A one-off has once_at (its instant) and done once it has fired.",
     method: "GET",
     path: "bots/:bot/jobs",
     run: ({ store, auth }, call) => {
@@ -164,7 +165,7 @@ export const personActions: readonly Action<PersonContext>[] = [
   person({
     name: "job_create",
     description:
-      "Make a job (a prompt on a schedule) or, with a command, a watch, for a bot the caller owns.",
+      "Make a job (a prompt on a cron schedule, or once at once_at) or, with a command, a watch, for a bot the caller owns.",
     method: "POST",
     path: "bots/:bot/jobs",
     input: CreateJobRequest,
@@ -176,25 +177,26 @@ export const personActions: readonly Action<PersonContext>[] = [
   }),
   person({
     name: "bot_job_preview",
-    description: "The next fire times of a schedule not saved yet, for a bot the caller owns.",
+    description:
+      "The next fire times of a schedule not saved yet (a cron, or a one-off's once_at), for a bot the caller owns.",
     method: "POST",
     path: "bots/:bot/jobs/preview",
     input: PreviewRequest,
     run: ({ store, auth }, call) => {
       store.ownedBot(auth.personId, p(call, "bot"))
       const r = as(PreviewRequest, call)
-      return store.jobs.preview(r.cron, r.time_zone, r.count)
+      return store.jobs.preview(r.cron, r.time_zone, r.count, r.once_at)
     },
   }),
   person({
     name: "schedule_preview",
-    description: "The next fire times of a schedule not saved yet.",
+    description: "The next fire times of a schedule not saved yet: a cron, or a one-off's once_at.",
     method: "POST",
     path: "jobs/preview",
     input: PreviewRequest,
     run: ({ store }, call) => {
       const r = as(PreviewRequest, call)
-      return store.jobs.preview(r.cron, r.time_zone, r.count)
+      return store.jobs.preview(r.cron, r.time_zone, r.count, r.once_at)
     },
   }),
   person({
@@ -206,7 +208,8 @@ export const personActions: readonly Action<PersonContext>[] = [
   }),
   person({
     name: "job_update",
-    description: "Change a job: its prompt, schedule, zone, command or whether it is on.",
+    description:
+      "Change a job: its prompt, schedule (cron, or once_at for a one-off; setting one clears the other), zone, command or whether it is on.",
     method: "PATCH",
     path: "jobs/:job",
     input: UpdateJobRequest,
@@ -245,11 +248,7 @@ export const personActions: readonly Action<PersonContext>[] = [
     query: ["count"],
     run: ({ store, auth }, call) => {
       const { job } = store.jobs.owned(auth.personId, p(call, "job"))
-      return store.jobs.preview(
-        job.cron,
-        job.time_zone,
-        count(call.query, "count", Limits.previewMax),
-      )
+      return store.jobs.previewJob(job, count(call.query, "count", Limits.previewMax))
     },
   }),
   person({
@@ -569,14 +568,16 @@ export const adminActions: readonly Action<AdminContext>[] = [
   }),
   admin({
     name: "bot_job_list",
-    description: "A bot's jobs, watches included.",
+    description:
+      'A bot\'s jobs, watches included. A one-off has once_at (its instant, cron "") and done: true once it has fired or was missed.',
     method: "GET",
     path: "bots/:bot/jobs",
     run: ({ store }, call) => ({ jobs: store.jobs.list(store.botByName(p(call, "bot")).id) }),
   }),
   admin({
     name: "bot_job_create",
-    description: "Make a job or a watch for a bot.",
+    description:
+      "Make a job or a watch for a bot: on a cron, or once at once_at (a one-off, fired once and then kept as done).",
     method: "POST",
     path: "bots/:bot/jobs",
     input: CreateJobRequest,
@@ -591,7 +592,8 @@ export const adminActions: readonly Action<AdminContext>[] = [
   }),
   admin({
     name: "bot_job_update",
-    description: "Change a bot's job, named by id or name.",
+    description:
+      "Change a bot's job, named by id or name. Setting cron clears once_at and the other way round.",
     method: "PATCH",
     path: "bots/:bot/jobs/:job",
     input: UpdateJobRequest,
