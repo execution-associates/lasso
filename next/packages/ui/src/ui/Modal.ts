@@ -47,29 +47,27 @@ export const Modal = <Msg>(h: Html.H<Msg>, options: ModalOptions<Msg>) =>
     },
     // A box of no layout of its own, so a closed modal leaves nothing behind.
     view: (dialog) =>
-      h.div
-        .class("modal contents")
-        .children(
+      h.div.class("modal contents").children(
+        dialog.portal(h.dialog)?.children(
+          dialog.backdrop(h.div.class("modal-backdrop fixed inset-0 bg-surface-deep/70")),
           dialog
-            .portal(h.dialog)
-            ?.children(
-              dialog.backdrop(h.div.class("modal-backdrop fixed inset-0 bg-surface-deep/70")),
+            .viewport(
+              h.div.class(
+                "modal-viewport fixed inset-0 flex justify-center overflow-y-auto p-4",
+                options.place === undefined || options.place === "center"
+                  ? "items-center max-md:p-3"
+                  : "items-start pt-8",
+                options.place === "top" && "max-md:p-3",
+                options.place === "sheet" && "max-md:p-0",
+              ),
+            )
+            // The safe areas (app.css) tell a full-screen sheet from a floating dialog by it.
+            .attr("data-place", options.place ?? "center")
+            .children(
               dialog
-                .viewport(
-                  h.div.class(
-                    "modal-viewport fixed inset-0 flex justify-center overflow-y-auto p-4",
-                    options.place === undefined || options.place === "center"
-                      ? "items-center max-md:p-3"
-                      : "items-start pt-8",
-                    options.place === "top" && "max-md:p-3",
-                    options.place === "sheet" && "max-md:p-0",
-                  ),
-                )
-                .children(
-                  dialog
-                    .popup(h.div.class(cx("modal-popup", modalPopupClass, options.popupClass)))
-                    .children(options.content(dialog) as View.Content<Msg, never>),
-                ),
+                .popup(h.div.class(cx("modal-popup", modalPopupClass, options.popupClass)))
+                .children(options.content(dialog) as View.Content<Msg, never>),
             ),
         ),
+      ),
   })

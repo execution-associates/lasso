@@ -31,11 +31,15 @@ export const ompFallbackModels = [
   "anthropic/claude-opus-5",
 ]
 
+/** Claude Code's thinking efforts (`--effort`), as today's lasso offers them. */
+export const claudeEffortLevels: ReadonlyArray<string> = ["low", "medium", "high", "xhigh", "max"]
+
 export const claudeHarness: Harness = {
   id: "claude",
   label: "Claude Code",
-  effortLevels: [],
-  models: [],
+  effortLevels: claudeEffortLevels,
+  // Claude Code's own aliases; any model id may be typed.
+  models: ["fable", "opus", "sonnet", "haiku"],
   aliases: {},
   planMode: false,
   advisor: false,

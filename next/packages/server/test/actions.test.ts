@@ -376,8 +376,27 @@ test("an omp agent runs omp as the current lasso does, labelled, with its plan-m
     (await tool("create_agent", { project: "lasso", prompt: "x", harness: "omp", effort: "ultra" }))
       .text,
   ).toContain("omp's thinking levels")
+  // Claude Code takes its own --model and --effort, kept on the terminal for a resume.
+  const sized = await tool("create_agent", {
+    project: "lasso",
+    prompt: "x",
+    checkout: "none",
+    model: "opus",
+    effort: "xhigh",
+  })
+  expect(sized.error).toBeFalsy()
+  expect(runs.at(-1)).toMatchObject({
+    argv: ["claude", "--model", "opus", "--effort", "xhigh", "x"],
+    labels: { "lasso.model": "opus", "lasso.effort": "xhigh" },
+  })
   expect(
-    (await tool("create_agent", { project: "lasso", prompt: "x", model: "y" })).text,
+    (await tool("create_agent", { project: "lasso", prompt: "x", effort: "ultra" })).text,
+  ).toContain("claude's effort")
+  expect(
+    (await tool("create_agent", { project: "lasso", prompt: "x", model: "--dangerous" })).text,
+  ).toContain("claude's model")
+  expect(
+    (await tool("create_agent", { project: "lasso", prompt: "x", planMode: true })).text,
   ).toContain("omp's")
   // The harnesses, omp's models from this machine's config or the fallback list.
   const listed = (await tool("list_harnesses")).json() as {
@@ -385,6 +404,7 @@ test("an omp agent runs omp as the current lasso does, labelled, with its plan-m
   }
   expect(listed.harnesses.map((one) => one.id)).toEqual(["claude", "omp"])
   expect(listed.harnesses[1]?.effortLevels).toContain("auto")
+  expect(listed.harnesses[0]?.models).toEqual(["fable", "opus", "sonnet", "haiku"])
   expect(listed.harnesses[1]?.models.length).toBeGreaterThan(0)
   // The dialog remembers the harness and omp's picks.
   const saved = (
@@ -392,6 +412,10 @@ test("an omp agent runs omp as the current lasso does, labelled, with its plan-m
   ).json()
   expect(saved).toMatchObject({ harness: "omp", ompModel: "@slow", ompEffort: "high" })
   expect((await tool("set_agent_defaults", { ompEffort: "ultra" })).error).toBe(true)
+  expect(
+    (await tool("set_agent_defaults", { claudeModel: "fable", claudeEffort: "high" })).json(),
+  ).toMatchObject({ claudeModel: "fable", claudeEffort: "high" })
+  expect((await tool("set_agent_defaults", { claudeEffort: "ultra" })).error).toBe(true)
 })
 
 test("the agent tools keep their arguments and bounds", async () => {

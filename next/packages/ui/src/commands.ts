@@ -361,7 +361,7 @@ export const StartAgent = Command.make(
       base: Schema.NullOr(Schema.String),
       scratch: Schema.Boolean,
       browser: Schema.NullOr(Schema.String),
-      /** What it runs; omp takes its model and thinking level (empty: omp's own). */
+      /** What it runs, and its model and thinking effort (empty: the harness's own). */
       harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
       model: Schema.String,
       effort: Schema.String,
@@ -372,13 +372,10 @@ export const StartAgent = Command.make(
       const read = await client.startAgent({
         ...args,
         checkout: args.worktree ? "worktree" : "none",
-        ...(harness !== "claude"
-          ? {
-              harness,
-              ...(model.trim() === "" ? {} : { model: model.trim() }),
-              ...(effort === "" ? {} : { effort }),
-            }
-          : {}),
+        // Every harness takes its model and thinking effort; empty is its own default.
+        ...(harness !== "claude" ? { harness } : {}),
+        ...(model.trim() === "" ? {} : { model: model.trim() }),
+        ...(effort === "" ? {} : { effort }),
       })
       return read.ok
         ? AppMessage.Started({ address: read.value.address, title: args.title, open: false })

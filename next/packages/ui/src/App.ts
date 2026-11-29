@@ -1665,12 +1665,15 @@ export const App = Html.component({
             : {
                 profile: message.pickedProfile === "" ? null : message.pickedProfile,
                 harness: message.harness,
-                ...(message.harness !== "claude"
+                ...(message.harness === "claude"
                   ? {
+                      claudeModel: message.model === "" ? null : message.model,
+                      claudeEffort: message.effort === "" ? null : message.effort,
+                    }
+                  : {
                       ompModel: message.model === "" ? null : message.model,
                       ompEffort: message.effort === "" ? null : message.effort,
-                    }
-                  : {}),
+                    }),
               }),
           ...(git
             ? {

@@ -150,6 +150,46 @@ describe("the new-agent dialog", () => {
     }),
   )
 
+  it.effect("Claude Code takes its model and thinking effort too, remembered from last time", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      settled(
+        s.resolve(
+          LoadAgentDefaults,
+          CreatorMessage.LoadedDefaults({
+            defaults: { ...defaults, claudeModel: "opus", claudeEffort: "high" },
+          }),
+        ),
+      )
+      s.expect(HtmlLocator.role("combobox", { name: "AI agent" })).toHaveValue("claude")
+      s.expect(HtmlLocator.role("combobox", { name: "Model" })).toHaveValue("opus")
+      s.change(HtmlLocator.role("combobox", { name: "Thinking effort" }), "xhigh")
+      s.type(field("Prompt (optional)"), "Say hi")
+      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "git",
+          title: "Say hi",
+          prompt: "Say hi",
+          project: "lasso",
+          cwd: "/w/lasso",
+          branch: "you/say-hi-0001",
+          base: "origin/main",
+          worktree: true,
+          machine: "laptop",
+          profile: "cyber",
+          command: "",
+          prefix: "you",
+          pickedProfile: "cyber",
+          browser: "",
+          harness: "claude",
+          model: "opus",
+          effort: "xhigh",
+        }),
+      )
+    }),
+  )
+
   it.effect("starts on lasso's default project, with that project's own base", () =>
     Effect.gen(function* () {
       const s = yield* open()
@@ -233,9 +273,12 @@ describe("the new-agent dialog", () => {
       const s = yield* open()
       const { profile: _, ...noProfile } = defaults
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults: noProfile })))
+      // The profile is under Advanced, as today's lasso has it; the row holds the model and effort.
+      s.expect(HtmlLocator.role("combobox", { name: "Model profile" })).toBeAbsent()
+      s.expect(HtmlLocator.role("combobox", { name: "Thinking effort" })).toExist()
+      s.click(HtmlLocator.role("button", { name: /Advanced/ }))
       s.expect(HtmlLocator.role("option", { name: "None" })).toExist()
       s.expect(Locator.text("Runs on your Claude Code subscription.")).toExist()
-      s.expect(HtmlLocator.role("option", { name: /default/i })).toBeAbsent()
     }),
   )
 })
