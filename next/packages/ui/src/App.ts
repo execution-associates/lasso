@@ -3,7 +3,7 @@ import { ChatFont, chatSpec, chatVars, TerminalFont, terminalSpec } from "./doma
 import { PaintChrome } from "./shell/chrome.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
-import type { Terminal } from "@lasso/protocol"
+import { type Terminal, themeJsonSchema, themeSchemaPath } from "@lasso/protocol"
 import { Schedule, Schema, Stream } from "effect"
 import { AgentView } from "./agent/Agent.ts"
 import { clampSplit, splitBox, splitDefault, splitDefaultBelow } from "./agent/Splits.ts"
@@ -55,6 +55,7 @@ import {
   OpenAskThread,
   SaveUiState,
   SaveAgentDefaults,
+  CopyText,
 } from "./commands.ts"
 import { remembered } from "./storage.ts"
 import { PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
@@ -92,6 +93,7 @@ import { openAsks, withAsk, withOpenAsks } from "./domain/chat.ts"
 import { chatEvents } from "./chat/stream.ts"
 import {
   builtInThemes,
+  exportTheme,
   parseTheme,
   type ThemeDef,
   themeVars,
@@ -2291,6 +2293,28 @@ export const App = Html.component({
         })
       case "ClosedThemeEditor":
         return $.set({ ...model, editingTheme: null })
+      case "CopiedTheme": {
+        const origin = globalThis.location?.origin ?? ""
+        if (message.what === "schema")
+          return $.run(
+            CopyText.make({
+              text: JSON.stringify(themeJsonSchema(origin), null, 2),
+              done: "Copied the theme schema. Hand it to an agent to write a theme.",
+              fallback:
+                "The clipboard is not available here: open Theme schema and copy it from there.",
+            }),
+          )
+        const theme = allThemes(model).find((one) => one.id === message.id)
+        if (!theme) return model
+        return $.run(
+          CopyText.make({
+            text: exportTheme(theme, `${origin}${themeSchemaPath}`),
+            done: `Copied ${theme.name} as JSON.`,
+            fallback:
+              "The clipboard is not available here: open Theme JSON and copy it from there.",
+          }),
+        )
+      }
       case "ImportedTheme":
       case "LaterThemeFileRead": {
         const text = message._tag === "ImportedTheme" ? draftOf(model, "import") : message.text

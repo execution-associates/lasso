@@ -206,7 +206,7 @@ describe("the app on screen", () => {
         // Its Chat shows other mods' panes too, as the lasso mod mirrors them.
         s.expectMount(ModPanes({ address: "t1" }))
         // Scrolled near its top, the chat asks for the page before.
-        s.expectMount(NearTop()).expectMount(AwayFromLatest())
+        s.expectMount(NearTop()).expectMount(AwayFromLatest({ address: "t1" }))
         // At the bottom there is no way back to offer; a screen up there is, and it brings you down.
         const latest = HtmlLocator.role("button", { name: "Scroll to latest" })
         s.expect(latest).toBeAbsent()
@@ -294,7 +294,7 @@ describe("the app on screen", () => {
           AppMessage.ChangedNarrow({ narrow: true }),
         )
         s.expectMount(ModPanes({ address: "t1" }))
-        s.expectMount(NearTop()).expectMount(AwayFromLatest())
+        s.expectMount(NearTop()).expectMount(AwayFromLatest({ address: "t1" }))
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         if (s.pending.some((run) => run.command.name === LoadTranscript.name))
           s.resolve(

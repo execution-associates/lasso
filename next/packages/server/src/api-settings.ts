@@ -3,6 +3,7 @@
 // admins, session length, each bot's application) and a bot's people. Each
 // is an `/api` route and an MCP tool of the same name (`actions.ts`).
 import { textProblem } from "./text.ts"
+import { themeJsonSchema } from "@lasso/protocol"
 import type { Database } from "bun:sqlite"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
@@ -149,6 +150,14 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
 
   return [
     // ---- appearance ---------------------------------------------------------------
+    action({
+      name: "get_theme_schema",
+      description:
+        "The JSON Schema (draft 2020-12) a lasso theme conforms to, with an example: the interface's colour roles, the terminals' 16 ANSI colours, and optional faces and grain, each field described. Write a theme to it, then import it in Settings › Appearance or save it with set_appearance.",
+      method: "GET",
+      path: "theme/schema.json",
+      run: () => themeJsonSchema(),
+    }),
     action({
       name: "get_appearance",
       description:
