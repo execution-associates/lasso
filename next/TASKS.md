@@ -103,7 +103,8 @@ Everything the owner has asked for that is not finished, with where it stands. A
 - [x] Tests for the frame codec, the fleet's event handling and the guard (161 server tests in all)
 - [x] oxlint and oxfmt for lint and format
 - [x] mise tasks: install, check, test, format, build, deploy
-- [x] `mise run dev`: Vite with hot reload in a sandbox of its own, on the tailnet over HTTPS (`tailscale serve`, the first free port from 5173), proxied to the running lasso-next; server changes still need a deploy
+- [x] `mise run dev`: Vite with hot reload in a sandbox of its own, on the tailnet over HTTPS (`tailscale serve`, the first free port from 5173), proxied to the running lasso-next
+- [x] Server hot reload as a toggle: `mise run dev -- --server` (or `LASSO_DEV_SERVER=1`) runs this checkout's server with `bun --watch` on the first free loopback port from 8291 and points Vite at it; an edit is live in about 0.4 s. It runs with `LASSO_RUNNER=0` and never takes the runner lease (lease.ts: bot supervisor, agent notifications, trust answer; chat's loops keep their own lock), so production alone runs the once-only work. Verified: edit, reload, revert, chat's runner lock stayed production's
 - [ ] The server cuts an idle event stream after about ten seconds (`/api/fleet` when the fleet is quiet; `/api/chat/stream` did always while it was proxied, and is not yet checked now that lasso serves it itself): the browser reopens it three seconds later and nothing is lost, but each stream needs a heartbeat or no idle timeout. Until then the UI waits six seconds before it says herdr-core is not connected
 
 ### Mod (`lasso` Claude Code mod)

@@ -130,8 +130,8 @@ mise run install
 mise run check      # tsc, oxlint, oxfmt --check
 mise run test       # the server's, chat's (end-to-end through the relay), the relay's and the UI's
 mise run build      # the UI, then one binary with the UI inside: dist/lasso, and dist/lasso-chat-relay*
-LASSO_PORT=8290 bun run packages/server/src/main.ts   # a dev server on the host
 mise run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the lasso on 127.0.0.1:8390
+mise run dev -- --server   # the same, plus this checkout's server with hot reload (bun --watch)
 mise run plan       # what a deploy would change
 mise run deploy     # build a release; the host installs it and restarts lasso-next.service
 mise run deploy:yes # the same with the plan approved up front, where nobody can answer a prompt
@@ -144,9 +144,24 @@ by `tailscale serve` on the same port; it prints the URL. Vite passes `/api`
 and the `/ws` terminal sockets to a running lasso's local listener
 (`LASSO_DEV_BACKEND=<port>` for another than 8390), speaking for the page as
 the backend's own origin only when the request came from the dev page, so a
-foreign origin is still refused. The UI reloads as its files change; a server
-change still needs a deploy. One run per worktree; the sandbox stops when the
-run ends or whoever started it goes away.
+foreign origin is still refused. The UI reloads as its files change. One run
+per worktree; the sandbox stops when the run ends or whoever started it goes
+away.
+
+With `--server` (or `LASSO_DEV_SERVER=1`) the run also starts this checkout's
+server on the host with `bun --watch`, on the first free loopback port from
+8291, and points Vite at it, so a server edit is live in about a second with
+no deploy. It is the run's child and ends with it, even when the run is killed.
+It shares production's `lasso.db` and herdr-core, so it starts with
+`LASSO_RUNNER=0`: the once-only work stays with production, which holds the
+runner lease (`packages/server/src/lease.ts`, a row in `lasso.db` renewed
+every 5 s, taken over 30 s after its holder goes quiet) — the bot supervisor,
+the admin's agent notifications and the trust dialog's answer — and chat's
+loops, which hold their own lock. It takes production's settings by name from
+`/etc/lasso-next.env` (`LASSO_DEV_SERVER_ENV` for another file): the mod
+folder, hostnames, admins and VAPID subject, never its Access or bots
+listeners. Bots keep talking to production. A server change that production
+should run still needs a deploy.
 
 ## Deploying
 
