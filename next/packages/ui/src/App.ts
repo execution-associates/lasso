@@ -134,7 +134,6 @@ import { emptyLive, foldSdkEvents } from "./domain/sdk.ts"
 import { chatOfRecords } from "./domain/transcript.ts"
 import { turnsOf } from "./domain/turns.ts"
 import { transcriptImageSrc } from "./client.ts"
-import { chatInput } from "./agent/Chat.ts"
 import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
 import { currentQuestion, cardRefs } from "./now/Cards.ts"
 import { Creator } from "./now/Creator.ts"
@@ -656,6 +655,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   drafts: {},
   agentView: {},
   chatOpen: {},
+  chatFiles: {},
   agentViewSaving: {},
   sidebar: initialSidebar,
   sidebarDrag: false,
@@ -2170,40 +2170,49 @@ export const App = Html.component({
           ...model,
           chatOpen: { ...model.chatOpen, [message.key]: !model.chatOpen[message.key] },
         })
-      case "AttachedPath": {
-        const path = draftOf(model, `attach:${message.id}`).trim()
-        if (path === "") return model
-        const key = `chat:${message.id}`
-        const draft = draftOf(model, key)
-        // The file goes in as its path, which the agent reads.
-        return $.set({
-          ...model,
-          drafts: {
-            ...model.drafts,
-            [key]: draft === "" ? path : `${draft.trimEnd()} ${path}`,
-            [`attach:${message.id}`]: "",
-          },
-          chatOpen: { ...model.chatOpen, [`${message.id}:attach`]: false },
-        }).run(HtmlCommand.focus(chatInput(message.id), () => Component.noop))
+      case "ChangedChatFile": {
+        const held = model.chatFiles[message.id] ?? []
+        const at = held.findIndex((one) => one.key === message.file.key)
+        // A file removed while it was still going stays removed when its upload ends.
+        if (at === -1 && message.file.state !== "sending") return model
+        const files =
+          at === -1
+            ? [...held, message.file]
+            : held.map((one, i) => (i === at ? message.file : one))
+        return $.set({ ...model, chatFiles: { ...model.chatFiles, [message.id]: files } })
+      }
+      case "RemovedChatFile": {
+        const files = (model.chatFiles[message.id] ?? []).filter((one) => one.key !== message.key)
+        return $.set({ ...model, chatFiles: { ...model.chatFiles, [message.id]: files } })
       }
       // Typed into the session's terminal: a bracketed paste, then Enter. The chat shows it once the transcript does.
+      // Attached files go with it as their paths on the agent's machine, space-separated
+      // after the words as today's lasso sends them: Claude Code reads each, and loads an image.
       case "SentChat": {
+        const key = `chat:${message.id}`
+        const files = model.chatFiles[message.id] ?? []
+        if (files.some((one) => one.state === "sending")) return model
+        const text = [
+          draftOf(model, key).trim(),
+          ...files.flatMap((one) => (one.state === "landed" && one.path ? [one.path] : [])),
+        ]
+          .filter((part) => part !== "")
+          .join(" ")
+        const sent = {
+          ...model,
+          drafts: { ...model.drafts, [key]: "" },
+          chatFiles: { ...model.chatFiles, [message.id]: [] },
+        }
         if (message.id.startsWith("parked:")) {
           const parked = world.parked.find((one) => parkedAddress(one.id) === message.id)
-          const key = `chat:${message.id}`
-          const text = draftOf(model, key).trim()
           if (!parked || text === "") return model
-          return $.set({ ...model, drafts: { ...model.drafts, [key]: "" } }).run(
+          return $.set(sent).run(
             ResumeParked.make({ id: parked.id, title: parked.title, message: text }),
           )
         }
         const terminal = chatTerminal(world, message.id)
-        const key = `chat:${message.id}`
-        const text = draftOf(model, key).trim()
         if (!terminal || text === "") return model
-        return $.set({ ...model, drafts: { ...model.drafts, [key]: "" } }).run(
-          SendToTerminal.make({ terminal: terminal.address, text }),
-        )
+        return $.set(sent).run(SendToTerminal.make({ terminal: terminal.address, text }))
       }
       case "InterruptedAgent": {
         const terminal = chatTerminal(world, message.id)

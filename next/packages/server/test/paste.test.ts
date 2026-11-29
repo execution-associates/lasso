@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdtemp, readFile, readdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { pasteFileName, servePasteFile } from "../src/paste.ts"
+import { pasteFileName, remotePasteMax, servePasteFile } from "../src/paste.ts"
 
 const at = new Date(2026, 10, 28, 22, 19, 50)
 
@@ -85,4 +85,36 @@ test("on another machine it is written there through herdr-core, its stdin the b
   expect(calls[0]?.method).toBe("machine.exec")
   expect(calls[0]?.params.on).toBe("box")
   expect(Buffer.from(String(calls[0]?.params.input), "base64").toString()).toBe("hello")
+})
+
+test("a name that climbs out lands inside the uploads folder all the same", async () => {
+  const home = await mkdtemp(join(tmpdir(), "lasso-paste-"))
+  const query = `?name=${encodeURIComponent("../../../.ssh/authorized_keys")}`
+  const answer = await servePasteFile(
+    new Request(`http://x/api/paste-file${query}`, { method: "POST", body: "key" }),
+    new URL(`http://x/api/paste-file${query}`),
+    { call: refuse, home },
+  )
+  const { path } = (await answer.json()) as { path: string }
+  const dir = join(home, ".lasso", "uploads", "dropped-files")
+  expect(path).toMatch(/\/dropped-files\/\d{4}-\d\d-\d\d-\d{6}-authorized_keys$/)
+  expect(await readdir(dir)).toEqual([path.slice(dir.length + 1)])
+  expect(await readdir(home)).toEqual([".lasso"])
+})
+
+test("a file over the cap is refused before anything is written or sent on", async () => {
+  const calls: Array<string> = []
+  const call = async <T>(method: string): Promise<T> => {
+    calls.push(method)
+    return { code: 0, stdout: "" } as T
+  }
+  const big = new Uint8Array(remotePasteMax + 1)
+  const answer = await servePasteFile(
+    new Request("http://x/api/paste-file?name=big.bin&machine=box", { method: "POST", body: big }),
+    new URL("http://x/api/paste-file?name=big.bin&machine=box"),
+    { call },
+  )
+  expect(answer.status).toBe(413)
+  expect(((await answer.json()) as { error: string }).error).toBe("file too large")
+  expect(calls).toEqual([])
 })

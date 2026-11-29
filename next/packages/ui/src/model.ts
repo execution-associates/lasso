@@ -59,6 +59,22 @@ export const defaultAppearance: Appearance = {
   prefs: {},
 }
 
+/**
+ * A file attached to a chat's next message: on its way to the agent's machine
+ * (`sent` of `size` bytes so far), landed at `path`, or refused with `error`.
+ */
+export const ChatFile = Schema.Struct({
+  key: Schema.String,
+  name: Schema.String,
+  image: Schema.Boolean,
+  state: Schema.Literals(["sending", "landed", "failed"]),
+  sent: Schema.Number,
+  size: Schema.Number,
+  path: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+})
+export type ChatFile = typeof ChatFile.Type
+
 export const AppModel = Schema.Struct({
   world: World,
   route: AppRoute,
@@ -108,6 +124,8 @@ export const AppModel = Schema.Struct({
   agentView: Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
   /** Open disclosures in a chat (thinking, tool calls, runs, tasks, the todo dock), by `<agent>:<event>`. */
   chatOpen: Schema.Record(Schema.String, Schema.Boolean),
+  /** Files attached to a chat's next message, by agent id, in the order they were added. */
+  chatFiles: Schema.Record(Schema.String, Schema.Array(ChatFile)),
   /** Agents whose view was just switched here and is still on its way to lasso: a poll leaves them be. */
   agentViewSaving: Schema.Record(Schema.String, Schema.Boolean),
   /** The right sidebar beside an agent or a bot: open, its width, each kind's last tab. */
