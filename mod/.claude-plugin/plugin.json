@@ -1,0 +1,10 @@
+{
+  "name": "lasso",
+  "version": "0.6.0",
+  "description": "Claude Code's questions and permission prompts in lasso's Inbox, from any machine, and a lasso agent's own tools. Needs nothing set: it finds lasso on its machine, else the lasso connector.",
+  "author": {
+    "name": "Execution Associates"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/execution-associates/claude-plugins"
+}

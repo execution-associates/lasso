@@ -1,0 +1,3709 @@
+import { Command, Component, Router, Subscription } from "@effect/ui"
+import { ChatFont, chatSpec, chatVars, TerminalFont, terminalSpec } from "./domain/text.ts"
+import { PaintChrome } from "./shell/chrome.ts"
+import { clampWidth, initialSidebar, sidebarWidth } from "./shell/RightSidebar.ts"
+import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
+import type { View } from "@effect/ui"
+import { inboxTag, type Terminal, themeJsonSchema, themeSchemaPath } from "@lasso/protocol"
+import { Effect, Schedule, Schema, Stream } from "effect"
+import { closeGoneNotifications } from "./domain/notify.ts"
+import { keepHeld } from "./shell/held.ts"
+import { AgentView } from "./agent/Agent.ts"
+import { clampSplit, splitBox, splitDefault, splitDefaultBelow } from "./agent/Splits.ts"
+import { BotPage } from "./bot/Bot.ts"
+import {
+  AnswerAsk,
+  DropAskNow,
+  ReopenAskNow,
+  AnswerPermission,
+  AnswerQuestion,
+  AnswerQuestions,
+  AnswerQuestionText,
+  BotAction,
+  CloseTerminal,
+  DeleteBot,
+  fleetChanges,
+  ForgetParked,
+  Hold,
+  LoadAppearance,
+  LoadAsks,
+  LoadBots,
+  SaveBotOrder,
+  SavePin,
+  LoadChanges,
+  LoadMachines,
+  LoadModels,
+  LoadParked,
+  LoadProjects,
+  LoadProviders,
+  LoadSeen,
+  LoadThreads,
+  LoadOlderTranscript,
+  LoadTranscript,
+  ScrollChatToLatest,
+  LoadUsage,
+  InterruptTerminal,
+  SendToTerminal,
+  MarkSeen,
+  RenameParked,
+  RenameTerminal,
+  ParkTerminal,
+  ReadThemeFile,
+  RenderTexture,
+  ResumeAgent,
+  ResumeParked,
+  SaveAppearance,
+  DeleteThemeFile,
+  StartAgent,
+  StartTerminal,
+  TrustFolder,
+  agentOrderKey,
+  LoadRemote,
+  LoadSdkStream,
+  LoadUiState,
+  OpenAskThread,
+  SaveUiState,
+  SaveAgentDefaults,
+  SaveAgentView,
+  SaveSidebar,
+  openFileAsks,
+  CopyText,
+} from "./commands.ts"
+import { remembered } from "./storage.ts"
+import { PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
+import {
+  agentById,
+  endedById,
+  attention,
+  rowTitleOf,
+  runningAgents,
+  shells,
+  asksTrust,
+  botState,
+  childrenOf,
+  finished,
+  idOf,
+  parentOf,
+  parkable,
+  permissionOf,
+  projectOf,
+  questionOf,
+  questionsOf,
+  quiet,
+  statusLine,
+  botOf,
+  terminalOfBot,
+  machineOf,
+  titleOf,
+  unseen,
+  waiting,
+  type Waiting,
+  whereOf,
+  reachOf,
+} from "./domain/fleet.ts"
+import { ago } from "./domain/time.ts"
+import {
+  type Ask,
+  askerOf,
+  closedMs,
+  openAsks,
+  withAsk,
+  withClosedAsk,
+  withOpenAsks,
+} from "./domain/chat.ts"
+import { chatEvents } from "./chat/stream.ts"
+import {
+  builtInThemes,
+  exportTheme,
+  parseTheme,
+  type ThemeDef,
+  themeVars,
+  wholeDim,
+  xtermTheme,
+} from "./domain/themes.ts"
+import { emptyWorld, type World } from "./domain/world.ts"
+import { AppMessage } from "./messages.ts"
+import {
+  activeTheme,
+  allThemes,
+  AppModel,
+  defaultAppearance,
+  draftOf,
+  type Held,
+  prefsOf,
+  seenOf,
+  shownWorld,
+  statusKey,
+  hasClaudeSession,
+  isSdkAgent,
+  themeById,
+  viewOf,
+} from "./model.ts"
+import { emptyLive, foldSdkEvents } from "./domain/sdk.ts"
+import { chatOfRecords } from "./domain/transcript.ts"
+import { turnsOf } from "./domain/turns.ts"
+import { transcriptImageSrc } from "./client.ts"
+import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
+import { currentQuestion, cardRefs } from "./now/Cards.ts"
+import { Creator } from "./now/Creator.ts"
+import { NowView } from "./now/NowView.ts"
+import {
+  agentRoute,
+  AppRoute,
+  botRoute,
+  botsRoute,
+  type BotTab,
+  nowRoute,
+  parkedRoute,
+  placeOf,
+  type SettingsSection,
+  settingsRoute,
+  askRoute,
+  threadRoute,
+  href,
+} from "./routes.ts"
+import { SettingsView } from "./settings/Settings.ts"
+import { Help } from "./shell/Help.ts"
+import { ExitedView } from "./agent/Exited.ts"
+import { ParkedView, parkedAddress, parkedTerminal } from "./agent/Parked.ts"
+import { AgentsList, BotsList } from "./shell/Lists.ts"
+import { RowMenu, type MenuItem } from "./shell/Menu.ts"
+import { Palette, type PaletteItem } from "./shell/Palette.ts"
+import { botLinkAt, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
+import { dragThreshold, dropOf, inOrder, movedBy } from "./domain/botOrder.ts"
+import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
+import { Inbox } from "./shell/Inbox.ts"
+import { agentOverflow, botOverflow } from "./shell/header.ts"
+import { Modal } from "./ui/Modal.ts"
+import { ThreadActivity } from "./chat/ThreadActivity.ts"
+import { threadActivity } from "./domain/botActivity.ts"
+import { Loading } from "./ui/Loading.ts"
+import { Button, buttonClass, ButtonLink } from "./ui/Button.ts"
+
+/** A notice's Open or Undo: an accent text control, 28px. */
+const noticeActionClass =
+  "text-button notice-undo inline-flex h-control cursor-pointer items-center px-1 text-13 text-accent underline underline-offset-4 hover:text-strong"
+
+const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
+const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop)
+
+/** How long a notice stays at the foot of the screen, and how long a held action's Undo lasts. */
+const noticeFor = "5 seconds"
+export const holdMs = 5000
+
+/** How often the lists that have no stream of their own are read again while the page is in view. */
+export const readsEvery = "15 seconds"
+
+/** What the texture images are drawn for: a change in any of it draws them again. */
+const textureKey = (model: AppModel): string => {
+  const theme = activeTheme(model)
+  return JSON.stringify([
+    theme.id,
+    theme.ansi.blue,
+    theme.ansi.magenta,
+    theme.ansi.yellow,
+    theme.ui.panelBg,
+    prefsOf(model, theme).texture,
+  ])
+}
+
+/** The command that draws the texture for the model, when what is on screen is not already it. */
+const retexture = (model: AppModel) => {
+  const key = textureKey(model)
+  if (key === model.fx.key) return null
+  const theme = activeTheme(model)
+  const k = STRENGTH[prefsOf(model, theme).texture]
+  if (k === 0) return null
+  return RenderTexture.make({
+    key,
+    a: theme.ansi.blue,
+    b: theme.ansi.magenta,
+    c: theme.ansi.yellow,
+    light: theme.scheme === "light",
+    k,
+  })
+}
+
+/** The agent on screen, when the route names one the fleet has. */
+/** A terminal the chat can talk to: an agent's, or a bot's own session. */
+const chatTerminal = (world: AppModel["world"], id: string): Terminal | undefined =>
+  agentById(world, id) ??
+  world.terminals.find((one) => one.live && botOf(one) !== null && idOf(one) === id)
+
+/** The bot whose session is on screen: its Chat tab with no thread picked. */
+const botSessionOnScreen = (model: AppModel): Terminal | undefined => {
+  const place = placeOf(model.route)
+  return place.kind === "bot" && place.tab === "threads" && place.thread === null
+    ? terminalOfBot(model.world.terminals, place.name)
+    : undefined
+}
+
+/**
+ * A bot's thread on screen while the bot works or waits on a dialog: its
+ * terminal, whose session is read while so, for the thread's activity row.
+ */
+const busyBotThreadOnScreen = (model: AppModel): Terminal | undefined => {
+  const place = placeOf(model.route)
+  if (place.kind !== "bot" || place.tab !== "threads" || place.thread === null) return undefined
+  const terminal = terminalOfBot(model.world.terminals, place.name)
+  const state = terminal?.status?.state
+  return state === "working" || state === "blocked" ? terminal : undefined
+}
+
+/**
+ * The bot's live activity at the foot of the thread on screen: herdr-core's
+ * status says whether it works, the session's transcript what at.
+ */
+const BotThreadActivity = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  name: string,
+  thread: string | null,
+): View.Input<AppMessage, never> => {
+  if (thread === null) return false
+  const terminal = terminalOfBot(model.world.terminals, name)
+  if (!terminal) return false
+  const transcript = model.world.transcripts[terminal.address]
+  const activity = threadActivity({
+    terminal,
+    records: transcript?.records ?? [],
+    cwd: terminal.cwd,
+    thread,
+    now: model.now,
+  })
+  if (activity === null) return false
+  return h.li
+    .key("activity")
+    .class("msg msg-activity flex")
+    .children(
+      ThreadActivity(h, {
+        key: `${terminal.address}:${thread}`,
+        props: {
+          bot: name,
+          state: activity.state,
+          since: activity.state === "elsewhere" ? 0 : activity.since,
+          quietSince:
+            activity.state === "working" || activity.state === "stalled" ? activity.quietSince : 0,
+          now: model.now,
+          work: activity.state === "working" || activity.state === "stalled" ? activity.work : [],
+          status:
+            activity.state === "working" || activity.state === "stalled" ? activity.status : null,
+          waiting: activity.state === "blocked" ? activity.waiting : null,
+          busyWith: activity.state === "elsewhere" ? activity.busyWith : null,
+          sessionHref: href(botRoute(name)),
+          terminalHref: href(botRoute(name, "terminal")),
+        },
+        onEmit: { Interrupted: () => AppMessage.InterruptedAgent({ id: idOf(terminal) }) },
+      }),
+    )
+}
+
+/** The bot whose page is on screen, any tab: its terminal. */
+const botTerminalOnScreen = (model: AppModel): Terminal | undefined => {
+  const place = placeOf(model.route)
+  return place.kind === "bot" ? terminalOfBot(model.world.terminals, place.name) : undefined
+}
+
+/** A bot's own Claude Code session as a chat, the same view an agent's Chat is. */
+const BotSession = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  name: string,
+): View.Content<AppMessage, never> => {
+  const terminal = terminalOfBot(model.world.terminals, name)
+  const bot = model.world.bots.find((one) => one.name === name)
+  const starting = bot !== undefined && botState(model.world, bot) === "starting"
+  // Starting, or its session not read yet: the chat's own shape, waiting, not a blank box.
+  if (
+    starting &&
+    (terminal === undefined || model.world.transcripts[terminal.address] === undefined)
+  )
+    return ChatLoading(h, {
+      title: name,
+      status: `Starting ${name}…`,
+      placeholder: `Starting ${name}…`,
+    })
+  // A bot is a Claude Code session whatever its terminal reports running (fnox wraps it).
+  return terminal !== undefined
+    ? ChatOrLoading(h, model, terminal, name, botRoute(name, "terminal"))
+    : h.p
+        .class("empty px-4 py-6 text-13 text-muted")
+        .children(`${name} is not running, so it has no session to show. Start it from the bar.`)
+}
+
+const agentOnScreen = (model: AppModel): Terminal | undefined => {
+  const place = placeOf(model.route)
+  return place.kind === "agent" ? agentById(model.world, place.id) : undefined
+}
+
+/** Where a waiting thing is answered: its agent, its bot's chat, or the bot that is down. */
+const waitingRoute = (one: Waiting): AppRoute =>
+  one.kind === "agent"
+    ? agentRoute(idOf(one.terminal))
+    : one.kind === "bot"
+      ? botRoute(one.bot.name)
+      : askRoute(one.ask)
+
+/** Every agent, bot and section the palette can reach, and its actions. */
+export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
+  const world = shownWorld(model)
+  const items: Array<PaletteItem> = []
+  for (const one of waiting(world)) {
+    if (one.kind === "agent") {
+      items.push({
+        id: `agent:${idOf(one.terminal)}`,
+        label: rowTitleOf(one.terminal),
+        hint: statusLine(one.terminal),
+        meta: projectOf(one.terminal),
+        mark: "needs-you",
+        group: "Needs you",
+      })
+    } else if (one.kind === "bot") {
+      items.push({
+        id: `bot:${one.bot.name}`,
+        label: one.bot.name,
+        hint: one.bot.health?.reason ?? "Down",
+        meta: one.bot.machine ?? "this machine",
+        mark: "needs-you",
+        group: "Needs you",
+      })
+    } else {
+      items.push({
+        id: `ask:${one.ask.id}`,
+        label: one.ask.question,
+        hint: `${askerOf(one.ask)} asks`,
+        meta: askerOf(one.ask),
+        mark: "needs-you",
+        group: "Needs you",
+      })
+    }
+  }
+  const asking = new Set(
+    waiting(world).flatMap((one) => (one.kind === "agent" ? [one.terminal.address] : [])),
+  )
+  for (const terminal of runningAgents(world)) {
+    if (asking.has(terminal.address)) continue
+    items.push({
+      id: `agent:${idOf(terminal)}`,
+      label: rowTitleOf(terminal),
+      hint: statusLine(terminal),
+      meta: projectOf(terminal),
+      mark: attention(terminal),
+      group: "Agents",
+    })
+  }
+  for (const terminal of shells(world)) {
+    items.push({
+      id: `agent:${idOf(terminal)}`,
+      label: rowTitleOf(terminal),
+      hint: terminal.cwd ?? "",
+      meta: projectOf(terminal),
+      mark: "terminal",
+      group: "Terminals",
+    })
+  }
+  for (const bot of world.bots) {
+    items.push({
+      id: `bot:${bot.name}`,
+      label: bot.name,
+      hint: whereOf(bot, world.core),
+      mark: botState(world, bot),
+      group: "Bots",
+    })
+  }
+  for (const parked of world.parked) {
+    items.push({
+      id: `parked:${parked.id}`,
+      label: parked.title,
+      hint: parked.summary ?? "",
+      meta: `done ${ago(model.now, parked.parkedMs)}`,
+      mark: "quiet",
+      group: "Done",
+    })
+  }
+  const sections: ReadonlyArray<[SettingsSection, string]> = [
+    ["models", "Models: providers, profiles, subagents and fallbacks"],
+    ["agents", "Agents: repos directories and naming"],
+    ["machines", "Machines"],
+    ["browsers", "Browsers"],
+    ["alerts", "Alerts: when a bot is down, channels and heartbeats"],
+    ["appearance", "Appearance: themes and texture"],
+    ["notifications", "Notifications"],
+  ]
+  for (const [section, label] of sections) {
+    items.push({ id: `settings:${section}`, label, hint: "", group: "Settings" })
+  }
+  items.push({
+    id: "now",
+    label: "Go to Now",
+    hint: "What needs you, what is working",
+    group: "Actions",
+  })
+  for (const project of world.projects) {
+    items.push({
+      id: `new:${project.path}`,
+      label: `New agent in ${project.name}`,
+      hint: project.path,
+      group: "Actions",
+    })
+    items.push({
+      id: `term:${project.path}`,
+      label: `New terminal in ${project.name}`,
+      hint: project.path,
+      group: "Actions",
+    })
+  }
+  const seen = seenOf(model)
+  items.push({
+    id: "park-quiet",
+    label: "Mark all quiet agents done",
+    hint: `${quiet(world, seen).filter(parkable).length} agents`,
+    group: "Actions",
+  })
+  items.push({
+    id: "park-done",
+    label: "Mark all finished agents done",
+    hint: `${finished(world, seen).filter(parkable).length} agents`,
+    group: "Actions",
+  })
+  return items
+}
+
+/** A group menu's target, as `groupMenuTarget` wrote it: the group's name and its terminals' ids. */
+const groupOf = (json: string): { name: string; ids: ReadonlyArray<string> } => {
+  try {
+    const parsed = JSON.parse(json) as { name?: unknown; ids?: unknown }
+    return {
+      name: typeof parsed.name === "string" ? parsed.name : "",
+      ids: Array.isArray(parsed.ids)
+        ? parsed.ids.filter((one): one is string => typeof one === "string")
+        : [],
+    }
+  } catch {
+    return { name: "", ids: [] }
+  }
+}
+
+/** "Open in claude.ai" as a link item, only for a claude.ai address. */
+const claudeLink = (url: string | null | undefined) =>
+  typeof url === "string" && url.startsWith("https://claude.ai/")
+    ? [{ id: "remote", label: "Open in claude.ai", danger: false, href: url }]
+    : []
+
+const menuItemsOf = (
+  model: AppModel,
+  target: string,
+): { label: string; items: ReadonlyArray<MenuItem> } => {
+  const [raw = "", id = ""] = target.split(/:(.*)/s)
+  // "agentf"/"botf": the ⋯ of a header too narrow for its toggles, which it then carries.
+  const folded = raw === "agentf" || raw === "botf"
+  const kind = folded ? raw.slice(0, -1) : raw
+  const here = placeOf(model.route)
+  if (kind === "group") {
+    const group = groupOf(id)
+    const n = group.ids.length
+    return {
+      label: group.name,
+      items: [
+        {
+          id: "close-all",
+          label: n === 1 ? "Close its terminal" : `Close all ${n} terminals`,
+          danger: true,
+        },
+      ],
+    }
+  }
+  if (kind === "appearance") {
+    const mode = model.appearance.mode
+    return {
+      label: "Appearance",
+      items: [
+        {
+          id: "system",
+          label: "System",
+          danger: false,
+          icon: "system",
+          checked: mode === "system",
+        },
+        { id: "light", label: "Light", danger: false, icon: "sun", checked: mode === "light" },
+        { id: "dark", label: "Dark", danger: false, icon: "moon", checked: mode === "dark" },
+        {
+          id: "settings",
+          label: "Appearance settings…",
+          danger: false,
+          icon: "settings",
+          apart: true,
+        },
+      ],
+    }
+  }
+  if (kind === "agent") {
+    const terminal = agentById(model.world, id)
+    if (!terminal) return { label: id, items: [] }
+    // The header's ⋯ (agentf) holds what its group could not fit; a row's right click
+    // (agent) always gets the row's menu, even for the agent on screen.
+    const onPage = folded
+    return {
+      label: titleOf(terminal),
+      items: [
+        // A row's menu opens it; the header's holds the buttons its group could not fit
+        // (never its views: those are the dropdown's), then what ends it.
+        ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
+        // A row's menu pins it to the top of its section; a child goes with its parent.
+        ...(onPage || parentOf(terminal) !== undefined
+          ? []
+          : model.pins.includes(terminal.address)
+            ? [{ id: "unpin", label: "Unpin", danger: false }]
+            : [{ id: "pin", label: "Pin to top", danger: false }]),
+        ...(onPage
+          ? agentOverflow(model, terminal).flatMap((one) =>
+              one === "remote"
+                ? claudeLink(model.remote[terminal.address])
+                : one === "park"
+                  ? [{ id: "park", label: "Mark done", danger: false, apart: true }]
+                  : one === "close"
+                    ? [{ id: "close", label: "Close", danger: true }]
+                    : [{ id: "split", label: "Split", danger: false }],
+            )
+          : []),
+        // A row's right click renames, parks and closes; the header has these as
+        // its title and icons, and its ⋯ only what folded.
+        ...(onPage
+          ? []
+          : [
+              { id: "rename", label: "Rename…", danger: false },
+              ...(parkable(terminal)
+                ? [{ id: "park", label: "Mark done", danger: false, apart: true }]
+                : []),
+              { id: "close", label: "Close", danger: true, apart: !parkable(terminal) },
+            ]),
+      ],
+    }
+  }
+  if (kind === "split") {
+    // The Split button's right click: which way the new shell goes.
+    return {
+      label: "Split",
+      items: [
+        { id: "beside", label: "Split right", danger: false, icon: "beside" },
+        { id: "below", label: "Split down", danger: false, icon: "below" },
+      ],
+    }
+  }
+  if (kind === "parked") {
+    const parked = model.world.parked.find((one) => String(one.id) === id)
+    if (!parked) return { label: id, items: [] }
+    return {
+      label: parked.title,
+      items: [
+        ...(here.kind === "parked" && here.id === parked.id
+          ? []
+          : [{ id: "open", label: "Open", danger: false }]),
+        { id: "resume", label: "Resume", danger: false },
+        { id: "rename", label: "Rename…", danger: false },
+        { id: "forget", label: "Forget", danger: true, apart: true },
+      ],
+    }
+  }
+  const bot = model.world.bots.find((one) => one.name === id)
+  if (!bot) return { label: id, items: [] }
+  const running =
+    !bot.held &&
+    (bot.terminal !== null || terminalOfBot(model.world.terminals, bot.name) !== undefined)
+  // The header's ⋯ (botf) holds what its group could not fit; a row's right click
+  // (bot) always gets the row's menu, even for the bot on screen.
+  const onPage = folded
+  // A row's menu opens it and acts on it; the header's holds only the buttons its group
+  // could not fit. Views are the header's dropdown and gear, never here.
+  const actions = [
+    running
+      ? { id: "stop", label: "Stop", danger: false }
+      : { id: "start", label: "Start", danger: false },
+    ...(running ? [{ id: "restart", label: "Restart", danger: false }] : []),
+  ]
+  const held = onPage ? botOverflow(model, bot.name) : []
+  return {
+    label: bot.name,
+    items: onPage
+      ? [
+          ...(held.includes("remote")
+            ? (() => {
+                const terminal = terminalOfBot(model.world.terminals, bot.name)
+                const url = terminal ? model.remote[terminal.address] : undefined
+                return claudeLink(url)
+              })()
+            : []),
+          ...actions.filter((one) => held.includes(one.id === "restart" ? "restart" : "run")),
+        ]
+      : [
+          { id: "nav:threads", label: "Open", danger: false },
+          ...actions.map((one, at) => ({ ...one, apart: at === 0 })),
+          // Set apart at the foot: it asks first, in the dialog Settings' Delete bot… opens.
+          { id: "delete", label: "Delete…", danger: true, apart: true },
+        ],
+  }
+}
+
+export const AppProps = Schema.Struct({ route: AppRoute, now: Schema.Number })
+
+/** The model the app opens with, before the server has said anything. */
+export const initialModel = (route: AppRoute, now: number): AppModel => ({
+  world: emptyWorld,
+  route,
+  now,
+  narrow: false,
+  railOpen: true,
+  atLeast1440: false,
+  atLeast1248: false,
+  atLeast1024: true,
+  visible: true,
+  palette: false,
+  menu: null,
+  menus: 0,
+  confirm: null,
+  deletingBot: null,
+  renaming: null,
+  seen: {},
+  marking: {},
+  marks: 0,
+  pins: [],
+  pinRev: 0,
+  drafts: {},
+  agentView: {},
+  chatOpen: {},
+  chatFiles: {},
+  agentViewSaving: {},
+  sidebar: initialSidebar,
+  sidebarDrag: false,
+  sidebarPhone: false,
+  sidebarSaving: false,
+  openAsk: null,
+  chatAway: {},
+  chatImage: null,
+  files: {},
+  picks: {},
+  answered: {},
+  answeredAsks: {},
+  lastDrop: null,
+  quietOpen: true,
+  doneAll: false,
+  notice: null,
+  held: {},
+  awaiting: null,
+  creator: {
+    open: false,
+    kind: "git",
+    preset: "",
+    n: 0,
+    opened: now,
+    problem: null,
+    busy: false,
+    last: false,
+    picks: null,
+  },
+  lastKind: null,
+  focusCard: 0,
+  inboxFilter: null,
+  expanded: {},
+  // Beside the chat by default; a phone starts with the sheet shut (ChangedNarrow).
+  threadsOpen: true,
+  folded: {},
+  help: false,
+  agentOrder: "priority",
+  uiStateRead: false,
+  remote: {},
+  sdkLive: {},
+  pictureRev: {},
+  tip: null,
+  inbox: false,
+  splits: {},
+  focusedPane: null,
+  botDrag: null,
+  botOrder: null,
+  drag: null,
+  appearance: defaultAppearance,
+  appearanceStored: "unknown",
+  systemDark: true,
+  customThemes: [],
+  themesDir: "~/.config/lasso/themes",
+  themeProblems: [],
+  fx: { key: "", glow: "", grain: "" },
+  themeCard: "execution-associates",
+  editingTheme: null,
+  importProblems: [],
+  made: 0,
+})
+
+/**
+ * The cockpit's root: it holds what the server has said (the world) and the
+ * person's place in it, and picks the screen the route names. Child
+ * components keep only what is theirs alone: the launcher's fields, the
+ * palette's query, a menu's focus, a bot's chat, a settings section.
+ */
+export const App = Html.component({
+  name: "App",
+  props: AppProps,
+  model: AppModel,
+  message: AppMessage,
+  // The world is the server's and the route is the URL's: neither comes from history.
+  restore: false,
+}).make({
+  init: ($) => {
+    // An old link to an agent's Changes view: the agent, its sidebar on Changes.
+    const first = placeOf($.props.route)
+    const fromChanges = first.kind === "agent" && first.tab === "changes"
+    const plain = initialModel($.props.route, $.props.now)
+    const initial = fromChanges
+      ? {
+          ...plain,
+          sidebar: { ...plain.sidebar, open: true, agentTab: "changes" as const },
+          sidebarPhone: true,
+          sidebarSaving: true,
+        }
+      : plain
+    const start = $.set(initial)
+      .run(LoadSeen.make({ marks: 0 }))
+      .run(LoadAsks.make())
+      .run(LoadBots.make())
+      .run(LoadParked.make())
+      .run(LoadProjects.make())
+      .run(LoadUiState.make())
+      .run(LoadModels.make())
+      .run(LoadProviders.make())
+      .run(LoadMachines.make())
+      .run(LoadUsage.make())
+      .run(LoadAppearance.make())
+    const draw = retexture(initial)
+    const drawn = draw ? start.run(draw) : start
+    const tag = $.props.route._tag
+    if (fromChanges) {
+      return drawn
+        .run(SaveSidebar.make({ sidebar: { open: true, agentTab: "changes" } }))
+        .run(replace(agentRoute(first.id)))
+    }
+    return tag === "Home" || tag === "NotFound" ? drawn.run(replace(nowRoute)) : drawn
+  },
+  update: ($, message) => {
+    // A menu's choice acts on the model with the menu already gone.
+    const model = message._tag === "ChoseMenu" ? { ...$.model, menu: null } : $.model
+    const world = model.world
+    const now = model.now
+
+    /** The model with a notice at the foot; `undo` names held actions its Undo takes back. */
+    const notice = (
+      next: AppModel,
+      text: string,
+      options: {
+        undo?: ReadonlyArray<number>
+        open?: string | null
+        error?: boolean
+        reopen?: string
+      } = {},
+    ): AppModel => ({
+      ...next,
+      notice: {
+        text,
+        n: next.made + 1,
+        undo: options.undo ?? [],
+        open: options.open ?? null,
+        error: options.error ?? false,
+        ...(options.reopen === undefined ? {} : { reopen: options.reopen }),
+      },
+      made: next.made + 1,
+    })
+
+    const withWorld = (change: Partial<World>): AppModel => ({
+      ...model,
+      world: { ...world, ...change },
+    })
+    /** The world's asks once lasso learns of `ask`: held while open, kept for Done once settled. */
+    const asksWith = (ask: Ask, now: number): Partial<World> => ({
+      asks: withAsk(world.asks, ask, now),
+      closedAsks: withClosedAsk(world.closedAsks, ask),
+    })
+
+    /** A terminal pinned to the top of the sidebar, or unpinned: on screen at once, kept by lasso for every device. */
+    const pin = (address: string, pinned: boolean) => {
+      const rev = model.pinRev + 1
+      const pins = pinned
+        ? model.pins.includes(address)
+          ? model.pins
+          : [...model.pins, address]
+        : model.pins.filter((one) => one !== address)
+      return $.set({ ...model, menu: null, pins, pinRev: rev }).run(
+        SavePin.make({ terminal: address, pinned, rev }),
+      )
+    }
+
+    /** The bots in the person's new order, on screen at once and saved for every device. */
+    const reorderBots = (next: AppModel, order: ReadonlyArray<string>) =>
+      $.set({
+        ...next,
+        botOrder: order,
+        world: { ...next.world, bots: inOrder(next.world.bots, order) },
+      }).run(SaveBotOrder.make({ names: order }))
+
+    const leaveIfOn = (ids: ReadonlyArray<string>) => {
+      const place = placeOf(model.route)
+      return place.kind === "agent" && ids.includes(place.id)
+    }
+
+    /** Marks a terminal's turn seen, as opening it does. */
+    const look = (base: AppModel, address: string) => {
+      const mark = unseen(base.world.terminals, seenOf(base), address)
+      return mark
+        ? $.set({ ...base, marking: { ...base.marking, [mark.terminal]: mark.turn } }).run(
+            MarkSeen.make(mark),
+          )
+        : $.set(base)
+    }
+
+    /** Holds actions for their Undo: what they act on is hidden at once, and each is sent when its Undo runs out. */
+    const hold = (base: AppModel, actions: ReadonlyArray<Held>, text: string) => {
+      let made = base.made
+      const held = { ...base.held }
+      const ids: Array<number> = []
+      for (const action of actions) {
+        made += 1
+        held[String(made)] = action
+        ids.push(made)
+      }
+      const next = notice({ ...base, held, made, confirm: null, menu: null }, text, { undo: ids })
+      const leaving = actions.map((action) => {
+        const terminal = base.world.terminals.find((one) => one.address === action.terminal)
+        return terminal ? idOf(terminal) : ""
+      })
+      const run = ids.reduce(
+        (step, id) => step.run(Hold.make({ id, ms: holdMs })),
+        leaveIfOn(leaving) ? $.set(next).run(go(nowRoute)) : $.set(next),
+      )
+      return run
+    }
+
+    // An agent's Chat or Terminal, shown at once and kept by lasso for every reload and device.
+    const keepView = (id: string, view: "chat" | "terminal") =>
+      $.set({
+        ...model,
+        agentView: { ...model.agentView, [id]: view },
+        agentViewSaving: { ...model.agentViewSaving, [id]: true },
+      }).run(SaveAgentView.make({ id, view }))
+    const park = (ids: ReadonlyArray<string>) => {
+      const terminals = ids
+        .map((id) => agentById(world, id))
+        .filter((terminal): terminal is Terminal => terminal !== undefined && parkable(terminal))
+      if (terminals.length === 0) return $.set(model)
+      const text =
+        terminals.length === 1
+          ? `Marked ${titleOf(terminals[0]!)} done. Resume it from Done.`
+          : `Marked ${terminals.length} agents done. Resume them from Done.`
+      return hold(
+        model,
+        terminals.map((terminal) => ({
+          kind: "park",
+          terminal: terminal.address,
+          title: titleOf(terminal),
+        })),
+        text,
+      )
+    }
+
+    /** Closes an agent; `children` says what happens to its child terminals: closed with it, or kept on their own. */
+    const close = (id: string, confirmed: boolean, children: "close" | "keep" = "close") => {
+      const terminal = agentById(world, id)
+      if (!terminal) return $.set({ ...model, confirm: null })
+      const kids = childrenOf(world, terminal.address)
+      // Closing always asks first, whatever the agent has beside it.
+      if (!confirmed) return $.set({ ...model, confirm: id, menu: null })
+      const closing = children === "close" ? [terminal, ...kids] : [terminal]
+      const also =
+        kids.length === 0 || children === "keep"
+          ? ""
+          : ` and its ${kids.length === 1 ? "terminal" : `${kids.length} terminals`}`
+      return hold(
+        model,
+        closing.map((one) => ({ kind: "close", terminal: one.address, title: titleOf(one) })),
+        `Closed ${titleOf(terminal)}${also}.`,
+      )
+    }
+
+    /** An answer sent to a blocked terminal: its card goes at once and comes back if the server refuses. */
+    const answer = (
+      id: string,
+      command: (
+        terminal: Terminal,
+        expect: string,
+      ) =>
+        | ReturnType<typeof AnswerQuestion.make>
+        | ReturnType<typeof AnswerPermission.make>
+        | ReturnType<typeof TrustFolder.make>,
+      said: (title: string) => string,
+    ) => {
+      const terminal = agentById(world, id)
+      if (!terminal || terminal.status?.state !== "blocked") return $.set(model)
+      const next = notice(
+        { ...model, answered: { ...model.answered, [terminal.address]: statusKey(terminal) } },
+        said(titleOf(terminal)),
+      )
+      return $.set(next).run(command(terminal, terminal.status.msg ?? ""))
+    }
+
+    const answerAsk = (askId: string, choice: string | null, other: string | null) => {
+      const ask = world.asks.find((one) => one.id === askId)
+      if (!ask) return $.set(model)
+      const label =
+        choice === null
+          ? (other ?? "")
+          : (ask.options.find((one) => one.id === choice)?.label ?? choice)
+      return $.set(
+        notice(
+          {
+            ...model,
+            answeredAsks: { ...model.answeredAsks, [askId]: true },
+            drafts: { ...model.drafts, [`ask:${askId}`]: "" },
+          },
+          `Answered ${askerOf(ask)}: ${label}`,
+        ),
+      ).run(AnswerAsk.make({ id: askId, choice, other }))
+    }
+
+    /**
+     * Dismisses an ask without answering: its card goes at once, and the
+     * notice's Undo (or ⌘Z) brings it back until chat tells the bot.
+     */
+    const dropAsk = (askId: string) => {
+      const ask = world.asks.find((one) => one.id === askId)
+      if (!ask || ask.state !== "open") return $.set(model)
+      return $.set(
+        notice(
+          { ...model, answeredAsks: { ...model.answeredAsks, [askId]: true } },
+          `Dismissed ${askerOf(ask)}'s question.`,
+          // A relayed approval has nothing to undo: chat tells nobody of it.
+          ask.category === "permission" ? {} : { reopen: askId },
+        ),
+      ).run(DropAskNow.make({ id: askId }))
+    }
+
+    /** Brings back a dropped ask; chat refuses once the bot has been told. */
+    const reopenAsk = (base: AppModel, askId: string) =>
+      $.set({ ...base, notice: null, lastDrop: null }).run(ReopenAskNow.make({ id: askId }))
+
+    /** Opens the creator, or, open already, switches its kind as ⌘O and ⌘⇧O do. */
+    const openCreator = (
+      base: AppModel,
+      kind: "git" | "scratch" | "terminal" | "last",
+      path: string,
+    ) => {
+      if (base.creator.open && path === "") {
+        return kind === "last"
+          ? $.set(base)
+          : $.set({ ...base, creator: { ...base.creator, kind } })
+      }
+      const chosen = kind === "last" ? (base.lastKind ?? "git") : kind
+      return $.set({
+        ...base,
+        palette: false,
+        help: false,
+        inbox: false,
+        menu: null,
+        creator: {
+          open: true,
+          kind: path !== "" && kind !== "terminal" ? "git" : chosen,
+          preset: path,
+          n: base.creator.n + 1,
+          opened: now,
+          problem: null,
+          busy: false,
+          last: kind === "last" && path === "",
+          picks: null,
+        },
+      })
+        .run(LoadProjects.make())
+        .run(LoadMachines.make())
+    }
+
+    /** A shell beside the agent, in its folder: the server starts it as the agent's child. */
+    const split = (id: string) => {
+      const parent = agentById(world, id)
+      if (!parent || parentOf(parent) !== undefined) return $.set({ ...model, menu: null })
+      return $.set({ ...model, menu: null }).run(
+        StartTerminal.make({
+          cwd: parent.cwd ?? "",
+          command: "",
+          title: "shell",
+          machine: parent.address.includes("/")
+            ? parent.address.slice(0, parent.address.lastIndexOf("/"))
+            : null,
+          parent: parent.address,
+        }),
+      )
+    }
+
+    /** The model with one agent's split arrangement changed. */
+    const arrange = (
+      base: AppModel,
+      id: string,
+      change: Partial<{
+        size: number
+        tab: number
+        pane: number
+        expanded: string | null
+        orientation: "beside" | "below"
+      }>,
+    ): AppModel => ({
+      ...base,
+      splits: {
+        ...base.splits,
+        [id]: {
+          size: shownDefault(base),
+          tab: 0,
+          pane: 0,
+          expanded: null,
+          ...base.splits[id],
+          ...change,
+        },
+      },
+    })
+
+    /** The appearance changed: redraw the texture, and keep it where the server can. */
+    const restyle = (next: AppModel) => {
+      const draw = retexture(next)
+      const drawn = draw ? $.set(next).run(draw) : $.set(next)
+      return next.appearanceStored === "present"
+        ? drawn.run(SaveAppearance.make({ appearance: next.appearance, themes: next.customThemes }))
+        : drawn
+    }
+
+    const bot = (name: string, action: "start" | "stop" | "restart") =>
+      $.set(model).run(BotAction.make({ name, action }))
+
+    /** The delete dialog, for a bot that is there; one already deleting keeps its dialog. */
+    const askDelete = (name: string) =>
+      model.deletingBot?.busy === true || !world.bots.some((one) => one.name === name)
+        ? $.set(model)
+        : $.set({ ...model, deletingBot: { name, busy: false, error: null } })
+
+    const answerChoice = (id: string, choice: number) => {
+      const terminal = agentById(world, id)
+      const option = terminal ? questionOf(terminal)?.options[choice - 1] : undefined
+      return answer(
+        id,
+        (t, expect) => AnswerQuestion.make({ terminal: t.address, choice, expect }),
+        (title) => `Answered ${title}: ${option ?? choice}`,
+      )
+    }
+
+    const pickOption = (id: string, q: number, option: string) => {
+      const terminal = agentById(world, id)
+      const question = terminal ? questionsOf(terminal)[q] : undefined
+      if (!question) return $.set(model)
+      const key = `${id}:${q}`
+      const held = model.picks[key] ?? []
+      const picked = question.multi
+        ? held.includes(option)
+          ? held.filter((one) => one !== option)
+          : question.options.filter((one) => one === option || held.includes(one))
+        : held.includes(option)
+          ? []
+          : [option]
+      return $.set({ ...model, picks: { ...model.picks, [key]: picked } })
+    }
+
+    const permit = (id: string, allow: boolean) =>
+      answer(
+        id,
+        (t, expect) => AnswerPermission.make({ terminal: t.address, allow, expect }),
+        (title) => (allow ? `Allowed ${title} once.` : `Denied ${title}.`),
+      )
+
+    const trust = (id: string) =>
+      answer(
+        id,
+        (t) => TrustFolder.make({ terminal: t.address }),
+        (title) => `Trusted the folder of ${title}.`,
+      )
+
+    switch (message._tag) {
+      case "ChangedRoute": {
+        const route = message.route
+        if (route._tag === "Home" || route._tag === "NotFound") {
+          return $.set({ ...model, route }).run(replace(nowRoute))
+        }
+        const place = placeOf(route)
+        const moved: AppModel = {
+          ...model,
+          route,
+          menu: null,
+          palette: false,
+          // Beside the chat the Threads panel stays as the person left it; on a
+          // phone it is a sheet over the chat, so picking a thread closes it.
+          threadsOpen: model.threadsOpen && !model.narrow,
+          sidebarPhone: false,
+          help: false,
+          inbox: false,
+        }
+        // The Changes view moved into the right sidebar: an old link opens it there.
+        if (place.kind === "agent" && place.tab === "changes") {
+          return $.set({
+            ...model,
+            sidebar: { ...model.sidebar, open: true, agentTab: "changes" },
+            sidebarPhone: model.narrow,
+            sidebarSaving: true,
+          })
+            .run(SaveSidebar.make({ sidebar: { open: true, agentTab: "changes" } }))
+            .run(replace(agentRoute(place.id)))
+        }
+        if (place.kind === "agent") {
+          const terminal = agentById(world, place.id)
+          if (terminal) {
+            const opened = look(moved, terminal.address).run(
+              LoadChanges.make({ address: terminal.address }),
+            )
+            const transcript = world.transcripts[terminal.address]
+            return hasClaudeSession(terminal) && transcript?.state !== "absent"
+              ? opened.run(
+                  LoadTranscript.make({
+                    address: terminal.address,
+                    after: transcript?.cursor ?? "",
+                  }),
+                )
+              : opened
+          }
+        }
+        return $.set(moved)
+      }
+      case "ClickedGo":
+        return $.run(go(message.route))
+      case "Ticked":
+        return $.set({ ...model, now: message.now })
+      case "ChangedNarrow":
+        return $.set({
+          ...model,
+          narrow: message.narrow,
+          threadsOpen: message.narrow ? false : model.threadsOpen,
+        })
+      case "ChangedWide":
+        return $.set(
+          message.at === "1440"
+            ? { ...model, atLeast1440: message.on }
+            : message.at === "1248"
+              ? { ...model, atLeast1248: message.on }
+              : { ...model, atLeast1024: message.on },
+        )
+      case "ChangedVisibility": {
+        if (!message.visible || model.visible) return $.set({ ...model, visible: message.visible })
+        const back = $.set({ ...model, visible: true })
+          .run(LoadSeen.make({ marks: model.marks, pinRev: model.pinRev }))
+          .run(LoadBots.make())
+          .run(LoadParked.make())
+        return world.chat === "absent" ? back : back.run(LoadAsks.make())
+      }
+      case "ToggledRail":
+        return $.set({ ...model, railOpen: !model.railOpen })
+      case "OpenedPalette":
+        return $.set({ ...model, palette: true, menu: null })
+      case "DismissedPalette":
+        return $.set({ ...model, palette: false })
+      case "ChosePalette": {
+        const closed = { ...model, palette: false }
+        const [kind, rest = ""] = message.id.split(/:(.*)/s)
+        switch (kind) {
+          case "agent":
+            return $.set(closed).run(go(agentRoute(rest)))
+          case "bot":
+            return $.set(closed).run(go(botRoute(rest)))
+          case "parked":
+            return $.set(closed).run(go(parkedRoute(Number(rest))))
+          case "settings":
+            return $.set(closed).run(go(settingsRoute(rest as SettingsSection)))
+          case "ask": {
+            const ask = world.asks.find((one) => one.id === rest)
+            return ask ? $.set(closed).run(go(askRoute(ask))) : $.set(closed)
+          }
+          case "new":
+            return openCreator(closed, "git", rest)
+          case "term":
+            return openCreator(closed, "terminal", rest)
+          case "park-quiet":
+            return park(quiet(shownWorld(model), seenOf(model)).map(idOf))
+          case "park-done":
+            return park(finished(shownWorld(model), seenOf(model)).map(idOf))
+          default:
+            return $.set(closed).run(go(nowRoute))
+        }
+      }
+      case "PressedNext": {
+        const all = waiting(shownWorld(model))
+        if (all.length === 0) return $.run(go(nowRoute))
+        const place = placeOf(model.route)
+        const at = all.findIndex((one) =>
+          one.kind === "agent"
+            ? place.kind === "agent" && place.id === idOf(one.terminal)
+            : one.kind === "bot"
+              ? place.kind === "bot" && place.name === one.bot.name
+              : place.kind === "bot" && place.thread === one.ask.thread_id,
+        )
+        const next = all[(at + 1) % all.length]!
+        return $.run(go(waitingRoute(next)))
+      }
+      case "OpenedMenu":
+        return $.set({
+          ...model,
+          menu: { target: message.target, x: message.x, y: message.y, n: model.menus + 1 },
+          menus: model.menus + 1,
+        })
+      case "DismissedMenu":
+        return model.menu?.n === message.n ? $.set({ ...model, menu: null }) : model
+      case "ChoseMenu": {
+        const [raw = "", id = ""] = message.target.split(/:(.*)/s)
+        const kind = raw === "agentf" || raw === "botf" ? raw.slice(0, -1) : raw
+        if (kind === "group") {
+          if (message.id !== "close-all") return $.set(model)
+          const group = groupOf(id)
+          const closing = group.ids.flatMap((one) => {
+            const terminal = agentById(world, one)
+            return terminal ? [terminal] : []
+          })
+          if (closing.length === 0) return $.set({ ...model, menu: null })
+          return hold(
+            { ...model, menu: null },
+            closing.map((one) => ({ kind: "close", terminal: one.address, title: titleOf(one) })),
+            closing.length === 1
+              ? `Closed ${titleOf(closing[0]!)}.`
+              : `Closed ${closing.length} terminals in ${group.name}.`,
+          )
+        }
+        if (kind === "appearance") {
+          if (message.id === "settings") return $.set(model).run(go(settingsRoute("appearance")))
+          return message.id === "system" || message.id === "light" || message.id === "dark"
+            ? restyle({ ...model, appearance: { ...model.appearance, mode: message.id } })
+            : $.set(model)
+        }
+        if (kind === "agent") {
+          switch (message.id) {
+            case "open":
+              return $.set(model).run(go(agentRoute(id)))
+            case "park":
+              return park([id])
+            case "rename": {
+              const terminal = agentById(world, id)
+              return terminal
+                ? $.set({ ...model, renaming: { id, draft: titleOf(terminal) } })
+                : $.set(model)
+            }
+            case "split":
+              return split(id)
+            case "pin":
+            case "unpin": {
+              const terminal = agentById(world, id)
+              return terminal ? pin(terminal.address, message.id === "pin") : $.set(model)
+            }
+            // A link item: its anchor opened the page; the menu only closes.
+            case "remote":
+              return $.set(model)
+            case "view:chat":
+            case "view:terminal": {
+              const terminal = agentById(world, id)
+              const key = terminal ? idOf(terminal) : id
+              return keepView(key, message.id === "view:chat" ? "chat" : "terminal").run(
+                go(agentRoute(id)),
+              )
+            }
+            default:
+              return close(id, false)
+          }
+        }
+        if (kind === "split") {
+          const orientation = message.id === "beside" ? "beside" : "below"
+          const next = arrange(model, id, { orientation })
+          const parent = agentById(world, id)
+          if (!parent || parentOf(parent) !== undefined) return $.set(next)
+          return $.set(next).run(
+            StartTerminal.make({
+              cwd: parent.cwd ?? "",
+              command: "",
+              title: "shell",
+              machine: parent.address.includes("/")
+                ? parent.address.slice(0, parent.address.lastIndexOf("/"))
+                : null,
+              parent: parent.address,
+            }),
+          )
+        }
+        if (kind === "parked") {
+          const parked = world.parked.find((one) => String(one.id) === id)
+          if (!parked) return $.set(model)
+          if (message.id === "open") return $.set(model).run(go(parkedRoute(parked.id)))
+          if (message.id === "rename") {
+            return $.set({
+              ...model,
+              renaming: { id: parkedAddress(parked.id), draft: parked.title },
+            })
+          }
+          return message.id === "resume"
+            ? $.set(model).run(
+                ResumeParked.make({ id: parked.id, title: parked.title, message: "" }),
+              )
+            : $.set(withWorld({ parked: world.parked.filter((one) => one.id !== parked.id) })).run(
+                ForgetParked.make({ id: parked.id, title: parked.title }),
+              )
+        }
+        if (message.id.startsWith("nav:")) {
+          return $.set(model).run(go(botRoute(id, message.id.slice(4) as BotTab)))
+        }
+        // A link item: its anchor opened the page; the menu only closes.
+        if (message.id === "remote") return $.set(model)
+        switch (message.id) {
+          case "open":
+            return $.set(model).run(go(botRoute(id)))
+          case "start":
+            return bot(id, "start")
+          case "restart":
+            return bot(id, "restart")
+          case "delete":
+            return askDelete(id)
+          default:
+            return bot(id, "stop")
+        }
+      }
+      case "ConfirmedClose":
+        return close(message.id, true)
+      case "ConfirmedCloseOnly":
+        return close(message.id, true, "keep")
+      case "CancelledConfirm":
+        return $.set({ ...model, confirm: null })
+      case "StartedRename": {
+        const terminal = agentById(world, message.id)
+        return terminal
+          ? $.set({
+              ...model,
+              renaming: { id: message.id, draft: titleOf(terminal), inline: true },
+            })
+          : model
+      }
+      case "TypedRename":
+        return model.renaming
+          ? $.set({ ...model, renaming: { ...model.renaming, draft: message.text } })
+          : model
+      case "RenamedParked":
+        return $.run(LoadParked.make())
+      case "CancelledRename":
+        return $.set({ ...model, renaming: null })
+      case "SubmittedRename": {
+        const renaming = model.renaming
+        if (renaming?.id.startsWith("parked:")) {
+          const title = renaming.draft.trim()
+          if (title === "") return $.set({ ...model, renaming: null })
+          return $.set({ ...model, renaming: null }).run(
+            RenameParked.make({ id: Number(renaming.id.slice("parked:".length)), title }),
+          )
+        }
+        const terminal = renaming ? agentById(world, renaming.id) : undefined
+        if (!renaming || !terminal) return $.set({ ...model, renaming: null })
+        return $.set({ ...model, renaming: null }).run(
+          RenameTerminal.make({ terminal: terminal.address, title: renaming.draft.trim() }),
+        )
+      }
+      case "TickedNotice":
+        return model.notice?.n === message.n ? $.set({ ...model, notice: null }) : model
+      case "ClickedUndo": {
+        const reopen = model.notice?.reopen
+        if (reopen !== undefined) return reopenAsk(model, reopen)
+        const undo = model.notice?.undo ?? []
+        if (undo.length === 0) return model
+        const held = Object.fromEntries(
+          Object.entries(model.held).filter(([id]) => !undo.includes(Number(id))),
+        )
+        return $.set({ ...model, held, notice: null })
+      }
+      case "Noticed":
+        return $.set(notice(model, message.text))
+      case "Answered":
+        return $.set(notice(model, message.text, { error: message.error }))
+      case "SettingsChanged":
+        switch (message.what) {
+          case "models":
+            return $.run(LoadModels.make())
+          case "providers":
+            return $.run(LoadProviders.make())
+          case "machines":
+            return $.run(LoadMachines.make())
+          case "projects":
+            return $.run(LoadProjects.make())
+          default:
+            return $.run(LoadUsage.make())
+        }
+
+      // The server, read.
+      case "ChangedFleet": {
+        const fleet = message.fleet
+        const next: AppModel = {
+          ...model,
+          world: {
+            ...world,
+            connected: fleet.connected,
+            core: fleet.core,
+            fleetLoaded: true,
+            terminals: fleet.terminals,
+          },
+          // An answer is done once its terminal has moved on from the dialog it answered.
+          answered: Object.fromEntries(
+            Object.entries(model.answered).filter(([address, said]) => {
+              const terminal = fleet.terminals.find((one) => one.address === address)
+              return (
+                terminal?.live === true &&
+                terminal.status?.state === "blocked" &&
+                statusKey(terminal) === said
+              )
+            }),
+          ),
+        }
+        const awaiting = model.awaiting
+        const arrived =
+          awaiting === null
+            ? undefined
+            : fleet.terminals.find((one) => one.live && one.address === awaiting)
+        const ended =
+          awaiting !== null && fleet.terminals.some((one) => !one.live && one.address === awaiting)
+        const settled = arrived || ended ? { ...next, awaiting: null } : next
+        // The agent on screen ended a turn: its folder may have changed.
+        const onScreen = agentOnScreen(settled)
+        const before = onScreen
+          ? world.terminals.find((one) => one.address === onScreen.address)
+          : undefined
+        const reread =
+          onScreen !== undefined && (before === undefined || before.turn !== onScreen.turn)
+        const step = arrived ? $.set(settled).run(go(agentRoute(idOf(arrived)))) : $.set(settled)
+        return reread ? step.run(LoadChanges.make({ address: onScreen!.address })) : step
+      }
+      // The terminals stay as they were last known; only the link is down.
+      case "LostFleet":
+        return $.set(withWorld({ connected: false }))
+      case "TickedReads": {
+        const reads = $.set(model)
+          .run(LoadSeen.make({ marks: model.marks, pinRev: model.pinRev }))
+          .run(LoadBots.make())
+          .run(LoadParked.make())
+        const asks = world.chat === "absent" ? reads : reads.run(LoadAsks.make())
+        return world.usageAvailable === "absent" ? asks : asks.run(LoadUsage.make())
+      }
+      // An answer asked for before a mark landed may not hold it; the next one will.
+      case "LoadedSeen": {
+        // Pins read before this page's last pin change would undo it; the next read has it.
+        const pins =
+          message.pins !== undefined && message.pinRev === model.pinRev ? message.pins : model.pins
+        return message.marks === model.marks
+          ? $.set({ ...model, seen: message.seen, pins })
+          : pins === model.pins
+            ? model
+            : $.set({ ...model, pins })
+      }
+      case "SavedPins":
+        return message.rev === model.pinRev ? $.set({ ...model, pins: message.pins }) : model
+      // The pin never landed: the next read puts back what lasso holds.
+      case "FailedPin":
+        return message.rev === model.pinRev
+          ? $.set(
+              notice(
+                { ...model, pinRev: model.pinRev + 1 },
+                `Could not keep the pin: ${message.reason}`,
+                {
+                  error: true,
+                },
+              ),
+            )
+          : model
+      case "MarkedSeen":
+        return $.set({
+          ...model,
+          seen: message.seen,
+          marking: without(model.marking, message.terminal, message.turn),
+          marks: model.marks + 1,
+        })
+      // The mark never landed, so whatever it hid is back.
+      case "FailedMarkSeen":
+        return $.set({ ...model, marking: without(model.marking, message.terminal, message.turn) })
+      case "LoadedBots":
+        return $.set(
+          withWorld({
+            // While the person's new order is being saved, a list read before it keeps it.
+            bots: model.botOrder === null ? message.bots : inOrder(message.bots, model.botOrder),
+            botsLoaded: true,
+          }),
+        )
+      case "LoadedParked":
+        return $.set(withWorld({ parked: message.parked }))
+      case "LoadedProjects":
+        return $.set(withWorld({ projects: message.projects, projectsLoaded: true }))
+      case "LoadedModels":
+        return $.set(withWorld({ models: message.models }))
+      case "LoadedProviders":
+        return $.set(withWorld({ providers: message.providers, providersLoaded: true }))
+      case "LoadedMachines":
+        return $.set(withWorld({ machines: message.machines }))
+      case "LoadedChanges":
+        return $.set(
+          withWorld({ changes: { ...world.changes, [message.address]: message.changes } }),
+        )
+      case "LoadedUsage":
+        return $.set(withWorld({ usage: message.usage, usageAvailable: "present" }))
+      case "LostUsage":
+        return message.absent ? $.set(withWorld({ usageAvailable: "absent", usage: [] })) : model
+      case "LoadedAsks": {
+        const next = $.set(
+          withWorld({
+            chat: "present",
+            asks: withOpenAsks(world.asks, message.asks, message.now),
+            ...(message.closed === undefined
+              ? {}
+              : {
+                  closedAsks: message.closed
+                    .filter((ask) => ask.state !== "open")
+                    .toSorted((a, b) => closedMs(b) - closedMs(a)),
+                }),
+          }),
+        )
+        return world.chat === "present" ? next : next.run(LoadThreads.make())
+      }
+      // No chat, no asks, and nothing to say about it.
+      case "LostAsks":
+        return message.absent && world.chat === "unknown"
+          ? $.set(withWorld({ chat: "absent", asks: [] }))
+          : model
+      case "LoadedThreads":
+        return $.set(withWorld({ threads: message.threads }))
+      // A stream that opened again may have missed an ask.
+      case "OpenedChatStream":
+        return $.run(LoadAsks.make())
+      case "ChangedAsk":
+        return $.set(withWorld(asksWith(message.ask, message.now)))
+      case "ChangedThread":
+        return $.set(
+          withWorld({
+            threads: [
+              ...world.threads.filter((one) => one.id !== message.thread.id),
+              message.thread,
+            ],
+          }),
+        )
+      case "LoadedAppearance": {
+        const next: AppModel = {
+          ...model,
+          appearance: message.appearance,
+          customThemes: message.themes.filter(
+            (theme) => !builtInThemes.some((one) => one.id === theme.id),
+          ),
+          themesDir: message.themesDir,
+          themeProblems: message.themeProblems,
+          appearanceStored: "present",
+        }
+        const draw = retexture(next)
+        return draw ? $.set(next).run(draw) : $.set(next)
+      }
+      case "LostAppearance":
+        return message.absent ? $.set({ ...model, appearanceStored: "absent" }) : model
+
+      // Keys on Now.
+      case "MovedCardFocus": {
+        const count = waiting(shownWorld(model)).length
+        if (count === 0) return model
+        const at = Math.max(
+          0,
+          Math.min(count - 1, Math.min(model.focusCard, count - 1) + message.by),
+        )
+        const ref = cardRefs[at]
+        return ref
+          ? $.set({ ...model, focusCard: at }).run(HtmlCommand.focus(ref, () => Component.noop))
+          : model
+      }
+      case "PickedFocused":
+      case "PressedYes":
+      case "PressedNo": {
+        const all = waiting(shownWorld(model))
+        const one = all[Math.min(model.focusCard, all.length - 1)]
+        if (!one) return model
+        const yes = message._tag === "PressedYes"
+        // A bot that is down: y restarts it.
+        if (one.kind === "bot") {
+          return message._tag === "PressedYes" ? bot(one.bot.name, "restart") : model
+        }
+        if (one.kind === "ask") {
+          const ask = one.ask
+          const index =
+            message._tag === "PickedFocused"
+              ? message.n - 1
+              : ask.options.length === 2
+                ? yes
+                  ? 0
+                  : 1
+                : -1
+          const option = ask.options[index]
+          return option ? answerAsk(ask.id, option.id, null) : model
+        }
+        const t = one.terminal
+        const id = idOf(t)
+        if (message._tag === "PickedFocused") {
+          const questions = questionsOf(t)
+          if (questions.length === 0) return model
+          if (questions.length === 1 && !questions[0]!.multi) {
+            return message.n <= questions[0]!.options.length ? answerChoice(id, message.n) : model
+          }
+          const q = currentQuestion(model, id, questions.length)
+          const option = questions[q]?.options[message.n - 1]
+          return option ? pickOption(id, q, option) : model
+        }
+        if (asksTrust(t)) return yes ? trust(id) : close(id, true)
+        if (permissionOf(t)) return permit(id, yes)
+        return model
+      }
+      case "PressedOpenFocused": {
+        const one = waiting(shownWorld(model))[model.focusCard]
+        if (!one) return model
+        return $.run(go(waitingRoute(one)))
+      }
+      case "OpenedHelp":
+        return $.set({ ...model, help: true, inbox: false, palette: false, menu: null })
+      case "OpenedInbox":
+        return $.set({
+          ...model,
+          inbox: true,
+          focusCard: 0,
+          help: false,
+          palette: false,
+          menu: null,
+        })
+      case "OpenedInboxAt": {
+        const at = waiting(shownWorld(model)).findIndex(
+          (one) => one.kind === "ask" && one.ask.id === message.ask,
+        )
+        return $.set({
+          ...model,
+          inbox: true,
+          focusCard: Math.max(0, at),
+          help: false,
+          palette: false,
+          menu: null,
+        })
+      }
+      case "ClosedInbox":
+        return $.set({ ...model, inbox: false })
+      // A label or an asker picked twice shows everything again; picking one opens the Inbox on it.
+      case "FilteredInbox": {
+        const before = model.inboxFilter
+        const same =
+          before !== null &&
+          (before.label ?? null) === message.label &&
+          (before.asker ?? null) === message.asker
+        const filter =
+          same || (message.label === null && message.asker === null)
+            ? null
+            : {
+                ...(message.label === null ? {} : { label: message.label }),
+                ...(message.asker === null ? {} : { asker: message.asker }),
+              }
+        return $.set({
+          ...model,
+          inboxFilter: filter,
+          inbox: filter === null ? model.inbox : true,
+          focusCard: 0,
+          help: false,
+          palette: false,
+          menu: null,
+        })
+      }
+      case "MovedInbox":
+      case "WentInbox": {
+        const count = waiting(shownWorld(model)).length
+        const from = Math.min(model.focusCard, Math.max(0, count - 1))
+        // A step past either end wraps, as the looping carousel's drag does:
+        // back from the first card is the last one.
+        const to =
+          message._tag === "WentInbox"
+            ? message.to
+            : count > 0
+              ? (((from + message.by) % count) + count) % count
+              : 0
+        return $.set({ ...model, focusCard: Math.max(0, Math.min(count - 1, to)) })
+      }
+      case "ToggledAgentOrder": {
+        const order = model.agentOrder === "priority" ? "grouped" : "priority"
+        return $.set({ ...model, agentOrder: order }).run(SaveUiState.make({ agentOrder: order }))
+      }
+      case "OpenedTip":
+        return $.set({ ...model, tip: message.id })
+      case "ClosedTip":
+        return model.tip === message.id ? $.set({ ...model, tip: null }) : $.model
+      case "ClosedHelp":
+        return $.set({ ...model, help: false })
+      case "ToggledExpand":
+        return $.set({
+          ...model,
+          expanded: { ...model.expanded, [message.key]: !model.expanded[message.key] },
+        })
+      case "ToggledRailSection": {
+        const folded = !model.folded[message.section]
+        return $.set({
+          ...model,
+          folded: { ...model.folded, [message.section]: folded },
+        }).run(SaveUiState.make({ folded: { [message.section]: folded } }))
+      }
+      case "TickedUiState":
+        return $.run(LoadUiState.make())
+      // The session on screen: its claude.ai page, while its remote control is on.
+      case "TickedSdkStream": {
+        const terminal = agentOnScreen(model)
+        if (!terminal || !isSdkAgent(terminal)) return model
+        return $.run(
+          LoadSdkStream.make({
+            address: terminal.address,
+            after: model.sdkLive[terminal.address]?.next ?? 0,
+          }),
+        )
+      }
+      case "LoadedSdkStream": {
+        const held = model.sdkLive[message.address] ?? emptyLive
+        // A read from an offset that has moved on since is a repeat.
+        if (held.next !== message.from) return model
+        const blocks = foldSdkEvents(held.blocks, message.events)
+        const next = { next: message.next, busy: message.busy, error: message.error, blocks }
+        return $.set({ ...model, sdkLive: { ...model.sdkLive, [message.address]: next } })
+      }
+      case "TickedRemote": {
+        const terminal =
+          botSessionOnScreen(model) ?? agentOnScreen(model) ?? botTerminalOnScreen(model)
+        return terminal ? $.run(LoadRemote.make({ address: terminal.address })) : $.model
+      }
+      case "ClickedResumeExited": {
+        const ended = world.terminals.find((one) => one.address === message.address && !one.live)
+        return ended
+          ? $.set(model).run(ResumeAgent.make({ address: ended.address, title: titleOf(ended) }))
+          : model
+      }
+      case "ClickedShellHere": {
+        const ended = world.terminals.find((one) => one.address === message.address)
+        return ended?.cwd
+          ? $.set(model).run(
+              StartTerminal.make({
+                cwd: ended.cwd,
+                command: "",
+                title: "",
+                machine: machineOf(ended.address),
+                parent: null,
+              }),
+            )
+          : model
+      }
+      case "ChangedPicture":
+        return $.set({
+          ...model,
+          pictureRev: {
+            ...model.pictureRev,
+            [message.bot]: (model.pictureRev[message.bot] ?? 0) + 1,
+          },
+        })
+      case "OpenedAskThread":
+        return $.run(OpenAskThread.make({ ask: message.ask }))
+      case "GotAskThread":
+        return $.set({ ...model, inbox: false }).run(go(threadRoute(message.bot, message.thread)))
+      case "LoadedRemote":
+        return model.remote[message.address] === message.url
+          ? $.model
+          : $.set({ ...model, remote: { ...model.remote, [message.address]: message.url } })
+      // Lasso's is the one state; the first read seeds an empty one from what this browser kept.
+      case "LoadedUiState": {
+        const empty = Object.keys(message.folded).length === 0 && message.agentOrder === null
+        const kept = remembered(agentOrderKey)
+        if (!model.uiStateRead && empty && (kept === "grouped" || kept === "priority")) {
+          return $.set({ ...model, uiStateRead: true, agentOrder: kept }).run(
+            SaveUiState.make({ agentOrder: kept }),
+          )
+        }
+        // lasso's views, but a switch made here and not yet kept stays as it was made.
+        const saving = Object.fromEntries(
+          Object.keys(model.agentViewSaving).flatMap((id) => {
+            const view = model.agentView[id]
+            return view === undefined ? [] : [[id, view] as const]
+          }),
+        )
+        return $.set({
+          ...model,
+          uiStateRead: true,
+          folded: message.folded,
+          agentOrder: message.agentOrder ?? "priority",
+          agentView: { ...message.agentView, ...saving },
+          // lasso's sidebar, unless this page is changing it right now.
+          sidebar:
+            // Read once, when the page loads: after that only this tab's own
+            // gestures move it, so another tab or device never shifts it live.
+            model.uiStateRead ||
+            model.sidebarDrag ||
+            model.sidebarSaving ||
+            message.sidebar === undefined
+              ? model.sidebar
+              : {
+                  open: message.sidebar.open ?? model.sidebar.open,
+                  width: message.sidebar.width ?? model.sidebar.width,
+                  agentTab: message.sidebar.agentTab ?? model.sidebar.agentTab,
+                  botTab: message.sidebar.botTab ?? model.sidebar.botTab,
+                },
+        })
+      }
+      case "CommittedAnswerText": {
+        const key = `answer:${message.id}:${message.q}`
+        const text = draftOf(model, key).trim()
+        const terminal = chatTerminal(world, message.id)
+        const question = terminal ? questionsOf(terminal)[message.q] : undefined
+        if (text === "" || !question) return model
+        const held = model.picks[`${message.id}:${message.q}`] ?? []
+        return $.set({
+          ...model,
+          drafts: { ...model.drafts, [key]: "" },
+          picks: {
+            ...model.picks,
+            [`${message.id}:${message.q}`]: question.multi ? [...held, text] : [text],
+          },
+        })
+      }
+      case "ClearedPick":
+        return $.set({ ...model, picks: { ...model.picks, [`${message.id}:${message.q}`]: [] } })
+      case "PickedOption":
+        return pickOption(message.id, message.q, message.option)
+
+      // Agents.
+      case "AnsweredQuestion":
+        return answerChoice(message.id, message.choice)
+      case "SentQuestionText": {
+        const key = `answer:${message.id}:0`
+        const text = draftOf(model, key).trim()
+        if (text === "") return model
+        const cleared = { ...model, drafts: { ...model.drafts, [key]: "" } }
+        const terminal = chatTerminal(world, message.id)
+        if (!terminal || terminal.status?.state !== "blocked") return $.set(cleared)
+        return $.set(
+          notice(
+            {
+              ...cleared,
+              answered: { ...cleared.answered, [terminal.address]: statusKey(terminal) },
+            },
+            `Answered ${titleOf(terminal)}.`,
+          ),
+        ).run(
+          AnswerQuestionText.make({
+            terminal: terminal.address,
+            text,
+            expect: terminal.status.msg ?? "",
+          }),
+        )
+      }
+      case "SubmittedAnswers": {
+        const terminal = chatTerminal(world, message.id)
+        if (!terminal) return model
+        const questions = questionsOf(terminal)
+        const answers = questions.map((_, q) => {
+          const words = draftOf(model, `answer:${message.id}:${q}`).trim()
+          const picked = model.picks[`${message.id}:${q}`] ?? []
+          return [...picked, ...(words === "" ? [] : [words])]
+        })
+        if (answers.some((one) => one.length === 0)) return model
+        const clear = <A>(record: Readonly<Record<string, A>>, prefix: string) =>
+          Object.fromEntries(Object.entries(record).filter(([key]) => !key.startsWith(prefix)))
+        const cleared: AppModel = {
+          ...model,
+          picks: clear(model.picks, `${message.id}:`),
+          drafts: clear(model.drafts, `answer:${message.id}:`),
+        }
+        return $.set(
+          notice(
+            {
+              ...cleared,
+              answered: { ...cleared.answered, [terminal.address]: statusKey(terminal) },
+            },
+            `Answered ${titleOf(terminal)}.`,
+          ),
+        ).run(
+          AnswerQuestions.make({
+            terminal: terminal.address,
+            answers,
+            expect: terminal.status?.msg ?? "",
+          }),
+        )
+      }
+      case "AllowedPermission":
+        return permit(message.id, true)
+      case "DeniedPermission":
+        return permit(message.id, false)
+      case "TrustedFolder":
+        return trust(message.id)
+      // Not trusting the folder ends the agent: Claude Code exits on No.
+      case "DeclinedTrust":
+        return close(message.id, true)
+      case "FailedAnswer": {
+        const answered = Object.fromEntries(
+          Object.entries(model.answered).filter(([address]) => address !== message.terminal),
+        )
+        const text =
+          message.reason === "not available yet"
+            ? "Answering this from here is not available yet. Open the agent and answer in its terminal."
+            : `Not answered: ${message.reason}`
+        return $.set(notice({ ...model, answered }, text, { error: true }))
+      }
+      case "ClickedPark":
+        return park([message.id])
+      case "ClickedClose":
+        return close(message.id, false)
+      case "ClickedParkAllDone":
+        return park(finished(shownWorld(model), seenOf(model)).map(idOf))
+      case "ClickedParkAllQuiet":
+        return park(quiet(shownWorld(model), seenOf(model)).map(idOf))
+      case "ElapsedHold": {
+        const action = model.held[String(message.id)]
+        // Undone, or sent already.
+        if (!action) return model
+        const command =
+          action.kind === "close"
+            ? CloseTerminal.make({ id: message.id, terminal: action.terminal, title: action.title })
+            : ParkTerminal.make({ id: message.id, terminal: action.terminal, title: action.title })
+        return $.set(model).run(command)
+      }
+      case "ClosedTerminal": {
+        const held = Object.fromEntries(
+          Object.entries(model.held).filter(
+            ([, action]) => action.title !== message.title || action.kind !== "close",
+          ),
+        )
+        const next = { ...model, held }
+        return message.kept === null
+          ? $.set(next)
+          : $.set(notice(next, `Worktree kept: ${message.kept}`))
+      }
+      case "ParkedTerminal": {
+        const live = new Set(world.terminals.filter((one) => one.live).map((one) => one.address))
+        // A park is done once its terminal is gone; until then it stays hidden.
+        const held = Object.fromEntries(
+          Object.entries(model.held).filter(
+            ([, action]) => action.kind !== "park" || live.has(action.terminal),
+          ),
+        )
+        return $.set({ ...model, held }).run(LoadParked.make())
+      }
+      case "FailedHeld": {
+        const held = Object.fromEntries(
+          Object.entries(model.held).filter(([id]) => id !== String(message.id)),
+        )
+        return $.set(notice({ ...model, held }, message.reason, { error: true }))
+      }
+      case "ClickedResume": {
+        const parked = world.parked.find((one) => one.id === message.id)
+        return parked
+          ? $.set(model).run(ResumeParked.make({ id: parked.id, title: parked.title, message: "" }))
+          : model
+      }
+      case "ClickedForget": {
+        const parked = world.parked.find((one) => one.id === message.id)
+        return parked
+          ? $.set(withWorld({ parked: world.parked.filter((one) => one.id !== parked.id) })).run(
+              ForgetParked.make({ id: parked.id, title: parked.title }),
+            )
+          : model
+      }
+      case "Resumed":
+        return $.set(
+          notice({ ...model, awaiting: message.address }, `Resumed ${message.title}.`),
+        ).run(LoadParked.make())
+      case "ClickedNewAgent":
+        return openCreator(model, "last", message.path)
+      case "OpenedCreator":
+        return openCreator(model, message.kind, message.path)
+      case "ChoseCreatorKind":
+        return $.set({ ...model, creator: { ...model.creator, kind: message.kind, problem: null } })
+      case "ClosedCreator":
+        return $.set({ ...model, creator: { ...model.creator, open: false, busy: false } })
+      case "CreatedAgent": {
+        const machine =
+          message.machine === "" || message.machine === world.core ? null : message.machine
+        // Saved as lasso's defaults once the agent starts: the next dialog, anywhere, starts here.
+        const git = message.kind === "git"
+        const picks = {
+          kind: message.kind,
+          machine,
+          ...(message.kind === "terminal"
+            ? {}
+            : {
+                profile: message.pickedProfile === "" ? null : message.pickedProfile,
+                harness: message.harness,
+                extraArgs: message.extraArgs === "" ? null : message.extraArgs,
+                ...(message.harness === "claude"
+                  ? {
+                      claudeModel: message.model === "" ? null : message.model,
+                      claudeEffort: message.effort === "" ? null : message.effort,
+                    }
+                  : {
+                      ompModel: message.model === "" ? null : message.model,
+                      ompEffort: message.effort === "" ? null : message.effort,
+                      ...(message.harness === "omp"
+                        ? { ompPreset: message.preset === "" ? null : message.preset }
+                        : {}),
+                    }),
+              }),
+          ...(git
+            ? {
+                project: message.cwd,
+                for_project: message.cwd,
+                base: message.base === "" ? null : message.base,
+                prefix: message.prefix === "" ? null : message.prefix,
+              }
+            : {}),
+        }
+        const creator = { ...model.creator, busy: true, problem: null, picks }
+        if (message.kind === "terminal") {
+          return $.set({ ...model, creator }).run(
+            StartTerminal.make({
+              cwd: message.cwd,
+              command: message.command,
+              title: message.title,
+              machine,
+              parent: null,
+            }),
+          )
+        }
+        return $.set({ ...model, creator }).run(
+          StartAgent.make({
+            cwd: message.cwd,
+            prompt: message.prompt,
+            worktree: message.worktree,
+            title: message.title,
+            machine,
+            profile: message.profile === "" ? null : message.profile,
+            branch: message.branch,
+            base: message.base === "" ? null : message.base,
+            scratch: message.kind === "scratch",
+            browser: message.browser === "" ? null : message.browser,
+            harness: message.harness,
+            model: message.model,
+            effort: message.effort,
+            preset: message.preset,
+            planMode: message.planMode,
+            autoTitle: message.autoTitle,
+            named: message.named,
+            scheme: activeTheme(model).scheme,
+            extraArgs: message.extraArgs,
+            attachments: message.attachments,
+          }),
+        )
+      }
+      // Stays on the current view; the notice has Open once the fleet lists it.
+      case "Started": {
+        const picks = model.creator.picks
+        // What was made opens at once, as a history entry; a notice over it
+        // would only repeat what is on screen. One that does not open says so.
+        const going = message.address !== null && (picks !== null || message.open)
+        const settled = {
+          ...model,
+          creator: { ...model.creator, open: false, busy: false, picks: null },
+          lastKind: picks?.kind ?? model.lastKind,
+          awaiting: going ? message.address : model.awaiting,
+        }
+        const next = going
+          ? settled
+          : notice(settled, `Started ${message.title}`, { open: message.address })
+        const saved =
+          picks === null ? $.set(next) : $.set(next).run(SaveAgentDefaults.make({ change: picks }))
+        return going ? saved.run(go(agentRoute(message.address!.replaceAll("/", "~")))) : saved
+      }
+      case "FailedStart":
+        return $.set({
+          ...model,
+          creator: {
+            ...model.creator,
+            busy: false,
+            picks: null,
+            problem:
+              message.reason === "not available yet"
+                ? "The server cannot start this yet."
+                : message.reason,
+          },
+        })
+
+      // An agent as a chat.
+      case "ToggledAgentView":
+        return keepView(message.id, message.view)
+      case "PressedAgentView": {
+        const terminal = agentOnScreen(model)
+        if (!terminal || !hasClaudeSession(terminal)) return model
+        return keepView(idOf(terminal), viewOf(model, terminal) === "chat" ? "terminal" : "chat")
+      }
+      // The right sidebar: shown or not, its width, its tab; each change kept by lasso.
+      // A bot's Threads toggle is its right sidebar's, the same as an agent's.
+      case "ToggledThreads":
+      case "ToggledSidebar": {
+        // A phone's sheet comes and goes with the page; a desktop's open state is kept.
+        if (model.narrow) return $.set({ ...model, sidebarPhone: !model.sidebarPhone })
+        const sidebar = { ...model.sidebar, open: !model.sidebar.open }
+        return $.set({ ...model, sidebar, sidebarSaving: true }).run(
+          SaveSidebar.make({ sidebar: { open: sidebar.open } }),
+        )
+      }
+      case "PickedSidebarTab": {
+        const tab = message.tab
+        const kept =
+          message.kind === "bot"
+            ? { botTab: tab === "threads" ? ("threads" as const) : ("files" as const) }
+            : { agentTab: tab === "changes" ? ("changes" as const) : ("files" as const) }
+        const sidebar = { ...model.sidebar, open: true, ...kept }
+        return $.set({
+          ...model,
+          sidebar,
+          sidebarPhone: model.narrow ? true : model.sidebarPhone,
+          sidebarSaving: true,
+        }).run(SaveSidebar.make({ sidebar: { open: true, ...kept } }))
+      }
+      // A changed file's diff's "Open in Files": the file itself, in Files beside it.
+      case "OpenedChangeInFiles": {
+        const sidebar = { ...model.sidebar, open: true, agentTab: "files" as const }
+        return $.set({
+          ...model,
+          sidebar,
+          sidebarSaving: true,
+          openAsk: {
+            seq: -Date.now(),
+            path: message.path,
+            host: null,
+            line: null,
+            terminal: null,
+          },
+        }).run(SaveSidebar.make({ sidebar: { open: true, agentTab: "files" } }))
+      }
+      case "StartedSidebarDrag":
+        return $.set({ ...model, sidebarDrag: true })
+      case "DraggedSidebar":
+        return model.sidebarDrag
+          ? $.set({ ...model, sidebar: { ...model.sidebar, width: clampWidth(message.width) } })
+          : model
+      case "EndedSidebarDrag":
+        return model.sidebarDrag
+          ? $.set({ ...model, sidebarDrag: false, sidebarSaving: true }).run(
+              SaveSidebar.make({ sidebar: { width: model.sidebar.width } }),
+            )
+          : model
+      case "ResetSidebarWidth":
+      case "NudgedSidebar": {
+        const width =
+          message._tag === "ResetSidebarWidth"
+            ? sidebarWidth.fallback
+            : clampWidth(model.sidebar.width + message.by)
+        return $.set({
+          ...model,
+          sidebar: { ...model.sidebar, width },
+          sidebarSaving: true,
+        }).run(SaveSidebar.make({ sidebar: { width } }))
+      }
+      case "SavedSidebar":
+        return $.set({ ...model, sidebarSaving: false })
+      // An agent's open_file: its Files show it on the page showing that agent;
+      // anywhere else a notice offers to go there (the page is never taken away).
+      case "AskedOpenFile": {
+        const ask = {
+          seq: message.seq,
+          path: message.path,
+          host: message.host,
+          line: message.line,
+          terminal: message.terminal,
+        }
+        const place = placeOf(model.route)
+        const here = place.kind === "agent" ? agentById(world, place.id) : undefined
+        const shownHere =
+          here !== undefined &&
+          (message.terminal === null ||
+            message.terminal === here.address ||
+            parentOf(world.terminals.find((one) => one.address === message.terminal) ?? here) ===
+              here.address)
+        const opened = {
+          ...model,
+          openAsk: ask,
+          sidebar: { ...model.sidebar, open: true, agentTab: "files" as const },
+          sidebarPhone: model.narrow ? shownHere : model.sidebarPhone,
+        }
+        if (shownHere) return $.set(opened)
+        const from =
+          message.terminal === null
+            ? undefined
+            : world.terminals.find((one) => one.address === message.terminal)
+        const name = message.path.slice(message.path.lastIndexOf("/") + 1)
+        return $.set(
+          notice(opened, from ? `${titleOf(from)} opened ${name}` : `An agent opened ${name}`, {
+            open: from ? idOf(from) : null,
+          }),
+        )
+      }
+      case "SavedAgentView": {
+        const { [message.id]: _, ...rest } = model.agentViewSaving
+        return $.set({ ...model, agentViewSaving: rest })
+      }
+      case "OpenedChatImage":
+        return $.set({ ...model, chatImage: message.src })
+      case "ClosedChatImage":
+        return $.set({ ...model, chatImage: null })
+      case "ToggledChatItem":
+        return $.set({
+          ...model,
+          chatOpen: { ...model.chatOpen, [message.key]: !model.chatOpen[message.key] },
+        })
+      case "ChangedChatFile": {
+        const held = model.chatFiles[message.id] ?? []
+        const at = held.findIndex((one) => one.key === message.file.key)
+        // A file removed while it was still going stays removed when its upload ends.
+        if (at === -1 && message.file.state !== "sending") return model
+        const files =
+          at === -1
+            ? [...held, message.file]
+            : held.map((one, i) => (i === at ? message.file : one))
+        return $.set({ ...model, chatFiles: { ...model.chatFiles, [message.id]: files } })
+      }
+      case "RemovedChatFile": {
+        const files = (model.chatFiles[message.id] ?? []).filter((one) => one.key !== message.key)
+        return $.set({ ...model, chatFiles: { ...model.chatFiles, [message.id]: files } })
+      }
+      // Typed into the session's terminal: a bracketed paste, then Enter. The chat shows it once the transcript does.
+      // Attached files go with it as their paths on the agent's machine, space-separated
+      // after the words as today's lasso sends them: Claude Code reads each, and loads an image.
+      case "SentChat": {
+        const key = `chat:${message.id}`
+        const files = model.chatFiles[message.id] ?? []
+        if (files.some((one) => one.state === "sending")) return model
+        const text = [
+          draftOf(model, key).trim(),
+          ...files.flatMap((one) => (one.state === "landed" && one.path ? [one.path] : [])),
+        ]
+          .filter((part) => part !== "")
+          .join(" ")
+        const sent = {
+          ...model,
+          drafts: { ...model.drafts, [key]: "" },
+          chatFiles: { ...model.chatFiles, [message.id]: [] },
+        }
+        if (message.id.startsWith("parked:")) {
+          const parked = world.parked.find((one) => parkedAddress(one.id) === message.id)
+          if (!parked || text === "") return model
+          return $.set(sent).run(
+            ResumeParked.make({ id: parked.id, title: parked.title, message: text }),
+          )
+        }
+        const terminal = chatTerminal(world, message.id)
+        if (!terminal || text === "") return model
+        return $.set(sent).run(SendToTerminal.make({ terminal: terminal.address, text }))
+      }
+      case "InterruptedAgent": {
+        const terminal = chatTerminal(world, message.id)
+        // Whether it works is herdr-core's word; an SDK agent's runner reports it there too.
+        if (!terminal || terminal.status?.state !== "working") return model
+        return $.run(InterruptTerminal.make({ terminal: terminal.address }))
+      }
+      case "TickedTranscript": {
+        const here = placeOf(model.route)
+        if (here.kind === "parked") {
+          const address = parkedAddress(here.id)
+          const transcript = world.transcripts[address]
+          if (transcript?.state === "absent") return model
+          return $.run(LoadTranscript.make({ address, after: transcript?.cursor ?? "" }))
+        }
+        const session = botSessionOnScreen(model) ?? busyBotThreadOnScreen(model)
+        const terminal = session ?? agentOnScreen(model)
+        if (
+          !terminal ||
+          (session === undefined &&
+            (!hasClaudeSession(terminal) || viewOf(model, terminal) !== "chat"))
+        )
+          return model
+        const transcript = world.transcripts[terminal.address]
+        if (transcript?.state === "absent") return model
+        return $.run(
+          LoadTranscript.make({ address: terminal.address, after: transcript?.cursor ?? "" }),
+        )
+      }
+      case "LoadedTranscript": {
+        const held = world.transcripts[message.address]
+        // A page read from a cursor that has moved on since is a repeat.
+        if (held !== undefined && held.cursor !== message.from) return model
+        if (held !== undefined && message.records.length === 0 && held.cursor === message.cursor)
+          return model
+        // A cursor is `<session>:<line>`. Another session (a new conversation in
+        // the terminal, or the first read of the right one) starts the chat over.
+        const sessionOf = (cursor: string) =>
+          cursor.includes(":") ? cursor.slice(0, cursor.indexOf(":")) : null
+        const was = held === undefined ? null : sessionOf(held.cursor)
+        const now = sessionOf(message.cursor)
+        const same = held !== undefined && (was === null || now === null || was === now)
+        const records = [...(same ? held.records : []), ...message.records].slice(-4000)
+        const cwd = world.terminals.find((one) => one.address === message.address)?.cwd ?? null
+        // A first read (or a new session) is the newest page: it says where earlier ones are.
+        const older = same ? (held.older ?? null) : (message.older ?? null)
+        return $.set(
+          withWorld({
+            transcripts: {
+              ...world.transcripts,
+              [message.address]: {
+                state: "present",
+                records,
+                events: chatOfRecords(records, cwd, (ref) =>
+                  transcriptImageSrc(message.address, ref),
+                ),
+                cursor: message.cursor,
+                older,
+              },
+            },
+          }),
+        )
+      }
+      case "ScrolledChat": {
+        const { [message.address]: _, ...rest } = model.chatAway
+        if (!message.away)
+          return message.address in model.chatAway ? $.set({ ...model, chatAway: rest }) : model
+        if (message.address in model.chatAway) return model
+        const events = world.transcripts[message.address]?.events.length ?? 0
+        return $.set({ ...model, chatAway: { ...model.chatAway, [message.address]: events } })
+      }
+      case "ClickedLatest": {
+        const { [message.address]: _, ...rest } = model.chatAway
+        return $.set({ ...model, chatAway: rest }).run(
+          ScrollChatToLatest.make({ address: message.address }),
+        )
+      }
+      case "ReachedChatTop": {
+        const held = world.transcripts[message.address]
+        if (!held?.older || held.loadingOlder) return model
+        return $.set(
+          withWorld({
+            transcripts: {
+              ...world.transcripts,
+              [message.address]: { ...held, loadingOlder: true, chained: 0 },
+            },
+          }),
+        ).run(LoadOlderTranscript.make({ address: message.address, before: held.older }))
+      }
+      case "LoadedOlderTranscript": {
+        const held = world.transcripts[message.address]
+        // Only the page for where the chat begins now: another read (a new session) moved on.
+        if (!held || held.older !== message.before) return model
+        const records = [...message.records, ...held.records]
+        const cwd = world.terminals.find((one) => one.address === message.address)?.cwd ?? null
+        const events = chatOfRecords(records, cwd, (ref) =>
+          transcriptImageSrc(message.address, ref),
+        )
+        // A page that only lengthened the oldest turn's folded work shows nothing new:
+        // read on until that turn's start is here (or the file's), at most a dozen pages.
+        const chained = (held.chained ?? 0) + 1
+        const before = message.older
+        const more =
+          !message.failed &&
+          before !== null &&
+          turnsOf(events)[0]?.prompt === undefined &&
+          chained < 12
+        const next = $.set(
+          withWorld({
+            transcripts: {
+              ...world.transcripts,
+              [message.address]: {
+                ...held,
+                records,
+                events,
+                older: before,
+                loadingOlder: more,
+                chained,
+                base: (held.base ?? 0) + (events.length - held.events.length),
+              },
+            },
+          }),
+        )
+        return more && before !== null
+          ? next.run(LoadOlderTranscript.make({ address: message.address, before }))
+          : next
+      }
+      // The read failed or found no session (none yet, or none at all): said so, never
+      // "Nothing said yet", and read again on the next tick.
+      case "LostTranscript":
+        if (!message.absent && world.transcripts[message.address] === undefined) {
+          return $.set(
+            withWorld({
+              transcripts: {
+                ...world.transcripts,
+                [message.address]: { state: "unknown", records: [], events: [], cursor: "" },
+              },
+            }),
+          )
+        }
+        return message.absent
+          ? $.set(
+              withWorld({
+                transcripts: {
+                  ...world.transcripts,
+                  [message.address]: { state: "absent", records: [], events: [], cursor: "" },
+                },
+              }),
+            )
+          : model
+
+      // Splits.
+      case "ClickedSplit":
+        return split(message.id)
+      case "PressedSplit": {
+        const place = placeOf(model.route)
+        return place.kind === "agent" ? split(place.id) : model
+      }
+      case "ClosedChild": {
+        const child = world.terminals.find((t) => t.address === message.address)
+        if (!child) return model
+        const parent = world.terminals.find((t) => t.address === parentOf(child))
+        // Closing the expanded child brings the split back.
+        const restored =
+          parent && model.splits[idOf(parent)]?.expanded === child.address
+            ? arrange(model, idOf(parent), { expanded: null })
+            : model
+        return hold(
+          restored,
+          [{ kind: "close", terminal: child.address, title: titleOf(child) }],
+          `Closed ${titleOf(child)}.`,
+        )
+      }
+      case "ToggledPaneExpand": {
+        const current = model.splits[message.id]?.expanded ?? null
+        return $.set(
+          arrange(model, message.id, {
+            expanded: current === message.address ? null : message.address,
+          }),
+        )
+      }
+      case "RestoredSplit":
+        return $.set(arrange(model, message.id, { expanded: null }))
+      case "FlippedSplit":
+        return $.set(arrange(model, message.id, { orientation: message.orientation }))
+      case "FocusedPane":
+        return model.focusedPane === message.address
+          ? model
+          : $.set({ ...model, focusedPane: message.address })
+      case "PressedExpand": {
+        const place = placeOf(model.route)
+        if (place.kind !== "agent" || model.narrow) return model
+        const parent = agentById(world, place.id)
+        if (!parent) return model
+        const kids = childrenOf(world, parent.address)
+        if (kids.length === 0) return model
+        const expanded = model.splits[place.id]?.expanded ?? null
+        if (expanded !== null) return $.set(arrange(model, place.id, { expanded: null }))
+        const focused = model.focusedPane
+        const target = kids.some((kid) => kid.address === focused) ? focused! : parent.address
+        return $.set(arrange(model, place.id, { expanded: target }))
+      }
+      case "StartedDrag":
+        return $.run(
+          HtmlCommand.measure(splitBox(message.id), (rect) =>
+            rect._tag === "Some"
+              ? AppMessage.MeasuredSplit({
+                  id: message.id,
+                  horizontal: message.horizontal,
+                  left: rect.value.left,
+                  top: rect.value.top,
+                  width: rect.value.width,
+                  height: rect.value.height,
+                })
+              : AppMessage.EndedDrag(),
+          ),
+        )
+      case "MeasuredSplit":
+        return $.set({
+          ...model,
+          drag: {
+            id: message.id,
+            horizontal: message.horizontal,
+            left: message.left,
+            top: message.top,
+            width: message.width,
+            height: message.height,
+          },
+        })
+      case "DraggedSplit": {
+        const drag = model.drag
+        if (!drag) return model
+        const share = drag.horizontal
+          ? (message.x - drag.left) / drag.width
+          : (message.y - drag.top) / drag.height
+        return $.set(arrange(model, drag.id, { size: clampSplit(share) }))
+      }
+      case "EndedDrag":
+        return model.drag === null ? model : $.set({ ...model, drag: null })
+      case "NudgedSplit": {
+        const current = model.splits[message.id]?.size ?? shownDefault(model)
+        return $.set(arrange(model, message.id, { size: clampSplit(current + message.by) }))
+      }
+      case "PickedSplitTab":
+        return $.set(arrange(model, message.id, { tab: message.tab }))
+      case "PickedPane":
+        return $.set(arrange(model, message.id, { pane: message.pane }))
+      case "UpdatedDraft":
+        return $.set({ ...model, drafts: { ...model.drafts, [message.key]: message.value } })
+      case "PickedFile":
+        return $.set({ ...model, files: { ...model.files, [message.id]: message.path } })
+      case "ToggledQuiet":
+        return $.set({ ...model, quietOpen: !model.quietOpen })
+      case "ToggledDoneAll":
+        return $.set({ ...model, doneAll: !model.doneAll })
+      case "ClickedReopenAsk":
+        return reopenAsk(model, message.id)
+
+      // Bots and chat.
+      case "AnsweredAsk":
+        return answerAsk(message.ask, message.option, null)
+      case "SentAskReply": {
+        const text = draftOf(model, `ask:${message.ask}`).trim()
+        return text === "" ? model : answerAsk(message.ask, null, text)
+      }
+      case "SettledAsk": {
+        const answeredAsks = Object.fromEntries(
+          Object.entries(model.answeredAsks).filter(([id]) => id !== message.ask.id),
+        )
+        return $.set({ ...withWorld(asksWith(message.ask, 0)), answeredAsks })
+      }
+      case "FailedAsk": {
+        const answeredAsks = Object.fromEntries(
+          Object.entries(model.answeredAsks).filter(([id]) => id !== message.ask),
+        )
+        return $.set(
+          notice({ ...model, answeredAsks }, `Not sent: ${message.reason}`, { error: true }),
+        )
+      }
+      case "DroppedAsk":
+        return dropAsk(message.ask)
+      case "SettledDrop": {
+        const answeredAsks = Object.fromEntries(
+          Object.entries(model.answeredAsks).filter(([id]) => id !== message.ask.id),
+        )
+        const until =
+          message.ask.reopen_until === undefined ? Number.NaN : Date.parse(message.ask.reopen_until)
+        return $.set({
+          ...withWorld(asksWith(message.ask, 0)),
+          answeredAsks,
+          lastDrop: Number.isNaN(until) ? model.lastDrop : { ask: message.ask.id, until },
+        })
+      }
+      case "PressedUndoDrop": {
+        const last = model.lastDrop
+        if (last === null || last.until <= Date.now()) return $.set({ ...model, lastDrop: null })
+        return reopenAsk(model, last.ask)
+      }
+      case "PressedDrop": {
+        const all = waiting(shownWorld(model))
+        const one = all[Math.min(model.focusCard, all.length - 1)]
+        return one?.kind === "ask" ? dropAsk(one.ask.id) : model
+      }
+      case "ClickedStartBot":
+        return bot(message.name, "start")
+      case "ClickedStopBot":
+        return bot(message.name, "stop")
+      case "ClickedRestartBot":
+        return bot(message.name, "restart")
+      case "ChangedBot":
+        return $.run(LoadBots.make())
+      case "AskedDeleteBot":
+        return askDelete(message.name)
+      case "CancelledDeleteBot":
+        // Stopping a running bot takes seconds: the dialog stays, saying so, until lasso answers.
+        return model.deletingBot?.busy === true ? model : $.set({ ...model, deletingBot: null })
+      case "ConfirmedDeleteBot":
+        return model.deletingBot === null ||
+          model.deletingBot.busy ||
+          model.deletingBot.name !== message.name
+          ? model
+          : $.set({ ...model, deletingBot: { name: message.name, busy: true, error: null } }).run(
+              DeleteBot.make({ name: message.name }),
+            )
+      case "DeletedBot": {
+        if (message.reason !== null)
+          // Refused: the dialog stays open, with why, to be read and tried again.
+          return $.set({
+            ...model,
+            deletingBot: { name: message.name, busy: false, error: message.reason },
+          })
+        const gone = { ...model, deletingBot: null }
+        const place = placeOf(model.route)
+        // Its page is gone with it: to Bots. Anywhere else stays where it is.
+        const leave = place.kind === "bot" && place.name === message.name
+        const next = $.set(
+          notice(
+            {
+              ...gone,
+              world: { ...world, bots: world.bots.filter((one) => one.name !== message.name) },
+            },
+            `Deleted ${message.name}; its folder stays`,
+          ),
+        ).run(LoadBots.make())
+        return leave ? next.run(go(botsRoute)) : next
+      }
+
+      // The bots' order: a drag on a row, or Alt+↑/↓ on it.
+      case "PressedBotRow": {
+        if (!world.bots.some((one) => one.name === message.name)) return model
+        return $.set({
+          ...model,
+          botDrag: {
+            name: message.name,
+            inset: message.inset,
+            startY: message.y,
+            y: message.y,
+            active: false,
+            rows: [],
+          },
+        }).run(
+          ...world.bots.map((one) =>
+            HtmlCommand.measure(botLinkAt(message.inset, one.name), (rect) =>
+              rect._tag === "Some"
+                ? AppMessage.MeasuredBotRow({
+                    name: one.name,
+                    top: rect.value.top,
+                    height: rect.value.height,
+                  })
+                : Component.noop,
+            ),
+          ),
+        )
+      }
+      case "MeasuredBotRow": {
+        const drag = model.botDrag
+        if (drag === null) return model
+        const rows = [
+          ...drag.rows.filter((row) => row.name !== message.name),
+          { name: message.name, top: message.top, height: message.height },
+        ]
+        return $.set({ ...model, botDrag: { ...drag, rows } })
+      }
+      case "MovedBotDrag": {
+        const drag = model.botDrag
+        if (drag === null) return model
+        const active = drag.active || Math.abs(message.y - drag.startY) >= dragThreshold
+        return $.set({ ...model, botDrag: { ...drag, y: message.y, active } })
+      }
+      case "ReleasedBotDrag": {
+        const drag = model.botDrag
+        if (drag === null) return model
+        const drop = drag.active
+          ? dropOf(
+              world.bots.map((one) => one.name),
+              drag,
+            )
+          : null
+        return drop === null
+          ? $.set({ ...model, botDrag: null })
+          : reorderBots({ ...model, botDrag: null }, drop.order)
+      }
+      case "CancelledBotDrag":
+        return model.botDrag === null ? model : $.set({ ...model, botDrag: null })
+      case "MovedBot": {
+        const names = world.bots.map((one) => one.name)
+        const order = movedBy(names, message.name, message.by)
+        if (order === names) return model
+        return reorderBots(model, order).run(
+          HtmlCommand.focus(botLinkAt(message.inset, message.name), () => Component.noop),
+        )
+      }
+      case "SavedBotOrder":
+        return $.set({ ...model, botOrder: null, world: { ...world, bots: message.bots } })
+      case "FailedBotOrder":
+        return $.set(
+          notice(
+            { ...model, botOrder: null },
+            `Could not keep the bots' order: ${message.reason}`,
+            {
+              error: true,
+            },
+          ),
+        ).run(LoadBots.make())
+
+      // Appearance and themes.
+      case "PickedMode":
+        return restyle({ ...model, appearance: { ...model.appearance, mode: message.mode } })
+      case "CycledMode": {
+        // From System, first to the opposite of what System shows now, so a
+        // click always changes the screen; then the other; then System again.
+        const shown = model.systemDark ? "dark" : "light"
+        const opposite = shown === "dark" ? "light" : "dark"
+        const current = model.appearance.mode
+        const mode =
+          current === "system" ? opposite : current === opposite ? shown : ("system" as const)
+        return restyle(
+          notice(
+            { ...model, appearance: { ...model.appearance, mode } },
+            `Appearance: ${mode === "system" ? "System" : mode === "light" ? "Light" : "Dark"}`,
+          ),
+        )
+      }
+      case "PickedSchemeTheme":
+        return restyle({
+          ...model,
+          appearance:
+            message.scheme === "light"
+              ? { ...model.appearance, light: message.id }
+              : { ...model.appearance, dark: message.id },
+        })
+      case "ChangedSystemDark": {
+        const next = { ...model, systemDark: message.dark }
+        const draw = retexture(next)
+        return draw ? $.set(next).run(draw) : $.set(next)
+      }
+      case "ChangedText": {
+        // Kept only within the server's ranges (domain/text.ts specs), and fonts from the list.
+        const spec: Record<string, { min: number; max: number }> =
+          message.part === "chat" ? chatSpec : terminalSpec
+        const fonts: ReadonlyArray<string> =
+          message.part === "chat" ? ChatFont.literals : TerminalFont.literals
+        const ok =
+          message.key === "font"
+            ? typeof message.value === "string" && fonts.includes(message.value)
+            : typeof message.value === "number" &&
+              spec[message.key] !== undefined &&
+              message.value >= spec[message.key]!.min &&
+              message.value <= spec[message.key]!.max
+        if (!ok) return model
+        const text = model.appearance.text ?? {}
+        return restyle({
+          ...model,
+          appearance: {
+            ...model.appearance,
+            text: {
+              ...text,
+              [message.part]: { ...text[message.part], [message.key]: message.value },
+            },
+          },
+        })
+      }
+      case "ResetText": {
+        const { [message.part]: _dropped, ...text } = model.appearance.text ?? {}
+        return restyle({ ...model, appearance: { ...model.appearance, text } })
+      }
+      case "ToggledWholeBackdrop":
+        return restyle({
+          ...model,
+          appearance: { ...model.appearance, whole: model.appearance.whole === false },
+        })
+      case "PickedTexture":
+      case "PickedBackdrop":
+      case "ChangedSurface":
+      case "ChangedDim": {
+        const theme = themeById(model, message.id)
+        const prefs = prefsOf(model, theme)
+        const changed =
+          message._tag === "PickedTexture"
+            ? { ...prefs, texture: message.texture }
+            : message._tag === "PickedBackdrop"
+              ? { ...prefs, backdrop: message.backdrop }
+              : message._tag === "ChangedSurface"
+                ? { ...prefs, surface: Math.min(1, Math.max(0, message.surface)) }
+                : { ...prefs, dim: Math.min(0.95, Math.max(0, message.dim)) }
+        return restyle({
+          ...model,
+          appearance: {
+            ...model.appearance,
+            prefs: { ...model.appearance.prefs, [message.id]: changed },
+          },
+        })
+      }
+      case "EditedRole":
+        return restyle({
+          ...model,
+          customThemes: model.customThemes.map((theme) =>
+            theme.id === message.id && /^#[0-9a-f]{6}$/i.test(message.value)
+              ? { ...theme, ui: { ...theme.ui, [message.role]: message.value } }
+              : theme,
+          ),
+        })
+      case "DeletedTheme": {
+        // A built-in cannot go; a scheme that used the deleted one falls back to its default.
+        if (builtInThemes.some((theme) => theme.id === message.id)) return model
+        const a = model.appearance
+        // Its file goes as the appearance saves; a save never deletes one.
+        const deleted = model.customThemes.some((theme) => theme.id === message.id)
+        const step = restyle({
+          ...model,
+          customThemes: model.customThemes.filter((theme) => theme.id !== message.id),
+          appearance: {
+            ...a,
+            light: a.light === message.id ? "ocai" : a.light,
+            dark: a.dark === message.id ? "execution-associates" : a.dark,
+          },
+          themeCard: model.themeCard === message.id ? "execution-associates" : model.themeCard,
+          editingTheme: model.editingTheme === message.id ? null : model.editingTheme,
+        })
+        return deleted ? step.run(DeleteThemeFile.make({ id: message.id })) : step
+      }
+      case "TexturesDrawn": {
+        // Older images are let go; a draw that was overtaken is dropped.
+        if (message.key !== textureKey(model) && model.fx.key !== "") {
+          for (const url of [message.glow, message.grain]) if (url) URL.revokeObjectURL(url)
+          return model
+        }
+        for (const url of [model.fx.glow, model.fx.grain]) if (url) URL.revokeObjectURL(url)
+        const next = {
+          ...model,
+          fx: { key: message.key, glow: message.glow, grain: message.grain },
+        }
+        const draw = retexture(next)
+        return draw ? $.set(next).run(draw) : $.set(next)
+      }
+      // A card's click puts that theme in use for its scheme. A mode fixed to the
+      // other scheme follows it, so the click changes the screen; System stays
+      // System, and the notice says when the theme shows.
+      case "SelectedThemeCard": {
+        const theme = themeById(model, message.id)
+        const scheme = theme.scheme
+        const a = model.appearance
+        const mode = a.mode !== "system" && a.mode !== scheme ? scheme : a.mode
+        const appearance =
+          scheme === "light" ? { ...a, light: theme.id, mode } : { ...a, dark: theme.id, mode }
+        const shown = mode === "system" ? (model.systemDark ? "dark" : "light") : mode
+        const next = { ...model, themeCard: theme.id, appearance }
+        return restyle(
+          notice(
+            next,
+            shown === scheme
+              ? `${theme.name} is in use.`
+              : `${theme.name} is in use whenever this device is ${scheme}.`,
+          ),
+        )
+      }
+      case "DuplicatedTheme": {
+        const source = themeById(model, message.id)
+        const taken = allThemes(model).map((theme) => theme.id)
+        let n = 1
+        while (taken.includes(`${source.id}-copy${n === 1 ? "" : `-${n}`}`)) n += 1
+        const id = `${source.id}-copy${n === 1 ? "" : `-${n}`}`
+        const copy: ThemeDef = {
+          ...source,
+          id,
+          name: `${source.name} copy${n === 1 ? "" : ` ${n}`}`,
+          builtIn: false,
+        }
+        return restyle({
+          ...model,
+          customThemes: [...model.customThemes, copy],
+          themeCard: id,
+          editingTheme: id,
+        })
+      }
+      case "RenamedTheme":
+        return restyle({
+          ...model,
+          customThemes: model.customThemes.map((theme) =>
+            theme.id === message.id ? { ...theme, name: message.name } : theme,
+          ),
+        })
+      case "ClosedThemeEditor":
+        return $.set({ ...model, editingTheme: null })
+      case "CopiedTheme": {
+        const origin = globalThis.location?.origin ?? ""
+        if (message.what === "schema")
+          return $.run(
+            CopyText.make({
+              text: JSON.stringify(themeJsonSchema(origin), null, 2),
+              done: "Copied the theme schema. Hand it to an agent to write a theme.",
+              fallback:
+                "The clipboard is not available here: open Theme schema and copy it from there.",
+            }),
+          )
+        const theme = allThemes(model).find((one) => one.id === message.id)
+        if (!theme) return model
+        return $.run(
+          CopyText.make({
+            text: exportTheme(theme, `${origin}${themeSchemaPath}`),
+            done: `Copied ${theme.name} as JSON.`,
+            fallback:
+              "The clipboard is not available here: open Theme JSON and copy it from there.",
+          }),
+        )
+      }
+      case "ImportedTheme":
+      case "LaterThemeFileRead": {
+        const text = message._tag === "ImportedTheme" ? draftOf(model, "import") : message.text
+        const parsed = parseTheme(
+          text,
+          allThemes(model).map((theme) => theme.id),
+        )
+        if (!parsed.ok) {
+          return $.set({
+            ...model,
+            importProblems: parsed.problems,
+            drafts: { ...model.drafts, import: text },
+          })
+        }
+        return restyle(
+          notice(
+            {
+              ...model,
+              customThemes: [...model.customThemes, parsed.theme],
+              importProblems: [],
+              drafts: { ...model.drafts, import: "" },
+              themeCard: parsed.theme.id,
+            },
+            `Imported ${parsed.theme.name}.`,
+          ),
+        )
+      }
+      case "PickedThemeFile":
+        return $.run(ReadThemeFile.make({ file: message.file }))
+    }
+  },
+  subscriptions: ({ model }) => [
+    Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+    Subscription.make("clock", "1 second", (every) =>
+      Stream.tick(every).pipe(Stream.map(() => AppMessage.Ticked({ now: Date.now() }))),
+    ),
+    Subscription.make("fleet", "live", () =>
+      fleetChanges.pipe(
+        Stream.map((fleet) =>
+          fleet === null ? AppMessage.LostFleet() : AppMessage.ChangedFleet({ fleet }),
+        ),
+      ),
+    ),
+    // So a card dismissed on another device goes away here too.
+    model.visible &&
+      Subscription.make("reads", readsEvery, (every) =>
+        Stream.tick(every).pipe(
+          Stream.drop(1),
+          Stream.map(() => AppMessage.TickedReads()),
+        ),
+      ),
+    model.world.chat === "present" &&
+      Subscription.make("asks", "live", () =>
+        chatEvents.pipe(
+          Stream.map((event) =>
+            event.type === "ask"
+              ? AppMessage.ChangedAsk({ ask: event.ask, now: Date.now() })
+              : event.type === "thread"
+                ? AppMessage.ChangedThread({ thread: event.thread })
+                : event.type === "hello"
+                  ? AppMessage.OpenedChatStream()
+                  : null,
+          ),
+          Stream.filter((one) => one !== null),
+        ),
+      ),
+    HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
+    // Files agents ask to show (open_file).
+    Subscription.make("open-file", "live", () => openFileAsks),
+    // A close or park still waiting for its Undo is sent if the page goes first.
+    Subscription.make("held", JSON.stringify(model.held), () => keepHeld(model.held)),
+    // Remote control is toggled in the session (/rc): its link is read again every five seconds.
+    (placeOf(model.route).kind === "agent" || placeOf(model.route).kind === "bot") &&
+      Subscription.make("remote", AppRoute.print(model.route), () =>
+        // At once (and again in a second, for a fleet still arriving), then every five seconds.
+        Stream.concat(
+          Stream.make(0, 1).pipe(Stream.schedule(Schedule.spaced("1 second"))),
+          Stream.tick("5 seconds"),
+        ).pipe(Stream.map(() => AppMessage.TickedRemote())),
+      ),
+    // An Agent SDK agent's reply streams in while its chat shows: read twice a second.
+    (() => {
+      const terminal = agentOnScreen(model)
+      return terminal !== undefined &&
+        isSdkAgent(terminal) &&
+        viewOf(model, terminal) === "chat" &&
+        model.visible
+        ? Subscription.make("sdk-stream", terminal.address, () =>
+            Stream.tick("500 millis").pipe(Stream.map(() => AppMessage.TickedSdkStream())),
+          )
+        : false
+    })(),
+    // Another tab's or device's change to the sidebar's state arrives within five seconds.
+    model.visible &&
+      Subscription.make("ui-state", "5 seconds", (every) =>
+        Stream.tick(every).pipe(
+          Stream.drop(1),
+          Stream.map(() => AppMessage.TickedUiState()),
+        ),
+      ),
+    HtmlSubscription.onMediaQuery("(max-width: 859.98px)", (narrow) =>
+      AppMessage.ChangedNarrow({ narrow }),
+    ),
+    HtmlSubscription.onMediaQuery("(prefers-color-scheme: dark)", (dark) =>
+      AppMessage.ChangedSystemDark({ dark }),
+    ),
+    HtmlSubscription.onMediaQuery("(min-width: 1440px)", (on) =>
+      AppMessage.ChangedWide({ at: "1440", on }),
+    ),
+    HtmlSubscription.onMediaQuery("(min-width: 1024px)", (on) =>
+      AppMessage.ChangedWide({ at: "1024", on }),
+    ),
+    HtmlSubscription.onMediaQuery("(min-width: 1248px)", (on) =>
+      AppMessage.ChangedWide({ at: "1248", on }),
+    ),
+    HtmlSubscription.shortcuts([
+      {
+        key: "k",
+        mod: true,
+        whileTyping: true,
+        whileModal: true,
+        message: model.palette ? AppMessage.DismissedPalette() : AppMessage.OpenedPalette(),
+      },
+      { key: "b", mod: true, whileTyping: true, message: AppMessage.ToggledRail() },
+      { key: "?", message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp() },
+      // ⌘? as well (⌘⇧/), from anywhere, a field included.
+      {
+        key: "?",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        whileModal: true,
+        message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp(),
+      },
+      {
+        key: "/",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        whileModal: true,
+        message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp(),
+      },
+      // ⌘O a Git agent, ⌘⇧O a Scratch one, the browser's open-file kept out.
+      {
+        key: "o",
+        mod: true,
+        shift: false,
+        whileTyping: true,
+        whileModal: true,
+        message: AppMessage.OpenedCreator({ kind: "git", path: "" }),
+      },
+      {
+        key: "o",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        whileModal: true,
+        message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }),
+      },
+      {
+        key: "O",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        whileModal: true,
+        message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }),
+      },
+      // ⌘I is "New terminal…"; ⌘D splits the agent on screen.
+      {
+        key: "i",
+        mod: true,
+        whileTyping: true,
+        whileModal: true,
+        message: AppMessage.OpenedCreator({ kind: "terminal", path: "" }),
+      },
+      { key: "d", mod: true, whileTyping: true, message: AppMessage.PressedSplit() },
+      { key: "l", mod: true, shift: true, whileTyping: true, message: AppMessage.CycledMode() },
+      { key: "L", mod: true, shift: true, whileTyping: true, message: AppMessage.CycledMode() },
+      {
+        key: "Enter",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        message: AppMessage.PressedExpand(),
+      },
+      {
+        key: "j",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        message: AppMessage.PressedAgentView(),
+      },
+      // ⌘\ shows or hides the right sidebar, as in today's lasso.
+      { key: "\\", mod: true, whileTyping: true, message: AppMessage.ToggledSidebar() },
+      {
+        key: "J",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        message: AppMessage.PressedAgentView(),
+      },
+      // Escape lets go of a bot row being dragged, where it was.
+      ...(model.botDrag?.active === true
+        ? [{ key: "Escape", whileModal: true, message: AppMessage.CancelledBotDrag() }]
+        : []),
+      // ⌘Z brings back the ask just dropped, while chat still lets it.
+      ...(model.lastDrop !== null
+        ? [{ key: "z", mod: true, whileModal: true, message: AppMessage.PressedUndoDrop() }]
+        : []),
+      // The Inbox's keys while it is open: the arrows move, the card's own keys answer.
+      ...(model.inbox
+        ? [
+            { key: "ArrowLeft", whileModal: true, message: AppMessage.MovedInbox({ by: -1 }) },
+            { key: "ArrowRight", whileModal: true, message: AppMessage.MovedInbox({ by: 1 }) },
+            { key: "y", whileModal: true, message: AppMessage.PressedYes() },
+            { key: "d", whileModal: true, message: AppMessage.PressedNo() },
+            { key: "x", whileModal: true, message: AppMessage.PressedDrop() },
+            ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({
+              key: String(n),
+              whileModal: true,
+              message: AppMessage.PickedFocused({ n }),
+            })),
+          ]
+        : []),
+      // Now's keys, while Now is on screen and nothing covers it.
+      ...(placeOf(model.route).kind === "now" && !model.inbox
+        ? [
+            { key: "j", message: AppMessage.MovedCardFocus({ by: 1 }) },
+            { key: "k", message: AppMessage.MovedCardFocus({ by: -1 }) },
+            { key: "y", message: AppMessage.PressedYes() },
+            { key: "d", message: AppMessage.PressedNo() },
+            { key: "x", message: AppMessage.PressedDrop() },
+            { key: "n", message: AppMessage.OpenedCreator({ kind: "last", path: "" }) },
+            ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({
+              key: String(n),
+              message: AppMessage.PickedFocused({ n }),
+            })),
+          ]
+        : []),
+    ]),
+    // In the capture phase, so the key works while a terminal has focus.
+    // Matched by position: Alt changes what a key types on a Mac.
+    HtmlSubscription.onDocument(
+      "keydown",
+      ({ alt, code, ctrl, meta, repeat }) =>
+        // ⌥J is the inbox: it opens on what needs you, and steps through it while open.
+        alt && !ctrl && !meta && !repeat && code === "KeyJ"
+          ? model.inbox
+            ? AppMessage.MovedInbox({ by: 1 })
+            : AppMessage.OpenedInbox()
+          : undefined,
+      { capture: true, preventDefault: true },
+    ),
+    // A bot row pressed for a drag ends wherever the pointer is let go.
+    model.botDrag !== null &&
+      HtmlSubscription.onDocument("pointerup", () => AppMessage.ReleasedBotDrag()),
+    model.botDrag !== null &&
+      HtmlSubscription.onDocument("pointercancel", () => AppMessage.CancelledBotDrag()),
+    // The session on screen, read again every two seconds while its chat shows.
+    // A bot's thread while the bot works, too: its activity row reads the same session.
+    (placeOf(model.route).kind === "agent" ||
+      botSessionOnScreen(model) !== undefined ||
+      busyBotThreadOnScreen(model) !== undefined) &&
+      Subscription.make("transcript", "2 seconds", (every) =>
+        Stream.tick(every).pipe(
+          Stream.drop(1),
+          Stream.map(() => AppMessage.TickedTranscript()),
+        ),
+      ),
+    // What has left the Inbox goes from this device's notifications too, once
+    // the fleet, chat and the bots have each answered (until then, nothing is known gone).
+    model.world.fleetLoaded &&
+      model.world.botsLoaded &&
+      model.world.chat !== "unknown" &&
+      Subscription.make(
+        "close-notifications",
+        waiting(model.world).map(inboxTag).join("\n"),
+        (tags) =>
+          Stream.fromEffect(
+            Effect.promise(() => closeGoneNotifications(tags === "" ? [] : tags.split("\n"))),
+          ).pipe(Stream.flatMap(() => Stream.empty)),
+      ),
+    model.notice !== null &&
+      Subscription.make("notice", model.notice.n, (n) =>
+        Stream.tick(noticeFor).pipe(
+          Stream.drop(1),
+          Stream.take(1),
+          Stream.map(() => AppMessage.TickedNotice({ n })),
+        ),
+      ),
+  ],
+  view: (h, held) => {
+    // The screen draws the world as the person's own actions left it: held closes gone, answers on their way.
+    const model: AppModel = { ...held, world: shownWorld(held) }
+    const place = placeOf(model.route)
+    const world = model.world
+    const menu = model.menu
+    const menuFor = menu === null ? null : menuItemsOf(model, menu.target)
+    const confirming = model.confirm === null ? undefined : agentById(world, model.confirm)
+    const renaming =
+      model.renaming === null
+        ? undefined
+        : model.renaming.id.startsWith("parked:")
+          ? (() => {
+              const parked = world.parked.find(
+                (one) => parkedAddress(one.id) === model.renaming?.id,
+              )
+              return parked ? parkedTerminal(parked) : undefined
+            })()
+          : agentById(world, model.renaming.id)
+    const deleting =
+      model.deletingBot === null
+        ? undefined
+        : world.bots.find((one) => one.name === model.deletingBot?.name)
+    const confirmKids = confirming === undefined ? [] : childrenOf(world, confirming.address)
+    const confirmChanges =
+      confirming === undefined ? 0 : (world.changes[confirming.address]?.files.length ?? 0)
+    const gone = (what: string) => {
+      const loading = !world.fleetLoaded && what === "This agent"
+      if (loading)
+        return h.div
+          .class("view ground flex min-h-full flex-col p-6 max-md:p-3")
+          .children(Loading(h, "Loading the agent…"))
+      return h.div
+        .class("view ground flex min-h-full flex-col p-6 max-md:p-3")
+        .children(
+          h.div
+            .class(
+              "gone flex max-w-field flex-col items-start gap-3 border border-line bg-plate p-6",
+            )
+            .children(
+              h.h1.class("view-title text-22 font-medium text-strong").children(`${what} is gone`),
+              h.p
+                .class("muted text-13 text-muted")
+                .children("It was closed or marked done, or the link is old."),
+              ButtonLink(h, AppRoute.print(nowRoute), { label: "Back to Now", hook: "button" }),
+            ),
+        )
+    }
+    const theme = activeTheme(model)
+    const screen = (() => {
+      switch (place.kind) {
+        case "now":
+          return NowView(h, model)
+        case "agents":
+          return AgentsList(h, model, place)
+        case "bots":
+          return BotsList(h, model, place)
+        case "parked": {
+          const parked = world.parked.find((one) => one.id === place.id)
+          return parked ? ParkedView(h, model, parked) : gone("This done agent")
+        }
+        case "agent": {
+          const terminal = agentById(world, place.id)
+          // Just created: its page waits for the fleet to list it rather than saying it is gone.
+          const starting =
+            model.awaiting !== null && model.awaiting.replaceAll("/", "~") === place.id
+          // Finished, not closed: its last screen and a way back, never "gone".
+          const ended = terminal || starting ? undefined : endedById(world, place.id)
+          return terminal
+            ? AgentView(h, model, terminal, place.tab)
+            : starting
+              ? h.div
+                  .class("view ground flex min-h-full flex-col p-6")
+                  .children(h.p.class("starting text-13 text-muted").children("Starting…"))
+              : ended
+                ? ExitedView(h, ended)
+                : gone("This agent")
+        }
+        case "bot": {
+          const bot = world.bots.find((one) => one.name === place.name)
+          if (!bot)
+            return world.botsLoaded
+              ? gone("This bot")
+              : h.div
+                  .class("view ground flex min-h-full flex-col p-6")
+                  .children(Loading(h, "Loading the bot…"))
+          const session: View.Input<AppMessage, never> = BotSession(h, model, bot.name)
+          // Inferring a slotted child's options against the App's whole message type
+          // runs past TypeScript's instantiation depth (TS2589); the call itself is sound.
+          // @ts-expect-error TS2589
+          return BotPage(h, {
+            key: bot.name,
+            props: {
+              bot,
+              tab: place.tab,
+              thread: place.thread,
+              terminal: terminalOfBot(world.terminals, bot.name) ?? null,
+              // The settled ones too: a thread draws each where it was, closed.
+              asks: [
+                ...world.asks,
+                ...world.closedAsks.filter(
+                  (ask) => ask.bot === bot.name && !world.asks.some((one) => one.id === ask.id),
+                ),
+              ],
+              state: botState(world, bot),
+              where: whereOf(bot, world.core),
+              reach: reachOf(bot.machine, world.machines),
+              narrow: model.narrow,
+              folded: botOverflow(model, bot.name),
+              pictureRev: model.pictureRev[bot.name] ?? 0,
+              remote: (() => {
+                const terminal = terminalOfBot(world.terminals, bot.name)
+                return terminal ? (model.remote[terminal.address] ?? null) : null
+              })(),
+              // Its sidebar (Threads, Files): a phone's sheet while asked for, a desktop's as kept.
+              threadsOpen: model.narrow ? model.sidebarPhone : model.sidebar.open,
+              sidebarWidth: model.sidebar.width,
+              sidebarDrag: model.sidebarDrag,
+              sidebarTab: model.sidebar.botTab,
+              now: model.now,
+              profiles: Object.keys(world.models?.profiles ?? {}),
+              painting: xtermTheme(theme, model.appearance.text),
+            },
+            slots: {
+              session,
+              usage: model.narrow ? UsageStrip(h, model) : false,
+              activity: BotThreadActivity(h, model, bot.name, place.thread),
+            },
+            onEmit: {
+              OpenedMenu: ({ x, y, folded }) =>
+                AppMessage.OpenedMenu({ target: `${folded ? "botf" : "bot"}:${bot.name}`, x, y }),
+              ToggledThreads: () => AppMessage.ToggledThreads(),
+              SidebarOp: ({ op, tab, value }) =>
+                op === "tab"
+                  ? AppMessage.PickedSidebarTab({ kind: "bot", tab: tab ?? "threads" })
+                  : op === "start"
+                    ? AppMessage.StartedSidebarDrag()
+                    : op === "drag"
+                      ? AppMessage.DraggedSidebar({ width: value })
+                      : op === "end"
+                        ? AppMessage.EndedSidebarDrag()
+                        : op === "reset"
+                          ? AppMessage.ResetSidebarWidth()
+                          : AppMessage.NudgedSidebar({ by: value }),
+              SettledAsk: ({ ask }) => AppMessage.SettledAsk({ ask }),
+              OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }),
+              OpenedAsk: ({ id }) => AppMessage.OpenedInboxAt({ ask: id }),
+              ChangedBot: () => AppMessage.ChangedBot(),
+              Noticed: ({ text }) => AppMessage.Noticed({ text }),
+              ChangedPicture: () => AppMessage.ChangedPicture({ bot: bot.name }),
+              RequestedDelete: () => AppMessage.AskedDeleteBot({ name: bot.name }),
+            },
+          })
+        }
+        case "settings":
+          return SettingsView(h, model, place.section)
+      }
+    })()
+    const inside = place.kind === "agent" || place.kind === "bot"
+    const prefs = prefsOf(model, theme)
+    const wallpaper =
+      prefs.backdrop === "none"
+        ? undefined
+        : theme.wallpapers.find((one) => one.id === prefs.backdrop)
+    // The backdrop across the whole window: plates see-through, the scrim raised as text needs.
+    const whole = wallpaper !== undefined && model.appearance.whole !== false
+    const dim = whole ? wholeDim(theme, prefs.dim) : prefs.dim
+    const scrim = `color-mix(in srgb, ${theme.ui.panelBg} ${Math.round(dim * 100)}%, transparent)`
+    const opened = model.notice?.open
+    const openTerminal = opened
+      ? world.terminals.find((one) => one.live && one.address === opened)
+      : undefined
+    return h.div
+      .class(
+        "app",
+        !model.railOpen && "app-rail-closed",
+        inside && "app-inside",
+        "flex h-dvh overflow-hidden max-md:flex-col",
+      )
+      .attr("data-theme", theme.id)
+      .attr("data-scheme", theme.scheme)
+      .attr("data-fx", prefs.texture === "off" || model.fx.grain === "" ? undefined : prefs.texture)
+      .attr("data-backdrop", wallpaper ? (whole ? "whole" : "on") : undefined)
+      .style({
+        ...themeVars(theme),
+        ...chatVars(model.appearance.text, theme.fonts.sans),
+        colorScheme: theme.scheme,
+        "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
+        "--fx-glow": model.fx.glow ? `url("${model.fx.glow}")` : "none",
+        "--plate-a": `${Math.round((whole ? (prefs.surface ?? SURFACE) : PLATE) * 100)}%`,
+        "--fx-k": String(STRENGTH[prefs.texture] * (theme.scheme === "light" ? 0.6 : 1)),
+        backgroundImage: wallpaper
+          ? `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.image}")`
+          : undefined,
+      })
+      .children(
+        // The page root and the browser's bar in this theme (the iOS status bar's strip).
+        h.span
+          .class("hidden")
+          .attr("aria-hidden", "true")
+          .onMount(PaintChrome({ color: theme.ui.panelBg, scheme: theme.scheme })),
+        model.railOpen ? Rail(h, model, place) : RailStrip(h, model),
+        h.main
+          .class("main flex min-h-0 min-w-0 flex-1 flex-col")
+          .attr("id", "main")
+          .children(
+            h.div.class("main-stage relative min-h-0 flex-1").children(
+              h.div.class("main-body @container/main h-full overflow-auto").children(screen),
+              // Notices sit 12px above the footer (or the tab bar); inside an agent on a phone, above its composer.
+              h.div
+                .class(
+                  "notice-region pointer-events-none absolute bottom-3 left-4 right-4 z-20 flex max-md:left-3 max-md:right-3",
+                  inside && "max-md:bottom-8 max-md:mb-8 max-md:-translate-y-3",
+                )
+                .attr("role", "status")
+                .attr("aria-live", "polite")
+                .children(
+                  model.notice !== null &&
+                    h.div
+                      .class(
+                        "notice pointer-events-auto flex min-w-0 max-w-dialog items-center gap-4 border bg-surface-deep py-1 pl-3 pr-2 text-13 shadow-float",
+                        model.notice.error
+                          ? "notice-error border-bad text-bad"
+                          : "border-faint text-strong",
+                      )
+                      .children(
+                        h.span.class("notice-text min-w-0 py-1").children(model.notice.text),
+                        h.span.class("flex flex-none items-center gap-2").children(
+                          openTerminal !== undefined &&
+                            h.a
+                              .class(noticeActionClass)
+                              .attr("href", AppRoute.print(agentRoute(idOf(openTerminal))))
+                              .children("Open"),
+                          (model.notice.reopen !== undefined ||
+                            model.notice.undo.some((id) => model.held[String(id)] !== undefined)) &&
+                            h.button
+                              .class(noticeActionClass)
+                              .attr("type", "button")
+                              .on("click", AppMessage.ClickedUndo())
+                              .children("Undo"),
+                        ),
+                      ),
+                ),
+            ),
+            UsageFooter(h, model),
+          ),
+        TabBar(h, model, place),
+        menu !== null &&
+          menuFor !== null &&
+          menuFor.items.length > 0 &&
+          RowMenu(h, {
+            key: `menu-${menu.n}`,
+            x: menu.x,
+            y: menu.y,
+            label: menuFor.label,
+            items: menuFor.items,
+            onChose: (id) => AppMessage.ChoseMenu({ target: menu.target, id }),
+            onDismissed: AppMessage.DismissedMenu({ n: menu.n }),
+          }),
+        Help(h, model.help),
+        Inbox(h, model),
+        model.creator.n > 0 &&
+          Creator(h, {
+            key: `creator-${model.creator.n}`,
+            props: {
+              open: model.creator.open,
+              kind: model.creator.kind,
+              preset: model.creator.preset,
+              lastKind: model.creator.last,
+              projects: world.projects,
+              projectsLoaded: world.projectsLoaded !== false,
+              machines: [
+                {
+                  name: world.core,
+                  label: `${world.core || "this machine"} (this machine)`,
+                  ready: true,
+                },
+                ...world.machines.map((machine) => ({
+                  name: machine.name,
+                  label: machine.name,
+                  ready: machine.state === "connected",
+                })),
+              ],
+              profiles: Object.keys(world.models?.profiles ?? {}),
+              opened: model.creator.opened,
+              refused: model.creator.problem,
+              busy: model.creator.busy,
+            },
+            onEmit: {
+              ChoseKind: ({ kind }) => AppMessage.ChoseCreatorKind({ kind }),
+              Closed: () => AppMessage.ClosedCreator(),
+              Created: (created) => AppMessage.CreatedAgent(created),
+            },
+          }),
+        model.palette &&
+          Palette(h, {
+            key: "palette",
+            props: { items: paletteItems(held), loading: !world.fleetLoaded },
+            onEmit: {
+              Chose: ({ id }) => AppMessage.ChosePalette({ id }),
+              Dismissed: () => AppMessage.DismissedPalette(),
+            },
+          }),
+        Modal(h, {
+          key: "chat-image",
+          open: model.chatImage !== null,
+          onClose: AppMessage.ClosedChatImage(),
+          popupClass: "chat-image-full relative w-auto max-w-[min(96vw,1600px)] p-2",
+          content: (dialog) =>
+            model.chatImage === null
+              ? []
+              : [
+                  dialog.title(h.h2.class("sr-only")).children("Image"),
+                  h.img
+                    .class("block max-h-[88dvh] max-w-full object-contain")
+                    .attr("src", model.chatImage)
+                    .attr("alt", "Image from the chat"),
+                  dialog
+                    .close(
+                      h.button.class(
+                        "chat-image-close absolute top-2 right-2 rounded-input bg-surface-deep/80 px-2 py-1 text-12 text-strong",
+                      ),
+                    )
+                    .children("Close"),
+                ],
+        }),
+        Modal(h, {
+          key: "rename",
+          open: renaming !== undefined && model.renaming?.inline !== true,
+          onClose: AppMessage.CancelledRename(),
+          popupClass: "rename w-field p-6",
+          content: (dialog) =>
+            h.form
+              .class("flex flex-col gap-4")
+              .on("submit", AppMessage.SubmittedRename(), { preventDefault: true })
+              .children(
+                dialog
+                  .title(h.h2.class("text-18 font-medium text-strong wrap-anywhere"))
+                  .children(`Rename ${renaming === undefined ? "" : titleOf(renaming)}`),
+                dialog
+                  .initialFocus(
+                    h.input.class(
+                      "rename-input h-control w-full rounded-input border border-input bg-fill px-3 text-14 text-strong hover:border-input-hover",
+                    ),
+                  )
+                  .attr("type", "text")
+                  .attr("aria-label", "Title")
+                  .attr("maxlength", "80")
+                  .attr("value", model.renaming?.draft ?? "")
+                  .on("input", ({ value }) => AppMessage.TypedRename({ text: value })),
+                h.p
+                  .class("text-12 text-muted")
+                  .children("Leave it empty to show the title its program sets."),
+                h.div
+                  .class("flex flex-wrap gap-2")
+                  .children(
+                    h.button
+                      .class("button button-primary", buttonClass("primary"))
+                      .attr("type", "submit")
+                      .children("Rename"),
+                    dialog
+                      .close(h.button.class("button", buttonClass("secondary")))
+                      .children("Cancel"),
+                  ),
+              ),
+        }),
+        Modal(h, {
+          key: "confirm",
+          open: confirming !== undefined,
+          onClose: AppMessage.CancelledConfirm(),
+          popupClass: "confirm w-field p-6",
+          content: (dialog) =>
+            confirming === undefined
+              ? []
+              : [
+                  dialog
+                    .title(
+                      h.h2.class("confirm-title text-18 font-medium text-strong wrap-anywhere"),
+                    )
+                    .children(`Close ${titleOf(confirming)}?`),
+                  confirmChanges > 0 &&
+                    h.p
+                      .class("confirm-text mt-2 text-13 wrap-anywhere")
+                      .children(
+                        `Its worktree has uncommitted changes in ${confirmChanges} ${confirmChanges === 1 ? "file" : "files"}. Closing ends the agent; a worktree that still holds work stays at `,
+                        h.span
+                          .class("mono font-mono text-12")
+                          .children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
+                        " so nothing is lost.",
+                      ),
+                  confirmChanges === 0 &&
+                    confirmKids.length === 0 &&
+                    h.p
+                      .class("confirm-text mt-2 text-13 wrap-anywhere")
+                      .children("Its terminal ends; its conversation stays on disk."),
+                  confirmKids.length > 0 &&
+                    h.p
+                      .class("confirm-text mt-2 text-13 wrap-anywhere")
+                      .children(
+                        `It has ${confirmKids.length === 1 ? "a terminal" : `${confirmKids.length} terminals`} running beside it: `,
+                        h.span
+                          .class("mono font-mono text-12")
+                          .children(confirmKids.map(titleOf).join(", ")),
+                        ". Close them too?",
+                      ),
+                  h.div.class("confirm-actions mt-4 flex flex-wrap gap-2").children(
+                    h.button
+                      .class("button button-primary", buttonClass("primary"))
+                      .attr("type", "button")
+                      .on("click", AppMessage.ConfirmedClose({ id: idOf(confirming) }))
+                      .children(
+                        confirmKids.length > 0
+                          ? "Close all"
+                          : confirmChanges > 0
+                            ? "Close, keep the worktree"
+                            : "Close",
+                      ),
+                    confirmKids.length > 0 &&
+                      h.button
+                        .class("button", buttonClass("secondary"))
+                        .attr("type", "button")
+                        .on("click", AppMessage.ConfirmedCloseOnly({ id: idOf(confirming) }))
+                        .children("Close the agent only"),
+                    dialog
+                      .initialFocus(
+                        dialog.close(h.button.class("button", buttonClass("secondary"))),
+                      )
+                      .children("Cancel"),
+                  ),
+                ],
+        }),
+        // One dialog for every Delete of a bot: its row's menu and its Settings' Delete bot….
+        // What it says is what delete_bot does: lasso stops it and forgets it, nothing else.
+        Modal(h, {
+          key: "delete-bot",
+          open: deleting !== undefined,
+          onClose: AppMessage.CancelledDeleteBot(),
+          popupClass: "confirm delete-bot w-field p-6",
+          content: (dialog) =>
+            deleting === undefined || model.deletingBot === null
+              ? []
+              : [
+                  dialog
+                    .title(
+                      h.h2.class("confirm-title text-18 font-medium text-strong wrap-anywhere"),
+                    )
+                    .children(`Delete ${deleting.name}?`),
+                  h.p
+                    .class("confirm-text mt-2 text-13 wrap-anywhere")
+                    .children(
+                      botState(world, deleting) !== "stopped" &&
+                        h.span
+                          .class("delete-running")
+                          .children("It is running: deleting stops it first. "),
+                      "lasso forgets it. Its folder ",
+                      h.span.class("mono font-mono text-12").children(deleting.folder),
+                      ` on ${whereOf(deleting, world.core)} stays as it is, with its instructions, skills and fnox secrets; its chat inbox and threads stay in lasso's chat, and its sessions in Claude Code's history.`,
+                    ),
+                  model.deletingBot.error !== null &&
+                    h.p
+                      .class("confirm-error mt-2 text-13 text-bad wrap-anywhere")
+                      .attr("role", "alert")
+                      .children(`Could not delete ${deleting.name}: ${model.deletingBot.error}`),
+                  h.div.class("confirm-actions mt-4 flex flex-wrap gap-2").children(
+                    Button(h, {
+                      kind: "danger",
+                      label: model.deletingBot.busy ? "Deleting…" : "Delete",
+                      pending: model.deletingBot.busy,
+                      hook: "delete-bot-confirm",
+                    }).on("click", AppMessage.ConfirmedDeleteBot({ name: deleting.name })),
+                    dialog
+                      .initialFocus(
+                        dialog.close(h.button.class("button", buttonClass("secondary"))),
+                      )
+                      .disabled(model.deletingBot.busy)
+                      .children("Cancel"),
+                  ),
+                ],
+        }),
+      )
+  },
+})
+
+/** The split size an agent shows before it is moved: the same rule the view draws by (Splits.ts). */
+const shownDefault = (model: AppModel): number => {
+  const place = placeOf(model.route)
+  const beside =
+    place.kind === "agent" &&
+    place.tab === "terminal" &&
+    (model.railOpen ? model.atLeast1440 : model.atLeast1248)
+  return beside ? splitDefault : splitDefaultBelow
+}
+
+const without = (marks: Readonly<Record<string, number>>, terminal: string, turn: number) =>
+  marks[terminal] === turn
+    ? Object.fromEntries(Object.entries(marks).filter(([address]) => address !== terminal))
+    : marks
+
+/** Whether any ask the shell holds is still open: kept for tests and the palette. */
+export const openAskCount = (model: AppModel): number => openAsks(shownWorld(model).asks).length
