@@ -1,0 +1,198 @@
+// Asks: the person's judgement, through lasso's Inbox. Pure (no `$`): the tools'
+// definitions, the note every session in lasso is given, and the conversions
+// between Claude Code's own dialogs and lasso's asks. register.tsx does the I/O.
+//
+// - ask_user, get_ask, withdraw_ask, list_my_asks: the agent's own asks. The asker
+//   is this session's terminal ($HC_TERMINAL_ID) and session id, sent as headers,
+//   never an argument the model fills.
+// - AskUserQuestion: each question becomes an ask (labelled `question`) while the
+//   dialog is up; whichever answers first wins. Answered in lasso, the dialog
+//   is closed and the answers are the tool's result; answered in the terminal,
+//   the asks are withdrawn. A multi-select or a number question stays in the
+//   terminal alone.
+// - A permission prompt in a session outside herdr-core's terminals becomes an
+//   ask lasso only shows (`permission`, answered in the terminal), withdrawn once
+//   the session moves on. In a herdr-core terminal lasso already shows the
+//   prompt from the terminal's status and answers it there, so nothing is filed.
+
+export const ASKS_NOTE_ID = "lasso:asks"
+
+export const ASKS_NOTE = [
+  "# Asking the person (lasso's Inbox)",
+  "When something needs the person's judgement (a decision, an approval, a choice between real options, anything you would otherwise stop and wait in the terminal for), ask through lasso instead of waiting:",
+  '1. Call the lasso tool `ask_user` with one clear `question`, a short `why` (context, what each option means, links), 2-4 `options` ({id, label}, the one you would pick first) and `labels` naming the work (e.g. ["sweep", "exa-website", "pr-84"]). It lands in their lasso Inbox and on their phone, with your title and a link to you. `blocking: true` only when you cannot go on at all without it.',
+  "2. Arm Claude Code's Monitor on the `wait_command` it returns, `lasso-ask-wait <ask_id>`: it prints exactly one line once they answer, then exits: `<ask_id> answered <choice> <text>` (choice `-` when they wrote their own words), or `<ask_id> dismissed` / `expired`. For several asks under one label, one Monitor on `lasso-ask-wait --label <label>` keeps running and prints one such line per ask as each is settled (it first prints any already settled; `--new` skips those).",
+  "3. Meanwhile go on with other work. When the line arrives, act on the answer (`get_ask` reads it in full). Dismissed means no: leave that thing undone and do not ask it again unless something changes.",
+  "`withdraw_ask` takes back an ask you no longer need; `list_my_asks` (label, state) shows yours. Never put secrets in an ask.",
+].join("\n")
+
+type Section = { id: string; text: string; scope: "shared" | "session" }
+
+/** The sections with the asks note once, when the ask tools are there. */
+export function withAsksNote<S extends Section>(
+  sections: readonly S[],
+  applies: boolean,
+): (S | Section)[] {
+  const rest = sections.filter((s) => s.id !== ASKS_NOTE_ID)
+  return applies ? [...rest, { id: ASKS_NOTE_ID, text: ASKS_NOTE, scope: "session" }] : rest
+}
+
+const options = {
+  type: "array",
+  maxItems: 9,
+  description:
+    "The likely answers, the one you would pick first. Each {id, label}; get_ask returns the id as choice.",
+  items: {
+    type: "object",
+    properties: { id: { type: "string" }, label: { type: "string" } },
+    required: ["label"],
+  },
+}
+
+export const ASK_USER = {
+  name: "ask_user",
+  description:
+    "Ask the person who runs lasso something that needs their judgement. It appears in their lasso Inbox and on Now (and pushes to their phone unless quiet), with your title, a link to you, and your labels. Returns ask_id and wait_command at once: arm the Monitor tool on wait_command (it prints one line when they answer or dismiss, then exits) and go on with other work meanwhile.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      question: { type: "string", description: "One clear question, as they read it." },
+      why: {
+        type: "string",
+        description: "Optional context: why it needs them, what each option means, links.",
+      },
+      options,
+      allow_other: {
+        type: "boolean",
+        description: "Whether they may answer in their own words (default true).",
+      },
+      blocking: {
+        type: "boolean",
+        description: "True only when you cannot go on at all without the answer: it sorts first.",
+      },
+      labels: {
+        type: "array",
+        maxItems: 8,
+        items: { type: "string" },
+        description:
+          'A few short tags naming the work (["sweep", "exa-website", "pr-84"]): shown on the card, filterable in the Inbox, and what `lasso-ask-wait --label` and list_my_asks filter by.',
+      },
+      dedupe_key: {
+        type: "string",
+        description: "While an ask of yours with this key is open, asking again returns it.",
+      },
+      expires_in_minutes: { type: "number", description: "It expires unanswered after this long." },
+      quiet: { type: "boolean", description: "No push notification for it." },
+    },
+    required: ["question"],
+  },
+}
+
+export const GET_ASK = {
+  name: "get_ask",
+  description:
+    "One of your asks: state (open, answered, dismissed, expired, withdrawn), choice (the option's id), text (its label, or their own words) and answered_at.",
+  inputSchema: {
+    type: "object",
+    properties: { ask_id: { type: "string" } },
+    required: ["ask_id"],
+  },
+}
+
+export const WITHDRAW_ASK = {
+  name: "withdraw_ask",
+  description: "Take back one of your asks: it leaves their Inbox.",
+  inputSchema: {
+    type: "object",
+    properties: { ask_id: { type: "string" } },
+    required: ["ask_id"],
+  },
+}
+
+export const LIST_MY_ASKS = {
+  name: "list_my_asks",
+  description:
+    "Your asks, newest first; label and state (open, answered, dismissed, expired, withdrawn) filter them.",
+  inputSchema: {
+    type: "object",
+    properties: { label: { type: "string" }, state: { type: "string" } },
+  },
+}
+
+export const ASK_TOOLS = [ASK_USER, GET_ASK, WITHDRAW_ASK, LIST_MY_ASKS] as const
+
+/** An id that is safe in a URL path, or null. */
+export const askId = (raw: unknown): string | null =>
+  typeof raw === "string" && /^aask_[A-Za-z0-9_-]{1,40}$/.test(raw) ? raw : null
+
+// ---- AskUserQuestion
+
+export interface DialogQuestion {
+  readonly question: string
+  readonly header?: string
+  readonly options?: ReadonlyArray<{ readonly label: string; readonly description?: string }>
+  readonly multiSelect?: boolean
+  readonly kind?: string
+}
+
+/** The asks a dialog's questions become, or null when it stays in the terminal alone. */
+export function dialogAsks(questions: unknown): ReadonlyArray<Record<string, unknown>> | null {
+  if (!Array.isArray(questions) || questions.length === 0 || questions.length > 4) return null
+  const all = questions as ReadonlyArray<DialogQuestion>
+  if (
+    all.some(
+      (q) => typeof q?.question !== "string" || q.multiSelect === true || q.kind === "number",
+    )
+  ) {
+    return null
+  }
+  return all.map((q, index) => {
+    const listed = (q.options ?? []).filter((one) => typeof one?.label === "string")
+    const described = listed
+      .filter((one) => one.description)
+      .map((one) => `${one.label}: ${one.description}`)
+    return {
+      question: q.question,
+      ...(described.length > 0 ? { why: described.join("\n") } : {}),
+      options: listed.map((one, at) => ({ id: `o${at + 1}`, label: one.label })),
+      allow_other: true,
+      labels: ["question", ...(all.length > 1 ? [`q${index + 1}-of-${all.length}`] : [])],
+      source: "hook",
+    }
+  })
+}
+
+/** What AskUserQuestion answers when the person answered every question in lasso. */
+export function dialogResult(
+  questions: ReadonlyArray<DialogQuestion>,
+  answers: ReadonlyArray<string>,
+): { questions: ReadonlyArray<DialogQuestion>; answers: Record<string, string> } {
+  const out: Record<string, string> = {}
+  questions.forEach((q, index) => {
+    out[q.question] = answers[index] ?? ""
+  })
+  return { questions, answers: out }
+}
+
+/** The answer text of a settled ask's status, or null when it was not answered. */
+export const answerText = (status: { state?: unknown; text?: unknown }): string | null =>
+  status.state === "answered" && typeof status.text === "string" ? status.text : null
+
+// ---- permission prompts
+
+/** A permission prompt as the person reads it in the Inbox: the tool and what it would do. */
+export function permissionQuestion(tool: string, input: unknown): string {
+  const fields = (input ?? {}) as Record<string, unknown>
+  const what =
+    typeof fields.command === "string"
+      ? fields.command
+      : typeof fields.file_path === "string"
+        ? fields.file_path
+        : typeof fields.url === "string"
+          ? fields.url
+          : typeof fields.pattern === "string"
+            ? fields.pattern
+            : ""
+  const line = what.replace(/\s+/g, " ").trim()
+  return `Allow ${tool}${line ? `: ${line.length > 300 ? `${line.slice(0, 300)}…` : line}` : ""}?`
+}

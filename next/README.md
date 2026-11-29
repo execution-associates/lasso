@@ -27,6 +27,19 @@ a door on lasso's server so its token never reaches a browser.
   - `actions.ts`, `api.ts`: every `/api` route as an action with one schema,
     served both as the route and as an MCP tool on `/mcp` (`mcp.ts`); chat's
     person actions are tools too.
+  - `agent-asks.ts`, `agent-asks-http.ts`: agents' asks, lasso's own (a bot's
+    ask is chat's): a question any agent puts to the person, in the same Inbox
+    and on the same cards as a bot's, with its title, a link to it and its
+    labels. The asker is the terminal the mod names in `X-Lasso-Terminal`,
+    never an argument. Nothing is pushed into the agent: `GET
+    /api/agent-asks/<id>/wait` and `GET /api/agent-asks/wait?terminal=&label=`
+    hold up to 50 s and answer one line per settled ask, which
+    `scripts/lasso-ask-wait` (installed on agents' PATH by deploy.sh) loops on
+    for Claude Code's Monitor. `ask_user`, `get_ask`, `withdraw_ask` and
+    `list_my_asks` are the mod's session tools and, asked as claude.ai, `/mcp`
+    tools too. A dismissal reads open to the agent until its undo has run out.
+    Only agents on this machine have the mod; another machine's do not reach
+    lasso's loopback.
   - `bots.ts`, `folder.ts`: bots and the supervisor that keeps them running;
     a bot's folder on whichever machine it runs (here, or another machine
     herdr-core reaches over ssh, through its `machine.exec`).

@@ -61,10 +61,21 @@ export const threadRoute = (name: string, thread: string): AppRoute =>
   AppRoute.BotThread({ params: { name, thread } })
 
 /**
- * Where an ask is answered: its bot's session, where open asks are pinned.
- * Asks are filed on the bot's main thread, which the UI never shows.
+ * Where an ask is answered: its bot's session, where open asks are pinned
+ * (asks are filed on the bot's main thread, which the UI never shows); an
+ * agent's ask goes to that agent.
  */
-export const askRoute = (ask: { readonly bot: string }): AppRoute => botRoute(ask.bot)
+export const askRoute = (ask: {
+  readonly bot: string
+  readonly agent?: { readonly page?: string | undefined } | undefined
+}): AppRoute => {
+  const page = ask.agent?.page
+  if (ask.agent) {
+    const id = page?.startsWith("/agent/") ? decodeURIComponent(page.slice("/agent/".length)) : ""
+    return id === "" ? AppRoute.Agents() : agentRoute(id)
+  }
+  return botRoute(ask.bot)
+}
 
 export const settingsRoute = (section: SettingsSection = "models"): AppRoute =>
   AppRoute.SettingsAt({ params: { section } })

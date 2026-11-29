@@ -1,0 +1,68 @@
+#!/bin/sh
+# Waits for the person's answer to an agent's ask (lasso's ask_user), for
+# Claude Code's Monitor tool: it prints one line per settled ask and nothing
+# while it waits. Lasso holds each request up to 50 seconds; this asks again,
+# and rides out a lasso restart.
+#
+#   lasso-ask-wait <ask_id>
+#       one line once that ask is settled, then exits:
+#       <ask_id> answered <choice> <text>   (choice is "-" for their own words)
+#       <ask_id> dismissed | expired | withdrawn
+#   lasso-ask-wait --label <label> [--new]
+#   lasso-ask-wait --mine [--new]
+#       keeps running: one line as each of this agent's asks (with that label)
+#       is settled. It first prints those already settled, so nothing settled
+#       before it started is missed; --new skips them.
+#
+# The asking agent is $HC_TERMINAL_ID; lasso is $LASSO_URL, else this machine's.
+set -u
+base=${LASSO_URL:-http://127.0.0.1:8390}
+base=${base%/}
+
+case ${1:-} in
+"" | -h | --help)
+  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+  exit 2
+  ;;
+--label | --mine)
+  label=""
+  if [ "$1" = --label ]; then
+    label=${2:?--label needs a label}
+    shift
+  fi
+  shift
+  after=0
+  [ "${1:-}" = --new ] && after=now
+  terminal=${HC_TERMINAL_ID:?lasso-ask-wait --label runs in the asking agent own terminal}
+  while :; do
+    if out=$(curl -sf --max-time 70 -G "$base/api/agent-asks/wait" \
+      --data-urlencode "terminal=$terminal" --data-urlencode "label=$label" \
+      --data-urlencode "after=$after" --data-urlencode "timeout=50"); then
+      printf '%s\n' "$out" | grep -v '^# cursor ' | grep -v '^$'
+      next=$(printf '%s\n' "$out" | sed -n 's/^# cursor \([0-9][0-9]*\)$/\1/p' | tail -n 1)
+      [ -n "$next" ] && after=$next
+    else
+      sleep 3
+    fi
+  done
+  ;;
+*)
+  id=$1
+  while :; do
+    out=$(curl -s --max-time 70 -w '\n%{http_code}' "$base/api/agent-asks/$id/wait?timeout=50")
+    code=$(printf '%s' "$out" | tail -n 1)
+    case $code in
+    200)
+      printf '%s\n' "$out" | sed '$d' | grep -v '^$'
+      exit 0
+      ;;
+    204) ;;
+    404)
+      echo "$id unknown"
+      exit 1
+      ;;
+    *) sleep 3 ;;
+    esac
+  done
+  ;;
+esac

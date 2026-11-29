@@ -15,7 +15,7 @@ import {
 } from "@lasso/protocol"
 import { Schema } from "effect"
 import { type Answer, reasonOf, request } from "./api.ts"
-import { Ask, AsksAnswer, Thread, ThreadsAnswer } from "./domain/chat.ts"
+import { Ask, AsksAnswer, askPath, Thread, ThreadsAnswer } from "./domain/chat.ts"
 import { TranscriptPage } from "./domain/transcript.ts"
 import { UsageProvider } from "./domain/world.ts"
 
@@ -163,7 +163,15 @@ export const loadChanges = (address: string) =>
   read(Schema.decodeUnknownSync(Changes))("GET", `/api/changes?t=${encodeURIComponent(address)}`)
 
 const asksOf = Schema.decodeUnknownSync(AsksAnswer)
-export const loadAsks = () => read((body) => asksOf(body).asks)("GET", "/api/chat/asks")
+/** Chat's open asks (the bots'), and lasso's own (the agents'). */
+export const loadAsks = async (): Promise<Read<ReadonlyArray<Ask>>> => {
+  const [bots, agents] = await Promise.all([
+    read((body) => asksOf(body).asks)("GET", "/api/chat/asks"),
+    read((body) => asksOf(body).asks)("GET", "/api/agent-asks"),
+  ])
+  if (!bots.ok) return bots
+  return { ok: true, value: [...bots.value, ...(agents.ok ? agents.value : [])] }
+}
 
 const threadsOf = Schema.decodeUnknownSync(ThreadsAnswer)
 export const loadThreads = () => read((body) => threadsOf(body).threads)("GET", "/api/chat/threads")
@@ -361,11 +369,11 @@ export const deleteBot = (name: string) => done("DELETE", `/api/bots/${path(name
 
 const askOf = Schema.decodeUnknownSync(Schema.Struct({ ask: Ask }))
 export const answerAsk = (id: string, answer: { choice: string } | { other: string }) =>
-  read((body) => askOf(body).ask)("POST", `/api/chat/asks/${path(id)}/answer`, answer)
+  read((body) => askOf(body).ask)("POST", `${askPath(id)}/answer`, answer)
 export const dropAsk = (id: string) =>
-  read((body) => askOf(body).ask)("POST", `/api/chat/asks/${path(id)}/drop`)
+  read((body) => askOf(body).ask)("POST", `${askPath(id)}/drop`)
 export const reopenAsk = (id: string) =>
-  read((body) => askOf(body).ask)("POST", `/api/chat/asks/${path(id)}/reopen`)
+  read((body) => askOf(body).ask)("POST", `${askPath(id)}/reopen`)
 
 const threadOf = Schema.decodeUnknownSync(Schema.Struct({ thread: Thread }))
 export const newThread = (bot: string, title: string) =>

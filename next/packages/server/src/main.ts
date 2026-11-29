@@ -9,8 +9,9 @@ import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@lasso
 import { inboxItems, lassoAnswersTrust } from "@lasso/protocol"
 import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
 import { actionTools, chatTools, type LassoAction, serveAction } from "./actions.ts"
+import { AgentAsks } from "./agent-asks.ts"
+import { agentAskTools, type AgentAskDeps, serveAgentAsks } from "./agent-asks-http.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
-import { BrowserTools } from "./browser-tools.ts"
 import { ReplyInbox } from "./replies.ts"
 import { voiceActions } from "./voice.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
@@ -244,6 +245,39 @@ const chat: Chat = new Chat({
   ...(runsLoops ? {} : { runnerTickMs: 0 }),
 })
 const adminPush: AdminPush = new AdminPush(chat)
+// Agents' asks (agent-asks.ts): lasso's own, in the Inbox beside the bots'.
+// A change reaches the UI on chat's stream as an `ask` event, as a bot's does.
+const agentAsks = new AgentAsks(store, {
+  changed: (ask) => {
+    try {
+      chat.store.emit(chat.adminPersonId(), "", "ask", { ask })
+    } catch {
+      // No admin person yet: the UI reads the asks when it loads.
+    }
+  },
+})
+const agentAskDeps: AgentAskDeps = {
+  asks: agentAsks,
+  terminals: () => fleet.snapshot().terminals,
+  filed: (id) => {
+    if (!runner.held() || agentAsks.quiet(id)) return
+    const ask = agentAsks.get(id)
+    pushGate?.offer("agent_question", {
+      title: `${ask.agent.title} asks`,
+      body: ask.question,
+      tag: `ask:${ask.id}`,
+      url: ask.agent.page ?? "/",
+    })
+  },
+}
+// A dismissal the agent may now hear of, an ask past its deadline.
+setInterval(() => {
+  try {
+    agentAsks.sweep()
+  } catch {
+    // The next tick tries again.
+  }
+}, 5000)
 const parkedAgents = new ParkedAgents(store)
 const seen = new Seen(store)
 
@@ -548,21 +582,20 @@ const botBase = (name: string): string | undefined => {
 }
 const botToolsFor = (name: string) =>
   botTools(actions, name, { store: browserStore, tokens: browserTokens, baseFor: botBase })
-// lasso's browsers as browser_* tools, through a chrome-devtools-mcp per browser used.
-const browserTools: BrowserTools = new BrowserTools({
-  store: browserStore,
-  tokens: browserTokens,
-  localBase: (): string => `http://127.0.0.1:${server.port}`,
-  devtools: () => Bun.which("chrome-devtools-mcp"),
-})
-// One tool per action: lasso's, then chat's, served through /api/chat, then the browsers'.
+// One tool per action: lasso's, then chat's, served through /api/chat, then the agents' asks.
 const fixedTools = [
   ...actionTools(actions),
   ...chatTools((request, rest) => chat.serveAdmin(request, rest)),
 ]
-const mcpTools = async (): Promise<ReadonlyArray<Tool>> => [
+/** ask_user and the rest, asked as the MCP caller: claude.ai behind Access, else a local client. */
+const askToolsFor = (role: Role) =>
+  agentAskTools(agentAskDeps, () => ({
+    address: "",
+    title: role === "access" ? "claude.ai" : "An MCP client",
+  }))
+const mcpTools = (role: Role) => async (): Promise<ReadonlyArray<Tool>> => [
   ...fixedTools,
-  ...(await browserTools.asTools()),
+  ...askToolsFor(role),
 ]
 
 // A question dialog's questions, read from the session's transcript once
@@ -592,7 +625,7 @@ const serverInbox = (): ReadonlyArray<InboxItem> | undefined => {
   const now = fleet.snapshot()
   if (!now.connected) return undefined
   try {
-    const asks = chat.store.listAsks(chat.adminPersonId(), "open")
+    const asks = [...chat.store.listAsks(chat.adminPersonId(), "open"), ...agentAsks.openForInbox()]
     return inboxItems({ terminals: now.terminals, asks, bots: bots.list() })
   } catch {
     return undefined
@@ -767,6 +800,12 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         if (!bot) return new Response("no such bot", { status: 404 })
         return serveAvatar(request, folderOf(bot))
       }
+      // Agents' asks: the asking agent's side, the Monitor's waits and the person's (agent-asks-http.ts).
+      if (url.pathname === "/api/agent-asks" || url.pathname.startsWith("/api/agent-asks/")) {
+        return (
+          (await serveAgentAsks(request, url, agentAskDeps)) ?? json({ error: "not found" }, 404)
+        )
+      }
       // Chat's People API, as lasso's administrator: whoever this listener admits.
       if (url.pathname === "/api/chat" || url.pathname.startsWith("/api/chat/")) {
         return chat.serveAdmin(request, url.pathname.slice("/api/chat".length))
@@ -803,10 +842,10 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       // behind Access to the people LASSO_ACCESS_EMAILS names, verified. A
       // bot reaches its own tools at /bot-mcp, never with its token here.
       if (url.pathname === "/mcp") {
-        if (role === "local") return serveMcp(request, mcpTools)
+        if (role === "local") return serveMcp(request, mcpTools(role))
         // The admins: the people `/mcp` is served to on the Access listener.
         return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
-          ? serveMcp(request, mcpTools)
+          ? serveMcp(request, mcpTools(role))
           : new Response("forbidden", { status: 403 })
       }
       if (url.pathname.startsWith("/api/")) {

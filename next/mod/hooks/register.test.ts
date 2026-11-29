@@ -443,7 +443,26 @@ describe("the skills note in the system prompt", () => {
         outputStyle: null,
         traits: ["skills"],
       })
-    ).sections.map((s: any) => s.id)
+    ).sections
+      .map((s: any) => s.id)
+      // The asks note is every lasso session's (the test below); these are about the skills note.
+      .filter((id: string) => id !== "lasso:asks")
+
+  test("every session in lasso is told how to ask the person, with the ask tools its own", async ($, on) => {
+    world(on)
+    await start($)
+    const composed = await $.prompt.compose({
+      model: "claude-haiku-5-5",
+      promptModel: "claude-haiku-5-5",
+      surfaces: ["terminal"],
+      tools: ["Skill"],
+      outputStyle: null,
+      traits: ["skills"],
+    })
+    const note = composed.sections.find((s: any) => s.id === "lasso:asks")
+    expect(note?.text).toContain("ask_user")
+    expect(note?.text).toContain("lasso-ask-wait")
+  })
 
   test("a gateway model's prompt ends with it; a Claude model's is as the engine composed it", async ($, on) => {
     world(on)

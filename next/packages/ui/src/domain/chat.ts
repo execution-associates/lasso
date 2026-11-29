@@ -68,8 +68,50 @@ export const Ask = Schema.Struct({
   created_at: Schema.String,
   /** The ask's own thread, once someone opened it. */
   discussion_thread_id: Schema.optionalKey(Schema.String),
+  /**
+   * An agent's ask (lasso's own, not chat's): the terminal that asked, its
+   * title then, its page, and what filed it (`tool`: ask_user; `hook`: the
+   * mod's mirror of a dialog). `bot` is empty on one.
+   */
+  agent: Schema.optionalKey(
+    Schema.Struct({
+      address: Schema.String,
+      title: Schema.String,
+      page: Schema.optionalKey(Schema.String),
+      source: Schema.Literals(["tool", "hook"]),
+      /** Answered in the agent's terminal only: lasso shows it. */
+      terminal_only: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+  /** An agent's tags for it: shown on the card, and what the Inbox filters by. */
+  labels: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The agent cannot go on without the answer. */
+  blocking: Schema.optionalKey(Schema.Boolean),
 })
 export type Ask = typeof Ask.Type
+
+/** Who asked: the bot, or the agent by its title. */
+export const askerOf = (ask: Ask): string => ask.agent?.title ?? ask.bot
+
+/** An agent's ask is lasso's own; a bot's is chat's. */
+export const isAgentAsk = (ask: { readonly id: string }): boolean => ask.id.startsWith("aask_")
+
+/** Where an ask is answered, dropped and reopened. */
+export const askPath = (id: string): string =>
+  isAgentAsk({ id })
+    ? `/api/agent-asks/${encodeURIComponent(id)}`
+    : `/api/chat/asks/${encodeURIComponent(id)}`
+
+/** What the Inbox shows: everything, or the asks with one label, or one asker's. */
+export interface InboxFilter {
+  readonly label?: string | undefined
+  readonly asker?: string | undefined
+}
+
+export const matchesFilter = (ask: Ask, filter: InboxFilter | null): boolean =>
+  filter === null ||
+  ((filter.label === undefined || (ask.labels ?? []).includes(filter.label)) &&
+    (filter.asker === undefined || askerOf(ask) === filter.asker))
 
 /** A bot as its owner holds it in chat. */
 export const BotInfo = Schema.Struct({
@@ -168,7 +210,10 @@ const minute = 60_000
 
 /** Asks about money, people and permissions go ahead of whatever else arrived that minute. */
 export const pressing = (ask: Ask): boolean =>
-  ask.category === "money" || ask.category === "people" || ask.category === "permission"
+  ask.category === "money" ||
+  ask.category === "people" ||
+  ask.category === "permission" ||
+  ask.blocking === true
 
 /** Whether a dropped ask can still be brought back. */
 export const undoable = (ask: Ask, now: number): boolean =>

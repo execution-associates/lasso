@@ -287,7 +287,7 @@ const appleEndpoint = (endpoint: string): boolean => {
 }
 
 /** The agent's page, as the UI routes it. */
-const pageOf = (terminal: Terminal): string =>
+export const pageOf = (terminal: Terminal): string =>
   `/agent/${encodeURIComponent(terminal.name ?? terminal.address.replaceAll("/", "~"))}`
 
 /** Programs that only start another, whose name says nothing about the session: never a title. */
