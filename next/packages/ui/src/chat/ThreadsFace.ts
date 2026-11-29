@@ -255,7 +255,7 @@ export const ThreadsFace = Html.component({
   restore: false,
   // The bot's own Claude Code session, as an agent's Chat shows it: the App's to draw.
   // Its terminal, the bot page's, fills the work in the Terminal view.
-  slots: ["session", "terminal"],
+  slots: ["session", "terminal", "activity"],
 }).make({
   init: ($) =>
     $.set({
@@ -514,6 +514,8 @@ export const ThreadsFace = Html.component({
                       ),
                       running,
                     },
+                    // The bot's live activity at the thread's foot: the App's to draw.
+                    slots: { activity: h.slots.activity },
                     onEmit: { SettledAsk: ({ ask }) => ThreadsFaceMessage.SettledAskPane({ ask }) },
                   }),
                 )

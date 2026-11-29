@@ -220,9 +220,7 @@ describe("ThreadPane", () => {
           ]),
         )
           .expect(HtmlLocator.role("log"))
-          .toHaveText(
-            /You.*answered.*Hi \*\*there\*\*.*stub.*still working.*Working on it.*It is done\./s,
-          )
+          .toHaveText(/You.*answered.*Hi \*\*there\*\*.*stub.*update.*Working on it.*It is done\./s)
           .expect(Locator.tag("strong"))
           .toHaveText("done")
           // The thread's ask sits in the conversation, after its messages, as its card.
@@ -280,7 +278,7 @@ describe("ThreadPane", () => {
   )
 
   it.effect(
-    "a bot that is stopped says its messages wait, and a delivered word shows it writing",
+    "a bot that is stopped says its messages wait; a delivered word claims no work, the activity slot says it",
     () =>
       Effect.gen(function* () {
         const stopped = yield* HtmlScene.make(ThreadPane, { ...props, running: false })
@@ -290,14 +288,26 @@ describe("ThreadPane", () => {
           .toHaveAttribute("placeholder", "stub is stopped; it reads this when it starts")
           .expect(Locator.text("Write to stub below."))
           .toExist()
-        const live = yield* HtmlScene.make(ThreadPane, props)
+        const quiet = yield* HtmlScene.make(ThreadPane, props)
+        quiet
+          .resolve(
+            LoadMessages,
+            loaded([message("m1", 1, { role: "person", text: "Hi", state: "delivered" })]),
+          )
+          .expect(HtmlLocator.role("status"))
+          .toBeAbsent()
+        const live = yield* HtmlScene.make(ThreadPane, props, {
+          slots: (h) => ({
+            activity: h.li.attr("role", "status").children("Working 12s · ran 1 command"),
+          }),
+        })
         live
           .resolve(
             LoadMessages,
             loaded([message("m1", 1, { role: "person", text: "Hi", state: "delivered" })]),
           )
           .expect(HtmlLocator.role("status"))
-          .toHaveText("stub is writing")
+          .toHaveText("Working 12s · ran 1 command")
       }),
   )
 })

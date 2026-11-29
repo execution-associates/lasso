@@ -229,12 +229,6 @@ const sending = (model: ThreadPaneModel): { clientId: string; text: string } | n
   }
 }
 
-/** Whether the bot has the newest word and has not answered it: it is writing. */
-const writing = (messages: ReadonlyArray<Message>): boolean => {
-  const last = messages.at(-1)
-  return last !== undefined && last.role === "person" && last.state === "delivered"
-}
-
 /** A message: the person's on a fill at the right, the bot's on the plate. */
 const bubble = (mine: boolean) =>
   cx(
@@ -260,6 +254,9 @@ export const ThreadPane = Html.component({
   message: ThreadPaneMessage,
   events: ThreadPaneEvents,
   restore: false,
+  // The bot's live activity at the thread's foot (chat/ThreadActivity.ts): the
+  // App's to draw, from herdr-core's status and the session's transcript.
+  slots: ["activity"],
 }).make({
   init: ($) =>
     $.set({
@@ -460,18 +457,23 @@ export const ThreadPane = Html.component({
                 .key(message.id)
                 .class(bubble(mine), `msg-${message.role}`, !message.done && "msg-interim")
                 .children(
-                  h.div
-                    .class(meta(mine))
-                    .children(
-                      who(mine),
+                  h.div.class(meta(mine)).children(
+                    who(mine),
+                    h.span
+                      .class("msg-time font-mono text-11 text-muted")
+                      .attr("title", message.created_at)
+                      .children(timeOf(message.created_at)),
+                    state !== null &&
+                      h.span.class(stateClass, state === "failed" && "text-bad").children(state),
+                    // An interim note says only that it is one: whether the bot works
+                    // now is the activity row's to say, from its live status.
+                    !mine &&
+                      !message.done &&
                       h.span
-                        .class("msg-time font-mono text-11 text-muted")
-                        .attr("title", message.created_at)
-                        .children(timeOf(message.created_at)),
-                      state !== null &&
-                        h.span.class(stateClass, state === "failed" && "text-bad").children(state),
-                      !mine && !message.done && h.span.class(stateClass).children("still working"),
-                    ),
+                        .class(stateClass)
+                        .attr("title", "An interim note; the reply comes after it")
+                        .children("update"),
+                  ),
                   h.div
                     .class("msg-body min-w-0 text-14", message.done ? "text-ink" : "text-muted")
                     .children(
@@ -508,24 +510,7 @@ export const ThreadPane = Html.component({
                 ),
             ),
             asks.filter((ask) => !placed.has(ask.id)).map(askItem),
-            running &&
-              writing(messages) &&
-              model.pending.length === 0 &&
-              h.li
-                .key("typing")
-                .class("msg msg-typing flex items-center gap-2 text-13 text-muted")
-                .attr("role", "status")
-                .children(
-                  h.span
-                    .class("typing-dots inline-flex gap-1")
-                    .attr("aria-hidden", "true")
-                    .children(
-                      h.span.class("size-1 animate-pulse bg-working"),
-                      h.span.class("size-1 animate-pulse bg-working"),
-                      h.span.class("size-1 animate-pulse bg-working"),
-                    ),
-                  `${bot} is writing`,
-                ),
+            h.slots.activity,
           ),
       ),
       model.error !== null &&

@@ -152,6 +152,7 @@ import {
   settingsRoute,
   askRoute,
   threadRoute,
+  href,
 } from "./routes.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
@@ -166,6 +167,8 @@ import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
 import { agentOverflow, botOverflow } from "./shell/header.ts"
 import { Modal } from "./ui/Modal.ts"
+import { ThreadActivity } from "./chat/ThreadActivity.ts"
+import { threadActivity } from "./domain/botActivity.ts"
 import { Loading } from "./ui/Loading.ts"
 import { Button, buttonClass, ButtonLink } from "./ui/Button.ts"
 
@@ -226,6 +229,66 @@ const botSessionOnScreen = (model: AppModel): Terminal | undefined => {
   return place.kind === "bot" && place.tab === "threads" && place.thread === null
     ? terminalOfBot(model.world.terminals, place.name)
     : undefined
+}
+
+/**
+ * A bot's thread on screen while the bot works or waits on a dialog: its
+ * terminal, whose session is read while so, for the thread's activity row.
+ */
+const busyBotThreadOnScreen = (model: AppModel): Terminal | undefined => {
+  const place = placeOf(model.route)
+  if (place.kind !== "bot" || place.tab !== "threads" || place.thread === null) return undefined
+  const terminal = terminalOfBot(model.world.terminals, place.name)
+  const state = terminal?.status?.state
+  return state === "working" || state === "blocked" ? terminal : undefined
+}
+
+/**
+ * The bot's live activity at the foot of the thread on screen: herdr-core's
+ * status says whether it works, the session's transcript what at.
+ */
+const BotThreadActivity = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  name: string,
+  thread: string | null,
+): View.Input<AppMessage, never> => {
+  if (thread === null) return false
+  const terminal = terminalOfBot(model.world.terminals, name)
+  if (!terminal) return false
+  const transcript = model.world.transcripts[terminal.address]
+  const activity = threadActivity({
+    terminal,
+    records: transcript?.records ?? [],
+    cwd: terminal.cwd,
+    thread,
+    now: model.now,
+  })
+  if (activity === null) return false
+  return h.li
+    .key("activity")
+    .class("msg msg-activity flex")
+    .children(
+      ThreadActivity(h, {
+        key: `${terminal.address}:${thread}`,
+        props: {
+          bot: name,
+          state: activity.state,
+          since: activity.state === "elsewhere" ? 0 : activity.since,
+          quietSince:
+            activity.state === "working" || activity.state === "stalled" ? activity.quietSince : 0,
+          now: model.now,
+          work: activity.state === "working" || activity.state === "stalled" ? activity.work : [],
+          status:
+            activity.state === "working" || activity.state === "stalled" ? activity.status : null,
+          waiting: activity.state === "blocked" ? activity.waiting : null,
+          busyWith: activity.state === "elsewhere" ? activity.busyWith : null,
+          sessionHref: href(botRoute(name)),
+          terminalHref: href(botRoute(name, "terminal")),
+        },
+        onEmit: { Interrupted: () => AppMessage.InterruptedAgent({ id: idOf(terminal) }) },
+      }),
+    )
 }
 
 /** The bot whose page is on screen, any tab: its terminal. */
@@ -2131,7 +2194,7 @@ export const App = Html.component({
           if (transcript?.state === "absent") return model
           return $.run(LoadTranscript.make({ address, after: transcript?.cursor ?? "" }))
         }
-        const session = botSessionOnScreen(model)
+        const session = botSessionOnScreen(model) ?? busyBotThreadOnScreen(model)
         const terminal = session ?? agentOnScreen(model)
         if (
           !terminal ||
@@ -2996,7 +3059,10 @@ export const App = Html.component({
     model.botDrag !== null &&
       HtmlSubscription.onDocument("pointercancel", () => AppMessage.CancelledBotDrag()),
     // The session on screen, read again every two seconds while its chat shows.
-    (placeOf(model.route).kind === "agent" || botSessionOnScreen(model) !== undefined) &&
+    // A bot's thread while the bot works, too: its activity row reads the same session.
+    (placeOf(model.route).kind === "agent" ||
+      botSessionOnScreen(model) !== undefined ||
+      busyBotThreadOnScreen(model) !== undefined) &&
       Subscription.make("transcript", "2 seconds", (every) =>
         Stream.tick(every).pipe(
           Stream.drop(1),
@@ -3142,7 +3208,11 @@ export const App = Html.component({
               profiles: Object.keys(world.models?.profiles ?? {}),
               painting: xtermTheme(theme, model.appearance.text),
             },
-            slots: { session, usage: model.narrow ? UsageStrip(h, model) : false },
+            slots: {
+              session,
+              usage: model.narrow ? UsageStrip(h, model) : false,
+              activity: BotThreadActivity(h, model, bot.name, place.thread),
+            },
             onEmit: {
               OpenedMenu: ({ x, y, folded }) =>
                 AppMessage.OpenedMenu({ target: `${folded ? "botf" : "bot"}:${bot.name}`, x, y }),
