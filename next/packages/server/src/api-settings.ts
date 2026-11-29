@@ -66,7 +66,15 @@ export interface UiState {
   /** Folded sidebar sections and groups, by their key: only the folded are kept. */
   readonly folded: Readonly<Record<string, boolean>>
   readonly agentOrder?: "priority" | "grouped"
+  /**
+   * Each agent shown as its Chat or its Terminal, by its stable id: kept so a
+   * reload or a return to it opens it the same way. Oldest first, at most 500.
+   */
+  readonly agentView?: Readonly<Record<string, "chat" | "terminal">>
 }
+
+/** How many agents' views are kept; the least recently set go first. */
+export const agentViewLimit = 500
 
 const uiStateKey = "ui_state"
 
@@ -81,6 +89,15 @@ const readUiState = (store: Database): UiState => {
       folded: typeof parsed.folded === "object" && parsed.folded !== null ? parsed.folded : {},
       ...(parsed.agentOrder === "priority" || parsed.agentOrder === "grouped"
         ? { agentOrder: parsed.agentOrder }
+        : {}),
+      ...(typeof parsed.agentView === "object" && parsed.agentView !== null
+        ? {
+            agentView: Object.fromEntries(
+              Object.entries(parsed.agentView).filter(
+                ([, view]) => view === "chat" || view === "terminal",
+              ),
+            ),
+          }
         : {}),
     }
   } catch {
@@ -304,7 +321,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_ui_state",
       description:
-        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section) and how the agents are listed (agentOrder: priority or grouped).",
+        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section), how the agents are listed (agentOrder: priority or grouped), and whether each agent shows its Chat or its Terminal (agentView, by agent id).",
       method: "GET",
       path: "ui-state",
       run: () => readUiState(store),
@@ -312,20 +329,29 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "update_ui_state",
       description:
-        "Change the UI's kept state: each folded entry replaces that section's (false unfolds it), agentOrder replaces the order; what is not given stays. Returns the whole state.",
+        "Change the UI's kept state: each folded entry replaces that section's (false unfolds it), agentOrder replaces the order, each agentView entry sets that agent's view (chat or terminal; null forgets it; the 500 most recently set are kept); what is not given stays. Returns the whole state.",
       method: "PATCH",
       path: "ui-state",
       input: S.Struct({
         folded: optional(S.Record(S.String, S.Boolean)),
         agentOrder: optional(S.Literals(["priority", "grouped"])),
+        agentView: optional(S.Record(S.String, S.NullOr(S.Literals(["chat", "terminal"])))),
       }),
-      run: ({ folded, agentOrder }) => {
+      run: ({ folded, agentOrder, agentView }) => {
         const now = readUiState(store)
+        // Set ones move to the end, so the oldest is the first to go past the limit.
+        const views = new Map(Object.entries(now.agentView ?? {}))
+        for (const [id, view] of Object.entries(agentView ?? {})) {
+          views.delete(id)
+          if (view !== null) views.set(id, view)
+        }
+        const kept = [...views].slice(-agentViewLimit)
         const next: UiState = {
           folded: Object.fromEntries(
             Object.entries({ ...now.folded, ...folded }).filter(([, on]) => on),
           ),
           ...((agentOrder ?? now.agentOrder) ? { agentOrder: agentOrder ?? now.agentOrder } : {}),
+          ...(kept.length > 0 ? { agentView: Object.fromEntries(kept) } : {}),
         }
         const value = JSON.stringify(next)
         if (value.length > 64 * 1024) throw new ActionError("the UI's state is too large to keep")
