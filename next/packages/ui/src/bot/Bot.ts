@@ -4,7 +4,7 @@ import { Bot, BotSpec, Terminal } from "@lasso/protocol"
 import { Effect, Schema, Stream } from "effect"
 import { Ask, BotInfo } from "../domain/chat.ts"
 import { chatEvents } from "../chat/stream.ts"
-import { ThreadsFace } from "../chat/ThreadsFace.ts"
+import { SidebarOpFields, ThreadsFace } from "../chat/ThreadsFace.ts"
 import { AppRoute, BotTab, botRoute, botsRoute, href } from "../routes.ts"
 import { TerminalPane } from "../terminal/TerminalPane.ts"
 import {
@@ -49,6 +49,7 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   CompletedDeleteBot: { reason: Schema.NullOr(Schema.String) },
   SettledAskThreads: { ask: Ask },
   ToggledThreadsChat: {},
+  SidebarOpThreads: SidebarOpFields,
   OpenedAskThreads: { id: Schema.String },
   ChoseTab: { tab: Schema.String },
   ChangedPictureChild: {},
@@ -67,6 +68,8 @@ export const BotPageEvents = UiSchema.TaggedEnum({
   OpenedMenu: { x: Schema.Number, y: Schema.Number, folded: Schema.Boolean },
   /** The Threads toggle, or the drawer's Close or scrim. */
   ToggledThreads: {},
+  /** The sidebar's tab picked or its edge dragged. */
+  SidebarOp: SidebarOpFields,
   /** Chat's word on an ask the person acted on here, so Now updates. */
   SettledAsk: { ask: Ask },
   /** An ask to show whole, in the Inbox's carousel at that ask. */
@@ -169,6 +172,10 @@ const BotPageProps = Schema.Struct({
   /** The header's buttons that fold into its ⋯ at this width (header.ts botOverflow). */
   folded: Schema.Array(Schema.String),
   threadsOpen: Schema.Boolean,
+  /** The right sidebar's width, whether its edge is being dragged, and its tab. */
+  sidebarWidth: Schema.Number,
+  sidebarDrag: Schema.Boolean,
+  sidebarTab: Schema.Literals(["threads", "files"]),
   now: Schema.Number,
   /** The model profiles the settings hold, by name. */
   profiles: Schema.Array(Schema.String),
@@ -336,6 +343,8 @@ export const BotPage = Html.component({
         : $.evolve({ error: reason }),
     SettledAskThreads: ($, { ask }) => $.emit(BotPageEvents.SettledAsk({ ask })),
     ToggledThreadsChat: ($) => $.emit(BotPageEvents.ToggledThreads()),
+    SidebarOpThreads: ($, op) =>
+      $.emit(BotPageEvents.SidebarOp({ op: op.op, tab: op.tab, value: op.value })),
     OpenedAskThreads: ($, { id }) => $.emit(BotPageEvents.OpenedAsk({ id })),
     ClickedRun: ($, { run }) =>
       $.model.running !== null
@@ -411,11 +420,25 @@ export const BotPage = Html.component({
         ? hasInbox
           ? ThreadsFace(h, {
               key: name,
-              props: { bot: name, thread: h.props.thread, asks, threadsOpen, running, now },
+              props: {
+                bot: name,
+                thread: h.props.thread,
+                asks,
+                threadsOpen,
+                running,
+                now,
+                width: h.props.sidebarWidth,
+                dragging: h.props.sidebarDrag,
+                tab: h.props.sidebarTab,
+                folder: bot.folder,
+                machine: bot.machine,
+              },
               slots: { session: h.slots.session },
               onEmit: {
                 SettledAsk: ({ ask }) => BotPageMessage.SettledAskThreads({ ask }),
                 ToggledThreads: () => BotPageMessage.ToggledThreadsChat(),
+                SidebarOp: (op) =>
+                  BotPageMessage.SidebarOpThreads({ op: op.op, tab: op.tab, value: op.value }),
                 OpenedAsk: ({ id }) => BotPageMessage.OpenedAskThreads({ id }),
               },
             })

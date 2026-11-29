@@ -1,6 +1,7 @@
 import { Command, Component, Router, Subscription } from "@effect/ui"
 import { ChatFont, chatSpec, chatVars, TerminalFont, terminalSpec } from "./domain/text.ts"
 import { PaintChrome } from "./shell/chrome.ts"
+import { clampWidth, initialSidebar, sidebarWidth } from "./shell/RightSidebar.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import { type Terminal, themeJsonSchema, themeSchemaPath } from "@lasso/protocol"
@@ -58,6 +59,8 @@ import {
   SaveUiState,
   SaveAgentDefaults,
   SaveAgentView,
+  SaveSidebar,
+  openFileAsks,
   CopyText,
 } from "./commands.ts"
 import { remembered } from "./storage.ts"
@@ -569,6 +572,10 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   agentView: {},
   chatOpen: {},
   agentViewSaving: {},
+  sidebar: initialSidebar,
+  sidebarDrag: false,
+  sidebarSaving: false,
+  openAsk: null,
   chatAway: {},
   chatImage: null,
   files: {},
@@ -1566,6 +1573,16 @@ export const App = Html.component({
           folded: message.folded,
           agentOrder: message.agentOrder ?? "priority",
           agentView: { ...(message.agentView ?? {}), ...saving },
+          // lasso's sidebar, unless this page is changing it right now.
+          sidebar:
+            model.sidebarDrag || model.sidebarSaving || message.sidebar === undefined
+              ? model.sidebar
+              : {
+                  open: message.sidebar.open ?? model.sidebar.open,
+                  width: message.sidebar.width ?? model.sidebar.width,
+                  agentTab: "files",
+                  botTab: message.sidebar.botTab ?? model.sidebar.botTab,
+                },
         })
       }
       case "CommittedAnswerText": {
@@ -1851,6 +1868,88 @@ export const App = Html.component({
         const terminal = agentOnScreen(model)
         if (!terminal || !hasClaudeSession(terminal)) return model
         return keepView(idOf(terminal), viewOf(model, terminal) === "chat" ? "terminal" : "chat")
+      }
+      // The right sidebar: shown or not, its width, its tab; each change kept by lasso.
+      case "ToggledSidebar": {
+        // A bot's sidebar is its Threads drawer, open or not as the page has it.
+        if (placeOf(model.route).kind === "bot")
+          return $.set({ ...model, threadsOpen: !model.threadsOpen })
+        const sidebar = { ...model.sidebar, open: !model.sidebar.open }
+        return $.set({ ...model, sidebar, sidebarSaving: true }).run(
+          SaveSidebar.make({ sidebar: { open: sidebar.open } }),
+        )
+      }
+      case "PickedSidebarTab": {
+        const sidebar =
+          message.kind === "bot"
+            ? { ...model.sidebar, open: true, botTab: message.tab }
+            : { ...model.sidebar, open: true, agentTab: "files" as const }
+        return $.set({ ...model, sidebar, sidebarSaving: true }).run(
+          SaveSidebar.make({
+            sidebar: { open: true, ...(message.kind === "bot" ? { botTab: message.tab } : {}) },
+          }),
+        )
+      }
+      case "StartedSidebarDrag":
+        return $.set({ ...model, sidebarDrag: true })
+      case "DraggedSidebar":
+        return model.sidebarDrag
+          ? $.set({ ...model, sidebar: { ...model.sidebar, width: clampWidth(message.width) } })
+          : model
+      case "EndedSidebarDrag":
+        return model.sidebarDrag
+          ? $.set({ ...model, sidebarDrag: false, sidebarSaving: true }).run(
+              SaveSidebar.make({ sidebar: { width: model.sidebar.width } }),
+            )
+          : model
+      case "ResetSidebarWidth":
+      case "NudgedSidebar": {
+        const width =
+          message._tag === "ResetSidebarWidth"
+            ? sidebarWidth.fallback
+            : clampWidth(model.sidebar.width + message.by)
+        return $.set({
+          ...model,
+          sidebar: { ...model.sidebar, width },
+          sidebarSaving: true,
+        }).run(SaveSidebar.make({ sidebar: { width } }))
+      }
+      case "SavedSidebar":
+        return $.set({ ...model, sidebarSaving: false })
+      // An agent's open_file: its Files show it on the page showing that agent;
+      // anywhere else a notice offers to go there (the page is never taken away).
+      case "AskedOpenFile": {
+        const ask = {
+          seq: message.seq,
+          path: message.path,
+          host: message.host,
+          line: message.line,
+          terminal: message.terminal,
+        }
+        const place = placeOf(model.route)
+        const here = place.kind === "agent" ? agentById(world, place.id) : undefined
+        const shownHere =
+          here !== undefined &&
+          (message.terminal === null ||
+            message.terminal === here.address ||
+            parentOf(world.terminals.find((one) => one.address === message.terminal) ?? here) ===
+              here.address)
+        const opened = {
+          ...model,
+          openAsk: ask,
+          sidebar: { ...model.sidebar, open: true, agentTab: "files" as const },
+        }
+        if (shownHere) return $.set(opened)
+        const from =
+          message.terminal === null
+            ? undefined
+            : world.terminals.find((one) => one.address === message.terminal)
+        const name = message.path.slice(message.path.lastIndexOf("/") + 1)
+        return $.set(
+          notice(opened, from ? `${titleOf(from)} opened ${name}` : `An agent opened ${name}`, {
+            open: from ? idOf(from) : null,
+          }),
+        )
       }
       case "SavedAgentView": {
         const { [message.id]: _, ...rest } = model.agentViewSaving
@@ -2455,6 +2554,8 @@ export const App = Html.component({
         ),
       ),
     HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
+    // Files agents ask to show (open_file).
+    Subscription.make("open-file", "live", () => openFileAsks),
     // A close or park still waiting for its Undo is sent if the page goes first.
     Subscription.make("held", JSON.stringify(model.held), () => keepHeld(model.held)),
     // Remote control is toggled in the session (/rc): its link is read again every five seconds.
@@ -2578,6 +2679,8 @@ export const App = Html.component({
         whileTyping: true,
         message: AppMessage.PressedAgentView(),
       },
+      // ⌘\ shows or hides the right sidebar, as in today's lasso.
+      { key: "\\", mod: true, whileTyping: true, message: AppMessage.ToggledSidebar() },
       {
         key: "J",
         mod: true,
@@ -2749,6 +2852,9 @@ export const App = Html.component({
                 return terminal ? (model.remote[terminal.address] ?? null) : null
               })(),
               threadsOpen: model.threadsOpen,
+              sidebarWidth: model.sidebar.width,
+              sidebarDrag: model.sidebarDrag,
+              sidebarTab: model.sidebar.botTab,
               now: model.now,
               profiles: Object.keys(world.models?.profiles ?? {}),
               painting: xtermTheme(theme, model.appearance.text),
@@ -2758,6 +2864,18 @@ export const App = Html.component({
               OpenedMenu: ({ x, y, folded }) =>
                 AppMessage.OpenedMenu({ target: `${folded ? "botf" : "bot"}:${bot.name}`, x, y }),
               ToggledThreads: () => AppMessage.ToggledThreads(),
+              SidebarOp: ({ op, tab, value }) =>
+                op === "tab"
+                  ? AppMessage.PickedSidebarTab({ kind: "bot", tab: tab ?? "threads" })
+                  : op === "start"
+                    ? AppMessage.StartedSidebarDrag()
+                    : op === "drag"
+                      ? AppMessage.DraggedSidebar({ width: value })
+                      : op === "end"
+                        ? AppMessage.EndedSidebarDrag()
+                        : op === "reset"
+                          ? AppMessage.ResetSidebarWidth()
+                          : AppMessage.NudgedSidebar({ by: value }),
               SettledAsk: ({ ask }) => AppMessage.SettledAsk({ ask }),
               OpenedAsk: ({ id }) => AppMessage.OpenedInboxAt({ ask: id }),
               ChangedBot: () => AppMessage.ChangedBot(),

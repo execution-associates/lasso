@@ -50,6 +50,9 @@ const props = (fields: Partial<Props> = {}): Props => ({
   folded: [],
   pictureRev: 0,
   threadsOpen: false,
+  sidebarWidth: 380,
+  sidebarDrag: false,
+  sidebarTab: "threads" as const,
   now: epoch,
   profiles: ["fast", "careful"],
   ...fields,
@@ -153,10 +156,7 @@ describe("BotPage", () => {
         terminal: null,
         bot: bot("stub", { terminal: null, held: true }),
       })
-      s.expect(Locator.text("Stopped"))
-        .toExist()
-        .click(button("Start"))
-        .expectExact(StartBot)
+      s.expect(Locator.text("Stopped")).toExist().click(button("Start")).expectExact(StartBot)
       assert.deepStrictEqual(s.pending[0]?.command.args, { name: "stub" })
       s.expect(button("Starting"))
         .toBeDisabled()

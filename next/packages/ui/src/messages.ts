@@ -109,10 +109,38 @@ export const AppMessage = UiSchema.TaggedEnum({
     agentView: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
     ),
+    sidebar: Schema.optionalKey(
+      Schema.Struct({
+        open: Schema.optionalKey(Schema.Boolean),
+        width: Schema.optionalKey(Schema.Number),
+        agentTab: Schema.optionalKey(Schema.Literals(["files"])),
+        botTab: Schema.optionalKey(Schema.Literals(["threads", "files"])),
+      }),
+    ),
   },
   TickedUiState: {},
   /** An agent's view reached lasso (or did not): a poll may now take it over. */
   SavedAgentView: { id: Schema.String, ok: Schema.Boolean },
+  // The right sidebar.
+  ToggledSidebar: {},
+  PickedSidebarTab: {
+    kind: Schema.Literals(["agent", "bot"]),
+    tab: Schema.Literals(["files", "threads"]),
+  },
+  StartedSidebarDrag: {},
+  DraggedSidebar: { width: Schema.Number },
+  EndedSidebarDrag: {},
+  ResetSidebarWidth: {},
+  NudgedSidebar: { by: Schema.Number },
+  SavedSidebar: { ok: Schema.Boolean },
+  /** An agent asked to show the person a file (open_file). */
+  AskedOpenFile: {
+    seq: Schema.Number,
+    path: Schema.String,
+    host: Schema.NullOr(Schema.String),
+    line: Schema.NullOr(Schema.Number),
+    terminal: Schema.NullOr(Schema.String),
+  },
   TickedRemote: {},
   TickedSdkStream: {},
   LoadedSdkStream: {

@@ -14,6 +14,9 @@ import {
   Check,
   Copy,
   Files,
+  File,
+  Folder,
+  FolderOpen,
   ChevronLeft,
   ChevronRight,
   Columns2,
@@ -81,6 +84,9 @@ const icons = {
   // A chat's code block copy button, and the mark claude.ai puts on an artifact link.
   copy: Copy,
   artifact: Files,
+  file: File,
+  folder: Folder,
+  "folder-open": FolderOpen,
   // A chat's tool calls, one glyph per kind (as orca's native chat draws them).
   "tool-command": SquareTerminal,
   "tool-read": FileText,

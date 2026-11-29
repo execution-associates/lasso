@@ -26,6 +26,11 @@ const props = {
   thread: null,
   asks: [],
   threadsOpen: false,
+  width: 380,
+  dragging: false,
+  tab: "threads" as const,
+  folder: "/home/you/bots/eba",
+  machine: null,
   running: true,
   now: epoch + 3 * 3600_000,
 }
@@ -128,7 +133,7 @@ describe("ThreadsFace", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true })
       s.resolve(ListThreads, listed)
-        .click(button("Close threads"))
+        .click(button("Close the sidebar"))
         .emitted(ThreadsFaceEvents.ToggledThreads())
     }),
   )
