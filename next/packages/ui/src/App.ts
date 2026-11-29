@@ -509,7 +509,9 @@ const menuItemsOf = (
   const running =
     !bot.held &&
     (bot.terminal !== null || terminalOfBot(model.world.terminals, bot.name) !== undefined)
-  const onPage = here.kind === "bot" && here.name === id
+  // The header's ⋯ (botf) holds what its group could not fit; a row's right click
+  // (bot) always gets the row's menu, even for the bot on screen.
+  const onPage = folded
   // A row's menu opens it and acts on it; the header's holds only the buttons its group
   // could not fit. Views are the header's dropdown and gear, never here.
   const actions = [
