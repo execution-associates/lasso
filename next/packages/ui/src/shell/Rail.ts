@@ -37,6 +37,7 @@ import {
   type Place,
   settingsRoute,
 } from "../routes.ts"
+import { InboxButton } from "./Inbox.ts"
 import { Mark, MoreButton, NewAgentButton } from "../ui.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
@@ -630,8 +631,9 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             .attr("title", "Settings")
             .attr("aria-current", place.kind === "settings" ? "page" : undefined)
             .children(Icon(h, "gear")),
-          h.span.class("flex-1").attr("aria-hidden", "true"),
           AppearanceToggle(h, model),
+          h.span.class("flex-1").attr("aria-hidden", "true"),
+          InboxButton(h, needsCount(model.world)),
           NewAgentButton(h, model.tip, "rail"),
         ),
     )
@@ -731,6 +733,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel) => {
         .on("click", AppMessage.OpenedPalette())
         .children("⌘K"),
       h.span.class("strip-fill flex-1"),
+      InboxButton(h, needs),
       NewAgentButton(h, model.tip, "strip"),
     )
 }
