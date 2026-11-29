@@ -7,9 +7,11 @@ import {
   type Attention,
   type Bot,
   Fleet,
+  agentPrograms,
   inboxItems,
   type InboxItem,
   isBot,
+  isTerminal,
   kindLabel,
   parentOf,
   parseQuestion,
@@ -20,7 +22,7 @@ import {
 import { type Ask, openAsks } from "./chat.ts"
 import type { AskQuestion } from "./world.ts"
 
-export { attention, Fleet, isBot, parentOf, Terminal, trustMessage }
+export { agentPrograms, attention, Fleet, isBot, isTerminal, parentOf, Terminal, trustMessage }
 export type { Attention }
 
 /** The part of the world these rules read: terminals, and for bots the asks. */
@@ -121,31 +123,6 @@ export const rowTitleOf = (terminal: Terminal): string => {
     ? (terminal.program ?? "shell")
     : title
 }
-
-/** The programs that are coding agents, by their process name: Claude Code and Oh My Pi. */
-export const agentPrograms: ReadonlySet<string> = new Set(["claude", "omp"])
-
-/**
- * A plain terminal: a command or a shell, no agent in it. An agent lasso
- * started stays one when claude exits and its shell takes the foreground, so
- * its row stays where it was, ready for `claude -c`.
- */
-/**
- * A shell or a command rather than an agent: labelled a terminal, or running a
- * program that is no agent. An agent whose claude has exited to its shell is a
- * terminal until an agent runs in it again (`claude -c`); only an unknown
- * program keeps a labelled agent an agent.
- */
-export const isTerminal = (terminal: Terminal): boolean =>
-  terminal.labels[kindLabel] === "terminal" ||
-  (terminal.program !== null &&
-    !agentPrograms.has(terminal.program) &&
-    // An API-credits agent runs lasso's SDK runner, not claude: an agent until its shell is back.
-    !(terminal.labels["lasso.harness"] === "claude-sdk" && !shellPrograms.has(terminal.program)) &&
-    !isBot(terminal))
-
-/** Login shells: what is in the foreground when nothing else runs. */
-const shellPrograms: ReadonlySet<string> = new Set(["bash", "zsh", "sh", "fish", "dash", "nu"])
 
 /** Who started a child: the person (lasso's split), or the agent itself. */
 export const starterOf = (terminal: Terminal): "agent" | "you" => {
