@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`packages/ui`), chat (`packages/chat`, in the server's process), the wire types they share (`packages/protocol`), a Go relay beside each bot (`relay`), and a Claude Code mod (`mod`). README.md describes every piece and how to run it. TASKS.md says what is done and what is left; keep it current as you work.
+Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`packages/ui`), chat (`packages/chat`, in the server's process), the wire types they share (`packages/protocol`), a Go relay beside each bot (`relay`), and a Claude Code mod (`mod`). README.md describes every piece and how to run it.
 
 ## Working here
 
