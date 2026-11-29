@@ -260,6 +260,13 @@ describe("bots in the fleet", () => {
     expect(botState(fleet, spec)).toBe("running")
     expect(botState({ ...fleet, asks: [ask("a1", 0, { bot: "stub" })] }, spec)).toBe("needs-you")
     expect(botState(world(), { ...spec, held: true, terminal: null })).toBe("stopped")
+    // Stopped beats asking: its header offers Start, its asks show on their own.
+    expect(
+      botState(
+        { ...world(), asks: [ask("a1", 0, { bot: "stub" })] },
+        { ...spec, held: true, terminal: null },
+      ),
+    ).toBe("stopped")
   })
 })
 

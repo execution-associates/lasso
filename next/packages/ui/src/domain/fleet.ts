@@ -418,12 +418,14 @@ export const byMachine = <G extends { readonly machine: string | null }>(
 export type BotState = "running" | "stopped" | "needs-you" | "starting"
 
 export const botState = (world: Asking, bot: Bot): BotState => {
-  if (openAsks(world.asks).some((ask) => ask.bot === bot.name)) return "needs-you"
   const terminal = terminalOfBot(world.terminals, bot.name)
-  if (terminal && attention(terminal) === "needs-you") return "needs-you"
+  // Whether it runs comes first: a stopped bot with open asks is still stopped,
+  // so its header offers Start (its asks show on their own).
   if (bot.held || (bot.terminal === null && terminal === undefined)) {
     return bot.held ? "stopped" : bot.autostart ? "starting" : "stopped"
   }
+  if (openAsks(world.asks).some((ask) => ask.bot === bot.name)) return "needs-you"
+  if (terminal && attention(terminal) === "needs-you") return "needs-you"
   if (bot.status?.state === "starting") return "starting"
   return "running"
 }

@@ -17,6 +17,7 @@ import {
   startBot,
   stopBot,
 } from "./client.ts"
+import { Tag } from "../ui/Badge.ts"
 import { Button, ButtonLink, RemoteLink } from "../ui/Button.ts"
 import { HeaderBar } from "../ui/HeaderBar.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
@@ -485,14 +486,21 @@ export const BotPage = Html.component({
           .attr("href", href(botRoute(name)))
           .attr("title", `${name}'s session`)
           .children(
-            BotPicture(h, name, { rev: h.props.pictureRev, size: "head" }),
+            h.span
+              .class(state === "stopped" && "opacity-50 grayscale")
+              .children(BotPicture(h, name, { rev: h.props.pictureRev, size: "head" })),
             h.span.class("min-w-0 truncate-1").children(name),
+            // Its state where the eye lands, not only in the grey line after it.
+            state === "stopped"
+              ? Tag(h, "Stopped", { hook: "bot-state" })
+              : state === "starting"
+                ? Tag(h, "Starting", { tone: "accent", hook: "bot-state" })
+                : false,
           ),
         titleText: name,
         meta: [
           "Bot",
           where,
-          ...(state === "stopped" ? ["stopped"] : state === "starting" ? ["starting"] : []),
           ...(model.inbox !== null && !model.inbox.connected && running ? ["inbox away"] : []),
         ],
         back: narrow ? { href: href(botsRoute), label: "Bots" } : null,

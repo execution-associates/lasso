@@ -153,7 +153,7 @@ describe("BotPage", () => {
         terminal: null,
         bot: bot("stub", { terminal: null, held: true }),
       })
-      s.expect(Locator.text("Bot · devbox · stopped"))
+      s.expect(Locator.text("Stopped"))
         .toExist()
         .click(button("Start"))
         .expectExact(StartBot)
