@@ -352,7 +352,8 @@ const Disclosure = (
     )
 }
 
-const toolIcon: Record<ToolKind, IconName> = {
+/** Each tool kind's glyph; a bot thread's activity row draws the same. */
+export const toolIcon: Record<ToolKind, IconName> = {
   command: "tool-command",
   read: "tool-read",
   edit: "tool-edit",
@@ -368,7 +369,7 @@ const toolIcon: Record<ToolKind, IconName> = {
 }
 
 /** Kinds whose target is code (a command, a pattern): set in mono. */
-const monoKinds = new Set<ToolKind>(["command", "search", "list", "mcp"])
+export const monoKinds = new Set<ToolKind>(["command", "search", "list", "mcp"])
 
 /** How many lines of a tool's output show before "Show all". */
 const clipLines = 12
