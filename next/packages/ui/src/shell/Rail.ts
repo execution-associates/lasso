@@ -345,41 +345,47 @@ export const BotRows = (
   List(
     h,
     { hook: "rows" },
-    ...needsFirst(model.world.bots, (bot) => botState(model.world, bot) === "needs-you").map(
-      (bot) => {
-        const state = botState(model.world, bot)
-        const unread = unreadOf(model.world, bot.name)
-        const ask = botAsk(model, bot)
-        const here = place.kind === "bot" && place.name === bot.name
-        const target = `bot:${bot.name}`
-        return Row(h, {
-          key: bot.name,
-          href: href(botRoute(bot.name)),
-          mark: Mark(h, state),
-          title: h.span
-            .class("flex min-w-0 items-center gap-2")
-            .children(
-              BotPicture(h, bot.name, { rev: model.pictureRev[bot.name] ?? 0 }),
-              h.span.class("min-w-0 truncate-1").children(bot.name),
-            ),
-          titleText: bot.name,
-          titleTone: ask !== undefined ? "strong" : "ink",
-          second: ask === undefined ? undefined : `Asks: ${ask}`,
-          meta:
-            unread > 0
-              ? Badge(h, String(unread), "accent", "row-count")
-              : state === "stopped"
-                ? h.span.class("row-time").children("stopped")
-                : undefined,
-          actions: [More(h, bot.name, target)],
-          gutter: true,
-          here,
-          inset,
-          hook: cx(here && "row-here", ask !== undefined && "row-asks"),
-          context: contextOf(target),
-        })
-      },
-    ),
+    // One that asks comes first, stopped or not: its asks wait for the person.
+    ...needsFirst(
+      model.world.bots,
+      (bot) => botState(model.world, bot) === "needs-you" || botAsk(model, bot) !== undefined,
+    ).map((bot) => {
+      const state = botState(model.world, bot)
+      // A stopped bot reads as off: its name and picture dimmed, "stopped" beside it.
+      const off = state === "stopped"
+      const unread = unreadOf(model.world, bot.name)
+      const ask = botAsk(model, bot)
+      const here = place.kind === "bot" && place.name === bot.name
+      const target = `bot:${bot.name}`
+      return Row(h, {
+        key: bot.name,
+        href: href(botRoute(bot.name)),
+        mark: Mark(h, state),
+        title: h.span
+          .class("flex min-w-0 items-center gap-2")
+          .children(
+            h.span
+              .class(off && "opacity-50 grayscale")
+              .children(BotPicture(h, bot.name, { rev: model.pictureRev[bot.name] ?? 0 })),
+            h.span.class("min-w-0 truncate-1").children(bot.name),
+          ),
+        titleText: bot.name,
+        titleTone: off ? "muted" : ask !== undefined ? "strong" : "ink",
+        second: ask === undefined ? undefined : `Asks: ${ask}`,
+        meta:
+          unread > 0
+            ? Badge(h, String(unread), "accent", "row-count")
+            : off
+              ? h.span.class("row-time").children("stopped")
+              : undefined,
+        actions: [More(h, bot.name, target)],
+        gutter: true,
+        here,
+        inset,
+        hook: cx(here && "row-here", ask !== undefined && "row-asks"),
+        context: contextOf(target),
+      })
+    }),
   )
 
 /** The parked agents, each with its Resume, which takes the time's place on hover (always on touch). */
