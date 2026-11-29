@@ -36,6 +36,14 @@ export interface UsageOptions {
   readonly fetch?: typeof fetch
   readonly credentials?: () => Promise<string | undefined>
   readonly now?: () => number
+  /**
+   * Keeps the last good reading across restarts (lasso.db), so a restart while
+   * the endpoint is rate-limiting still shows real figures.
+   */
+  readonly kept?: {
+    readonly load: () => UsageProvider | undefined
+    readonly save: (provider: UsageProvider) => void
+  }
 }
 
 const hour = 60 * 60 * 1000
@@ -122,7 +130,9 @@ export class Usage {
   private quietUntil = 0
   private running: Promise<ReadonlyArray<UsageProvider>> | undefined
 
-  constructor(private readonly options: UsageOptions = {}) {}
+  constructor(private readonly options: UsageOptions = {}) {
+    this.lastGood = options.kept?.load()
+  }
 
   private now(): number {
     return (this.options.now ?? Date.now)()
@@ -177,7 +187,10 @@ export class Usage {
     }
     const limits = claudeLimits(root ?? {}, this.now())
     const provider: UsageProvider = { name: "Claude Code", limits }
-    if (limits.length > 0) this.lastGood = provider
+    if (limits.length > 0) {
+      this.lastGood = provider
+      this.options.kept?.save(provider)
+    }
     return provider
   }
 }
