@@ -41,6 +41,8 @@ let connectorDownAt = 0
 const hooked = new Set<string>()
 /** Whether this session may have an ask a hook filed still open. */
 let hookedOpen = false
+/** The asks a hook is filing now: a withdrawal waits for them, so none is filed behind it. */
+const filing = new Set<Promise<unknown>>()
 /** What an ask filed through the connector calls this session. */
 let title = ""
 
@@ -280,6 +282,8 @@ async function door($: EngineInterface): Promise<Door | null> {
 /** Withdraws the asks hooks filed for this session (their dialog is answered, or gone). */
 async function withdrawHooked($: EngineInterface) {
   hookedOpen = false
+  // A prompt can be settled before its ask has reached lasso.
+  await Promise.allSettled(Array.from(filing))
   const through = local ? here($) : connector($)
   await through.withdraw().catch(() => undefined)
 }
@@ -374,13 +378,12 @@ async function onToolCheck($: EngineInterface, e: any, next: any) {
       allow_other: false,
       labels: ["permission"],
     }
-    void door($)
-      .then((through) => {
-        if (!through) return
-        hookedOpen = true
-        return through.file(ask, "permission")
-      })
+    const filed = door($)
+      .then((through) => through?.file(ask, "permission"))
       .catch(() => undefined)
+    filing.add(filed)
+    hookedOpen = true
+    void filed.finally(() => filing.delete(filed))
   } catch {
     // The verdict stands whatever became of the ask.
   }
