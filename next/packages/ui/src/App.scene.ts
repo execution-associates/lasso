@@ -171,7 +171,7 @@ describe("the app on screen", () => {
           terminal: "t1",
           title: "Login fix, round two",
         })
-        s.resolve(RenameTerminal, Component.noop)
+        s.resolve(RenameTerminal, AppMessage.Noticed({ text: "Renamed." }))
         // Saved: the title is a heading again.
         s.expect(HtmlLocator.role("textbox", { name: "New name" })).toBeAbsent()
       }),
