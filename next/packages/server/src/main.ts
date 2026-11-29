@@ -403,7 +403,12 @@ const deps: ApiDeps = {
   },
   // New agents and terminals named from their prompt or command.
   naming: new Namer({ store, log: (line) => console.log(line) }),
-  browsers: { ...cdpDeps, localBase: () => `http://127.0.0.1:${server.port}` },
+  browsers: {
+    ...cdpDeps,
+    localBase: () => `http://127.0.0.1:${server.port}`,
+    agentConfigDir: join(stateDir(), "agent-browsers"),
+    devtools: () => Bun.which("chrome-devtools-mcp"),
+  },
   gatewayUrl,
   // The runner is this very program: the compiled binary, or bun with this file.
   sdkRunner: process.argv[1]?.startsWith("/$bunfs")

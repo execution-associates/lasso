@@ -18,6 +18,10 @@ export interface BrowserDeps {
   readonly tokens: BrowserTokens
   /** lasso's own base on this machine, such as http://127.0.0.1:8390. */
   readonly localBase: () => string
+  /** Where an agent launch's browser servers are written (0600), its tokens in them; none in tests. */
+  readonly agentConfigDir?: string
+  /** The chrome-devtools-mcp on PATH, else null (npx then). */
+  readonly devtools?: () => string | null
 }
 
 const S = Schema

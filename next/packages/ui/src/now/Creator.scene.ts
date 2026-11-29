@@ -39,6 +39,7 @@ const defaults = {
   kind: "git" as const,
   project: "/w/lasso",
   machine: "laptop",
+  // A profile a stored default once held: the dialog ignores it and opens on None.
   profile: "cyber",
   projects: {
     "/w/lasso": { base: "origin/main", prefix: "you" },
@@ -141,7 +142,7 @@ describe("the new-agent dialog", () => {
           profile: "",
           command: "",
           prefix: "you",
-          pickedProfile: "cyber",
+          pickedProfile: "",
           browser: "",
           harness: "omp",
           model: "@slow",
@@ -183,14 +184,54 @@ describe("the new-agent dialog", () => {
           base: "origin/main",
           worktree: true,
           machine: "laptop",
-          profile: "cyber",
+          profile: "",
           command: "",
           prefix: "you",
-          pickedProfile: "cyber",
+          pickedProfile: "",
           browser: "",
           harness: "claude",
           model: "opus",
           effort: "xhigh",
+          planMode: false,
+          autoTitle: null,
+          named: false,
+          extraArgs: "",
+          attachments: [],
+        }),
+      )
+    }),
+  )
+
+  it.effect("Model reads like Thinking effort: default first, and Other… takes any id", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      // No model remembered: "default", like its neighbour (and Create shows no profile).
+      s.expect(HtmlLocator.role("combobox", { name: "Model" })).toHaveValue("")
+      s.expect(HtmlLocator.role("textbox", { name: "Model id" })).toBeAbsent()
+      s.change(HtmlLocator.role("combobox", { name: "Model" }), "__other__")
+      s.type(HtmlLocator.role("textbox", { name: "Model id" }), "claude-opus-5-5")
+      s.type(field("Prompt (optional)"), "Say hi")
+      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "git",
+          title: "Say hi",
+          prompt: "Say hi",
+          project: "lasso",
+          cwd: "/w/lasso",
+          branch: "you/say-hi-0001",
+          base: "origin/main",
+          worktree: true,
+          machine: "laptop",
+          profile: "",
+          command: "",
+          prefix: "you",
+          pickedProfile: "",
+          browser: "",
+          harness: "claude",
+          model: "claude-opus-5-5",
+          effort: "",
           planMode: false,
           autoTitle: null,
           named: false,
@@ -218,10 +259,10 @@ describe("the new-agent dialog", () => {
           base: "origin/main",
           worktree: true,
           machine: "laptop",
-          profile: "cyber",
+          profile: "",
           command: "",
           prefix: "you",
-          pickedProfile: "cyber",
+          pickedProfile: "",
           browser: "",
           harness: "claude",
           model: "",
@@ -273,10 +314,10 @@ describe("the new-agent dialog", () => {
           base: "origin/release-2",
           worktree: true,
           machine: "laptop",
-          profile: "cyber",
+          profile: "",
           command: "",
           prefix: "api",
-          pickedProfile: "cyber",
+          pickedProfile: "",
           browser: "",
           harness: "claude",
           model: "",
@@ -324,10 +365,10 @@ describe("the new-agent dialog", () => {
             base: "origin/main",
             worktree: true,
             machine: "laptop",
-            profile: "cyber",
+            profile: "",
             command: "",
             prefix: "you",
-            pickedProfile: "cyber",
+            pickedProfile: "",
             browser: "",
             harness: "claude",
             model: "",

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -120,6 +120,8 @@ function world(extra: Partial<ApiDeps> = {}) {
         manager: new BrowserManager(store, { dir }),
         tokens: new BrowserTokens(join(dir, "key")),
         localBase: () => "http://127.0.0.1:8390",
+        agentConfigDir: join(dir, "agents"),
+        devtools: () => "/bin/chrome-devtools-mcp",
       }
     })(),
   }
@@ -560,7 +562,7 @@ test("browsers are kept as settings, and an agent started with one gets its addr
 
   await tool("create_agent", { project: "lasso", prompt: "look it up", checkout: "none" })
   const started = runs.at(-1) as { argv: Array<string>; env: Record<string, string> }
-  expect(started.argv.slice(0, 2)).toEqual(["claude", "--append-system-prompt"])
+  expect(started.argv.slice(0, 2)).toEqual(["claude", "--mcp-config"])
   expect(started.argv.at(-1)).toBe("look it up")
   expect(started.env.LASSO_BROWSER_URL).toMatch(/\/cdp\/b\/research\/agent-[0-9a-f]+\./)
   // null opts out; a browser not granted to agents is refused.
@@ -576,6 +578,49 @@ test("browsers are kept as settings, and an agent started with one gets its addr
   expect(denied.text).toContain("not granted to agents")
   expect((await tool("update_browser", { id: "research", proxy: null })).json().proxy).toBe(null)
   expect((await tool("delete_browser", { id: "private" })).json()).toEqual({ ok: true })
+})
+
+test("an agent gets every browser granted to agents, each its own server, and the default by name", async () => {
+  const { tool, runs } = world()
+  await tool("create_browser", {
+    name: "Minime",
+    kind: "remote",
+    cdpUrl: "http://10.0.0.2:9222",
+    grants: ["agents"],
+  })
+  await tool("create_browser", {
+    name: "Local",
+    kind: "remote",
+    cdpUrl: "http://127.0.0.1:9222",
+    defaultForAgents: true,
+  })
+  await tool("create_browser", { name: "Private", kind: "remote", cdpUrl: "http://10.0.0.3:9222" })
+  await tool("create_agent", { project: "lasso", prompt: "look", checkout: "none" })
+  const started = runs.at(-1) as { argv: Array<string>; env: Record<string, string> }
+  // The default's address for CDP clients; every granted browser as browser-<id>.
+  expect(started.env.LASSO_BROWSER_URL).toMatch(/\/cdp\/b\/local\/agent-/)
+  const at = started.argv.indexOf("--mcp-config")
+  expect(at).toBeGreaterThan(0)
+  const file = started.argv[at + 1]!
+  expect(statSync(file).mode & 0o777).toBe(0o600)
+  const servers = JSON.parse(readFileSync(file, "utf8")).mcpServers
+  expect(Object.keys(servers)).toEqual(["browser-local", "browser-minime"])
+  expect(JSON.stringify(servers)).not.toContain("private")
+  const note = started.argv[started.argv.indexOf("--append-system-prompt") + 1]!
+  expect(note).toContain("local, minime")
+  expect(note).toContain("use browser-local")
+  // Asked for minime: the same set, minime first and the default.
+  await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none", browser: "minime" })
+  const second = runs.at(-1) as { argv: Array<string>; env: Record<string, string> }
+  expect(second.env.LASSO_BROWSER_URL).toMatch(/\/cdp\/b\/minime\/agent-/)
+})
+
+test("a model profile is never a remembered default", async () => {
+  const { tool } = world()
+  await tool("set_agent_defaults", { machine: "laptop", profile: "cyber" })
+  const read = (await tool("get_agent_defaults")).json()
+  expect(read.machine).toBe("laptop")
+  expect(read.profile).toBeUndefined()
 })
 
 test("subagents, fallbacks and a model switched off, over the actions", async () => {

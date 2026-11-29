@@ -63,9 +63,17 @@ a door on lasso's server so its token never reaches a browser.
     unparsed) on the local and bots listeners, never behind Access. The token
     names its holder (a bot, one agent's launch, the admin) and is signed with
     `LASSO_STATE_DIR/browser-token.key`; it works while that holder's grant
-    stands. A granted bot gets `LASSO_BROWSER_URL` and a chrome-devtools-mcp
-    server in its `.mcp.json` at each start; an agent started with one gets
-    `LASSO_BROWSER_URL` and a note appended to its system prompt.
+    stands; `/cdp/b/<id>/<token>/devtools/browser` is the browser's own
+    socket without its run's id, resolved at connect time. A granted bot gets
+    `LASSO_BROWSER_URL` and a chrome-devtools-mcp server in its `.mcp.json`
+    at each start. A Claude Code agent started or resumed on this machine
+    gets every browser granted to agents, each a chrome-devtools-mcp server
+    `browser-<id>` (in a 0600 file under `LASSO_STATE_DIR/agent-browsers`,
+    passed with `--mcp-config`), so it is told "use minime" in plain words;
+    the default for agents is also its `LASSO_BROWSER_URL` and the one it
+    uses when none is named. chrome-devtools-mcp connects by `--wsEndpoint`:
+    it resolves a `--browserUrl`'s `/json/version` from the root, past
+    lasso's path.
   - `llm/`: lasso's model gateway at `/llm/` on the local listener, for
     `<provider>/<model>` ids: saved providers (OpenAI chat or Anthropic
     format, keys by reference) and `codex`, found when this machine's Codex
