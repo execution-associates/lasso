@@ -7,8 +7,8 @@
 /**
  * The argv that runs `argv` from an interactive login shell. With `stay`, the
  * terminal outlives the program: when it exits, the shell takes its place in
- * the same folder, so an agent closed with ctrl+c leaves a prompt where
- * `claude -c` brings it back.
+ * the same folder. An agent's Claude Code closed with ctrl+c is then marked
+ * done (exits.ts); any other program leaves its prompt.
  */
 export function fromLoginShell(
   argv: ReadonlyArray<string>,
