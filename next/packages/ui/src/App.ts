@@ -1,4 +1,5 @@
 import { Command, Component, Router, Subscription } from "@effect/ui"
+import { ChatFont, chatSpec, chatVars, TerminalFont, terminalSpec } from "./domain/text.ts"
 import { PaintChrome } from "./shell/chrome.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
@@ -2057,6 +2058,36 @@ export const App = Html.component({
         const draw = retexture(next)
         return draw ? $.set(next).run(draw) : $.set(next)
       }
+      case "ChangedText": {
+        // Kept only within the server's ranges (domain/text.ts specs), and fonts from the list.
+        const spec: Record<string, { min: number; max: number }> =
+          message.part === "chat" ? chatSpec : terminalSpec
+        const fonts: ReadonlyArray<string> =
+          message.part === "chat" ? ChatFont.literals : TerminalFont.literals
+        const ok =
+          message.key === "font"
+            ? typeof message.value === "string" && fonts.includes(message.value)
+            : typeof message.value === "number" &&
+              spec[message.key] !== undefined &&
+              message.value >= spec[message.key]!.min &&
+              message.value <= spec[message.key]!.max
+        if (!ok) return model
+        const text = model.appearance.text ?? {}
+        return restyle({
+          ...model,
+          appearance: {
+            ...model.appearance,
+            text: {
+              ...text,
+              [message.part]: { ...text[message.part], [message.key]: message.value },
+            },
+          },
+        })
+      }
+      case "ResetText": {
+        const { [message.part]: _dropped, ...text } = model.appearance.text ?? {}
+        return restyle({ ...model, appearance: { ...model.appearance, text } })
+      }
       case "ToggledWholeBackdrop":
         return restyle({
           ...model,
@@ -2510,7 +2541,7 @@ export const App = Html.component({
               threadsOpen: model.threadsOpen,
               now: model.now,
               profiles: Object.keys(world.models?.profiles ?? {}),
-              painting: xtermTheme(theme),
+              painting: xtermTheme(theme, model.appearance.text),
             },
             slots: { session, usage: model.narrow ? UsageStrip(h, model) : false },
             onEmit: {
@@ -2555,6 +2586,7 @@ export const App = Html.component({
       .attr("data-backdrop", wallpaper ? (whole ? "whole" : "on") : undefined)
       .style({
         ...themeVars(theme),
+        ...chatVars(model.appearance.text, theme.fonts.sans),
         colorScheme: theme.scheme,
         "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
         "--fx-glow": model.fx.glow ? `url("${model.fx.glow}")` : "none",

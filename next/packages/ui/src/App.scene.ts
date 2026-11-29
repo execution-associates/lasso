@@ -27,7 +27,7 @@ import {
 import { blocked, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
 import type { Fleet } from "./domain/fleet.ts"
 import { AppMessage } from "./messages.ts"
-import { agentRoute, nowRoute } from "./routes.ts"
+import { agentRoute, nowRoute, settingsRoute } from "./routes.ts"
 
 const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
   core: "devbox",
@@ -56,6 +56,22 @@ const scene = (route = nowRoute) =>
     s.expectMount(PaintChrome({ color: "#1b0a2c", scheme: "dark" }))
     return s
   })
+
+describe("Settings › Appearance › Text", () => {
+  it.effect("offers the chat's and the terminal's text, with the heavier defaults", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(settingsRoute("appearance"))
+      s.expect(HtmlLocator.role("region", { name: "Text" }))
+        .toExist()
+        .expect(HtmlLocator.role("slider", { name: "Bold weight" }))
+        .toHaveValue("700")
+        .expect(HtmlLocator.role("slider", { name: "Line length" }))
+        .toHaveValue("72")
+        .expect(button("Reset terminal text"))
+        .toExist()
+    }),
+  )
+})
 
 describe("the app on screen", () => {
   it.effect(

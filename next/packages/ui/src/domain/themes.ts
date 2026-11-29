@@ -3,6 +3,7 @@
 // backdrop defaults, and its wallpapers. Everything the chrome paints comes
 // from the CSS custom properties `themeVars` makes of one; nothing in a
 // component names a colour.
+import { type TextSettings, terminalTextOf } from "./text.ts"
 import { Schema } from "effect"
 import { thumbs } from "./thumbs.ts"
 
@@ -452,11 +453,17 @@ export const editableRoles: ReadonlyArray<{ readonly key: keyof UiRoles; readonl
  * How the terminals paint a theme: its ANSI colours over its panel, in its
  * mono face, as the JSON TerminalPane's `painting` takes.
  */
-export const xtermTheme = (theme: ThemeDef): string => {
+export const xtermTheme = (theme: ThemeDef, text?: TextSettings): string => {
   const u = theme.ui
   const a = theme.ansi
+  const t = terminalTextOf(text, theme.fonts.mono)
   return JSON.stringify({
-    font: theme.fonts.mono,
+    font: t.family,
+    size: t.size,
+    weight: t.weight,
+    boldWeight: t.boldWeight,
+    lineHeight: t.lineHeight,
+    letterSpacing: t.letterSpacing,
     background: u.panelBg,
     foreground: u.text,
     cursor: u.accent,

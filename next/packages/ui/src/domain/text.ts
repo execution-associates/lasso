@@ -1,0 +1,116 @@
+// Chat and terminal text, as the person tunes it (Settings › Appearance ›
+// Text): kept with the appearance on the server (server text.ts checks the
+// same ranges). Absent fields are the defaults, set heavier than the faces'
+// regular weight so text reads over a backdrop.
+import { Schema } from "effect"
+
+export const ChatFont = Schema.Literals(["theme", "space-grotesk", "jetbrains-mono", "system"])
+export const TerminalFont = Schema.Literals(["theme", "jetbrains-mono", "space-mono", "system"])
+
+export const ChatText = Schema.Struct({
+  font: Schema.optionalKey(ChatFont),
+  size: Schema.optionalKey(Schema.Number),
+  weight: Schema.optionalKey(Schema.Number),
+  lineHeight: Schema.optionalKey(Schema.Number),
+  letterSpacing: Schema.optionalKey(Schema.Number),
+  width: Schema.optionalKey(Schema.Number),
+})
+export type ChatText = typeof ChatText.Type
+
+export const TerminalText = Schema.Struct({
+  font: Schema.optionalKey(TerminalFont),
+  size: Schema.optionalKey(Schema.Number),
+  weight: Schema.optionalKey(Schema.Number),
+  boldWeight: Schema.optionalKey(Schema.Number),
+  lineHeight: Schema.optionalKey(Schema.Number),
+  letterSpacing: Schema.optionalKey(Schema.Number),
+})
+export type TerminalText = typeof TerminalText.Type
+
+export const TextSettings = Schema.Struct({
+  chat: Schema.optionalKey(ChatText),
+  terminal: Schema.optionalKey(TerminalText),
+})
+export type TextSettings = typeof TextSettings.Type
+
+export const chatDefaults = {
+  font: "theme",
+  size: 14,
+  weight: 480,
+  lineHeight: 1.55,
+  letterSpacing: 0,
+  width: 72,
+} as const
+
+export const terminalDefaults = {
+  font: "theme",
+  size: 14,
+  weight: 500,
+  boldWeight: 700,
+  lineHeight: 1.15,
+  letterSpacing: 0,
+} as const
+
+/** Each control's range and step, the server's ranges (text.ts). */
+export const chatSpec = {
+  size: { min: 11, max: 24, step: 1, unit: "px" },
+  weight: { min: 100, max: 900, step: 10, unit: "" },
+  lineHeight: { min: 1.2, max: 2.2, step: 0.05, unit: "" },
+  letterSpacing: { min: -0.05, max: 0.15, step: 0.005, unit: "em" },
+  width: { min: 30, max: 100, step: 1, unit: "ch" },
+} as const
+
+export const terminalSpec = {
+  size: { min: 8, max: 32, step: 1, unit: "px" },
+  weight: { min: 100, max: 900, step: 100, unit: "" },
+  boldWeight: { min: 100, max: 900, step: 100, unit: "" },
+  lineHeight: { min: 1, max: 2, step: 0.05, unit: "" },
+  letterSpacing: { min: -2, max: 8, step: 1, unit: "px" },
+} as const
+
+export const fontLabels: Readonly<Record<string, string>> = {
+  theme: "The theme's",
+  "space-grotesk": "Space Grotesk",
+  "jetbrains-mono": "JetBrains Mono",
+  "space-mono": "Space Mono",
+  system: "System",
+}
+
+const sansStack = (theme: string) =>
+  ({
+    "space-grotesk": '"Space Grotesk", system-ui, sans-serif',
+    "jetbrains-mono": '"JetBrains Mono", ui-monospace, monospace',
+    system: "system-ui, -apple-system, sans-serif",
+  })[theme]
+
+const monoStack = (font: string) =>
+  ({
+    "jetbrains-mono": '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+    "space-mono": '"Space Mono", ui-monospace, monospace',
+    system: "ui-monospace, SFMono-Regular, Menlo, monospace",
+  })[font]
+
+/** Chat text resolved against its defaults and the theme's own faces. */
+export const chatTextOf = (text: TextSettings | undefined, themeSans: string) => {
+  const t = { ...chatDefaults, ...text?.chat }
+  return { ...t, family: sansStack(t.font) ?? themeSans }
+}
+
+/** Terminal text resolved against its defaults and the theme's own mono. */
+export const terminalTextOf = (text: TextSettings | undefined, themeMono: string) => {
+  const t = { ...terminalDefaults, ...text?.terminal }
+  return { ...t, family: monoStack(t.font) ?? themeMono }
+}
+
+/** The custom properties `.app` carries for the chat's text (app.css reads them). */
+export const chatVars = (text: TextSettings | undefined, themeSans: string) => {
+  const t = chatTextOf(text, themeSans)
+  return {
+    "--chat-font": t.family,
+    "--chat-size": `${t.size}px`,
+    "--chat-weight": String(t.weight),
+    "--chat-leading": String(t.lineHeight),
+    "--chat-tracking": `${t.letterSpacing}em`,
+    "--chat-measure": `${t.width}ch`,
+  }
+}

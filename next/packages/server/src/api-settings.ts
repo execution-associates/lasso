@@ -2,6 +2,7 @@
 // list, the admin's Web Push devices, Access (the Cloudflare connection,
 // admins, session length, each bot's application) and a bot's people. Each
 // is an `/api` route and an MCP tool of the same name (`actions.ts`).
+import { textProblem } from "./text.ts"
 import type { Database } from "bun:sqlite"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
@@ -50,6 +51,8 @@ const Appearance = S.Struct({
   ),
   /** The backdrop under the whole window (the rail, bars and work areas see-through), or only at its edges. */
   whole: S.optional(S.Boolean),
+  /** Chat and terminal text (text.ts): fonts, sizes, weights, spacing; checked in the run. */
+  text: S.optional(S.Unknown),
 })
 
 /** A theme of the person's own: the UI's ThemeDef, kept as the UI sent it. */
@@ -173,6 +176,8 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       input: S.Struct({ appearance: Appearance, themes: S.Array(Theme) }),
       run: ({ appearance, themes }) => {
         if (themes.length > themesLimit) throw new ActionError(`at most ${themesLimit} themes`)
+        const wrong = textProblem(appearance.text)
+        if (wrong) throw new ActionError(wrong)
         const ids = new Set<string>()
         for (const theme of themes) {
           const id = theme.id
