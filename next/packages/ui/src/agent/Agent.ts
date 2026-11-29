@@ -362,6 +362,7 @@ const AgentSidebar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal
               request:
                 mine && ask !== null ? { seq: ask.seq, path: ask.path, line: ask.line } : null,
             },
+            onEmit: { OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }) },
           }),
   })
 }

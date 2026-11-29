@@ -40,6 +40,7 @@ import { resolveRef } from "./secrets.ts"
 import { openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
 import { fileActions, Files, type OpenRequest } from "./files.ts"
+import { serveFileRaw } from "./file-media.ts"
 import { machineOf } from "./changes.ts"
 import { embedded } from "./ui.generated.ts"
 import { chromeColours, withChrome } from "./chrome.ts"
@@ -626,6 +627,8 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (role === "bots") return new Response("not found", { status: 404 })
       // A file pasted or dropped into a terminal or the new-agent prompt (paste.ts).
       if (url.pathname === "/api/paste-file") return servePasteFile(request, url, { call })
+      // A file's bytes for the Files viewer: pictures, video and sound with Range (file-media.ts).
+      if (url.pathname === "/api/file/raw") return serveFileRaw(request, url, call)
       // One image of a chat, by the ref its transcript page carries (transcript-image.ts).
       const imaged = /^\/api\/(terminals|parked)\/([^/]+)\/transcript\/image$/.exec(url.pathname)
       if (imaged && request.method === "GET") {

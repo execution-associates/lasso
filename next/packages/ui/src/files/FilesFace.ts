@@ -31,13 +31,18 @@ export const FileContent = Schema.Union([
     version: Schema.String,
   }),
   Schema.Struct({
-    kind: Schema.Literal("image"),
+    kind: Schema.Literal("media"),
     path: Schema.String,
+    media: Schema.Literals(["image", "video", "audio", "pdf"]),
     mediaType: Schema.String,
-    data: Schema.String,
+    size: Schema.Number,
     version: Schema.String,
   }),
-  Schema.Struct({ kind: Schema.Literal("binary"), path: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("binary"),
+    path: Schema.String,
+    size: Schema.NullOr(Schema.Number),
+  }),
   Schema.Struct({ kind: Schema.Literal("missing"), path: Schema.String }),
 ])
 export type FileContent = typeof FileContent.Type
@@ -115,12 +120,14 @@ export const FilesFaceMessage = UiSchema.TaggedEnum({
   ClickedKeepEditing: {},
   ToggledSource: {},
   PressedKey: { key: Schema.String, meta: Schema.Boolean },
+  /** A picture clicked: the shell shows it full size. */
+  ClickedImage: { src: Schema.String },
 })
 const M = FilesFaceMessage
 
 export const FilesFaceEvents = UiSchema.TaggedEnum({
-  /** A file shown, by its path. */
-  OpenedFile: { path: Schema.String },
+  /** A picture to show full size. */
+  OpenedImage: { src: Schema.String },
 })
 
 const decodeList = Schema.decodeUnknownSync(
@@ -338,6 +345,7 @@ export const FilesFace = Html.component({
       )
     },
     ClickedKeepEditing: ($) => $.evolve({ waiting: null }),
+    ClickedImage: ($, { src }) => $.emit(FilesFaceEvents.OpenedImage({ src })),
     ToggledSource: ($) => $.evolve({ source: (on) => !on }),
     PressedKey: ($, { key, meta }) => {
       const save = meta && key === "s" ? saveOf($.model, $.props.host) : null
@@ -368,7 +376,7 @@ export const FilesFace = Html.component({
           (meta || ctrl) && key === "s" ? M.PressedKey({ key, meta: true }) : undefined,
         { preventDefault: true },
       )
-      .children(open === null ? Tree(h, model) : Viewer(h, model, open))
+      .children(open === null ? Tree(h, model) : Viewer(h, model, open, h.props.host))
   },
 })
 
@@ -471,6 +479,7 @@ const Viewer = (
   h: Html.H<typeof FilesFaceMessage.Type>,
   model: FilesFaceModel,
   open: typeof Opened.Type,
+  host: string | null,
 ) => {
   const content = open.content
   const editing = model.draft !== null
@@ -575,18 +584,18 @@ const Viewer = (
           : content.kind === "missing"
             ? h.p.class("p-3 text-13 text-muted").children("There is no such file.")
             : content.kind === "binary"
-              ? h.p
-                  .class("p-3 text-13 text-muted")
-                  .children("This file is not text; lasso shows text and pictures.")
-              : content.kind === "image"
-                ? h.div
-                    .class("p-3")
-                    .children(
-                      h.img
-                        .class("max-w-full rounded-input")
-                        .attr("alt", shown(model.root, open.path))
-                        .attr("src", `data:${content.mediaType};base64,${content.data}`),
-                    )
+              ? h.div
+                  .class("files-binary flex flex-wrap items-center gap-2 p-3 text-13 text-muted")
+                  .children(
+                    `Binary file${content.size === null ? "" : ` · ${sizeOf(content.size)}`}`,
+                    h.a
+                      .class("text-accent underline underline-offset-4")
+                      .attr("href", rawUrl(host, open.path, true))
+                      .attr("download", "")
+                      .children("Download"),
+                  )
+              : content.kind === "media"
+                ? Media(h, host, open.path, content)
                 : editing
                   ? h.textarea
                       .class(
@@ -603,6 +612,107 @@ const Viewer = (
                     : Lines(h, content.text, open.line),
     ),
   )
+}
+
+const sizeOf = (bytes: number) =>
+  bytes < 1024
+    ? `${bytes} B`
+    : bytes < 1024 ** 2
+      ? `${(bytes / 1024).toFixed(1)} KB`
+      : bytes < 1024 ** 3
+        ? `${(bytes / 1024 ** 2).toFixed(1)} MB`
+        : `${(bytes / 1024 ** 3).toFixed(1)} GB`
+
+/** A file's bytes as lasso serves them for the viewer (Range for video), or as a download. */
+export const rawUrl = (host: string | null, path: string, download = false, version = "") =>
+  `/api/file/raw?path=${encodeURIComponent(path)}${host === null ? "" : `&host=${encodeURIComponent(host)}`}${download ? "&download=1" : ""}${version === "" ? "" : `&v=${encodeURIComponent(version)}`}`
+
+/**
+ * A picture (fit to the panel, full size on a click), a video or a sound with
+ * the browser's controls (seeking through Range), or a PDF in the browser's viewer.
+ */
+const Media = (
+  h: Html.H<typeof FilesFaceMessage.Type>,
+  host: string | null,
+  path: string,
+  content: Extract<FileContent, { kind: "media" }>,
+) => {
+  const src = rawUrl(host, path, false, content.version)
+  const name = path.slice(path.lastIndexOf("/") + 1)
+  const foot = h.div
+    .class("files-media-foot flex items-center gap-2 px-3 pb-3 text-12 text-muted")
+    .children(
+      `${content.mediaType} · ${sizeOf(content.size)}`,
+      h.a
+        .class("text-accent underline underline-offset-4")
+        .attr("href", rawUrl(host, path, true))
+        .attr("download", "")
+        .children("Download"),
+    )
+  switch (content.media) {
+    case "image":
+      return h.div
+        .class("files-media")
+        .children(
+          h.div
+            .class("p-3")
+            .children(
+              h.button
+                .class("block cursor-zoom-in")
+                .attr("type", "button")
+                .attr("title", "Full size")
+                .attr("aria-label", `${name}, full size`)
+                .on("click", M.ClickedImage({ src }))
+                .children(
+                  h.img.class("max-w-full rounded-input").attr("alt", name).attr("src", src),
+                ),
+            ),
+          foot,
+        )
+    case "video":
+      return h.div
+        .class("files-media")
+        .children(
+          h.div
+            .class("p-3")
+            .children(
+              h.video
+                .class("max-h-full w-full rounded-input bg-ink-deep")
+                .attr("src", src)
+                .attr("controls", "")
+                .attr("preload", "metadata")
+                .attr("playsinline", "")
+                .attr("aria-label", name),
+            ),
+          foot,
+        )
+    case "audio":
+      return h.div
+        .class("files-media")
+        .children(
+          h.div
+            .class("p-3")
+            .children(
+              h.audio
+                .class("w-full")
+                .attr("src", src)
+                .attr("controls", "")
+                .attr("preload", "metadata")
+                .attr("aria-label", name),
+            ),
+          foot,
+        )
+    case "pdf":
+      return h.div
+        .class("files-media flex h-full min-h-0 flex-col")
+        .children(
+          h.iframe
+            .class("min-h-0 w-full flex-1 border-0 bg-white")
+            .attr("src", src)
+            .attr("title", name),
+          foot,
+        )
+  }
 }
 
 /** A text file's lines, numbered; the line asked for is marked and scrolled to. */

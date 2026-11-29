@@ -9,6 +9,7 @@ import { createHash } from "node:crypto"
 import { dirname, isAbsolute, normalize, posix } from "node:path"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
+import { mediaOf, type MediaKind, openBytes } from "./file-media.ts"
 
 export type Call = <T>(method: string, params: Record<string, unknown>) => Promise<T>
 
@@ -28,13 +29,15 @@ export type FileContent =
       readonly version: string
     }
   | {
-      readonly kind: "image"
+      /** A picture, video, sound or PDF: the viewer reads its bytes from /api/file/raw. */
+      readonly kind: "media"
       readonly path: string
+      readonly media: MediaKind
       readonly mediaType: string
-      readonly data: string
+      readonly size: number
       readonly version: string
     }
-  | { readonly kind: "binary"; readonly path: string }
+  | { readonly kind: "binary"; readonly path: string; readonly size: number | null }
   | { readonly kind: "missing"; readonly path: string }
 
 /** What a viewer is asked to open (open_file). */
@@ -46,15 +49,6 @@ export interface OpenRequest {
   /** The terminal it came from, when lasso knows it: the page shows its sidebar. */
   readonly terminal: string | null
 }
-
-const images: Readonly<Record<string, string>> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-}
-const imageLimit = 8 * 1024 * 1024
 
 /** A file's version: the hash of its bytes, so a save can tell it changed. */
 export const versionOf = (bytes: Uint8Array | string): string =>
@@ -125,20 +119,18 @@ export class Files {
   /** A file as the viewer shows it: its text, its picture, or that it is neither. */
   async read(host: string | null, path: string): Promise<FileContent> {
     const file = absolute(path)
-    const ext = file.slice(file.lastIndexOf(".") + 1).toLowerCase()
-    const mediaType = images[ext]
-    if (mediaType !== undefined) {
-      const size = await this.exec(host, ["sh", "-c", 'wc -c < "$1"', "sh", file])
-      if (size.code !== 0) return { kind: "missing", path: file }
-      if (Number(size.stdout.trim()) > imageLimit) return { kind: "binary", path: file }
-      const ran = await this.call<{ code: number | null; stdout: string }>("machine.exec", {
-        argv: ["cat", "--", file],
-        timeout: 15,
-        ...on(host),
-      })
-      if (ran.code !== 0) return { kind: "missing", path: file }
-      const bytes = Buffer.from(ran.stdout, "base64")
-      return { kind: "image", path: file, mediaType, data: ran.stdout, version: versionOf(bytes) }
+    const media = mediaOf(file)
+    if (media !== undefined) {
+      const bytes = await openBytes(this.call, host, file).catch(() => undefined)
+      if (!bytes) return { kind: "missing", path: file }
+      return {
+        kind: "media",
+        path: file,
+        media: media.kind,
+        mediaType: media.type,
+        size: bytes.size,
+        version: `${bytes.size}-${Math.floor(bytes.mtime)}`,
+      }
     }
     try {
       const got = await this.call<{ text: string }>("file.read", { path: file, ...on(host) })
@@ -146,7 +138,10 @@ export class Files {
     } catch (error) {
       const kind = (error as { kind?: string }).kind
       if (kind === "not_found") return { kind: "missing", path: file }
-      if (kind === "not_text") return { kind: "binary", path: file }
+      if (kind === "not_text") {
+        const bytes = await openBytes(this.call, host, file).catch(() => undefined)
+        return { kind: "binary", path: file, size: bytes?.size ?? null }
+      }
       throw error
     }
   }
@@ -164,8 +159,9 @@ export class Files {
   ): Promise<{ path: string; version: string }> {
     const file = absolute(path)
     const now = await this.read(host, file)
-    const current = now.kind === "text" || now.kind === "image" ? now.version : ""
-    if (now.kind === "binary") throw new ActionError("lasso edits text files only")
+    const current = now.kind === "text" ? now.version : ""
+    if (now.kind === "binary" || now.kind === "media")
+      throw new ActionError("lasso edits text files only")
     if (current !== base) {
       throw new ActionError(
         now.kind === "missing"
@@ -239,7 +235,7 @@ export function fileActions(deps: FileActionDeps): ReadonlyArray<LassoAction> {
     action({
       name: "read_file",
       description:
-        "A file on a machine as the Files sidebar shows it: its text (with a version to save against), a picture (base64), or that it is binary or missing.",
+        "A file on a machine as the Files sidebar shows it: its text (with a version to save against); for a picture, video, sound or PDF its kind, type and size (its bytes are at /api/file/raw?path=…&host=…, with Range); or that it is binary (with its size) or missing.",
       method: "GET",
       path: "file",
       input: Schema.Struct({ path: Schema.String, host: Host }),

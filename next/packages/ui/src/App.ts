@@ -2880,6 +2880,7 @@ export const App = Html.component({
                           ? AppMessage.ResetSidebarWidth()
                           : AppMessage.NudgedSidebar({ by: value }),
               SettledAsk: ({ ask }) => AppMessage.SettledAsk({ ask }),
+              OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }),
               OpenedAsk: ({ id }) => AppMessage.OpenedInboxAt({ ask: id }),
               ChangedBot: () => AppMessage.ChangedBot(),
               Noticed: ({ text }) => AppMessage.Noticed({ text }),

@@ -50,6 +50,7 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   SettledAskThreads: { ask: Ask },
   ToggledThreadsChat: {},
   SidebarOpThreads: SidebarOpFields,
+  OpenedFileImage: { src: Schema.String },
   OpenedAskThreads: { id: Schema.String },
   ChoseTab: { tab: Schema.String },
   ChangedPictureChild: {},
@@ -70,6 +71,8 @@ export const BotPageEvents = UiSchema.TaggedEnum({
   ToggledThreads: {},
   /** The sidebar's tab picked or its edge dragged. */
   SidebarOp: SidebarOpFields,
+  /** A picture in the bot's Files, to show full size. */
+  OpenedImage: { src: Schema.String },
   /** Chat's word on an ask the person acted on here, so Now updates. */
   SettledAsk: { ask: Ask },
   /** An ask to show whole, in the Inbox's carousel at that ask. */
@@ -343,6 +346,7 @@ export const BotPage = Html.component({
         : $.evolve({ error: reason }),
     SettledAskThreads: ($, { ask }) => $.emit(BotPageEvents.SettledAsk({ ask })),
     ToggledThreadsChat: ($) => $.emit(BotPageEvents.ToggledThreads()),
+    OpenedFileImage: ($, { src }) => $.emit(BotPageEvents.OpenedImage({ src })),
     SidebarOpThreads: ($, op) =>
       $.emit(BotPageEvents.SidebarOp({ op: op.op, tab: op.tab, value: op.value })),
     OpenedAskThreads: ($, { id }) => $.emit(BotPageEvents.OpenedAsk({ id })),
@@ -437,6 +441,7 @@ export const BotPage = Html.component({
               onEmit: {
                 SettledAsk: ({ ask }) => BotPageMessage.SettledAskThreads({ ask }),
                 ToggledThreads: () => BotPageMessage.ToggledThreadsChat(),
+                OpenedImage: ({ src }) => BotPageMessage.OpenedFileImage({ src }),
                 SidebarOp: (op) =>
                   BotPageMessage.SidebarOpThreads({ op: op.op, tab: op.tab, value: op.value }),
                 OpenedAsk: ({ id }) => BotPageMessage.OpenedAskThreads({ id }),

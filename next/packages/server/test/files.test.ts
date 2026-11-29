@@ -65,7 +65,7 @@ test("a missing folder is a 404, and a relative path is refused", async () => {
   await expect(files.list(null, "relative/path")).rejects.toBeInstanceOf(ActionError)
 })
 
-test("a file reads as text with its version, a picture as base64, a binary as binary", async () => {
+test("a file reads as text with its version, a picture as media with its size, a binary with its size", async () => {
   const dir = folder()
   const files = new Files(call)
   expect(await files.read(null, join(dir, "README.md"))).toEqual({
@@ -75,8 +75,8 @@ test("a file reads as text with its version, a picture as base64, a binary as bi
     version: versionOf("# hi\n"),
   })
   const pic = await files.read(null, join(dir, "pic.png"))
-  expect(pic).toMatchObject({ kind: "image", mediaType: "image/png", data: "iVBORw==" })
-  expect(await files.read(null, join(dir, "blob.bin"))).toMatchObject({ kind: "binary" })
+  expect(pic).toMatchObject({ kind: "media", media: "image", mediaType: "image/png", size: 4 })
+  expect(await files.read(null, join(dir, "blob.bin"))).toMatchObject({ kind: "binary", size: 3 })
   expect(await files.read(null, join(dir, "gone.txt"))).toMatchObject({ kind: "missing" })
 })
 

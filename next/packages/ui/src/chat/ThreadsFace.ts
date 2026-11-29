@@ -70,6 +70,7 @@ export const ThreadsFaceMessage = UiSchema.TaggedEnum({
   WentAsk: { to: Schema.Number },
   /** The sidebar's tab picked or its edge dragged: the shell's to keep. */
   SidebarOp: SidebarOpFields,
+  ClickedFileImage: { src: Schema.String },
 })
 
 export const ThreadsFaceEvents = UiSchema.TaggedEnum({
@@ -81,6 +82,8 @@ export const ThreadsFaceEvents = UiSchema.TaggedEnum({
   OpenedAsk: { id: Schema.String },
   /** The sidebar's tab picked or its edge dragged. */
   SidebarOp: SidebarOpFields,
+  /** A picture in the bot's Files, to show full size. */
+  OpenedImage: { src: Schema.String },
 })
 
 const decodeThreads = Schema.decodeUnknownSync(ThreadsAnswer)
@@ -371,6 +374,7 @@ export const ThreadsFace = Html.component({
     SettledAskPane: ($, { ask }) => $.emit(ThreadsFaceEvents.SettledAsk({ ask })),
     SidebarOp: ($, op) =>
       $.emit(ThreadsFaceEvents.SidebarOp({ op: op.op, tab: op.tab, value: op.value })),
+    ClickedFileImage: ($, { src }) => $.emit(ThreadsFaceEvents.OpenedImage({ src })),
     ClickedToggleThreads: ($) => $.emit(ThreadsFaceEvents.ToggledThreads()),
     WentAsk: ($, { to }) => $.evolve({ askAt: to }),
   },
@@ -572,6 +576,7 @@ export const ThreadsFace = Html.component({
             ? FilesFace(h, {
                 key: `files-${bot}`,
                 props: { host: h.props.machine, root: h.props.folder, request: null },
+                onEmit: { OpenedImage: ({ src }) => ThreadsFaceMessage.ClickedFileImage({ src }) },
               })
             : h.div.class("threads-tab flex min-h-0 flex-1 flex-col").children(
                 h.div.class("threads-head", bandClass, "gap-2 pl-2 pr-2").children(

@@ -3,7 +3,14 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { FilesFace, FilesFaceMessage, ListDir, ReadFileCmd, WriteFile } from "./FilesFace.ts"
+import {
+  FilesFace,
+  FilesFaceEvents,
+  FilesFaceMessage,
+  ListDir,
+  ReadFileCmd,
+  WriteFile,
+} from "./FilesFace.ts"
 
 const props = { host: "box", root: "/w/app", request: null }
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
@@ -115,5 +122,60 @@ describe("FilesFace", () => {
       s.resolve(HtmlCommand.ScrollIntoView, { found: true })
       s.expect(Locator.text("two")).toExist()
     }),
+  )
+
+  it.effect(
+    "a video plays from lasso's bytes with seeking, a picture opens full size, a binary offers a download",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(FilesFace, props)
+        s.resolve(ListDir, root).click(button("notes.txt"))
+        s.resolve(
+          ReadFileCmd,
+          M.ReadFile({
+            content: {
+              kind: "media",
+              path: "/w/app/notes.txt",
+              media: "video",
+              mediaType: "video/mp4",
+              size: 22347,
+              version: "22347-1",
+            },
+          }),
+        )
+        s.expect(HtmlLocator.label("notes.txt")).toHaveAttribute(
+          "src",
+          "/api/file/raw?path=%2Fw%2Fapp%2Fnotes.txt&host=box&v=22347-1",
+        )
+        s.expect(Locator.text("video/mp4 · 21.8 KB")).toExist()
+        s.click(button("Files")).click(button("README.md"))
+        s.resolve(
+          ReadFileCmd,
+          M.ReadFile({
+            content: {
+              kind: "media",
+              path: "/w/app/README.md",
+              media: "image",
+              mediaType: "image/png",
+              size: 4,
+              version: "4-1",
+            },
+          }),
+        )
+        s.click(button("README.md, full size")).emitted(
+          FilesFaceEvents.OpenedImage({
+            src: "/api/file/raw?path=%2Fw%2Fapp%2FREADME.md&host=box&v=4-1",
+          }),
+        )
+        s.click(button("Files")).click(button("notes.txt"))
+        s.resolve(
+          ReadFileCmd,
+          M.ReadFile({ content: { kind: "binary", path: "/w/app/notes.txt", size: 2048 } }),
+        )
+        s.expect(HtmlLocator.role("link", { name: "Download" })).toHaveAttribute(
+          "href",
+          "/api/file/raw?path=%2Fw%2Fapp%2Fnotes.txt&host=box&download=1",
+        )
+      }),
   )
 })
