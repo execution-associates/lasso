@@ -1153,3 +1153,10 @@ select.field {
   max-width: 100%;
   border-radius: 0.4em;
 }
+
+/* The Inbox's filter chips: about three rows, then they scroll, so a long
+   list of labels never pushes the card off the screen. */
+.inbox-filters {
+  max-height: 76px;
+  overflow-y: auto;
+}
