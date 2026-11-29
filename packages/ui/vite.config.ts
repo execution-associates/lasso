@@ -1,6 +1,8 @@
 import type { IncomingMessage } from "node:http"
 import tailwindcss from "@tailwindcss/vite"
+import type { Plugin } from "vite"
 import { defineConfig } from "vitest/config"
+import { isXtermModule, splitGlyphRuns } from "./src/terminal/xtermRuns.ts"
 
 // `mise run dev` (scripts/dev.sh): Vite serves the UI with hot reload inside
 // the dev sandbox and passes everything the UI asks of its own origin (/api,
@@ -42,8 +44,38 @@ const route = (ws: boolean) => ({
   },
 })
 
+/**
+ * Text after a border glyph gets the terminal's contrast rule (xtermRuns.ts).
+ * A build that never met xterm's module fails, so the fix cannot drop out
+ * unseen.
+ */
+const xtermGlyphRuns = (): Plugin => {
+  let building = false
+  let applied = false
+  return {
+    name: "lasso:xterm-glyph-runs",
+    enforce: "pre",
+    configResolved(config) {
+      building = config.command === "build"
+    },
+    transform(code, id) {
+      if (!isXtermModule(id)) return null
+      applied = true
+      return { code: splitGlyphRuns(code), map: null }
+    },
+    buildEnd(error) {
+      if (building && !error && !applied) {
+        this.error("xterm's module was not built: splitGlyphRuns (xtermRuns.ts) did not run")
+      }
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [tailwindcss()],
+  plugins: [tailwindcss(), xtermGlyphRuns()],
+  // The dev server pre-bundles dependencies without running plugins on them;
+  // xterm is left out so xtermGlyphRuns reaches it there too.
+  optimizeDeps: { exclude: ["@xterm/xterm"] },
   build: { target: "es2023", outDir: "dist", emptyOutDir: true },
   server: {
     // Reached only through `tailscale serve`'s HTTPS listener on the tailnet
