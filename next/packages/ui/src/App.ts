@@ -2018,8 +2018,8 @@ export const App = Html.component({
                 older: before,
                 loadingOlder: more,
                 chained,
-              },
                 base: (held.base ?? 0) + (events.length - held.events.length),
+              },
             },
           }),
         )
@@ -2297,6 +2297,7 @@ export const App = Html.component({
           themeCard: model.themeCard === message.id ? "execution-associates" : model.themeCard,
           editingTheme: model.editingTheme === message.id ? null : model.editingTheme,
         })
+        return deleted ? step.run(DeleteThemeFile.make({ id: message.id })) : step
       }
       case "TexturesDrawn": {
         // Older images are let go; a draw that was overtaken is dropped.
@@ -2310,7 +2311,6 @@ export const App = Html.component({
           fx: { key: message.key, glow: message.glow, grain: message.grain },
         }
         const draw = retexture(next)
-        return deleted ? step.run(DeleteThemeFile.make({ id: message.id })) : step
         return draw ? $.set(next).run(draw) : $.set(next)
       }
       case "SelectedThemeCard":
@@ -2432,9 +2432,9 @@ export const App = Html.component({
         ),
       ),
     HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
-    // Remote control is toggled in the session (/rc): its link is read again every five seconds.
     // A close or park still waiting for its Undo is sent if the page goes first.
     Subscription.make("held", JSON.stringify(model.held), () => keepHeld(model.held)),
+    // Remote control is toggled in the session (/rc): its link is read again every five seconds.
     (placeOf(model.route).kind === "agent" || placeOf(model.route).kind === "bot") &&
       Subscription.make("remote", AppRoute.print(model.route), () =>
         // At once (and again in a second, for a fleet still arriving), then every five seconds.
@@ -2472,10 +2472,10 @@ export const App = Html.component({
     HtmlSubscription.onMediaQuery("(min-width: 1440px)", (on) =>
       AppMessage.ChangedWide({ at: "1440", on }),
     ),
-    HtmlSubscription.onMediaQuery("(min-width: 1248px)", (on) =>
     HtmlSubscription.onMediaQuery("(min-width: 1024px)", (on) =>
       AppMessage.ChangedWide({ at: "1024", on }),
     ),
+    HtmlSubscription.onMediaQuery("(min-width: 1248px)", (on) =>
       AppMessage.ChangedWide({ at: "1248", on }),
     ),
     HtmlSubscription.shortcuts([
