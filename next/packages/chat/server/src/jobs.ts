@@ -27,6 +27,7 @@ interface JobRow {
   last_run: number | null
   last_status: string | null
   webhook_key_hash: string | null
+  legacy_hook: string | null
   command: string | null
   timeout_seconds: number
   last_exit: number | null
@@ -74,7 +75,7 @@ interface Firings {
 }
 
 const JOB_COLS =
-  "j.id, j.bot_id, b.name AS bot, j.name, j.message, j.cron, j.time_zone, j.enabled, j.next_run, j.last_run, j.last_status, j.webhook_key_hash, j.command, j.timeout_seconds, j.last_exit, j.last_ms, j.fail_streak, j.run_id, j.run_state, j.run_at, j.run_trigger, j.created_by, j.created_at, j.updated_at"
+  "j.id, j.bot_id, b.name AS bot, j.name, j.message, j.cron, j.time_zone, j.enabled, j.next_run, j.last_run, j.last_status, j.webhook_key_hash, j.legacy_hook, j.command, j.timeout_seconds, j.last_exit, j.last_ms, j.fail_streak, j.run_id, j.run_state, j.run_at, j.run_trigger, j.created_by, j.created_at, j.updated_at"
 
 const MAX_PAYLOADS = 5
 const MAX_PAYLOAD_CHARS = 128 * 1024
@@ -102,6 +103,9 @@ function toJob(r: JobRow): Job {
     ...(last ? { last_run: last } : {}),
     ...(r.last_status ? { last_status: r.last_status } : {}),
     webhook: r.webhook_key_hash !== null,
+    ...(r.legacy_hook !== null && r.webhook_key_hash !== null
+      ? { legacy_path: `/hooks/bots/${r.legacy_hook}` }
+      : {}),
     ...(r.command !== null
       ? {
           command: r.command,
@@ -360,15 +364,42 @@ export class Jobs {
     if (row.command !== null) throw watchNoWebhook()
     const key = newToken("pwh")
     this.db
-      .query("UPDATE chat_jobs SET webhook_key_hash = ?, updated_at = ? WHERE id = ?")
+      .query(
+        "UPDATE chat_jobs SET webhook_key_hash = ?, legacy_hook = NULL, updated_at = ? WHERE id = ?",
+      )
       .run(hashToken(key), this.store.iso(), row.id)
     return { job: this.get(botId, row.id), path: `/hooks/jobs/${row.id}`, key }
+  }
+
+  /**
+   * Takes a webhook moved from the current lasso: the job answers its address
+   * there (`/hooks/bots/<bot>/<job>`) with the key its callers already send,
+   * kept as its hash. Only that address takes it: `/hooks/jobs/` wants its own keys.
+   */
+  importWebhook(botId: string, ref: string, path: string, key: string): Job {
+    const row = this.row(botId, ref)
+    if (row.command !== null) throw watchNoWebhook()
+    const legacy = path.replace(/^\/hooks\/bots\//, "")
+    const taken = this.db
+      .query<{ id: string }, [string, string]>(
+        "SELECT id FROM chat_jobs WHERE legacy_hook = ? AND id <> ?",
+      )
+      .get(legacy, row.id)
+    if (taken) throw invalid(`${path} is another job's address already`)
+    this.db
+      .query(
+        "UPDATE chat_jobs SET webhook_key_hash = ?, legacy_hook = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(hashToken(key), legacy, this.store.iso(), row.id)
+    return this.get(botId, row.id)
   }
 
   disableWebhook(botId: string, ref: string): Job {
     const row = this.row(botId, ref)
     this.db
-      .query("UPDATE chat_jobs SET webhook_key_hash = NULL, updated_at = ? WHERE id = ?")
+      .query(
+        "UPDATE chat_jobs SET webhook_key_hash = NULL, legacy_hook = NULL, updated_at = ? WHERE id = ?",
+      )
       .run(this.store.iso(), row.id)
     return this.get(botId, row.id)
   }
@@ -387,6 +418,23 @@ export class Jobs {
           )
           .get(jobId, hashToken(key))
       : null
+    if (!row) throw unauthorized()
+    this.fire(row, "webhook", payload)
+    return { queued: true }
+  }
+
+  /**
+   * `POST /hooks/bots/<bot>/<job>`: the current lasso's address of a job
+   * moved here with its key. An unknown address and a wrong key are the
+   * same 401, as on `/hooks/jobs/`.
+   */
+  legacyWebhook(legacy: string, key: string, payload: string): { queued: true } {
+    const row = this.db
+      .query<JobRow, [string, string]>(
+        `SELECT ${JOB_COLS} FROM chat_jobs j JOIN chat_bots b ON b.id = j.bot_id
+         WHERE j.legacy_hook = ? AND j.webhook_key_hash = ?`,
+      )
+      .get(legacy, hashToken(key))
     if (!row) throw unauthorized()
     this.fire(row, "webhook", payload)
     return { queued: true }

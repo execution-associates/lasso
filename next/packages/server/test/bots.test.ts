@@ -348,6 +348,25 @@ test("a bot's profile is its session's environment; on none, only LASSO_SESSION"
   expect(() => bots.save({ name: "x", folder: "/b", profile: "Bad Name" })).toThrow()
 })
 
+test("a store naming a variable its profile sets fails the launch, since fnox exec would win", async () => {
+  const { bots, runs, stores } = world()
+  stores.set(
+    "moved",
+    new Map([
+      ["ANTHROPIC_MODEL", { value: "old-model", secret: false }],
+      ["GH_TOKEN", { value: "t", secret: true }],
+    ]),
+  )
+  bots.save({ name: "moved", folder: "/bots/moved", profile: "economy" })
+  await bots.tick()
+  expect(runs).toHaveLength(0)
+  expect(bots.list().find((one) => one.name === "moved")?.error).toContain("ANTHROPIC_MODEL")
+  // Once it is gone from the store, the bot starts on its profile.
+  stores.get("moved")?.delete("ANTHROPIC_MODEL")
+  await bots.start("moved")
+  expect(runs[0]?.env).toMatchObject({ ANTHROPIC_MODEL: "deepseek/v4-flash" })
+})
+
 test("a bot with several channels loads them all, its main one first, each once", () => {
   const { bots } = world()
   const saved = bots.save({

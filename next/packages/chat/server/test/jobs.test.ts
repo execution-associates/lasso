@@ -394,6 +394,75 @@ describe("a job's webhook", () => {
   })
 })
 
+describe("a webhook moved from the current lasso", () => {
+  const old = "hooks/bots/jess/morning-mail"
+  const key = "an-old-lasso-key-0123456789abcdef"
+  const legacy = (path: string, how: "query" | "bearer", k: string, method = "POST") =>
+    fetch(how === "query" ? `${h.url}/${path}?key=${k}` : `${h.url}/${path}`, {
+      method,
+      headers: how === "bearer" ? { Authorization: `Bearer ${k}` } : {},
+      ...(method === "POST" ? { body: "mail for jess" } : {}),
+    })
+
+  test("its old address and key reach it, by ?key= or a bearer, and nothing else does", async () => {
+    const id = (await create()).json.job.id
+    const put = await h.call(w.annToken, "PUT", `/v1/jobs/${id}/webhook/import`, {
+      path: `/${old}`,
+      key,
+    })
+    expect(put.status).toBe(200)
+    expect(put.json.job.legacy_path).toBe(`/${old}`)
+    expect(put.text).not.toContain(key)
+    const stored = h.store.db
+      .query<{ webhook_key_hash: string }, [string]>(
+        "SELECT webhook_key_hash FROM chat_jobs WHERE id = ?",
+      )
+      .get(id)
+    expect(stored?.webhook_key_hash).toBe(hashToken(key))
+    await h.claim(w.jess.token)
+
+    expect((await legacy(old, "query", key)).status).toBe(202)
+    expect((await legacy(old, "bearer", key)).status).toBe(202)
+    const e = await h.claim(w.jess.token)
+    expect(e?.meta).toMatchObject({ job_id: id, trigger: "webhook", count: "2" })
+    expect(e?.content as string).toContain("mail for jess")
+
+    const refused = await Promise.all([
+      legacy(old, "query", "wrong-key-0123456789abcdef"),
+      legacy("hooks/bots/jess/other-job", "query", key),
+      legacy("hooks/bots/jess", "query", key),
+      legacy(old, "query", key, "GET"),
+      // The old key is not a /hooks/jobs/ key.
+      legacy(`hooks/jobs/${id}`, "bearer", key),
+    ])
+    expect(refused.map((r) => r.status)).toEqual([401, 401, 401, 401, 401])
+
+    // A second job cannot take the same address; a new key drops the old one.
+    const other = (await create({ name: "other" })).json.job.id
+    const clash = await h.call(w.annToken, "PUT", `/v1/jobs/${other}/webhook/import`, {
+      path: `/${old}`,
+      key,
+    })
+    expect(clash.status).toBe(400)
+    const fresh = await h.call(w.annToken, "POST", `/v1/jobs/${id}/webhook`)
+    expect(fresh.json.job.legacy_path).toBeUndefined()
+    expect((await legacy(old, "query", key)).status).toBe(401)
+  })
+
+  test("an address of another shape is refused", async () => {
+    const id = (await create()).json.job.id
+    for (const path of [
+      "/hooks/jobs/x",
+      "/hooks/bots/jess",
+      "/hooks/bots/../x/y",
+      "hooks/bots/a/b",
+    ]) {
+      const r = await h.call(w.annToken, "PUT", `/v1/jobs/${id}/webhook/import`, { path, key })
+      expect(r.status).toBe(400)
+    }
+  })
+})
+
 describe("a bot's own jobs", () => {
   test("job_create, job_list, job_update, job_delete", async () => {
     const made = await tool("job_create", { ...brief, time_zone: LA })

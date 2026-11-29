@@ -264,6 +264,11 @@ export const Job = Schema.Struct({
   running: Schema.optionalKey(Schema.Boolean),
   /** Whether `POST /hooks/jobs/<id>` is on. The key itself is never read back. */
   webhook: Schema.Boolean,
+  /**
+   * The current lasso's address it also answers, `/hooks/bots/<bot>/<job>`,
+   * for a job moved from there with its key, so its callers change nothing.
+   */
+  legacy_path: Schema.optionalKey(Schema.String),
   created_by: Schema.Literals(["owner", "bot"]),
   created_at: Schema.String,
   updated_at: Schema.String,
@@ -322,6 +327,21 @@ export const UpdateJobRequest = Schema.Struct({
   timeout_seconds: Schema.optionalKey(jobFields.timeout_seconds),
 })
 export type UpdateJobRequest = typeof UpdateJobRequest.Type
+
+/**
+ * A webhook moved from the current lasso: its address there
+ * (`/hooks/bots/<bot>/<job>`) and the key its callers send, kept here as its
+ * hash only. The job then answers that address and that key.
+ */
+export const ImportWebhookRequest = Schema.Struct({
+  path: Schema.String.check(
+    Schema.isPattern(/^\/hooks\/bots\/[A-Za-z0-9._-]{1,64}\/[A-Za-z0-9._-]{1,64}$/),
+  ).annotate({ description: "Its address on the current lasso: /hooks/bots/<bot>/<job>." }),
+  key: Schema.String.check(Schema.isMinLength(16), Schema.isMaxLength(256)).annotate({
+    description: "The key its callers send (?key= or a bearer token).",
+  }),
+})
+export type ImportWebhookRequest = typeof ImportWebhookRequest.Type
 
 export const PreviewRequest = Schema.Struct({
   cron: text(Limits.cron),
