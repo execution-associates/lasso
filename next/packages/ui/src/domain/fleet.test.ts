@@ -161,10 +161,17 @@ describe("names and groups", () => {
     // Oh My Pi is an agent too, started by lasso or by hand.
     expect(isTerminal(terminal("t1", { program: "omp" }))).toBe(false)
     expect(isTerminal(terminal("t1"))).toBe(false)
-    // claude exited and its shell took the foreground: still the agent it was.
+    // claude exited and its shell took the foreground: a terminal, until `claude -c`.
     expect(isTerminal(terminal("t1", { program: "bash", labels: { "lasso.kind": "agent" } }))).toBe(
-      false,
+      true,
     )
+    expect(
+      isTerminal(terminal("t1", { program: "claude", labels: { "lasso.kind": "agent" } })),
+    ).toBe(false)
+    // An API-credits agent's runner is an agent; its shell after it is not.
+    const sdk = { "lasso.kind": "agent", "lasso.harness": "claude-sdk" }
+    expect(isTerminal(terminal("t1", { program: "lasso", labels: sdk }))).toBe(false)
+    expect(isTerminal(terminal("t1", { program: "bash", labels: sdk }))).toBe(true)
   })
 
   it("finds a finished terminal only when nothing live answers to its id", () => {

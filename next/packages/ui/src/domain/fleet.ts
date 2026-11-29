@@ -132,12 +132,22 @@ export const agentPrograms: ReadonlySet<string> = new Set(["claude", "omp"])
  * started stays one when claude exits and its shell takes the foreground, so
  * its row stays where it was, ready for `claude -c`.
  */
+/**
+ * A shell or a command rather than an agent: labelled a terminal, or running a
+ * program that is no agent. An agent whose claude has exited to its shell is a
+ * terminal until an agent runs in it again (`claude -c`); only an unknown
+ * program keeps a labelled agent an agent.
+ */
 export const isTerminal = (terminal: Terminal): boolean =>
   terminal.labels[kindLabel] === "terminal" ||
-  (terminal.labels[kindLabel] !== "agent" &&
-    terminal.program !== null &&
+  (terminal.program !== null &&
     !agentPrograms.has(terminal.program) &&
+    // An API-credits agent runs lasso's SDK runner, not claude: an agent until its shell is back.
+    !(terminal.labels["lasso.harness"] === "claude-sdk" && !shellPrograms.has(terminal.program)) &&
     !isBot(terminal))
+
+/** Login shells: what is in the foreground when nothing else runs. */
+const shellPrograms: ReadonlySet<string> = new Set(["bash", "zsh", "sh", "fish", "dash", "nu"])
 
 /**
  * The terminal a child was started from, by address: herdr-core's own
