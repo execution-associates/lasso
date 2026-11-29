@@ -348,3 +348,59 @@ test("a forked resume shows the session it resumed until its own file is written
   const own = await new Transcripts(call, home).session("t1")
   expect(own?.id).toBe("s-new")
 })
+
+test("a session too large for file.read (a long-lived bot's) is still read, tail and pages alike", async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const dir = mkdtempSync(join(tmpdir(), "lasso-large-"))
+  try {
+    const big = join(dir, "s-big.jsonl")
+    const lines = Array.from({ length: 300 }, (_, at) =>
+      JSON.stringify({ type: "assistant", n: at + 1, message: { content: `é${at + 1}` } }),
+    )
+    writeFileSync(big, `${lines.join("\n")}\n`)
+    // A bot: claude under fnox, resumed (not forked) into the session it names.
+    const files = new Map([
+      ["/home/u/.claude/sessions/77.json", JSON.stringify({ sessionId: "s-big", cwd: "/b/j" })],
+    ])
+    const base = core(files).call
+    const call = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+      if (method === "terminal.get") {
+        return { foreground: { pid: 42, name: "fnox", cwd: "/b/j" }, cwd: "/b/j" } as T
+      }
+      if (method === "file.read" && params.path === "/home/u/.claude/projects/-b-j/s-big.jsonl") {
+        // herdr-core's refusal, whatever lines are asked for.
+        throw Object.assign(new Error(`${big} is over 64 MB`), { kind: "invalid_params" })
+      }
+      if (method === "machine.exec") {
+        const argv = params.argv as Array<string>
+        if (argv[0] === "pgrep")
+          return { code: 0, stdout: Buffer.from("77\n").toString("base64") } as T
+        if (argv[0] === "sh" && argv[2].includes("/proc/")) {
+          const cmd = "claude\n--resume\ns-big\n"
+          return { code: 0, stdout: Buffer.from(cmd).toString("base64") } as T
+        }
+        // The large read, run for real on the test file.
+        const ran = Bun.spawnSync([...argv.slice(0, 4), big, ...argv.slice(5)])
+        return { code: ran.exitCode, stdout: Buffer.from(ran.stdout).toString("base64") } as T
+      }
+      return base<T>(method, params)
+    }
+    const t = new Transcripts(call, home)
+    const session = (await t.session("t1"))!
+    expect(session.id).toBe("s-big")
+    const numbers = (page: { records: ReadonlyArray<unknown> }) =>
+      page.records.map((one) => (one as { n: number }).n)
+    const tail = await t.tail(session)
+    expect(numbers(tail)).toEqual(Array.from({ length: 200 }, (_, at) => 101 + at))
+    expect(tail.records.at(-1)).toEqual({ type: "assistant", n: 300, message: { content: "é300" } })
+    expect(tail.cursor).toBe("s-big:301")
+    expect(numbers(await t.before(session, tail.older!))).toEqual(
+      Array.from({ length: 100 }, (_, at) => 1 + at),
+    )
+    expect(numbers(await t.page(session, "s-big:299"))).toEqual([299, 300])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

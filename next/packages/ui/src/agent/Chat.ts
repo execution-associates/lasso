@@ -17,10 +17,10 @@ import { runLine, type ToolKind, toolLabel, type Turn, turnsOf, workLine } from 
 import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
 import { AgentCard } from "../now/Cards.ts"
-import { agentRoute, href } from "../routes.ts"
+import { type AppRoute, agentRoute, href } from "../routes.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { Plus } from "../ui.ts"
-import { Button } from "../ui/Button.ts"
+import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { Prose } from "../ui/Prose.ts"
 import { fieldClass } from "../ui/Field.ts"
@@ -891,7 +891,14 @@ const LiveTurn = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) =>
   )
 }
 
-export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
+export const ChatView = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  terminal: Terminal,
+  name: string = terminal.title,
+  /** Where its terminal is, when not beside the chat in the same view (a bot's own tab). */
+  terminalAt?: AppRoute,
+) => {
   const id = idOf(terminal)
   const transcript = model.world.transcripts[terminal.address]
   const events = chatOf(model, terminal)
@@ -975,9 +982,28 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
                     )
                 : transcript === undefined
                   ? h.p.class("empty text-13 text-muted").children("Reading the session…")
-                  : events.length === 0
-                    ? h.p.class("empty text-13 text-muted").children("Nothing said yet.")
-                    : false,
+                  : // The read failed or found no session: never claim nothing was said.
+                    transcript.state === "unknown"
+                    ? h.div
+                        .class("chat-missing flex flex-col items-start gap-3 py-6")
+                        .children(
+                          h.p
+                            .class("empty text-13 text-muted")
+                            .attr("role", "status")
+                            .children(`Can't find ${name}'s session — open the terminal.`),
+                          terminalAt
+                            ? h.a
+                                .class(buttonClass())
+                                .attr("href", href(terminalAt))
+                                .children("Open the terminal")
+                            : Button(h, { label: "Open the terminal" }).on(
+                                "click",
+                                AppMessage.ToggledAgentView({ id, view: "terminal" }),
+                              ),
+                        )
+                    : events.length === 0
+                      ? h.p.class("empty text-13 text-muted").children("Nothing said yet.")
+                      : false,
               Stream(h, model, terminal, events, Boolean(transcript?.older), transcript?.base ?? 0),
               LiveTurn(h, model, terminal),
               blocked
