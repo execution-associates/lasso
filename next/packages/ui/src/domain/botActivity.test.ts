@@ -143,10 +143,71 @@ describe("a bot's activity on a thread", () => {
       state: "elsewhere",
       busyWith: "a triage message",
     })
-    // Nothing read says what: busy, without a guess.
-    expect(busy({ type: "assistant", message: { content: [] } })).toEqual({
-      state: "elsewhere",
-      busyWith: null,
+  })
+
+  it("a thread's message as Claude Code wrote jessica's delivery is this thread's working row", () => {
+    // The record jessica's session holds for "draft a text with both images…" (2026-11-29).
+    const record = {
+      parentUuid: "15496aec-5f5c-486c-a4a2-bfd48559a264",
+      isSidechain: false,
+      promptId: "927ce603-d52c-4852-be9b-4e3d41055cef",
+      type: "user",
+      message: {
+        role: "user",
+        content:
+          '<channel source="lasso-chat" event="message" event_id="41" person_id="u_q4utLWjDFKWnr_e1" person="stephan" is_owner="true" thread_id="t_tfAl0eQYftkiIeyP" thread_kind="thread" thread_title="Reladraw Schema Rendering Before Lasso Migration" message_id="m_lz2Y6YZ37SQNIRmQ" reply_token="prt_x" sent_at="2026-11-29T10:44:10.076Z">\ndraft a text with both images and notes on what we want to change and why\n</channel>',
+      },
+      isMeta: true,
+      uuid: "815c6fcd-da69-44ec-831e-373e99fdd185",
+      timestamp: iso(0),
+      origin: { kind: "channel", server: "lasso-chat" },
+      promptSource: "system",
+      turnOrigin: "peer",
+    }
+    const seen = threadActivity({
+      terminal: jessica("working", t0 + 1_000),
+      records: [
+        record,
+        { type: "system", subtype: "turn_duration", timestamp: iso(500) },
+        {
+          type: "user",
+          isMeta: true,
+          timestamp: iso(600),
+          message: { content: "<system-reminder>x</system-reminder>" },
+        },
+        toolUse(5_000, "a", "Bash", { command: "ls" }),
+      ],
+      thread: "t_tfAl0eQYftkiIeyP",
+      now: t0 + 30_000,
     })
+    expect(seen?.state).toBe("working")
+    if (seen?.state !== "working") return
+    expect(seen.since).toBe(t0)
+    expect(seen.work.map((event) => event.name)).toEqual(["Bash"])
+  })
+
+  it("an origin it cannot tell is the working row, never busy elsewhere", () => {
+    const unknown = (records: ReadonlyArray<unknown>) =>
+      threadActivity({
+        terminal: jessica("working", t0 + 1_000),
+        records,
+        thread: "t_here",
+        now: t0 + 30_000,
+      })
+    // Nothing read (a session not read yet, or one the server could not read).
+    const none = unknown([])
+    expect(none?.state).toBe("working")
+    if (none?.state !== "working") return
+    expect(none.since).toBe(t0 + 1_000)
+    expect(none.work).toEqual([])
+    // A turn longer than the page read: its start is not among the records.
+    const long = unknown([toolUse(5_000, "a", "Bash", { command: "ls" })])
+    expect(long?.state).toBe("working")
+    if (long?.state !== "working") return
+    expect(long.work).toEqual([])
+    expect(long.quietSince).toBe(t0 + 5_000)
+    // A delivery that names no thread, or no source.
+    expect(unknown([delivery(0, 'source="lasso-chat" event="message"')])?.state).toBe("working")
+    expect(unknown([delivery(0, 'event="message"')])?.state).toBe("working")
   })
 })

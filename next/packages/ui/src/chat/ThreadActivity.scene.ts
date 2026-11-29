@@ -115,4 +115,19 @@ describe("ThreadActivity", () => {
         .toBeAbsent()
     }),
   )
+
+  it.effect('an origin nobody knows: the working row, never "something else"', () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadActivity, {
+        ...props,
+        state: "elsewhere",
+        busyWith: null,
+        work: [],
+      })
+      s.expect(button(/Working/))
+        .toExist()
+        .expect(Locator.text("busy with"))
+        .toBeAbsent()
+    }),
+  )
 })

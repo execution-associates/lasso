@@ -107,18 +107,23 @@ export type ThreadActivity =
       readonly waiting: string
     }
   | {
-      /** Busy, but with something else. */
+      /** Busy, and known to be with something else: what, in words. */
       readonly state: "elsewhere"
-      readonly busyWith: string | null
+      readonly busyWith: string
     }
 
-/** In words, what a turn that is not this thread's is busy with. */
+/**
+ * In words, what a turn known not to be this thread's is busy with; null
+ * when the records read do not say (no start found, a delivery naming no
+ * thread or source), which is never taken for "elsewhere".
+ */
 export const busyWithOf = (start: TurnStart | undefined): string | null => {
   if (!start) return null
   if (!start.channel) return "its session"
   const { source, attrs } = start.channel
   if (source === "lasso-chat") {
     if (attrs.event === "job") return attrs.job ? `the job “${attrs.job}”` : "a job"
+    if (!attrs.thread_id) return null
     if (attrs.thread_kind === "main") return "its own chat"
     if (attrs.thread_title) return `“${attrs.thread_title}”`
     return "another thread"
@@ -129,8 +134,10 @@ export const busyWithOf = (start: TurnStart | undefined): string | null => {
 /**
  * The bot's activity as one thread shows it. herdr-core's status decides
  * busy or not; the turn is this thread's when the delivery it started from
- * names this thread. A turn whose start is not in the records read is
- * something else's, said without guessing what.
+ * names this thread, and elsewhere only when it positively names another
+ * thread, a job, a channel or a typed prompt. A turn whose start the records
+ * read do not show (a turn longer than the page read, a session not read
+ * yet) is drawn as working, from herdr-core's status, without its steps.
  */
 export const threadActivity = (input: {
   readonly terminal: Terminal | undefined
@@ -145,7 +152,8 @@ export const threadActivity = (input: {
   const start = turnStartOf(records)
   const attrs = start?.channel?.source === "lasso-chat" ? start.channel.attrs : undefined
   const here = attrs !== undefined && attrs.thread_id === thread
-  if (!here) return { state: "elsewhere", busyWith: busyWithOf(start) }
+  const busyWith = here ? null : busyWithOf(start)
+  if (busyWith !== null) return { state: "elsewhere", busyWith }
   const since = start?.at ?? terminal?.statusMs ?? now
   if (state === "blocked") {
     const status = terminal!.status!
@@ -157,6 +165,8 @@ export const threadActivity = (input: {
         : (status.msg ?? "A question in its session"))
     return { state: "blocked", since, waiting }
   }
+  // With the start unknown, the records still say when the session last
+  // wrote; which of them are this turn's they do not, so no steps are shown.
   const after = start === undefined ? records : records.slice(start.index + 1)
   let quietSince = Math.max(since, terminal?.statusMs ?? 0)
   for (const record of after) {
@@ -164,7 +174,7 @@ export const threadActivity = (input: {
     const at = stampOf(record)
     if (at !== undefined && at > quietSince) quietSince = at
   }
-  const work = chatOfRecords(after, input.cwd ?? null).filter(
+  const work = chatOfRecords(start === undefined ? [] : after, input.cwd ?? null).filter(
     (event) => event.kind === "tool" || event.kind === "task" || event.kind === "text",
   )
   const message = terminal?.status?.msg ?? null
