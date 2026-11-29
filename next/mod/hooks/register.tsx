@@ -442,15 +442,22 @@ async function onOpenFile($: EngineInterface, e: any) {
     ...(typeof e.line === "number" ? { line: e.line } : {}),
     ...(session ? { session } : {}),
   })
-  const answer = await $.http
-    .fetch(`${base}/api/open-file`, {
+  let status = 0
+  let text = ""
+  try {
+    const r = await $.http.fetch(`${base}/api/open-file`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body,
     })
-    .catch((err: unknown) => ({ ok: false, status: 0, text: async () => message(err) }))
-  const text = await answer.text().catch(() => "")
-  if (!answer.ok) return { deny: `lasso did not open it: ${text || `status ${answer.status}`}` }
+    status = r.status
+    text = r.text
+  } catch (err) {
+    return { deny: `lasso did not answer: ${message(err)}` }
+  }
+  if (status < 200 || status > 299) {
+    return { deny: `lasso did not open it: ${text || `status ${status}`}` }
+  }
   try {
     const got = JSON.parse(text) as { path: string; shown: number }
     return {

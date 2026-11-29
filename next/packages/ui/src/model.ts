@@ -107,6 +107,8 @@ export const AppModel = Schema.Struct({
     agentTab: Schema.Literals(["files"]),
     botTab: Schema.Literals(["threads", "files"]),
   }),
+  /** On a phone the sidebar is a sheet over the page, shown only when asked for, and not kept. */
+  sidebarPhone: Schema.Boolean,
   /** Its edge being dragged: the width is the page's until it is let go and kept. */
   sidebarDrag: Schema.Boolean,
   /** A change of it not yet kept by lasso: a read of lasso's state does not undo it. */

@@ -104,7 +104,7 @@ export const RightSidebar = <M, R = never>(h: Html.H<M>, o: RightSidebarOptions<
             h.button
               .key(tab.id)
               .class(
-                "sidebar-tab inline-flex h-control items-center gap-1.5 border-b-2 px-2 text-12 font-medium cursor-pointer",
+                "sidebar-tab inline-flex h-control items-center gap-2 border-b-2 px-2 text-12 font-medium cursor-pointer",
                 tab.id === o.active
                   ? "border-accent text-strong"
                   : "border-transparent text-muted hover:text-strong",

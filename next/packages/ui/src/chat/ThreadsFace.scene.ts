@@ -138,6 +138,32 @@ describe("ThreadsFace", () => {
     }),
   )
 
+  it.effect(
+    "the sidebar's tabs are Threads and Files; a tab picked or the edge nudged goes to the shell to keep",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true })
+        s.resolve(ListThreads, listed)
+        s.expect(HtmlLocator.role("tab", { name: "Threads" })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        )
+        s.click(HtmlLocator.role("tab", { name: "Files" })).emitted(
+          ThreadsFaceEvents.SidebarOp({ op: "tab", tab: "files", value: 0 }),
+        )
+        s.fire(HtmlLocator.role("separator", { name: "Resize the sidebar" }), "keydown", {
+          key: "ArrowLeft",
+        }).emitted(ThreadsFaceEvents.SidebarOp({ op: "nudge", tab: null, value: 24 }))
+        // On the Files tab the threads list gives way to the bot's folder.
+        s.props({ ...props, threadsOpen: true, tab: "files" })
+        s.expect(button("New thread")).toBeAbsent()
+        s.expect(HtmlLocator.role("tab", { name: "Files" })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        )
+      }),
+  )
+
   it.effect("a thread other than the main one can be renamed and archived", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThreadsFace, { ...props, thread: "t_bills" })

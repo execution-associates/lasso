@@ -574,6 +574,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   agentViewSaving: {},
   sidebar: initialSidebar,
   sidebarDrag: false,
+  sidebarPhone: false,
   sidebarSaving: false,
   openAsk: null,
   chatAway: {},
@@ -958,6 +959,7 @@ export const App = Html.component({
           // Beside the chat the Threads panel stays as the person left it; on a
           // phone it is a sheet over the chat, so picking a thread closes it.
           threadsOpen: model.threadsOpen && !model.narrow,
+          sidebarPhone: false,
           help: false,
           inbox: false,
         }
@@ -1874,6 +1876,8 @@ export const App = Html.component({
         // A bot's sidebar is its Threads drawer, open or not as the page has it.
         if (placeOf(model.route).kind === "bot")
           return $.set({ ...model, threadsOpen: !model.threadsOpen })
+        // A phone's sheet comes and goes with the page; a desktop's open state is kept.
+        if (model.narrow) return $.set({ ...model, sidebarPhone: !model.sidebarPhone })
         const sidebar = { ...model.sidebar, open: !model.sidebar.open }
         return $.set({ ...model, sidebar, sidebarSaving: true }).run(
           SaveSidebar.make({ sidebar: { open: sidebar.open } }),
@@ -1938,6 +1942,7 @@ export const App = Html.component({
           ...model,
           openAsk: ask,
           sidebar: { ...model.sidebar, open: true, agentTab: "files" as const },
+          sidebarPhone: model.narrow ? shownHere : model.sidebarPhone,
         }
         if (shownHere) return $.set(opened)
         const from =
