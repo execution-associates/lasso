@@ -198,7 +198,10 @@ export const orangeCountyAi: ThemeDef = {
     blue: "#1f4e6b",
     magenta: "#7a3f62",
     cyan: "#245e5e",
-    white: "#5a5a4c",
+    // White is a light fill on a light ground, as light terminal themes have
+    // it: Claude Code's light-ansi paints a sent prompt's band with it and its
+    // hover with bright white. As text the terminal lifts it (TerminalPane).
+    white: "#e2c08c",
     brightBlack: "#4f6573",
     brightRed: "#c23f1b",
     brightGreen: "#4f7d47",
@@ -206,7 +209,7 @@ export const orangeCountyAi: ThemeDef = {
     brightBlue: "#2f6385",
     brightMagenta: "#8e4d74",
     brightCyan: "#357a7a",
-    brightWhite: "#3d4f5c",
+    brightWhite: "#d3b07c",
   },
   fonts: lassoFonts,
   texture: "subtle",
