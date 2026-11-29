@@ -19,7 +19,9 @@ export const ompSessionScript = [
   "f=$(ls -t -- *.jsonl 2>/dev/null | head -n 1);",
   '[ -n "$f" ] || exit 0;',
   // Started after the process (by its real start, not /proc's entry, which is made on first look).
-  'start=$(( $(date +%s) - $(ps -o etimes= -p "$1") ));',
+  // date and etimes both truncate to whole seconds, so the start they give can be up to a second
+  // late: a file written in the process's first second would otherwise read as older than it.
+  'start=$(( $(date +%s) - $(ps -o etimes= -p "$1") - 1 ));',
   '[ "$(stat -c %Y -- "$f")" -ge "$start" ] && printf %s "$PWD/$f"',
 ].join("")
 
