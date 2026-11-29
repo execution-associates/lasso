@@ -445,7 +445,9 @@ const menuItemsOf = (
   if (kind === "agent") {
     const terminal = agentById(model.world, id)
     if (!terminal) return { label: id, items: [] }
-    const onPage = here.kind === "agent" && here.id === id
+    // The header's ⋯ (agentf) holds what its group could not fit; a row's right click
+    // (agent) always gets the row's menu, even for the agent on screen.
+    const onPage = folded
     return {
       label: titleOf(terminal),
       items: [
