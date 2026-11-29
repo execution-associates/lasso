@@ -558,7 +558,7 @@ export const BotPage = Html.component({
                 Chose: ({ value }) => BotPageMessage.ChoseTab({ tab: value }),
               },
             }),
-          // The threads sit beside the chat from 1200px; below it this opens their drawer.
+          // The right sidebar (Threads, Files): shown or hidden, as ⌘\\ does.
           tab === "threads" &&
             hasInbox &&
             Button(h, {
@@ -566,9 +566,10 @@ export const BotPage = Html.component({
               icon: "threads",
               ariaLabel: "Threads",
               pressed: threadsOpen,
-              hook: "toggle threads-toggle lg:hidden",
+              hook: "toggle threads-toggle",
             })
-              .attr("title", "Threads")
+              .attr("aria-keyshortcuts", "Meta+Backslash Control+Backslash")
+              .attr("title", `${threadsOpen ? "Hide" : "Show"} the threads and files (⌘\\)`)
               .attr("aria-expanded", threadsOpen ? "true" : "false")
               .on("click", BotPageMessage.ClickedToggleThreads()),
           h.props.remote !== null && !folded.includes("remote") && RemoteLink(h, h.props.remote),
