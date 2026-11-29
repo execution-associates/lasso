@@ -1,7 +1,15 @@
 import type { Html } from "@effect/ui/html"
 
 import {
+  Archive,
   Bot,
+  FileDiff,
+  Play,
+  Plus,
+  Power,
+  RotateCcw,
+  Square,
+  SquareSplitHorizontal,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -57,6 +65,15 @@ const icons = {
   below: Rows2,
   search: Search,
   keys: Keyboard,
+  // The headers' actions, one glyph each (their words are in the tooltip and the ⋯).
+  plus: Plus,
+  split: SquareSplitHorizontal,
+  changes: FileDiff,
+  start: Play,
+  stop: Square,
+  restart: RotateCcw,
+  park: Archive,
+  "close-agent": Power,
   // A chat's tool calls, one glyph per kind (as orca's native chat draws them).
   "tool-command": SquareTerminal,
   "tool-read": FileText,

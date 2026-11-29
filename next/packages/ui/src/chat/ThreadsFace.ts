@@ -13,6 +13,7 @@ import {
 import { ago } from "../domain/time.ts"
 import { AppRoute, botRoute, href, threadRoute } from "../routes.ts"
 import { Mark } from "../bot/parts.ts"
+import { Icon } from "../icons.ts"
 import { InboxCarousel } from "../shell/Inbox.ts"
 import { Button } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
@@ -431,30 +432,37 @@ export const ThreadsFace = Html.component({
                     ],
               ),
             ),
-      // The threads: a sidebar from 1200px, a drawer below it.
+      // The threads: always beside the chat from 1200px; from a tablet up, docked
+      // beside it when opened (the chat narrows, nothing dims); a whole sheet on a phone.
       h.aside
         .class(
-          // Its own solid ground (app.css), never the see-through plate; a whole sheet on a phone.
-          "threads min-h-0 w-rail max-w-full flex-col border-l border-line",
+          // Its own solid ground (app.css), never the see-through plate.
+          "threads min-h-0 w-rail max-w-full flex-none flex-col border-l border-line",
           threadsOpen
-            ? "threads-open absolute inset-y-0 right-0 z-20 flex shadow-float max-md:inset-0 max-md:w-full max-md:border-l-0"
+            ? "threads-open flex max-md:absolute max-md:inset-0 max-md:z-20 max-md:w-full max-md:border-l-0"
             : "hidden",
-          "lg:static lg:z-auto lg:flex lg:flex-none lg:shadow-none",
+          "lg:flex",
         )
         .attr("aria-label", `${bot}'s threads`)
         .children(
-          h.div.class("threads-head", bandClass, "pl-3 pr-2").children(
-            h.h2
-              .class("threads-title min-w-0 flex-1 truncate-1 text-13 font-medium text-ink")
-              .children("Threads"),
-            Button(h, { kind: "quiet", label: "New thread" })
-              .disabled(model.busy)
-              .on("click", ThreadsFaceMessage.ClickedNew()),
+          // A phone's sheet covers the header's toggle, so it has its own way back;
+          // beside the chat, the header's Threads button opens and closes it.
+          h.div.class("threads-head", bandClass, "gap-2 pl-2 pr-2").children(
             Button(h, {
               kind: "quiet",
-              label: "Back to chat",
-              hook: "threads-close lg:hidden",
+              label: [Icon(h, "left"), "Chat"],
+              hook: "threads-close md:hidden",
+              ariaLabel: "Back to chat",
             }).on("click", ThreadsFaceMessage.ClickedToggleThreads()),
+            h.span.class("flex-1").attr("aria-hidden", "true"),
+            Button(h, {
+              kind: "quiet",
+              label: [Icon(h, "plus"), "New thread"],
+              hook: "threads-new",
+            })
+              .attr("title", "New thread")
+              .disabled(model.busy)
+              .on("click", ThreadsFaceMessage.ClickedNew()),
           ),
           List(
             h,
@@ -500,7 +508,9 @@ export const ThreadsFace = Html.component({
           // trackpad's two-finger swipe or the dots move along; answerable here.
           pending.length > 0 &&
             h.section
-              .class("threads-asks flex flex-none flex-col border-t border-line")
+              .class(
+                "threads-asks flex max-h-1/3 flex-none flex-col overflow-y-auto border-t border-line",
+              )
               .attr("aria-label", `${bot}'s asks`)
               .children(
                 h.div.class("flex items-center gap-2 px-page pt-2").children(
@@ -531,7 +541,13 @@ export const ThreadsFace = Html.component({
                           .children(
                             AskCard(h, {
                               key: `carousel-${ask.id}`,
-                              props: { ask, first: false, keyed: false, linked: false },
+                              props: {
+                                ask,
+                                first: false,
+                                keyed: false,
+                                linked: false,
+                                compact: true,
+                              },
                               onEmit: {
                                 Settled: ({ ask: settled }) =>
                                   ThreadsFaceMessage.SettledAskPane({ ask: settled }),
@@ -558,11 +574,6 @@ export const ThreadsFace = Html.component({
                   ),
               ),
         ),
-      threadsOpen &&
-        h.div
-          .class("threads-scrim absolute inset-0 z-10 bg-surface-deep opacity-50 lg:hidden")
-          .attr("aria-hidden", "true")
-          .on("click", ThreadsFaceMessage.ClickedToggleThreads()),
     )
   },
 })
