@@ -844,6 +844,11 @@ select.field {
    viewport is see-through, so the theme's ground shows behind the text. */
 .xterm-host .xterm {
   height: 100%;
+  /* The page sets antialiased smoothing, which on macOS draws glyphs thinner.
+     Today's lasso's terminal is its own document with the browser's default
+     smoothing, so its text reads heavier; the terminal takes that default back. */
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
 }
 
 .xterm-host .xterm-viewport {
