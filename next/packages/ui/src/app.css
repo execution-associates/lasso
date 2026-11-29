@@ -171,6 +171,17 @@
   height: 16px;
 }
 
+/* Now's bot tiles: as many columns as fit, each at least 120px. */
+@utility grid-tiles {
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+}
+
+/* A bot's picture on its tile. */
+@utility size-picture-tile {
+  width: 40px;
+  height: 40px;
+}
+
 @utility w-gutter {
   width: 16px;
 }
