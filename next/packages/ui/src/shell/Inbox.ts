@@ -2,7 +2,8 @@
 // (an agent's question or permission, a bot's ask), one card at a time, in
 // Now's order. The cards sit on an Embla carousel: a touch drag, a trackpad's
 // two-finger swipe (its wheel-gestures plugin), the arrow keys or the buttons
-// at the foot move one card. The cards are Now's own, so the digits, y and d
+// at the foot move one card, wrapping at either end: back from the first card
+// is the last one. The cards are Now's own, so the digits, y and d
 // answer the one on screen, x drops an ask (⌘Z brings it back while chat
 // lets it), and answering takes it out of the list, which
 // brings the next one into its place. The ui-kit's Dialog closes it on
@@ -37,7 +38,9 @@ export const InboxCarousel = Mount.makeStream(
       Effect.fnUntraced(function* (selected) {
         const embla = yield* Effect.acquireRelease(
           Effect.sync(() =>
-            EmblaCarousel(node, { startIndex: index, duration: 20 }, [WheelGesturesPlugin()]),
+            EmblaCarousel(node, { startIndex: index, duration: 20, loop: true }, [
+              WheelGesturesPlugin(),
+            ]),
           ),
           (one) => Effect.sync(() => one.destroy()),
         )
@@ -164,7 +167,7 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
                 .class("inbox-prev", buttonClass("icon"))
                 .attr("type", "button")
                 .attr("aria-label", "Previous")
-                .disabled(at === 0)
+                .disabled(count < 2)
                 .on("click", AppMessage.MovedInbox({ by: -1 }))
                 .children(Icon(h, "left")),
             ),
@@ -191,7 +194,7 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
                 .class("inbox-next", buttonClass("icon"))
                 .attr("type", "button")
                 .attr("aria-label", "Next")
-                .disabled(at >= count - 1)
+                .disabled(count < 2)
                 .on("click", AppMessage.MovedInbox({ by: 1 }))
                 .children(Icon(h, "chevron")),
             ),
