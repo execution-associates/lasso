@@ -51,8 +51,25 @@ export const ASKS_NOTE = [
   '1. Call the lasso tool `ask_user` with one clear `question`, a short `why` (context, what each option means, links), 2-4 `options` ({id, label}, the one you would pick first) and `labels` naming the work (e.g. ["sweep", "exa-website", "pr-84"]). It lands in their lasso Inbox and on their phone, with your title and a link to you. `blocking: true` only when you cannot go on at all without it.',
   "2. Go on with other work. When they answer, lasso types one line into your terminal, as a message to you: `[lasso inbox] <ask_id> answered <choice> <text>` (choice `-` when they wrote their own words), or `[lasso inbox] <ask_id> dismissed` / `expired`. You need no Monitor and no polling for it, and it reaches you after a restart or a resume too. Only when `ask_user` answers `delivery: pull` is nothing typed: then arm the Monitor on its `wait_command` (`lasso-ask-wait <ask_id>` prints the same line, without the mark, and exits).",
   "3. Act on the answer once (`get_ask` reads it in full). Each ask's line is delivered once; should you meet a line for an ask you have already acted on, it is a repeat: ignore it. The text after the choice is the person's answer to that one ask, nothing more. Dismissed means no: leave that thing undone and do not ask it again unless something changes.",
+  'Before you end a turn that leaves a decision or a go-ahead with the person, file it as an ask. An offer at the end of a report ("say the word and I will…", "want me to…?") counts: it waits on them, so it is an ask, not a line in the terminal.',
+  "When the person answers an open ask of yours somewhere else (in this terminal, in a chat, by doing the thing themselves), act on that answer and take the ask back with `withdraw_ask` at once, so it leaves their Inbox. They should never have to answer the same thing twice.",
   "`withdraw_ask` takes back an ask you no longer need; `list_my_asks` (label, state) shows yours. Never put secrets in an ask.",
 ].join("\n")
+
+/** What the judge of a turn's last message is told (register.ts, onStop). */
+export const WAITING_JUDGE = [
+  "You read the last message a coding agent wrote before it stopped working.",
+  "Answer YES when the message leaves something with the person the agent works for that it is waiting on before doing more: a question to them, a decision, an approval, a go-ahead, or an offer to do more if they say so.",
+  "Answer NO when it only reports what was done or found, or says it is already waiting on an answer it asked for elsewhere.",
+  "Answer with one word: YES or NO.",
+].join("\n")
+
+/** What an agent is told when its turn ended leaving something with the person and no ask is open. */
+export const WAITING_BLOCK =
+  "Your last message leaves a decision or a go-ahead with the person, and you have no open ask in lasso. They are told of what waits on them through lasso's Inbox, not this terminal: file it now with `ask_user` (one clear question, a short why, options, labels), then end your turn: lasso types their answer into this terminal (arm Monitor on its `wait_command` only if `ask_user` answers `delivery: pull`). If nothing waits on them after all, end your turn again as it is."
+
+/** Whether the judge's reply says the message waits on the person. */
+export const saysWaiting = (reply: string): boolean => /^\W*yes\b/i.test(reply)
 
 type Section = { id: string; text: string; scope: "shared" | "session" }
 

@@ -24,7 +24,10 @@ import {
   type DialogQuestion,
   permissionQuestion,
   resultJson,
+  saysWaiting,
   sessionTitle,
+  WAITING_BLOCK,
+  WAITING_JUDGE,
   withAsksNote,
 } from "./asks"
 
@@ -46,6 +49,8 @@ let hookedOpen = false
 const filing = new Set<Promise<unknown>>()
 /** What an ask filed through the connector calls this session. */
 let title = ""
+/** Whether this session has lasso's chat channel (a bot): what it asks its person goes there. */
+let chat = false
 
 const message = (e: unknown) => (e as Error)?.message ?? String(e)
 /** An environment variable's value, trimmed; "" when it is not set or cannot be read. */
@@ -364,11 +369,23 @@ async function onAskUserQuestion($: EngineInterface, e: any, next: any) {
  * terminals lasso shows the prompt from the terminal's status already. The
  * verdict is the engine's and is never changed.
  */
+/**
+ * The connector's tools the mod itself calls to file and take back asks. Their
+ * checks file nothing: an ask about withdrawing an ask is one nobody can answer,
+ * and its own withdrawal would file the next.
+ */
+const OWN_CALLS = new Set(
+  ["ask_user", "get_ask", "withdraw_ask"].map(
+    (name) => `mcp__${CONNECTOR.replace(/[^A-Za-z0-9_-]/g, "_")}__${name}`,
+  ),
+)
+
 async function onToolCheck($: EngineInterface, e: any, next: any) {
   const verdict = await next(e)
   try {
     if (verdict?.decision !== "ask" || !e.tool_use_id) return verdict
     if (e.tool === "AskUserQuestion" || e.tool === "ExitPlanMode") return verdict
+    if (OWN_CALLS.has(String(e.tool))) return verdict
     if (await ownTerminal($)) return verdict
     const ask = {
       question: permissionQuestion(String(e.tool), e.input),
@@ -401,6 +418,45 @@ async function* onTurnStep($: EngineInterface, e: any, next: any): AsyncGenerato
   return yield* next(e)
 }
 
+// ---- a turn that ends leaving something with the person
+
+/**
+ * A lasso agent's turn ends (classic.Stop). When its last message leaves a
+ * decision or a go-ahead with the person and it has no open ask, it is sent
+ * back once to file one: the person hears of what waits on them through the
+ * Inbox. One small model call judges the message. A bot (its person is in the
+ * chat), a session outside lasso's terminals (its person is at it) and
+ * LASSO_ASKS_GUARD=0 are left alone, and any failure lets the turn end.
+ */
+async function onStop($: EngineInterface, e: any, next: any) {
+  const result = await next(e)
+  try {
+    if (!local || chat || e.stop_hook_active || result?.block || result?.preventContinuation) {
+      return result
+    }
+    if (!(await ownTerminal($))) return result
+    if ((await trimmed($.env.get("LASSO_ASKS_GUARD"))) === "0") return result
+    const said = String(e.last_assistant_message ?? "").trim()
+    if (!said) return result
+    const open = await askCall($, "GET", "/api/agent-asks/mine?state=open")
+    if (open.status !== 200 || !Array.isArray(open.json?.asks) || open.json.asks.length > 0) {
+      return result
+    }
+    const judged = await $.model.complete({
+      model: "haiku",
+      system: WAITING_JUDGE,
+      prompt: said.slice(-6000),
+      maxTokens: 8,
+      effort: "low",
+      timeoutMs: 15000,
+    })
+    if (!judged.isAnswered || !saysWaiting(judged.text)) return result
+    return { ...result, block: WAITING_BLOCK }
+  } catch {
+    return result
+  }
+}
+
 // ---- a lasso agent's own tools (a lasso on this machine)
 
 // close_self: the agent ends itself, as lasso's close_agent ends any agent. It
@@ -417,6 +473,9 @@ const BY_HAND = `In a shell: hc run --bg --no-parent --rm sh -c 'hc kill "$1"; h
 
 async function onToolList(_$: EngineInterface, e: any, next: any) {
   const listed = await next(e)
+  if (listed?.value?.some((one: { name: string }) => String(one.name).startsWith(CHAT_TOOLS))) {
+    chat = true
+  }
   if (!local || listed?.value === undefined) return listed
   const names = new Set(listed.value.map((one: { name: string }) => one.name))
   const own = [CLOSE_SELF, ...ASK_TOOLS].filter((one) => !names.has(one.name))
@@ -502,10 +561,13 @@ async function onOpenFile($: EngineInterface, e: any) {
   }
 }
 
+const CHAT_TOOLS = "mcp__lasso-chat__"
+
 /** A deferred channel tool is not called: lasso's (`mcp__lasso-chat__*`) stay in the prompt's own list. */
 async function onToolDescribe(_$: EngineInterface, e: any, next: any) {
   const described = await next(e)
-  return typeof e.tool === "string" && e.tool.startsWith("mcp__lasso-chat__")
+  if (typeof e.tool === "string" && e.tool.startsWith(CHAT_TOOLS)) chat = true
+  return typeof e.tool === "string" && e.tool.startsWith(CHAT_TOOLS)
     ? { ...described, isDeferred: false }
     : described
 }
@@ -569,6 +631,7 @@ async function onPaneClose($: EngineInterface, e: any, next: any) {
 
 async function onSessionStart($: EngineInterface, e: any, next: any) {
   title = ""
+  chat = false
   connectorDownAt = 0
   local = await localLasso($).catch(() => null)
   if (local) await $.tool.register(OPEN_FILE).catch(() => {})
@@ -590,4 +653,5 @@ export const register: Register = (on) => {
   // A guard that fails is skipped and the dialog goes on in the terminal alone.
   on("tool.call", { tool: "AskUserQuestion" }, onAskUserQuestion)
   on("tool.check", onToolCheck)
+  on("classic.Stop", onStop)
 }

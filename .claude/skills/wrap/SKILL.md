@@ -62,4 +62,4 @@ From this checkout, now equal to main: `scripts/deploy.sh`. Confirm `systemctl s
 
 ## 6. Release the lock and close
 
-Release the lock and tell anyone queued on it. Report the version, the release URL and the deploy time. Close yourself (`close_self`) only when the person asked for a wrap that ends the agent.
+Release the lock and tell anyone queued on it. Report the version, the release URL and the deploy time. Then close yourself (`close_self`), always: a wrap ends the agent. Stay open only when the person said to, in this conversation or a standing instruction.
