@@ -789,7 +789,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             argv,
             cwd,
             labels,
-            // Its terminal outlives the agent: ctrl+c leaves a prompt for `claude -c` or `omp -c`.
+            // Its terminal outlives the program: Claude Code closed with ctrl+c is marked done (exits.ts), omp leaves a prompt for `omp -c`.
             stay: true,
             ...(machine === null ? {} : { on: machine }),
             ...(Object.keys(env).length > 0 ? { env } : {}),

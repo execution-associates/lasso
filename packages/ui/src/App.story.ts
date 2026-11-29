@@ -274,6 +274,8 @@ describe("the app", () => {
           statusMs: 1,
         })
         s.send(AppMessage.ChangedFleet({ fleet: fleetOf(trust) }))
+        // t1 left the fleet: it may be in Done now (lasso marks one whose Claude Code exited).
+        s.resolve(LoadParked, Component.noop)
         s.send(AppMessage.PressedYes())
         s.expectHas(TrustFolder)
         s.resolve(TrustFolder, Component.noop)
