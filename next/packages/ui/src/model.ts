@@ -76,7 +76,14 @@ export const AppModel = Schema.Struct({
   /** The agent whose Close waits for a second word, because it has terminals beside it or changes in its worktree. */
   confirm: Schema.NullOr(Schema.String),
   /** The agent being renamed, by id, and the title typed so far. */
-  renaming: Schema.NullOr(Schema.Struct({ id: Schema.String, draft: Schema.String })),
+  /** A rename under way: in a dialog (the rail's Rename…), or in place in a header's title. */
+  renaming: Schema.NullOr(
+    Schema.Struct({
+      id: Schema.String,
+      draft: Schema.String,
+      inline: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
   /** The turn of each terminal the person has looked at, as the server last said. */
   seen: Schema.Record(Schema.String, Schema.Number),
   /** Marks on their way to the server; a card they hide comes back if one fails. */

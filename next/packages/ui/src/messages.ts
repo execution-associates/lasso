@@ -217,6 +217,8 @@ export const AppMessage = UiSchema.TaggedEnum({
 
   // Splits: an agent's child terminals beside it.
   ClickedSplit: { id: Schema.String },
+  /** A double or right click on an agent's title: rename it in place. */
+  StartedRename: { id: Schema.String },
   PressedSplit: {},
   ClosedChild: { address: Schema.String },
   StartedDrag: { id: Schema.String, horizontal: Schema.Boolean },

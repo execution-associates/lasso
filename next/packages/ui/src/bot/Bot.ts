@@ -515,33 +515,35 @@ export const BotPage = Html.component({
           tab === "threads" &&
             hasInbox &&
             Button(h, {
+              kind: "icon",
               icon: "threads",
-              label: narrow ? undefined : "Threads",
               ariaLabel: "Threads",
               pressed: threadsOpen,
               hook: "toggle threads-toggle lg:hidden",
             })
+              .attr("title", "Threads")
               .attr("aria-expanded", threadsOpen ? "true" : "false")
               .on("click", BotPageMessage.ClickedToggleThreads()),
           h.props.remote !== null && !folded.includes("remote") && RemoteLink(h, h.props.remote),
           !folded.includes("run") &&
             (stopped
               ? Button(h, {
-                  kind: "primary",
-                  label: state === "starting" || model.starting ? "Starting" : "Start",
+                  kind: "icon",
+                  icon: "start",
+                  hook: "bot-start",
+                  ariaLabel: state === "starting" || model.starting ? "Starting" : "Start",
                 })
+                  .attr("title", state === "starting" || model.starting ? "Starting" : "Start")
                   .disabled(state === "starting" || model.starting)
                   .on("click", BotPageMessage.ClickedStart())
-              : Button(h, { label: "Stop" }).on(
-                  "click",
-                  BotPageMessage.ClickedRun({ run: "stop" }),
-                )),
+              : Button(h, { kind: "icon", icon: "stop", hook: "bot-stop", ariaLabel: "Stop" })
+                  .attr("title", "Stop")
+                  .on("click", BotPageMessage.ClickedRun({ run: "stop" }))),
           !stopped &&
             !folded.includes("restart") &&
-            Button(h, { label: "Restart" }).on(
-              "click",
-              BotPageMessage.ClickedRun({ run: "restart" }),
-            ),
+            Button(h, { kind: "icon", icon: "restart", hook: "bot-restart", ariaLabel: "Restart" })
+              .attr("title", "Restart")
+              .on("click", BotPageMessage.ClickedRun({ run: "restart" })),
           ButtonLink(h, href(botRoute(name, "setup")), {
             kind: "icon",
             icon: "gear",

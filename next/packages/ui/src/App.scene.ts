@@ -1,4 +1,5 @@
 import { NearTop } from "./agent/Chat.ts"
+import { FocusAndSelect } from "./ui/HeaderBar.ts"
 import { Component } from "@effect/ui"
 import { ModPanes } from "./agent/ModPanes.ts"
 import { PaintChrome } from "./shell/chrome.ts"
@@ -21,6 +22,7 @@ import {
   LoadUiState,
   LoadSeen,
   LoadTranscript,
+  RenameTerminal,
   LoadUsage,
   MarkSeen,
   SaveUiState,
@@ -128,6 +130,50 @@ describe("the app on screen", () => {
           s.resolve(LoadChanges, Component.noop)
         if (s.pending.some((run) => run.command.name === LoadTranscript.name))
           s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: true }))
+      }),
+  )
+
+  it.effect(
+    "an agent's header: every action an icon, no ⋯ when they fit, and its title renamed in place",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene(agentRoute("t1"))
+        s.subscription(
+          'fleet:"live"',
+          AppMessage.ChangedFleet({
+            fleet: fleetOf(
+              terminal("t1", { title: "Login fix", program: "claude", labels: lassos }),
+            ),
+          }),
+        )
+        if (s.pending.some((run) => run.command.name === MarkSeen.name))
+          s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 0 }))
+        if (s.pending.some((run) => run.command.name === LoadChanges.name))
+          s.resolve(LoadChanges, Component.noop)
+        if (s.pending.some((run) => run.command.name === LoadTranscript.name))
+          s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
+        // The rail's row has its own ⋯; the header adds none while its icons fit.
+        s.expect(HtmlLocator.role("button", { name: "More for Login fix" }))
+          .toHaveCount(1)
+          .expect(HtmlLocator.role("button", { name: "Close" }))
+          .toExist()
+          .expect(HtmlLocator.role("button", { name: "Split" }))
+          .toExist()
+        s.fire(HtmlLocator.role("heading", { name: "Login fix" }), "dblclick").expectMount(
+          FocusAndSelect(),
+        )
+        s.expect(HtmlLocator.role("textbox", { name: "New name" })).toHaveValue("Login fix")
+        s.type(HtmlLocator.role("textbox", { name: "New name" }), "Login fix, round two")
+        s.keydown(HtmlLocator.role("textbox", { name: "New name" }), "Enter").expectExact(
+          RenameTerminal,
+        )
+        assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+          terminal: "t1",
+          title: "Login fix, round two",
+        })
+        s.resolve(RenameTerminal, Component.noop)
+        // Saved: the title is a heading again.
+        s.expect(HtmlLocator.role("textbox", { name: "New name" })).toBeAbsent()
       }),
   )
 

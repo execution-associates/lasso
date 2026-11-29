@@ -430,23 +430,35 @@ const menuItemsOf = (
           ? agentOverflow(model, terminal).flatMap((one) =>
               one === "remote"
                 ? claudeLink(model.remote[terminal.address])
-                : one === "changes"
-                  ? [
-                      {
-                        id: "changes",
-                        label:
-                          here.kind === "agent" && here.tab === "changes"
-                            ? "Hide changes"
-                            : "Changes",
-                        danger: false,
-                      },
-                    ]
-                  : [{ id: "split", label: "Split", danger: false }],
+                : one === "park"
+                  ? [{ id: "park", label: "Park", danger: false, apart: true }]
+                  : one === "close"
+                    ? [{ id: "close", label: "Close", danger: true }]
+                    : one === "changes"
+                      ? [
+                          {
+                            id: "changes",
+                            label:
+                              here.kind === "agent" && here.tab === "changes"
+                                ? "Hide changes"
+                                : "Changes",
+                            danger: false,
+                          },
+                        ]
+                      : [{ id: "split", label: "Split", danger: false }],
             )
           : []),
-        { id: "rename", label: "Rename…", danger: false },
-        ...(parkable(terminal) ? [{ id: "park", label: "Park", danger: false, apart: true }] : []),
-        { id: "close", label: "Close", danger: true, apart: !parkable(terminal) },
+        // A row's right click renames, parks and closes; the header has these as
+        // its title and icons, and its ⋯ only what folded.
+        ...(onPage
+          ? []
+          : [
+              { id: "rename", label: "Rename…", danger: false },
+              ...(parkable(terminal)
+                ? [{ id: "park", label: "Park", danger: false, apart: true }]
+                : []),
+              { id: "close", label: "Close", danger: true, apart: !parkable(terminal) },
+            ]),
       ],
     }
   }
@@ -1126,6 +1138,15 @@ export const App = Html.component({
         return close(message.id, true, "keep")
       case "CancelledConfirm":
         return $.set({ ...model, confirm: null })
+      case "StartedRename": {
+        const terminal = agentById(world, message.id)
+        return terminal
+          ? $.set({
+              ...model,
+              renaming: { id: message.id, draft: titleOf(terminal), inline: true },
+            })
+          : model
+      }
       case "TypedRename":
         return model.renaming
           ? $.set({ ...model, renaming: { ...model.renaming, draft: message.text } })
@@ -2742,7 +2763,7 @@ export const App = Html.component({
           }),
         Modal(h, {
           key: "rename",
-          open: renaming !== undefined,
+          open: renaming !== undefined && model.renaming?.inline !== true,
           onClose: AppMessage.CancelledRename(),
           popupClass: "rename w-field p-6",
           content: (dialog) =>
