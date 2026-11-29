@@ -21,6 +21,7 @@ import { refuse } from "./guard.ts"
 import { fromLoginShell } from "./launch.ts"
 import { ModPlugin } from "./modplugin.ts"
 import { serveLlm } from "./llm/gateway.ts"
+import { Lease } from "./lease.ts"
 import { Namer } from "./naming.ts"
 import { mcpAdmitted, serveMcp } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
@@ -141,6 +142,11 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
 }
 
 const store = openStore()
+// The once-only work (lease.ts) runs in whichever lasso on this database holds
+// the runner lease; LASSO_RUNNER=0 (a dev server beside production) never takes it.
+const runsLoops = process.env.LASSO_RUNNER !== "0"
+const runner = new Lease(store, "runner", 30_000, runsLoops)
+runner.hold()
 // Model profiles are lasso's own (profiles.ts): those an older models.json
 // kept move here once, and the file keeps only the mod's subagent types.
 {
@@ -173,6 +179,7 @@ const browserManager = new BrowserManager(browserStore, {
 const cdpDeps = { store: browserStore, manager: browserManager, tokens: browserTokens }
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
+    runner.release()
     void browserManager.stopAll().finally(() => process.exit(0))
   })
 }
@@ -185,6 +192,8 @@ const chat: Chat = new Chat({
   // The admin's devices choose by kind; a bot's ask is `bot_ask`.
   deviceAccepts: (deviceId, payload): boolean => adminPush.accepts(deviceId, payload),
   log: (line) => console.log(line),
+  // Chat's loops hold their own lock; a process that never runs loops starts no timer.
+  ...(runsLoops ? {} : { runnerTickMs: 0 }),
 })
 const adminPush: AdminPush = new AdminPush(chat)
 const parkedAgents = new ParkedAgents(store)
@@ -285,8 +294,11 @@ const bots = new Bots(store, {
     return handed[0] ? { LASSO_BROWSER_URL: handed[0].url } : {}
   },
 })
-// The supervisor: every five seconds, start whatever should be running.
-setInterval(() => void bots.tick(), 5000)
+// The supervisor: every five seconds, start whatever should be running, in
+// the one process holding the runner lease.
+setInterval(() => {
+  if (runner.hold()) void bots.tick()
+}, 5000)
 
 /**
  * `lasso-chat-relay`, which a bot's `.mcp.json` runs: `LASSO_RELAY`, else beside a
@@ -441,7 +453,9 @@ fleet.watch((current) => {
 
 // The admin's notifications from herdr-core's status: a question, a
 // permission request, finished work, each to the devices that chose it.
-const agentNotices = new AgentNotices((kind, notice) => adminPush.send(kind, notice))
+const agentNotices = new AgentNotices((kind, notice) =>
+  runner.held() ? adminPush.send(kind, notice) : Promise.resolve(0),
+)
 fleet.watch((current) => agentNotices.observe(current))
 
 // A worktree lasso made is a copy of a repository the person chose to start an
@@ -449,6 +463,8 @@ fleet.watch((current) => agentNotices.observe(current))
 // In any other folder the dialog waits for the person.
 const trustTries = new Map<string, number>()
 fleet.watch((current) => {
+  // One process presses the key, or the dialog gets it twice.
+  if (!runner.held()) return
   for (const terminal of current.terminals) {
     const tries = trustTries.get(terminal.address) ?? 0
     if (
