@@ -106,6 +106,8 @@ test("devices: added from a subscription, listed without their endpoint, kinds c
     agent_permission: false,
     bot_ask: false,
     agent_done: true,
+    bot_down: false,
+    bot_recovered: false,
   })
   expect((await w.http("PUT", `push/devices/${device.id}`, { kinds: { loud: true } })).status).toBe(
     400,

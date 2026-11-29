@@ -5,6 +5,7 @@ import { Database } from "bun:sqlite"
 import { mkdirSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { ensureAlertSchema } from "./alerts.ts"
 
 export const stateDir = (): string =>
   process.env.LASSO_STATE_DIR ?? join(homedir(), ".lasso", "next")
@@ -54,6 +55,8 @@ export function openStore(path?: string): Database {
       // Already there.
     }
   }
+  // Liveness alerts' tables, and the bots' hold and alerts columns (alerts.ts).
+  ensureAlertSchema(db)
   // A bot's chat channel is lasso-chat; one saved under its former name follows.
   db.exec("UPDATE bots SET channel = 'lasso-chat' WHERE channel = 'parley'")
   db.exec(

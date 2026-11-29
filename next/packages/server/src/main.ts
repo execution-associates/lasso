@@ -22,6 +22,8 @@ import { fromLoginShell, programEnv } from "./launch.ts"
 import { ModPlugin } from "./modplugin.ts"
 import { serveLlm } from "./llm/gateway.ts"
 import { Lease } from "./lease.ts"
+import { Alerts } from "./alerts.ts"
+import { alertActions } from "./api-alerts.ts"
 import { Namer } from "./naming.ts"
 import { ThreadNamer, threadNamingActions } from "./thread-naming.ts"
 import { mcpAdmitted, serveMcp } from "./mcp.ts"
@@ -326,10 +328,23 @@ const bots = new Bots(store, {
     return handed[0] ? { LASSO_BROWSER_URL: handed[0].url } : {}
   },
 })
-// The supervisor: every five seconds, start whatever should be running, in
-// the one process holding the runner lease.
+// Bot liveness (alerts.ts): judged, alerted and heartbeaten only by the
+// runner lease's holder; every lasso on the database reads the stored result.
+const alerts = new Alerts({
+  db: store,
+  keyFile: join(stateDir(), "alert-secrets.key"),
+  fleet: () => fleet.snapshot(),
+  launchedAt: (name) => bots.launchedAt(name),
+  launchError: (name) => bots.launchError(name),
+  push: (kind, notice) => adminPush.send(kind, notice),
+  log: (line) => console.log(line),
+})
+// The supervisor: every five seconds, start whatever should be running and
+// judge every bot, in the one process holding the runner lease.
 setInterval(() => {
-  if (runner.hold()) void bots.tick()
+  if (!runner.hold()) return
+  void bots.tick()
+  void alerts.tick().catch((error: unknown) => console.log(`alerts: ${error}`))
 }, 5000)
 
 /**
@@ -464,6 +479,7 @@ const placeOf = (address: string) => {
 }
 const actions = [
   ...lassoActions(deps),
+  ...alertActions(alerts),
   ...fileActions({
     files,
     terminalAt: placeOf,
