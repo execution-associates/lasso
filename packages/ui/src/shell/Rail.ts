@@ -17,6 +17,7 @@ import {
   needsCount,
   pinnedApart,
   statusLine,
+  markOf,
   rowTitleOf,
   byMachine,
   byPriority,
@@ -116,7 +117,7 @@ export const AgentRow = (
   const row = Row(h, {
     key: terminal.address,
     href: href(agentRoute(id)),
-    mark: Mark(h, kind),
+    mark: Mark(h, kind === "terminal" ? kind : markOf(terminal, model.seen)),
     title:
       (kids.length > 0 && !open) || project !== "" || pinned
         ? h.span.class("flex min-w-0 items-baseline gap-2").children(
