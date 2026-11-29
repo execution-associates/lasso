@@ -3,9 +3,9 @@
 // sections the server does not serve yet. Functions marked OWED call an
 // endpoint the server will have; until it does they answer `absent` (a 404)
 // and the section says "not available yet".
-import { BotEnvEntry, BotMcpServer, BotSpec } from "@lasso/protocol"
+import { BotConnection, BotEnvEntry, BotMcpServer, BotSpec } from "@lasso/protocol"
 
-export { BotEnvEntry, BotMcpServer }
+export { BotConnection, BotEnvEntry, BotMcpServer }
 import { Schema } from "effect"
 import { type Answer, request } from "../api.ts"
 import { BotsAnswer } from "../domain/chat.ts"
@@ -147,6 +147,18 @@ export const fixAccess = (name: string) => call(ignore)("POST", `${bot(name)}/pe
 // ------------------------------------------------------------ MCP servers
 
 /** GET /api/bots/:name/mcp (list_bot_mcp_servers) -> {servers: BotMcpServer[]}: its folder's `.mcp.json`. */
+/**
+ * GET /api/bots/:name/connections -> {connections}: its servers sorted into
+ * channels (launched as one, or able to be) and tool servers, each with
+ * whether it runs now.
+ */
+export const loadConnections = (name: string) =>
+  call(
+    (body) =>
+      Schema.decodeUnknownSync(Schema.Struct({ connections: Schema.Array(BotConnection) }))(body)
+        .connections,
+  )("GET", `${bot(name)}/connections`)
+
 export const loadMcp = (name: string) =>
   call(
     (body) =>

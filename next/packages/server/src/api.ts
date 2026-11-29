@@ -37,6 +37,7 @@ import { cdpAddress } from "./cdp.ts"
 import { agentBrowserConfig, agentBrowsersNote, browserNote } from "./handoff.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
 import { type TerminalDeps, terminalActions } from "./api-terminals.ts"
+import { classify, probe, sourcesOf } from "./botchannels.ts"
 import { listServers, referencesIn, removeServer, setServer } from "./botmcp.ts"
 import { type BotFolder, localFolder, remoteFolder } from "./folder.ts"
 import type { Bots } from "./bots.ts"
@@ -283,8 +284,16 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     machine: optional(S.NullOr(S.String)),
     model: optional(S.NullOr(S.String)),
     profile: optional(S.NullOr(S.String)),
-    channel: optional(S.NullOr(S.String)),
-    channels: optional(S.Array(S.String)),
+    channel: optional(
+      S.NullOr(S.String).annotate({
+        description: `Its main channel: a server of its .mcp.json, ${chatServer} once it is connected to lasso's chat (connect_bot sets it). Launched as a channel while set; null for none.`,
+      }),
+    ),
+    channels: optional(
+      S.Array(S.String).annotate({
+        description: `Every server of its .mcp.json that its launch passes to Claude Code as a CHANNEL (--dangerously-load-development-channels server:<name>), as names. A channel is a server declaring the claude/channel capability that pushes messages INTO the session: people and jobs reach the bot through it (WhatsApp, mail, a Mattermost bridge) and the bot answers with its tools. A server of its .mcp.json left out of this list is a plain tool server: the bot can call its tools, but nothing reaches the bot through it, even if it could be a channel. Read lists include \`channel\`; giving a list replaces the others, and \`channel\` stays launched unless set to null. list_bot_connections shows which servers declare the capability. Reaches the session at its next start (restart_bot).`,
+      }),
+    ),
     args: optional(S.Array(S.String)),
     autostart: optional(S.Boolean),
     ownMcpOnly: optional(S.Boolean),
@@ -298,7 +307,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       Object.entries(input).filter(([, value]) => value !== undefined),
     ) as BotInput
     if (merge && !known) throw new ActionError("no such bot", 404)
-    const { held: _h, terminal: _t, status: _s, error: _e, ...stored } = known ?? ({} as Bot)
+    const { held: _h, terminal: _t, status: _s, error: _e, ...listed } = known ?? ({} as Bot)
+    // A listed bot's channels include its main one; merge over the stored
+    // others, so a channel set to null is no longer launched.
+    const stored = known ? { ...listed, channels: bots.spec(input.name).channels ?? [] } : listed
     return bots.save(merge ? { ...stored, ...defined } : defined)
   }
 
@@ -1313,7 +1325,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     }),
     action({
       name: "get_bot",
-      description: "One bot, as list_bots shows it.",
+      description:
+        "One bot, as list_bots shows it: its settings, including `channels`, every server its launch passes to Claude Code as a channel (servers that push messages into its session: lasso-chat, WhatsApp, mail…), while every other server of its .mcp.json only offers tools. list_bot_connections sorts its servers into channels and tool servers, with whether each runs now.",
       method: "GET",
       path: "bots/:name",
       input: S.Struct({ name: S.String }),
@@ -1331,7 +1344,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "update_bot",
       description:
-        "Change some of a bot's settings; what is not given stays. A change reaches its session at its next start (restart_bot).",
+        "Change some of a bot's settings; what is not given stays. To make a server of its .mcp.json a channel (it pushes messages into the session) give `channels` with its name; leave a name out and that server is only a tool server. A change reaches its session at its next start (restart_bot).",
       method: "PATCH",
       path: "bots/:name",
       input: S.Struct({ ...botFields, name: S.String }),
@@ -1443,6 +1456,32 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       path: "bots/:name/mcp",
       input: S.Struct({ name: S.String }),
       run: async ({ name }) => ({ servers: await listServers(folderOf(name)) }),
+    }),
+    action({
+      name: "list_bot_connections",
+      description:
+        "A bot's MCP servers sorted into CHANNELS and TOOL servers. A channel is launched as one (its `channel`/`channels`) and declares claude/channel: it pushes messages into the session, so people and jobs reach the bot through it. A tool server only offers tools the bot calls. Each says whether its launch names it (launched), whether its source declares the capability (declared, absent, unknown: read from its script where .mcp.json names one by path), what a channel carries, whether its process runs under the session now (up, down, null when stopped or unknown) and a note, such as a server that can be a channel but is off.",
+      method: "GET",
+      path: "bots/:name/connections",
+      input: S.Struct({ name: S.String }),
+      run: async ({ name }) => {
+        const bot = bots.get(name)
+        const folder = folderOf(name)
+        const servers = await listServers(folder)
+        const looked = await probe(folder, servers.flatMap(sourcesOf))
+        let chatAge: number | null = null
+        try {
+          const seen = deps.store
+            .query<{ channel_seen_at: number | null }, [string]>(
+              "SELECT channel_seen_at FROM chat_bots WHERE name = ?",
+            )
+            .get(name)?.channel_seen_at
+          if (typeof seen === "number") chatAge = Math.max(0, Date.now() - seen)
+        } catch {}
+        return {
+          connections: classify(bot, servers, looked, bot.terminal !== null, chatAge),
+        }
+      },
     }),
     action({
       name: "set_bot_mcp_server",

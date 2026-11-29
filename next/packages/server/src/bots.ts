@@ -160,8 +160,11 @@ export class Bots {
     const fleet = this.core.fleet()
     return rows.map((row) => {
       const terminal = this.terminalOf(row.name, row.machine, fleet)
+      const spec = specOf(row)
       return {
-        ...specOf(row),
+        ...spec,
+        // Every channel its launch passes, its main one first.
+        channels: channelsOf(spec),
         held: row.held === 1,
         terminal: terminal?.address ?? null,
         status: terminal?.status ?? null,
@@ -232,7 +235,10 @@ export class Bots {
     if (channel !== null && !channelRule.test(channel)) {
       throw new BotError("the channel is the name of a server in the bot's .mcp.json", 400)
     }
-    const channels = (Array.isArray(input.channels) ? input.channels : []).map(String)
+    // Read lists carry the main channel too; it is kept once, as `channel`.
+    const channels = [
+      ...new Set((Array.isArray(input.channels) ? input.channels : []).map(String)),
+    ].filter((one) => one !== channel)
     if (channels.some((one) => !channelRule.test(one))) {
       throw new BotError("a channel is the name of a server in the bot's .mcp.json", 400)
     }

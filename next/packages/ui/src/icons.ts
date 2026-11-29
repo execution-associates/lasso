@@ -34,6 +34,7 @@ import {
   Moon,
   PanelRight,
   Plug,
+  Radio,
   Rows2,
   Search,
   Settings,
@@ -98,6 +99,8 @@ const icons = {
   "tool-todos": ListTodo,
   "tool-mcp": Plug,
   "tool-other": Wrench,
+  channel: Radio,
+  tools: Wrench,
 } as const
 
 export type IconName = keyof typeof icons

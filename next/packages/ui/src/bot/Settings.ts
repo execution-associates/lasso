@@ -21,7 +21,8 @@ import { Loading } from "../ui/Loading.ts"
 import { deleteBot, restartBot, saveBot, specOf, startBot, stopBot } from "./client.ts"
 import { Mark } from "./parts.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
-import { BotEnv, BotMcp, BotPeople, BotSkills } from "./Sections.ts"
+import { BotConnections } from "./Connections.ts"
+import { BotEnv, BotPeople, BotSkills } from "./Sections.ts"
 
 export const SettingsTab = Schema.Literals([
   "general",
@@ -61,6 +62,8 @@ const Draft = Schema.Struct({
   args: Schema.String,
   ownMcpOnly: Schema.Boolean,
   autostart: Schema.Boolean,
+  /** Every server its launch passes as a channel, its main one included. */
+  channels: Schema.Array(Schema.String),
 })
 export type Draft = typeof Draft.Type
 
@@ -89,6 +92,7 @@ export const draftOf = (bot: Bot): Draft => {
     args: mode.rest.join("\n"),
     ownMcpOnly: bot.ownMcpOnly,
     autostart: bot.autostart,
+    channels: [...new Set([...(bot.channel ? [bot.channel] : []), ...(bot.channels ?? [])])],
   }
 }
 
@@ -108,6 +112,9 @@ export const specWith = (bot: Bot, draft: Draft): BotSpec => ({
   ],
   ownMcpOnly: draft.ownMcpOnly,
   autostart: draft.autostart,
+  // Its main channel stays while it is launched; the rest are `channels`.
+  channel: bot.channel !== null && draft.channels.includes(bot.channel) ? bot.channel : null,
+  channels: draft.channels.filter((one) => one !== bot.channel),
 })
 
 const same = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b)
@@ -120,6 +127,7 @@ export const BotSettingsMessage = UiSchema.TaggedEnum({
   },
   ToggledOwnMcp: {},
   ToggledAutostart: {},
+  ToggledChannel: { server: Schema.String },
   ClickedSave: { restart: Schema.Boolean },
   CompletedSave: { restart: Schema.Boolean, reason: Schema.NullOr(Schema.String) },
   ClickedDelete: {},
@@ -321,6 +329,15 @@ export const BotSettings = Html.component({
       $.evolve({ draft: (draft) => ({ ...draft, ownMcpOnly: !draft.ownMcpOnly }) }),
     ToggledAutostart: ($) =>
       $.evolve({ draft: (draft) => ({ ...draft, autostart: !draft.autostart }) }),
+    ToggledChannel: ($, { server }) =>
+      $.evolve({
+        draft: (draft) => ({
+          ...draft,
+          channels: draft.channels.includes(server)
+            ? draft.channels.filter((one) => one !== server)
+            : [...draft.channels, server],
+        }),
+      }),
     ClickedSave: ($, { restart }) =>
       $.model.saving || same($.model.draft, $.model.base)
         ? $.model
@@ -527,32 +544,27 @@ export const BotSettings = Html.component({
           ),
         ),
         section(
-          "lasso's chat",
-          h.props.chat === "absent"
-            ? h.p.class("text-13 text-muted").children("This lasso has no chat for bots.")
-            : h.props.connected
-              ? h.p
-                  .class("text-13 text-ink")
-                  .children("Connected: people and jobs reach it through lasso-chat.")
-              : h.div
-                  .class("flex flex-wrap items-center gap-3")
-                  .children(
-                    h.span.class("text-13 text-muted").children("Not connected yet."),
-                    Button(h, { label: "Connect it to lasso's chat" }).on(
-                      "click",
-                      M.ClickedConnect(),
-                    ),
-                  ),
-        ),
-        section(
-          "MCP servers",
+          "Channels and tools",
+          BotConnections(h, {
+            key: name,
+            props: {
+              bot: name,
+              launched: draft.channels,
+              running,
+              chat: h.props.chat,
+              connected: h.props.connected,
+            },
+            onEmit: {
+              ToggledChannel: ({ server }) => M.ToggledChannel({ server }),
+              RequestedConnect: () => M.ClickedConnect(),
+            },
+          }),
           Switch(h, {
             on: draft.ownMcpOnly,
-            label: "Own MCP servers only",
-            hint: "Load only the servers in its folder's .mcp.json, not every connector you have.",
+            label: "Only these servers (strict)",
+            hint: "Off, it also gets your claude.ai connectors and user-level MCP servers.",
             message: M.ToggledOwnMcp(),
           }),
-          BotMcp(h, { key: name, props: { bot: name } }),
         ),
         section(
           "Browsers",
@@ -601,6 +613,12 @@ export const BotSettings = Html.component({
               .children(
                 [
                   "claude",
+                  ...(draft.channels.length > 0
+                    ? [
+                        "--dangerously-load-development-channels",
+                        ...draft.channels.map((one) => `server:${one}`),
+                      ]
+                    : []),
                   ...specWith(bot, draft).args,
                   ...(draft.ownMcpOnly ? ["--strict-mcp-config"] : []),
                 ].join(" "),
