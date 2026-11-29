@@ -5,7 +5,7 @@
 // where the row keeps room for them so nothing runs under them. 30px with one
 // line and 46px with two (44 and 56 on a phone); a child terminal is 28px and
 // starts at its parent's title.
-import type { View } from "@effect/ui"
+import type { Renderer, View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { cx } from "./cx.ts"
 
@@ -30,6 +30,20 @@ export interface RowOptions<M> {
   /** Names for tests and hooks; no style. */
   readonly hook?: string
   readonly context?: (x: number, y: number) => M
+  /** A row the person can move in its list: Alt+↑/↓ on its link, and how a drag shows it. */
+  readonly movable?: Movable<M>
+}
+
+/** What a row that can be moved in its list needs. */
+export interface Movable<M> {
+  /** Its link, for focus to follow it as it moves and to measure it for a drag. */
+  readonly ref: Renderer.Ref<HTMLAnchorElement>
+  /** Alt+↑ (-1) or Alt+↓ (1). */
+  readonly move: (by: -1 | 1) => M
+  /** The row being dragged: lifted off the list. */
+  readonly lifted?: boolean
+  /** Where it would land shows as a line: above this row, or below it (the last). */
+  readonly drop?: "before" | "after" | undefined
 }
 
 export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
@@ -88,20 +102,47 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
           .children(o.second)
       : false,
   ]
-  const link = o.href
+  const anchor = o.href
     ? h.a
-        .class(linkClass)
+        .class(linkClass, o.movable && "select-none")
         .attr("href", o.href)
         .attr("aria-current", o.here ? "page" : undefined)
         .attr("title", o.titleText)
         .children(...cells)
+    : undefined
+  const movable = o.movable
+  const link = anchor
+    ? movable
+      ? anchor
+          .ref(movable.ref)
+          // A link's own drag (its address) would take the press from the list's.
+          .attr("draggable", "false")
+          .attr("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown")
+          .on(
+            "keydown",
+            ({ key, alt, ctrl, meta, shift }) =>
+              alt && !ctrl && !meta && !shift && (key === "ArrowUp" || key === "ArrowDown")
+                ? movable.move(key === "ArrowUp" ? -1 : 1)
+                : undefined,
+            { preventDefault: true },
+          )
+      : anchor
     : h.div
         .class(linkClass)
         .attr("title", o.titleText)
         .children(...cells)
   const li = h.li
     .key(o.key)
-    .class("row", o.hook ?? false, "group/row relative")
+    .class(
+      "row",
+      o.hook ?? false,
+      "group/row relative",
+      o.movable?.lifted && "row-lifted opacity-50",
+      o.movable?.drop === "before" &&
+        "row-drop-before before:absolute before:inset-x-2 before:-top-px before:z-1 before:border-t-2 before:border-accent",
+      o.movable?.drop === "after" &&
+        "row-drop-after after:absolute after:inset-x-2 after:-bottom-px after:z-1 after:border-t-2 after:border-accent",
+    )
     .children(
       link,
       gutter && typeof o.gutter === "object"

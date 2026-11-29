@@ -69,6 +69,9 @@ export const markSeen = (terminal: string, turn: number) =>
 
 const botsOf = Schema.decodeUnknownSync(Schema.Struct({ bots: Schema.Array(Bot) }))
 export const loadBots = () => read((body) => botsOf(body).bots)("GET", "/api/bots")
+/** Stores the bots' order for every device (reorder_bots); answers the bots in it. */
+export const reorderBots = (names: ReadonlyArray<string>) =>
+  read((body) => botsOf(body).bots)("PUT", "/api/bot-order", { names })
 
 const parkedOf = Schema.decodeUnknownSync(Schema.Struct({ parked: Schema.Array(Parked) }))
 export const loadParked = () => read((body) => parkedOf(body).parked)("GET", "/api/parked")

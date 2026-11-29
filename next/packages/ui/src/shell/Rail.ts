@@ -1,7 +1,7 @@
 import { GroupName, Kicker } from "../ui/Kicker.ts"
 import type { View } from "@effect/ui"
 import { Icon, modeIcon } from "../icons.ts"
-import type { Html } from "@effect/ui/html"
+import { Html } from "@effect/ui/html"
 import type { Bot, Terminal } from "@lasso/protocol"
 import { openAsks } from "../domain/chat.ts"
 import {
@@ -23,6 +23,7 @@ import {
   shells,
   unreadOf,
 } from "../domain/fleet.ts"
+import { dropOf } from "../domain/botOrder.ts"
 import { ago, elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
@@ -336,21 +337,48 @@ export const AgentOrderToggle = (h: Html.H<AppMessage>, model: AppModel) =>
     .on("click", AppMessage.ToggledAgentOrder())
     .children(model.agentOrder)
 
-/** The bots: name, state, unread count; one that asks shows its ask beneath. */
+/** A bot row's link, one per list and bot: focus follows it as it moves, and a drag measures it. */
+export const botLink = Html.ref("Rail.botLink", "a")
+export const botLinkAt = (inset: string, name: string) => botLink.at(`${inset}:${name}`)
+
+/** The grip in a bot row's gutter: what a touch drags (the rest of the row scrolls the list). */
+const Grip = (h: Html.H<AppMessage>, name: string, inset: Inset) =>
+  h.span
+    .class(
+      "row-grip grid h-control w-gutter cursor-grab touch-none place-items-center text-muted",
+      "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100",
+    )
+    .attr("aria-hidden", "true")
+    .attr("title", "Drag to reorder · Alt+↑/↓")
+    .on("pointerdown", ({ button, y }) =>
+      button === 0 ? AppMessage.PressedBotRow({ name, inset, y }) : undefined,
+    )
+    .children(h.span.class("row-grip-dots font-mono text-11 leading-none").children("⋮⋮"))
+
+/**
+ * The bots, in the order the person put them in (dragged, or Alt+↑/↓ on a
+ * row), kept by lasso for every device: name, state, unread count; one that
+ * asks shows its ask beneath and its mark, but keeps its place, since a list
+ * that reorders itself would undo the person's own order.
+ */
 export const BotRows = (
   h: Html.H<AppMessage>,
   model: AppModel,
   place: Place,
   inset: Inset = "rail",
-) =>
-  List(
+) => {
+  const drag = model.botDrag !== null && model.botDrag.inset === inset ? model.botDrag : null
+  const drop =
+    drag?.active === true
+      ? dropOf(
+          model.world.bots.map((bot) => bot.name),
+          drag,
+        )
+      : null
+  return List(
     h,
-    { hook: "rows" },
-    // One that asks comes first, stopped or not: its asks wait for the person.
-    ...needsFirst(
-      model.world.bots,
-      (bot) => botState(model.world, bot) === "needs-you" || botAsk(model, bot) !== undefined,
-    ).map((bot) => {
+    { hook: "rows", label: "Bots" },
+    ...model.world.bots.map((bot) => {
       const state = botState(model.world, bot)
       // A stopped bot reads as off: its name and picture dimmed, "stopped" beside it.
       const off = state === "stopped"
@@ -380,14 +408,26 @@ export const BotRows = (
               ? h.span.class("row-time").children("stopped")
               : undefined,
         actions: [More(h, bot.name, target)],
-        gutter: true,
+        gutter: { fold: Grip(h, bot.name, inset) },
         here,
         inset,
         hook: cx(here && "row-here", ask !== undefined && "row-asks"),
         context: contextOf(target),
-      })
+        movable: {
+          ref: botLinkAt(inset, bot.name),
+          move: (by) => AppMessage.MovedBot({ name: bot.name, inset, by }),
+          lifted: drag?.active === true && drag.name === bot.name,
+          drop: drop?.at === bot.name ? drop.side : undefined,
+        },
+      }).on("pointerdown", ({ button, pointerType, y, alt, ctrl, meta, shift }) =>
+        // A mouse or pen drags the whole row; a touch only the grip, so the list still scrolls.
+        button === 0 && pointerType !== "touch" && !alt && !ctrl && !meta && !shift
+          ? AppMessage.PressedBotRow({ name: bot.name, inset, y })
+          : undefined,
+      )
     }),
-  )
+  ).on("pointermove", ({ y }) => (drag !== null ? AppMessage.MovedBotDrag({ y }) : undefined))
+}
 
 /** The parked agents, each with its Resume, which takes the time's place on hover (always on touch). */
 export const ParkedRows = (

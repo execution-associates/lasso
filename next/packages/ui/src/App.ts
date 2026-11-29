@@ -27,6 +27,7 @@ import {
   LoadAppearance,
   LoadAsks,
   LoadBots,
+  SaveBotOrder,
   LoadChanges,
   LoadMachines,
   LoadModels,
@@ -157,7 +158,8 @@ import { ParkedView, parkedAddress, parkedTerminal } from "./agent/Parked.ts"
 import { AgentsList, BotsList } from "./shell/Lists.ts"
 import { RowMenu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
-import { Rail, RailStrip, TabBar } from "./shell/Rail.ts"
+import { botLinkAt, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
+import { dragThreshold, dropOf, inOrder, movedBy } from "./domain/botOrder.ts"
 import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
 import { agentOverflow, botOverflow } from "./shell/header.ts"
@@ -630,6 +632,8 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   inbox: false,
   splits: {},
   focusedPane: null,
+  botDrag: null,
+  botOrder: null,
   drag: null,
   appearance: defaultAppearance,
   appearanceStored: "unknown",
@@ -726,6 +730,14 @@ export const App = Html.component({
       ...model,
       world: { ...world, ...change },
     })
+
+    /** The bots in the person's new order, on screen at once and saved for every device. */
+    const reorderBots = (next: AppModel, order: ReadonlyArray<string>) =>
+      $.set({
+        ...next,
+        botOrder: order,
+        world: { ...next.world, bots: inOrder(next.world.bots, order) },
+      }).run(SaveBotOrder.make({ names: order }))
 
     const leaveIfOn = (ids: ReadonlyArray<string>) => {
       const place = placeOf(model.route)
@@ -1371,7 +1383,13 @@ export const App = Html.component({
       case "FailedMarkSeen":
         return $.set({ ...model, marking: without(model.marking, message.terminal, message.turn) })
       case "LoadedBots":
-        return $.set(withWorld({ bots: message.bots, botsLoaded: true }))
+        return $.set(
+          withWorld({
+            // While the person's new order is being saved, a list read before it keeps it.
+            bots: model.botOrder === null ? message.bots : inOrder(message.bots, model.botOrder),
+            botsLoaded: true,
+          }),
+        )
       case "LoadedParked":
         return $.set(withWorld({ parked: message.parked }))
       case "LoadedProjects":
@@ -2397,6 +2415,84 @@ export const App = Html.component({
       case "ChangedBot":
         return $.run(LoadBots.make())
 
+      // The bots' order: a drag on a row, or Alt+↑/↓ on it.
+      case "PressedBotRow": {
+        if (!world.bots.some((one) => one.name === message.name)) return model
+        return $.set({
+          ...model,
+          botDrag: {
+            name: message.name,
+            inset: message.inset,
+            startY: message.y,
+            y: message.y,
+            active: false,
+            rows: [],
+          },
+        }).run(
+          ...world.bots.map((one) =>
+            HtmlCommand.measure(botLinkAt(message.inset, one.name), (rect) =>
+              rect._tag === "Some"
+                ? AppMessage.MeasuredBotRow({
+                    name: one.name,
+                    top: rect.value.top,
+                    height: rect.value.height,
+                  })
+                : Component.noop,
+            ),
+          ),
+        )
+      }
+      case "MeasuredBotRow": {
+        const drag = model.botDrag
+        if (drag === null) return model
+        const rows = [
+          ...drag.rows.filter((row) => row.name !== message.name),
+          { name: message.name, top: message.top, height: message.height },
+        ]
+        return $.set({ ...model, botDrag: { ...drag, rows } })
+      }
+      case "MovedBotDrag": {
+        const drag = model.botDrag
+        if (drag === null) return model
+        const active = drag.active || Math.abs(message.y - drag.startY) >= dragThreshold
+        return $.set({ ...model, botDrag: { ...drag, y: message.y, active } })
+      }
+      case "ReleasedBotDrag": {
+        const drag = model.botDrag
+        if (drag === null) return model
+        const drop = drag.active
+          ? dropOf(
+              world.bots.map((one) => one.name),
+              drag,
+            )
+          : null
+        return drop === null
+          ? $.set({ ...model, botDrag: null })
+          : reorderBots({ ...model, botDrag: null }, drop.order)
+      }
+      case "CancelledBotDrag":
+        return model.botDrag === null ? model : $.set({ ...model, botDrag: null })
+      case "MovedBot": {
+        const names = world.bots.map((one) => one.name)
+        const order = movedBy(names, message.name, message.by)
+        if (order === names) return model
+        return reorderBots(model, order).run(
+          HtmlCommand.focus(botLinkAt(message.inset, message.name), () => Component.noop),
+        )
+      }
+      case "SavedBotOrder":
+        return $.set({ ...model, botOrder: null, world: { ...world, bots: message.bots } })
+      case "FailedBotOrder":
+        return $.set(
+          notice(
+            { ...model, botOrder: null },
+            `Could not keep the bots' order: ${message.reason}`,
+            {
+              error: true,
+            },
+          ),
+        ).run(LoadBots.make())
+
       // Appearance and themes.
       case "PickedMode":
         return restyle({ ...model, appearance: { ...model.appearance, mode: message.mode } })
@@ -2799,6 +2895,10 @@ export const App = Html.component({
         whileTyping: true,
         message: AppMessage.PressedAgentView(),
       },
+      // Escape lets go of a bot row being dragged, where it was.
+      ...(model.botDrag?.active === true
+        ? [{ key: "Escape", whileModal: true, message: AppMessage.CancelledBotDrag() }]
+        : []),
       // ⌘Z brings back the ask just dropped, while chat still lets it.
       ...(model.lastDrop !== null
         ? [{ key: "z", mod: true, whileModal: true, message: AppMessage.PressedUndoDrop() }]
@@ -2847,6 +2947,11 @@ export const App = Html.component({
           : undefined,
       { capture: true, preventDefault: true },
     ),
+    // A bot row pressed for a drag ends wherever the pointer is let go.
+    model.botDrag !== null &&
+      HtmlSubscription.onDocument("pointerup", () => AppMessage.ReleasedBotDrag()),
+    model.botDrag !== null &&
+      HtmlSubscription.onDocument("pointercancel", () => AppMessage.CancelledBotDrag()),
     // The session on screen, read again every two seconds while its chat shows.
     (placeOf(model.route).kind === "agent" || botSessionOnScreen(model) !== undefined) &&
       Subscription.make("transcript", "2 seconds", (every) =>

@@ -7,7 +7,9 @@ import { PaintChrome } from "./shell/chrome.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
+import { HtmlCommand } from "@effect/ui/html"
+import type { Bot } from "@lasso/protocol"
 import { App } from "./App.ts"
 import {
   AnswerQuestion,
@@ -29,8 +31,16 @@ import {
   MarkSeen,
   SaveUiState,
   RenderTexture,
+  SaveBotOrder,
 } from "./commands.ts"
-import { blocked, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
+import {
+  blocked,
+  bot as botTerminal,
+  done,
+  lassos,
+  terminal,
+  working,
+} from "./domain/fleet.fixtures.ts"
 import type { Fleet } from "./domain/fleet.ts"
 import { AppMessage } from "./messages.ts"
 import { agentRoute, nowRoute, settingsRoute } from "./routes.ts"
@@ -42,12 +52,12 @@ const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
 })
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 
-const scene = (route = nowRoute) =>
+const scene = (route = nowRoute, bots: ReadonlyArray<Bot> = []) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, { route, now: 0 })
     s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen: {} }))
       .resolve(LoadAsks, AppMessage.LostAsks({ absent: true }))
-      .resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
+      .resolve(LoadBots, AppMessage.LoadedBots({ bots }))
       .resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
       .resolve(LoadProjects, AppMessage.LoadedProjects({ projects: [] }))
       .resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null }))
@@ -366,5 +376,134 @@ describe("the app on screen", () => {
         s.expect(flat).toBeAbsent()
         s.expect(button("Agents by project; list them by priority")).toExist()
       }),
+  )
+})
+
+describe("the bots' order", () => {
+  const bot = (name: string): Bot => ({
+    name,
+    folder: `/home/you/bots/${name}`,
+    machine: null,
+    model: null,
+    profile: null,
+    channel: null,
+    channels: [],
+    args: [],
+    ownMcpOnly: true,
+    autostart: false,
+    held: true,
+    terminal: null,
+    status: null,
+  })
+  const bots = ["ada", "bea", "cy"].map(bot)
+  const list = HtmlLocator.role("list", { name: "Bots" })
+  const link = (name: string) => Locator.inside(list, Locator.attr("title", name))
+  /** The bot rows' names, top to bottom. */
+  const shown = (s: { all: (l: Locator.Locator) => ReadonlyArray<Locator.Node> }) =>
+    s.all(Locator.inside(list, HtmlLocator.role("link"))).map((one) => one.attrs?.title)
+  const hooked = (hook: string): Locator.Locator => ({
+    description: hook,
+    all: (root) =>
+      Locator.elements(root).filter((one) => (one.attrs?.class ?? "").split(" ").includes(hook)),
+  })
+  const rect = (top: number) =>
+    Option.some({
+      x: 0,
+      y: top,
+      left: 0,
+      right: 200,
+      width: 200,
+      top,
+      bottom: top + 30,
+      height: 30,
+    })
+  const withBots = scene(nowRoute, bots)
+  /** A list read arriving, as the polls bring it. */
+  const listed = (listedBots: ReadonlyArray<Bot>) => AppMessage.LoadedBots({ bots: listedBots })
+
+  it.effect(
+    "a drag on a row shows where it lands, and the drop keeps the order on the server",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* withBots
+        assert.deepStrictEqual(shown(s), ["ada", "bea", "cy"])
+        // A press measures the rows; nothing moves until it has gone a few pixels.
+        s.fire(link("ada"), "pointerdown", { button: 0, y: 15, pointerType: "mouse" })
+        s.resolve(HtmlCommand.Measure, rect(0))
+          .resolve(HtmlCommand.Measure, rect(30))
+          .resolve(HtmlCommand.Measure, rect(60))
+        s.fire(list, "pointermove", { y: 17 })
+        s.expect(hooked("row-lifted")).toBeAbsent()
+        // Past the last row's middle: the line shows under cy, ada lifted.
+        s.fire(list, "pointermove", { y: 80 })
+        s.expect(hooked("row-lifted")).toExist()
+        s.expect(Locator.inside(hooked("row-drop-after"), Locator.attr("title", "cy"))).toExist()
+        s.fireDocument("pointerup", { y: 80 }).expectHas(SaveBotOrder)
+        assert.deepStrictEqual(
+          s.pending.find((run) => run.command.name === SaveBotOrder.name)?.command.args,
+          { names: ["bea", "cy", "ada"] },
+        )
+        // On screen at once; a list read before the save answered keeps the new order.
+        assert.deepStrictEqual(shown(s), ["bea", "cy", "ada"])
+        s.keepPending(SaveBotOrder).subscription('clock:"1 second"', listed(bots))
+        assert.deepStrictEqual(shown(s), ["bea", "cy", "ada"])
+        s.resolve(SaveBotOrder, AppMessage.SavedBotOrder({ bots: [bots[1]!, bots[2]!, bots[0]!] }))
+        assert.deepStrictEqual(shown(s), ["bea", "cy", "ada"])
+        s.expect(hooked("row-drop-after")).toBeAbsent()
+      }),
+  )
+
+  it.effect("a press that barely moves is a click: nothing is saved", () =>
+    Effect.gen(function* () {
+      const s = yield* withBots
+      s.fire(link("bea"), "pointerdown", { button: 0, y: 45, pointerType: "mouse" })
+      s.resolve(HtmlCommand.Measure, rect(0))
+        .resolve(HtmlCommand.Measure, rect(30))
+        .resolve(HtmlCommand.Measure, rect(60))
+      s.fire(list, "pointermove", { y: 47 })
+      s.fireDocument("pointerup", { y: 47 })
+      assert.isUndefined(s.pending.find((run) => run.command.name === SaveBotOrder.name))
+      assert.deepStrictEqual(shown(s), ["ada", "bea", "cy"])
+    }),
+  )
+
+  it.effect("Alt+arrows move the focused row one place and keep the order on the server", () =>
+    Effect.gen(function* () {
+      const s = yield* withBots
+      s.keydown(link("cy"), "ArrowUp", { alt: true }).expectHas(SaveBotOrder)
+      assert.deepStrictEqual(
+        s.pending.find((run) => run.command.name === SaveBotOrder.name)?.command.args,
+        { names: ["ada", "cy", "bea"] },
+      )
+      assert.deepStrictEqual(shown(s), ["ada", "cy", "bea"])
+      s.resolve(HtmlCommand.Focus, { found: true })
+      s.resolve(SaveBotOrder, AppMessage.SavedBotOrder({ bots: [bots[0]!, bots[2]!, bots[1]!] }))
+      // At the top already: nothing to do.
+      s.keydown(link("ada"), "ArrowUp", { alt: true })
+      assert.isUndefined(s.pending.find((run) => run.command.name === SaveBotOrder.name))
+      // A plain arrow is not a move.
+      s.keydown(link("cy"), "ArrowDown").expectIgnored()
+      assert.isUndefined(s.pending.find((run) => run.command.name === SaveBotOrder.name))
+    }),
+  )
+
+  it.effect("a bot that asks is marked but keeps its place in the person's order", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [
+        bots[0]!,
+        bots[1]!,
+        { ...bots[2]!, held: false, terminal: "t9" },
+      ])
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(botTerminal("cy", "t9", blocked("t9", 1, "answer: Go on? (Yes · No)"))),
+        }),
+      )
+      s.expect(
+        Locator.inside(Locator.attr("title", "cy"), Locator.attr("data-kind", "needs-you")),
+      ).toExist()
+      assert.deepStrictEqual(shown(s), ["ada", "bea", "cy"])
+    }),
   )
 })

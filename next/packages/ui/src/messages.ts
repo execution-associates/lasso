@@ -317,6 +317,17 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedStopBot: { name: Schema.String },
   ClickedRestartBot: { name: Schema.String },
   ChangedBot: {},
+  /** A press on a bot's row (a mouse's anywhere on it, a touch's on its grip): a drag may start. */
+  PressedBotRow: { name: Schema.String, inset: Schema.String, y: Schema.Number },
+  /** A bot row's box, measured as a drag began. */
+  MeasuredBotRow: { name: Schema.String, top: Schema.Number, height: Schema.Number },
+  MovedBotDrag: { y: Schema.Number },
+  ReleasedBotDrag: {},
+  CancelledBotDrag: {},
+  /** Alt+↑/↓ on a bot's row: one place up or down. */
+  MovedBot: { name: Schema.String, inset: Schema.String, by: Schema.Number },
+  SavedBotOrder: { bots: Schema.Array(Bot) },
+  FailedBotOrder: { reason: Schema.String },
 
   // Appearance and themes.
   PickedMode: { mode: Schema.Literals(["system", "light", "dark"]) },
