@@ -304,7 +304,9 @@ export class Transcripts {
       if (raw.trim() !== "") {
         try {
           const value: unknown = JSON.parse(raw)
-          const records = (session.kind === "omp" ? ompToClaude(value) : [value]).map(elide)
+          const records = (session.kind === "omp" ? ompToClaude(value) : [value]).map((one) =>
+            elide(one),
+          )
           parsed.push({
             line,
             records,

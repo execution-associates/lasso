@@ -239,6 +239,8 @@ test("a chat opens on the newest page at once and reads back page by page to the
   expect(numbers(tail)).toEqual(Array.from({ length: 199 }, (_, at) => 252 + at))
   expect(tail.cursor).toBe("s-1:451")
   expect(tail.older).toBe("s-1:252")
+  // Records come through whole: a page's strings are cut only when long.
+  expect(tail.records.at(-1)).toEqual({ type: "user", n: 450, message: { content: "m450" } })
 
   const back = await t.before(session, tail.older!)
   expect(numbers(back)).toEqual(Array.from({ length: 200 }, (_, at) => 52 + at))
