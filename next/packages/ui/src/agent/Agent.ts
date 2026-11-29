@@ -285,7 +285,8 @@ export const AgentView = (
         // The ⋯ only when the group did not fit, holding just what folded.
         folded.length > 0 &&
           MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) =>
-            AppMessage.OpenedMenu({ target: `agent:${id}`, x, y }),
+            // Its own target: a row's right click on this same agent opens the row's menu.
+            AppMessage.OpenedMenu({ target: `agentf:${id}`, x, y }),
           ),
       ],
     }),
