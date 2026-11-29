@@ -1479,6 +1479,17 @@ export const App = Html.component({
           : undefined
         const reread =
           onScreen !== undefined && (before === undefined || before.turn !== onScreen.turn)
+        // The plain terminal on screen is gone from the fleet: its shell was left
+        // (exit, ctrl+d) and it removed itself. The page goes where Close takes it.
+        const shown = agentOnScreen(model)
+        const left =
+          shown !== undefined &&
+          fleet.connected &&
+          shown.labels["lasso.kind"] === "terminal" &&
+          !fleet.terminals.some((one) => one.address === shown.address)
+        if (left) {
+          return $.set(notice(settled, `Closed ${titleOf(shown)}.`)).run(go(nowRoute))
+        }
         const step = arrived ? $.set(settled).run(go(agentRoute(idOf(arrived)))) : $.set(settled)
         return reread ? step.run(LoadChanges.make({ address: onScreen!.address })) : step
       }
@@ -3275,6 +3286,9 @@ export const App = Html.component({
     const confirmKids = confirming === undefined ? [] : childrenOf(world, confirming.address)
     const confirmChanges =
       confirming === undefined ? 0 : (world.changes[confirming.address]?.files.length ?? 0)
+    // Only a worktree lasso made goes with its agent; any other folder is never touched.
+    const confirmCheckout = confirming?.labels["lasso.checkout"] !== undefined
+    const confirmPlain = confirming?.labels["lasso.kind"] === "terminal"
     const gone = (what: string) => {
       const loading = !world.fleetLoaded && what === "This agent"
       if (loading)
@@ -3639,6 +3653,14 @@ export const App = Html.component({
                     )
                     .children(`Close ${titleOf(confirming)}?`),
                   confirmChanges > 0 &&
+                    !confirmCheckout &&
+                    h.p
+                      .class("confirm-text mt-2 text-13 wrap-anywhere")
+                      .children(
+                        `Its folder has uncommitted changes in ${confirmChanges} ${confirmChanges === 1 ? "file" : "files"}. Closing only ends the terminal; the folder stays as it is.`,
+                      ),
+                  confirmChanges > 0 &&
+                    confirmCheckout &&
                     h.p
                       .class("confirm-text mt-2 text-13 wrap-anywhere")
                       .children(
@@ -3652,7 +3674,11 @@ export const App = Html.component({
                     confirmKids.length === 0 &&
                     h.p
                       .class("confirm-text mt-2 text-13 wrap-anywhere")
-                      .children("Its terminal ends; its conversation stays on disk."),
+                      .children(
+                        confirmPlain
+                          ? "Its terminal ends."
+                          : "Its terminal ends; its conversation stays on disk.",
+                      ),
                   confirmKids.length > 0 &&
                     h.p
                       .class("confirm-text mt-2 text-13 wrap-anywhere")
@@ -3671,7 +3697,7 @@ export const App = Html.component({
                       .children(
                         confirmKids.length > 0
                           ? "Close all"
-                          : confirmChanges > 0
+                          : confirmChanges > 0 && confirmCheckout
                             ? "Close, keep the worktree"
                             : "Close",
                       ),
@@ -3680,7 +3706,9 @@ export const App = Html.component({
                         .class("button", buttonClass("secondary"))
                         .attr("type", "button")
                         .on("click", AppMessage.ConfirmedCloseOnly({ id: idOf(confirming) }))
-                        .children("Close the agent only"),
+                        .children(
+                          confirmPlain ? "Close this terminal only" : "Close the agent only",
+                        ),
                     dialog
                       .initialFocus(
                         dialog.close(h.button.class("button", buttonClass("secondary"))),
