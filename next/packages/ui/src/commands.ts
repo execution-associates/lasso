@@ -721,3 +721,23 @@ export const OpenAskThread = Command.make(
           })
     }),
 )
+
+/**
+ * Puts text on the clipboard; answers with a notice either way. Where the
+ * clipboard is refused (no secure context, no permission) the notice points at
+ * the read-only JSON box beside the button, to select and copy by hand.
+ */
+export const CopyText = Command.make(
+  "app/CopyText",
+  { args: { text: Schema.String, done: Schema.String, fallback: Schema.String } },
+  ({ text, done, fallback }) =>
+    Effect.promise(async () => {
+      try {
+        if (!globalThis.navigator?.clipboard) throw new Error("no clipboard")
+        await globalThis.navigator.clipboard.writeText(text)
+        return message(done)
+      } catch {
+        return message(fallback, true)
+      }
+    }),
+)

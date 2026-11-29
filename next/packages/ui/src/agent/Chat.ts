@@ -1,7 +1,7 @@
 import { Mount } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import type { Terminal } from "@lasso/protocol"
-import { Effect, Queue, Stream as EffectStream } from "effect"
+import { Effect, Queue, Schema, Stream as EffectStream } from "effect"
 import { asksTrust, attention, botOf, idOf, permissionOf, questionOf } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
 import type { ChatEvent, Todo } from "../domain/transcript.ts"
@@ -72,28 +72,57 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
  * Whether the reader is more than a screen (at least 600px) above the chat's
  * newest message: said once each time it changes, for the Scroll to latest button.
  */
-export const AwayFromLatest = Mount.makeStream("ChatAwayFromLatest", {}, (node: HTMLElement) =>
-  EffectStream.callback<boolean>(
-    Effect.fnUntraced(function* (away) {
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const scroller =
-            node.closest<HTMLElement>(".chat-session") ??
-            node.closest<HTMLElement>(".chat-scroll") ??
-            node
-          let was = false
-          const check = () => {
-            const now = Math.abs(scroller.scrollTop) > Math.max(600, scroller.clientHeight)
-            if (now !== was) Queue.offerUnsafe(away, now)
-            was = now
-          }
-          scroller.addEventListener("scroll", check, { passive: true })
-          return () => scroller.removeEventListener("scroll", check)
-        }),
-        (stop) => Effect.sync(stop),
-      )
-    }),
-  ),
+export const AwayFromLatest = Mount.makeStream(
+  "ChatAwayFromLatest",
+  { args: { address: Schema.String } },
+  (node: HTMLElement, { address }) =>
+    EffectStream.callback<boolean>(
+      Effect.fnUntraced(function* (away) {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const scroller =
+              node.closest<HTMLElement>(".chat-session") ??
+              node.closest<HTMLElement>(".chat-scroll") ??
+              node
+            let was = false
+            // Where this tab left the chat, kept for the tab's session: back at the
+            // same place on return; at the bottom it follows the bottom.
+            const key = `lasso.chat-scroll:${address}`
+            const check = () => {
+              const now = Math.abs(scroller.scrollTop) > Math.max(600, scroller.clientHeight)
+              if (now !== was) Queue.offerUnsafe(away, now)
+              was = now
+              try {
+                if (Math.abs(scroller.scrollTop) < 40) sessionStorage.removeItem(key)
+                else sessionStorage.setItem(key, String(Math.round(scroller.scrollTop)))
+              } catch {
+                // No session storage (a private window's limits): nothing to keep.
+              }
+            }
+            let left: number | null = null
+            try {
+              const kept = sessionStorage.getItem(key)
+              left = kept === null ? null : Number(kept)
+            } catch {
+              left = null
+            }
+            const frame =
+              left !== null && Number.isFinite(left)
+                ? requestAnimationFrame(() => {
+                    scroller.scrollTop = left!
+                    check()
+                  })
+                : 0
+            scroller.addEventListener("scroll", check, { passive: true })
+            return () => {
+              cancelAnimationFrame(frame)
+              scroller.removeEventListener("scroll", check)
+            }
+          }),
+          (stop) => Effect.sync(stop),
+        )
+      }),
+    ),
 )
 
 /** A reply as Markdown, in claude.ai's chat layout. */
@@ -776,7 +805,7 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
             .class("chat-stream chat-column flex w-full flex-col gap-2 pt-6 pb-4")
             .attr("aria-live", "polite")
             .onMount(
-              AwayFromLatest().pipe(
+              AwayFromLatest({ address: terminal.address }).pipe(
                 Mount.map((away) => AppMessage.ScrolledChat({ address: terminal.address, away })),
               ),
             )

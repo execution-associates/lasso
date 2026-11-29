@@ -286,6 +286,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   DeletedTheme: { id: Schema.String },
   ClosedThemeEditor: {},
   ImportedTheme: {},
+  /** Copy for an agent: the theme JSON Schema, or a theme as JSON that meets it. */
+  CopiedTheme: { what: Schema.Literals(["schema", "theme"]), id: Schema.NullOr(Schema.String) },
   PickedThemeFile: { file: Schema.instanceOf(File) },
   LaterThemeFileRead: { text: Schema.String },
   TexturesDrawn: { key: Schema.String, glow: Schema.String, grain: Schema.String },

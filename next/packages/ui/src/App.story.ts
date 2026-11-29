@@ -31,6 +31,7 @@ import {
   TrustFolder,
   SaveAgentDefaults,
   SaveUiState,
+  SaveAgentView,
   LoadSdkStream,
   LoadRemote,
 } from "./commands.ts"
@@ -466,6 +467,47 @@ describe("the app", () => {
       assert.strictEqual(s.model.world.transcripts.t1?.loadingOlder, false)
       assert.strictEqual(s.model.world.transcripts.t1?.older, "s:300")
     }),
+  )
+
+  it.effect(
+    "each agent's Chat or Terminal is lasso's: restored on load, kept on a switch, not undone by a poll",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story()
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1", { program: "claude" })) }))
+        const t1 = () => s.model.world.terminals[0]!
+        s.send(
+          AppMessage.LoadedUiState({
+            folded: {},
+            agentOrder: "priority",
+            agentView: { t1: "chat" },
+          }),
+        )
+        assert.strictEqual(viewOf(s.model, t1()), "chat")
+        s.send(AppMessage.ToggledAgentView({ id: "t1", view: "terminal" })).keepPending(
+          SaveAgentView,
+        )
+        assert.deepStrictEqual(s.pending.at(-1)?.command.args, { id: "t1", view: "terminal" })
+        // A poll that read lasso before the switch reached it leaves the switch alone.
+        s.send(
+          AppMessage.LoadedUiState({
+            folded: {},
+            agentOrder: "priority",
+            agentView: { t1: "chat" },
+          }),
+        )
+        assert.strictEqual(viewOf(s.model, t1()), "terminal")
+        s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id: "t1", ok: true }))
+        // Kept: lasso's word holds again, for this tab and every other.
+        s.send(
+          AppMessage.LoadedUiState({
+            folded: {},
+            agentOrder: "priority",
+            agentView: { t1: "terminal" },
+          }),
+        )
+        assert.strictEqual(viewOf(s.model, t1()), "terminal")
+      }),
   )
 
   it.effect("reads a session page by page into its chat", () =>

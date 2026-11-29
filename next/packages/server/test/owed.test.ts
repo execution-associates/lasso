@@ -587,3 +587,20 @@ test("the UI's state is kept per field: folded sections merge, the order replace
   })
   expect((await w.http("PATCH", "ui-state", { agentOrder: "sideways" })).status).toBe(400)
 })
+
+test("each agent's Chat or Terminal is kept by its id, merged per agent, null forgets, the newest 500 kept", async () => {
+  const w = world()
+  await w.http("PATCH", "ui-state", { agentView: { a1: "chat", a2: "terminal" } })
+  const after = await w.http("PATCH", "ui-state", { agentView: { a2: null, a3: "chat" } })
+  expect(after.json.agentView).toEqual({ a1: "chat", a3: "chat" })
+  expect((await w.http("PATCH", "ui-state", { agentView: { a1: "sideways" } })).status).toBe(400)
+  // Past the limit the least recently set go first; setting one again makes it recent.
+  const many = Object.fromEntries(Array.from({ length: 500 }, (_, at) => [`b${at}`, "terminal"]))
+  await w.http("PATCH", "ui-state", { agentView: { a1: "terminal" } })
+  const capped = (await w.http("PATCH", "ui-state", { agentView: many })).json.agentView
+  expect(Object.keys(capped).length).toBe(500)
+  expect(capped.a3).toBeUndefined()
+  expect(capped.a1).toBeUndefined()
+  expect(capped.b499).toBe("terminal")
+  expect((await w.http("GET", "ui-state")).json.folded).toEqual({})
+})
