@@ -19,7 +19,12 @@ export interface AgentAskDeps {
   readonly terminals: () => ReadonlyArray<Terminal>
   /** A new ask was filed: push it (unless quiet), through the Inbox's gate. */
   readonly filed?: (id: string) => void
-  /** The session a terminal runs now, so a wait by a resumed agent's terminal finds the asks its session filed. */
+  /**
+   * The session a terminal runs now (Claude Code's or omp's). A wait by a
+   * resumed agent's terminal finds the asks its session filed, and an asker
+   * that names only its terminal (an omp agent, which has no mod to send its
+   * session) is given the session lasso reads there, so its answer is pushed.
+   */
   readonly session?: (address: string) => Promise<string | undefined>
   /** Whether lasso types settled asks into their askers' terminals (ask-delivery.ts). */
   readonly pushes?: () => boolean
@@ -76,6 +81,16 @@ export function askerOf(request: Request, terminals: ReadonlyArray<Terminal>): A
     return { address: `session:${session}`, title: given || "A Claude Code session", session }
   }
   return undefined
+}
+
+/**
+ * The asker with the session its terminal runs, when it named a terminal and
+ * no session: lasso reads it (transcript.ts), so the answer can follow it.
+ */
+export async function withSession(asker: Asker, deps: AgentAskDeps): Promise<Asker> {
+  if ((asker.session ?? "") !== "" || !terminalRule.test(asker.address)) return asker
+  const session = await deps.session?.(asker.address).catch(() => undefined)
+  return session ? { ...asker, session } : asker
 }
 
 const body = async (request: Request): Promise<Record<string, unknown>> => {
@@ -240,12 +255,13 @@ export async function serveAgentAsks(
       const b = await body(request)
       const fields = newAskOf(b)
       const hook = b.source === "hook"
-      const made = asks.create(asker, {
+      const filer = hook ? asker : await withSession(asker, deps)
+      const made = asks.create(filer, {
         ...fields,
         ...(hook ? { source: "hook" as const, terminal_only: b.terminal_only === true } : {}),
       })
       if (made.created) deps.filed?.(made.ask.id)
-      const delivery = deliveryOf(asker, hook, deps.pushes?.() ?? false)
+      const delivery = deliveryOf(filer, hook, deps.pushes?.() ?? false)
       return json(
         {
           ask_id: made.ask.id,
@@ -393,21 +409,41 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
     {
       name: "ask_user",
       description:
-        "Ask the person something that needs their judgement: it appears in lasso's Inbox (and on Now), with your options, and pushes to their phone unless quiet. Returns ask_id at once; get_ask (with wait_seconds) reads the answer. Withdraw it with withdraw_ask when you no longer need it.",
+        "Ask the person something that needs their judgement: it appears in lasso's Inbox (and on Now), with your options, and pushes to their phone unless quiet. Returns ask_id at once, and delivery: `push` when you run in one of lasso's terminals, where lasso types the answer into it as one line (`[lasso inbox] <ask_id> answered <choice> <text>`, or dismissed / expired), else `pull`: get_ask (with wait_seconds) reads the answer. Withdraw it with withdraw_ask when you no longer need it.",
       inputSchema: askUserSchema,
       run: async (args) => {
         const dialog = args.dialog
         if (dialog !== undefined && dialog !== "question" && dialog !== "permission") {
           throw new AskError("dialog is question or permission")
         }
-        const made = deps.asks.create(mcpAsker(args, caller()), {
-          ...newAskOf(args),
-          ...(dialog === undefined
-            ? {}
-            : { source: "hook" as const, terminal_only: dialog === "permission" }),
-        })
+        const named = mcpAsker(args, caller())
+        const made = deps.asks.create(
+          dialog === undefined ? await withSession(named, deps) : named,
+          {
+            ...newAskOf(args),
+            ...(dialog === undefined
+              ? {}
+              : { source: "hook" as const, terminal_only: dialog === "permission" }),
+          },
+        )
         if (made.created) deps.filed?.(made.ask.id)
-        return text({ ask_id: made.ask.id, state: made.status.state })
+        return text({
+          ask_id: made.ask.id,
+          state: made.status.state,
+          ...(dialog === undefined
+            ? {
+                delivery: deliveryOf(
+                  {
+                    address: made.ask.agent.address,
+                    title: "",
+                    session: deps.asks.sessionOf(made.ask.id),
+                  },
+                  false,
+                  deps.pushes?.() ?? false,
+                ),
+              }
+            : {}),
+        })
       },
     },
     {

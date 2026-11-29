@@ -12,7 +12,7 @@ import { gateAccess, Health, serveHealth } from "./healthz.ts"
 import { actionTools, chatTools, type LassoAction, serveAction } from "./actions.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
-import { agentAskTools, type AgentAskDeps, serveAgentAsks } from "./agent-asks-http.ts"
+import { agentAskTools, type AgentAskDeps, askerOf, serveAgentAsks } from "./agent-asks-http.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { ReplyInbox } from "./replies.ts"
 import { voiceActions } from "./voice.ts"
@@ -654,15 +654,25 @@ const fixedTools = [
   ...actionTools(actions),
   ...chatTools((request, rest) => chat.serveAdmin(request, rest)),
 ]
-/** ask_user and the rest, asked as the MCP caller: claude.ai behind Access, else a local client. */
-const askToolsFor = (role: Role) =>
-  agentAskTools(agentAskDeps, () => ({
-    address: "",
-    title: role === "access" ? "claude.ai" : "An MCP client",
-  }))
-const mcpTools = (role: Role) => async (): Promise<ReadonlyArray<Tool>> => [
+/**
+ * ask_user and the rest, asked as the MCP caller: claude.ai behind Access, else
+ * a local client. A local client in one of herdr-core's terminals that names
+ * it (`X-Lasso-Terminal: $HC_TERMINAL_ID`, as the mod does over HTTP) asks as
+ * that terminal, so an agent on any harness that speaks MCP has its answer
+ * typed into it.
+ */
+const askToolsFor = (role: Role, request?: Request) =>
+  agentAskTools(
+    agentAskDeps,
+    () =>
+      (role === "local" && request ? askerOf(request, fleet.snapshot().terminals) : undefined) ?? {
+        address: "",
+        title: role === "access" ? "claude.ai" : "An MCP client",
+      },
+  )
+const mcpTools = (role: Role, request?: Request) => async (): Promise<ReadonlyArray<Tool>> => [
   ...fixedTools,
-  ...askToolsFor(role),
+  ...askToolsFor(role, request),
 ]
 
 // A question dialog's questions, read from the session's transcript once
@@ -948,7 +958,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       // behind Access to the people LASSO_ACCESS_EMAILS names, verified. A
       // bot reaches its own tools at /bot-mcp, never with its token here.
       if (url.pathname === "/mcp") {
-        if (role === "local") return serveMcp(request, mcpTools(role))
+        if (role === "local") return serveMcp(request, mcpTools(role, request))
         // The admins: the people `/mcp` is served to on the Access listener.
         return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
           ? serveMcp(request, mcpTools(role))

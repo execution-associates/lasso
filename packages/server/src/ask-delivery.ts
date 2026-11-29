@@ -14,9 +14,11 @@
 //   terminal whose claude exited is a shell that would run the line. The
 //   filed address is tried first; otherwise the terminals running claude are
 //   read, on every machine herdr-core reaches.
-// - Only Claude Code sessions. It queues input typed while it works and reads
-//   it at its next step; omp and Codex have no mod that files an ask with a
-//   session to follow, and are not typed into.
+// - Only a session lasso can name: Claude Code's or omp's (transcript.ts reads
+//   both). Each takes input typed while it works: Claude Code queues it and
+//   reads it at its next step, omp takes it as a steering message after the
+//   tool it is running. A program lasso reads no session of (Codex, a shell)
+//   is never typed into.
 // - An ask with no session (an MCP caller such as claude.ai, an older mod) or
 //   whose session runs in no terminal is not pushed: it stays for a pull.
 // - Never while the terminal is blocked on a dialog (the line would answer
@@ -38,10 +40,8 @@ import { type AgentAsks, type PushableAsk, pushLine } from "./agent-asks.ts"
 export interface AskDeliveryDeps {
   readonly asks: AgentAsks
   readonly terminals: () => ReadonlyArray<Terminal>
-  /** The session a terminal runs now (transcript.ts), or undefined when it runs none. */
-  readonly session: (
-    address: string,
-  ) => Promise<{ readonly id: string; readonly kind?: string | undefined } | undefined>
+  /** The session a terminal runs now, Claude Code's or omp's (transcript.ts), or undefined when it runs none. */
+  readonly session: (address: string) => Promise<{ readonly id: string } | undefined>
   /** herdr-core's `terminal.send`, unforced: paste and Enter. Throws with `kind: "blocked"` on a dialog. */
   readonly send: (address: string, text: string) => Promise<unknown>
   /** Whether this process is the one that pushes (the runner lease's holder). */
@@ -74,6 +74,16 @@ const retryAfter: Record<Exclude<Outcome, "sent" | "held">, number> = {
 const lookMax = 600_000
 /** How long "no session there" is believed: a claude that just started has not named its yet. */
 const startingMs = 15_000
+
+/**
+ * Whether a terminal may be running an agent's session, so it is worth
+ * reading: claude or omp in front, or an agent lasso started on omp (which
+ * runs under the shell lasso starts it in).
+ */
+const runsAgent = (terminal: Terminal): boolean =>
+  terminal.program === "claude" ||
+  terminal.program === "omp" ||
+  terminal.labels["lasso.harness"] === "omp"
 
 /** One terminal's life at an address: a later terminal there is another. */
 const place = (terminal: Terminal): string => `${terminal.address}@${terminal.createdMs}`
@@ -195,19 +205,19 @@ export class AskDelivery {
     return "sent"
   }
 
-  /** The live terminal running the session that asked: where it was filed from, else any running claude. */
+  /** The live terminal running the session that asked: where it was filed from, else any running an agent. */
   private async find(ask: PushableAsk): Promise<Terminal | undefined> {
     const live = this.deps.terminals().filter((one) => one.live)
     const filed = live.find((one) => one.address === ask.terminal)
     if (filed && (await this.runs(filed, ask.session, true))) return filed
     for (const one of live) {
-      if (one === filed || one.program !== "claude") continue
+      if (one === filed || !runsAgent(one)) continue
       if (await this.runs(one, ask.session, false)) return one
     }
     return undefined
   }
 
-  /** Whether a terminal runs that Claude Code session now. `fresh`: read it, whatever was read lately. */
+  /** Whether a terminal runs that session now. `fresh`: read it, whatever was read lately. */
   private async runs(terminal: Terminal, session: string, fresh: boolean): Promise<boolean> {
     const key = place(terminal)
     const known = this.sessions.get(key)
@@ -215,7 +225,7 @@ export class AskDelivery {
     // A terminal found running the session is read again before it is typed into.
     if (!fresh && known && known.id !== session && this.now() - known.at < believed) return false
     const found = await this.deps.session(terminal.address).catch(() => undefined)
-    const id = found && found.kind !== "omp" ? found.id : undefined
+    const id = found?.id
     this.sessions.set(key, { at: this.now(), id })
     return id === session
   }

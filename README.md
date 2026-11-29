@@ -79,8 +79,14 @@ a door on lasso's server so its token never reaches a browser.
     agent's new terminal and a terminal on another machine are found, and a
     terminal that no longer runs that session (a shell, another agent) is
     never typed into. It waits while the terminal is blocked on a dialog, and
-    herdr-core holds the line while a person is typing there. Only Claude Code
-    sessions are typed into, by the lasso holding the runner lease. An asker
+    herdr-core holds the line while a person is typing there. Claude Code and
+    omp sessions are typed into (Claude Code queues a line typed mid-turn and
+    reads it at its next step; omp reads it at once and puts the command it was
+    running in the background), by the lasso holding the runner lease. An omp
+    agent has no mod: it files with its `$HC_TERMINAL_ID` alone (`POST
+    /api/agent-asks/mine` with `X-Lasso-Terminal`, or `ask_user` on the local
+    `/mcp` with that header) and lasso reads which session its terminal runs.
+    An asker
     with no terminal (claude.ai, a session outside herdr-core), a hook's mirror
     of a dialog and a settlement older than a week are left to a pull. What is
     owed is in the database, so it goes on after a restart; a send lasso died

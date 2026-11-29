@@ -4,7 +4,12 @@ import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import type { Terminal } from "@lasso/protocol"
 import { AgentAsks, type Asker, PUSH_PREFIX, lineOf, pushLine } from "../src/agent-asks.ts"
-import { deliveryOf, serveAgentAsks, type AgentAskDeps } from "../src/agent-asks-http.ts"
+import {
+  agentAskTools,
+  deliveryOf,
+  serveAgentAsks,
+  type AgentAskDeps,
+} from "../src/agent-asks-http.ts"
 import { AskDelivery, fleetMark } from "../src/ask-delivery.ts"
 import { HcError } from "../src/hc.ts"
 import { openStore } from "../src/store.ts"
@@ -192,15 +197,11 @@ test("a settled ask is typed into the asker's terminal once: answered, dismissed
   expect(world.sent.every((one) => one.address === "t7")).toBe(true)
 })
 
-test("a: a working Claude Code session is typed into (it queues input); omp, Codex and a bare shell are not", async () => {
+test("a: a working Claude Code session is typed into (it queues input); Codex and a bare shell are not", async () => {
   const { asks, ask, world, delivery } = setup()
   const id = ask()
   asks.answer(id, { choice: "yes" })
-  // omp in the terminal: its session is not Claude Code's.
-  world.sessions.t7 = { id: SESSION, kind: "omp" }
-  await delivery().pass()
-  expect(world.sent).toEqual([])
-  // Codex, or the shell left when claude exited: no Claude Code session at all.
+  // Codex, or the shell left when the agent exited: no session lasso can name.
   world.terminals = [terminal("t7", { program: "codex" })]
   world.sessions.t7 = undefined
   await delivery().pass()
@@ -213,6 +214,69 @@ test("a: a working Claude Code session is typed into (it queues input); omp, Cod
   world.sessions.t7 = { id: SESSION }
   await delivery().pass()
   expect(world.sent).toEqual([{ address: "t7", text: `${PUSH_PREFIX} ${id} answered yes Yes` }])
+})
+
+test("a: an omp agent, which has no mod: it names its terminal, lasso reads its session, and the answer is typed into it", async () => {
+  const { asks, world, delivery } = setup()
+  const OMP = "2026-11-29T20-00-00-000Z_0123456789abcdef"
+  // omp runs under the shell lasso starts it in: the label says what the terminal is.
+  const omp = (address: string, more: Partial<Terminal> = {}) =>
+    terminal(address, { program: "bash", labels: { "lasso.harness": "omp" }, ...more })
+  world.terminals = [omp("t5", { status: { state: "working", kind: null, msg: null } })]
+  world.sessions = { t5: { id: OMP } }
+  const deps: AgentAskDeps = {
+    asks,
+    terminals: () => world.terminals,
+    session: async (address) => world.sessions[address]?.id,
+    pushes: () => true,
+  }
+  // Over HTTP with its $HC_TERMINAL_ID alone, as a shell's curl sends it.
+  const request = new Request("http://lasso.test/api/agent-asks/mine", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-lasso-terminal": "t5" },
+    body: JSON.stringify({ question: "Ship?", options: ["Yes", "No"] }),
+  })
+  const filed = (await (
+    (await serveAgentAsks(request, new URL(request.url), deps)) as Response
+  ).json()) as { ask_id: string; delivery: string }
+  expect(filed.delivery).toBe("push")
+  expect(asks.sessionOf(filed.ask_id)).toBe(OMP)
+  // On /mcp, a local client that names its terminal asks as it.
+  const [askUser] = agentAskTools(deps, () => ({ address: "t5", title: "An omp agent" }))
+  const viaMcp = JSON.parse(
+    (await askUser!.run({ question: "And this?", options: [{ label: "Ok" }] })) as string,
+  ) as { ask_id: string; delivery: string }
+  expect(viaMcp.delivery).toBe("push")
+  asks.answer(filed.ask_id, { choice: "yes" })
+  asks.answer(viaMcp.ask_id, { other: "fine" })
+  await delivery().pass()
+  expect(world.sent).toEqual([
+    { address: "t5", text: `${PUSH_PREFIX} ${filed.ask_id} answered yes Yes` },
+    { address: "t5", text: `${PUSH_PREFIX} ${viaMcp.ask_id} answered - fine` },
+  ])
+  // Closed and started again elsewhere on the same session: found by its label, as claude is by its name.
+  const later = asks.create(
+    { address: "t5", title: "An omp agent", session: OMP },
+    {
+      question: "Later?",
+    },
+  ).ask.id
+  world.terminals = [terminal("t3"), omp("t8", { createdMs: 8 })]
+  world.sessions = { t3: { id: OTHER }, t8: { id: OMP } }
+  asks.answer(later, { other: "yes" })
+  await delivery().pass()
+  expect(world.sent[2]).toEqual({ address: "t8", text: `${PUSH_PREFIX} ${later} answered - yes` })
+  // A terminal with no session to read is filed without one, and stays a pull.
+  const bare = new Request("http://lasso.test/api/agent-asks/mine", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-lasso-terminal": "t3" },
+    body: JSON.stringify({ question: "Bare?" }),
+  })
+  world.sessions = {}
+  const pulled = (await (
+    (await serveAgentAsks(bare, new URL(bare.url), deps)) as Response
+  ).json()) as { delivery: string }
+  expect(pulled.delivery).toBe("pull")
 })
 
 test("b: held while the terminal is blocked on a dialog, delivered when it clears; herdr-core's own refusal holds it too", async () => {

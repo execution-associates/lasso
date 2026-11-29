@@ -12,7 +12,7 @@
 // has been handed to the agent that asked: `delivered_ms` and how
 // (`delivered_via`). Three things hand it over, and whichever is first counts:
 // - push: lasso types one line into the asking session's terminal
-//   (ask-delivery.ts), for an ask a Claude Code session filed with ask_user;
+//   (ask-delivery.ts), for an ask a Claude Code or omp session filed itself;
 // - pull: `GET /api/agent-asks/wait?terminal=&label=&undelivered=1` answers one
 //   line per ask of that agent settled and not yet delivered, and
 //   `GET /api/agent-asks/<id>/wait` one line once that ask is settled.
@@ -472,6 +472,11 @@ export class AgentAsks {
         )
         .run(this.now(), via, id).changes > 0
     )
+  }
+
+  /** The session an ask was filed by, when lasso knows it. */
+  sessionOf(id: string): string | undefined {
+    return this.row(id)?.session ?? undefined
   }
 
   /** How one ask's settlement reached its agent, and when; null while it has not. */
