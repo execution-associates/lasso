@@ -91,7 +91,9 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
     key: "inbox",
     open: model.inbox,
     onClose: AppMessage.ClosedInbox(),
-    popupClass: "inbox flex max-h-full flex-col overflow-hidden",
+    // A definite height, so the strip and each card below it can be bounded by
+    // it: a card taller than what is left scrolls on its own.
+    popupClass: "inbox flex h-full max-h-full flex-col overflow-hidden",
     content: (dialog) => [
       h.div
         .class("inbox-head flex flex-none items-center gap-3 border-b border-line py-2 pl-4 pr-2")
