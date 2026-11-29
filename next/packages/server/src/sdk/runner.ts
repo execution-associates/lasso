@@ -11,6 +11,9 @@
 //
 // The terminal shows a plain render of the conversation; lasso's Chat view
 // renders events.jsonl live. A line typed into the terminal is a message too.
+// The runner reports its own status to herdr-core over OSC 7501, as Claude
+// Code does (idle, working, done, error), so herdr-core's status is the one
+// every view reads; state.json's `busy` is the runner's own bookkeeping.
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { appendFileSync } from "node:fs"
 import { join } from "node:path"
@@ -71,6 +74,17 @@ export class Inbox implements AsyncIterable<SDKUserMessage> {
   }
 }
 
+/**
+ * An OSC 7501 status report, the way a program tells herdr-core what it is
+ * doing: the state word, and a one-line message (base64, as the protocol has it).
+ */
+export function statusReport(state: "idle" | "working" | "done" | "error", message = ""): string {
+  const msg = message.trim().split("\n")[0] ?? ""
+  const fields = [`state=${state}`, "app=lasso-sdk"]
+  if (msg !== "") fields.push(`msg=${Buffer.from(msg, "utf8").toString("base64")}`)
+  return `\x1b]7501;${fields.join(":")}\x1b\\`
+}
+
 /** What the terminal shows of one SDK message: plain text, the reply streaming in. */
 export function renderPlain(message: SDKMessage): string {
   if (message.type === "stream_event") {
@@ -91,6 +105,13 @@ export function renderPlain(message: SDKMessage): string {
   return ""
 }
 
+/** A finished turn's one line for the status: its error when it failed, else nothing. */
+function resultLine(message: SDKMessage): string {
+  if (message.type !== "result" || message.subtype === "success") return ""
+  const errors = (message as { errors?: ReadonlyArray<string> }).errors
+  return errors?.[0] ?? message.subtype.replaceAll("_", " ")
+}
+
 export async function runSdkAgent(dir: string): Promise<number> {
   const spec = JSON.parse(await readFile(join(dir, "spec.json"), "utf8")) as SdkSpec
   const keyFile = join(dir, "key")
@@ -108,8 +129,11 @@ export async function runSdkAgent(dir: string): Promise<number> {
     state = { ...state, ...next }
     await writeFile(join(dir, "state.json"), JSON.stringify(state))
   }
+  const report = (state: Parameters<typeof statusReport>[0], message?: string) =>
+    process.stdout.write(statusReport(state, message))
   if (key === "") {
     await save({ error: "no API key: set the Claude API key in Settings › Models" })
+    report("error", "no Claude API key was handed over")
     process.stdout.write("No Claude API key was handed over; nothing runs.\n")
     return 2
   }
@@ -139,9 +163,12 @@ export async function runSdkAgent(dir: string): Promise<number> {
     },
   })
 
+  // A turn stopped on request ends idle, as Claude Code's does after Escape, not on an error.
+  let interrupted = false
   const turn = async (text: string) => {
     if (text.trim() === "") return
     process.stdout.write(`\n› ${text}\n\n`)
+    report("working")
     await save({ busy: true })
     inbox.push(text)
   }
@@ -167,7 +194,10 @@ export async function runSdkAgent(dir: string): Promise<number> {
             continue
           }
           if (command.type === "user" && typeof command.text === "string") void turn(command.text)
-          else if (command.type === "interrupt") void session.interrupt().catch(() => undefined)
+          else if (command.type === "interrupt") {
+            interrupted = true
+            void session.interrupt().catch(() => undefined)
+          }
         }
       },
     },
@@ -188,7 +218,10 @@ export async function runSdkAgent(dir: string): Promise<number> {
   })()
 
   if (spec.prompt.trim() !== "") await turn(spec.prompt)
-  else process.stdout.write("Waiting for a message.\n")
+  else {
+    report("idle")
+    process.stdout.write("Waiting for a message.\n")
+  }
 
   let code = 0
   let spentSoFar = 0
@@ -204,12 +237,19 @@ export async function runSdkAgent(dir: string): Promise<number> {
           await save({
             error: `Claude Code billed ${source ?? "an unknown source"}, not the API key`,
           })
+          report(
+            "error",
+            `this session would bill ${source ?? "an unknown source"}, not the API key`,
+          )
           process.stdout.write(`Stopped: this session would bill ${source}, not the API key.\n`)
           code = 3
           break
         }
       }
       if (message.type === "result") {
+        if (interrupted) report("idle")
+        else report(message.subtype === "success" ? "done" : "error", resultLine(message))
+        interrupted = false
         await save({ busy: false })
         // What the turn cost, for the footer's credits when no Admin key reads the organization's.
         // total_cost_usd runs up over the session's turns: keep what this turn added.
@@ -223,6 +263,7 @@ export async function runSdkAgent(dir: string): Promise<number> {
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error)
     await save({ error: text, busy: false })
+    report("error", text)
     process.stdout.write(`\n${text}\n`)
     code = 1
   } finally {

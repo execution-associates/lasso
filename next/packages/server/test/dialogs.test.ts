@@ -91,3 +91,13 @@ test("own words for a one-question dialog, and a permission's Yes and No", async
   await answerPermission(unknown.deps, false)
   expect(unknown.done).toEqual(["esc"])
 })
+
+test("a transcript's questions count only when herdr-core's status names their first", async () => {
+  const { asksOnScreen } = await import("../src/api-terminals.ts")
+  expect(asksOnScreen("answer: Which one? (A · B)", "Which one?")).toBe(true)
+  // Options with parentheses defeat the parse, not the match on the question.
+  expect(asksOnScreen("answer: Which one? (A (fast) · B)", "Which one?")).toBe(true)
+  expect(asksOnScreen("answer: Which one? (A · B)", "Another?")).toBe(false)
+  // No message names no question: the transcript does not supply the dialog.
+  expect(asksOnScreen("", "Which one?")).toBe(false)
+})

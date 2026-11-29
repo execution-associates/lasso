@@ -52,6 +52,25 @@ test("a status report sets the status and stamps when", () => {
   expect(terminal?.statusMs).toBeGreaterThan(0)
 })
 
+test("when the status changed is herdr-core's: its record's status_ms, kept while the word stays", () => {
+  const fleet = new FleetWatch()
+  fleet.replace(10, [
+    record("t1", { status: { state: "working", msg: "Reading" }, status_ms: 1234 }),
+  ])
+  expect(one(fleet)?.statusMs).toBe(1234)
+  // A new message under the same word is no change of status.
+  fleet.feed(
+    event(11, "status", "t1", { status: { state: "working", msg: "Editing" }, records: {} }),
+  )
+  expect(one(fleet)).toMatchObject({ statusMs: 1234, status: { msg: "Editing" } })
+  // An event that carries herdr-core's own stamp is taken as it is.
+  fleet.feed(event(12, "status", "t1", { status: { state: "done", msg: null }, status_ms: 5678 }))
+  expect(one(fleet)?.statusMs).toBe(5678)
+  // Without one, a new word is stamped when it arrived.
+  fleet.feed(event(13, "status", "t1", { status: { state: "idle" }, records: {} }))
+  expect(one(fleet)?.statusMs).toBeGreaterThan(5678)
+})
+
 test("a turn's ending word never replaces the terminal's state", () => {
   const fleet = watch()
   fleet.feed(event(11, "turn", "t1", { turn: 3, state: "blocked" }))

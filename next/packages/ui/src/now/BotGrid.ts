@@ -24,8 +24,8 @@ export interface TileState {
 
 /**
  * A bot's one line. Down (its outage alerted, and not held) comes first,
- * then the rail's state: asking (with how many open asks), working, idle,
- * starting, stopped.
+ * then the rail's state: asking (with how many open asks), herdr-core's word
+ * for a running bot (working, idle, done, error), starting, stopped.
  */
 export const tileState = (world: Asking, bot: Bot): TileState => {
   if (bot.health?.down === true && !bot.held && !bot.hold)
@@ -46,11 +46,19 @@ export const tileState = (world: Asking, bot: Bot): TileState => {
       }
     }
     case "running": {
+      // herdr-core's word for its terminal (Claude Code reports it): working,
+      // idle, done or error; a bot whose session has said nothing yet is only running.
       const terminal = terminalOfBot(world.terminals, bot.name)
-      const busy = terminal ? attention(terminal) === "working" : bot.status?.state === "working"
-      return busy
-        ? { mark: "working", text: "working", tone: "ink", off: false }
-        : { mark: "running", text: "idle", tone: "muted", off: false }
+      const word = terminal ? (terminal.status?.state ?? null) : (bot.status?.state ?? null)
+      if (terminal ? attention(terminal) === "working" : word === "working")
+        return { mark: "working", text: "working", tone: "ink", off: false }
+      if (word === "error") return { mark: "error", text: "error", tone: "bad", off: false }
+      return {
+        mark: "running",
+        text: word === "idle" || word === "done" ? word : "running",
+        tone: "muted",
+        off: false,
+      }
     }
   }
 }

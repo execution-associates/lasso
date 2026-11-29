@@ -159,7 +159,8 @@ export class FleetWatch {
         if (current) this.records.set(address, { ...current, foreground: params.data ?? null })
         break
       case "status":
-        if (current) this.records.set(address, { ...current, ...data, status_ms: Date.now() })
+        if (current)
+          this.records.set(address, { ...current, ...data, status_ms: statusSince(current, data) })
         break
       case "turn":
         // Its `state` is the word the turn ended on, not the terminal's state.
@@ -180,6 +181,20 @@ export class FleetWatch {
       for (const watcher of this.watchers) watcher(fleet)
     }, 50)
   }
+}
+
+/**
+ * When a terminal's status word last changed, after a status event: herdr-core's
+ * own `status_ms` (its records carry it; an event does once herdr-core sends it),
+ * else kept while the word is the same and now when it changes, which is the
+ * rule herdr-core stamps by. A new message under the same word is no change.
+ */
+export function statusSince(current: Raw, data: Raw): number | null {
+  if (typeof data.status_ms === "number") return data.status_ms
+  const was = (current.status as { state?: string } | null | undefined)?.state ?? null
+  const now = (data.status as { state?: string } | null | undefined)?.state ?? null
+  if (now === null) return null
+  return was === now && typeof current.status_ms === "number" ? current.status_ms : Date.now()
 }
 
 /**
