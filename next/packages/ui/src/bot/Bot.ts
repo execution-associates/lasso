@@ -23,6 +23,7 @@ import { ModeMenu } from "../ui/ModeMenu.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
 import { emptyClass, errorClass, MoreButton } from "./parts.ts"
 import { BotSettings } from "./Settings.ts"
+import { updatedWords } from "../settings/ClaudeUpdatesPanel.ts"
 
 export const BotState = Schema.Literals(["running", "stopped", "needs-you", "starting"])
 export type BotState = typeof BotState.Type
@@ -534,6 +535,7 @@ export const BotPage = Html.component({
         meta: [
           "Bot",
           where,
+          ...(running && bot.claudeCode?.running ? [claudeCodeLine(bot.claudeCode)] : []),
           ...(model.inbox !== null && !model.inbox.connected && running ? ["inbox away"] : []),
         ],
         back: narrow ? { href: href(botsRoute), label: "Bots" } : null,
@@ -626,6 +628,16 @@ export const BotPage = Html.component({
     )
   },
 })
+
+/**
+ * Its Claude Code as the daily update check last read it: "Claude Code
+ * 2.1.332 · updated from 2.1.326 on Nov 29 at 04:00", the update only while it is
+ * the version it runs.
+ */
+export const claudeCodeLine = (code: NonNullable<Bot["claudeCode"]>): string => {
+  const updated = code.updated && code.updated.to === code.running ? code.updated : null
+  return `Claude Code ${code.running}${updated ? ` · ${updatedWords(updated)}` : ""}`
+}
 
 /** The bot's whole spec with `change` applied: what `POST /api/bots` takes, without what the list adds. */
 const specWith = (bot: Bot, change: Partial<BotSpec>): BotSpec => ({ ...specOf(bot), ...change })

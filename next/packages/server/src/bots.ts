@@ -6,6 +6,7 @@ import type { Database } from "bun:sqlite"
 import { isAbsolute } from "node:path"
 import type { Bot, BotSpec, Fleet, Terminal } from "@lasso/protocol"
 import { trustedLabel } from "@lasso/protocol"
+import { claudeCodeOf } from "./claude-updates.ts"
 import type { BotEnvironment } from "./fnox.ts"
 
 export const botLabel = "lasso.bot"
@@ -110,15 +111,20 @@ export const channelsOf = (spec: BotSpec): ReadonlyArray<string> => [
   ...new Set([...(spec.channel ? [spec.channel] : []), ...(spec.channels ?? [])]),
 ]
 
-/** How a bot's session is started. A bot that has run before resumes its conversation. */
+/**
+ * How a bot's session is started. A bot that has run before resumes its
+ * conversation: the folder's latest (`--continue`), or the very session given
+ * (`--resume <id>`), as an update restart passes the one it ran.
+ */
 export function botArgv(
   spec: BotSpec,
   resume: boolean,
   mod: string | null = null,
+  session: string | null = null,
 ): ReadonlyArray<string> {
   return [
     "claude",
-    ...(resume ? ["--continue"] : []),
+    ...(resume ? (session ? ["--resume", session] : ["--continue"]) : []),
     ...(mod ? ["--plugin-dir", mod] : []),
     ...(spec.model ? ["--model", spec.model] : []),
     ...(channelsOf(spec).length > 0
@@ -152,6 +158,8 @@ export class Bots {
   private readonly launching = new Map<string, Promise<string | null>>()
   /** When lasso was last asked to start each bot (a start, a restart), not the supervisor's own relaunch. */
   private readonly asked = new Map<string, number>()
+  /** The session a restart asked the next launch to resume, used once. */
+  private readonly resumeWith = new Map<string, string>()
   private ticking = false
 
   constructor(
@@ -186,6 +194,8 @@ export class Bots {
             }
           : null,
         health: this.health(row.name),
+        // Its Claude Code as the daily update check last read it (claude-updates.ts).
+        claudeCode: claudeCodeOf(this.db, row.name),
       }
     })
   }
@@ -314,12 +324,14 @@ export class Bots {
   }
 
   /**
-   * Restarts a bot: its session ends and it comes back resumed. A held bot is
-   * started again, since a restart is asking for it to run.
+   * Restarts a bot: its session ends and it comes back resumed, onto
+   * `session` when given (the one it ran), else its folder's latest. A held
+   * bot is started again, since a restart is asking for it to run.
    */
-  async restart(name: string): Promise<string | null> {
+  async restart(name: string, session?: string): Promise<string | null> {
     const row = this.row(name)
     this.asked.set(name, this.now())
+    if (session && /^[A-Za-z0-9_-]{1,128}$/.test(session)) this.resumeWith.set(name, session)
     this.db.query("UPDATE bots SET held = 1 WHERE name = $name").run({ name })
     const terminal = this.terminalOf(name, row.machine, this.core.fleet())
     if (terminal) await this.core.kill(terminal.address)
@@ -467,6 +479,8 @@ export class Bots {
       previous.resumed &&
       (previous.goneAt ?? this.now()) - previous.at < 20_000
     const resume = row.started === 1 && !diedResuming
+    const session = this.resumeWith.get(row.name) ?? null
+    this.resumeWith.delete(row.name)
     const attempt: Attempt = {
       at: this.now(),
       resumed: resume,
@@ -481,7 +495,7 @@ export class Bots {
     const params: Record<string, unknown> = {
       argv: [
         ...(store?.argv ?? []),
-        ...botArgv(spec, resume, await this.core.mod(spec).catch(() => null)),
+        ...botArgv(spec, resume, await this.core.mod(spec).catch(() => null), session),
       ],
       cwd: row.folder,
       // Its own folder, which lasso vouches for: lasso answers the trust dialog there.

@@ -69,6 +69,8 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   test_alert_draft: "admin",
   update_alert_channel: "admin",
   update_alert_settings: "admin",
+  get_claude_updates: "admin",
+  update_claude_updates: "admin",
   add_machine: "admin",
   add_push_device: "admin",
   answer_permission: "admin",

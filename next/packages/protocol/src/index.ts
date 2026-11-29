@@ -231,6 +231,24 @@ export const Bot = Schema.Struct({
       }),
     ),
   ),
+  /**
+   * Its Claude Code as the daily update check last read it: the version it
+   * runs, the one installed on its machine, the newest released, and its
+   * last update restart (from, to, when). Null before any check.
+   */
+  claudeCode: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        running: Schema.NullOr(Schema.String),
+        installed: Schema.NullOr(Schema.String),
+        latest: Schema.NullOr(Schema.String),
+        checkedAt: Schema.NullOr(Schema.String),
+        updated: Schema.NullOr(
+          Schema.Struct({ from: Schema.String, to: Schema.String, at: Schema.String }),
+        ),
+      }),
+    ),
+  ),
 })
 export type Bot = typeof Bot.Type
 

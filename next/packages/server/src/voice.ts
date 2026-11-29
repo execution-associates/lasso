@@ -44,6 +44,11 @@ export const settingsSections: Readonly<
   notifications: { get: "get_push", about: "devices that take notifications" },
   access: { get: "get_access", set: "update_access", about: "the Cloudflare Access door" },
   alerts: { get: "get_alert_settings", set: "update_alert_settings", about: "bot down alerts" },
+  claude_updates: {
+    get: "get_claude_updates",
+    set: "update_claude_updates",
+    about: "bots restarted daily onto a newer Claude Code",
+  },
   models: { get: "get_models", set: "update_models", about: "model profiles and agents" },
   providers: { get: "list_providers", about: "model providers" },
   fallbacks: { get: "get_fallbacks", set: "set_fallbacks", about: "model fallbacks" },
