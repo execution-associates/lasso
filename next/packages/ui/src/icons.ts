@@ -2,6 +2,7 @@ import type { Html } from "@effect/ui/html"
 
 import {
   Archive,
+  ArrowDown,
   Bot,
   FileDiff,
   Play,
@@ -69,6 +70,7 @@ const icons = {
   keys: Keyboard,
   // The headers' actions, one glyph each (their words are in the tooltip and the ⋯).
   plus: Plus,
+  down: ArrowDown,
   split: SquareSplitHorizontal,
   changes: FileDiff,
   start: Play,

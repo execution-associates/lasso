@@ -68,6 +68,34 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
   ),
 )
 
+/**
+ * Whether the reader is more than a screen (at least 600px) above the chat's
+ * newest message: said once each time it changes, for the Scroll to latest button.
+ */
+export const AwayFromLatest = Mount.makeStream("ChatAwayFromLatest", {}, (node: HTMLElement) =>
+  EffectStream.callback<boolean>(
+    Effect.fnUntraced(function* (away) {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const scroller =
+            node.closest<HTMLElement>(".chat-session") ??
+            node.closest<HTMLElement>(".chat-scroll") ??
+            node
+          let was = false
+          const check = () => {
+            const now = Math.abs(scroller.scrollTop) > Math.max(600, scroller.clientHeight)
+            if (now !== was) Queue.offerUnsafe(away, now)
+            was = now
+          }
+          scroller.addEventListener("scroll", check, { passive: true })
+          return () => scroller.removeEventListener("scroll", check)
+        }),
+        (stop) => Effect.sync(stop),
+      )
+    }),
+  ),
+)
+
 /** A reply as Markdown, in claude.ai's chat layout. */
 const Rich = (h: Html.H<AppMessage>, text: string) => Prose(h, text)
 
@@ -739,6 +767,7 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
     .children(
       h.div
         .class("chat-scroll flex min-h-0 flex-1 flex-col-reverse overflow-y-auto")
+        .attr("data-chat", terminal.address)
         .onMount(
           NearTop().pipe(Mount.map(() => AppMessage.ReachedChatTop({ address: terminal.address }))),
         )
@@ -746,6 +775,11 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
           h.div
             .class("chat-stream chat-column flex w-full flex-col gap-2 pt-6 pb-4")
             .attr("aria-live", "polite")
+            .onMount(
+              AwayFromLatest().pipe(
+                Mount.map((away) => AppMessage.ScrolledChat({ address: terminal.address, away })),
+              ),
+            )
             .children(
               // The chat opens on its newest page; scrolled to the top it reads the one before.
               transcript?.older
@@ -853,6 +887,24 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
         .class("compose chat-compose chat-column relative w-full flex-none pt-2 pb-3")
         .on("submit", AppMessage.SentChat({ id }), { preventDefault: true })
         .children(
+          // Scrolled up a screen or more: a way back to the newest, saying what is new since.
+          terminal.address in model.chatAway &&
+            (() => {
+              const fresh = events.length - (model.chatAway[terminal.address] ?? events.length)
+              return h.button
+                .key("latest")
+                .class(
+                  "chat-latest absolute bottom-full left-1/2 mb-2 flex h-9 min-w-9 -translate-x-1/2 cursor-pointer items-center justify-center gap-1 rounded-full border border-faint bg-surface-deep px-2 text-12 text-ink shadow-float hover:text-accent max-md:h-11 max-md:min-w-11 motion-safe:animate-in motion-safe:fade-in",
+                )
+                .attr("type", "button")
+                .attr("aria-label", "Scroll to latest")
+                .attr("title", "Scroll to latest")
+                .on("click", AppMessage.ClickedLatest({ address: terminal.address }))
+                .children(
+                  Icon(h, "down"),
+                  fresh > 0 && h.span.class("chat-latest-new font-medium").children(`${fresh} new`),
+                )
+            })(),
           slash.length > 0 &&
             h.ul
               .class(

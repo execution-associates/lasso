@@ -1,4 +1,4 @@
-import { NearTop } from "./agent/Chat.ts"
+import { AwayFromLatest, NearTop } from "./agent/Chat.ts"
 import { FocusAndSelect } from "./ui/HeaderBar.ts"
 import { Component } from "@effect/ui"
 import { Dialog } from "@effect/ui-kit"
@@ -24,6 +24,7 @@ import {
   LoadSeen,
   LoadTranscript,
   RenameTerminal,
+  ScrollChatToLatest,
   LoadUsage,
   MarkSeen,
   SaveUiState,
@@ -205,7 +206,16 @@ describe("the app on screen", () => {
         // Its Chat shows other mods' panes too, as the lasso mod mirrors them.
         s.expectMount(ModPanes({ address: "t1" }))
         // Scrolled near its top, the chat asks for the page before.
-        s.expectMount(NearTop())
+        s.expectMount(NearTop()).expectMount(AwayFromLatest())
+        // At the bottom there is no way back to offer; a screen up there is, and it brings you down.
+        const latest = HtmlLocator.role("button", { name: "Scroll to latest" })
+        s.expect(latest).toBeAbsent()
+        s.mounted(AwayFromLatest, true)
+        s.expect(latest).toExist()
+        s.click(latest).expectExact(ScrollChatToLatest)
+        assert.deepStrictEqual(s.pending.at(-1)?.command.args, { address: "t1" })
+        s.resolve(ScrollChatToLatest, Component.noop)
+        s.expect(latest).toBeAbsent()
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         const call = (id: string, name: string, input: Record<string, unknown>) => ({
           type: "assistant",
@@ -284,7 +294,7 @@ describe("the app on screen", () => {
           AppMessage.ChangedNarrow({ narrow: true }),
         )
         s.expectMount(ModPanes({ address: "t1" }))
-        s.expectMount(NearTop())
+        s.expectMount(NearTop()).expectMount(AwayFromLatest())
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         if (s.pending.some((run) => run.command.name === LoadTranscript.name))
           s.resolve(

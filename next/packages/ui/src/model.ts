@@ -96,6 +96,11 @@ export const AppModel = Schema.Struct({
   agentView: Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
   /** Open disclosures in a chat (thinking, tool calls, runs, tasks, the todo dock), by `<agent>:<event>`. */
   chatOpen: Schema.Record(Schema.String, Schema.Boolean),
+  /**
+   * Chats scrolled up away from their newest message, by terminal address: how
+   * many events they held when the reader left, so the way back can say what is new.
+   */
+  chatAway: Schema.Record(Schema.String, Schema.Number),
   /** The chat image open full size, by its URL; null when none is. */
   chatImage: Schema.NullOr(Schema.String),
   /** The file each agent's Changes pane shows. */

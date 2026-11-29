@@ -167,6 +167,25 @@ export const LoadTranscript = Command.make(
     }),
 )
 
+/**
+ * A chat back to its newest message: smoothly, unless the reader asked for less
+ * motion. Its scroller runs bottom up, so the newest is at the top of its range.
+ */
+export const ScrollChatToLatest = Command.make(
+  "app/ScrollChatToLatest",
+  { args: { address: Schema.String } },
+  ({ address }) =>
+    Effect.sync(() => {
+      const node = document.querySelector<HTMLElement>(
+        `.chat-scroll[data-chat="${CSS.escape(address)}"]`,
+      )
+      const scroller = node?.closest<HTMLElement>(".chat-session") ?? node
+      const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
+      scroller?.scrollTo({ top: 0, behavior: still ? "auto" : "smooth" })
+      return Component.noop
+    }),
+)
+
 /** The page before what a chat shows: it was scrolled to its top. */
 export const LoadOlderTranscript = Command.make(
   "app/LoadOlderTranscript",

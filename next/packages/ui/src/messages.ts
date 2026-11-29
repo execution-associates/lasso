@@ -207,6 +207,10 @@ export const AppMessage = UiSchema.TaggedEnum({
     older: Schema.optionalKey(Schema.NullOr(Schema.String)),
   },
   LostTranscript: { address: Schema.String, absent: Schema.Boolean },
+  /** A chat scrolled away from its newest message (more than a screen), or back to it. */
+  ScrolledChat: { address: Schema.String, away: Schema.Boolean },
+  /** Scroll to latest: back to the newest message, following it again. */
+  ClickedLatest: { address: Schema.String },
   /** A chat scrolled to its top: read the page before what it shows. */
   ReachedChatTop: { address: Schema.String },
   LoadedOlderTranscript: {
