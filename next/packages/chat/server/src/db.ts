@@ -329,6 +329,12 @@ const migrations: readonly string[] = [
   ALTER TABLE chat_threads ADD COLUMN title_by TEXT;
   UPDATE chat_threads SET title_by = 'set' WHERE title <> '';
   `,
+  // A webhook moved from the current lasso keeps its address there
+  // (`<bot>/<job>` under /hooks/bots/) and its key (as webhook_key_hash).
+  `
+  ALTER TABLE chat_jobs ADD COLUMN legacy_hook TEXT;
+  CREATE UNIQUE INDEX chat_jobs_legacy_hook ON chat_jobs(legacy_hook) WHERE legacy_hook IS NOT NULL;
+  `,
 ]
 
 /** Opens the database and brings its schema up to date. Safe on every start. */

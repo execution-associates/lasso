@@ -20,6 +20,7 @@ import {
   AnswerAskRequest,
   CreateJobRequest,
   CreateThreadRequest,
+  ImportWebhookRequest,
   Limits,
   PreviewRequest,
   PushSubscribeRequest,
@@ -259,6 +260,19 @@ export const personActions: readonly Action<PersonContext>[] = [
     run: ({ store, auth }, call) => {
       const { botId, job } = store.jobs.owned(auth.personId, p(call, "job"))
       return store.jobs.enableWebhook(botId, job.id)
+    },
+  }),
+  person({
+    name: "job_webhook_import",
+    description:
+      "Move a webhook from the current lasso: the job answers its old address (/hooks/bots/<bot>/<job>) with the key its callers already send, so they change nothing.",
+    method: "PUT",
+    path: "jobs/:job/webhook/import",
+    input: ImportWebhookRequest,
+    run: ({ store, auth }, call) => {
+      const { botId, job } = store.jobs.owned(auth.personId, p(call, "job"))
+      const body = call.input as ImportWebhookRequest
+      return { job: store.jobs.importWebhook(botId, job.id, body.path, body.key) }
     },
   }),
   person({

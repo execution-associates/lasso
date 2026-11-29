@@ -395,6 +395,20 @@ export class Bots {
     const browserEnv = await this.core.browsers?.(spec).catch(() => ({}))
     // On a model profile, its environment; on none, nothing: plain claude.
     const profileEnv = spec.profile && this.core.profileEnv ? await this.core.profileEnv(spec) : {}
+    // `fnox exec` sets the store's values over the terminal's, so a store
+    // naming a variable the profile sets would quietly send the session to
+    // another endpoint or model (a bot moved from the current lasso keeps its
+    // old ANTHROPIC_* there). The launch fails instead, naming them.
+    if (store && Object.keys(profileEnv).length > 0) {
+      const names = new Set((await this.core.environment(spec)?.list())?.map((one) => one.name))
+      const clash = Object.keys(profileEnv).filter((name) => names.has(name))
+      if (clash.length > 0) {
+        throw new BotError(
+          `its environment sets ${clash.join(", ")}, which its profile ${spec.profile} sets too and would lose to; remove them from its environment`,
+          409,
+        )
+      }
+    }
     // LASSO_SESSION: the lasso mod acts only in a session lasso started (or on lasso's host).
     const env: Record<string, string> = {
       LASSO_SESSION: "1",

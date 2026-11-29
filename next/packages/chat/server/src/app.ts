@@ -386,11 +386,13 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
    * credential, and a wrong key, an unknown job and a webhook that is off are
    * one 401. The body is handed to the bot as data, whatever it says.
    */
-  async function hook(req: Request, path: string[]): Promise<Response> {
-    const key = bearer(req)
-    if (!key || path[0] !== "jobs" || path[1] === undefined || path.length !== 2) {
-      throw unauthorized()
-    }
+  async function hook(req: Request, url: URL, path: string[]): Promise<Response> {
+    // The current lasso's address of a job moved here with its key,
+    // `/hooks/bots/<bot>/<job>`, keyed as it was: `?key=` or a bearer token.
+    const legacy = path[0] === "bots" && path.length === 3
+    const key = bearer(req) || (legacy ? (url.searchParams.get("key") ?? "") : "")
+    const jobPath = path[0] === "jobs" && path[1] !== undefined && path.length === 2
+    if (!key || !(jobPath || legacy)) throw unauthorized()
     if (req.method !== "POST") throw unauthorized()
     const raw = await bytes(req, Limits.webhookBody)
     let text: string
@@ -399,7 +401,8 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     } catch {
       text = `(binary, ${raw.byteLength} bytes, not shown)`
     }
-    return json(202, store.jobs.webhook(path[1], key, text))
+    if (legacy) return json(202, store.jobs.legacyWebhook(`${path[1]}/${path[2]}`, key, text))
+    return json(202, store.jobs.webhook(path[1]!, key, text))
   }
 
   const answer = (err: unknown): Response => {
@@ -423,7 +426,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
         const url = new URL(req.url)
         const path = url.pathname.split("/").filter(Boolean)
         if (url.pathname === "/healthz") return json(200, { ok: true })
-        if (path[0] === "hooks") return await hook(req, path.slice(1))
+        if (path[0] === "hooks") return await hook(req, url, path.slice(1))
         if (path[0] === "relay" || path[0] === "mcp") return await relay.fetch(req, url, path)
         if (path[0] === "v1") return await people(req, url, path.slice(1))
         if (path[0] === "bot" && path[1] === "v1") {
