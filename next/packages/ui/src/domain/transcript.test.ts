@@ -27,6 +27,32 @@ describe("a session's transcript as a chat", () => {
     ])
   })
 
+  it("carries pasted images with the person's words, and a tool's screenshots with its call", () => {
+    const img = (ref: string) => ({
+      type: "image",
+      source: { type: "base64", media_type: "image/png", data: "…" },
+      lasso_image: ref,
+    })
+    const src = (ref: string) => `/img?ref=${ref}`
+    const chat = chatOfRecords(
+      [
+        user([img("s:1:0"), { type: "text", text: "Same problem, different shape." }]),
+        user([img("s:2:0")]),
+        assistant({ type: "tool_use", id: "c1", name: "mcp__x__take_screenshot", input: {} }),
+        user([{ type: "tool_result", tool_use_id: "c1", content: [img("s:4:0")] }]),
+      ],
+      null,
+      src,
+    )
+    expect(chat.map((event) => [event.kind, event.text, event.images])).toEqual([
+      ["user", "Same problem, different shape.", ["/img?ref=s:1:0"]],
+      ["user", "", ["/img?ref=s:2:0"]],
+      ["tool", undefined, ["/img?ref=s:4:0"]],
+    ])
+    // Without a way to their bytes, images are left out.
+    expect(chatOfRecords([user([img("s:2:0")])])).toEqual([])
+  })
+
   it("joins a tool's result to its call, with the path short and the result's first line", () => {
     const chat = chatOfRecords(
       [

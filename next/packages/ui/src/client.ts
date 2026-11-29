@@ -189,6 +189,14 @@ export const loadTranscript = (address: string, after: string) =>
     }/transcript${after === "" ? "?tail=1" : `?after=${encodeURIComponent(after)}`}`,
   )
 
+/** Where one image of a chat is (a ref its transcript page carries), for an <img>. */
+export const transcriptImageSrc = (address: string, ref: string) =>
+  `${
+    address.startsWith("parked:")
+      ? `/api/parked/${address.slice("parked:".length)}`
+      : `/api/terminals/${encodeURIComponent(address)}`
+  }/transcript/image?ref=${encodeURIComponent(ref)}`
+
 /** The page of a transcript before `before` (a page's `older`): a chat scrolled back. */
 export const loadOlderTranscript = (address: string, before: string) =>
   read(Schema.decodeUnknownSync(TranscriptPage))(

@@ -57,6 +57,8 @@ export const ChatEvent = Schema.Struct({
   done: Schema.optionalKey(Schema.Boolean),
   /** A tool call's result was an error. */
   failed: Schema.optionalKey(Schema.Boolean),
+  /** Images the person pasted, or a tool's result carried (screenshots): where each one's bytes are. */
+  images: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type ChatEvent = typeof ChatEvent.Type
 
@@ -92,6 +94,19 @@ const textOf = (content: unknown): string => {
     .filter((text) => text !== "")
     .join("\n")
 }
+
+/**
+ * The images a content array holds, each as the server's ref to its bytes
+ * (`lasso_image`: a page never carries an image's base64), made a URL by `src`.
+ */
+const imagesOf = (content: unknown, src: ((ref: string) => string) | undefined): Array<string> =>
+  src === undefined || !Array.isArray(content)
+    ? []
+    : content.flatMap((block) =>
+        isObject(block) && block.type === "image" && typeof block.lasso_image === "string"
+          ? [src(block.lasso_image)]
+          : [],
+      )
 
 const shortPath = (path: string, cwd: string | null): string =>
   cwd !== null && path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path
@@ -160,6 +175,8 @@ const commandNote = (text: string): string | undefined => {
 export const chatOfRecords = (
   records: ReadonlyArray<unknown>,
   cwd: string | null = null,
+  /** Where an image's bytes are, by its ref; without it images are left out. */
+  imageSrc?: (ref: string) => string,
 ): ReadonlyArray<ChatEvent> => {
   const events: Array<ChatEvent> = []
   const calls = new Map<string, number>()
@@ -181,6 +198,7 @@ export const chatOfRecords = (
         continue
       }
       if (!Array.isArray(content)) continue
+      const from = events.length
       for (const block of content) {
         if (!isObject(block)) continue
         if (block.type === "tool_result") {
@@ -189,6 +207,7 @@ export const chatOfRecords = (
           const call = events[at]!
           const output = textOf(block.content)
           const failed = block.is_error === true
+          const shots = imagesOf(block.content, imageSrc)
           events[at] =
             call.kind === "task"
               ? { ...call, summary: firstLine(output) || "done" }
@@ -197,6 +216,7 @@ export const chatOfRecords = (
                   output,
                   done: true,
                   ...(failed ? { failed: true } : {}),
+                  ...(shots.length > 0 ? { images: shots } : {}),
                   summary: failed
                     ? `failed: ${firstLine(output)}`
                     : (call.summary ?? firstLine(output)),
@@ -208,6 +228,13 @@ export const chatOfRecords = (
             push({ kind: "user", text })
           }
         }
+      }
+      // What the person pasted goes with what they wrote, or is the turn's prompt alone.
+      const pasted = imagesOf(content, imageSrc)
+      if (pasted.length > 0) {
+        const own = events.findIndex((event, at) => at >= from && event.kind === "user")
+        if (own >= 0) events[own] = { ...events[own]!, images: pasted }
+        else push({ kind: "user", text: "", images: pasted })
       }
       continue
     }

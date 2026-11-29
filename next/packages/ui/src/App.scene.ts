@@ -1,6 +1,7 @@
 import { NearTop } from "./agent/Chat.ts"
 import { FocusAndSelect } from "./ui/HeaderBar.ts"
 import { Component } from "@effect/ui"
+import { Dialog } from "@effect/ui-kit"
 import { ModPanes } from "./agent/ModPanes.ts"
 import { PaintChrome } from "./shell/chrome.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
@@ -256,6 +257,69 @@ describe("the app on screen", () => {
         s.click(run)
         s.expect(turn).toHaveText(/Ran\s*bun test/)
         s.expect(turn).toHaveText(/Read\s*login\.ts\s*\/w\/src/)
+      }),
+  )
+
+  it.effect(
+    "a pasted image shows in its turn as a thumbnail that opens full size, and closes again",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene(agentRoute("t1"))
+        s.subscription(
+          'fleet:"live"',
+          AppMessage.ChangedFleet({
+            fleet: fleetOf(
+              terminal("t1", { title: "Login fix", program: "claude", labels: lassos }),
+            ),
+          }),
+        )
+        if (s.pending.some((run) => run.command.name === MarkSeen.name))
+          s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 0 }))
+        if (s.pending.some((run) => run.command.name === LoadChanges.name))
+          s.resolve(LoadChanges, Component.noop)
+        if (s.pending.some((run) => run.command.name === LoadTranscript.name))
+          s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
+        s.subscription(
+          '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+          AppMessage.ChangedNarrow({ narrow: true }),
+        )
+        s.expectMount(ModPanes({ address: "t1" }))
+        s.expectMount(NearTop())
+        s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+        if (s.pending.some((run) => run.command.name === LoadTranscript.name))
+          s.resolve(
+            LoadTranscript,
+            AppMessage.LoadedTranscript({
+              address: "t1",
+              from: "",
+              cursor: "s:2",
+              records: [
+                {
+                  type: "user",
+                  message: {
+                    content: [
+                      {
+                        type: "image",
+                        source: { type: "base64", media_type: "image/png", data: "…" },
+                        lasso_image: "s:1:0",
+                      },
+                      { type: "text", text: "Same problem, different shape." },
+                    ],
+                  },
+                },
+              ],
+            }),
+          )
+        const turn = HtmlLocator.role("region", { name: "Chat with Login fix" })
+        s.expect(turn).toHaveText(/You\s*Same problem, different shape\./)
+        const thumb = HtmlLocator.role("img", { name: "Image 1" })
+        s.expect(thumb).toHaveAttribute("src", "/api/terminals/t1/transcript/image?ref=s%3A1%3A0")
+        s.expect(thumb).toHaveAttribute("loading", "lazy")
+        s.click(button("Open image 1 full size"))
+        const full = HtmlLocator.role("img", { name: "Image from the chat" })
+        s.expect(full).toHaveAttribute("src", "/api/terminals/t1/transcript/image?ref=s%3A1%3A0")
+        s.childEmit(Dialog, "chat-image", { _tag: "RequestedClose", reason: "outside-press" })
+        s.expect(full).toBeAbsent()
       }),
   )
 

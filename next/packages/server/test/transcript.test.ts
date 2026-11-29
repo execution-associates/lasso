@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { FleetWatch, parentAddress, toTerminal } from "../src/fleet.ts"
+import { serveTranscriptImage } from "../src/transcript-image.ts"
 import { elide, projectSlug, questionsOf, Transcripts } from "../src/transcript.ts"
 
 /** herdr-core's file.read over a map of files, as lines from offset, at most limit. */
@@ -123,6 +124,68 @@ test("long strings are cut and an image's base64 never comes along", () => {
   expect(out.a.length).toBeLessThan(33_000)
   expect(out.image.data).toBe("…")
   expect(out.url).toBe("data:image/png;base64,…")
+})
+
+// A 1x1 PNG, and an SVG claiming to be one.
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+)
+const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>x()</script></svg>')
+const image = (bytes: Buffer, media_type = "image/png") => ({
+  type: "image",
+  source: { type: "base64", media_type, data: bytes.toString("base64") },
+})
+
+test("a page keeps each image as a ref, and the ref hands its bytes back alone, as a raster image only", async () => {
+  const path = "/home/u/.claude/projects/-w/s-1.jsonl"
+  const pasted = {
+    type: "user",
+    message: { content: [image(png), { type: "text", text: "Same problem, different shape." }] },
+  }
+  const shot = {
+    type: "user",
+    message: {
+      content: [
+        { type: "tool_result", tool_use_id: "c1", content: [image(svg, "image/png"), image(png)] },
+      ],
+    },
+  }
+  const files = new Map([[path, log({ n: 1 }, pasted, shot)]])
+  const t = new Transcripts(core(files).call, home)
+  const session = { id: "s-1", path, machine: null }
+  const page = await t.page(session, "")
+  const text = JSON.stringify(page.records)
+  expect(text).not.toContain(png.toString("base64"))
+  const user = page.records[1] as any
+  expect(user.message.content[0]).toMatchObject({
+    type: "image",
+    source: { media_type: "image/png", data: "…" },
+    lasso_image: "s-1:2:0",
+  })
+  const result = (page.records[2] as any).message.content[0].content
+  expect(result.map((one: any) => one.lasso_image)).toEqual(["s-1:3:0", "s-1:3:1"])
+  // The tail marks the same refs.
+  expect(JSON.stringify((await t.tail(session)).records)).toContain('"lasso_image":"s-1:3:1"')
+
+  const serve = (ref: string, found: typeof session | null = session) =>
+    serveTranscriptImage(
+      new URL(`http://x/api/terminals/t1/transcript/image?ref=${encodeURIComponent(ref)}`),
+      async () => found ?? undefined,
+      t,
+    )
+  const ok = await serve("s-1:2:0")
+  expect(ok.status).toBe(200)
+  expect(ok.headers.get("content-type")).toBe("image/png")
+  expect(ok.headers.get("x-content-type-options")).toBe("nosniff")
+  expect(Buffer.from(await ok.arrayBuffer()).equals(png)).toBe(true)
+  expect((await serve("s-1:3:1")).status).toBe(200)
+  // An SVG is refused whatever type its record claims.
+  expect((await serve("s-1:3:0")).status).toBe(415)
+  // No such line, no such image, another session's ref, nonsense, no session: 404.
+  for (const ref of ["s-1:99:0", "s-1:2:5", "s-0:2:0", "../x", ""])
+    expect((await serve(ref)).status).toBe(404)
+  expect((await serve("s-1:2:0", null)).status).toBe(404)
 })
 
 test("the questions a session waits on come from its last unanswered AskUserQuestion", async () => {

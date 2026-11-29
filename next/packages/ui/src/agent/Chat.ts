@@ -257,6 +257,8 @@ const ToolDetail = (h: Html.H<AppMessage>, model: AppModel, key: string, event: 
   if (event.diff) parts.push(DiffCard(h, event.diff))
   if (event.output && !(label.kind === "edit" && !label.failed))
     parts.push(Output(h, model, key, event.output))
+  const shots = Thumbs(h, event.images)
+  if (shots) parts.push(shots)
   if (parts.length === 0 && event.input) parts.push(h.pre.class(preClass).children(event.input))
   return h.div.class("chat-io mt-1 mb-2 ml-5 flex min-w-0 flex-col gap-2").children(parts)
 }
@@ -433,6 +435,31 @@ const Stream = (
   })
 }
 
+/** Images in a chat as thumbnails, each opening full size. */
+const Thumbs = (h: Html.H<AppMessage>, images: ReadonlyArray<string> | undefined) =>
+  images && images.length > 0
+    ? h.div.class("chat-images flex flex-wrap gap-2").children(
+        images.map((src, at) =>
+          h.button
+            .key(src)
+            .class(
+              "chat-image overflow-hidden rounded-input border border-line hover:border-input-hover focus-visible:outline-2 focus-visible:outline-accent",
+            )
+            .attr("type", "button")
+            .attr("aria-label", `Open image ${at + 1} full size`)
+            .on("click", AppMessage.OpenedChatImage({ src }))
+            .children(
+              h.img
+                .class("block h-auto max-h-[240px] w-auto max-w-full object-contain")
+                .attr("src", src)
+                .attr("alt", `Image ${at + 1}`)
+                .attr("loading", "lazy")
+                .attr("decoding", "async"),
+            ),
+        ),
+      )
+    : false
+
 /** What the person asked, heading its turn. */
 const Prompt = (h: Html.H<AppMessage>, event: ChatEvent, index: number) =>
   event.kind === "note"
@@ -449,9 +476,12 @@ const Prompt = (h: Html.H<AppMessage>, event: ChatEvent, index: number) =>
           h.span
             .class("chat-prompt-who text-11 font-medium tracking-wide text-muted uppercase")
             .children("You"),
-          h.p
-            .class("text-14 font-medium text-strong whitespace-pre-wrap wrap-anywhere")
-            .children(event.text ?? ""),
+          Thumbs(h, event.images),
+          (event.text ?? "") !== ""
+            ? h.p
+                .class("text-14 font-medium text-strong whitespace-pre-wrap wrap-anywhere")
+                .children(event.text ?? "")
+            : false,
         )
 
 /** A turn's work as one line, opened to the narration and the tool runs in order. */
