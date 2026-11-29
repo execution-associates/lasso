@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite"
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { join } from "node:path"
-import { hashToken, migrate, openDatabase } from "../src/index.ts"
+import { hashToken, migrate, openDatabase, SCHEMA_VERSION } from "../src/index.ts"
 import { type Harness, harness, world } from "./helpers.ts"
 
 let h: Harness
@@ -223,13 +223,10 @@ describe("migrations", () => {
     first.close()
     const second = openDatabase(path)
     expect(schema(second)).toBe(before)
-    expect(second.query("SELECT version FROM chat_schema_migrations").all()).toEqual([
-      { version: 1 },
-      { version: 2 },
-      { version: 3 },
-      { version: 4 },
-      { version: 5 },
-    ])
+    // Every step once, in order.
+    expect(second.query("SELECT version FROM chat_schema_migrations").all()).toEqual(
+      Array.from({ length: SCHEMA_VERSION }, (_, i) => ({ version: i + 1 })),
+    )
     expect(second.query("SELECT name FROM chat_people").all()).toEqual([{ name: "Ann" }])
     for (const table of [
       "people",

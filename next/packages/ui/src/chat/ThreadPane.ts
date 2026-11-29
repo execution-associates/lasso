@@ -413,6 +413,8 @@ export const ThreadPane = Html.component({
             props: { ask, first: false, keyed: false, linked: false, here: h.props.thread },
             onEmit: {
               Settled: ({ ask: settled }) => ThreadPaneMessage.SettledAskCard({ ask: settled }),
+              // A full card: its question is not a button.
+              OpenedAsk: () => undefined,
             },
           }),
         )

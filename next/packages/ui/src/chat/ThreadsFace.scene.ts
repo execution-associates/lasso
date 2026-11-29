@@ -2,6 +2,7 @@ import { Router } from "@effect/ui"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
+import { Menu, MenuEvents } from "@effect/ui-kit"
 import { Effect } from "effect"
 import { ask, at, epoch, thread } from "../domain/chat.fixtures.ts"
 import type { Thread } from "../domain/chat.ts"
@@ -13,6 +14,8 @@ import {
   ArchiveThread,
   CreateThread,
   ListThreads,
+  NameThread,
+  RenameThread,
   ThreadsFace,
   ThreadsFaceEvents,
   ThreadsFaceMessage,
@@ -50,7 +53,8 @@ describe("ThreadsFace", () => {
             slots: (h) => ({ session: h.p.children("The session transcript") }),
           },
         )
-        s.resolve(ListThreads, listed).expectMount(InboxCarousel({ index: 0 }))
+        s.resolve(ListThreads, listed)
+          .expectMount(InboxCarousel({ index: 0 }))
           .expect(HtmlLocator.role("region", { name: "stub's session" }))
           .toHaveText(/The session transcript/)
           .expect(list)
@@ -72,7 +76,8 @@ describe("ThreadsFace", () => {
     Effect.gen(function* () {
       const asking = ask("a2", 5, { thread_id: "t_bills", question: "Approve it?" })
       const s = yield* HtmlScene.make(ThreadsFace, { ...props, thread: "t_bills", asks: [asking] })
-      s.resolve(ListThreads, listed).expectMount(InboxCarousel({ index: 0 }))
+      s.resolve(ListThreads, listed)
+        .expectMount(InboxCarousel({ index: 0 }))
         .expect(HtmlLocator.role("region", { name: "Cloudflare invoice" }))
         .toExist()
         .expect(HtmlLocator.role("link", { name: /Cloudflare invoice/ }))
@@ -147,6 +152,68 @@ describe("ThreadsFace", () => {
         .resolve(ListThreads, listed)
         .expect(button(/Rename/))
         .toBeAbsent()
+    }),
+  )
+
+  it.effect("a thread's right click renames it in its row, or has the naming model name it", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true })
+      const row = HtmlLocator.role("link", { name: /Cloudflare invoice/ })
+      s.resolve(ListThreads, listed).fire(row, "contextmenu", { clientX: 40, clientY: 80 })
+      // Rename…: the row becomes its title's field; Enter saves.
+      s.childEmit(Menu, "thread-menu-1", MenuEvents.Picked({ value: "rename" }))
+      const field = HtmlLocator.role("textbox", { name: "New title for Cloudflare invoice" })
+      s.type(field, "Invoices").fire(HtmlLocator.role("form"), "submit").expectExact(RenameThread)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { id: "t_bills", title: "Invoices" })
+      s.resolve(
+        RenameThread,
+        ThreadsFaceMessage.SucceededRenameThread({ thread: { ...threads[1]!, title: "Invoices" } }),
+      )
+        .expect(field)
+        .toBeAbsent()
+        .expect(list)
+        .toHaveText(/Invoices/)
+      // Name with AI: the row says so while the model is asked, then takes its title.
+      s.fire(HtmlLocator.role("link", { name: /Invoices/ }), "contextmenu", {
+        clientX: 40,
+        clientY: 80,
+      })
+      s.childEmit(Menu, "thread-menu-1", MenuEvents.Picked({ value: "name" })).expectExact(
+        NameThread,
+      )
+      s.expect(list).toHaveText(/Naming…/)
+      s.resolve(
+        NameThread,
+        ThreadsFaceMessage.SucceededNameThread({
+          thread: { ...threads[1]!, title: "Cloudflare billing" },
+        }),
+      )
+        .expect(list)
+        .toHaveText(/Cloudflare billing/)
+        .expect(Locator.text("Naming…"))
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect("a thread's title double-clicked is renamed in place; Escape puts it back", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true })
+      s.resolve(ListThreads, listed).fire(Locator.text("Cloudflare invoice"), "dblclick")
+      const field = HtmlLocator.role("textbox", { name: "New title for Cloudflare invoice" })
+      s.expect(field).toHaveValue("Cloudflare invoice")
+      s.fire(field, "keydown", { key: "Escape" }).expect(field).toBeAbsent()
+      assert.strictEqual(s.pending.length, 0)
+    }),
+  )
+
+  it.effect("an ask card's question opens the ask in the Inbox's carousel, not its thread", () =>
+    Effect.gen(function* () {
+      const asking = ask("a1", 5, { thread_id: "t_main", question: "Pay the $42.18 invoice?" })
+      const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true, asks: [asking] })
+      s.resolve(ListThreads, listed).expectMount(InboxCarousel({ index: 0 }))
+      s.childEmit(AskCard, "carousel-a1", AskCardEvents.OpenedAsk()).emitted(
+        ThreadsFaceEvents.OpenedAsk({ id: "a1" }),
+      )
     }),
   )
 

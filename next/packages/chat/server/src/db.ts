@@ -322,6 +322,13 @@ const migrations: readonly string[] = [
   `
   ALTER TABLE chat_asks ADD COLUMN discussion_thread_id TEXT;
   `,
+  // Who titled a thread: 'person' (a rename), 'ai' (named from its first
+  // message) or 'set' (titled when made, before this step); NULL is still
+  // provisional, and only a provisional title is ever named by itself.
+  `
+  ALTER TABLE chat_threads ADD COLUMN title_by TEXT;
+  UPDATE chat_threads SET title_by = 'set' WHERE title <> '';
+  `,
 ]
 
 /** Opens the database and brings its schema up to date. Safe on every start. */

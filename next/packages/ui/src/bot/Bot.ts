@@ -49,6 +49,7 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   CompletedDeleteBot: { reason: Schema.NullOr(Schema.String) },
   SettledAskThreads: { ask: Ask },
   ToggledThreadsChat: {},
+  OpenedAskThreads: { id: Schema.String },
   ChoseTab: { tab: Schema.String },
   ChangedPictureChild: {},
   ClickedRun: { run: Schema.Literals(["stop", "restart"]) },
@@ -68,6 +69,8 @@ export const BotPageEvents = UiSchema.TaggedEnum({
   ToggledThreads: {},
   /** Chat's word on an ask the person acted on here, so Now updates. */
   SettledAsk: { ask: Ask },
+  /** An ask to show whole, in the Inbox's carousel at that ask. */
+  OpenedAsk: { id: Schema.String },
   /** The bot was saved, started, restarted or deleted: the shell reads /api/bots again. */
   ChangedBot: {},
   /** A line for the shell's notice at the foot. */
@@ -333,6 +336,7 @@ export const BotPage = Html.component({
         : $.evolve({ error: reason }),
     SettledAskThreads: ($, { ask }) => $.emit(BotPageEvents.SettledAsk({ ask })),
     ToggledThreadsChat: ($) => $.emit(BotPageEvents.ToggledThreads()),
+    OpenedAskThreads: ($, { id }) => $.emit(BotPageEvents.OpenedAsk({ id })),
     ClickedRun: ($, { run }) =>
       $.model.running !== null
         ? $.model
@@ -412,6 +416,7 @@ export const BotPage = Html.component({
               onEmit: {
                 SettledAsk: ({ ask }) => BotPageMessage.SettledAskThreads({ ask }),
                 ToggledThreads: () => BotPageMessage.ToggledThreadsChat(),
+                OpenedAsk: ({ id }) => BotPageMessage.OpenedAskThreads({ id }),
               },
             })
           : model.chat === "unknown"

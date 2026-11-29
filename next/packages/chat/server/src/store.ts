@@ -231,6 +231,11 @@ export class Store {
    * to someone who is watching is not pushed.
    */
   presence: (personId: string) => boolean = () => false
+  /**
+   * Told after a person's message lands in a thread (never a replay), outside
+   * the transaction: lasso names a new thread from it.
+   */
+  onPersonMessage: (personId: string, threadId: string) => void = () => {}
 
   constructor(
     readonly db: Database,
@@ -852,8 +857,9 @@ export class Store {
         throw new ApiError(409, "main_thread", "The main thread cannot be renamed or archived.")
       }
       if (patch.title !== undefined) {
+        // A person's title is theirs: nothing names the thread over it.
         this.db
-          .query("UPDATE chat_threads SET title = ? WHERE id = ?")
+          .query("UPDATE chat_threads SET title = ?, title_by = 'person' WHERE id = ?")
           .run(oneLine(patch.title), t.id)
       }
       if (patch.archived !== undefined) {
@@ -867,6 +873,80 @@ export class Store {
     })
     this.wake("person", personId)
     return thread
+  }
+
+  /**
+   * What a thread is named from: its first person message and the first reply
+   * after it, cut short; with no person message yet, the bot's first. `provisional` is whether it was never titled by a
+   * person, the AI or its maker, so naming it by itself is allowed.
+   */
+  namingMaterial(threadId: string): {
+    personId: string
+    kind: "main" | "thread"
+    provisional: boolean
+    text: string
+  } | null {
+    const t = this.db
+      .query<ThreadRow & { title_by: string | null }, [string]>(
+        "SELECT * FROM chat_threads WHERE id = ?",
+      )
+      .get(threadId)
+    if (!t) return null
+    const first = this.db
+      .query<{ text: string; seq: number }, [string]>(
+        "SELECT text, seq FROM chat_messages WHERE thread_id = ? AND role = 'person' AND text <> '' ORDER BY seq LIMIT 1",
+      )
+      .get(t.id)
+    const reply = first
+      ? this.db
+          .query<{ text: string }, [string, number]>(
+            "SELECT text FROM chat_messages WHERE thread_id = ? AND role = 'bot' AND text <> '' AND seq > ? ORDER BY seq LIMIT 1",
+          )
+          .get(t.id, first.seq)
+      : null
+    // A thread the bot opened (an ask's) has said something before the person has.
+    const opening = first
+      ? null
+      : this.db
+          .query<{ text: string }, [string]>(
+            "SELECT text FROM chat_messages WHERE thread_id = ? AND role = 'bot' AND text <> '' ORDER BY seq LIMIT 1",
+          )
+          .get(t.id)
+    const text = [
+      first ? `Person: ${first.text.slice(0, 1500)}` : "",
+      reply ? `Bot: ${reply.text.slice(0, 1000)}` : "",
+      opening ? `Bot: ${opening.text.slice(0, 1500)}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n")
+    return { personId: t.person_id, kind: t.kind, provisional: t.title_by === null, text }
+  }
+
+  /**
+   * Titles a thread by its AI name. Without `force` only a provisional title
+   * is replaced, so a person's rename always stands; `force` is the person
+   * asking for it. Null when nothing changed.
+   */
+  aiTitleThread(threadId: string, title: string, force = false): Thread | null {
+    const out = this.tx(() => {
+      const t = this.db
+        .query<ThreadRow, [string]>("SELECT * FROM chat_threads WHERE id = ?")
+        .get(threadId)
+      if (!t || t.kind !== "thread") return null
+      const changed = this.db
+        .query(
+          `UPDATE chat_threads SET title = ?, title_by = 'ai'
+           WHERE id = ? AND (? = 1 OR title_by IS NULL)`,
+        )
+        .run(oneLine(title), t.id, force ? 1 : 0).changes
+      if (changed === 0) return null
+      const view = this.threadView(t.id)
+      this.emit(t.person_id, t.bot_id, "thread", { thread: view })
+      return { view, personId: t.person_id }
+    })
+    if (!out) return null
+    this.wake("person", out.personId)
+    return out.view
   }
 
   createThread(personId: string, botName: string, title?: string): Thread {
@@ -888,9 +968,10 @@ export class Store {
     }
     this.db
       .query(
-        "INSERT INTO chat_threads (id, person_id, bot_id, kind, title, created_at) VALUES (?, ?, ?, 'thread', ?, ?)",
+        "INSERT INTO chat_threads (id, person_id, bot_id, kind, title, title_by, created_at) VALUES (?, ?, ?, 'thread', ?, ?, ?)",
       )
-      .run(t.id, personId, g.bot_id, t.title, t.created_at)
+      // A title given when it is made is the maker's; none is named from its first message.
+      .run(t.id, personId, g.bot_id, t.title, t.title === "" ? null : "person", t.created_at)
     return t
   }
 
@@ -1017,6 +1098,11 @@ export class Store {
     if (!out.replayed) {
       this.wake("bot", out.t.bot_id)
       this.wake("person", auth.personId)
+      try {
+        this.onPersonMessage(auth.personId, out.t.id)
+      } catch {
+        // Naming is a nicety: it never fails a message.
+      }
     }
     return { message: out.message, replayed: out.replayed }
   }

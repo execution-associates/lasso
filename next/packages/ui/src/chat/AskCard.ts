@@ -17,6 +17,7 @@ export const AskCardMessage = UiSchema.TaggedEnum({
   SubmittedOther: {},
   ClickedDrop: {},
   ClickedOpenThread: {},
+  ClickedQuestion: {},
   ClickedAnswer: {},
   SucceededOpenThread: { bot: Schema.String, thread: Schema.String },
   FailedOpenThread: { reason: Schema.String },
@@ -33,6 +34,8 @@ export const AskCardMessage = UiSchema.TaggedEnum({
 export const AskCardEvents = UiSchema.TaggedEnum({
   /** Chat's word on the ask after the person acted on it: answered, dropped or open again. */
   Settled: { ask: Ask },
+  /** A compact card's question was pressed: the shell shows the ask whole, in the Inbox's carousel. */
+  OpenedAsk: {},
 })
 
 const decodeAsk = Schema.decodeUnknownSync(AskAnswer)
@@ -187,6 +190,7 @@ export const AskCard = Html.component({
         ? $.model
         : $.evolve({ busy: true, error: null }).run(DropAsk.make({ id: $.props.ask.id })),
     ClickedAnswer: ($) => $.evolve({ answering: (open) => !open }),
+    ClickedQuestion: ($) => $.emit(AskCardEvents.OpenedAsk()),
     ClickedOpenThread: ($) =>
       $.model.busy
         ? $.model
@@ -283,15 +287,14 @@ export const AskCard = Html.component({
             ),
         ),
         compact
-          ? // The question opens its own thread, where it reads in full.
+          ? // The question opens the ask whole, in the Inbox's carousel; Open thread is the way into its thread.
             h.button
               .class(
                 "ask-question line-clamp-2 cursor-pointer text-left text-13 font-medium text-strong hover:text-accent",
               )
               .attr("type", "button")
               .attr("title", ask.question)
-              .disabled(model.busy)
-              .on("click", AskCardMessage.ClickedOpenThread())
+              .on("click", AskCardMessage.ClickedQuestion())
               .children(ask.question)
           : CardTitle(h, ask.question),
         !compact && ask.why !== undefined && CardDetail(h, ask.why),
