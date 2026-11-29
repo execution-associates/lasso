@@ -35,7 +35,7 @@ export type TextSettings = typeof TextSettings.Type
 
 export const chatDefaults = {
   font: "theme",
-  size: 16,
+  size: 14,
   weight: 480,
   lineHeight: 1.6,
   letterSpacing: 0,

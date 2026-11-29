@@ -131,6 +131,19 @@ describe("a session's transcript as a chat", () => {
     expect(chat[2]?.text).toBe("bun test --watch")
   })
 
+  it("shows a compacted conversation's summary as one quiet line", () => {
+    const chat = chatOfRecords([
+      user("This session is being continued from a previous conversation…", {
+        isCompactSummary: true,
+      }),
+      user("carry on"),
+    ])
+    expect(chat.map((event) => [event.kind, event.text])).toEqual([
+      ["note", "Earlier conversation summarized to free context"],
+      ["user", "carry on"],
+    ])
+  })
+
   it("marks an interruption and leaves out side chains, meta turns and unknown records", () => {
     const chat = chatOfRecords([
       { type: "summary", summary: "x" },
