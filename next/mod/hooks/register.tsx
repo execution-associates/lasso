@@ -5,10 +5,15 @@
 // choice); the lasso server reads and writes the same file. A model profile is not
 // the mod's: it is a set of environment variables lasso gives a session it starts.
 //
+// The mod is installed for every session (the Execution Associates marketplace),
+// so it does nothing unless a lasso is there: a session lasso started
+// (LASSO_SESSION or LASSO_GATEWAY_URL in its environment), or one on lasso's own
+// host, where lasso answers on its loopback. Asked once, at session start.
+//
 // Every model request the engine sends passes `http.fetch`. One whose model is a
 // `<provider>/<model>` id goes to lasso's model gateway instead of Anthropic,
 // unchanged in body and without the Claude login; every other goes on as it came.
-import { paneKey, paneQueue, QUIET, queuePane, takePane, type PaneMirror } from "./panes.ts"
+import { paneKey, paneQueue, QUIET, queuePane, takePane, type PaneMirror } from "./panes"
 import { atom, read, update } from "claude-code"
 import type { EngineInterface, Register } from "claude-code"
 import type { Edit, FileView, GatewayView, PaneState } from "../types"
@@ -85,6 +90,29 @@ let ownWindow: string | null = null
 let mainModel = ""
 // The first-reply check, per conversation: a new session or /clear starts it over.
 let replyCheck = freshReplyCheck()
+/** Whether a lasso is there for this session; every hook but the channel tools' waits on it. */
+let active = false
+
+/**
+ * A lasso is there: lasso started the session (it sets LASSO_SESSION, and
+ * LASSO_GATEWAY_URL when it names its gateway), or lasso answers on this
+ * machine's loopback. One request at most, at session start.
+ */
+async function lassoThere($: EngineInterface): Promise<boolean> {
+  const session = ((await $.env.get("LASSO_SESSION").catch(() => "")) || "").trim()
+  const gatewayUrl = ((await $.env.get("LASSO_GATEWAY_URL").catch(() => "")) || "").trim()
+  if (session === "1" || gatewayUrl !== "") return true
+  try {
+    const key = ((await $.env.get("LASSO_GATEWAY_KEY").catch(() => "")) || "").trim()
+    const r = await $.http.fetch(`${DEFAULT_GATEWAY}/v1/models`, {
+      method: "GET",
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+    })
+    return r.status === 200 && parseModelList(r.text) !== null
+  } catch {
+    return false
+  }
+}
 
 const message = (e: unknown) => (e as Error)?.message ?? String(e)
 let fallbacksRead: { at: number; value: GatewayFallbacks | null } | undefined
@@ -359,6 +387,9 @@ function statusText(model: string): string {
 
 async function onSessionStart($: EngineInterface, e: any, next: any) {
   replyCheck = freshReplyCheck()
+  active = await lassoThere($).catch(() => false)
+  // No lasso: no models.json, no command, no routing, nothing sent anywhere.
+  if (!active) return next(e)
   try {
     const url = ((await $.env.get("LASSO_GATEWAY_URL")) || "").trim()
     envGateway = /^https?:\/\/[^/\s]+/.test(url) ? url.replace(/\/+$/, "") : null
@@ -403,6 +434,7 @@ async function onCommand($: EngineInterface, run: any) {
 
 /** A `lasso:` agent the file no longer lists stays registered until the mod reloads; the model is not offered it. */
 async function onAgentOffer($: EngineInterface, e: any, next: any) {
+  if (!active) return next(e)
   if (typeof e.agent !== "string" || !e.agent.startsWith("lasso:")) return next(e)
   const name = e.agent.slice(6)
   return config.agents.some((a) => a.name === name) ? next(e) : { isOffered: false }
@@ -422,6 +454,7 @@ async function onToolDescribe($: EngineInterface, e: any, next: any) {
  * per render, so a Claude session's turn that fell back to a gateway model has it.
  */
 async function onPromptCompose($: EngineInterface, e: any, next: any) {
+  if (!active) return next(e)
   const composed = await next(e)
   return {
     ...composed,
@@ -430,6 +463,7 @@ async function onPromptCompose($: EngineInterface, e: any, next: any) {
 }
 
 async function onTurnStart($: EngineInterface, e: any, next: any) {
+  if (!active) return next(e)
   try {
     if (e.agentId === undefined) {
       await loadConfig($)
@@ -446,6 +480,7 @@ async function onTurnStart($: EngineInterface, e: any, next: any) {
 
 /** A gateway model's first reply of a conversation waits until it has looked at its skills. */
 async function onToolCall($: EngineInterface, e: any, next: any) {
+  if (!active) return next(e)
   if (e.agentId !== undefined) return next(e)
   const refusal = checkReply(
     replyCheck,
@@ -457,11 +492,12 @@ async function onToolCall($: EngineInterface, e: any, next: any) {
 
 /** The main loop's model this turn, for the skills note and the first-reply check. */
 async function* onTurnStep($: EngineInterface, e: any, next: any): AsyncGenerator<any, any> {
-  if (e.agentId === undefined) mainModel = e.model
+  if (active && e.agentId === undefined) mainModel = e.model
   return yield* next(e)
 }
 
 async function onHttpFetch($: EngineInterface, e: any, next: any) {
+  if (!active) return next(e)
   if (next.origin?.plugin !== "engine") return next(e)
   const body = e.init?.body
   if (typeof body !== "string" || messagesPath(e.url) === null) return next(e)
@@ -476,6 +512,7 @@ async function onHttpFetch($: EngineInterface, e: any, next: any) {
 
 /** The routing hook failed. A request for a gateway model must not slip through to Anthropic as is. */
 async function onHttpFetchFailed($: EngineInterface, e: any, next: any) {
+  if (!active) return next(e)
   if (next.called) return next(e)
   const body = e.init?.body
   const model = typeof body === "string" && messagesPath(e.url) ? topModel(body) : null
@@ -702,6 +739,7 @@ async function sendPaneLater($: EngineInterface, pane: PaneMirror) {
 }
 
 async function onAnyPane($: EngineInterface, e: any, next: any) {
+  if (!active) return next(e)
   const tree = await next(e)
   if (typeof e.plugin === "string" && e.plugin !== "lasso") {
     paneOwners.set(e.requestId, e.plugin)
@@ -717,6 +755,7 @@ async function onAnyPane($: EngineInterface, e: any, next: any) {
 }
 
 async function onPaneClose($: EngineInterface, e: any, next: any) {
+  if (!active) return next(e)
   const closed = await next(e)
   const plugin = paneOwners.get(e.id)
   if (plugin) {

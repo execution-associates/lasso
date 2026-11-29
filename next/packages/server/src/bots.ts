@@ -395,8 +395,14 @@ export class Bots {
     const browserEnv = await this.core.browsers?.(spec).catch(() => ({}))
     // On a model profile, its environment; on none, nothing: plain claude.
     const profileEnv = spec.profile && this.core.profileEnv ? await this.core.profileEnv(spec) : {}
-    const env: Record<string, string> = { ...store?.env, ...browserEnv, ...profileEnv }
-    if (Object.keys(env).length > 0) params.env = env
+    // LASSO_SESSION: the lasso mod acts only in a session lasso started (or on lasso's host).
+    const env: Record<string, string> = {
+      LASSO_SESSION: "1",
+      ...store?.env,
+      ...browserEnv,
+      ...profileEnv,
+    }
+    params.env = env
     const ran = await this.core.run(params)
     this.db.query("UPDATE bots SET started = 1 WHERE name = $name").run({ name: row.name })
     // Stopped while this launch was on its way: it does not stay up.

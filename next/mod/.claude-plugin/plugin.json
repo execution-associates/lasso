@@ -1,10 +1,11 @@
 {
   "name": "lasso",
-  "version": "0.3.0",
-  "description": "Agents on models served by lasso's model gateway, and lasso's channel tools kept in front. Configured in ~/.config/lasso/models.json.",
+  "version": "0.4.0",
+  "description": "Agents on models served by lasso's model gateway, other mods' panes in lasso's Chat, and lasso's channel tools kept in front. Inert outside lasso.",
   "author": {
     "name": "Execution Associates"
   },
   "license": "MIT",
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "homepage": "https://github.com/execution-associates/claude-plugins"
 }

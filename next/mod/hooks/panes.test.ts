@@ -1,5 +1,5 @@
 import { expect, test } from "claude-code/testing"
-import { MAX_TREE, paneBody, paneKey, paneQueue, queuePane, takePane, treeText } from "./panes.ts"
+import { MAX_TREE, paneBody, paneKey, paneQueue, queuePane, takePane, treeText } from "./panes"
 
 const tree = {
   type: "Box",

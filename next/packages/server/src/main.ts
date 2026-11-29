@@ -19,6 +19,7 @@ import { FleetWatch } from "./fleet.ts"
 import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
 import { refuse } from "./guard.ts"
 import { fromLoginShell } from "./launch.ts"
+import { ModPlugin } from "./modplugin.ts"
 import { serveLlm } from "./llm/gateway.ts"
 import { Namer } from "./naming.ts"
 import { mcpAdmitted, serveMcp } from "./mcp.ts"
@@ -226,6 +227,7 @@ const environmentOf = (bot: BotSpec): BotEnvironment | undefined => {
   )
 }
 
+const modPlugin = new ModPlugin()
 const bots = new Bots(store, {
   connected: () => fleet.client() !== undefined,
   fleet: () => fleet.snapshot(),
@@ -245,7 +247,7 @@ const bots = new Bots(store, {
     const installed = process.env.LASSO_MOD_DIR ?? join(import.meta.dir, "../../../mod")
     const there = await stat(join(installed, ".claude-plugin", "plugin.json")).catch(() => null)
     if (!there) return null
-    if (bot.machine === null) return installed
+    if (bot.machine === null) return (await modPlugin.installed()) ? null : installed
     // On another machine the mod travels in the bot's folder.
     const folder = folderOf(bot)
     await folder.unpack(".lasso/mod", await packFolder(installed))
@@ -344,6 +346,8 @@ const deps: ApiDeps = {
   call,
   runProgram,
   agentMod: async () => {
+    // Installed as a plugin, Claude Code loads it itself: no second copy.
+    if (await modPlugin.installed()) return null
     // A release keeps the mod beside the binary; a checkout has it in mod/.
     const installed = process.env.LASSO_MOD_DIR ?? join(import.meta.dir, "../../../mod")
     const there = await stat(join(installed, ".claude-plugin", "plugin.json")).catch(() => null)
