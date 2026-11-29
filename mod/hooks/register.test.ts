@@ -385,6 +385,18 @@ describe("a permission prompt", () => {
     expect(w.called.map((one) => one.tool)).toEqual(["ask_user", "withdraw_ask"])
   })
 
+  test("the mod's own calls to the connector file nothing, whatever the engine's verdict", async ($, on) => {
+    const w = world(on, { lasso: false, connector: true })
+    await start($)
+    for (const name of ["ask_user", "get_ask", "withdraw_ask"]) {
+      expect(await check($, `mcp__claude_ai_lasso__${name}`, { ask_id: "aask_m1" })).toEqual({
+        decision: "ask",
+      })
+    }
+    await settle()
+    expect(w.called).toEqual([])
+  })
+
   test("a call the engine allows, a question's own check, and one of lasso's terminals file nothing", async ($, on) => {
     const allowed = world(on, { verdict: "allow" })
     await start($)
