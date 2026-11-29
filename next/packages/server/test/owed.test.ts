@@ -423,6 +423,46 @@ test("the appearance is kept for every browser, and checked", async () => {
   ).toBe(400)
 })
 
+test("chat and terminal text ride with the appearance, within the current lasso's ranges", async () => {
+  const w = world()
+  const base = { mode: "system", light: "ocai", dark: "execution-associates", prefs: {} }
+  const text = {
+    chat: {
+      font: "space-grotesk",
+      size: 15,
+      weight: 480,
+      lineHeight: 1.6,
+      letterSpacing: 0.01,
+      width: 72,
+    },
+    terminal: {
+      font: "theme",
+      size: 14,
+      weight: 500,
+      boldWeight: 700,
+      lineHeight: 1.2,
+      letterSpacing: 0,
+    },
+  }
+  expect(
+    (await w.http("PUT", "appearance", { appearance: { ...base, text }, themes: [] })).status,
+  ).toBe(200)
+  expect((await w.http("GET", "appearance")).json).toMatchObject({ appearance: { text } })
+  for (const bad of [
+    { chat: { weight: 950 } },
+    { chat: { width: 72.5 } },
+    { terminal: { font: "comic-sans" } },
+    { terminal: { tabSize: 4 } },
+    { colour: {} },
+  ]) {
+    const answer = await w.http("PUT", "appearance", {
+      appearance: { ...base, text: bad },
+      themes: [],
+    })
+    expect(answer.status).toBe(400)
+  }
+})
+
 test("usage: Claude Code's windows, cached, and the last good reading through a 429", async () => {
   let now = Date.parse("2026-11-28T10:00:00Z")
   const answers: Array<Response> = []

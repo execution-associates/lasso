@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { TextSettings } from "./domain/text.ts"
 import { SdkLive } from "./domain/sdk.ts"
 import { builtInThemes, Texture, ThemeDef } from "./domain/themes.ts"
 import { World } from "./domain/world.ts"
@@ -44,6 +45,8 @@ export const Appearance = Schema.Struct({
   ),
   /** The backdrop under the whole window, every theme: absent is on. */
   whole: Schema.optionalKey(Schema.Boolean),
+  /** Chat and terminal text (domain/text.ts): absent fields are the defaults. */
+  text: Schema.optionalKey(TextSettings),
 })
 export type Appearance = typeof Appearance.Type
 

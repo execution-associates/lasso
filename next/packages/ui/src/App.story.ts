@@ -644,6 +644,27 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("text settings change one field within range, and Reset drops a part", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const send = (message: Parameters<typeof s.send>[0]) => {
+        s.send(message)
+        while (s.pending.some((run) => run.command.name === RenderTexture.name))
+          s.resolve(RenderTexture, Component.noop)
+      }
+      send(AppMessage.ChangedText({ part: "terminal", key: "weight", value: 600 }))
+      send(AppMessage.ChangedText({ part: "terminal", key: "weight", value: 5000 }))
+      send(AppMessage.ChangedText({ part: "chat", key: "font", value: "comic-sans" }))
+      send(AppMessage.ChangedText({ part: "chat", key: "size", value: 16 }))
+      assert.deepStrictEqual(s.model.appearance.text, {
+        terminal: { weight: 600 },
+        chat: { size: 16 },
+      })
+      send(AppMessage.ResetText({ part: "terminal" }))
+      assert.deepStrictEqual(s.model.appearance.text, { chat: { size: 16 } })
+    }),
+  )
+
   it.effect("cycles the appearance in memory while the server cannot keep it", () =>
     Effect.gen(function* () {
       const s = yield* story()

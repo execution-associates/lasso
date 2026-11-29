@@ -776,3 +776,26 @@
     background-color: var(--ink);
   }
 }
+
+/* Chat text as the person tuned it (Settings › Appearance › Text; App.ts
+   sets the --chat-* properties on .app from domain/text.ts): an agent's or a
+   bot's conversation and a thread's messages. Code keeps the mono face. */
+:is(.chat-text, .chat-user, .msg-body) {
+  font-family: var(--chat-font, var(--sans));
+  font-size: var(--chat-size, 14px);
+  font-weight: var(--chat-weight, 480);
+  line-height: var(--chat-leading, 1.55);
+  letter-spacing: var(--chat-tracking, 0);
+}
+
+:is(.chat-text, .msg-body) :is(code, pre, kbd) {
+  font-family: var(--mono);
+}
+
+:is(.chat-text, .chat-thinking) {
+  max-width: var(--chat-measure, 72ch);
+}
+
+:is(.chat-stream, .msgs) .msg:not(.msg-ask) {
+  max-width: var(--chat-measure, 72ch);
+}

@@ -250,6 +250,13 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedSystemDark: { dark: Schema.Boolean },
   ToggledWholeBackdrop: {},
   ChangedSurface: { id: Schema.String, surface: Schema.Number },
+  /** Settings › Appearance › Text: one field of the chat's or the terminal's text. */
+  ChangedText: {
+    part: Schema.Literals(["chat", "terminal"]),
+    key: Schema.String,
+    value: Schema.Union([Schema.Number, Schema.String]),
+  },
+  ResetText: { part: Schema.Literals(["chat", "terminal"]) },
   PickedTexture: { id: Schema.String, texture: Schema.Literals(["off", "subtle", "full"]) },
   PickedBackdrop: { id: Schema.String, backdrop: Schema.String },
   ChangedDim: { id: Schema.String, dim: Schema.Number },

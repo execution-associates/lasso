@@ -16,6 +16,7 @@ import { cx } from "../ui/cx.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
 import { Intro, Panel, PanelStack } from "../ui/Panel.ts"
+import { TextPanel } from "./TextPanel.ts"
 import { Segmented } from "../ui/Segmented.ts"
 
 const modes = [
@@ -446,6 +447,7 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
             .value(exportTheme(card)),
         ),
     ),
+    TextPanel(h, model),
     Panel(
       h,
       { title: "Import a theme" },

@@ -18,6 +18,12 @@ import {
  */
 export interface Painting {
   readonly font: string
+  /** The person's terminal text (domain/text.ts), resolved; absent in an old painting. */
+  readonly size?: number
+  readonly weight?: number
+  readonly boldWeight?: number
+  readonly lineHeight?: number
+  readonly letterSpacing?: number
   readonly background: string
   readonly foreground: string
   readonly cursor: string
@@ -107,8 +113,12 @@ export const AttachTerminal = Mount.makeStream(
             const first = paintingOf(undefined)
             const term = new Xterm({
               fontFamily: first.font,
-              // Terminals keep 14px text, whatever the chrome's scale.
+              // Terminals keep 14px text, whatever the chrome's scale, until the
+              // person sets theirs (Settings › Appearance › Text, applied in paint).
               fontSize: 14,
+              fontWeight: 500,
+              fontWeightBold: 700,
+              lineHeight: 1.15,
               cursorBlink: true,
               scrollback: 5000,
               allowProposedApi: true,
@@ -286,10 +296,25 @@ export const AttachTerminal = Mount.makeStream(
               painted = json
               const painting = paintingOf(json)
               term.options.theme = xtermColours(painting)
-              if (term.options.fontFamily !== painting.font) {
-                term.options.fontFamily = painting.font
-                layout()
+              // Text as the person tuned it; any change of the cell's size refits.
+              const text = {
+                fontFamily: painting.font,
+                fontSize: painting.size ?? 14,
+                fontWeight: painting.weight ?? 500,
+                fontWeightBold: painting.boldWeight ?? 700,
+                lineHeight: painting.lineHeight ?? 1.15,
+                letterSpacing: painting.letterSpacing ?? 0,
+              } as const
+              let resized = false
+              for (const [key, value] of Object.entries(text) as Array<
+                [keyof typeof text, string | number]
+              >) {
+                if (term.options[key] !== value) {
+                  ;(term.options as Record<string, unknown>)[key] = value
+                  resized = true
+                }
               }
+              if (resized) layout()
             }
             // A web font that arrives after the terminal opened changes the cell size.
             void document.fonts?.ready.then(() => layout())
