@@ -4,13 +4,14 @@ import { Profile, Provider } from "@lasso/protocol"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
 import { Button } from "../ui/Button.ts"
+import { Skeleton } from "../ui/Loading.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { Table, Trunc } from "../ui/Table.ts"
 import { SettingsSectionEvents } from "./events.ts"
-import { Confirm, Empty, ErrorLine } from "./parts.ts"
+import { Confirm, ErrorLine } from "./parts.ts"
 
 /** Where a profile's sessions are sent: lasso's gateway, Claude Code's own, or a URL. */
 type Endpoint = "lasso" | "claude" | "url"
@@ -373,6 +374,7 @@ export const ProfilesSection = Html.component({
             Button(h, {
               kind: "primary",
               type: "submit",
+              pending: model.busy,
               label: model.busy ? "Saving…" : model.editing === "new" ? "Add profile" : "Save",
             }),
             Button(h, { kind: "quiet", label: "Cancel" }).on("click", M.ClickedCancel()),
@@ -393,7 +395,7 @@ export const ProfilesSection = Html.component({
       },
       model.error !== null && ErrorLine(h, model.error),
       model.profiles === null && model.error === null
-        ? Empty(h, "Reading the profiles…")
+        ? Skeleton(h, { label: "Loading the profiles…", rows: 2 })
         : Table(h, {
             hook: "profiles",
             label: "Profiles",

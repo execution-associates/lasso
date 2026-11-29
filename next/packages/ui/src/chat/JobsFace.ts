@@ -7,6 +7,7 @@ import { clockIn } from "../domain/chat.ts"
 import { agoLong, describeCron } from "../domain/time.ts"
 import { Badge, Tag } from "../ui/Badge.ts"
 import { Button } from "../ui/Button.ts"
+import { Skeleton } from "../ui/Loading.ts"
 import { cx } from "../ui/cx.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { SwitchBare } from "../ui/Switch.ts"
@@ -304,7 +305,7 @@ export const JobsFace = Html.component({
         model.error !== null &&
           h.p.class("text-13 text-bad").attr("role", "alert").children(model.error),
         jobs === null
-          ? h.p.class("empty text-13 text-muted").children("Reading the jobs…")
+          ? Skeleton(h, { label: "Loading the jobs…", rows: 2 })
           : jobs.length === 0
             ? h.p
                 .class("empty text-13 text-muted")

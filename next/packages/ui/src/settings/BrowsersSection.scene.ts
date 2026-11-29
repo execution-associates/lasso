@@ -34,6 +34,38 @@ const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 const field = (name: string) => HtmlLocator.role("textbox", { name })
 
 describe("Settings › Browsers", () => {
+  it.effect("waits with skeleton rows, never an early empty state, then lists or says none", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(BrowsersSection, { bots: [] })
+      s.expect(HtmlLocator.role("status", { name: "Loading the browsers…" }))
+        .toHaveAttribute("aria-busy", "true")
+        .expect(Locator.text("No browsers yet."))
+        .toBeAbsent()
+      s.resolve(ListBrowsers, BrowsersSectionMessage.SucceededList({ browsers: [] }))
+      s.expect(HtmlLocator.role("status", { name: "Loading the browsers…" }))
+        .toBeAbsent()
+        .expect(Locator.text("No browsers yet."))
+        .toExist()
+    }),
+  )
+
+  it.effect("a failed first read says why, and Retry reads again", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(BrowsersSection, { bots: [] })
+      s.resolve(ListBrowsers, BrowsersSectionMessage.FailedList({ reason: "lasso did not answer" }))
+      s.expect(HtmlLocator.role("alert"))
+        .toHaveText(/lasso did not answer/)
+        .expect(Locator.text("No browsers yet."))
+        .toBeAbsent()
+      s.click(button("Retry")).expectExact(ListBrowsers)
+      s.resolve(
+        ListBrowsers,
+        BrowsersSectionMessage.SucceededList({ browsers: [browser("laptop")] }),
+      )
+      s.expect(HtmlLocator.role("table", { name: "Browsers" })).toHaveText(/laptop/)
+    }),
+  )
+
   it.effect("lists each browser, its state, who has it, and its last error", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(BrowsersSection, { bots: ["eba"] })

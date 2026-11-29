@@ -5,7 +5,7 @@ import { ago } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, viewOf } from "../model.ts"
 import { Screen } from "./Screen.ts"
-import { ChatView } from "./Chat.ts"
+import { ChatOrLoading } from "./ChatLoading.ts"
 import { cx } from "../ui/cx.ts"
 import { Icon } from "../icons.ts"
 
@@ -193,7 +193,9 @@ export const AgentWork = (
     expanded: null,
   }
   const main =
-    viewOf(model, terminal) === "chat" ? ChatView(h, model, terminal) : Screen(h, model, terminal)
+    viewOf(model, terminal) === "chat"
+      ? ChatOrLoading(h, model, terminal)
+      : Screen(h, model, terminal)
   const stacked = side !== false
   // With Changes open and the main area narrower than 1200px, Changes takes the terminal's place.
   const sideOnly = stacked && !wide

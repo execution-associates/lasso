@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
+import { Loading } from "../ui/Loading.ts"
 import { Panel } from "../ui/Panel.ts"
 import { ClaudeApi, loadClaudeApi, saveClaudeApi } from "./client.ts"
 
@@ -70,6 +71,8 @@ export const ClaudeApiPanel = Html.component({
     draft: Draft,
     absent: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
+    /** A Save on its way. */
+    saving: Schema.Boolean,
   }),
   message: ClaudeApiPanelMessage,
   events: ClaudeApiPanelEvents,
@@ -81,6 +84,7 @@ export const ClaudeApiPanel = Html.component({
       draft: { key: "", grantUsd: "200", cycleDay: "3" },
       absent: false,
       error: null,
+      saving: false,
     }).run(LoadClaudeApi.make()),
   update: {
     Loaded: ($, { api }) => $.evolve({ api, draft: draftOf(api), error: null }),
@@ -94,15 +98,16 @@ export const ClaudeApiPanel = Html.component({
         return $.evolve({ error: "The grant is a dollar amount." })
       if (!Number.isInteger(day) || day < 1 || day > 28)
         return $.evolve({ error: "The renewal day is a day of the month, 1 to 28." })
-      return $.evolve({ error: null }).run(
+      if ($.model.saving) return $.model
+      return $.evolve({ error: null, saving: true }).run(
         SaveClaudeApi.make({ key: key.trim(), grantUsd: grant, cycleDay: day }),
       )
     },
     SucceededSave: ($, { api }) =>
-      $.evolve({ api, draft: draftOf(api) }).emit(
+      $.evolve({ api, draft: draftOf(api), saving: false }).emit(
         ClaudeApiPanelEvents.Noticed({ text: "Saved the Claude API settings." }),
       ),
-    FailedSave: ($, { reason }) => $.evolve({ error: reason }),
+    FailedSave: ($, { reason }) => $.evolve({ error: reason, saving: false }),
   },
   view: (h, model) => {
     const panel = {
@@ -121,12 +126,7 @@ export const ClaudeApiPanel = Html.component({
         h.p.class("empty text-13 text-muted").children("Not available on this lasso."),
       )
     if (model.api === null)
-      return Panel(
-        h,
-        panel,
-        error,
-        model.error === null && h.p.class("empty text-13 text-muted").children("Reading…"),
-      )
+      return Panel(h, panel, error, model.error === null && Loading(h, "Loading the API credits…"))
     const draft = model.draft
     const changed =
       draft.key !== model.api.key ||
@@ -190,8 +190,12 @@ export const ClaudeApiPanel = Html.component({
         ),
       ),
       h.div.class("flex gap-2").children(
-        Button(h, { kind: "primary", label: "Save" })
-          .attr("disabled", changed ? undefined : "")
+        Button(h, {
+          kind: "primary",
+          label: model.saving ? "Saving…" : "Save",
+          pending: model.saving,
+        })
+          .attr("disabled", changed && !model.saving ? undefined : "")
           .on("click", M.Saved()),
       ),
     )

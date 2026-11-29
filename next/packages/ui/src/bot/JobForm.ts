@@ -348,6 +348,7 @@ export const JobForm = Html.component({
               kind: "primary",
               type: "submit",
               label: model.saving ? "Adding…" : "Add job",
+              pending: model.saving,
             }).disabled(!ready(model) || model.saving),
             Button(h, { kind: "quiet", label: "Cancel" }).on(
               "click",

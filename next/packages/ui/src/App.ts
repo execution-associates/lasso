@@ -124,7 +124,8 @@ import { emptyLive, foldSdkEvents } from "./domain/sdk.ts"
 import { chatOfRecords } from "./domain/transcript.ts"
 import { turnsOf } from "./domain/turns.ts"
 import { transcriptImageSrc } from "./client.ts"
-import { ChatView, chatInput } from "./agent/Chat.ts"
+import { chatInput } from "./agent/Chat.ts"
+import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
 import { currentQuestion, cardRefs } from "./now/Cards.ts"
 import { Creator } from "./now/Creator.ts"
 import { NowView } from "./now/NowView.ts"
@@ -153,6 +154,7 @@ import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
 import { agentOverflow, botOverflow } from "./shell/header.ts"
 import { Modal } from "./ui/Modal.ts"
+import { Loading } from "./ui/Loading.ts"
 import { buttonClass, ButtonLink } from "./ui/Button.ts"
 
 const here = (model: AppModel) => placeOf(model.route)
@@ -227,9 +229,21 @@ const BotSession = (
   name: string,
 ): View.Content<AppMessage, never> => {
   const terminal = terminalOfBot(model.world.terminals, name)
+  const bot = model.world.bots.find((one) => one.name === name)
+  const starting = bot !== undefined && botState(model.world, bot) === "starting"
+  // Starting, or its session not read yet: the chat's own shape, waiting, not a blank box.
+  if (
+    starting &&
+    (terminal === undefined || model.world.transcripts[terminal.address] === undefined)
+  )
+    return ChatLoading(h, {
+      title: name,
+      status: `Starting ${name}…`,
+      placeholder: `Starting ${name}…`,
+    })
   // A bot is a Claude Code session whatever its terminal reports running (fnox wraps it).
   return terminal !== undefined
-    ? (ChatView(h, model, terminal) as View.Content<AppMessage, never>)
+    ? ChatOrLoading(h, model, terminal, name)
     : h.p
         .class("empty px-4 py-6 text-13 text-muted")
         .children(`${name} is not running, so it has no session to show. Start it from the bar.`)
@@ -1292,11 +1306,11 @@ export const App = Html.component({
       case "LoadedParked":
         return $.set(withWorld({ parked: message.parked }))
       case "LoadedProjects":
-        return $.set(withWorld({ projects: message.projects }))
+        return $.set(withWorld({ projects: message.projects, projectsLoaded: true }))
       case "LoadedModels":
         return $.set(withWorld({ models: message.models }))
       case "LoadedProviders":
-        return $.set(withWorld({ providers: message.providers }))
+        return $.set(withWorld({ providers: message.providers, providersLoaded: true }))
       case "LoadedMachines":
         return $.set(withWorld({ machines: message.machines }))
       case "LoadedChanges":
@@ -2610,6 +2624,10 @@ export const App = Html.component({
       confirming === undefined ? 0 : (world.changes[confirming.address]?.files.length ?? 0)
     const gone = (what: string) => {
       const loading = !world.fleetLoaded && what === "This agent"
+      if (loading)
+        return h.div
+          .class("view ground flex min-h-full flex-col p-6 max-md:p-3")
+          .children(Loading(h, "Loading the agent…"))
       return h.div
         .class("view ground flex min-h-full flex-col p-6 max-md:p-3")
         .children(
@@ -2618,13 +2636,10 @@ export const App = Html.component({
               "gone flex max-w-field flex-col items-start gap-3 border border-line bg-plate p-6",
             )
             .children(
-              h.h1
-                .class("view-title text-22 font-medium text-strong")
-                .children(loading ? "Loading…" : `${what} is gone`),
-              !loading &&
-                h.p
-                  .class("muted text-13 text-muted")
-                  .children("It was closed or parked, or the link is old."),
+              h.h1.class("view-title text-22 font-medium text-strong").children(`${what} is gone`),
+              h.p
+                .class("muted text-13 text-muted")
+                .children("It was closed or parked, or the link is old."),
               ButtonLink(h, AppRoute.print(nowRoute), { label: "Back to Now", hook: "button" }),
             ),
         )
@@ -2666,7 +2681,7 @@ export const App = Html.component({
               ? gone("This bot")
               : h.div
                   .class("view ground flex min-h-full flex-col p-6")
-                  .children(h.p.class("empty text-13 text-muted").children("Loading…"))
+                  .children(Loading(h, "Loading the bot…"))
           const session: View.Input<AppMessage, never> = BotSession(h, model, bot.name)
           // Inferring a slotted child's options against the App's whole message type
           // runs past TypeScript's instantiation depth (TS2589); the call itself is sound.
@@ -2821,6 +2836,7 @@ export const App = Html.component({
               preset: model.creator.preset,
               lastKind: model.creator.last,
               projects: world.projects,
+              projectsLoaded: world.projectsLoaded !== false,
               machines: [
                 {
                   name: world.core,
@@ -2847,7 +2863,7 @@ export const App = Html.component({
         model.palette &&
           Palette(h, {
             key: "palette",
-            props: { items: paletteItems(held) },
+            props: { items: paletteItems(held), loading: !world.fleetLoaded },
             onEmit: {
               Chose: ({ id }) => AppMessage.ChosePalette({ id }),
               Dismissed: () => AppMessage.DismissedPalette(),

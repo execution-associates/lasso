@@ -1,6 +1,5 @@
 import type { Machine } from "@lasso/protocol"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { SettingsSectionEvents } from "./events.ts"
@@ -39,7 +38,7 @@ describe("MachinesSection", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* opened()
-        s.expect(Locator.text("Reading the machines…")).toExist()
+        s.expect(HtmlLocator.role("status", { name: "Loading the machines…" })).toExist()
         s.resolve(
           ListMachines,
           listed([

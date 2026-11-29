@@ -3,6 +3,7 @@ import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
 import { Button } from "../ui/Button.ts"
+import { Skeleton } from "../ui/Loading.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
 import { Panel } from "../ui/Panel.ts"
@@ -242,6 +243,7 @@ export const SubagentsPanel = Html.component({
             Button(h, {
               kind: "primary",
               type: "submit",
+              pending: model.busy,
               label: model.busy ? "Saving…" : model.editing === "new" ? "Add subagent" : "Save",
             }),
             Button(h, { kind: "quiet", label: "Cancel" }).on("click", M.ClickedCancel()),
@@ -261,7 +263,7 @@ export const SubagentsPanel = Html.component({
       },
       model.error !== null && ErrorLine(h, model.error),
       model.subagents === null && model.error === null
-        ? Empty(h, "Reading the subagents…")
+        ? Skeleton(h, { label: "Loading the subagents…", rows: 2 })
         : subagents.length === 0
           ? Empty(h, "No subagents yet.")
           : Table(h, {

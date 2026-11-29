@@ -17,6 +17,7 @@ import { Switch } from "../ui.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Hint } from "../ui/FormRow.ts"
+import { Loading } from "../ui/Loading.ts"
 import { deleteBot, restartBot, saveBot, specOf, startBot, stopBot } from "./client.ts"
 import { Mark } from "./parts.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
@@ -556,7 +557,7 @@ export const BotSettings = Html.component({
         section(
           "Browsers",
           model.browsers === null
-            ? h.p.class("text-13 text-muted").children("Reading the browsers…")
+            ? Loading(h, "Loading the browsers…")
             : h.p
                 .class("text-13 text-ink")
                 .children(
@@ -724,7 +725,11 @@ export const BotSettings = Html.component({
               Button(h, { label: "Save & restart" })
                 .disabled(!dirty || model.saving)
                 .on("click", M.ClickedSave({ restart: true })),
-            Button(h, { kind: "primary", label: model.saving ? "Saving…" : "Save" })
+            Button(h, {
+              kind: "primary",
+              label: model.saving ? "Saving…" : "Save",
+              pending: model.saving,
+            })
               .disabled(!dirty || model.saving)
               .on("click", M.ClickedSave({ restart: false })),
           ),

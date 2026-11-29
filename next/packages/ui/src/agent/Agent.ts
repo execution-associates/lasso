@@ -10,6 +10,7 @@ import { Bar, MoreButton } from "../ui.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Button, ButtonLink, RemoteLink } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
+import { Loading } from "../ui/Loading.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
 import { agentOverflow } from "../shell/header.ts"
 import { Counts, DiffTable } from "./Chat.ts"
@@ -82,7 +83,8 @@ export const Changes = (h: Html.H<AppMessage>, model: AppModel, terminal: Termin
     h.div
       .class("changes-empty px-page py-6")
       .children(h.p.class("empty text-13 text-muted").children(text))
-  if (!changes) return empty("Reading…")
+  if (!changes)
+    return h.div.class("changes-empty px-page py-6").children(Loading(h, "Loading its changes…"))
   if (!changes.repository) return empty("Its folder is not in a git repository.")
   const files = fileChanges(changes)
   if (files.length === 0) return empty("No changes in its folder.")

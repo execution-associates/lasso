@@ -16,6 +16,7 @@ import { Mark } from "../bot/parts.ts"
 import { Icon } from "../icons.ts"
 import { InboxCarousel } from "../shell/Inbox.ts"
 import { Button } from "../ui/Button.ts"
+import { Loading, Skeleton } from "../ui/Loading.ts"
 import { cx } from "../ui/cx.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { List, Row } from "../ui/Row.ts"
@@ -421,17 +422,15 @@ export const ThreadsFace = Html.component({
               )
           : h.div.class("chat-main flex min-w-0 flex-1 flex-col").children(
               error,
-              h.p.class("empty chat-empty px-4 py-6 text-13 text-muted").children(
-                model.threads === null
-                  ? "Reading the threads…"
-                  : [
-                      "That thread is not here: archived, or another bot's. ",
-                      h.a
-                        .class("underline decoration-faint underline-offset-4 hover:text-accent")
-                        .attr("href", href(botRoute(bot)))
-                        .children(`Back to ${bot}'s session`),
-                    ],
-              ),
+              model.threads === null
+                ? h.div.class("chat-empty px-4 py-6").children(Loading(h, "Loading the threads…"))
+                : h.p.class("empty chat-empty px-4 py-6 text-13 text-muted").children([
+                    "That thread is not here: archived, or another bot's. ",
+                    h.a
+                      .class("underline decoration-faint underline-offset-4 hover:text-accent")
+                      .attr("href", href(botRoute(bot)))
+                      .children(`Back to ${bot}'s session`),
+                  ]),
             ),
       // The threads: from a tablet up, docked beside the chat while open (the
       // chat narrows, nothing dims); a whole sheet on a phone.
@@ -470,9 +469,13 @@ export const ThreadsFace = Html.component({
             h,
             { divided: true, hook: "threads-list min-h-0 flex-1 overflow-y-auto" },
             threads.length === 0 &&
-              h.li
-                .class("threads-empty px-page py-3 text-13 text-muted")
-                .children(model.threads === null ? "Reading the threads…" : "No threads yet."),
+              (model.threads === null
+                ? h.li
+                    .class("threads-loading px-page")
+                    .children(Skeleton(h, { label: "Loading the threads…", rows: 3 }))
+                : h.li
+                    .class("threads-empty px-page py-3 text-13 text-muted")
+                    .children("No threads yet.")),
             ...threads.map((thread) => {
               const asked = asking(thread)
               const seen = model.activity[thread.id]

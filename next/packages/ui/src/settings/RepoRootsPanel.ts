@@ -4,9 +4,10 @@ import { Effect, Schema } from "effect"
 import { loadProjectRoots, setProjectRoots } from "../client.ts"
 import { areaClass } from "../ui/Field.ts"
 import { Hint } from "../ui/FormRow.ts"
+import { Loading } from "../ui/Loading.ts"
 import { Panel } from "../ui/Panel.ts"
 import { SettingsSectionEvents } from "./events.ts"
-import { Empty, ErrorLine } from "./parts.ts"
+import { ErrorLine } from "./parts.ts"
 
 export const RepoRootsPanelMessage = UiSchema.TaggedEnum({
   SucceededLoadRoots: { roots: Schema.Array(Schema.String) },
@@ -93,7 +94,7 @@ export const RepoRootsPanel = Html.component({
       },
       model.rootsError !== null && ErrorLine(h, model.rootsError),
       model.roots === null && model.rootsError === null
-        ? Empty(h, "Reading the folders…")
+        ? Loading(h, "Loading the folders…")
         : h.div.class("flex flex-col gap-1").children(
             h.textarea
               .id(h.id("roots"))

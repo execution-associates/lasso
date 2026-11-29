@@ -67,6 +67,31 @@ Everything the owner has asked for that is not finished, with where it stands. A
 - [ ] Owner's call: text over the whole-window backdrop is held to WCAG AA (4.5:1, muted 3:1); stricter contrast dims the picture
 - [ ] gate's unit file and data are still on the host (stopped and disabled); delete on the owner's word
 - [ ] Claude Code's `fullscreenAutoDisabled` in `~/.claude.json` turns mouse tracking off for every new session after two failed fullscreen starts; it was cleared once by hand. Consider a warning when it appears, or find what kills those starts
+- [~] Loading looks like what it waits for (`ui/Loading.ts`): a list or table waits as skeleton rows of its rows' height, a short answer as a spinner and "Loading the …" line, a chat as the chat (`agent/ChatLoading.ts`: two turns' shapes, one status line where the newest turn lands, the composer in place and disabled saying what it waits for). Each is role=status and aria-busy and shows only after 150ms; an empty state only after a read has answered; a failed first read says why with Retry; a button waiting on its answer is disabled with a spinner and its label ("Saving…", `Button({ pending })`). Every endpoint answers in 1-3 ms on the loopback (`/api/browsers` 20-34 ms, it asks each remote browser; `/api/harnesses` ~190 ms), about 20 ms through the dev page, so the seconds seen in production are the app starting and the trip through Access: the fleet and bots come by stream, the rest by one read each at start. Scene tests: the component, Browsers (loading → empty, error → Retry → list), Inbox (loading → empty), a chat waiting. Seen on the dev page with reads held 6 s (Settings › Browsers and Models). Ships with the next deploy. The audit:
+
+  | Screen | Before | After |
+  |---|---|---|
+  | Settings › Browsers | "Reading the browsers…" in muted text; a failed first read left an error and nothing to retry | skeleton rows; Retry; Save pending |
+  | Settings › Models › Providers | an empty table until the list came (no loaded flag) | skeleton rows until providers are read |
+  | Settings › Models › Claude API, Profiles, Subagents, Fallbacks | "Reading…" lines; Save labels changed but buttons stayed live | spinner line / skeleton rows; Fallbacks failure has Retry; Save, Refresh models and Find its models pending |
+  | Settings › Agents › Git repos directories | "Reading the folders…" | spinner line |
+  | Settings › Agents › Naming | "Reading the naming settings…" | unchanged: the owner is editing NamingPanel.ts |
+  | Settings › Machines, Notifications | "Reading the …" lines; Add machine and Send a test gave no sign | skeleton rows; Adding…, Sending…, Turning on… pending |
+  | Settings › Appearance themes | built in, nothing to wait for | — |
+  | Now | "Nothing needs you." and "No agents yet" before the fleet answered (a lie) | title "Now", skeleton cards until the fleet answers |
+  | Inbox | "Nothing is waiting on you." before the fleet and chat answered (a lie) | spinner line until both have |
+  | Jump to | "Nothing is running." before the fleet answered | spinner line |
+  | Rail | Bots 0, Agents 0, Terminals 0 before their lists came | no count until read |
+  | Agent page / bot page | "Loading…" as a page title | spinner line |
+  | Agent Chat first load | "Reading the session…" in an empty pane (Chat.ts) | the chat's shape with its composer disabled; the first read still waits for the 2 s transcript tick after the fleet (not changed: App's tick) |
+  | Bot chat while starting | "is not running … Start it from the bar" or a blank chat with "Reading…" | the chat's shape, "Starting eba…" where the newest turn lands, composer disabled saying so |
+  | Bot Start / Stop / Restart, Connect | Start disabled only; Stop and Restart gave no sign | each pending (spinner, disabled) until answered |
+  | Bot settings (browsers, people, MCP servers, skills, environment), Jobs, Threads list, a thread | "Reading…" lines | spinner lines / skeleton rows; Save, Add job, Send, Earlier messages pending |
+  | Changes | "Reading…" | spinner line |
+  | New agent: projects, Create | "No project matches." before the projects came; Create gave no sign | spinner line until read; Creating… / Opening… pending |
+  | New agent: branches | empty picker until read (one git call, fast) | unchanged |
+  | Usage bars | hidden until read | unchanged: ambient, nothing lies |
+  | Chat paging "Loading earlier…" | spinner already | unchanged (Chat.ts is another agent's) |
 
 ## Decisions
 

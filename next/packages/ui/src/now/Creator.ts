@@ -8,6 +8,7 @@ import * as client from "../client.ts"
 import { ToggleGroup } from "@effect/ui-kit"
 import { Switch } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
+import { Loading } from "../ui/Loading.ts"
 import { cx } from "../ui/cx.ts"
 import { Modal } from "../ui/Modal.ts"
 import { Picker as PickerField } from "../ui/Picker.ts"
@@ -164,6 +165,8 @@ const CreatorProps = Schema.Struct({
   /** The opener asked for the kind picked last: lasso's default kind wins once it is read. */
   lastKind: Schema.Boolean,
   projects: Schema.Array(Project),
+  /** Whether lasso has answered for the projects yet (absent: it has). */
+  projectsLoaded: Schema.optionalKey(Schema.Boolean),
   machines: Schema.Array(Machine),
   /** The named profiles; none picked is None, the person's own Claude Code. */
   profiles: Schema.Array(Schema.String),
@@ -945,40 +948,46 @@ export const Creator = Html.component({
               .id(h.id("projects"))
               .attr("role", "listbox")
               .children(
-                choices.length === 0
+                choices.length === 0 && h.props.projectsLoaded === false
                   ? h.li
-                      .class("composer-none px-3 py-2 text-13 text-muted")
-                      .children(
-                        terminal ? "No project matches; a /path works too." : "No project matches.",
-                      )
-                  : choices.map((project, index) =>
-                      h.li
-                        .key(project.path)
-                        .class(
-                          "composer-option flex cursor-pointer items-baseline justify-between gap-3 px-3 py-2 text-13",
-                          index === model.highlighted
-                            ? "composer-option-on bg-accent-tint"
-                            : "hover:bg-accent-tint",
-                        )
-                        .attr("role", "option")
-                        .attr("aria-selected", index === model.highlighted ? "true" : "false")
-                        .on("mousedown", CreatorMessage.PickedProject({ path: project.path }), {
-                          preventDefault: true,
-                        })
+                      .class("composer-none px-3 py-2")
+                      .children(Loading(h, "Loading the projects…"))
+                  : choices.length === 0
+                    ? h.li
+                        .class("composer-none px-3 py-2 text-13 text-muted")
                         .children(
-                          h.span
-                            .class(
-                              "composer-option-name flex-none",
-                              index === model.highlighted ? "text-accent" : "text-strong",
-                            )
-                            .children(project.name),
-                          // Cut from the left, where paths agree; the mark keeps the slashes in place.
-                          h.span
-                            .class("composer-option-path truncate-1 font-mono text-11 text-muted")
-                            .attr("dir", "rtl")
-                            .children(`\u200e${project.path}`),
-                        ),
-                    ),
+                          terminal
+                            ? "No project matches; a /path works too."
+                            : "No project matches.",
+                        )
+                    : choices.map((project, index) =>
+                        h.li
+                          .key(project.path)
+                          .class(
+                            "composer-option flex cursor-pointer items-baseline justify-between gap-3 px-3 py-2 text-13",
+                            index === model.highlighted
+                              ? "composer-option-on bg-accent-tint"
+                              : "hover:bg-accent-tint",
+                          )
+                          .attr("role", "option")
+                          .attr("aria-selected", index === model.highlighted ? "true" : "false")
+                          .on("mousedown", CreatorMessage.PickedProject({ path: project.path }), {
+                            preventDefault: true,
+                          })
+                          .children(
+                            h.span
+                              .class(
+                                "composer-option-name flex-none",
+                                index === model.highlighted ? "text-accent" : "text-strong",
+                              )
+                              .children(project.name),
+                            // Cut from the left, where paths agree; the mark keeps the slashes in place.
+                            h.span
+                              .class("composer-option-path truncate-1 font-mono text-11 text-muted")
+                              .attr("dir", "rtl")
+                              .children(`\u200e${project.path}`),
+                          ),
+                      ),
               ),
         ),
         model.problem !== null &&
@@ -1498,8 +1507,15 @@ export const Creator = Html.component({
                     .children(h.kbd.children("⌘ Enter")),
                   Button(h, {
                     kind: "primary",
-                    label: terminal ? "Open terminal" : "Create agent",
+                    label: h.props.busy
+                      ? terminal
+                        ? "Opening…"
+                        : "Creating…"
+                      : terminal
+                        ? "Open terminal"
+                        : "Create agent",
                     type: "submit",
+                    pending: h.props.busy,
                   }),
                 ),
               ),

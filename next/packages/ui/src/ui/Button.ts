@@ -5,6 +5,7 @@ import type { Html } from "@effect/ui/html"
 import { Icon, type IconName } from "../icons.ts"
 import { Badge, type BadgeTone } from "./Badge.ts"
 import { cx } from "./cx.ts"
+import { Spinner } from "./Spinner.ts"
 
 export type ButtonKind = "primary" | "secondary" | "quiet" | "icon" | "link"
 
@@ -35,27 +36,35 @@ export interface ButtonOptions<M> {
   /** A name for tests and other hooks; carries no style. */
   readonly hook?: string
   readonly ariaLabel?: string
+  /**
+   * Waiting on its answer: disabled, a spinner in its icon's place, and the
+   * label the caller gives for it ("Saving…").
+   */
+  readonly pending?: boolean
 }
 
 const content = <M>(
   h: Html.H<M>,
   options: ButtonOptions<M>,
 ): ReadonlyArray<View.Input<M, never>> => [
-  options.icon ? Icon(h, options.icon) : false,
+  options.pending ? Spinner(h) : options.icon ? Icon(h, options.icon) : false,
   options.label ?? false,
   options.badge ? Badge(h, options.badge.text, options.badge.tone, "button-badge") : false,
 ]
 
-export const Button = <M>(h: Html.H<M>, options: ButtonOptions<M>) =>
-  h.button
+export const Button = <M>(h: Html.H<M>, options: ButtonOptions<M>) => {
+  const button = h.button
     .class(options.hook ?? false, buttonClass(options.kind, options.pressed === true))
     .attr("type", options.type ?? "button")
     .attr("aria-label", options.ariaLabel)
+    .attr("aria-busy", options.pending ? "true" : undefined)
     .attr(
       "aria-pressed",
       options.pressed === undefined ? undefined : options.pressed ? "true" : "false",
     )
     .children(...content(h, options))
+  return options.pending ? button.disabled(true) : button
+}
 
 /** A link drawn as a button (a toggle that navigates, an "Open"). */
 export const ButtonLink = <M>(h: Html.H<M>, href: string, options: ButtonOptions<M>) =>

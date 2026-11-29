@@ -180,6 +180,8 @@ const BotPageModel = Schema.Struct({
   inbox: Schema.NullOr(BotInfo),
   connecting: Schema.Boolean,
   starting: Schema.Boolean,
+  /** A Stop or Restart on its way to the server. */
+  running: Schema.NullOr(Schema.Literals(["stop", "restart"])),
   /** The settings on their way to the server, shown meanwhile. */
   saving: Schema.NullOr(BotSpec),
   /** Waiting for the second press before deleting. */
@@ -218,6 +220,7 @@ export const BotPage = Html.component({
       inbox: null,
       connecting: false,
       starting: false,
+      running: null,
       saving: null,
       confirming: null,
       error: null,
@@ -330,11 +333,17 @@ export const BotPage = Html.component({
         : $.evolve({ error: reason }),
     SettledAskThreads: ($, { ask }) => $.emit(BotPageEvents.SettledAsk({ ask })),
     ToggledThreadsChat: ($) => $.emit(BotPageEvents.ToggledThreads()),
-    ClickedRun: ($, { run }) => $.run(RunBot.make({ name: $.props.bot.name, run })),
+    ClickedRun: ($, { run }) =>
+      $.model.running !== null
+        ? $.model
+        : $.evolve({ running: run, error: null }).run(RunBot.make({ name: $.props.bot.name, run })),
     CompletedRun: ($, { text, reason }) =>
       reason !== null
-        ? $.evolve({ error: reason })
-        : $.emit(BotPageEvents.ChangedBot(), BotPageEvents.Noticed({ text })),
+        ? $.evolve({ running: null, error: reason })
+        : $.evolve({ running: null }).emit(
+            BotPageEvents.ChangedBot(),
+            BotPageEvents.Noticed({ text }),
+          ),
     ChangedPictureChild: ($) => $.emit(BotPageEvents.ChangedPicture()),
     ChoseTab: ($, { tab }) =>
       (tabs as ReadonlyArray<string>).includes(tab)
@@ -379,21 +388,18 @@ export const BotPage = Html.component({
           "empty work-empty no-inbox flex max-w-prose flex-col items-start gap-3 text-13 text-muted",
         )
         .children(
-          model.chat === "unknown"
-            ? h.p.children("Reading…")
-            : model.chat === "absent"
-              ? h.p.children(`This lasso has no chat for bots, so ${name} has no ${what}.`)
-              : [
-                  h.p.children(
-                    `${name} is not connected to lasso's chat yet, so it has no ${what}. Connect writes the connection into its folder's .mcp.json; it loads it at its next start.`,
-                  ),
-                  Button(h, {
-                    kind: "primary",
-                    label: model.connecting ? "Connecting…" : "Connect",
-                  })
-                    .disabled(model.connecting)
-                    .on("click", BotPageMessage.ClickedConnect()),
-                ],
+          model.chat === "absent"
+            ? h.p.children(`This lasso has no chat for bots, so ${name} has no ${what}.`)
+            : [
+                h.p.children(
+                  `${name} is not connected to lasso's chat yet, so it has no ${what}. Connect writes the connection into its folder's .mcp.json; it loads it at its next start.`,
+                ),
+                Button(h, {
+                  kind: "primary",
+                  label: model.connecting ? "Connecting…" : "Connect",
+                  pending: model.connecting,
+                }).on("click", BotPageMessage.ClickedConnect()),
+              ],
         )
 
     const body =
@@ -408,9 +414,14 @@ export const BotPage = Html.component({
                 ToggledThreads: () => BotPageMessage.ToggledThreadsChat(),
               },
             })
-          : h.div
-              .class("work chat relative flex min-h-0 flex-1 bg-plate px-page py-6")
-              .children(NoInbox("chat"))
+          : model.chat === "unknown"
+            ? // Not known yet whether it has an inbox: its session, or the chat's shape waiting.
+              h.div
+                .class("work chat relative flex min-h-0 flex-1 bg-plate")
+                .children(h.slots.session)
+            : h.div
+                .class("work chat relative flex min-h-0 flex-1 bg-plate px-page py-6")
+                .children(NoInbox("chat"))
         : tab === "jobs" || tab === "setup"
           ? settings()
           : tab === "terminal"
@@ -540,17 +551,32 @@ export const BotPage = Html.component({
                   icon: "start",
                   hook: "bot-start",
                   ariaLabel: state === "starting" || model.starting ? "Starting" : "Start",
+                  pending: model.starting,
                 })
                   .attr("title", state === "starting" || model.starting ? "Starting" : "Start")
                   .disabled(state === "starting" || model.starting)
                   .on("click", BotPageMessage.ClickedStart())
-              : Button(h, { kind: "icon", icon: "stop", hook: "bot-stop", ariaLabel: "Stop" })
-                  .attr("title", "Stop")
+              : Button(h, {
+                  kind: "icon",
+                  icon: "stop",
+                  hook: "bot-stop",
+                  ariaLabel: model.running === "stop" ? "Stopping" : "Stop",
+                  pending: model.running === "stop",
+                })
+                  .attr("title", model.running === "stop" ? "Stopping" : "Stop")
+                  .disabled(model.running !== null)
                   .on("click", BotPageMessage.ClickedRun({ run: "stop" }))),
           !stopped &&
             !folded.includes("restart") &&
-            Button(h, { kind: "icon", icon: "restart", hook: "bot-restart", ariaLabel: "Restart" })
-              .attr("title", "Restart")
+            Button(h, {
+              kind: "icon",
+              icon: "restart",
+              hook: "bot-restart",
+              ariaLabel: model.running === "restart" ? "Restarting" : "Restart",
+              pending: model.running === "restart",
+            })
+              .attr("title", model.running === "restart" ? "Restarting" : "Restart")
+              .disabled(model.running !== null)
               .on("click", BotPageMessage.ClickedRun({ run: "restart" })),
           ButtonLink(h, href(botRoute(name, "setup")), {
             kind: "icon",

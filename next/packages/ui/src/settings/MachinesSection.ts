@@ -5,12 +5,13 @@ import { Effect, Schema, Stream } from "effect"
 import { addMachine, loadMachines, removeMachine } from "../client.ts"
 import type { MarkKind } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
+import { Skeleton } from "../ui/Loading.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Hint } from "../ui/FormRow.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { Table, Trunc } from "../ui/Table.ts"
 import { SettingsSectionEvents } from "./events.ts"
-import { AddForm, Confirm, Empty, ErrorLine, State } from "./parts.ts"
+import { AddForm, Confirm, ErrorLine, State } from "./parts.ts"
 
 export const MachinesSectionMessage = UiSchema.TaggedEnum({
   Ticked: {},
@@ -185,7 +186,7 @@ export const MachinesSection = Html.component({
         { title: "Machines", description: "A machine that runs nothing can be removed." },
         model.error !== null && ErrorLine(h, model.error),
         model.machines === null && model.error === null
-          ? Empty(h, "Reading the machines…")
+          ? Skeleton(h, { label: "Loading the machines…", rows: 2 })
           : Table(h, {
               hook: "machines",
               label: "Machines",
@@ -256,7 +257,11 @@ export const MachinesSection = Html.component({
             .attr("placeholder", "Name (optional)")
             .value(model.name)
             .on("input", ({ value }) => MachinesSectionMessage.UpdatedName({ value })),
-          Button(h, { label: model.adding ? "Adding…" : "Add machine", type: "submit" }),
+          Button(h, {
+            label: model.adding ? "Adding…" : "Add machine",
+            type: "submit",
+            pending: model.adding,
+          }),
         ),
       ),
     )

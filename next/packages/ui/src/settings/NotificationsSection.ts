@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect"
 import { type KindDef, notifyKinds } from "../domain/notify.ts"
 import { remember, remembered } from "../storage.ts"
 import { Button } from "../ui/Button.ts"
+import { Skeleton } from "../ui/Loading.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
 import { Intro, Panel, PanelStack } from "../ui/Panel.ts"
 import {
@@ -187,6 +188,8 @@ const NotificationsSectionModel = Schema.Struct({
   absent: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
   turningOn: Schema.Boolean,
+  /** The device a test is on its way to. */
+  testing: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
 
 const addedOn = (at: number) =>
@@ -251,19 +254,19 @@ export const NotificationsSection = Html.component({
     },
     ClickedSendTest: ($, { id }) => {
       const device = $.model.push?.devices.find((one) => one.id === id)
-      return device
-        ? $.evolve({ error: null }).run(TestDevice.make({ id, name: device.name }))
+      return device && ($.model.testing ?? null) === null
+        ? $.evolve({ error: null, testing: id }).run(TestDevice.make({ id, name: device.name }))
         : $.model
     },
     CompletedTest: ($, { name, reason }) =>
       reason === null
-        ? $.emit(
+        ? $.evolve({ testing: null }).emit(
             SettingsSectionEvents.Noticed({
               // Taken by the push service is not shown: the system can still hide it.
               text: `Sent a test notification to ${name}. If nothing appears, check your system's notification settings for that browser (and Focus or Do Not Disturb).`,
             }),
           )
-        : $.evolve({ error: reason }),
+        : $.evolve({ error: reason, testing: null }),
     ClickedTurnOn: ($) => {
       const key = $.model.push?.public_key
       return key
@@ -296,9 +299,8 @@ export const NotificationsSection = Html.component({
               Button(h, {
                 kind: "primary",
                 label: model.turningOn ? "Turning on…" : "Turn on for this browser",
-              })
-                .disabled(model.turningOn)
-                .on("click", M.ClickedTurnOn()),
+                pending: model.turningOn,
+              }).on("click", M.ClickedTurnOn()),
             ]
           : [],
     }
@@ -312,7 +314,7 @@ export const NotificationsSection = Html.component({
           error,
           model.absent
             ? Empty(h, "Not available yet: this lasso does not send Web Push.", true)
-            : model.error === null && Empty(h, "Reading the devices…"),
+            : model.error === null && Skeleton(h, { label: "Loading the devices…", rows: 2 }),
         ),
       )
     }
@@ -365,8 +367,9 @@ export const NotificationsSection = Html.component({
       h.span.class("device-actions flex gap-3", center && "justify-center").children(
         Button(h, {
           kind: "link",
-          label: "Send a test",
+          label: model.testing === device.id ? "Sending…" : "Send a test",
           ariaLabel: `Send a test to ${name(device)}`,
+          pending: model.testing === device.id,
         }).on("click", M.ClickedSendTest({ id: device.id })),
         Button(h, { kind: "link", label: "Remove", ariaLabel: `Remove ${name(device)}` }).on(
           "click",

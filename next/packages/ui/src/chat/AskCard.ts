@@ -354,6 +354,7 @@ export const AskCard = Html.component({
                 Button(h, {
                   type: "submit",
                   label: model.busy && model.other.trim() !== "" ? "Sending…" : "Send",
+                  pending: model.busy && model.other.trim() !== "",
                 }).disabled(model.busy || model.other.trim() === ""),
               ),
           Button(h, {
