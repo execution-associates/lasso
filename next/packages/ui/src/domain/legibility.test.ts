@@ -57,7 +57,8 @@ describe("legible text over texture and backdrop", () => {
   }
 
   it("moves only Orange County AI's muted text, and only toward its body text", () => {
-    const [exa, ocai] = builtInThemes
+    const exa = builtInThemes.find((theme) => theme.id === "execution-associates")!
+    const ocai = builtInThemes.find((theme) => theme.id === "ocai")!
     expect(legibleMuted(exa!)).toBe(exa!.ui.subtext0)
     expect(legibleMuted(ocai!)).not.toBe(ocai!.ui.subtext0)
     expect(contrast(legibleMuted(ocai!), ocai!.ui.panelBg)).toBeGreaterThan(

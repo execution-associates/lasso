@@ -5,7 +5,7 @@
 // component names a colour.
 import { type TextSettings, terminalTextOf } from "./text.ts"
 import { Schema } from "effect"
-import { ThemeAnsi, themeFileProblems, ThemeUi } from "@lasso/protocol"
+import { ThemeAnsi, themeFileProblems, ThemeTerminal, ThemeUi } from "@lasso/protocol"
 import { thumbs } from "./thumbs.ts"
 
 const Hex = Schema.String
@@ -78,6 +78,8 @@ export const ThemeDef = Schema.Struct({
     label: Schema.String,
     display: Schema.String,
   }),
+  /** The terminals' text, where the theme sets it; Settings › Appearance › Text wins. */
+  terminal: Schema.optionalKey(ThemeTerminal),
   /** Defaults a person can change per theme in Settings > Appearance. */
   texture: Texture,
   backdrop: Schema.String,
@@ -218,7 +220,29 @@ export const orangeCountyAi: ThemeDef = {
   builtIn: true,
 }
 
-export const builtInThemes: ReadonlyArray<ThemeDef> = [executionAssociates, orangeCountyAi]
+/**
+ * Execution Associates as its terminals were set before they took today's
+ * lasso's typography: plain JetBrains Mono (no Nerd Font icons), weight 500,
+ * line height 1.15. Kept to compare the two.
+ */
+export const executionAssociatesLegacy: ThemeDef = {
+  ...executionAssociates,
+  id: "execution-associates-legacy",
+  name: "Execution Associates (legacy)",
+  terminal: {
+    font: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+    weight: 500,
+    boldWeight: 700,
+    lineHeight: 1.15,
+    letterSpacing: 0,
+  },
+}
+
+export const builtInThemes: ReadonlyArray<ThemeDef> = [
+  executionAssociates,
+  executionAssociatesLegacy,
+  orangeCountyAi,
+]
 
 const hexRe = /^#[0-9a-f]{6}$/i
 
@@ -388,6 +412,9 @@ export const parseTheme = (
         label: font("label"),
         display: font("display"),
       },
+      ...(typeof o.terminal === "object" && o.terminal !== null
+        ? { terminal: o.terminal as ThemeDef["terminal"] & object }
+        : {}),
       texture: (o.texture as Texture | undefined) ?? "subtle",
       backdrop: "none",
       dim: 0.7,
@@ -411,6 +438,7 @@ export const exportTheme = (theme: ThemeDef, schemaUrl?: string): string =>
       ui: theme.ui,
       ansi: theme.ansi,
       fonts: theme.fonts,
+      ...(theme.terminal ? { terminal: theme.terminal } : {}),
       texture: theme.texture,
     },
     null,
@@ -438,7 +466,7 @@ export const editableRoles: ReadonlyArray<{ readonly key: keyof UiRoles; readonl
 export const xtermTheme = (theme: ThemeDef, text?: TextSettings): string => {
   const u = theme.ui
   const a = theme.ansi
-  const t = terminalTextOf(text, theme.fonts.mono)
+  const t = terminalTextOf(text, theme.fonts.mono, theme.terminal)
   return JSON.stringify({
     font: t.family,
     size: t.size,

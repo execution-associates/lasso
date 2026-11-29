@@ -83,6 +83,25 @@ export const ThemeFonts = Schema.Struct({
   description: "The faces it paints with. Each is optional; lasso's own fill the rest.",
 })
 
+const finite = (description: string) =>
+  Schema.Number.check(Schema.isFinite()).annotate({ description })
+
+export const ThemeTerminal = Schema.Struct({
+  font: Schema.optionalKey(
+    face(
+      "The terminals' face, used exactly as given (no icon font is added behind it). Omitted: JetBrainsMono Nerd Font, then the mono face.",
+    ),
+  ),
+  size: Schema.optionalKey(finite("Text size in px, 10 to 24.")),
+  weight: Schema.optionalKey(finite("Regular weight, 100 to 900.")),
+  boldWeight: Schema.optionalKey(finite("Bold weight, 100 to 900.")),
+  lineHeight: Schema.optionalKey(finite("Line height as a multiple of the size, 1 to 2.")),
+  letterSpacing: Schema.optionalKey(finite("Extra space between letters in px, -2 to 4.")),
+}).annotate({
+  description:
+    "How the terminals' text is set. Each is optional; what a person sets in Settings › Appearance › Text wins over it.",
+})
+
 export const ThemeFile = Schema.Struct({
   $schema: Schema.optionalKey(
     Schema.String.annotate({ description: `This schema's URL, ${themeSchemaPath} on a lasso.` }),
@@ -105,6 +124,7 @@ export const ThemeFile = Schema.Struct({
   ui: ThemeUi,
   ansi: ThemeAnsi,
   fonts: Schema.optionalKey(ThemeFonts),
+  terminal: Schema.optionalKey(ThemeTerminal),
   texture: Schema.optionalKey(
     Schema.Literals(["off", "subtle", "full"]).annotate({
       description: "The grain over the page by default: off, subtle (the default) or full.",
