@@ -168,6 +168,22 @@ const commandNote = (text: string): string | undefined => {
 }
 
 /**
+ * A background task's notice, which Claude Code hands the session as a user
+ * turn (`origin.kind: "task-notification"`): one quiet line saying what ended,
+ * never the person's message. Its event line, when it has one, follows.
+ */
+export const taskNote = (record: Record<string, unknown>, text: string): string | undefined => {
+  const origin = isObject(record.origin) ? record.origin : undefined
+  if (origin?.kind !== "task-notification" && !text.trimStart().startsWith("<task-notification>"))
+    return undefined
+  const tag = (name: string) =>
+    new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1]?.trim() ?? ""
+  const summary = tag("summary") || `Background task ${tag("status") || "finished"}`
+  const event = firstLine(tag("event"))
+  return event ? `${summary} · ${event}` : summary
+}
+
+/**
  * The chat a session's records make, oldest first. A tool's result is joined
  * to its call; a subagent's own records (side chains) and Claude Code's meta
  * turns are left out.
@@ -188,6 +204,20 @@ export const chatOfRecords = (
       events.push(Number.isFinite(stamp) ? { ...event, at: stamp } : event)
     if (record.type === "user" && message) {
       const content = message.content
+      const whole =
+        typeof content === "string"
+          ? content
+          : Array.isArray(content)
+            ? content
+                .filter(isObject)
+                .map((block) => (block.type === "text" ? (str(block.text) ?? "") : ""))
+                .join("")
+            : ""
+      const task = taskNote(record, whole)
+      if (task !== undefined) {
+        push({ kind: "note", text: task })
+        continue
+      }
       if (typeof content === "string") {
         if (interruptedText.test(content)) push({ kind: "interrupted" })
         else {

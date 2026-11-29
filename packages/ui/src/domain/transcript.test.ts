@@ -148,3 +148,28 @@ describe("a session's transcript as a chat", () => {
     ])
   })
 })
+
+describe("a background task's notice", () => {
+  it("is one quiet note, not the person's message", () => {
+    const text = [
+      "<task-notification>",
+      "<task-id>bbx1wtzbw</task-id>",
+      "<output-file>/tmp/x.output</output-file>",
+      "<status>completed</status>",
+      '<summary>Monitor "the v9 ask" stream ended</summary>',
+      "<event>aask_85 answered full Full v9</event>",
+      "If this event is something the user would act on now, send a PushNotification.",
+      "</task-notification>",
+    ].join("\n")
+    const events = chatOfRecords([
+      {
+        type: "user",
+        origin: { kind: "task-notification", producer: "session-task" },
+        message: { role: "user", content: text },
+      },
+    ])
+    expect(events).toEqual([
+      { kind: "note", text: 'Monitor "the v9 ask" stream ended · aask_85 answered full Full v9' },
+    ])
+  })
+})
