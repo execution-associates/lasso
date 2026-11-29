@@ -77,7 +77,7 @@ describe("NotificationsSection", () => {
         TestDevice,
         NotificationsSectionMessage.CompletedTest({ name: "Chrome on Mac", reason: null }),
       ).emitted(
-        SettingsSectionEvents.Noticed({ text: "Sent a test notification to Chrome on Mac." }),
+        SettingsSectionEvents.Noticed({ text: "Sent a test notification to Chrome on Mac. If nothing appears, check your system's notification settings for that browser (and Focus or Do Not Disturb)." }),
       )
       s.click(gridButton("Remove Chrome on Mac")).expectExact(RemoveDevice)
       s.resolve(RemoveDevice, NotificationsSectionMessage.SucceededRemoveDevice({ id: "d2" }))
