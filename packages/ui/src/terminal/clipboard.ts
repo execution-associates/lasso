@@ -33,6 +33,45 @@ export const writeClipboard = (text: string): void => {
   fallback()
 }
 
+/**
+ * A clipboard write opened now for text that comes later: Safari takes a write
+ * only inside the click or drag that asked for it, and a program's own copy
+ * (OSC 52) arrives after the mouse is up. Called in the mouse's event, it
+ * answers the function to hand the text to, or null where the browser has no
+ * such write. With no text in `ms` the write is dropped and the clipboard
+ * keeps what it had; text that comes later still is written the plain way.
+ */
+export const holdClipboard = (ms: number): ((text: string) => void) | null => {
+  try {
+    if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) return null
+    let given: string | undefined
+    let late = false
+    let settle: (blob: Blob) => void = () => {}
+    const blob = new Promise<Blob>((resolve, reject) => {
+      settle = resolve
+      setTimeout(() => {
+        late = true
+        reject(new DOMException("nothing was copied", "AbortError"))
+      }, ms)
+    })
+    // Its refusal is the write's to report, never an unhandled rejection.
+    blob.catch(() => {})
+    navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]).catch(() => {
+      if (given !== undefined) writeClipboard(given)
+    })
+    return (text) => {
+      if (late) {
+        writeClipboard(text)
+        return
+      }
+      given = text
+      settle(new Blob([text], { type: "text/plain" }))
+    }
+  } catch {
+    return null
+  }
+}
+
 /** The text an OSC 52 write carries (`<selection>;<base64>`), or null for a read or garbage. */
 export const osc52Text = (data: string): string | null => {
   const semi = data.indexOf(";")

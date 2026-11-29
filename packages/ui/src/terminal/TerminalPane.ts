@@ -6,6 +6,7 @@ import { ImageAddon } from "@xterm/addon-image"
 import { Terminal as Xterm } from "@xterm/xterm"
 import { Effect, Queue, Schema, Stream } from "effect"
 import {
+  holdClipboard,
   machineOfAddress,
   osc52Text,
   pastedFile,
@@ -88,17 +89,22 @@ const settledMs = 1000
 /** The most of a watched terminal's height a miniature shows, in pixels. */
 const peekHeight = 200
 
-/** Keys lasso keeps for itself, so the terminal never sees them. */
+/**
+ * Keys the terminal never sees: lasso's own (⌥N, ⌥J, ⌥C), and every ⌘ key,
+ * which is the browser's (⌘V pastes, ⌘C copies) or lasso's (⌘O, ⌘I, ⌘D).
+ * With the kitty keyboard on, xterm would otherwise send a ⌘ key to the
+ * program and cancel it, so neither the paste nor the shortcut happened.
+ */
 export const isLassoKey = (event: {
   readonly altKey: boolean
   readonly ctrlKey: boolean
   readonly metaKey: boolean
   readonly code: string
 }): boolean =>
-  event.altKey &&
-  !event.ctrlKey &&
-  !event.metaKey &&
-  (event.code === "KeyN" || event.code === "KeyJ" || event.code === "KeyC")
+  event.metaKey ||
+  (event.altKey &&
+    !event.ctrlKey &&
+    (event.code === "KeyN" || event.code === "KeyJ" || event.code === "KeyC"))
 
 // Puts an xterm.js terminal in the element and joins it to the terminal's
 // attach stream. A stream that drops while the terminal lives is rejoined,
@@ -168,14 +174,24 @@ export const AttachTerminal = Mount.makeStream(
               console.warn("kitty placeholders are off: the image addon has changed shape")
             }
             term.attachCustomKeyEventHandler((event) => !isLassoKey(event))
-            // The clipboard as today's lasso has it: a program's OSC 52 write
-            // (Claude Code copying its own selection) and xterm's own selection
-            // (Shift-drag over a program that takes the mouse) are copied.
+            // Selecting copies, as today's lasso has it. A program that takes
+            // the mouse (Claude Code fullscreen) selects for itself and sends
+            // the text as OSC 52; otherwise the selection is xterm's own.
+            // Safari takes a clipboard write only inside the mouse's own
+            // event, so xterm's selection is copied as the button comes up,
+            // and a drag over a program that takes the mouse opens a write
+            // there for the OSC 52 that follows (`holdClipboard`).
+            let held: ((text: string) => void) | null = null
             const osc = term.parser.registerOscHandler(52, (data) => {
               const text = osc52Text(data)
-              if (text !== null) writeClipboard(text)
+              if (text === null) return true
+              const fill = held
+              held = null
+              if (fill) fill(text)
+              else writeClipboard(text)
               return true
             })
+            // What the mouse does not select (select all, a program's reset).
             let copying: ReturnType<typeof setTimeout> | undefined
             const selected = term.onSelectionChange(() => {
               clearTimeout(copying)
@@ -184,6 +200,27 @@ export const AttachTerminal = Mount.makeStream(
                 if (text !== "") writeClipboard(text)
               }, 120)
             })
+            let pressed: { readonly x: number; readonly y: number } | undefined
+            const onMouseUp = (event: MouseEvent) => {
+              const from = pressed
+              pressed = undefined
+              if (!from) return
+              const text = term.getSelection()
+              if (text !== "") {
+                writeClipboard(text)
+                return
+              }
+              // A plain click copies nothing, so it opens no write.
+              const selecting =
+                event.detail > 1 || Math.hypot(event.clientX - from.x, event.clientY - from.y) > 4
+              if (selecting && term.modes.mouseTrackingMode !== "none") held = holdClipboard(2000)
+            }
+            const onMouseDown = (event: MouseEvent) => {
+              if (event.button !== 0) return
+              pressed = { x: event.clientX, y: event.clientY }
+              document.addEventListener("mouseup", onMouseUp, { capture: true, once: true })
+            }
+            node.addEventListener("mousedown", onMouseDown, true)
             // A file pasted or dropped goes to the terminal's machine; its path
             // is pasted where the cursor is. Pasted text stays xterm's.
             const sendFiles = (files: ReadonlyArray<File>) => {
@@ -439,6 +476,8 @@ export const AttachTerminal = Mount.makeStream(
                 osc.dispose()
                 selected.dispose()
                 clearTimeout(copying)
+                node.removeEventListener("mousedown", onMouseDown, true)
+                document.removeEventListener("mouseup", onMouseUp, true)
                 node.removeEventListener("paste", onPaste, true)
                 node.removeEventListener("dragover", onDragOver)
                 node.removeEventListener("drop", onDrop)
