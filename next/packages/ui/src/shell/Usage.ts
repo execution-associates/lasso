@@ -119,13 +119,16 @@ const Metric = (
           h.span.class("metric-label").children(compact?.label ?? shortLabel(limit.label)),
           h.span
             .class(
-              "pace relative inline-block h-2 flex-none overflow-hidden bg-badge",
+              "pace relative inline-block h-2 flex-none overflow-hidden rounded-full bg-badge",
               compact ? "w-4" : "w-8",
             )
             .attr("aria-hidden", "true")
             .children(
               h.span
-                .class("pace-fill absolute inset-y-0 left-0 bg-ink")
+                // The theme's blue into its accent, as the current lasso draws it.
+                .class(
+                  "pace-fill absolute inset-y-0 left-0 bg-linear-to-r from-ansi-blue to-accent",
+                )
                 .style({ width: `${onPace}%` }),
               over > 0
                 ? h.span
