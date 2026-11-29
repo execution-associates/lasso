@@ -143,18 +143,17 @@ export const testDevice = (id: string) =>
  * their prompt) and of terminals (from their command and folder).
  */
 /**
- * Naming as the panel edits it: an OpenAI-compatible endpoint (its base URL,
- * model and key reference; all empty for none), then the fallback and what
- * is named.
+ * Naming as the panel edits it, as today's lasso's Internal AI: an
+ * OpenAI-compatible endpoint (base URL, model and key reference; an empty base
+ * URL is none), asked first, then the local agent CLIs; and whether agents and
+ * terminals are named.
  */
 export const NamingSettings = Schema.Struct({
-  /** A model from the pool (`<provider>/<model>`), asked through lasso's gateway with its fallbacks; empty for none. */
-  pool: Schema.String,
   baseUrl: Schema.String,
   model: Schema.String,
   /** An environment variable's name or an op:// reference, never the key. */
   key: Schema.String,
-  /** What serves when the endpoint cannot: `claude` (`claude -p` with no tools) or `none`. */
+  /** `claude`: the CLIs after the endpoint (claude, codex, opencode, omp, pi); `none`: the endpoint alone. */
   fallback: Schema.String,
   /** Whether new agents are named from their prompt. */
   agents: Schema.Boolean,
@@ -163,13 +162,16 @@ export const NamingSettings = Schema.Struct({
 })
 export type NamingSettings = typeof NamingSettings.Type
 
-/** A test's answer: the title the errand gave, and how long it took. */
-export const NamingTest = Schema.Struct({ title: Schema.String, ms: Schema.Number })
+/** A test's answer: the title, how long it took, and who named it (model, or the CLI). */
+export const NamingTest = Schema.Struct({
+  title: Schema.String,
+  ms: Schema.Number,
+  source: Schema.optionalKey(Schema.String),
+})
 export type NamingTest = typeof NamingTest.Type
 
 /** The wire's shape: no endpoint is `llm: null`, and a key kept as `env:NAME`. */
 const NamingWire = Schema.Struct({
-  model: Schema.optional(Schema.String),
   llm: Schema.NullOr(
     Schema.Struct({ baseUrl: Schema.String, model: Schema.String, key: Schema.String }),
   ),
@@ -179,10 +181,9 @@ const NamingWire = Schema.Struct({
 })
 
 const fromWire = (body: unknown): NamingSettings => {
-  const { llm, model: pool, ...rest } = Schema.decodeUnknownSync(NamingWire)(body)
+  const { llm, ...rest } = Schema.decodeUnknownSync(NamingWire)(body)
   return {
     ...rest,
-    pool: pool ?? "",
     baseUrl: llm?.baseUrl ?? "",
     model: llm?.model ?? "",
     // Shown as typed: the variable's name alone.
@@ -194,10 +195,9 @@ const fromWire = (body: unknown): NamingSettings => {
 export const loadNaming = () => send(fromWire)("GET", "/api/naming")
 
 /** `PUT /api/naming` (update_naming) with the whole settings; answers what it kept. */
-export const saveNaming = ({ pool, baseUrl, model, key, ...rest }: NamingSettings) =>
+export const saveNaming = ({ baseUrl, model, key, ...rest }: NamingSettings) =>
   send(fromWire)("PUT", "/api/naming", {
     ...rest,
-    ...(pool.trim() === "" ? {} : { model: pool.trim() }),
     llm: baseUrl.trim() === "" ? null : { baseUrl, model, key },
   })
 

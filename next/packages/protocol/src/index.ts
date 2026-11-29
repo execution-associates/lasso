@@ -415,13 +415,9 @@ export const NamingLlm = Schema.Struct({
 export type NamingLlm = typeof NamingLlm.Type
 
 export const NamingSettings = Schema.Struct({
-  /**
-   * A model from the pool (`<provider>/<model>`), asked through lasso's own
-   * gateway, so its fallbacks go with it. Asked first; empty for none.
-   */
-  model: Schema.optional(Schema.String),
-  /** An endpoint of its own, asked when no pool model is set; null for none. */
+  /** The OpenAI-compatible endpoint asked first (today's lasso's Internal AI); null for none. */
   llm: Schema.NullOr(NamingLlm),
+  /** claude: then the local agent CLIs in turn (claude, codex, opencode, omp, pi); none: the endpoint alone. */
   fallback: Schema.Literals(["claude", "none"]),
   agents: Schema.Boolean,
   terminals: Schema.Boolean,

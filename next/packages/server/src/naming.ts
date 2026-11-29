@@ -5,11 +5,11 @@
 // `llm.go`).
 //
 // The name comes from the OpenAI-compatible endpoint set for it (a base URL,
-// a model and a key reference, as today's lasso's `llm` setting) when one is
-// set, else, or when that fails, from `claude -p` on this machine:
-// no MCP servers, no tools, no session kept, a short timeout. Each source's
-// failure is one line of the error, never fatal: a start never waits for a
-// name. The name is the terminal's `lasso.title` label, set in the background
+// a model and a key reference, today's lasso's `llm` setting) when one is set,
+// then, as today's lasso does, from the first agent CLI on this machine that
+// answers: claude, codex, opencode, omp, pi, each one non-interactive turn from
+// the home folder. Each source's failure is one line of the error, never
+// fatal: a start never waits for a name. The name is the terminal's `lasso.title` label, set in the background
 // once it is known, and never over a title someone gave.
 import type { Database } from "bun:sqlite"
 import { homedir } from "node:os"
@@ -41,6 +41,20 @@ const excerptLimit = 4000
 /** How long a source may take before the next one is asked. */
 export const modelTimeoutMs = 20_000
 export const claudeTimeoutMs = 30_000
+/** One other CLI's turn: generous, since a first launch loads config and MCP servers. */
+export const cliTimeoutMs = 90_000
+
+/** The CLIs asked after the endpoint, in order, as today's lasso asks them. */
+export const cliChain = ["claude", "codex", "opencode", "omp", "pi"] as const
+export type Cli = (typeof cliChain)[number]
+/** Each CLI's one-turn mode; the instruction follows as the last argument. */
+const cliArgs: Record<Exclude<Cli, "claude">, ReadonlyArray<string>> = {
+  // --skip-git-repo-check: it runs from the home folder, which is no repo.
+  codex: ["exec", "--skip-git-repo-check"],
+  opencode: ["run"],
+  omp: ["-p"],
+  pi: ["-p"],
+}
 
 /** A command short and plain enough to be its own name. */
 const trivialMaxLength = 30
@@ -148,6 +162,8 @@ export function readNaming(store: Database): NamingSettings {
 export type AskModel = (llm: NamingLlm, instruction: string) => Promise<string>
 /** Asks `claude -p`; its stdout. */
 export type AskClaude = (instruction: string) => Promise<string>
+/** Asks one of the other CLIs; its stdout. */
+export type AskCli = (cli: Exclude<Cli, "claude">, instruction: string) => Promise<string>
 
 /** A key reference as stored: `op://…`, or `env:NAME` for an environment variable's name. */
 export function keyReference(key: string): string | null {
@@ -186,10 +202,11 @@ async function endpointKey(ref: string): Promise<string> {
 /** One chat completion from the endpoint: one user turn, not streamed. */
 export function openAiAsker(timeoutMs = modelTimeoutMs): AskModel {
   return async (llm, instruction) => {
-    const key = await endpointKey(llm.key)
+    const headers: Record<string, string> = { "content-type": "application/json" }
+    if (llm.key !== "") headers.authorization = `Bearer ${await endpointKey(llm.key)}`
     const answer = await fetch(`${llm.baseUrl}/chat/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      headers,
       body: JSON.stringify({
         model: llm.model,
         max_tokens: 400,
@@ -210,11 +227,12 @@ export function openAiAsker(timeoutMs = modelTimeoutMs): AskModel {
 /** The endpoint's models, for the picker: a hint, since any id may be typed. */
 export async function endpointModels(baseUrl: string, key: string): Promise<Array<string>> {
   const url = endpointUrl(baseUrl)
-  const ref = keyReference(key)
+  const ref = key.trim() === "" ? "" : keyReference(key)
   if (!url) throw new NamingError("the base URL is https, or http on loopback")
-  if (!ref) throw new NamingError("the key is an op:// reference or an environment variable's name")
+  if (ref === null)
+    throw new NamingError("the key is an op:// reference or an environment variable's name")
   const answer = await fetch(`${url}/models`, {
-    headers: { authorization: `Bearer ${await endpointKey(ref)}` },
+    headers: ref === "" ? {} : { authorization: `Bearer ${await endpointKey(ref)}` },
     signal: AbortSignal.timeout(10_000),
   })
   if (!answer.ok) throw new NamingError(`the endpoint answered ${answer.status}`)
@@ -225,17 +243,25 @@ export async function endpointModels(baseUrl: string, key: string): Promise<Arra
     .toSorted()
 }
 
-/** Where `claude` is: PATH, then where it installs. A service's PATH is short. */
-export function claudeBin(): string | undefined {
+/** Where the CLIs install, searched after PATH: a service's PATH is short. */
+const installDirs = [
+  ".local/bin",
+  ".local/share/mise/shims",
+  ".bun/bin",
+  ".claude/local",
+  ".opencode/bin",
+  ".cargo/bin",
+  "go/bin",
+]
+
+/** Where a CLI is: PATH, then where it installs. */
+export function cliBin(name: string): string | undefined {
   const home = homedir()
-  const path = [
-    process.env.PATH ?? "",
-    ...[".local/bin", ".local/share/mise/shims", ".bun/bin", ".claude/local"].map((dir) =>
-      join(home, dir),
-    ),
-  ].join(":")
-  return Bun.which("claude", { PATH: path }) ?? undefined
+  const path = [process.env.PATH ?? "", ...installDirs.map((dir) => join(home, dir))].join(":")
+  return Bun.which(name, { PATH: path }) ?? undefined
 }
+
+export const claudeBin = (): string | undefined => cliBin("claude")
 
 /** The markers that make Claude Code think it is a child of another session. */
 const sessionMarkers = ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID"]
@@ -308,48 +334,68 @@ export function claudeAsker(
   }
 }
 
-/** Asks a pool model (`<provider>/<model>`); its text. */
-export type AskPool = (model: string, instruction: string) => Promise<string>
-
-/** Asks a pool model through lasso's own gateway, in process: its fallbacks apply. */
-export function gatewayAsker(store: Database, timeoutMs = modelTimeoutMs): AskPool {
-  return async (model, instruction) => {
-    const { serveLlm } = await import("./llm/gateway.ts")
-    const answered = await serveLlm(
-      new Request("http://127.0.0.1/llm/v1/messages", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          model,
-          max_tokens: 60,
-          messages: [{ role: "user", content: instruction }],
-        }),
-        signal: AbortSignal.timeout(timeoutMs),
-      }),
-      "/v1/messages",
-      { db: store },
-    )
-    const body = (await answered.json().catch(() => ({}))) as {
-      content?: Array<{ type?: string; text?: string }>
-      error?: { message?: string }
+/**
+ * The other CLIs, as today's lasso runs them: the instruction as the last
+ * argument (argv, so nothing is quoted), from the home folder, without the
+ * Claude Code session markers, ended with whatever it started after `timeoutMs`.
+ */
+export function cliAsker(timeoutMs = cliTimeoutMs): AskCli {
+  return async (cli, instruction) => {
+    const bin = cliBin(cli)
+    if (!bin) throw new Error("not installed")
+    const env: Record<string, string> = {}
+    for (const [key, value] of Object.entries(process.env)) {
+      if (value !== undefined && !sessionMarkers.includes(key)) env[key] = value
     }
-    if (!answered.ok)
-      throw new Error(body.error?.message ?? `the gateway answered ${answered.status}`)
-    return (body.content ?? [])
-      .filter((one) => one.type === "text")
-      .map((one) => one.text ?? "")
-      .join("")
+    const proc = Bun.spawn([bin, ...cliArgs[cli], instruction], {
+      cwd: homedir(),
+      env,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      detached: true,
+    })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        try {
+          process.kill(-proc.pid, "SIGKILL")
+        } catch {
+          proc.kill("SIGKILL")
+        }
+        reject(new Error(`timed out after ${Math.round(timeoutMs / 1000)} s`))
+      }, timeoutMs)
+    })
+    try {
+      const [stdout, stderr, code] = await Promise.race([
+        Promise.all([
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+          proc.exited,
+        ]),
+        timedOut,
+      ])
+      if (code !== 0) {
+        const last = stderr.trim().split("\n").at(-1)?.trim()
+        throw new Error(`exited ${code}${last ? ` (${last.slice(0, 200)})` : ""}`)
+      }
+      return stdout
+    } finally {
+      clearTimeout(timer)
+    }
   }
 }
 
 export interface NamerDeps {
   readonly store: Database
-  /** A pool model through the gateway; `gatewayAsker(store)` when not given. */
-  readonly askPool?: AskPool
   /** The naming endpoint; `openAiAsker()` when not given. */
   readonly askModel?: AskModel
   /** `claude -p`; `claudeAsker()` when not given, none when null. */
   readonly askClaude?: AskClaude | null
+  /** The other CLIs; `cliAsker()` when not given. */
+  readonly askCli?: AskCli
+  /** Which CLIs are asked after the endpoint, in order; all five when not given. */
+  readonly chain?: ReadonlyArray<Cli>
   readonly log?: (line: string) => void
   readonly now?: () => number
 }
@@ -357,7 +403,8 @@ export interface NamerDeps {
 export interface Named {
   readonly title: string
   readonly ms: number
-  readonly source: "model" | "claude"
+  /** "model" for the endpoint, else the CLI that named it. */
+  readonly source: "model" | Cli
 }
 
 /** A refusal of what was asked: a 400. */
@@ -367,14 +414,16 @@ export class NamingFailed extends NamingError {}
 
 export class Namer {
   private readonly askModel: AskModel
-  private readonly askPool: AskPool
   private readonly askClaude: AskClaude | null
+  private readonly askCli: AskCli
+  private readonly chain: ReadonlyArray<Cli>
   private readonly now: () => number
 
   constructor(private readonly deps: NamerDeps) {
     this.askModel = deps.askModel ?? openAiAsker()
-    this.askPool = deps.askPool ?? gatewayAsker(deps.store)
     this.askClaude = deps.askClaude === undefined ? claudeAsker() : deps.askClaude
+    this.askCli = deps.askCli ?? cliAsker()
+    this.chain = deps.chain ?? cliChain
     this.now = deps.now ?? Date.now
   }
 
@@ -382,28 +431,29 @@ export class Namer {
     return readNaming(this.deps.store)
   }
 
-  /** Replaces the settings whole; an endpoint must be complete and its key a reference. */
+  /** Replaces the settings whole; an endpoint's key is a reference, or empty for none. */
   save(input: NamingSettings): NamingSettings {
     let llm: NamingLlm | null = null
     if (input.llm !== null) {
       const baseUrl = endpointUrl(input.llm.baseUrl)
       if (!baseUrl) throw new NamingError("the base URL is https, or http on loopback")
+      // No model yet is a draft, as today's lasso holds one: kept, and asked for nothing.
       const model = input.llm.model.trim()
-      if (model === "") throw new NamingError("the endpoint needs a model")
-      const key = keyReference(input.llm.key)
-      if (!key) {
+      // Empty sends no Authorization header (a local llama.cpp or Ollama), as today's lasso.
+      const key = input.llm.key.trim() === "" ? "" : keyReference(input.llm.key)
+      if (key === null) {
         throw new NamingError(
           "the key is an op:// reference or an environment variable's name, never the key itself",
         )
       }
       llm = { baseUrl, model, key }
     }
-    const model = (input.model ?? "").trim()
-    if (model !== "" && !/^[^\s/]+\/\S+$/.test(model)) {
-      throw new NamingError("the model is one from the pool: <provider>/<model>")
+    const saved: NamingSettings = {
+      llm,
+      fallback: input.fallback,
+      agents: input.agents,
+      terminals: input.terminals,
     }
-    const { model: _model, ...rest } = input
-    const saved: NamingSettings = { ...rest, llm, ...(model === "" ? {} : { model }) }
     this.deps.store
       .query(
         "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -412,25 +462,27 @@ export class Namer {
     return saved
   }
 
-  /** The model, then claude, as the settings say; the first usable name. */
+  /** The endpoint, then each CLI in turn, as the settings say; the first usable name. */
   async name(instruction: string, limit: number): Promise<Named> {
     const settings = this.settings()
     const started = this.now()
     const failures: Array<string> = []
-    const sources: Array<["model" | "claude", () => Promise<string>]> = []
-    const pool = settings.model ?? ""
-    if (pool !== "") {
-      sources.push(["model", () => this.askPool(pool, instruction)])
-    } else if (settings.llm !== null) {
+    const sources: Array<["model" | Cli, () => Promise<string>]> = []
+    if (settings.llm !== null && settings.llm.model !== "") {
       const llm = settings.llm
       sources.push(["model", () => this.askModel(llm, instruction)])
     }
+    // "claude" (the stored default) is the CLI chain, as today's lasso always asks it.
     if (settings.fallback === "claude") {
-      const claude = this.askClaude
-      sources.push([
-        "claude",
-        claude ? () => claude(instruction) : () => Promise.reject(new Error("not available")),
-      ])
+      for (const cli of this.chain) {
+        if (cli === "claude") {
+          const claude = this.askClaude
+          sources.push([
+            "claude",
+            claude ? () => claude(instruction) : () => Promise.reject(new Error("not available")),
+          ])
+        } else sources.push([cli, () => this.askCli(cli, instruction)])
+      }
     }
     if (sources.length === 0) throw new NamingError("naming has no model and no fallback")
     for (const [source, ask] of sources) {
@@ -492,7 +544,7 @@ export function namingActions(namer: Namer): ReadonlyArray<LassoAction> {
     action({
       name: "get_naming",
       description:
-        "How lasso names a new agent (from its prompt) and a new terminal (from its command and folder) when no title was given: the OpenAI-compatible endpoint asked first (llm: base URL, model, key reference; or null), the fallback (claude, or none), and whether agents and terminals are named.",
+        "How lasso names a new agent (from its prompt) and a new terminal (from its command and folder) when no title was given: the OpenAI-compatible endpoint asked first (llm: base URL, model, key reference; or null), then (fallback: claude) the first agent CLI on this machine that answers: claude, codex, opencode, omp, pi; fallback none asks the endpoint alone. agents and terminals say whether each is named.",
       method: "GET",
       path: "naming",
       run: () => namer.settings(),
@@ -500,7 +552,7 @@ export function namingActions(namer: Namer): ReadonlyArray<LassoAction> {
     action({
       name: "update_naming",
       description:
-        "Replace the naming settings whole: llm (an OpenAI-compatible endpoint: baseUrl, model, and key as an op:// reference or an environment variable's name; or null), fallback (claude: `claude -p` with no tools; none), agents and terminals (on or off).",
+        "Replace the naming settings whole: llm (an OpenAI-compatible endpoint: baseUrl, model, and key as an op:// reference or an environment variable's name; or null), fallback (claude: then the local agent CLIs, claude, codex, opencode, omp, pi, in turn; none: the endpoint alone), agents and terminals (on or off).",
       method: "PUT",
       path: "naming",
       input: NamingSettings,
@@ -519,7 +571,7 @@ export function namingActions(namer: Namer): ReadonlyArray<LassoAction> {
     action({
       name: "test_naming",
       description:
-        "Name a sample prompt as a new agent would be named, with the settings in force. Answers the title, how long it took and which source named it (model or claude).",
+        "Name a sample prompt as a new agent would be named, with the settings in force. Answers the title, how long it took and which source named it (model for the endpoint, else the CLI: claude, codex, opencode, omp or pi).",
       method: "POST",
       path: "naming/test",
       input: Schema.Struct({ prompt: Schema.String }),

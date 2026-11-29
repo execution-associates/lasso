@@ -8,7 +8,6 @@ import { Panel } from "../ui/Panel.ts"
 import { Switch } from "../ui/Switch.ts"
 import { listNamingModels, loadNaming, NamingSettings, saveNaming, testNaming } from "./client.ts"
 
-const NamingWhat = Schema.Literals(["agents", "terminals"])
 const EndpointField = Schema.Literals(["baseUrl", "model", "key"])
 const Endpoint = Schema.Struct({ baseUrl: Schema.String, model: Schema.String, key: Schema.String })
 type Endpoint = typeof Endpoint.Type
@@ -17,18 +16,16 @@ export const NamingPanelMessage = UiSchema.TaggedEnum({
   SucceededLoadNaming: { naming: NamingSettings },
   FailedLoadNaming: { reason: Schema.String, absent: Schema.Boolean },
   EditedEndpoint: { field: EndpointField, value: Schema.String },
-  SavedEndpoint: {},
-  ClearedEndpoint: {},
+  /** A field lost focus: saved when it changed, as today's lasso does. */
+  LeftEndpoint: { field: EndpointField },
   ClickedListModels: {},
   SucceededListModels: { models: Schema.Array(Schema.String) },
   FailedListModels: { reason: Schema.String },
-  PickedNamingFallback: { fallback: Schema.String },
-  PickedPool: { value: Schema.String },
-  ToggledNaming: { what: NamingWhat },
+  ToggledNaming: {},
   SucceededSaveNaming: { naming: NamingSettings },
   FailedSaveNaming: { reason: Schema.String, absent: Schema.Boolean },
   ClickedTestNaming: {},
-  SucceededTestNaming: { title: Schema.String, ms: Schema.Number },
+  SucceededTestNaming: { title: Schema.String, ms: Schema.Number, source: Schema.String },
   FailedTestNaming: { reason: Schema.String, absent: Schema.Boolean },
 })
 export type NamingPanelMessage = typeof NamingPanelMessage.Type
@@ -81,7 +78,11 @@ export const TestNaming = Command.make(
     Effect.promise(async () => {
       const answer = await testNaming(prompt)
       return answer.ok
-        ? M.SucceededTestNaming(answer.value)
+        ? M.SucceededTestNaming({
+            title: answer.value.title,
+            ms: answer.value.ms,
+            source: answer.value.source ?? "",
+          })
         : M.FailedTestNaming({ reason: answer.reason, absent: answer.absent })
     }),
 )
@@ -90,46 +91,31 @@ export const TestNaming = Command.make(
 export const namingSample =
   "The file viewer still follows a process-wide host. Make it per tab, like the terminal, and drop the global if nothing needs it."
 
-const NamingPanelProps = Schema.Struct({
-  /** The pool's model ids. */
-  models: Schema.Array(Schema.String),
-  /** Each model's fallbacks, shown under the one picked. */
-  chains: Schema.Record(Schema.String, Schema.Array(Schema.String)),
-})
-
 const NamingPanelModel = Schema.Struct({
   /** Null until the server has answered. */
   naming: Schema.NullOr(NamingSettings),
-  /** The endpoint as typed, saved with Save. */
+  /** The endpoint as typed: each field saved when it loses focus. */
   endpoint: Endpoint,
   /** The endpoint's models, once listed: suggestions, since any id may be typed. */
   models: Schema.Array(Schema.String),
   listing: Schema.Boolean,
+  /** Why the endpoint's models could not be listed. */
+  modelsError: Schema.NullOr(Schema.String),
   /** The server has no naming settings yet. */
   absent: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
   /** Saves sent and not yet answered. */
   saves: Schema.Number,
-  /** The last Test: who was asked, and its answer once it came. */
+  /** The last Test: running, then its answer. */
   test: Schema.NullOr(
     Schema.Struct({
-      by: Schema.String,
       running: Schema.Boolean,
       title: Schema.String,
       ms: Schema.Number,
+      source: Schema.String,
     }),
   ),
 })
-
-/** Who a Test asks first, in words: the endpoint's model, the CLI, or nobody. */
-const askedBy = (naming: NamingSettings) =>
-  naming.pool !== ""
-    ? naming.pool
-    : naming.baseUrl !== ""
-      ? naming.model
-      : naming.fallback === "claude"
-        ? "claude -p"
-        : ""
 
 const endpointOf = (naming: NamingSettings): Endpoint => ({
   baseUrl: naming.baseUrl,
@@ -139,15 +125,25 @@ const endpointOf = (naming: NamingSettings): Endpoint => ({
 
 const duration = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`)
 
+/** The endpoint's state in a word, as today's lasso shows it. */
+const stateOf = (naming: NamingSettings): string =>
+  naming.baseUrl === "" ? "off" : naming.model === "" ? "choose a model" : "ready"
+
+/** Who answered a Test, in words. */
+const sourceWords = (source: string, naming: NamingSettings): string =>
+  source === "model" ? naming.model : source === "" ? "" : source
+
 /**
- * Settings › Models › Naming: the model lasso asks for its own small errands
- * (a new agent's title from its prompt, a terminal's from its command and
- * folder), what serves when it cannot, which of the two are named, and a Test
- * that names a sample prompt. Every change is saved as it is made.
+ * Settings › Agents › Naming, as today's lasso's Internal AI: the
+ * OpenAI-compatible endpoint lasso asks first to name new agents (from their
+ * prompt) and terminals (from their command and folder), then the local agent
+ * CLIs (claude, codex, opencode, omp, pi), whichever answers first. Each field
+ * is saved when it loses focus; the model list is a hint, since any id can be
+ * typed in.
  */
 export const NamingPanel = Html.component({
   name: "NamingPanel",
-  props: NamingPanelProps,
+  props: Schema.Struct({}),
   model: NamingPanelModel,
   message: NamingPanelMessage,
   events: NamingPanelEvents,
@@ -159,66 +155,57 @@ export const NamingPanel = Html.component({
       endpoint: { baseUrl: "", model: "", key: "" },
       models: [],
       listing: false,
+      modelsError: null,
       absent: false,
       error: null,
       saves: 0,
       test: null,
     }).run(LoadNaming.make()),
   update: {
-    SucceededLoadNaming: ($, { naming }) =>
-      $.evolve({ naming, endpoint: endpointOf(naming), absent: false, error: null }),
+    SucceededLoadNaming: ($, { naming }) => {
+      const loaded = $.evolve({ naming, endpoint: endpointOf(naming), absent: false, error: null })
+      // The endpoint's models are listed as the panel opens, as today's lasso does.
+      return naming.baseUrl === ""
+        ? loaded
+        : loaded
+            .evolve({ listing: true })
+            .run(ListNamingModels.make({ baseUrl: naming.baseUrl, key: naming.key }))
+    },
     FailedLoadNaming: ($, { reason, absent }) =>
       $.evolve({ absent, error: absent ? null : reason }),
     EditedEndpoint: ($, { field, value }) =>
       $.evolve({ endpoint: (endpoint) => ({ ...endpoint, [field]: value }) }),
-    SavedEndpoint: ($) => {
+    LeftEndpoint: ($, { field }) => {
       const naming = $.model.naming
       if (naming === null) return $.model
-      const next = { ...naming, ...$.model.endpoint }
-      return $.evolve({ naming: next, test: null, error: null, saves: (n) => n + 1 }).run(
+      const value = $.model.endpoint[field].trim()
+      if (value === naming[field]) return $.model
+      const next = { ...naming, [field]: value }
+      const saved = $.evolve({ naming: next, test: null, error: null, saves: (n) => n + 1 }).run(
         SaveNaming.make({ naming: next }),
       )
-    },
-    ClearedEndpoint: ($) => {
-      const naming = $.model.naming
-      if (naming === null) return $.model
-      const next = { ...naming, baseUrl: "", model: "", key: "" }
-      return $.evolve({
-        naming: next,
-        endpoint: endpointOf(next),
-        models: [],
-        test: null,
-        error: null,
-        saves: (n) => n + 1,
-      }).run(SaveNaming.make({ naming: next }))
+      // A new endpoint or key lists its models again.
+      return field !== "model" && next.baseUrl !== ""
+        ? saved
+            .evolve({ listing: true, modelsError: null })
+            .run(ListNamingModels.make({ baseUrl: next.baseUrl, key: next.key }))
+        : saved
     },
     ClickedListModels: ($) => {
-      const { baseUrl, key } = $.model.endpoint
-      if (baseUrl.trim() === "" || $.model.listing) return $.model
-      return $.evolve({ listing: true, error: null }).run(ListNamingModels.make({ baseUrl, key }))
-    },
-    SucceededListModels: ($, { models }) => $.evolve({ models, listing: false }),
-    FailedListModels: ($, { reason }) => $.evolve({ listing: false, error: reason }),
-    PickedPool: ($, { value }) => {
       const naming = $.model.naming
-      if (naming === null || naming.pool === value) return $.model
-      const next = { ...naming, pool: value }
-      return $.evolve({ naming: next, test: null, error: null, saves: (n) => n + 1 }).run(
-        SaveNaming.make({ naming: next }),
+      if (naming === null || naming.baseUrl === "" || $.model.listing) return $.model
+      return $.evolve({ listing: true, modelsError: null }).run(
+        ListNamingModels.make({ baseUrl: naming.baseUrl, key: naming.key }),
       )
     },
-    PickedNamingFallback: ($, { fallback }) => {
-      const naming = $.model.naming
-      if (naming === null || naming.fallback === fallback) return $.model
-      const next = { ...naming, fallback }
-      return $.evolve({ naming: next, test: null, error: null, saves: (n) => n + 1 }).run(
-        SaveNaming.make({ naming: next }),
-      )
-    },
-    ToggledNaming: ($, { what }) => {
+    SucceededListModels: ($, { models }) => $.evolve({ models, listing: false, modelsError: null }),
+    FailedListModels: ($, { reason }) => $.evolve({ listing: false, modelsError: reason }),
+    ToggledNaming: ($) => {
       const naming = $.model.naming
       if (naming === null) return $.model
-      const next = { ...naming, [what]: !naming[what] }
+      // One switch, as today's lasso has: agents and terminals together.
+      const on = !(naming.agents || naming.terminals)
+      const next = { ...naming, agents: on, terminals: on }
       return $.evolve({ naming: next, error: null, saves: (n) => n + 1 }).run(
         SaveNaming.make({ naming: next }),
       )
@@ -237,19 +224,13 @@ export const NamingPanel = Html.component({
         error: absent ? null : reason,
       }),
     ClickedTestNaming: ($) => {
-      const naming = $.model.naming
-      if (naming === null || $.model.test?.running === true) return $.model
-      const by = askedBy(naming)
-      return by === ""
-        ? $.evolve({ test: { by, running: false, title: "", ms: 0 } })
-        : $.evolve({ test: { by, running: true, title: "", ms: 0 }, error: null }).run(
-            TestNaming.make({ prompt: namingSample }),
-          )
+      if ($.model.naming === null || $.model.test?.running === true) return $.model
+      return $.evolve({ test: { running: true, title: "", ms: 0, source: "" }, error: null }).run(
+        TestNaming.make({ prompt: namingSample }),
+      )
     },
-    SucceededTestNaming: ($, { title, ms }) =>
-      $.evolve({
-        test: (test) => ({ by: test?.by ?? "", running: false, title, ms }),
-      }),
+    SucceededTestNaming: ($, { title, ms, source }) =>
+      $.evolve({ test: { running: false, title, ms, source } }),
     FailedTestNaming: ($, { reason, absent }) =>
       $.evolve({ test: null, absent: $.model.absent || absent, error: absent ? null : reason }),
   },
@@ -258,7 +239,8 @@ export const NamingPanel = Html.component({
     const panel = {
       title: "Naming",
       hook: "naming",
-      description: "The model that names new agents and terminals from their prompt or command.",
+      description:
+        "Names each new agent from its prompt and each terminal from its command, so the sidebar shows a title instead of the prompt's clipped first line.",
     }
     const error =
       model.error !== null &&
@@ -284,14 +266,10 @@ export const NamingPanel = Html.component({
     }
     const test = model.test
     const endpoint = model.endpoint
-    const changed =
-      endpoint.baseUrl !== naming.baseUrl ||
-      endpoint.model !== naming.model ||
-      endpoint.key !== naming.key
     const field = (which: "baseUrl" | "model" | "key", placeholder: string, list?: string) =>
       h.input
         .id(h.id(`naming-${which}`))
-        .class(fieldClass("naming-field max-w-field min-w-0 flex-1 font-mono"))
+        .class(fieldClass("naming-field font-mono"))
         .attr("type", "text")
         .attr("spellcheck", "false")
         .attr("autocomplete", "off")
@@ -299,17 +277,8 @@ export const NamingPanel = Html.component({
         .attr("list", list)
         .value(endpoint[which])
         .on("input", ({ value }) => M.EditedEndpoint({ field: which, value }))
-    const fallbacks: ReadonlyArray<readonly [string, string]> = [
-      ["claude", "claude -p, with no tools"],
-      ["none", "Nothing: leave the default name"],
-      ...(naming.fallback === "claude" || naming.fallback === "none"
-        ? []
-        : [[naming.fallback, naming.fallback] as const]),
-    ]
-    const pool = naming.pool
-    const chain = h.props.chains[pool] ?? []
-    const poolModels =
-      pool !== "" && !h.props.models.includes(pool) ? [pool, ...h.props.models] : h.props.models
+        .on("blur", M.LeftEndpoint({ field: which }))
+    const hint = (text: string) => h.p.class("hint text-12 text-muted").children(text)
     return Panel(
       h,
       panel,
@@ -318,140 +287,85 @@ export const NamingPanel = Html.component({
         h,
         FormRow(
           h,
-          { label: "Model", for: h.id("naming-pool") },
-          h.select
-            .id(h.id("naming-pool"))
-            .class(fieldClass("naming-field max-w-field font-mono"))
-            .value(pool)
-            .on("change", ({ value }) => M.PickedPool({ value }))
-            .children(
-              poolModels.map((id) => h.option.key(id).attr("value", id).children(id)),
-              h.option
-                .key("")
-                .attr("value", "")
-
-                .children("An endpoint of its own…"),
-            ),
+          { label: "Auto-title" },
+          Switch(h, {
+            on: naming.agents || naming.terminals,
+            label: "Auto-title new agents and terminals",
+            message: M.ToggledNaming(),
+          }),
+          hint(
+            "Asks the endpoint below first when one is set, then the first local CLI that answers (claude, codex, opencode, omp, pi).",
+          ),
+        ),
+        FormRow(
+          h,
+          { label: "Endpoint", for: h.id("naming-baseUrl") },
+          field("baseUrl", "http://127.0.0.1:8080/v1"),
+          hint(
+            "The OpenAI-compatible API root, e.g. http://127.0.0.1:8080/v1. Empty turns internal AI off.",
+          ),
+        ),
+        FormRow(
+          h,
+          { label: "API key", for: h.id("naming-key") },
+          field("key", "INTERNAL_AI_KEY"),
+          hint(
+            "Where the key comes from, never the key itself: the name of a variable in lasso's environment, or a 1Password reference (op://vault/item/field). Empty sends no Authorization header.",
+          ),
+        ),
+        FormRow(
+          h,
+          { label: "Model", for: h.id("naming-model") },
+          field("model", "Choose or type a model id", h.id("naming-models")),
+          h.datalist
+            .id(h.id("naming-models"))
+            .children(model.models.map((id) => h.option.key(id).attr("value", id))),
+          hint("Chosen from the endpoint's models, or typed in when it hides one."),
+          model.modelsError !== null &&
+            h.p.class("hint text-12 text-bad").attr("role", "alert").children(model.modelsError),
+        ),
+        FormRow(
+          h,
+          { label: "", hook: "naming-test" },
+          h.div.class("flex flex-wrap items-center gap-2").children(
+            Button(h, {
+              label: model.listing
+                ? "Listing…"
+                : model.models.length > 0
+                  ? `${model.models.length} model${model.models.length === 1 ? "" : "s"}`
+                  : "Fetch models",
+              hook: "naming-fetch",
+            })
+              .attr("title", "Fetch the endpoint's models again")
+              .disabled(model.listing || naming.baseUrl === "")
+              .on("click", M.ClickedListModels()),
+            Button(h, { label: test?.running ? "Testing…" : "Test", hook: "naming-run-test" })
+              .attr("title", "Name a sample prompt as a new agent would be named")
+              .disabled(test?.running === true)
+              .on("click", M.ClickedTestNaming()),
+            h.span.class("naming-state text-12 text-muted").children(stateOf(naming)),
+            model.saves > 0 && h.span.class("text-12 text-muted").children("Saving…"),
+          ),
           h.p
-            .class("hint text-12 text-muted")
-            .children(
-              pool === ""
-                ? "Asked at the endpoint below."
-                : `Asked through lasso's gateway${chain.length > 0 ? `; its fallbacks: ${chain.join(" → ")}` : ""}${naming.fallback === "claude" ? ", then claude -p" : ""}.`,
-            ),
-        ),
-        pool === "" &&
-          FormRow(
-            h,
-            { label: "Endpoint", for: h.id("naming-baseUrl") },
-            field("baseUrl", "https://api.openai.com/v1"),
-            h.p
-              .class("hint text-12 text-muted")
-              .children("Any OpenAI-compatible API, asked first. Empty: the fallback alone."),
-          ),
-        pool === "" &&
-          FormRow(
-            h,
-            { label: "API key", for: h.id("naming-key") },
-            field("key", "OPENAI_API_KEY or op://vault/item/field"),
-            h.p
-              .class("hint text-12 text-muted")
-              .children(
-                "The name of an environment variable lasso has, or a 1Password reference. The key itself is never stored.",
-              ),
-          ),
-        pool === "" &&
-          FormRow(
-            h,
-            { label: "Endpoint model", for: h.id("naming-model") },
-            h.div.class("flex min-w-0 max-w-field items-center gap-2").children(
-              field("model", "gpt-5-mini", h.id("naming-models")),
-              Button(h, { label: model.listing ? "Listing…" : "List models" })
-                .disabled(model.listing || endpoint.baseUrl.trim() === "")
-                .on("click", M.ClickedListModels()),
-            ),
-            h.datalist
-              .id(h.id("naming-models"))
-              .children(model.models.map((id) => h.option.key(id).attr("value", id))),
-            model.models.length > 0 &&
-              h.p
-                .class("hint text-12 text-muted")
-                .children(`${model.models.length} models listed; any id may be typed.`),
-          ),
-        pool === "" &&
-          FormRow(
-            h,
-            { label: "" },
-            h.div
-              .class("flex flex-wrap gap-2")
-              .children(
-                Button(h, { kind: "primary", label: "Save endpoint" })
-                  .disabled(!changed)
-                  .on("click", M.SavedEndpoint()),
-                naming.baseUrl !== "" &&
-                  Button(h, { label: "Remove endpoint" }).on("click", M.ClearedEndpoint()),
-              ),
-          ),
-        FormRow(
-          h,
-          { label: "Then", for: h.id("naming-fallback") },
-          h.select
-            .id(h.id("naming-fallback"))
-            .class(fieldClass("naming-field max-w-field"))
-            .value(naming.fallback)
-            .on("change", ({ value }) => M.PickedNamingFallback({ fallback: value }))
-            .children(
-              fallbacks.map(([value, label]) =>
-                h.option.key(value).attr("value", value).children(label),
-              ),
-            ),
-        ),
-        FormRow(
-          h,
-          { label: "Name" },
-          h.div.class("naming-what flex flex-col gap-2 py-1").children(
-            Switch(h, {
-              on: naming.agents,
-              label: "New agents, from their prompt",
-              message: M.ToggledNaming({ what: "agents" }),
-            }),
-            Switch(h, {
-              on: naming.terminals,
-              label: "Terminals, from their command and folder",
-              message: M.ToggledNaming({ what: "terminals" }),
-            }),
-          ),
-        ),
-        FormRow(
-          h,
-          { label: "Test", hook: "naming-test" },
-          Button(h, { label: test?.running ? "Naming…" : "Name a sample" })
-            .disabled(test?.running === true)
-            .on("click", M.ClickedTestNaming()),
-          h.span
             .class("naming-result flex min-w-0 flex-wrap items-baseline gap-x-2")
             .attr("role", "status")
             .children(
-              test === null
-                ? h.span
-                    .class("text-12 text-muted")
-                    .attr("title", namingSample)
-                    .children("Names a sample prompt and shows how long it took.")
-                : test.running
-                  ? h.span.class("text-12 text-muted").children(`Asking ${test.by}…`)
-                  : test.by === ""
-                    ? h.span
-                        .class("text-12 text-muted")
-                        .children("Nothing to ask: agents keep their default names.")
-                    : [
-                        h.span
-                          .class("naming-title text-13 text-strong")
-                          .children(`"${test.title}"`),
-                        h.span
-                          .class("naming-took font-mono text-12 text-muted")
-                          .children(`${test.by} · ${duration(test.ms)}`),
-                      ],
+              test === null || test.running
+                ? false
+                : [
+                    h.span.class("naming-title text-13 text-strong").children(`"${test.title}"`),
+                    h.span
+                      .class("naming-took font-mono text-12 text-muted")
+                      .children(
+                        [sourceWords(test.source, naming), duration(test.ms)]
+                          .filter((one) => one !== "")
+                          .join(" · "),
+                      ),
+                  ],
             ),
+        ),
+        hint(
+          "Used to name new agents and terminal tabs: this endpoint is asked first, then the local CLIs (claude, codex, opencode, omp, pi). Only the prompt excerpt the titler already summarises is sent. The key is read from this machine's environment or with op read; lasso never stores it.",
         ),
       ),
     )
