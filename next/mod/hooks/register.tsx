@@ -409,7 +409,59 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
       description: "Agents on other models, and the model gateway (status)",
     })
     .catch(() => {})
+  await $.tool.register(OPEN_FILE).catch(() => {})
   return next(e)
+}
+
+// open_file: show the person a file in lasso's Files sidebar, as today's lasso's tool does.
+const OPEN_FILE = {
+  name: "open_file",
+  description:
+    "Show the person a file in lasso's Files sidebar (the panel beside your agent in lasso's web UI), opened at a line when you give one. Use it when they should look at something: a report or plan you wrote, a file you changed, a screenshot or picture. A relative path is from your working folder. It never replaces edits they have not saved (they are asked first). It answers how many lasso pages took it; 0 means nobody is looking, so give them the path in your reply instead.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      path: {
+        type: "string",
+        description: "The file: absolute, or relative to your working folder.",
+      },
+      line: { type: "integer", minimum: 1, description: "The line to show, from 1." },
+    },
+    required: ["path"],
+  },
+}
+
+async function onOpenFile($: EngineInterface, e: any) {
+  const own = ((await $.env.get("LASSO_URL").catch(() => "")) || "").trim().replace(/\/+$/, "")
+  const base = /^https?:\/\/[^/\s]+$/.test(own)
+    ? own
+    : (lassoBase() ?? DEFAULT_GATEWAY.replace(/\/llm\/?$/, ""))
+  const session = await $.session.id().catch(() => "")
+  const body = JSON.stringify({
+    path: String(e.path ?? ""),
+    ...(typeof e.line === "number" ? { line: e.line } : {}),
+    ...(session ? { session } : {}),
+  })
+  const answer = await $.http
+    .fetch(`${base}/api/open-file`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    })
+    .catch((err: unknown) => ({ ok: false, status: 0, text: async () => message(err) }))
+  const text = await answer.text().catch(() => "")
+  if (!answer.ok) return { deny: `lasso did not open it: ${text || `status ${answer.status}`}` }
+  try {
+    const got = JSON.parse(text) as { path: string; shown: number }
+    return {
+      result:
+        got.shown > 0
+          ? `Opened ${got.path} in lasso's Files sidebar.`
+          : `Nobody has lasso open right now, so nothing was shown. Give them the path: ${got.path}`,
+    }
+  } catch {
+    return { result: text }
+  }
 }
 
 async function onCommand($: EngineInterface, run: any) {
@@ -781,4 +833,5 @@ export const register: Register = (on) => {
   on("ui.render", { component: "Pane", requestId: PANE }, onPane)
   on("ui.render", { component: "Pane", plugin: "*" }, onAnyPane)
   on("ui.close", onPaneClose)
+  on("tool.run", { tool: "mcp__lasso__open_file" }, onOpenFile)
 }

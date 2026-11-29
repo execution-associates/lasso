@@ -217,6 +217,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     }
   }
 
+  /** This lasso's own address for an agent on this machine; another machine does not reach it. */
+  const lassoUrlFor = (machine: string | null): Record<string, string> =>
+    machine === null && deps.gatewayUrl
+      ? { LASSO_URL: deps.gatewayUrl.replace(/\/llm\/?$/, "") }
+      : {}
+
   /** A project's repository path from its name in list_projects, or an absolute path as it is. */
   const projectPath = async (project: string): Promise<string> => {
     if (isAbsolute(project)) return project
@@ -557,8 +563,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           labels["lasso.sdk"] = sdkId
         }
         if (title !== "") labels["lasso.title"] = title
-        // The lasso mod acts only in a session lasso started (or on lasso's host).
-        const env: Record<string, string> = { LASSO_SESSION: "1" }
+        // The lasso mod acts only in a session lasso started (or on lasso's host),
+        // and reaches this lasso at LASSO_URL (open_file) when the agent is here.
+        const env: Record<string, string> = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
         if (args.profile) {
           const profile = profiles.get(args.profile)
           if (!profile) {
@@ -1163,8 +1170,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           .catch(() => undefined)
         const slash = found.address.indexOf("/")
         const machine = slash >= 0 ? found.address.slice(0, slash) : null
-        // The lasso mod acts only in a session lasso started (or on lasso's host).
-        const env: Record<string, string> = { LASSO_SESSION: "1" }
+        // The lasso mod acts only in a session lasso started (or on lasso's host),
+        // and reaches this lasso at LASSO_URL (open_file) when the agent is here.
+        const env: Record<string, string> = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
         const named = found.labels["lasso.profile"]
         const profile = named ? profiles.get(named) : undefined
         if (profile) {
