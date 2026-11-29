@@ -365,11 +365,23 @@ async function onAskUserQuestion($: EngineInterface, e: any, next: any) {
  * terminals lasso shows the prompt from the terminal's status already. The
  * verdict is the engine's and is never changed.
  */
+/**
+ * The connector's tools the mod itself calls to file and take back asks. Their
+ * checks file nothing: an ask about withdrawing an ask is one nobody can answer,
+ * and its own withdrawal would file the next.
+ */
+const OWN_CALLS = new Set(
+  ["ask_user", "get_ask", "withdraw_ask"].map(
+    (name) => `mcp__${CONNECTOR.replace(/[^A-Za-z0-9_-]/g, "_")}__${name}`,
+  ),
+)
+
 async function onToolCheck($: EngineInterface, e: any, next: any) {
   const verdict = await next(e)
   try {
     if (verdict?.decision !== "ask" || !e.tool_use_id) return verdict
     if (e.tool === "AskUserQuestion" || e.tool === "ExitPlanMode") return verdict
+    if (OWN_CALLS.has(String(e.tool))) return verdict
     if (await ownTerminal($)) return verdict
     const ask = {
       question: permissionQuestion(String(e.tool), e.input),
