@@ -183,6 +183,38 @@ export class Transcripts {
     })
   }
 
+  /**
+   * The session a process was resumed from (`--resume <id>` or `-r <id>` in its
+   * argv), while the session it now names has no file yet; else undefined.
+   */
+  private async resumedFrom(
+    machine: string | null,
+    pid: number,
+    path: string,
+  ): Promise<string | undefined> {
+    const exists = await this.read({ path, machine }, 1, 1).then(
+      () => true,
+      () => false,
+    )
+    if (exists) return undefined
+    try {
+      const argv = (
+        await this.exec(machine, [
+          "sh",
+          "-c",
+          'tr "\\000" "\\n" < "/proc/$1/cmdline"',
+          "sh",
+          String(pid),
+        ])
+      ).split("\n")
+      const at = argv.findIndex((arg) => arg === "--resume" || arg === "-r")
+      return at >= 0 ? safeSessionId(argv[at + 1]) : undefined
+    } catch {
+      // No argv to read (another machine without /proc, a gone process): not resumed.
+      return undefined
+    }
+  }
+
   private async exec(machine: string | null, argv: ReadonlyArray<string>): Promise<string> {
     const ran = await this.call<{ code: number | null; stdout: string }>("machine.exec", {
       argv,
@@ -271,6 +303,19 @@ export class Transcripts {
         const id = safeSessionId(parsed.sessionId)
         if (id && typeof parsed.cwd === "string") {
           const path = this.claudePath(machine, "projects", projectSlug(parsed.cwd), `${id}.jsonl`)
+          // `--resume <old> --fork-session` names a new session whose file is
+          // written only with its first new message. Until then the history it
+          // carries is the session it resumed, so that one is read.
+          const resumed = await this.resumedFrom(machine, pid, path)
+          if (resumed) {
+            const old = this.claudePath(
+              machine,
+              "projects",
+              projectSlug(parsed.cwd),
+              `${resumed}.jsonl`,
+            )
+            return { id: resumed, path: old, machine }
+          }
           const bridge = parsed.bridgeSessionId
           const remote =
             typeof bridge === "string" && /^session_[A-Za-z0-9]{1,128}$/.test(bridge)

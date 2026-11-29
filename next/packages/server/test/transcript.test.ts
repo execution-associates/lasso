@@ -74,7 +74,11 @@ test("on another machine, paths start at its home and every read goes there", as
   const { call, calls } = core(files)
   const session = await new Transcripts(call, home).session("box/t3")
   expect(session).toEqual({ id: "s-2", path: ".claude/projects/-r/s-2.jsonl", machine: "box" })
-  expect(calls.at(-1)).toBe("file.read box .claude/sessions/42.json")
+  // Every read goes to that machine (the session's own file, missing here, is checked there too).
+  expect(
+    calls.filter((one) => one.startsWith("file.read")).every((one) => one.includes(" box ")),
+  ).toBe(true)
+  expect(calls).toContain("file.read box .claude/sessions/42.json")
 })
 
 test("a session id that could leave its folder is not one", async () => {
@@ -278,7 +282,7 @@ test("a bot's claude under a wrapper (fnox) is found through its claude child", 
     return base<T>(method, params)
   }
   const session = await new Transcripts(call, home).session("t1")
-  expect(asked).toEqual([["pgrep", "-P", "42", "-x", "claude"]])
+  expect(asked[0]).toEqual(["pgrep", "-P", "42", "-x", "claude"])
   expect(session?.id).toBe("s-bot")
 })
 
@@ -318,4 +322,29 @@ test("a chat opens on the newest page at once and reads back page by page to the
   expect(next.records).toEqual([{ type: "assist" }])
   // Another session's cursor reads nothing back.
   expect((await t.before(session, "other:12")).records).toEqual([])
+})
+
+test("a forked resume shows the session it resumed until its own file is written", async () => {
+  const files = new Map([
+    ["/home/u/.claude/sessions/42.json", JSON.stringify({ sessionId: "s-new", cwd: "/w" })],
+    ["/home/u/.claude/projects/-w/s-old.jsonl", log({ type: "user" })],
+  ])
+  const base = core(files)
+  const call = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+    if (method === "machine.exec") {
+      const argv = "claude\n--resume\ns-old\n--fork-session\n"
+      return { code: 0, stdout: Buffer.from(argv).toString("base64") } as T
+    }
+    return base.call<T>(method, params)
+  }
+  const forked = await new Transcripts(call, home).session("t1")
+  expect(forked).toEqual({
+    id: "s-old",
+    path: "/home/u/.claude/projects/-w/s-old.jsonl",
+    machine: null,
+  })
+  // Once the new session has its file, it is the one read.
+  files.set("/home/u/.claude/projects/-w/s-new.jsonl", log({ type: "user" }))
+  const own = await new Transcripts(call, home).session("t1")
+  expect(own?.id).toBe("s-new")
 })
