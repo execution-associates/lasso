@@ -410,15 +410,16 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
     })
     .catch(() => {})
   await $.tool.register(OPEN_FILE).catch(() => {})
-  await $.tool.register(CLOSE_SELF).catch(() => {})
   return next(e)
 }
 
-// close_self: the agent ends itself, as lasso's close_agent ends any agent.
+// close_self: the agent ends itself, as lasso's close_agent ends any agent. It
+// is added to the session's own tools (tool.list), not as mcp__lasso__close_self:
+// a person's MCP server named lasso hides a plugin's mcp__lasso__ tools.
 const CLOSE_SELF = {
   name: "close_self",
   description:
-    'Close yourself when your work is done and you were asked to: lasso ends your session and removes your terminal, as close_agent does (your worktree is removed only when it holds nothing unmerged). Nothing after this call runs. Without lasso, `hc kill "$HC_TERMINAL_ID" && hc rm "$HC_TERMINAL_ID"` in a shell does the same.',
+    'Close yourself when your work is done and you were asked to: lasso ends your session and removes your terminal, as close_agent does (your worktree is removed only when it holds nothing unmerged). Nothing after this call runs. Without lasso, `hc run --bg --no-parent --rm sh -c \'hc kill "$1"; hc rm "$1"\' sh "$HC_TERMINAL_ID"` in a shell does the same, from a terminal of its own (killing yours ends the shell that runs it).',
   inputSchema: { type: "object", properties: {} },
 }
 
@@ -426,6 +427,13 @@ const CLOSE_SELF = {
 async function ownTerminal($: EngineInterface): Promise<string | null> {
   const id = ((await $.env.get("HC_TERMINAL_ID").catch(() => "")) || "").trim()
   return /^t[0-9a-z]+$/.test(id) ? id : null
+}
+
+async function onToolList($: EngineInterface, e: any, next: any) {
+  const listed = await next(e)
+  if (!active || listed?.value === undefined) return listed
+  if (listed.value.some((one: { name: string }) => one.name === CLOSE_SELF.name)) return listed
+  return { value: [...listed.value, { ...CLOSE_SELF, mcp: false }] }
 }
 
 async function onCloseSelf($: EngineInterface) {
@@ -445,13 +453,13 @@ async function onCloseSelf($: EngineInterface) {
     })
     if (r.status < 200 || r.status > 299) {
       return {
-        deny: `lasso did not close ${terminal}: ${r.text || `status ${r.status}`}. In a shell: hc kill "$HC_TERMINAL_ID" && hc rm "$HC_TERMINAL_ID"`,
+        deny: `lasso did not close ${terminal}: ${r.text || `status ${r.status}`}. In a shell: hc run --bg --no-parent --rm sh -c 'hc kill "$1"; hc rm "$1"' sh "$HC_TERMINAL_ID"`,
       }
     }
     return { result: r.text || `Closed ${terminal}.` }
   } catch (err) {
     return {
-      deny: `lasso did not answer (${message(err)}). In a shell: hc kill "$HC_TERMINAL_ID" && hc rm "$HC_TERMINAL_ID"`,
+      deny: `lasso did not answer (${message(err)}). In a shell: hc run --bg --no-parent --rm sh -c 'hc kill "$1"; hc rm "$1"' sh "$HC_TERMINAL_ID"`,
     }
   }
 }
@@ -884,5 +892,6 @@ export const register: Register = (on) => {
   on("ui.render", { component: "Pane", plugin: "*" }, onAnyPane)
   on("ui.close", onPaneClose)
   on("tool.run", { tool: "mcp__lasso__open_file" }, onOpenFile)
-  on("tool.run", { tool: "mcp__lasso__close_self" }, onCloseSelf)
+  on("tool.list", onToolList)
+  on("tool.run", { tool: "close_self" }, onCloseSelf)
 }

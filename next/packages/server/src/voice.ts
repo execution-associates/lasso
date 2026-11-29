@@ -283,14 +283,17 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
         message_id: optional(S.String),
         include_read: optional(S.Boolean),
         timeout_seconds: optional(
-          S.Number.annotate({ description: "Wait this long for one (default 0, at most 300)." }),
+          S.Number.annotate({
+            description:
+              "Wait this long for one (default 0, at most 50, so no client gives up on the call first); call again to wait longer.",
+          }),
         ),
       }),
       run: async ({ message_id, include_read, timeout_seconds }) => {
         if (message_id !== undefined && !deps.replies.known(message_id)) {
           throw new ActionError("no message has that id", 404)
         }
-        const seconds = Math.min(Math.max(Math.trunc(timeout_seconds ?? 0) || 0, 0), 300)
+        const seconds = Math.min(Math.max(Math.trunc(timeout_seconds ?? 0) || 0, 0), 50)
         const replies = await deps.replies.wait({
           ...(message_id === undefined ? {} : { messageId: message_id }),
           ...(include_read ? { includeRead: true } : {}),
@@ -302,7 +305,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
               replies: [],
               detail:
                 seconds > 0
-                  ? `no reply within ${seconds} seconds; read_agent shows what the agent is doing`
+                  ? `no reply within ${seconds} seconds; call get_replies again to keep waiting, or read_agent to see what the agent is doing`
                   : "no reply yet",
             }
       },
