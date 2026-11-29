@@ -171,11 +171,18 @@ export const BotSpec = Schema.Struct({
    * name, `none` for no fallbacks, or null to follow the active profile.
    */
   profile: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The server in the bot's `.mcp.json` that is its channel, such as `chat`. */
+  /**
+   * Its main channel, a server in the bot's `.mcp.json`: `lasso-chat` once
+   * it is connected to lasso's chat. Always launched while set.
+   */
   channel: Schema.NullOr(Schema.String),
   /**
-   * Further servers in the bot's `.mcp.json` that are channels too: a mail
-   * channel, a chat bridge. Each pushes events into the session as `channel` does.
+   * Every server the bot's launch passes to Claude Code as a channel
+   * (--dangerously-load-development-channels server:<name>), `channel`
+   * included when the list is read. A channel pushes messages into the
+   * session: people and jobs reach the bot through it (WhatsApp, mail, a
+   * chat bridge). A server of its `.mcp.json` not listed here only offers
+   * tools, even one able to be a channel.
    */
   channels: Schema.optional(Schema.Array(Schema.String)),
   /** Extra arguments for `claude`. */
@@ -260,6 +267,31 @@ export const BotMcpServer = Schema.Struct({
   managed: Schema.Boolean,
 })
 export type BotMcpServer = typeof BotMcpServer.Type
+
+/**
+ * One of a bot's connections, as `GET /api/bots/<name>/connections` sorts
+ * them. A channel is launched with Claude Code's development-channels flag
+ * and declares `claude/channel`: it pushes messages INTO the session (people
+ * and jobs reach the bot through it). A tool server only offers tools.
+ */
+export const BotConnection = Schema.Struct({
+  name: Schema.String,
+  /** channel: launched as one, or able to be (declares it, off); tools: a plain tool server. */
+  role: Schema.Literals(["channel", "tools"]),
+  /** Whether the bot's launch names it as a channel (its `channel` or `channels`). */
+  launched: Schema.Boolean,
+  /** Whether its source declares `claude/channel`: read from its script where it names one. */
+  capability: Schema.Literals(["declared", "absent", "unknown"]),
+  /** What a channel carries, such as WhatsApp messages, when lasso can tell. */
+  carries: Schema.NullOr(Schema.String),
+  /** Whether its process runs under the bot's session now; null when the bot is stopped or lasso cannot tell. */
+  live: Schema.NullOr(Schema.Literals(["up", "down"])),
+  /** What is worth knowing about it, such as a channel that cannot start. */
+  note: Schema.NullOr(Schema.String),
+  /** Its entry in the bot's .mcp.json, or null when the launch names a server the file lacks. */
+  server: Schema.NullOr(BotMcpServer),
+})
+export type BotConnection = typeof BotConnection.Type
 
 /** Another machine herdr-core reaches, over ssh or a command. */
 export const Machine = Schema.Struct({
