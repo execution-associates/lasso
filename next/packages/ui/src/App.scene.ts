@@ -613,3 +613,77 @@ describe("deleting a bot", () => {
     }),
   )
 })
+
+describe("a chat whose session is not read", () => {
+  const nothing = Locator.text("Nothing said yet.")
+  const open = (route: ReturnType<typeof agentRoute>) =>
+    Effect.gen(function* () {
+      const s = yield* scene(route)
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "claude", labels: lassos })),
+        }),
+      )
+      if (s.pending.some((run) => run.command.name === MarkSeen.name))
+        s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 0 }))
+      if (s.pending.some((run) => run.command.name === LoadChanges.name))
+        s.resolve(LoadChanges, Component.noop)
+      return s
+    })
+
+  it.effect(
+    "while it is read, the chat waits in its own shape and never says nothing was said",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(agentRoute("t1"))
+        s.subscription(
+          '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+          AppMessage.ChangedNarrow({ narrow: true }),
+        )
+        s.expectMount(ModPanes({ address: "t1" }))
+        s.expect(HtmlLocator.role("region", { name: "Chat with Login fix" }))
+          .toHaveAttribute("aria-busy", "true")
+          .expect(nothing)
+          .toBeAbsent()
+      }),
+  )
+
+  it.effect(
+    "a failed read says the session can't be found and offers the terminal, then shows it once read",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(agentRoute("t1"))
+        s.subscription(
+          '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+          AppMessage.ChangedNarrow({ narrow: true }),
+        )
+        s.expectMount(ModPanes({ address: "t1" }))
+        s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+        if (s.pending.some((run) => run.command.name === LoadTranscript.name))
+          s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
+        s.expectMount(NearTop()).expectMount(AwayFromLatest({ address: "t1" }))
+        s.expect(nothing)
+          .toBeAbsent()
+          .expect(Locator.text("Can't find Login fix's session — open the terminal."))
+          .toExist()
+          .expect(button("Open the terminal"))
+          .toExist()
+        // Read on the next tick: the conversation, and the notice gone.
+        s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+        s.resolve(
+          LoadTranscript,
+          AppMessage.LoadedTranscript({
+            address: "t1",
+            from: "",
+            cursor: "s:2",
+            records: [{ type: "user", message: { content: "Fix the login" } }],
+          }),
+        )
+        s.expect(HtmlLocator.role("region", { name: "Chat with Login fix" }))
+          .toHaveText(/Fix the login/)
+          .expect(Locator.text("Can't find Login fix's session — open the terminal."))
+          .toBeAbsent()
+      }),
+  )
+})

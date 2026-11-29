@@ -318,7 +318,7 @@ const BotSession = (
     })
   // A bot is a Claude Code session whatever its terminal reports running (fnox wraps it).
   return terminal !== undefined
-    ? ChatOrLoading(h, model, terminal, name)
+    ? ChatOrLoading(h, model, terminal, name, botRoute(name, "terminal"))
     : h.p
         .class("empty px-4 py-6 text-13 text-muted")
         .children(`${name} is not running, so it has no session to show. Start it from the bar.`)
@@ -2306,14 +2306,15 @@ export const App = Html.component({
           ? next.run(LoadOlderTranscript.make({ address: message.address, before }))
           : next
       }
-      // No session in the terminal yet (or none at all): an empty chat, read again on the next tick.
+      // The read failed or found no session (none yet, or none at all): said so, never
+      // "Nothing said yet", and read again on the next tick.
       case "LostTranscript":
         if (!message.absent && world.transcripts[message.address] === undefined) {
           return $.set(
             withWorld({
               transcripts: {
                 ...world.transcripts,
-                [message.address]: { state: "present", records: [], events: [], cursor: "" },
+                [message.address]: { state: "unknown", records: [], events: [], cursor: "" },
               },
             }),
           )

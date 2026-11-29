@@ -8,6 +8,7 @@ import type { Html } from "@effect/ui/html"
 import type { Terminal } from "@lasso/protocol"
 import type { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
+import type { AppRoute } from "../routes.ts"
 import { cx } from "../ui/cx.ts"
 import { Spinner } from "../ui/Spinner.ts"
 import { ChatView } from "./Chat.ts"
@@ -89,6 +90,7 @@ export const ChatOrLoading = (
   model: AppModel,
   terminal: Terminal,
   name: string = terminal.title,
+  terminalAt?: AppRoute,
 ): View.Content<AppMessage, never> =>
   model.world.transcripts[terminal.address] === undefined
     ? ChatLoading(h, {
@@ -96,4 +98,4 @@ export const ChatOrLoading = (
         status: `Loading ${name}'s session…`,
         placeholder: `Loading ${name}'s session…`,
       })
-    : (ChatView(h, model, terminal) as View.Content<AppMessage, never>)
+    : (ChatView(h, model, terminal, name, terminalAt) as View.Content<AppMessage, never>)

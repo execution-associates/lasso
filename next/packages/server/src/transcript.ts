@@ -159,6 +159,14 @@ interface FileRead {
 
 const decode = (base64: string): string => Buffer.from(base64, "base64").toString("utf8")
 
+/**
+ * `sh -c` with the file, the first line and how many: the file's line count
+ * (a last line without its end counted, as file.read does), then those lines,
+ * cut to fit machine.exec's 8 MB of output.
+ */
+export const largeReadScript =
+  'n=$(wc -l < "$1") || exit 1; [ -n "$(tail -c 1 -- "$1")" ] && n=$((n+1)); printf "%s\\n" "$n"; tail -n "+$2" -- "$1" | head -n "$3" | head -c 8388000'
+
 export class Transcripts {
   private readonly sessions = new Map<string, { at: number; session: Session | undefined }>()
 
@@ -174,13 +182,42 @@ export class Transcripts {
     return machine === null ? join(this.home(), ".claude", ...parts) : join(".claude", ...parts)
   }
 
-  private read(session: Pick<Session, "path" | "machine">, offset: number, limit: number) {
-    return this.call<FileRead>("file.read", {
-      path: session.path,
-      offset,
-      limit,
+  private async read(
+    session: Pick<Session, "path" | "machine">,
+    offset: number,
+    limit: number,
+  ): Promise<FileRead> {
+    const on = session.machine === null ? {} : { on: session.machine }
+    try {
+      return await this.call<FileRead>("file.read", { path: session.path, offset, limit, ...on })
+    } catch (error) {
+      // herdr-core's file.read refuses a file over 64 MB whatever lines are
+      // asked for, and a bot's long session outgrows that (jessica's is 400
+      // MB). Such a file is read by its lines with the machine's own tools.
+      if ((error as { kind?: unknown } | null)?.kind !== "invalid_params") throw error
+      return this.readLarge(session, offset, limit)
+    }
+  }
+
+  /** `file.read`'s answer for a file too large for it: its line count and the lines asked for, at most 8 MB. */
+  private async readLarge(
+    session: Pick<Session, "path" | "machine">,
+    offset: number,
+    limit: number,
+  ): Promise<FileRead> {
+    const ran = await this.call<{ code: number | null; stdout: string }>("machine.exec", {
+      argv: ["sh", "-c", largeReadScript, "sh", session.path, String(offset), String(limit)],
+      timeout: 30,
       ...(session.machine === null ? {} : { on: session.machine }),
     })
+    if (ran.code !== 0) throw new Error(`cannot read ${session.path}`)
+    const out = decode(ran.stdout)
+    const newline = out.indexOf("\n")
+    const lines = Number(out.slice(0, newline))
+    if (newline < 0 || !Number.isInteger(lines)) throw new Error(`cannot read ${session.path}`)
+    const text = out.slice(newline + 1)
+    const given = (text.match(/\n/g)?.length ?? 0) + (text !== "" && !text.endsWith("\n") ? 1 : 0)
+    return { text, first: offset, last: offset + given - 1, lines }
   }
 
   /**
