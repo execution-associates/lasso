@@ -315,7 +315,41 @@ export const AttachTerminal = Mount.makeStream(
                 }
               }
               if (resized) layout()
+              fetchFace(text)
             }
+            // A canvas never asks for a web font, so xterm measured and drew with the
+            // fallback while the face stayed unloaded. Ask for the exact face and
+            // weights, then have xterm measure and draw its glyphs again.
+            let asked = ""
+            const fetchFace = (text: {
+              readonly fontFamily: string
+              readonly fontSize: number
+              readonly fontWeight: number
+              readonly fontWeightBold: number
+            }) => {
+              const key = `${text.fontFamily}|${text.fontWeight}|${text.fontWeightBold}`
+              if (key === asked || !document.fonts) return
+              asked = key
+              void Promise.all([
+                document.fonts.load(`${text.fontWeight} ${text.fontSize}px ${text.fontFamily}`),
+                document.fonts.load(`${text.fontWeightBold} ${text.fontSize}px ${text.fontFamily}`),
+              ])
+                .then(() => {
+                  if (asked !== key) return
+                  // Same value again does nothing in xterm, so step off it and back.
+                  term.options.fontFamily = `${text.fontFamily}, monospace`
+                  term.options.fontFamily = text.fontFamily
+                  ;(term as { clearTextureAtlas?: () => void }).clearTextureAtlas?.()
+                  layout()
+                })
+                .catch(() => undefined)
+            }
+            fetchFace({
+              fontFamily: first.font,
+              fontSize: 14,
+              fontWeight: 400,
+              fontWeightBold: 700,
+            })
             // A web font that arrives after the terminal opened changes the cell size.
             void document.fonts?.ready.then(() => layout())
 
