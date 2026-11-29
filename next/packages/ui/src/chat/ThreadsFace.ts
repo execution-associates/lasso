@@ -1,4 +1,4 @@
-import { Command, Router, Subscription, UiSchema } from "@effect/ui"
+import { Command, Mount, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
@@ -13,6 +13,7 @@ import {
 import { ago } from "../domain/time.ts"
 import { AppRoute, botRoute, href, threadRoute } from "../routes.ts"
 import { Mark } from "../bot/parts.ts"
+import { InboxCarousel } from "../shell/Inbox.ts"
 import { Button } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { fieldClass } from "../ui/Field.ts"
@@ -43,6 +44,8 @@ export const ThreadsFaceMessage = UiSchema.TaggedEnum({
   OpenedStream: {},
   SettledAskPane: { ask: Ask },
   ClickedToggleThreads: {},
+  /** The asks carousel at the foot of the threads settled on this card. */
+  WentAsk: { to: Schema.Number },
 })
 
 export const ThreadsFaceEvents = UiSchema.TaggedEnum({
@@ -141,6 +144,8 @@ const ThreadsFaceModel = Schema.Struct({
   /** The thread whose archiving waits for a second press. */
   archiving: Schema.NullOr(Schema.String),
   busy: Schema.Boolean,
+  /** Which of the bot's open asks the carousel under the threads shows. */
+  askAt: Schema.Number,
 })
 
 const upsert = (threads: ReadonlyArray<Thread> | null, thread: Thread): ReadonlyArray<Thread> =>
@@ -191,6 +196,7 @@ export const ThreadsFace = Html.component({
       renaming: null,
       archiving: null,
       busy: false,
+      askAt: 0,
     }).run(ListThreads.make()),
   update: {
     SucceededListThreads: ($, { threads }) => $.evolve({ threads, error: null }),
@@ -249,6 +255,7 @@ export const ThreadsFace = Html.component({
     OpenedStream: ($) => $.run(ListThreads.make()),
     SettledAskPane: ($, { ask }) => $.emit(ThreadsFaceEvents.SettledAsk({ ask })),
     ClickedToggleThreads: ($) => $.emit(ThreadsFaceEvents.ToggledThreads()),
+    WentAsk: ($, { to }) => $.evolve({ askAt: to }),
   },
   subscriptions: () => [
     Subscription.make("chat", "live", () =>
@@ -272,6 +279,9 @@ export const ThreadsFace = Html.component({
   ],
   view: (h, model) => {
     const { bot, threadsOpen, running, now } = h.props
+    // The bot's open asks for the carousel under the threads, its place kept in range.
+    const pending = h.props.asks.filter((ask) => ask.state === "open")
+    const askAt = Math.min(model.askAt, Math.max(0, pending.length - 1))
     const asks = h.props.asks.filter((ask) => ask.bot === bot)
     const at = Object.fromEntries(Object.entries(model.activity).map(([id, seen]) => [id, seen.at]))
     const threads = model.threads === null ? [] : threadsOf(model.threads, bot, at)
@@ -486,6 +496,67 @@ export const ThreadsFace = Html.component({
               })
             }),
           ),
+          // The bot's open asks at the foot, one card at a time: a swipe, a
+          // trackpad's two-finger swipe or the dots move along; answerable here.
+          pending.length > 0 &&
+            h.section
+              .class("threads-asks flex flex-none flex-col border-t border-line")
+              .attr("aria-label", `${bot}'s asks`)
+              .children(
+                h.div.class("flex items-center gap-2 px-page pt-2").children(
+                  h.h3.class("min-w-0 flex-1 text-12 font-medium text-ink").children("Asks"),
+                  h.span
+                    .class("threads-asks-at font-mono text-12 tabular text-muted")
+                    .attr("aria-live", "polite")
+                    .children(`${askAt + 1} of ${pending.length}`),
+                ),
+                h.div
+                  .class("threads-asks-slide carousel overflow-hidden overscroll-x-none")
+                  .attr("aria-roledescription", "carousel")
+                  .onMount(
+                    InboxCarousel({ index: askAt }).pipe(
+                      Mount.map((to) => ThreadsFaceMessage.WentAsk({ to })),
+                    ),
+                  )
+                  .children(
+                    h.div.class("threads-asks-strip flex items-start touch-pan-y").children(
+                      pending.map((ask, index) =>
+                        h.div
+                          .key(ask.id)
+                          .class("min-w-0 flex-none basis-full p-3")
+                          .attr("role", "group")
+                          .attr("aria-roledescription", "card")
+                          .attr("aria-label", `${index + 1} of ${pending.length}`)
+                          .attr("aria-hidden", index === askAt ? undefined : "true")
+                          .children(
+                            AskCard(h, {
+                              key: `carousel-${ask.id}`,
+                              props: { ask, first: false, keyed: false, linked: false },
+                              onEmit: {
+                                Settled: ({ ask: settled }) =>
+                                  ThreadsFaceMessage.SettledAskPane({ ask: settled }),
+                              },
+                            }),
+                          ),
+                      ),
+                    ),
+                  ),
+                pending.length > 1 &&
+                  h.div.class("flex items-center justify-center gap-1 pb-2").children(
+                    pending.map((ask, index) =>
+                      h.button
+                        .key(`dot-${ask.id}`)
+                        .class(
+                          "size-2 cursor-pointer rounded-full",
+                          index === askAt ? "bg-strong" : "bg-badge hover:bg-muted",
+                        )
+                        .attr("type", "button")
+                        .attr("aria-label", `Ask ${index + 1}`)
+                        .attr("aria-current", index === askAt ? "true" : undefined)
+                        .on("click", ThreadsFaceMessage.WentAsk({ to: index })),
+                    ),
+                  ),
+              ),
         ),
       threadsOpen &&
         h.div

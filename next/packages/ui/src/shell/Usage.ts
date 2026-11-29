@@ -85,6 +85,8 @@ const Metric = (
   now: number,
   tip: string | null,
   where = "usage",
+  /** The phone's strip: a short label, a narrow bar, dollars left only. */
+  compact?: { readonly label: string },
 ) => {
   const elapsed = elapsedOf(limit, now)
   const p = Math.max(0, Math.min(100, limit.percent))
@@ -114,9 +116,12 @@ const Metric = (
           [limit.label, `${limit.percent}%`, reset, pace].filter((one) => one !== "").join(". "),
         )
         .children(
-          h.span.class("metric-label").children(shortLabel(limit.label)),
+          h.span.class("metric-label").children(compact?.label ?? shortLabel(limit.label)),
           h.span
-            .class("pace relative inline-block h-2 w-8 flex-none overflow-hidden bg-badge")
+            .class(
+              "pace relative inline-block h-2 flex-none overflow-hidden bg-badge",
+              compact ? "w-4" : "w-8",
+            )
             .attr("aria-hidden", "true")
             .children(
               h.span
@@ -136,7 +141,9 @@ const Metric = (
             .attr("data-level", tone)
             .children(
               limit.amount
-                ? `${dollars(limit.amount.remainingUsd)} / ${dollars(limit.amount.grantUsd)}`
+                ? compact
+                  ? dollars(limit.amount.remainingUsd)
+                  : `${dollars(limit.amount.remainingUsd)} / ${dollars(limit.amount.grantUsd)}`
                 : `${limit.percent}%`,
             ),
         ),
@@ -214,11 +221,27 @@ const providers = (model: AppModel): ReadonlyArray<UsageProvider> => [
 export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
   h.div
     .class(
-      "usage-strip flex h-7 flex-none items-center gap-4 overflow-x-auto border-b border-line bg-plate-deep px-3",
+      "usage-strip flex h-7 flex-none items-center justify-between gap-2 overflow-hidden border-b border-line bg-plate-deep px-3",
       "font-mono text-11 uppercase tracking-label whitespace-nowrap text-muted md:hidden",
     )
     .attr("aria-label", "Usage")
-    .children(providers(model).map((one) => Provider(h, one, model.now, model.tip, "strip")))
+    .children(
+      // Every meter on its own, spread across the width: Claude's windows, then the API.
+      providers(model).flatMap((provider) =>
+        provider.err
+          ? [h.span.key(provider.name).children(`${shortNames[provider.name] ?? provider.name} —`)]
+          : provider.limits.map((limit) =>
+              h.span
+                .key(`${provider.name}:${limit.label}`)
+                .class("inline-flex")
+                .children(
+                  Metric(h, limit, model.now, model.tip, "strip", {
+                    label: provider.name === "API" ? "API" : shortLabel(limit.label),
+                  }),
+                ),
+            ),
+      ),
+    )
 
 /**
  * The foot of the main view at desktop widths: usage on the left, and on the
