@@ -20,8 +20,9 @@ import { pastedFile, uploadPaste } from "../terminal/clipboard.ts"
 // (a project and its base branch, in a new worktree on a branch named from
 // the prompt; or a fresh scratch folder), the machine and the model profile,
 // with the branch's prefix and name under Advanced. ⌘Enter creates, Esc
-// closes. It starts on lasso's defaults (the kind, project, machine and
-// profile picked last, and each project's base and branch prefix), which
+// closes. It starts on lasso's defaults (the kind, project and machine
+// picked last, and each project's base and branch prefix; never a model
+// profile, which always starts at None), which
 // the App saves after each Create: one answer for every browser and agent.
 
 export const AgentKind = Schema.Literals(["git", "scratch", "terminal"])
@@ -187,6 +188,8 @@ const CreatorModel = Schema.Struct({
   /** What it runs, and omp's model and thinking level (empty: omp's own). */
   harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
   ompModel: Schema.String,
+  /** Whether Model is on "Other…": a typed id rather than one of the list's. */
+  otherModel: Schema.Boolean,
   ompEffort: Schema.String,
   /** omp's models on the picked machine (its role aliases first) and its thinking levels. */
   ompModels: Schema.Array(Schema.String),
@@ -204,7 +207,11 @@ const CreatorModel = Schema.Struct({
   /** The picked project's branches, newest first, and the one it is on. */
   branches: Schema.Array(Schema.String),
   current: Schema.String,
-  /** The browsers an agent may be given, and the one picked; empty is none. */
+  /**
+   * The browsers granted to agents and lasso's default for them. Not a field:
+   * every agent gets them all and is told one by name; the default rides along
+   * as its fallback (empty: none is granted).
+   */
   browsers: Schema.Array(
     Schema.Struct({ id: Schema.String, name: Schema.String, isDefault: Schema.Boolean }),
   ),
@@ -249,6 +256,8 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   PickedProfile: { value: Schema.String },
   PickedHarness: { value: Schema.String },
   UpdatedOmpModel: { value: Schema.String },
+  /** The Model select: a listed model, "" for default, or Other… for a typed id. */
+  PickedModel: { value: Schema.String, other: Schema.Boolean },
   PickedOmpEffort: { value: Schema.String },
   LoadedHarnesses: {
     machine: Schema.String,
@@ -267,7 +276,6 @@ export const CreatorMessage = UiSchema.TaggedEnum({
       Schema.Struct({ id: Schema.String, name: Schema.String, isDefault: Schema.Boolean }),
     ),
   },
-  PickedBrowser: { value: Schema.String },
   ToggledPlanMode: {},
   ToggledAutoTitle: {},
   UpdatedExtraArgs: { value: Schema.String },
@@ -504,6 +512,7 @@ export const Creator = Html.component({
       profile,
       harness: "claude",
       ompModel: "",
+      otherModel: false,
       ompEffort: "",
       planMode: false,
       autoTitle: true,
@@ -555,8 +564,6 @@ export const Creator = Html.component({
           ? $.model.browser
           : (browsers.find((one) => one.isDefault)?.id ?? ""),
       }),
-    PickedBrowser: ($, { value }) =>
-      $.evolve({ browser: value, touched: touch($.model, "browser") }),
     LoadedBranches: ($, { project, current, branches }) =>
       project !== $.model.project ? $.model : $.evolve({ current, branches: [...branches] }),
     LoadedDefaults: ($, { defaults }) => {
@@ -577,12 +584,8 @@ export const Creator = Html.component({
         props.machines.some((one) => one.name === defaults.machine && one.ready)
           ? defaults.machine
           : model.machine
-      const profile =
-        !model.touched.includes("profile") &&
-        defaults.profile !== undefined &&
-        props.profiles.includes(defaults.profile)
-          ? defaults.profile
-          : model.profile
+      // A model profile is never a default: the dialog opens with None every time.
+      const profile = model.profile
       const harness =
         !model.touched.includes("harness") && defaults.harness !== undefined
           ? defaults.harness
@@ -731,12 +734,19 @@ export const Creator = Html.component({
       $.evolve({
         harness: value === "omp" || value === "claude-sdk" ? value : "claude",
         ompModel: "",
+        otherModel: false,
         ompEffort: "",
         extraArgs: "",
         touched: touch($.model, "harness", "ompModel", "ompEffort", "extraArgs"),
       }),
     UpdatedOmpModel: ($, { value }) =>
       $.evolve({ ompModel: value, touched: touch($.model, "ompModel") }),
+    PickedModel: ($, { value, other }) =>
+      $.evolve({
+        ompModel: other ? "" : value,
+        otherModel: other,
+        touched: touch($.model, "ompModel"),
+      }),
     PickedOmpEffort: ($, { value }) =>
       $.evolve({ ompEffort: value, touched: touch($.model, "ompEffort") }),
     LoadedHarnesses: ($, { machine, models, efforts }) => {
@@ -1041,21 +1051,49 @@ export const Creator = Html.component({
     const claude = model.harness === "claude"
     const modelChoices = sdk ? sdkModels : claude ? claudeModels : model.ompModels
     const effortChoices = sdk ? sdkEfforts : claude ? claudeEfforts : model.ompEfforts
+    // Model reads like Thinking effort beside it: a select whose first choice is
+    // "default" (no --model), then the agent's models, then Other… for any id.
+    const otherValue = "__other__"
+    const typed =
+      model.otherModel || (model.ompModel !== "" && !modelChoices.includes(model.ompModel))
     const ompModelRow = row(
       "ompModel",
       "Model",
-      h.input
+      h.select
         .id(h.id("ompModel"))
-        .class(fieldClass("mono font-mono"))
-        .attr("list", h.id("ompModels"))
-        .attr("spellcheck", "false")
-        .attr("autocomplete", "off")
-        .attr("placeholder", sdk || claude ? "Claude Code's default" : "omp's default")
-        .value(model.ompModel)
-        .on("input", ({ value }) => CreatorMessage.UpdatedOmpModel({ value })),
-      h.datalist
-        .id(h.id("ompModels"))
-        .children(modelChoices.map((one) => h.option.key(one).attr("value", one))),
+        .class(fieldClass())
+        .value(typed ? otherValue : model.ompModel)
+        .on("change", ({ value }) =>
+          CreatorMessage.PickedModel({
+            value: value === otherValue ? "" : value,
+            other: value === otherValue,
+          }),
+        )
+        .children(
+          h.option
+            .key("")
+            .attr("value", "")
+            .selected(!typed && model.ompModel === "")
+            .children("default"),
+          modelChoices.map((one) =>
+            h.option
+              .key(one)
+              .attr("value", one)
+              .selected(!typed && model.ompModel === one)
+              .children(one),
+          ),
+          h.option.key(otherValue).attr("value", otherValue).selected(typed).children("Other…"),
+        ),
+      typed &&
+        h.input
+          .id(h.id("ompModelOther"))
+          .class(fieldClass("creator-model-other mt-2 font-mono"))
+          .attr("aria-label", "Model id")
+          .attr("spellcheck", "false")
+          .attr("autocomplete", "off")
+          .attr("placeholder", sdk || claude ? "a model id, such as claude-opus-5-5" : "a model id")
+          .value(model.ompModel)
+          .on("input", ({ value }) => CreatorMessage.UpdatedOmpModel({ value })),
     )
     const ompEffortRow = row(
       "ompEffort",
@@ -1226,29 +1264,6 @@ export const Creator = Html.component({
             ),
           ),
           claude && h.div.class("col-span-2 max-md:col-span-1").children(profileRow),
-          model.browsers.length > 0 &&
-            row(
-              "browser",
-              "Browser",
-              h.select
-                .id(h.id("browser"))
-                .class(fieldClass())
-                .on("change", ({ value }) => CreatorMessage.PickedBrowser({ value }))
-                .children(
-                  h.option
-                    .key("")
-                    .attr("value", "")
-                    .selected(model.browser === "")
-                    .children("None"),
-                  model.browsers.map((one) =>
-                    h.option
-                      .key(one.id)
-                      .attr("value", one.id)
-                      .selected(model.browser === one.id)
-                      .children(one.name),
-                  ),
-                ),
-            ),
         )
 
     const grid = (...cells: View.Children<any, never>) =>

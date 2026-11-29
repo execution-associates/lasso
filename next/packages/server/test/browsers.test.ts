@@ -218,6 +218,18 @@ test("the websocket is piped both ways, untouched", async () => {
   socket.close()
 })
 
+test("the id-less browser socket reaches the browser's current one", async () => {
+  const address = cdpAddress(base(), "far", tokens.token("far", "admin"))
+  const socket = new WebSocket(`${address.replace("http", "ws")}/devtools/browser`)
+  const answer = await new Promise<string>((resolve, reject) => {
+    socket.addEventListener("open", () => socket.send("hi"))
+    socket.addEventListener("message", (event) => resolve(String(event.data)))
+    socket.addEventListener("error", () => reject(new Error("socket failed")))
+  })
+  expect(answer).toBe("/devtools/browser/abc:hi")
+  socket.close()
+})
+
 test("a bot's browsers are chrome-devtools-mcp servers in its .mcp.json, its own entries kept", async () => {
   const folder = mkdtempSync(join(dir, "bot-"))
   await writeFile(
@@ -237,8 +249,8 @@ test("a bot's browsers are chrome-devtools-mcp servers in its .mcp.json, its own
     args: [
       "-y",
       "chrome-devtools-mcp@1.10.1",
-      "--browserUrl",
-      "http://127.0.0.1:8390/cdp/b/far/bot-eba.x",
+      "--wsEndpoint",
+      "ws://127.0.0.1:8390/cdp/b/far/bot-eba.x/devtools/browser",
       "--no-usage-statistics",
       "--no-performance-crux",
     ],

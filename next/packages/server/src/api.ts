@@ -5,7 +5,8 @@
 // send_agent, read_agent, wait_agent, close_agent, list_projects) keep their
 // names and arguments.
 import type { Database } from "bun:sqlite"
-import { basename, isAbsolute } from "node:path"
+import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { basename, isAbsolute, join } from "node:path"
 import {
   type Bot,
   type BotSpec,
@@ -31,7 +32,7 @@ import {
 import { browserActions, type BrowserDeps } from "./api-browsers.ts"
 import { BrowserTokens } from "./browsers.ts"
 import { cdpAddress } from "./cdp.ts"
-import { browserNote } from "./handoff.ts"
+import { agentBrowserConfig, agentBrowsersNote, browserNote } from "./handoff.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
 import { type TerminalDeps, terminalActions } from "./api-terminals.ts"
 import { listServers, referencesIn, removeServer, setServer } from "./botmcp.ts"
@@ -150,6 +151,68 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       throw new ActionError("could not write omp's plan-mode overlay")
     }
     return made.stdout.trim()
+  }
+
+  /**
+   * Every browser granted to agents, handed to one launch on this machine:
+   * the default's address as LASSO_BROWSER_URL (what omp and CDP clients
+   * read), and for Claude Code a chrome-devtools-mcp server per browser,
+   * `browser-<id>`, in a 0600 file passed with --mcp-config, so the person
+   * names a browser in plain words. `preferred` picks the default; null hands
+   * none. Agents elsewhere get none: lasso's address is this machine's.
+   */
+  const handBrowsers = (
+    machine: string | null,
+    preferred: string | null | undefined,
+  ): {
+    readonly env: Record<string, string>
+    readonly claude: ReadonlyArray<string>
+    readonly fallback: string | null
+  } => {
+    const none = { env: {}, claude: [], fallback: null }
+    const browsers = deps.browsers
+    if (browsers === undefined || preferred === null || machine !== null) return none
+    const granted = browsers.store.list().filter((one) => one.grants.includes("agents"))
+    const fallback =
+      (preferred !== undefined ? granted.find((one) => one.id === preferred) : undefined) ??
+      browsers.store.defaultForAgents() ??
+      granted[0]
+    if (fallback === undefined) return none
+    const holder = BrowserTokens.agentHolder()
+    const handed = [fallback, ...granted.filter((one) => one.id !== fallback.id)].map((one) => ({
+      id: one.id,
+      url: cdpAddress(browsers.localBase(), one.id, browsers.tokens.token(one.id, holder)),
+    }))
+    const env = { LASSO_BROWSER_URL: handed[0]!.url }
+    if (browsers.agentConfigDir === undefined) return { env, claude: [], fallback: fallback.id }
+    const dir = browsers.agentConfigDir
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    // A launch's file outlives its start only as long as a resume may want it: a week.
+    for (const old of readdirSync(dir)) {
+      const path = join(dir, old)
+      try {
+        if (Date.now() - statSync(path).mtimeMs > 7 * 24 * 3600_000) rmSync(path, { force: true })
+      } catch {
+        // Gone meanwhile.
+      }
+    }
+    const file = join(dir, `${holder}.json`)
+    writeFileSync(file, JSON.stringify(agentBrowserConfig(handed, browsers.devtools?.() ?? null)), {
+      mode: 0o600,
+    })
+    return {
+      env,
+      claude: [
+        "--mcp-config",
+        file,
+        "--append-system-prompt",
+        agentBrowsersNote(
+          handed.map((one) => one.id),
+          fallback.id,
+        ),
+      ],
+      fallback: fallback.id,
+    }
   }
 
   /** A project's repository path from its name in list_projects, or an absolute path as it is. */
@@ -344,7 +407,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           S.NullOr(
             S.String.annotate({
               description:
-                "A browser from list_browsers to give it, as LASSO_BROWSER_URL; null for none. Absent: the browser marked for new agents, if any.",
+                'Rarely needed: every browser granted to agents is handed to it (a browser-<name> MCP server each, so it can be told "use minime" in plain words). This picks which one is its default (LASSO_BROWSER_URL, and the one it uses when none is named); null hands it none. Absent: the browser marked for new agents.',
             }),
           ),
         ),
@@ -504,26 +567,18 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           }
           labels["lasso.profile"] = profile.name
         }
-        // Its browser: the one asked for, else the one marked for new agents.
-        // Only on this machine, where lasso's address reaches.
-        const browsers = deps.browsers
+        // Its browsers: every one granted to agents, the one asked for (else the
+        // one marked for new agents) as its default. Only on this machine.
         const asked = args.browser
-        const browser =
-          browsers === undefined || asked === null
-            ? undefined
-            : asked !== undefined
-              ? browsers.store.get(asked)
-              : machine === null
-                ? browsers.store.defaultForAgents()
-                : undefined
-        if (asked && !browser)
+        if (asked && deps.browsers && !deps.browsers.store.get(asked))
           throw new ActionError(`no browser ${asked}; list_browsers shows them`)
-        if (asked && browser && !browser.grants.includes("agents")) {
-          throw new ActionError(`${browser.name} is not granted to agents (update_browser grants)`)
+        if (asked && deps.browsers && !deps.browsers.store.get(asked)!.grants.includes("agents")) {
+          throw new ActionError(`${asked} is not granted to agents (update_browser grants)`)
         }
         if (asked && machine !== null) {
           throw new ActionError("a browser reaches agents on this machine only")
         }
+        const handed = handBrowsers(machine, asked)
         const mod = !omp && !sdk && machine === null ? await deps.agentMod?.() : null
         const claude = [
           "claude",
@@ -537,12 +592,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         // Kept on the terminal, so a resume runs with the same model and effort.
         if (claudeModel !== "") labels["lasso.model"] = claudeModel
         if (claudeEffort !== "") labels["lasso.effort"] = claudeEffort
-        if (browsers && browser) {
-          const token = browsers.tokens.token(browser.id, BrowserTokens.agentHolder())
-          env.LASSO_BROWSER_URL = cdpAddress(browsers.localBase(), browser.id, token)
-          // omp reads the address from its environment; the note is Claude Code's flag.
-          if (!omp && !sdk) claude.push("--append-system-prompt", browserNote)
-          labels["lasso.browser"] = browser.id
+        if (handed.fallback !== null) {
+          Object.assign(env, handed.env)
+          // omp reads the default's address from its environment; Claude Code gets
+          // every browser as its own server, and the note naming them.
+          if (!omp && !sdk) claude.push(...handed.claude)
+          if (!omp && !sdk && handed.claude.length === 0)
+            claude.push("--append-system-prompt", browserNote)
+          labels["lasso.browser"] = handed.fallback
         }
         // omp's plan mode rides on a config overlay merged for this run alone.
         if (omp && args.planMode && machine !== null) {
@@ -740,7 +797,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "get_agent_defaults",
       description:
-        "What the new-agent dialog starts on: the kind (git, scratch or terminal), the project, machine and model profile picked last, whether Settings names new agents from their prompt (autoTitle), and each project's own defaults (the base its worktrees start from, the prefix of its branches), keyed by repository path. create_agent uses a project's base and prefix when it is not given them.",
+        "What the new-agent dialog starts on: the kind (git, scratch or terminal), the project and machine picked last (never a model profile: it always opens with none), whether Settings names new agents from their prompt (autoTitle), and each project's own defaults (the base its worktrees start from, the prefix of its branches), keyed by repository path. create_agent uses a project's base and prefix when it is not given them.",
       method: "GET",
       path: "agents/defaults",
       // With Settings' auto-titling, which the dialog's switch starts at.
@@ -749,7 +806,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "set_agent_defaults",
       description:
-        "Change what the new-agent dialog starts on (the kind, project, machine, profile, harness, omp's model and thinking level, and Claude Code's model and effort); what is not given stays, and null clears a field. With for_project (a name from list_projects, or a repository path), base and prefix set that project's own defaults: base is what its worktrees start from, such as origin/main (fetched first when it names a remote branch), prefix goes before each new branch's name, such as alice. Returns every default.",
+        "Change what the new-agent dialog starts on (the kind, project, machine, harness, omp's model and thinking level, and Claude Code's model and effort); what is not given stays, and null clears a field. With for_project (a name from list_projects, or a repository path), base and prefix set that project's own defaults: base is what its worktrees start from, such as origin/main (fetched first when it names a remote branch), prefix goes before each new branch's name, such as alice. Returns every default.",
       method: "POST",
       path: "agents/defaults",
       input: S.Struct({
@@ -758,7 +815,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           S.NullOr(S.String.annotate({ description: "The project it starts on: a name or path." })),
         ),
         machine: optional(S.NullOr(S.String)),
-        profile: optional(S.NullOr(S.String)),
+        profile: optional(
+          S.NullOr(
+            S.String.annotate({
+              description:
+                "Ignored: a model profile is never a default; the dialog always opens with none.",
+            }),
+          ),
+        ),
         harness: optional(S.NullOr(S.Literals(["claude", "omp", "claude-sdk"]))),
         ompModel: optional(S.NullOr(S.String)),
         ompEffort: optional(S.NullOr(S.String)),
@@ -824,7 +888,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ? {}
             : { project: project === null ? null : await projectPath(project) }),
           ...(machine === undefined ? {} : { machine }),
-          ...(profile === undefined ? {} : { profile }),
           ...(harness === undefined ? {} : { harness }),
           ...(ompModel === undefined ? {} : { ompModel }),
           ...(ompEffort === undefined ? {} : { ompEffort }),
@@ -1071,9 +1134,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             throw error
           }
         }
-        // Its browser's token was the old terminal's; the new one starts without it.
+        // Its browsers again, with fresh tokens: the old terminal's were its own.
         const labels = { ...found.labels }
-        delete labels["lasso.browser"]
+        const handed = handBrowsers(machine, labels["lasso.browser"])
+        Object.assign(env, handed.env)
+        if (handed.fallback !== null) labels["lasso.browser"] = handed.fallback
+        else delete labels["lasso.browser"]
         if (named && !profile) delete labels["lasso.profile"]
         const ran = await deps.runProgram({
           argv: [
@@ -1084,6 +1150,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               ? claudeSchemeArgs(labels["lasso.scheme"])
               : []),
             ...(session ? ["--resume", session.id] : ["--continue"]),
+            ...handed.claude,
           ],
           cwd: found.cwd,
           labels,

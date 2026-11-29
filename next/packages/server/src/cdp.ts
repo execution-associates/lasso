@@ -104,9 +104,33 @@ export async function serveCdp(
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
       return new Response("expected a websocket", { status: 400 })
     }
+    // The browser's own socket without its run's id, `devtools/browser`: a
+    // stable address for a client that takes a websocket (chrome-devtools-mcp
+    // --wsEndpoint, which resolves --browserUrl's /json/version from the root
+    // and so cannot use lasso's path). Asked of the browser now, so a restart
+    // is followed; a browser that takes the id-less path itself gets it as is.
+    let socketPath = path
+    if (path === "devtools/browser") {
+      try {
+        const version = await fetch(`${upstream}/json/version`, {
+          signal: AbortSignal.timeout(10_000),
+        })
+        const named = version.ok
+          ? (((await version.json()) as { webSocketDebuggerUrl?: unknown }).webSocketDebuggerUrl ??
+            undefined)
+          : undefined
+        const resolved = typeof named === "string" ? pathOf(named) : undefined
+        if (resolved) socketPath = resolved.slice(1)
+      } catch {
+        // Unanswered: the id-less path goes up as it is.
+      }
+    }
     const release = deps.manager.open(id)
     const data: CdpSocket = {
-      cdp: { upstream: `${upstream.replace(/^http/, "ws")}/${path}${url.search}`, release },
+      cdp: {
+        upstream: `${upstream.replace(/^http/, "ws")}/${socketPath}${url.search}`,
+        release,
+      },
       early: [],
     }
     if (upgrade(data)) return undefined as unknown as Response

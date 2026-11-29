@@ -2,7 +2,8 @@
 // every agent sees the same answers. The dialog writes what was picked each
 // time it creates; anyone (the admin over MCP included) may set them by hand,
 // such as "start this project's worktrees from origin/main". A project's own
-// defaults are keyed by its repository path.
+// defaults are keyed by its repository path. A model profile is never one:
+// the dialog always opens with none, and a profile once stored is dropped.
 import type { Database } from "bun:sqlite"
 
 export type AgentKindDefault = "git" | "scratch" | "terminal"
@@ -20,7 +21,6 @@ export interface AgentDefaults {
   readonly project?: string
   /** A machine herdr-core knows; absent: this one. */
   readonly machine?: string
-  readonly profile?: string
   /** What the agent runs: claude (absent) or omp. */
   readonly harness?: "claude" | "omp" | "claude-sdk"
   /** omp's model and thinking level picked last. */
@@ -39,7 +39,6 @@ export interface DefaultsChange {
   readonly kind?: AgentKindDefault | null
   readonly project?: string | null
   readonly machine?: string | null
-  readonly profile?: string | null
   readonly harness?: "claude" | "omp" | "claude-sdk" | null
   readonly ompModel?: string | null
   readonly ompEffort?: string | null
@@ -106,7 +105,6 @@ export class AgentDefaultsStore {
       kind: kind !== undefined && kinds.includes(kind) ? (kind as AgentKindDefault) : undefined,
       project: text(raw.project),
       machine: text(raw.machine),
-      profile: text(raw.profile),
       harness:
         harness === "claude" || harness === "omp" || harness === "claude-sdk" ? harness : undefined,
       ompModel: text(raw.ompModel),
@@ -131,7 +129,8 @@ export class AgentDefaultsStore {
     if (change.kind != null && !kinds.includes(change.kind))
       throw new Error(`no kind ${change.kind}`)
     const { projects, ...rest } = current
-    const top = apply(rest as Record<string, unknown>, { ...change })
+    const { profile: _profile, ...kept } = change as DefaultsChange & { profile?: unknown }
+    const top = apply(rest as Record<string, unknown>, { ...kept })
     const nextProjects: Record<string, ProjectDefaults> = { ...projects }
     if (project !== undefined) {
       const merged = apply({ ...projects[project.path] }, { ...project.change })

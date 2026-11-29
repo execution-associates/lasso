@@ -10,14 +10,37 @@ export const devtoolsMcpPackage = "chrome-devtools-mcp@1.10.1"
 
 /** The note a session gets with its browser. */
 export const browserNote =
-  "A Chromium is yours to drive at $LASSO_BROWSER_URL, a DevTools (CDP) address: its /json/version and /json/list answer, and any CDP client takes it (chrome-devtools-mcp --browserUrl, Playwright's connectOverCDP, a websocket script). Others may use the same browser: open a page of your own and close it when done. Keep the address out of what you write; it is a credential."
+  "A Chromium is yours to drive at $LASSO_BROWSER_URL, a DevTools (CDP) address: its /json/version and /json/list answer, and its browser socket is $LASSO_BROWSER_URL/devtools/browser (chrome-devtools-mcp --wsEndpoint takes that; Playwright's connectOverCDP takes the address itself). Others may use the same browser: open a page of your own and close it when done. Keep the address out of what you write; it is a credential."
+
+/**
+ * What a Claude Code agent is told of lasso's browsers: each is its own MCP
+ * server, `browser-<id>`, so the person can say "use minime" in plain words.
+ */
+export const agentBrowsersNote = (ids: ReadonlyArray<string>, fallback: string): string =>
+  `Lasso's browsers are yours to drive: ${ids.join(", ")}. Each is an MCP server named browser-<name> with chrome-devtools tools (mcp__browser-${fallback}__navigate_page, take_snapshot, click, take_screenshot, …). When told to use a browser by name, use that server's tools; when none is named, use browser-${fallback} (also at $LASSO_BROWSER_URL, a DevTools address; its socket is $LASSO_BROWSER_URL/devtools/browser). Others may use the same browsers: open a page of your own and close it when done. A browser's address is a credential: keep it out of what you write.`
+
+/** One agent launch's browser servers, as `claude --mcp-config` reads them: `browser-<id>` each. */
+export function agentBrowserConfig(
+  browsers: ReadonlyArray<{ readonly id: string; readonly url: string }>,
+  installed: string | null,
+): { readonly mcpServers: Record<string, { command: string; args: ReadonlyArray<string> }> } {
+  return {
+    mcpServers: Object.fromEntries(
+      browsers.map((one) => [`browser-${one.id}`, devtoolsServer(one.url, installed)]),
+    ),
+  }
+}
 
 /** How a bot's session starts chrome-devtools-mcp: the installed one, else npx. */
 export function devtoolsServer(
   url: string,
   installed: string | null,
 ): { command: string; args: ReadonlyArray<string> } {
-  const flags = ["--browserUrl", url, "--no-usage-statistics", "--no-performance-crux"]
+  // Its websocket, not --browserUrl: chrome-devtools-mcp asks /json/version
+  // at the root of a --browserUrl, losing lasso's /cdp/b/<id>/<token> path.
+  // lasso resolves the id-less devtools/browser to the browser's current socket.
+  const socket = `${url.replace(/^http/, "ws").replace(/\/+$/, "")}/devtools/browser`
+  const flags = ["--wsEndpoint", socket, "--no-usage-statistics", "--no-performance-crux"]
   return installed
     ? { command: installed, args: flags }
     : { command: "npx", args: ["-y", devtoolsMcpPackage, ...flags] }
