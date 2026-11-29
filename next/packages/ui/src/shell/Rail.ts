@@ -621,15 +621,8 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
               "agents",
               "Agents",
               model.world.fleetLoaded ? runningAgents(model.world).length : undefined,
-              [
-                AgentOrderToggle(h, model),
-                h.button
-                  .class("rail-new", buttonClass("quiet"))
-                  .attr("type", "button")
-                  .attr("aria-label", "New agent")
-                  .on("click", AppMessage.ClickedNewAgent({ path: "" }))
-                  .children("New"),
-              ],
+              // New agent is the rail foot's +; the heading keeps only the order.
+              [AgentOrderToggle(h, model)],
             ),
             h.div.class("flex flex-col gap-1").children(AgentGroups(h, model, place)),
           ),
