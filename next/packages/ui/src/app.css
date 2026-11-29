@@ -660,6 +660,13 @@
   height: auto;
 }
 
+/* In the threads' narrow asks carousel an ask's own-words answer shrinks to
+   the card rather than holding the width it keeps elsewhere. */
+.threads-asks :is(.own, .own-field) {
+  min-width: 0;
+  max-width: 100%;
+}
+
 /* A bot's session is one scrolling column (ThreadsFace): its chat is not a
    scroller of its own there, and the composer stays docked at the foot. */
 .chat-session .chat-view,
