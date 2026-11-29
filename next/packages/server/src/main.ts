@@ -336,6 +336,7 @@ const alerts = new Alerts({
   fleet: () => fleet.snapshot(),
   launchedAt: (name) => bots.launchedAt(name),
   launchError: (name) => bots.launchError(name),
+  launching: (name) => bots.isLaunching(name),
   push: (kind, notice) => adminPush.send(kind, notice),
   log: (line) => console.log(line),
 })

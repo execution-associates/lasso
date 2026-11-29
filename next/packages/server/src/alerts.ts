@@ -957,6 +957,8 @@ export interface AlertDeps {
   /** When the supervisor last launched the bot, epoch ms. */
   launchedAt: (bot: string) => number | undefined
   launchError: (bot: string) => string | undefined
+  /** Whether a launch of the bot is on its way now. */
+  launching?: (bot: string) => boolean
   /** The admin's devices: lasso's own push, by kind. */
   push?: (kind: "bot_down" | "bot_recovered", notice: Notice) => Promise<number>
   now?: () => number
@@ -1451,7 +1453,8 @@ export class Alerts {
     const launched = this.deps.launchedAt(r.name)
     const s: Signals = {
       stopped: false,
-      starting: launched !== undefined && now - launched < startGraceMs,
+      // Set once its terminal is known: a launch on its way, or a terminal inside the grace.
+      starting: false,
       terminal: false,
       reporting: false,
       channel: r.chatChannel,
@@ -1471,6 +1474,11 @@ export class Alerts {
     )
     if (!terminal && !r.autostart) return { ...s, stopped: true, stoppedWhy: "not kept running" }
     s.terminal = terminal !== undefined
+    // Between the launches of a crash loop there is no terminal and nothing on its way:
+    // that is gone, so a bot that cannot stay up still pages.
+    s.starting =
+      this.deps.launching?.(r.name) === true ||
+      (s.terminal && launched !== undefined && now - launched < startGraceMs)
     s.reporting = terminal?.status != null
     const seen = this.chatSeen(r.name)
     if (seen !== null) s.channelAge = Math.max(0, now - seen)

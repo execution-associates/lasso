@@ -454,3 +454,32 @@ test("the actions: hold, release, settings and channels as tools; a bad value is
   await call("delete_alert_channel", { id: made.channel.id })
   expect(w.alerts.channels()).toEqual([])
 })
+
+test("a bot whose relaunches keep failing is gone, not starting, and pages", async () => {
+  const db = openStore(":memory:")
+  let clock = 1_800_000_000_000
+  let launching = false
+  const alerts = new Alerts({
+    db,
+    keyFile: join(mkdtempSync(join(tmpdir(), "alerts-")), "k"),
+    fleet: (): Fleet => ({ core: "test", connected: true, terminals: [] }),
+    // The supervisor tries again every few seconds.
+    launchedAt: () => clock - 2000,
+    launchError: () => "no model profile x",
+    launching: () => launching,
+    now: () => clock,
+  })
+  db.query("INSERT INTO bots (name, folder, created_ms) VALUES ('loop', '/b', 0)").run()
+  await alerts.tick()
+  expect(alerts.stateOf("loop")?.state).toBe("gone")
+  expect(alerts.stateOf("loop")?.reason).toContain("no model profile x")
+  // A launch on its way reads starting, which is neutral.
+  launching = true
+  clock += 60_000
+  await alerts.tick()
+  expect(alerts.stateOf("loop")?.state).toBe("starting")
+  launching = false
+  clock += 65_000
+  await alerts.tick()
+  expect(alerts.stateOf("loop")?.down).toBe(true)
+})

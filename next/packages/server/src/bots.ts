@@ -192,6 +192,11 @@ export class Bots {
     return this.attempts.get(name)?.at
   }
 
+  /** Whether a launch of the bot is on its way now. */
+  isLaunching(name: string): boolean {
+    return this.launching.has(name)
+  }
+
   /** Why the bot's last launch failed, while it has not started since. */
   launchError(name: string): string | undefined {
     return this.errors.get(name)
