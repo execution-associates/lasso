@@ -200,7 +200,8 @@ export class BrowserTools {
   /** chrome-devtools-mcp's tools, read once (from the default browser's child). */
   async tools(): Promise<ReadonlyArray<McpTool>> {
     if (this.listed) return this.listed
-    this.listing ??= (async () => {
+    if (this.listing) return this.listing
+    const listing = (async () => {
       try {
         const child = this.child(this.resolve(undefined))
         await child.ready
@@ -211,10 +212,13 @@ export class BrowserTools {
       } catch (error) {
         this.reason = error instanceof Error ? error.message : "chrome-devtools-mcp did not start"
         return []
-      } finally {
-        this.listing = undefined
       }
     })()
+    // Cleared once it has settled, so a failure is tried again on the next listing.
+    this.listing = listing
+    void listing.then(() => {
+      if (this.listing === listing) this.listing = undefined
+    })
     return this.listing
   }
 

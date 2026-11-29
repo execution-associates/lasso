@@ -1079,7 +1079,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           sent: true,
           agent: found.address,
           title: entry.title,
-          status: sent.status ?? "working",
+          status: sent.status ?? null,
           ...(opened
             ? {
                 message_id: opened.id,
@@ -1153,27 +1153,17 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const address = find(agent, machine).address
         const asked = seconds ?? (timeout_ms === undefined ? undefined : timeout_ms / 1000)
         const limit = Math.min(Math.max(Math.trunc(asked ?? 120) || 120, 1), 600)
-        const deadline = Date.now() + limit * 1000
-        for (;;) {
-          const left = Math.max(1, Math.ceil((deadline - Date.now()) / 1000))
-          const waited = await call<{ status?: string; reason?: string }>("terminal.wait", {
-            terminal: address,
-            timeout: left,
-          })
-          const now = terminal(address)
-          const status = waited.status ?? now?.status?.state ?? null
-          // A new agent is idle before its first turn starts: that is not the
-          // stop the caller is waiting for.
-          const notStarted = (status === "idle" || status === null) && (now?.turn ?? 0) === 0
-          if (!notStarted || !now?.live || Date.now() + 2000 >= deadline) {
-            return {
-              agent: address,
-              status,
-              reason: waited.reason ?? null,
-              summary: now?.status?.msg ?? null,
-            }
-          }
-          await new Promise((resolve) => setTimeout(resolve, 2000))
+        // herdr-core owns the status, a new agent's first turn included.
+        const waited = await call<{ status?: string; reason?: string }>("terminal.wait", {
+          terminal: address,
+          timeout: limit,
+        })
+        const now = terminal(address)
+        return {
+          agent: address,
+          status: waited.status ?? now?.status?.state ?? null,
+          reason: waited.reason ?? null,
+          summary: now?.status?.msg ?? null,
         }
       },
     }),
