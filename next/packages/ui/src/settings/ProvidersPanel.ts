@@ -6,6 +6,7 @@ import { request } from "../api.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
+import { Skeleton } from "../ui/Loading.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { Tag } from "../ui/Badge.ts"
@@ -175,7 +176,11 @@ const sourceOf = (provider: Provider): string =>
  */
 export const ProvidersPanel = Html.component({
   name: "ProvidersPanel",
-  props: Schema.Struct({ providers: Schema.Array(Provider) }),
+  props: Schema.Struct({
+    providers: Schema.Array(Provider),
+    /** Whether lasso has answered for them yet (absent: it has). */
+    loaded: Schema.optionalKey(Schema.Boolean),
+  }),
   model: Schema.Struct({
     /** The provider whose models are open. */
     open: Schema.NullOr(Schema.String),
@@ -410,90 +415,96 @@ export const ProvidersPanel = Html.component({
             : [],
       },
       model.error !== null && ErrorLine(h, model.error),
-      Table(h, {
-        hook: "providers-table",
-        label: "Providers",
-        stack: true,
-        rowHeader: true,
-        columns: [
-          { label: "Provider" },
-          { label: "Source" },
-          { label: "Models" },
-          { label: "Actions", hidden: true },
-        ],
-        rows: providers.map((provider) => {
-          const on = provider.models.filter((one) => one.available !== false).length
-          const found = provider.api === "subscription" || provider.api === "codex"
-          return {
-            key: provider.name,
-            cells: [
-              h.span
-                .class("text-13 font-medium text-strong")
-                .children(
-                  provider.api === "subscription"
-                    ? "Claude Code subscription"
-                    : provider.api === "codex"
-                      ? "ChatGPT / Codex"
-                      : provider.name,
-                ),
-              h.span
-                .class("flex min-w-0 flex-col")
-                .children(
-                  h.span.class("text-13").children(found ? "Detected on this machine" : "Added"),
-                  Trunc(h, sourceOf(provider), "font-mono text-12 text-muted"),
-                  !found &&
-                    refreshedText(provider, now) !== undefined &&
-                    h.span
-                      .class(
-                        provider.refreshed?.error ? "text-12 text-ansi-red" : "text-12 text-muted",
-                      )
-                      .children(refreshedText(provider, now)!),
-                ),
-              h.span
-                .class("text-13 whitespace-nowrap")
-                .children(`${on} of ${provider.models.length} on`),
-              model.confirming === provider.name
-                ? Confirm(h, {
-                    question: `Remove ${provider.name}? Its models leave every chain and picker.`,
-                    yes: "Remove",
-                    confirm: M.ClickedConfirmRemove({ name: provider.name }),
-                    no: "Keep",
-                    cancel: M.ClickedKeep(),
-                  })
-                : h.span.class("flex items-center gap-3 whitespace-nowrap").children(
-                    Button(h, {
-                      kind: "link",
-                      label: model.open === provider.name ? "Hide models" : "Models",
-                      ariaLabel: `${model.open === provider.name ? "Hide" : "Show"} ${provider.name}'s models`,
-                    }).on("click", M.ToggledModels({ name: provider.name })),
-                    !found &&
-                      Button(h, {
-                        kind: "link",
-                        label: model.refreshing.includes(provider.name)
-                          ? "Refreshing…"
-                          : "Refresh models",
-                        ariaLabel: `Read ${provider.name}'s models from its endpoint again`,
-                      })
-                        .attr("title", "Ask the endpoint which models it serves now")
-                        .disabled(model.refreshing.includes(provider.name))
-                        .on("click", M.ClickedRefresh({ name: provider.name })),
-                    !found &&
-                      Button(h, {
-                        kind: "link",
-                        label: "Edit",
-                        ariaLabel: `Edit ${provider.name}`,
-                      }).on("click", M.ClickedEdit({ name: provider.name })),
-                    !found &&
-                      Button(h, {
-                        kind: "link",
-                        label: "Remove",
-                        ariaLabel: `Remove ${provider.name}`,
-                      }).on("click", M.ClickedRemove({ name: provider.name })),
-                  ),
+      h.props.loaded === false && providers.length === 0
+        ? Skeleton(h, { label: "Loading the providers…", rows: 3 })
+        : Table(h, {
+            hook: "providers-table",
+            label: "Providers",
+            stack: true,
+            rowHeader: true,
+            columns: [
+              { label: "Provider" },
+              { label: "Source" },
+              { label: "Models" },
+              { label: "Actions", hidden: true },
             ],
-          }
-        }),
-      }),
+            rows: providers.map((provider) => {
+              const on = provider.models.filter((one) => one.available !== false).length
+              const found = provider.api === "subscription" || provider.api === "codex"
+              return {
+                key: provider.name,
+                cells: [
+                  h.span
+                    .class("text-13 font-medium text-strong")
+                    .children(
+                      provider.api === "subscription"
+                        ? "Claude Code subscription"
+                        : provider.api === "codex"
+                          ? "ChatGPT / Codex"
+                          : provider.name,
+                    ),
+                  h.span
+                    .class("flex min-w-0 flex-col")
+                    .children(
+                      h.span
+                        .class("text-13")
+                        .children(found ? "Detected on this machine" : "Added"),
+                      Trunc(h, sourceOf(provider), "font-mono text-12 text-muted"),
+                      !found &&
+                        refreshedText(provider, now) !== undefined &&
+                        h.span
+                          .class(
+                            provider.refreshed?.error
+                              ? "text-12 text-ansi-red"
+                              : "text-12 text-muted",
+                          )
+                          .children(refreshedText(provider, now)!),
+                    ),
+                  h.span
+                    .class("text-13 whitespace-nowrap")
+                    .children(`${on} of ${provider.models.length} on`),
+                  model.confirming === provider.name
+                    ? Confirm(h, {
+                        question: `Remove ${provider.name}? Its models leave every chain and picker.`,
+                        yes: "Remove",
+                        confirm: M.ClickedConfirmRemove({ name: provider.name }),
+                        no: "Keep",
+                        cancel: M.ClickedKeep(),
+                      })
+                    : h.span.class("flex items-center gap-3 whitespace-nowrap").children(
+                        Button(h, {
+                          kind: "link",
+                          label: model.open === provider.name ? "Hide models" : "Models",
+                          ariaLabel: `${model.open === provider.name ? "Hide" : "Show"} ${provider.name}'s models`,
+                        }).on("click", M.ToggledModels({ name: provider.name })),
+                        !found &&
+                          Button(h, {
+                            kind: "link",
+                            label: model.refreshing.includes(provider.name)
+                              ? "Refreshing…"
+                              : "Refresh models",
+                            ariaLabel: `Read ${provider.name}'s models from its endpoint again`,
+                            pending: model.refreshing.includes(provider.name),
+                          })
+                            .attr("title", "Ask the endpoint which models it serves now")
+                            .on("click", M.ClickedRefresh({ name: provider.name })),
+                        !found &&
+                          Button(h, {
+                            kind: "link",
+                            label: "Edit",
+                            ariaLabel: `Edit ${provider.name}`,
+                          }).on("click", M.ClickedEdit({ name: provider.name })),
+                        !found &&
+                          Button(h, {
+                            kind: "link",
+                            label: "Remove",
+                            ariaLabel: `Remove ${provider.name}`,
+                          }).on("click", M.ClickedRemove({ name: provider.name })),
+                      ),
+                ],
+              }
+            }),
+          }),
       open !== undefined &&
         h.div.class("provider-models flex flex-col gap-2 border-t border-line pt-3").children(
           h.h3.class("text-13 font-medium text-strong").children(`${open.name}'s models`),
@@ -576,9 +587,8 @@ export const ProvidersPanel = Html.component({
                         ? "Find its models"
                         : "Ask again",
                     hook: "provider-find",
-                  })
-                    .disabled(model.finding)
-                    .on("click", M.ClickedFind()),
+                    pending: model.finding,
+                  }).on("click", M.ClickedFind()),
                   model.found !== null &&
                     model.found.length > 0 &&
                     h.span
@@ -634,6 +644,7 @@ export const ProvidersPanel = Html.component({
               Button(h, {
                 kind: "primary",
                 type: "submit",
+                pending: model.busy,
                 label: model.busy ? "Saving…" : model.editing === "new" ? "Add provider" : "Save",
               }),
               Button(h, { kind: "quiet", label: "Cancel" }).on("click", M.ClickedCancel()),

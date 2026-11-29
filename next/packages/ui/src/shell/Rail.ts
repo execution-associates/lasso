@@ -441,7 +441,8 @@ const SectionHead = (
   model: AppModel,
   section: string,
   label: string,
-  count: number,
+  /** Absent while its list has not been read: no count rather than a 0 that is not true yet. */
+  count: number | undefined,
   extra?: View.Input<AppMessage, never>,
 ) => {
   const open = model.folded[section] !== true
@@ -562,26 +563,45 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           ),
           section(
             "Bots",
-            SectionHead(h, model, "bots", "Bots", model.world.bots.length),
+            SectionHead(
+              h,
+              model,
+              "bots",
+              "Bots",
+              model.world.botsLoaded ? model.world.bots.length : undefined,
+            ),
             BotRows(h, model, place),
           ),
           section(
             "Agents",
-            SectionHead(h, model, "agents", "Agents", runningAgents(model.world).length, [
-              AgentOrderToggle(h, model),
-              h.button
-                .class("rail-new", buttonClass("quiet"))
-                .attr("type", "button")
-                .attr("aria-label", "New agent")
-                .on("click", AppMessage.ClickedNewAgent({ path: "" }))
-                .children("New"),
-            ]),
+            SectionHead(
+              h,
+              model,
+              "agents",
+              "Agents",
+              model.world.fleetLoaded ? runningAgents(model.world).length : undefined,
+              [
+                AgentOrderToggle(h, model),
+                h.button
+                  .class("rail-new", buttonClass("quiet"))
+                  .attr("type", "button")
+                  .attr("aria-label", "New agent")
+                  .on("click", AppMessage.ClickedNewAgent({ path: "" }))
+                  .children("New"),
+              ],
+            ),
             h.div.class("flex flex-col gap-1").children(AgentGroups(h, model, place)),
           ),
           shells(model.world).length > 0 &&
             section(
               "Terminals",
-              SectionHead(h, model, "terminals", "Terminals", shells(model.world).length),
+              SectionHead(
+                h,
+                model,
+                "terminals",
+                "Terminals",
+                model.world.fleetLoaded ? shells(model.world).length : undefined,
+              ),
               h.div
                 .class("flex flex-col gap-1")
                 .children(AgentGroups(h, model, place, "rail", "terminals")),

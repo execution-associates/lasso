@@ -123,6 +123,16 @@
   min-height: 30px;
 }
 
+/* A skeleton's rows: a table row's height (8px padding, a 20px line, a
+   hairline) and a card's. */
+@utility h-row {
+  height: 37px;
+}
+
+@utility h-card {
+  height: 64px;
+}
+
 @utility min-h-row-2 {
   min-height: 46px;
 }
@@ -593,6 +603,21 @@ select.field {
   }
 }
 
+/* Loading (ui/Loading.ts) shows only after 150ms, so an answer that comes at
+   once never flashes it. */
+.loading-reveal {
+  animation: loading-reveal 0s linear 150ms both;
+}
+
+@keyframes loading-reveal {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
+}
+
 @keyframes pulse {
   0%,
   100% {
@@ -678,6 +703,13 @@ select.field {
   height: auto;
 }
 
+/* A chat holds its reader's place itself when a page arrives above
+   (agent/Chat.ts chatAnchor), in every browser; the browser's own scroll
+   anchoring would correct the same move twice. */
+:is(.chat-scroll, .chat-session) {
+  overflow-anchor: none;
+}
+
 /* Scroll to latest: a soft float over the composer, 44px to a finger, rising in
    unless the reader asked for less motion. */
 .chat-latest {
@@ -701,13 +733,6 @@ select.field {
     opacity: 0;
     transform: translateY(6px);
   }
-}
-
-/* A chat holds its reader's place itself when a page arrives above
-   (agent/Chat.ts chatAnchor), in every browser; the browser's own scroll
-   anchoring would correct the same move twice. */
-:is(.chat-scroll, .chat-session) {
-  overflow-anchor: none;
 }
 
 /* A compact ask (the Threads panel's foot): tight, small chips, secondary to the list. */

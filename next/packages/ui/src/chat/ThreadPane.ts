@@ -15,6 +15,7 @@ import {
 } from "../domain/chat.ts"
 import { remember, remembered } from "../storage.ts"
 import { Button } from "../ui/Button.ts"
+import { Loading } from "../ui/Loading.ts"
 import { cx } from "../ui/cx.ts"
 import { Prose } from "../ui/Prose.ts"
 import { AskCard } from "./AskCard.ts"
@@ -436,14 +437,14 @@ export const ThreadPane = Html.component({
                 .children(
                   Button(h, {
                     kind: "link",
-                    label: model.loadingEarlier ? "Reading…" : "Earlier messages",
+                    label: model.loadingEarlier ? "Loading earlier…" : "Earlier messages",
+                    pending: model.loadingEarlier,
                   })
                     .disabled(model.loadingEarlier)
                     .onMount(WatchTop().pipe(Mount.map(() => ThreadPaneMessage.ReachedTop())))
                     .on("click", ThreadPaneMessage.ClickedEarlier()),
                 ),
-            !model.loaded &&
-              h.li.key("reading").class("empty text-13 text-muted").children("Reading the thread…"),
+            !model.loaded && h.li.key("reading").children(Loading(h, "Loading the thread…")),
             model.loaded &&
               messages.length === 0 &&
               model.pending.length === 0 &&

@@ -102,6 +102,9 @@ export const World = Schema.Struct({
   terminals: Schema.Array(Terminal),
   bots: Schema.Array(Bot),
   botsLoaded: Schema.Boolean,
+  /** Whether lasso has answered for its providers and its projects: until then an empty list means not read yet. */
+  providersLoaded: Schema.optionalKey(Schema.Boolean),
+  projectsLoaded: Schema.optionalKey(Schema.Boolean),
   /** Every bot's threads, for the asks' titles and the palette; a bot's page reads its own. */
   threads: Schema.Array(Thread),
   /** Unread messages per thread. Chat keeps no read marks yet, so this stays empty. */

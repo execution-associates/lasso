@@ -4,6 +4,7 @@ import { Icon } from "../icons.ts"
 import { Schema } from "effect"
 import { Mark, type MarkKind } from "../ui.ts"
 import { kickerClass } from "../ui/Kicker.ts"
+import { Loading } from "../ui/Loading.ts"
 import { Modal } from "../ui/Modal.ts"
 
 export const paletteGroups = [
@@ -139,7 +140,11 @@ const Field = Html.ref("Palette.field", "input")
  */
 export const Palette = Html.component({
   name: "Palette",
-  props: Schema.Struct({ items: Schema.Array(PaletteItem) }),
+  props: Schema.Struct({
+    items: Schema.Array(PaletteItem),
+    /** The fleet has not answered yet: "Nothing is running" would not be true yet. */
+    loading: Schema.optionalKey(Schema.Boolean),
+  }),
   model: Schema.Struct({ query: Schema.String, index: Schema.Number }),
   message: PaletteMessage,
   events: PaletteEvents,
@@ -223,59 +228,61 @@ export const Palette = Html.component({
           .attr("role", "listbox")
           .attr("aria-label", "Results")
           .children(
-            shown.length === 0
-              ? h.li
-                  .class("palette-none px-4 py-6 text-14 text-muted")
-                  .children(
-                    model.query.trim() === ""
-                      ? "Nothing is running."
-                      : `Nothing matches “${model.query.trim()}”.`,
-                  )
-              : shown.flatMap((item, index) => {
-                  const head =
-                    item.group !== group
-                      ? [
-                          h.li
-                            .class("palette-group px-4 pb-1 pt-4", kickerClass)
-                            .attr("role", "presentation")
-                            .children(item.group),
-                        ]
-                      : []
-                  group = item.group
-                  const on = index === model.index
-                  return [
-                    ...head,
-                    h.li
-                      .id(h.id(`r${index}`))
-                      .class(
-                        "palette-item grid min-w-0 cursor-pointer grid-row-bare items-center gap-x-3 px-4 py-2",
-                        on && "palette-item-on bg-accent-tint",
-                      )
-                      .attr("role", "option")
-                      .attr("aria-selected", on ? "true" : "false")
-                      .on("pointermove", PaletteMessage.HoveredItem({ index }))
-                      .on("click", PaletteMessage.ClickedItem({ id: item.id }))
-                      .children(
-                        item.mark !== undefined
-                          ? Mark(h, item.mark as MarkKind)
-                          : h.span.attr("aria-hidden", "true"),
-                        h.span
-                          .class("palette-label truncate-1 text-14 font-medium text-strong")
-                          .children(Highlighted(h, item.label, model.query)),
-                        h.span
-                          .class(
-                            "palette-meta justify-self-end font-mono text-11 text-muted whitespace-nowrap",
-                          )
-                          .children(item.meta ?? ""),
-                        item.hint !== "" &&
+            shown.length === 0 && h.props.loading === true && model.query.trim() === ""
+              ? h.li.class("palette-none px-4 py-6").children(Loading(h, "Loading the agents…"))
+              : shown.length === 0
+                ? h.li
+                    .class("palette-none px-4 py-6 text-14 text-muted")
+                    .children(
+                      model.query.trim() === ""
+                        ? "Nothing is running."
+                        : `Nothing matches “${model.query.trim()}”.`,
+                    )
+                : shown.flatMap((item, index) => {
+                    const head =
+                      item.group !== group
+                        ? [
+                            h.li
+                              .class("palette-group px-4 pb-1 pt-4", kickerClass)
+                              .attr("role", "presentation")
+                              .children(item.group),
+                          ]
+                        : []
+                    group = item.group
+                    const on = index === model.index
+                    return [
+                      ...head,
+                      h.li
+                        .id(h.id(`r${index}`))
+                        .class(
+                          "palette-item grid min-w-0 cursor-pointer grid-row-bare items-center gap-x-3 px-4 py-2",
+                          on && "palette-item-on bg-accent-tint",
+                        )
+                        .attr("role", "option")
+                        .attr("aria-selected", on ? "true" : "false")
+                        .on("pointermove", PaletteMessage.HoveredItem({ index }))
+                        .on("click", PaletteMessage.ClickedItem({ id: item.id }))
+                        .children(
+                          item.mark !== undefined
+                            ? Mark(h, item.mark as MarkKind)
+                            : h.span.attr("aria-hidden", "true"),
+                          h.span
+                            .class("palette-label truncate-1 text-14 font-medium text-strong")
+                            .children(Highlighted(h, item.label, model.query)),
                           h.span
                             .class(
-                              "palette-hint col-start-2 col-span-2 truncate-1 text-12 text-muted",
+                              "palette-meta justify-self-end font-mono text-11 text-muted whitespace-nowrap",
                             )
-                            .children(item.hint),
-                      ),
-                  ]
-                }),
+                            .children(item.meta ?? ""),
+                          item.hint !== "" &&
+                            h.span
+                              .class(
+                                "palette-hint col-start-2 col-span-2 truncate-1 text-12 text-muted",
+                              )
+                              .children(item.hint),
+                        ),
+                    ]
+                  }),
           ),
       ],
     })

@@ -53,7 +53,14 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
     case "appearance":
       return Appearance(h, model)
     case "models":
-      return ModelsSection(h, { props: { providers: world.providers, now: model.now }, onEmit })
+      return ModelsSection(h, {
+        props: {
+          providers: world.providers,
+          providersLoaded: world.providersLoaded === true,
+          now: model.now,
+        },
+        onEmit,
+      })
     case "agents":
       return AgentsSection(h, { props: { providers: world.providers }, onEmit })
     case "machines":

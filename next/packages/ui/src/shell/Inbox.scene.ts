@@ -122,10 +122,17 @@ describe("the Inbox", () => {
       }),
   )
 
-  it.effect("says so when nothing waits", () =>
+  it.effect("says nothing waits only once the fleet has answered", () =>
     Effect.gen(function* () {
       const s = yield* scene([])
       s.click(button("Inbox: nothing waiting"))
+      // The asks are in, the fleet is not yet: waiting, not "nothing".
+      s.expect(Locator.text("Loading what is waiting on you…")).toExist()
+      s.expect(Locator.text("Nothing is waiting on you.")).toBeAbsent()
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({ fleet: { core: "devbox", connected: true, terminals: [] } }),
+      )
       s.expect(Locator.text("Nothing is waiting on you.")).toExist()
     }),
   )

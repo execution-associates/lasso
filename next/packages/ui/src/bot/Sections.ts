@@ -29,6 +29,7 @@ import { codeClass, codeTextClass } from "../ui/Card.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
 import { Intro, Panel } from "../ui/Panel.ts"
+import { Loading } from "../ui/Loading.ts"
 import { List } from "../ui/Row.ts"
 import { Switch } from "../ui/Switch.ts"
 import { Trunc } from "../ui/Table.ts"
@@ -201,7 +202,7 @@ export const BotPeople = Html.component({
                       .children(Mark(h, "running"), "Access app in step"),
               ],
       },
-      model.reading === "reading" && h.p.class(emptyClass).children("Reading…"),
+      model.reading === "reading" && Loading(h, "Loading its people…"),
       model.reading === "absent" && NotYet(h, "Inviting people to a bot"),
       model.reading === "failed" &&
         h.p
@@ -379,7 +380,7 @@ export const BotMcp = Html.component({
         ],
       },
       Intro(h, `${bot} adds and changes these itself, in its folder's .mcp.json.`),
-      model.reading === "reading" && h.p.class(emptyClass).children("Reading…"),
+      model.reading === "reading" && Loading(h, "Loading its MCP servers…"),
       model.reading === "absent" && NotYet(h, "The bot's MCP servers"),
       model.reading === "failed" &&
         h.p
@@ -463,7 +464,7 @@ export const BotSkills = Html.component({
     Panel(
       h,
       { title: "Skills" },
-      model.reading === "reading" && h.p.class(emptyClass).children("Reading…"),
+      model.reading === "reading" && Loading(h, "Loading its skills…"),
       model.reading === "absent" && NotYet(h, "The bot's skills"),
       model.reading === "failed" &&
         h.p
@@ -820,7 +821,7 @@ export const BotEnv = Html.component({
           "Stored with fnox in the bot's folder",
           ...(providers.length > 0 ? [Sep(h), `provider: ${providers.join(", ")}`] : []),
         ),
-      model.reading === "reading" && h.p.class(emptyClass).children("Reading…"),
+      model.reading === "reading" && Loading(h, "Loading its environment…"),
       model.reading === "absent" && NotYet(h, "The bot's environment"),
       model.error !== null && h.p.class(errorClass).attr("role", "alert").children(model.error),
       form !== null && form.original === "" && EnvFormView(form),

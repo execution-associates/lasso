@@ -19,6 +19,7 @@ import { AgentCard, AskCard } from "../now/Cards.ts"
 import { Badge } from "../ui/Badge.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { Kicker } from "../ui/Kicker.ts"
+import { Loading } from "../ui/Loading.ts"
 import { Modal } from "../ui/Modal.ts"
 
 /**
@@ -75,6 +76,8 @@ export const InboxButton = (h: Html.H<AppMessage>, count: number) =>
 export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
   const all = waiting(model.world)
   const count = all.length
+  // Agents' questions come with the fleet, bots' asks from chat: empty is said only once both have answered.
+  const loading = !model.world.fleetLoaded || model.world.chat === "unknown"
   const at = Math.min(model.focusCard, Math.max(0, count - 1))
   return Modal(h, {
     key: "inbox",
@@ -93,44 +96,48 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
               .children(`${at + 1} of ${count}`),
           dialog.close(h.button.class("inbox-close", buttonClass("quiet"))).children("Close"),
         ),
-      count === 0
+      count === 0 && loading
         ? h.div
-            .class("inbox-empty flex flex-col items-center gap-3 px-4 py-8 text-center")
-            .children(
-              h.p
-                .class("flex items-center gap-2 text-16 text-strong")
-                .children(Icon(h, "check"), "Nothing is waiting on you."),
-              h.p
-                .class("text-13 text-muted")
-                .children("Questions from agents and asks from bots land here."),
-            )
-        : // The strip: Embla moves the inner row; a vertical drag still scrolls a card.
-          h.div
-            .class("inbox-slide carousel min-h-0 flex-1 overflow-hidden overscroll-x-none")
-            .attr("aria-roledescription", "carousel")
-            .onMount(
-              InboxCarousel({ index: at }).pipe(Mount.map((to) => AppMessage.WentInbox({ to }))),
-            )
-            .children(
-              h.div.class("inbox-strip flex h-full items-start touch-pan-y").children(
-                all.map((one, index) =>
-                  h.div
-                    .key(keyOf(one))
-                    .class(
-                      "inbox-card flex max-h-full min-w-0 flex-none basis-full flex-col overflow-y-auto p-4",
-                    )
-                    .attr("role", "group")
-                    .attr("aria-roledescription", "card")
-                    .attr("aria-label", `${index + 1} of ${count}`)
-                    .attr("aria-hidden", index === at ? undefined : "true")
-                    .children(
-                      one.kind === "agent"
-                        ? AgentCard(h, model, one.terminal, index === at)
-                        : AskCard(h, model, one.ask, true, index === at),
-                    ),
+            .class("inbox-loading px-4 py-8")
+            .children(Loading(h, "Loading what is waiting on you…", { center: true }))
+        : count === 0
+          ? h.div
+              .class("inbox-empty flex flex-col items-center gap-3 px-4 py-8 text-center")
+              .children(
+                h.p
+                  .class("flex items-center gap-2 text-16 text-strong")
+                  .children(Icon(h, "check"), "Nothing is waiting on you."),
+                h.p
+                  .class("text-13 text-muted")
+                  .children("Questions from agents and asks from bots land here."),
+              )
+          : // The strip: Embla moves the inner row; a vertical drag still scrolls a card.
+            h.div
+              .class("inbox-slide carousel min-h-0 flex-1 overflow-hidden overscroll-x-none")
+              .attr("aria-roledescription", "carousel")
+              .onMount(
+                InboxCarousel({ index: at }).pipe(Mount.map((to) => AppMessage.WentInbox({ to }))),
+              )
+              .children(
+                h.div.class("inbox-strip flex h-full items-start touch-pan-y").children(
+                  all.map((one, index) =>
+                    h.div
+                      .key(keyOf(one))
+                      .class(
+                        "inbox-card flex max-h-full min-w-0 flex-none basis-full flex-col overflow-y-auto p-4",
+                      )
+                      .attr("role", "group")
+                      .attr("aria-roledescription", "card")
+                      .attr("aria-label", `${index + 1} of ${count}`)
+                      .attr("aria-hidden", index === at ? undefined : "true")
+                      .children(
+                        one.kind === "agent"
+                          ? AgentCard(h, model, one.terminal, index === at)
+                          : AskCard(h, model, one.ask, true, index === at),
+                      ),
+                  ),
                 ),
               ),
-            ),
       count > 0 &&
         h.div
           .class(

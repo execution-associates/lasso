@@ -3,10 +3,10 @@ import { Html } from "@effect/ui/html"
 import { Provider } from "@lasso/protocol"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
+import { Failed as FailedRead, Skeleton } from "../ui/Loading.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { SettingsPart, SettingsSectionEvents } from "./events.ts"
 import { Fallbacks, FallbacksPanel } from "./FallbacksPanel.ts"
-import { Empty, ErrorLine } from "./parts.ts"
 import { ProfilesSection } from "./ProfilesSection.ts"
 import { ClaudeApiPanel } from "./ClaudeApiPanel.ts"
 import { ProvidersPanel } from "./ProvidersPanel.ts"
@@ -21,6 +21,7 @@ export const poolOf = (providers: ReadonlyArray<Provider>): ReadonlyArray<string
   )
 
 export const ModelsSectionMessage = UiSchema.TaggedEnum({
+  ClickedRetry: {},
   SucceededLoadFallbacks: { fallbacks: Fallbacks },
   FailedLoadFallbacks: { reason: Schema.String },
   SavedFallbacks: { fallbacks: Fallbacks },
@@ -56,7 +57,12 @@ const relay = {
  */
 export const ModelsSection = Html.component({
   name: "ModelsSection",
-  props: Schema.Struct({ providers: Schema.Array(Provider), now: Schema.Number }),
+  props: Schema.Struct({
+    providers: Schema.Array(Provider),
+    /** Whether lasso has answered for the providers yet (absent: it has). */
+    providersLoaded: Schema.optionalKey(Schema.Boolean),
+    now: Schema.Number,
+  }),
   model: Schema.Struct({
     fallbacks: Schema.NullOr(Fallbacks),
     error: Schema.NullOr(Schema.String),
@@ -67,6 +73,7 @@ export const ModelsSection = Html.component({
 }).make({
   init: ($) => $.set({ fallbacks: null, error: null }).run(LoadFallbacks.make()),
   update: {
+    ClickedRetry: ($) => $.evolve({ error: null }).run(LoadFallbacks.make()),
     SucceededLoadFallbacks: ($, { fallbacks }) => $.evolve({ fallbacks, error: null }),
     FailedLoadFallbacks: ($, { reason }) => $.evolve({ error: reason }),
     SavedFallbacks: ($, { fallbacks }) =>
@@ -82,7 +89,10 @@ export const ModelsSection = Html.component({
     const chains = model.fallbacks?.chains ?? {}
     return PanelStack(
       h,
-      ProvidersPanel(h, { props: { providers }, onEmit: relay }),
+      ProvidersPanel(h, {
+        props: { providers, loaded: h.props.providersLoaded !== false },
+        onEmit: relay,
+      }),
       ClaudeApiPanel(h, { props: {}, onEmit: { Noticed: relay.Noticed } }),
       ProfilesSection(h, { props: { providers }, onEmit: relay }),
       SubagentsPanel(h, { props: { models, chains }, onEmit: relay }),
@@ -90,7 +100,9 @@ export const ModelsSection = Html.component({
         ? Panel(
             h,
             { title: "Fallbacks", hook: "fallbacks" },
-            model.error !== null ? ErrorLine(h, model.error) : Empty(h, "Reading the fallbacks…"),
+            model.error !== null
+              ? FailedRead(h, model.error, M.ClickedRetry())
+              : Skeleton(h, { label: "Loading the fallbacks…", rows: 2 }),
           )
         : FallbacksPanel(h, {
             props: { fallbacks: model.fallbacks, models, now },

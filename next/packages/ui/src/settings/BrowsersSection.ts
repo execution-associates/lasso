@@ -7,6 +7,7 @@ import { Switch } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
+import { Failed as FailedRead, Skeleton } from "../ui/Loading.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { Table, Trunc } from "../ui/Table.ts"
@@ -427,6 +428,7 @@ export const BrowsersSection = Html.component({
             Button(h, {
               kind: "primary",
               type: "submit",
+              pending: model.busy,
               label: model.busy ? "Saving…" : model.editing === "new" ? "Add browser" : "Save",
             }),
             Button(h, { kind: "quiet", label: "Cancel" }).on("click", M.ClickedCancel()),
@@ -442,9 +444,13 @@ export const BrowsersSection = Html.component({
           description:
             "Chromiums for agents and bots: launched by lasso with a profile of its own, or a remote one at its DevTools address.",
         },
-        model.error !== null && ErrorLine(h, model.error),
-        model.browsers === null && model.error === null
-          ? Empty(h, "Reading the browsers…")
+        model.browsers === null
+          ? model.error !== null
+            ? FailedRead(h, model.error, M.Ticked())
+            : Skeleton(h, { label: "Loading the browsers…", rows: 3 })
+          : model.error !== null && ErrorLine(h, model.error),
+        model.browsers === null
+          ? false
           : browsers.length === 0
             ? Empty(h, "No browsers yet.")
             : Table(h, {

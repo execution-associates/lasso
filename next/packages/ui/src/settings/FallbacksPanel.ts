@@ -372,6 +372,7 @@ export const FallbacksPanel = Html.component({
             Button(h, {
               kind: "primary",
               type: "submit",
+              pending: model.busy,
               label: model.busy ? "Saving…" : "Save fallbacks",
             }),
             Button(h, { kind: "quiet", label: "Cancel" }).on("click", M.ClickedCancel()),

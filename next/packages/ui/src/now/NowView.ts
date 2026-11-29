@@ -20,6 +20,7 @@ import { agentRoute, href } from "../routes.ts"
 import { countWord, Mark, MoreButton, NewAgentButton } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
 import { HeaderBar, headerBandClass } from "../ui/HeaderBar.ts"
+import { Skeleton } from "../ui/Loading.ts"
 import { List, Row } from "../ui/Row.ts"
 
 /** A count in a sentence, set apart from its words. */
@@ -138,6 +139,8 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const busy = working(world)
   const idle = quiet(world, model.seen)
   const count = blocked.length
+  // Until the fleet has answered once, nothing is known to need the person: no count, no "No agents yet".
+  const loading = !world.fleetLoaded
   const focus = Math.min(model.focusCard, Math.max(0, count - 1))
   return h.div.class("view view-now ground flex min-h-full min-w-0 flex-col").children(
     // On a phone Now gets an app bar, for its "+".
@@ -160,41 +163,46 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
               .attr("role", "heading")
               .attr("aria-level", "1")
               .children(
-                count === 0
-                  ? [h.b.class("font-bold").children("Nothing"), " needs you."]
-                  : [
-                      h.b.class("font-bold").children(countWord(count)),
-                      count === 1 ? " thing needs you." : " things need you.",
-                    ],
+                loading
+                  ? "Now"
+                  : count === 0
+                    ? [h.b.class("font-bold").children("Nothing"), " needs you."]
+                    : [
+                        h.b.class("font-bold").children(countWord(count)),
+                        count === 1 ? " thing needs you." : " things need you.",
+                      ],
               ),
-            h.p
-              .class("now-sub truncate-1 flex-1 text-13 text-muted max-md:w-full")
-              .children(
-                h.span
-                  .class("now-sub-long max-lg:hidden")
-                  .children(
-                    Figure(h, busy.length),
-                    " working, ",
-                    Figure(h, done.length),
-                    " done since you looked, ",
-                    Figure(h, idle.length),
-                    " quiet",
-                  ),
-                h.span
-                  .class("now-sub-short hidden max-lg:inline")
-                  .attr("aria-hidden", "true")
-                  .children(
-                    Figure(h, busy.length),
-                    " working · ",
-                    Figure(h, done.length),
-                    " done · ",
-                    Figure(h, idle.length),
-                    " quiet",
-                  ),
-              ),
+            !loading &&
+              h.p
+                .class("now-sub truncate-1 flex-1 text-13 text-muted max-md:w-full")
+                .children(
+                  h.span
+                    .class("now-sub-long max-lg:hidden")
+                    .children(
+                      Figure(h, busy.length),
+                      " working, ",
+                      Figure(h, done.length),
+                      " done since you looked, ",
+                      Figure(h, idle.length),
+                      " quiet",
+                    ),
+                  h.span
+                    .class("now-sub-short hidden max-lg:inline")
+                    .attr("aria-hidden", "true")
+                    .children(
+                      Figure(h, busy.length),
+                      " working · ",
+                      Figure(h, done.length),
+                      " done · ",
+                      Figure(h, idle.length),
+                      " quiet",
+                    ),
+                ),
           ),
       ),
     h.div.class("now flex w-full max-w-page min-w-0 flex-col gap-4 px-page pt-4 pb-6").children(
+      loading &&
+        Skeleton(h, { label: "Loading the agents…", rows: 4, row: "card", key: "loading" }),
       count > 0 &&
         h.section
           .class("cards grid grid-cols-1 items-start gap-3 lg:grid-cols-2")
@@ -244,7 +252,8 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
           ],
           rows: model.quietOpen ? idle.map((terminal) => Line(h, model, terminal, false)) : null,
         }),
-      count === 0 &&
+      !loading &&
+        count === 0 &&
         done.length + busy.length + idle.length === 0 &&
         h.p
           .class("empty max-w-prose text-14 text-muted")
