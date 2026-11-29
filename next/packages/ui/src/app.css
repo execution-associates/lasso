@@ -660,6 +660,21 @@
   height: auto;
 }
 
+/* A compact ask (the Threads panel's foot): tight, small chips, secondary to the list. */
+.ask-compact {
+  gap: 0.375rem;
+  padding: 0.5rem 0.625rem;
+}
+.ask-compact .card-choices {
+  gap: 0.375rem;
+}
+.ask-compact :is(.chip, button.chip) {
+  min-height: 0;
+  height: 1.5rem;
+  padding-inline: 0.5rem;
+  font-size: 12px;
+}
+
 /* In the threads' narrow asks carousel an ask's own-words answer takes a
    line of its own, as wide as the card, rather than the width it keeps elsewhere. */
 .threads-asks .own {

@@ -17,6 +17,7 @@ export const AskCardMessage = UiSchema.TaggedEnum({
   SubmittedOther: {},
   ClickedDrop: {},
   ClickedOpenThread: {},
+  ClickedAnswer: {},
   SucceededOpenThread: { bot: Schema.String, thread: Schema.String },
   FailedOpenThread: { reason: Schema.String },
   ClickedUndo: {},
@@ -114,6 +115,12 @@ const AskCardProps = Schema.Struct({
   linked: Schema.Boolean,
   /** The thread the card is drawn in, if any: in the ask's own thread it offers no way there. */
   here: Schema.optionalKey(Schema.String),
+  /**
+   * A dense card for a strip beside something primary (the Threads panel's
+   * foot): its tag and time, the question in two lines that opens its thread,
+   * small options, and its own words behind Answer….
+   */
+  compact: Schema.optionalKey(Schema.Boolean),
 })
 
 const AskCardModel = Schema.Struct({
@@ -123,6 +130,8 @@ const AskCardModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   /** The time, while a drop can still be undone; the line goes when it cannot. */
   now: Schema.Number,
+  /** A compact card's own-words field is open. */
+  answering: Schema.Boolean,
 })
 
 const digits = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const
@@ -150,7 +159,7 @@ export const AskCard = Html.component({
   events: AskCardEvents,
   restore: false,
 }).make({
-  init: ($) => $.set({ other: "", busy: false, error: null, now: 0 }),
+  init: ($) => $.set({ other: "", busy: false, error: null, now: 0, answering: false }),
   update: {
     ClickedOption: ($, { choice }) =>
       $.model.busy
@@ -177,6 +186,7 @@ export const AskCard = Html.component({
       $.model.busy
         ? $.model
         : $.evolve({ busy: true, error: null }).run(DropAsk.make({ id: $.props.ask.id })),
+    ClickedAnswer: ($) => $.evolve({ answering: (open) => !open }),
     ClickedOpenThread: ($) =>
       $.model.busy
         ? $.model
@@ -235,28 +245,35 @@ export const AskCard = Html.component({
         )
     }
     const who = linked ? ask.bot : `${ask.bot} asks`
+    const compact = h.props.compact === true
     return h.article
-      .class(cardClass(keyed, !linked))
+      .class(cardClass(keyed, !linked), compact && "ask-compact")
       .attr("aria-label", `${kindLabel[ask.category]} from ${ask.bot}: ${ask.question}`)
       .children(
         h.header.class("card-head flex h-6 min-w-0 items-center gap-2").children(
           Mark(h, "needs-you"),
           Tag(h, kindLabel[ask.category], { hook: "tag tag-kind", tone: "accent" }),
-          linked
-            ? h.a
-                .class(
-                  "card-who group/who flex min-w-0 flex-1 items-baseline gap-2 no-underline whitespace-nowrap",
-                )
-                .attr("href", href(askRoute(ask)))
-                .attr("title", `Open ${ask.bot}'s session`)
-                .children(
-                  h.span
-                    .class("card-who-name truncate-1 text-13 text-ink group-hover/who:text-accent")
-                    .children(who),
-                )
-            : h.span
-                .class("card-who flex min-w-0 flex-1")
-                .children(h.span.class("card-who-name truncate-1 text-13 text-ink").children(who)),
+          compact
+            ? h.span.class("min-w-0 flex-1")
+            : linked
+              ? h.a
+                  .class(
+                    "card-who group/who flex min-w-0 flex-1 items-baseline gap-2 no-underline whitespace-nowrap",
+                  )
+                  .attr("href", href(askRoute(ask)))
+                  .attr("title", `Open ${ask.bot}'s session`)
+                  .children(
+                    h.span
+                      .class(
+                        "card-who-name truncate-1 text-13 text-ink group-hover/who:text-accent",
+                      )
+                      .children(who),
+                  )
+              : h.span
+                  .class("card-who flex min-w-0 flex-1")
+                  .children(
+                    h.span.class("card-who-name truncate-1 text-13 text-ink").children(who),
+                  ),
           h.span
             .class("card-age font-mono text-11 text-muted whitespace-nowrap")
             .attr("title", ask.deadline === undefined ? "Asked at" : "Asked at, and until")
@@ -265,11 +282,22 @@ export const AskCard = Html.component({
               ask.deadline !== undefined && ` · until ${timeOf(ask.deadline)}`,
             ),
         ),
-        CardTitle(h, ask.question),
-        ask.why !== undefined && CardDetail(h, ask.why),
+        compact
+          ? // The question opens its own thread, where it reads in full.
+            h.button
+              .class(
+                "ask-question line-clamp-2 cursor-pointer text-left text-13 font-medium text-strong hover:text-accent",
+              )
+              .attr("type", "button")
+              .attr("title", ask.question)
+              .disabled(model.busy)
+              .on("click", AskCardMessage.ClickedOpenThread())
+              .children(ask.question)
+          : CardTitle(h, ask.question),
+        !compact && ask.why !== undefined && CardDetail(h, ask.why),
         // The session's own words about the tool call: shown as text, in a
         // block that renders nothing.
-        ...(ask.permission === undefined
+        ...(ask.permission === undefined || compact
           ? []
           : [
               CardDetail(h, ask.permission.tool_name),
@@ -302,7 +330,15 @@ export const AskCard = Html.component({
                 option.label,
               ),
           ),
+          compact &&
+            ask.allow_other &&
+            !model.answering &&
+            Button(h, { kind: "link", label: "Answer…", hook: "ask-answer" }).on(
+              "click",
+              AskCardMessage.ClickedAnswer(),
+            ),
           ask.allow_other &&
+            (!compact || model.answering) &&
             h.form
               .class("own flex min-w-wrap flex-1 items-center gap-2")
               .on("submit", AskCardMessage.SubmittedOther(), { preventDefault: true })
