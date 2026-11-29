@@ -1143,7 +1143,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ...machineField,
         seconds: optional(
           S.Number.annotate({
-            description: "How long to wait at most (default 120, at most 600).",
+            description:
+              "How long to wait at most (default 45, at most 50, so no client gives up on the call first); call again to wait longer.",
           }),
         ),
         timeout_ms: optional(S.Number.annotate({ description: "The same, in milliseconds." })),
@@ -1152,7 +1153,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async ({ agent, machine, seconds, timeout_ms }) => {
         const address = find(agent, machine).address
         const asked = seconds ?? (timeout_ms === undefined ? undefined : timeout_ms / 1000)
-        const limit = Math.min(Math.max(Math.trunc(asked ?? 120) || 120, 1), 600)
+        const limit = Math.min(Math.max(Math.trunc(asked ?? 45) || 45, 1), 50)
         // herdr-core owns the status, a new agent's first turn included.
         const waited = await call<{ status?: string; reason?: string }>("terminal.wait", {
           terminal: address,
