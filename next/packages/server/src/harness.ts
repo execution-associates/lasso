@@ -15,6 +15,8 @@ export interface Harness {
   readonly aliases: Readonly<Record<string, string>>
   readonly planMode: boolean
   readonly advisor: boolean
+  /** omp's model presets on that machine (its config.yml modelPresets), in config order. */
+  readonly presets: ReadonlyArray<string>
 }
 
 /**
@@ -55,6 +57,7 @@ export const claudeHarness: Harness = {
   aliases: {},
   planMode: false,
   advisor: false,
+  presets: [],
 }
 
 /** The omp harness, its models from the host's omp config when there is one. */
@@ -69,6 +72,7 @@ export const ompHarness = (config: string | undefined): Harness => {
     aliases: models.length > 0 ? aliases : {},
     planMode: true,
     advisor: true,
+    presets: config === undefined ? [] : ompPresetNames(config),
   }
 }
 
@@ -140,6 +144,83 @@ export const ompRoleModels = (
   }
   return { models: [...Object.keys(aliases), ...models], aliases }
 }
+
+const parseYaml = (text: string | undefined): Yaml | undefined => {
+  if (text === undefined || text.trim() === "") return undefined
+  try {
+    const parsed: unknown = Bun.YAML.parse(text)
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Yaml)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const isMapping = (value: unknown): value is Yaml =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+
+/**
+ * The model presets an omp config.yml defines, in config order: omp's named
+ * snapshots of every role assignment plus a thinking level (`/modelpreset
+ * save`). A null entry (how a higher layer hides one) is not a preset.
+ */
+export const ompPresetNames = (text: string | undefined): ReadonlyArray<string> =>
+  mapping(parseYaml(text)?.modelPresets)
+    .filter(([, preset]) => isMapping(preset))
+    .map(([name]) => name)
+
+/**
+ * A preset as config-overlay keys, as today's lasso applies one (omppresets.go):
+ * omp has no launch flag for a preset and `/modelpreset switch` WRITES the
+ * person's config, so the preset rides this run's `--config` overlay instead.
+ * It carries the preset's roles verbatim, a null for every role the global or
+ * project config assigns and the preset leaves out (what a switch clears; a
+ * null in an overlay is omp's "unset"), and its thinking level. A preset is
+ * resolved whole from the project config first, then the global one, never
+ * merged across them. `--model` and `--thinking` still win for the main
+ * session. Throws when neither defines it, naming the ones that exist.
+ */
+export const ompPresetOverlay = (
+  name: string,
+  global: string | undefined,
+  project?: string | undefined,
+): Yaml => {
+  const layers = [parseYaml(project), parseYaml(global)]
+  const preset = layers
+    .map((layer) => layer?.modelPresets)
+    .map((presets) => (isMapping(presets) ? presets[name] : undefined))
+    .find(isMapping)
+  if (preset === undefined) {
+    const defined = [...new Set([...ompPresetNames(project), ...ompPresetNames(global)])]
+    throw new Error(
+      defined.length === 0
+        ? `omp model preset ${name} not found: that machine's omp config defines no presets`
+        : `omp model preset ${name} not found (defined there: ${defined.join(", ")})`,
+    )
+  }
+  const roles: Record<string, string | null> = {}
+  for (const [role, selector] of mapping(preset.modelRoles)) {
+    if (typeof selector === "string" && selector.trim() !== "") roles[role] = selector
+  }
+  for (const layer of [...layers].reverse()) {
+    for (const [role] of mapping(layer?.modelRoles)) if (!(role in roles)) roles[role] = null
+  }
+  const thinking = preset.defaultThinkingLevel
+  return {
+    ...(Object.keys(roles).length > 0 ? { modelRoles: roles } : {}),
+    ...(typeof thinking === "string" && thinking.trim() !== ""
+      ? { defaultThinkingLevel: thinking }
+      : {}),
+  }
+}
+
+/**
+ * One run's overlay as text: YAML's flow form (JSON is YAML), so a selector a
+ * block scalar would misread (`@slow`, a bare `null`) is always quoted.
+ */
+export const ompOverlayText = (keys: Yaml, what: string): string =>
+  `# lasso's omp overlay for this run: ${what}.\n${JSON.stringify(keys, null, 2)}\n`
 
 /** The plan-mode overlay: omp has no flag for it, so `--config` merges this over the user's config for one run. */
 export const ompPlanOverlay = `# lasso's omp overlay: start this session in plan mode (enabled gates defaultOnStartup).

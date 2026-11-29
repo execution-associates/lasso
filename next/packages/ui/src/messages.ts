@@ -196,6 +196,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
     model: Schema.String,
     effort: Schema.String,
+    preset: Schema.String,
     planMode: Schema.Boolean,
     autoTitle: Schema.NullOr(Schema.Boolean),
     named: Schema.Boolean,

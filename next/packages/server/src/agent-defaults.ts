@@ -26,6 +26,8 @@ export interface AgentDefaults {
   /** omp's model and thinking level picked last. */
   readonly ompModel?: string
   readonly ompEffort?: string
+  /** omp's model preset picked last; the dialog drops it when that machine has no such preset. */
+  readonly ompPreset?: string
   /** Claude Code's model and thinking effort picked last (`--model`, `--effort`). */
   readonly claudeModel?: string
   readonly claudeEffort?: string
@@ -42,6 +44,7 @@ export interface DefaultsChange {
   readonly harness?: "claude" | "omp" | "claude-sdk" | null
   readonly ompModel?: string | null
   readonly ompEffort?: string | null
+  readonly ompPreset?: string | null
   readonly claudeModel?: string | null
   readonly claudeEffort?: string | null
   readonly extraArgs?: string | null
@@ -109,6 +112,7 @@ export class AgentDefaultsStore {
         harness === "claude" || harness === "omp" || harness === "claude-sdk" ? harness : undefined,
       ompModel: text(raw.ompModel),
       ompEffort: text(raw.ompEffort),
+      ompPreset: text(raw.ompPreset),
       claudeModel: text(raw.claudeModel),
       claudeEffort: text(raw.claudeEffort),
       extraArgs: text(raw.extraArgs),

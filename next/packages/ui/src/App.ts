@@ -1760,6 +1760,9 @@ export const App = Html.component({
                   : {
                       ompModel: message.model === "" ? null : message.model,
                       ompEffort: message.effort === "" ? null : message.effort,
+                      ...(message.harness === "omp"
+                        ? { ompPreset: message.preset === "" ? null : message.preset }
+                        : {}),
                     }),
               }),
           ...(git
@@ -1798,6 +1801,7 @@ export const App = Html.component({
             harness: message.harness,
             model: message.model,
             effort: message.effort,
+            preset: message.preset,
             planMode: message.planMode,
             autoTitle: message.autoTitle,
             named: message.named,
