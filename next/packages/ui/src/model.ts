@@ -25,6 +25,8 @@ export const Notice = Schema.Struct({
   undo: Schema.Array(Schema.Number),
   /** An agent the notice can open: "Started <title>" and Open. */
   open: Schema.NullOr(Schema.String),
+  /** A dropped ask its Undo brings back, while chat still lets it. */
+  reopen: Schema.optionalKey(Schema.String),
   error: Schema.Boolean,
 })
 export type Notice = typeof Notice.Type
@@ -138,6 +140,8 @@ export const AppModel = Schema.Struct({
   answered: Schema.Record(Schema.String, Schema.String),
   /** Asks answered here, hidden until chat's word on them arrives. */
   answeredAsks: Schema.Record(Schema.String, Schema.Boolean),
+  /** The ask last dropped here, until when ⌘Z can bring it back (epoch ms). */
+  lastDrop: Schema.NullOr(Schema.Struct({ ask: Schema.String, until: Schema.Number })),
   quietOpen: Schema.Boolean,
   notice: Schema.NullOr(Notice),
   /** Actions held for their Undo, by id. */

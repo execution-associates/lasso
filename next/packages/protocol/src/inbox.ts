@@ -1,0 +1,144 @@
+// The Inbox's membership rule, the one the UI lists and the server's push
+// gate obeys: a notification is sent only for something in the Inbox, and
+// withdrawn when it leaves. Pure, over the terminals, the asks and the bots.
+import { kindLabel, type Terminal } from "./index.ts"
+
+/** What the mark beside a terminal says. */
+export type Attention = "needs-you" | "working" | "done" | "error" | "quiet"
+
+export const attention = (terminal: Terminal): Attention => {
+  switch (terminal.status?.state) {
+    case "blocked":
+      return "needs-you"
+    case "working":
+      return "working"
+    case "done":
+      return "done"
+    case "error":
+      return "error"
+    default:
+      return "quiet"
+  }
+}
+
+export const isBot = (terminal: Terminal): boolean => terminal.labels[kindLabel] === "bot"
+
+/**
+ * The terminal a child was started from, by address: herdr-core's own
+ * parent (an agent's `hc run --bg`), else the label lasso puts on the
+ * splits it starts.
+ */
+export const parentOf = (terminal: Terminal): string | undefined =>
+  terminal.parent ?? terminal.labels["lasso.parent"]
+
+/** What Claude Code's status says while its "trust this folder" dialog is up. */
+export const trustMessage = "trust this folder"
+
+/**
+ * The folder lasso launched a terminal in and vouches for: a worktree it made
+ * (`lasso.checkout`), a bot's own folder or a parked agent's, resumed
+ * (`lasso.trusted`).
+ */
+export const trustedLabel = "lasso.trusted"
+
+/**
+ * Whether lasso answers this terminal's trust dialog itself: it is up, in
+ * the folder lasso launched the terminal in. Such a dialog never notifies.
+ */
+export const lassoAnswersTrust = (terminal: Terminal): boolean =>
+  terminal.live &&
+  terminal.status?.state === "blocked" &&
+  terminal.status.msg === trustMessage &&
+  terminal.cwd !== null &&
+  (terminal.labels["lasso.checkout"] === terminal.cwd ||
+    terminal.labels[trustedLabel] === terminal.cwd)
+
+/** The part of an ask the rule reads. */
+export interface InboxAsk {
+  readonly id: string
+  readonly bot: string
+  readonly state: string
+  readonly category: string
+  readonly created_at: string
+}
+
+/** The part of a bot the rule reads. */
+export interface InboxBot {
+  readonly name: string
+  readonly held: boolean
+  readonly hold?: unknown
+  readonly health?: { readonly down: boolean; readonly since: string | null } | null | undefined
+}
+
+export interface InboxWorld<A extends InboxAsk, B extends InboxBot> {
+  readonly terminals: ReadonlyArray<Terminal>
+  readonly asks: ReadonlyArray<A>
+  readonly bots?: ReadonlyArray<B> | undefined
+}
+
+/** One thing that needs the person: an agent's dialog, a bot's ask, a bot that is down. */
+export type InboxItem<A extends InboxAsk = InboxAsk, B extends InboxBot = InboxBot> =
+  | { readonly kind: "agent"; readonly terminal: Terminal; readonly at: number }
+  | { readonly kind: "ask"; readonly ask: A; readonly at: number }
+  | { readonly kind: "bot"; readonly bot: B; readonly at: number }
+
+/** The notification tag of an item: the one a push carries and the one that closes it. */
+export const inboxTag = (item: InboxItem<InboxAsk, InboxBot>): string =>
+  item.kind === "agent"
+    ? `agent:${item.terminal.address}`
+    : item.kind === "ask"
+      ? `ask:${item.ask.id}`
+      : `bot-alert:${item.bot.name}`
+
+/** The tags a lasso notification may carry, so a page or the gate can tell lasso's own. */
+export const inboxTagPrefixes: ReadonlyArray<string> = ["agent:", "ask:", "bot-alert:"]
+
+const ms = (instant: string | null | undefined): number => {
+  const at = instant ? Date.parse(instant) : Number.NaN
+  return Number.isNaN(at) ? 0 : at
+}
+
+/** Asks about money, people and permissions go ahead of whatever else arrived that minute. */
+export const pressingAsk = (ask: InboxAsk): boolean =>
+  ask.category === "money" || ask.category === "people" || ask.category === "permission"
+
+const minute = 60_000
+
+/**
+ * Everything in the Inbox, the longest wait first: each top-level agent (not
+ * a bot, not a child) blocked on a dialog, each open ask, and each bot whose
+ * outage was alerted and that is neither stopped nor held. Within one
+ * minute, a bot that is down and an ask about money, people or a permission
+ * go first.
+ */
+export const inboxItems = <A extends InboxAsk, B extends InboxBot>(
+  world: InboxWorld<A, B>,
+): ReadonlyArray<InboxItem<A, B>> => {
+  const all: Array<InboxItem<A, B>> = [
+    ...world.terminals
+      .filter(
+        (terminal) =>
+          terminal.live &&
+          !isBot(terminal) &&
+          parentOf(terminal) === undefined &&
+          attention(terminal) === "needs-you",
+      )
+      .map((terminal): InboxItem<A, B> => ({
+        kind: "agent",
+        terminal,
+        at: terminal.statusMs ?? 0,
+      })),
+    ...world.asks
+      .filter((ask) => ask.state === "open")
+      .map((ask): InboxItem<A, B> => ({ kind: "ask", ask, at: ms(ask.created_at) })),
+    ...(world.bots ?? [])
+      .filter((bot) => bot.health?.down === true && !bot.held && !bot.hold)
+      .map((bot): InboxItem<A, B> => ({ kind: "bot", bot, at: ms(bot.health?.since) })),
+  ]
+  const rank = (one: InboxItem<A, B>) =>
+    one.kind === "bot" || (one.kind === "ask" && pressingAsk(one.ask)) ? 0 : 1
+  return all.toSorted(
+    (a, b) =>
+      Math.floor(a.at / minute) - Math.floor(b.at / minute) || rank(a) - rank(b) || a.at - b.at,
+  )
+}

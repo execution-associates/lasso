@@ -555,6 +555,29 @@ export const AnswerAsk = Command.make(
     }),
 )
 
+/** Dismisses an ask without answering it; chat tells the bot only once its undo window is over. */
+export const DropAskNow = Command.make("app/DropAsk", { args: { id: Schema.String } }, ({ id }) =>
+  Effect.promise(async () => {
+    const read = await client.dropAsk(id)
+    return read.ok
+      ? AppMessage.SettledDrop({ ask: read.value })
+      : AppMessage.FailedAsk({ ask: id, reason: read.reason })
+  }),
+)
+
+/** Brings back a dropped ask, while chat still allows it. */
+export const ReopenAskNow = Command.make(
+  "app/ReopenAsk",
+  { args: { id: Schema.String } },
+  ({ id }) =>
+    Effect.promise(async () => {
+      const read = await client.reopenAsk(id)
+      return read.ok
+        ? AppMessage.SettledAsk({ ask: read.value })
+        : AppMessage.Answered({ text: `Not brought back: ${read.reason}`, error: true })
+    }),
+)
+
 // ------------------------------------------------------------ the browser
 
 /** Draws the active theme's texture: the glow pools and the grain tile, as blob URLs for CSS. */

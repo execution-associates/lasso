@@ -8,6 +8,7 @@ import {
   AnswerPermission,
   AnswerQuestion,
   CloseTerminal,
+  DropAskNow,
   Hold,
   LoadAppearance,
   LoadAsks,
@@ -27,6 +28,7 @@ import {
   MarkSeen,
   ParkTerminal,
   RenderTexture,
+  ReopenAskNow,
   StartAgent,
   TrustFolder,
   SaveAgentDefaults,
@@ -130,6 +132,75 @@ describe("the app", () => {
       // Chat answered, so its threads are read too.
       s.resolve(LoadThreads, Component.noop)
       s.expectNone()
+    }),
+  )
+
+  it.effect("x drops the focused ask; the notice's Undo, or ⌘Z, brings it back", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.LoadedAsks({ asks: [ask("a1", 0)], now: 0 }))
+      s.resolve(LoadThreads, Component.noop)
+      s.send(AppMessage.PressedDrop())
+      assert.deepStrictEqual(
+        s.pending.find((run) => run.command.name === DropAskNow.name)?.command.args,
+        { id: "a1" },
+      )
+      // Gone from the Inbox at once, with an Undo at the foot.
+      assert.strictEqual(waiting(shownWorld(s.model)).length, 0)
+      assert.strictEqual(s.model.notice?.reopen, "a1")
+      const until = new Date(Date.now() + 60_000).toISOString()
+      const dropped = ask("a1", 0, { state: "dropped", reopen_until: until, revision: 2 })
+      s.resolve(DropAskNow, AppMessage.SettledDrop({ ask: dropped }))
+      assert.strictEqual(waiting(shownWorld(s.model)).length, 0)
+      assert.strictEqual(s.model.lastDrop?.ask, "a1")
+      s.send(AppMessage.ClickedUndo())
+      assert.deepStrictEqual(
+        s.pending.find((run) => run.command.name === ReopenAskNow.name)?.command.args,
+        { id: "a1" },
+      )
+      s.resolve(ReopenAskNow, AppMessage.SettledAsk({ ask: ask("a1", 0, { revision: 3 }) }))
+      assert.strictEqual(waiting(shownWorld(s.model)).length, 1)
+      // Dropped again, then ⌘Z.
+      s.send(AppMessage.DroppedAsk({ ask: "a1" }))
+      s.resolve(DropAskNow, AppMessage.SettledDrop({ ask: { ...dropped, revision: 4 } }))
+      s.send(AppMessage.PressedUndoDrop())
+      s.expectHas(ReopenAskNow)
+      s.resolve(ReopenAskNow, AppMessage.SettledAsk({ ask: ask("a1", 0, { revision: 5 }) }))
+      assert.strictEqual(waiting(shownWorld(s.model)).length, 1)
+      assert.strictEqual(s.model.lastDrop, null)
+    }),
+  )
+
+  it.effect("a bot that is down is in the Inbox until it is back, stopped or held", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const luna = {
+        name: "luna",
+        folder: "/bots/luna",
+        machine: null,
+        model: null,
+        channel: null,
+        channels: [],
+        args: [],
+        ownMcpOnly: true,
+        profile: null,
+        autostart: true,
+        held: false,
+        terminal: null,
+        status: null,
+        health: { state: "gone", reason: "no terminal", since: null, down: true },
+      }
+      s.send(AppMessage.LoadedBots({ bots: [luna] as never }))
+      assert.deepStrictEqual(
+        waiting(shownWorld(s.model)).map((one) => one.kind),
+        ["bot"],
+      )
+      s.send(
+        AppMessage.LoadedBots({
+          bots: [{ ...luna, hold: { until: null, reason: "migration" } }] as never,
+        }),
+      )
+      assert.strictEqual(waiting(shownWorld(s.model)).length, 0)
     }),
   )
 

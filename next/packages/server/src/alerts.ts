@@ -17,9 +17,11 @@
 //   unknown   herdr-core is not connected: down only after 3 × down_after
 //
 // A hold (hold_until) is a deliberate outage: the supervisor does not relaunch
-// the bot, gone and shell page nobody, a heartbeat pauses its monitor; a bot
-// that is up and deaf still alerts. Only the runner lease's holder evaluates
-// and sends; every lasso on the database reads the stored result.
+// the bot, nothing about it pages anybody, a heartbeat pauses its monitor. A
+// start or restart lasso was asked for (Save & restart, restart_bot, a
+// migration's cutover) is a deliberate outage too, for `restartGraceMs`.
+// Only the runner lease's holder evaluates and sends; every lasso on the
+// database reads the stored result.
 import type { Database } from "bun:sqlite"
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -33,6 +35,8 @@ export interface AlertSettings {
   enabled: boolean
   /** lasso's own push to the admin's devices (kinds bot_down, bot_recovered). */
   push: boolean
+  /** Whether a recovery is pushed too; off, it only closes the down notification and its Inbox card. */
+  push_recovered: boolean
   channels: Array<number>
   down_after: number
   up_after: number
@@ -46,6 +50,7 @@ export interface AlertSettings {
 export const alertDefaults: AlertSettings = {
   enabled: true,
   push: true,
+  push_recovered: false,
   channels: [],
   down_after: 120,
   up_after: 60,
@@ -122,7 +127,13 @@ export function validateSettings(s: AlertSettings): AlertSettings {
     .trim()
     .replace(/\/+$/, "")
   if (base !== "") checkUrl(base)
-  return { ...s, enabled: s.enabled !== false, push: s.push !== false, link_base: base }
+  return {
+    ...s,
+    enabled: s.enabled !== false,
+    push: s.push !== false,
+    push_recovered: s.push_recovered === true,
+    link_base: base,
+  }
 }
 
 const checkNameRule = /^[A-Za-z0-9 _.-]{1,40}$/
@@ -262,6 +273,8 @@ export function holdView(holdUntil: number, reason: string | null, nowMs: number
 
 /** How long a launch may take before the bot is judged. */
 export const startGraceMs = 90_000
+/** A start or restart lasso was asked for is neutral this long, whatever the bot shows meanwhile. */
+export const restartGraceMs = 180_000
 /** A channel whose relay polled within this long hears. */
 export const channelFreshMs = 75_000
 
@@ -367,7 +380,7 @@ export const blankState = (bot: string): AlertState => ({
  * send, if any. A bad state must last down_after before "down"; a down bot
  * must be good for up_after before "recovered". starting is neutral: it
  * neither starts nor clears a window, so a crash loop still pages. A stop or
- * a hold resolves a gone/shell outage at once; a hold never hides a deaf bot.
+ * a hold resolves an outage at once, and nothing about a held bot pages.
  */
 export function stepAlert(
   prev: AlertState,
@@ -382,14 +395,13 @@ export function stepAlert(
   st.state = h.state
   st.reason = h.reason ?? ""
   let bad = false
-  if (h.state === "gone" || h.state === "shell") bad = !held
-  else if (h.state === "deaf") bad = true
+  if (h.state === "gone" || h.state === "shell" || h.state === "deaf") bad = !held
   else if (h.state === "unknown") {
     bad = st.bad_since !== "" && now - parse(st.bad_since) >= 3 * cfg.downAfter
     if (st.bad_since === "") st.bad_since = stamp
   }
   const neutral = h.state === "starting" || (h.state === "unknown" && !bad)
-  const resolved = h.state === "stopped" || (held && (h.state === "gone" || h.state === "shell"))
+  const resolved = h.state === "stopped" || held
 
   if (!st.down) {
     if (bad) {
@@ -961,6 +973,8 @@ export interface AlertDeps {
   launchError: (bot: string) => string | undefined
   /** Whether a launch of the bot is on its way now. */
   launching?: (bot: string) => boolean
+  /** When lasso was last asked to start or restart the bot (not the supervisor's own relaunch), epoch ms. */
+  askedAt?: (bot: string) => number | undefined
   /** The admin's devices: lasso's own push, by kind. */
   push?: (kind: "bot_down" | "bot_recovered", notice: Notice) => Promise<number>
   now?: () => number
@@ -1478,9 +1492,11 @@ export class Alerts {
     s.terminal = terminal !== undefined
     // Between the launches of a crash loop there is no terminal and nothing on its way:
     // that is gone, so a bot that cannot stay up still pages.
+    const asked = this.deps.askedAt?.(r.name)
     s.starting =
       this.deps.launching?.(r.name) === true ||
-      (s.terminal && launched !== undefined && now - launched < startGraceMs)
+      (s.terminal && launched !== undefined && now - launched < startGraceMs) ||
+      (asked !== undefined && now - asked < restartGraceMs)
     s.reporting = terminal?.status != null
     const seen = this.chatSeen(r.name)
     if (seen !== null) s.channelAge = Math.max(0, now - seen)
@@ -1518,7 +1534,15 @@ export class Alerts {
         if (event) {
           this.log(`alerts: ${r.name} ${event} (${h.state}): ${h.reason ?? ""}`)
           const ev = this.eventFor(r, next, event, now, g)
-          if (cfg.enabled && cfg.mode !== "off" && g.push && this.deps.push) {
+          // The admin's devices: a down bot is an Inbox card and its push; a
+          // recovery closes both, and is pushed itself only when asked for.
+          if (
+            cfg.enabled &&
+            cfg.mode !== "off" &&
+            g.push &&
+            this.deps.push &&
+            (event !== "recovered" || g.push_recovered)
+          ) {
             void this.track(
               this.deps
                 .push(event === "recovered" ? "bot_recovered" : "bot_down", noticeOf(ev))

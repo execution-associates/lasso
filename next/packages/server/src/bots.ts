@@ -5,6 +5,7 @@
 import type { Database } from "bun:sqlite"
 import { isAbsolute } from "node:path"
 import type { Bot, BotSpec, Fleet, Terminal } from "@lasso/protocol"
+import { trustedLabel } from "@lasso/protocol"
 import type { BotEnvironment } from "./fnox.ts"
 
 export const botLabel = "lasso.bot"
@@ -146,6 +147,8 @@ export class Bots {
   private readonly errors = new Map<string, string>()
   // One launch per bot at a time: a second asker waits for the first.
   private readonly launching = new Map<string, Promise<string | null>>()
+  /** When lasso was last asked to start each bot (a start, a restart), not the supervisor's own relaunch. */
+  private readonly asked = new Map<string, number>()
   private ticking = false
 
   constructor(
@@ -193,6 +196,11 @@ export class Bots {
   /** When the supervisor or a start last launched the bot, epoch ms. */
   launchedAt(name: string): number | undefined {
     return this.attempts.get(name)?.at
+  }
+
+  /** When lasso was last asked to start or restart the bot, epoch ms: its alerts wait (alerts.ts). */
+  askedAt(name: string): number | undefined {
+    return this.asked.get(name)
   }
 
   /** Whether a launch of the bot is on its way now. */
@@ -289,6 +297,7 @@ export class Bots {
    */
   async restart(name: string): Promise<string | null> {
     const row = this.row(name)
+    this.asked.set(name, this.now())
     this.db.query("UPDATE bots SET held = 1 WHERE name = $name").run({ name })
     const terminal = this.terminalOf(name, row.machine, this.core.fleet())
     if (terminal) await this.core.kill(terminal.address)
@@ -298,6 +307,7 @@ export class Bots {
   /** Starts a bot now and lets the supervisor keep it running again. */
   async start(name: string): Promise<string | null> {
     const row = this.row(name)
+    this.asked.set(name, this.now())
     this.db.query("UPDATE bots SET held = 0 WHERE name = $name").run({ name })
     const inFlight = this.launching.get(name)
     if (inFlight) return inFlight
@@ -452,7 +462,8 @@ export class Bots {
         ...botArgv(spec, resume, await this.core.mod(spec).catch(() => null)),
       ],
       cwd: row.folder,
-      labels: { "lasso.kind": "bot", [botLabel]: row.name },
+      // Its own folder, which lasso vouches for: lasso answers the trust dialog there.
+      labels: { "lasso.kind": "bot", [botLabel]: row.name, [trustedLabel]: row.folder },
     }
     if (machine) params.on = machine
     const browserEnv = await this.core.browsers?.(spec).catch(() => ({}))

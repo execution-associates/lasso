@@ -56,6 +56,7 @@ const HealthCheck = S.Struct({ name: S.String, url: S.String, json_field: option
 const settingsFields = {
   enabled: optional(S.Boolean),
   push: optional(S.Boolean),
+  push_recovered: optional(S.Boolean),
   channels: optional(S.Array(S.Number)),
   down_after: optional(S.Number),
   up_after: optional(S.Number),
@@ -100,7 +101,7 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
     action({
       name: "update_alert_settings",
       description:
-        "Change the defaults for bot alerts; what is not given stays. channels lists the ids of non-heartbeat channels every bot's alerts go to unless the bot says otherwise. down_after: seconds a bot must be down before it alerts (default 120); up_after: seconds it must be back before recovered (60); remind_every: 0 or at least 300; handle_within: how long a chat event may wait (300).",
+        "Change the defaults for bot alerts; what is not given stays. channels lists the ids of non-heartbeat channels every bot's alerts go to unless the bot says otherwise. down_after: seconds a bot must be down before it alerts (default 120); up_after: seconds it must be back before recovered (60); remind_every: 0 or at least 300; handle_within: how long a chat event may wait (300). push: lasso's own push of a bot that is down (also an Inbox card); push_recovered: push its recovery too (off by default: a recovery only closes the down notification).",
       method: "PATCH",
       path: "alerts/settings",
       input: S.Struct(settingsFields),
