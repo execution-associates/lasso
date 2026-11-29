@@ -1079,7 +1079,8 @@ export const Creator = Html.component({
                 ),
               ),
           ),
-        preview !== "" &&
+        git &&
+          preview !== "" &&
           h.p
             .class("creator-preview col-span-2 text-12 text-muted max-md:col-span-1")
             .children(
@@ -1258,7 +1259,11 @@ export const Creator = Html.component({
                 !terminal &&
                   h.select
                     .id(h.id("machine"))
-                    .class(fieldClass("creator-machine w-auto max-w-field"))
+                    // Its own width beside Advanced; the whole line on a phone.
+                    .class(
+                      fieldClass("creator-machine max-w-field").replace(" w-full ", " w-auto "),
+                      "max-md:w-full max-md:max-w-none",
+                    )
                     .attr("aria-label", "Machine")
                     .on("change", ({ value }) => CreatorMessage.PickedMachine({ value }))
                     .children(
