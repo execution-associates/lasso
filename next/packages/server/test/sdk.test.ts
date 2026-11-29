@@ -11,7 +11,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 const { prepareSdkAgent, readSdkEvents, sdkDir, sendSdk, SdkUnreachable } =
   await import("../src/sdk/agents.ts")
-const { Inbox, renderPlain } = await import("../src/sdk/runner.ts")
+const { Inbox, renderPlain, statusReport } = await import("../src/sdk/runner.ts")
 const { lassoSpend, organizationSpend, readCredits } = await import("../src/sdk/credits.ts")
 const { cycleEnd, cycleStart, defaultClaudeApi } = await import("../src/sdk/settings.ts")
 
@@ -63,6 +63,15 @@ test("the terminal shows the reply as it streams, and the tools it calls", () =>
       event({ type: "content_block_delta", delta: { type: "text_delta", text: "x" } }, "t1"),
     ),
   ).toBe("")
+})
+
+test("the runner tells herdr-core its status over OSC 7501, its message one base64 line", () => {
+  expect(statusReport("working")).toBe("\x1b]7501;state=working:app=lasso-sdk\x1b\\")
+  expect(statusReport("idle", "  ")).toBe("\x1b]7501;state=idle:app=lasso-sdk\x1b\\")
+  const report = statusReport("error", "Rate limited\nretry later")
+  const msg = /:msg=([^\x1b]+)\x1b/.exec(report)?.[1] ?? ""
+  expect(report.startsWith("\x1b]7501;state=error:app=lasso-sdk:msg=")).toBe(true)
+  expect(Buffer.from(msg, "base64").toString("utf8")).toBe("Rate limited")
 })
 
 test("events are read from an offset, whole lines only", async () => {

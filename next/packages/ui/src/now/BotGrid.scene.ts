@@ -4,8 +4,9 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import type { Bot } from "@lasso/protocol"
+import type { Bot, Terminal } from "@lasso/protocol"
 import { App } from "../App.ts"
+import { tileState } from "./BotGrid.ts"
 import {
   LoadAppearance,
   LoadAsks,
@@ -62,7 +63,10 @@ const fleet = {
   connected: true,
   terminals: [
     botTerminal("jessica", "t1"),
-    botTerminal("eba", "t2", terminal("t2")),
+    botTerminal("eba", "t2", {
+      ...terminal("t2"),
+      status: { state: "idle", kind: null, msg: null },
+    }),
     botTerminal("flaco", "t3", working("t3")),
     botTerminal("ledger", "t4"),
   ],
@@ -125,6 +129,22 @@ describe("Now's bots", () => {
       // A stopped bot reads as off, as the rail draws it.
       s.expect(tile("fitty · stopped")).toHaveAttribute("class", /bot-tile-off/)
       assert.notInclude(s.all(tile("eba · idle"))[0]?.attrs?.class ?? "", "bot-tile-off")
+    }),
+  )
+
+  it.effect("a running bot's line is herdr-core's word for its terminal, never lasso's guess", () =>
+    Effect.sync(() => {
+      const world = (status: Terminal["status"]) => ({
+        terminals: [botTerminal("eba", "t2", { ...terminal("t2"), status })],
+        asks: [],
+      })
+      const eba = spec("eba", { terminal: "t2" })
+      const word = (status: Terminal["status"]) => tileState(world(status), eba).text
+      assert.strictEqual(word({ state: "done", kind: null, msg: null }), "done")
+      assert.strictEqual(word({ state: "idle", kind: null, msg: null }), "idle")
+      assert.strictEqual(word({ state: "error", kind: null, msg: "boom" }), "error")
+      // Nothing reported yet: it runs, and lasso does not call it idle.
+      assert.strictEqual(word(null), "running")
     }),
   )
 

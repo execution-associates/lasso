@@ -53,10 +53,18 @@ const trustMessage = "trust this folder"
 const machineName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
 /**
+ * Whether herdr-core's status message (`answer: <question> (a · b)`) is about
+ * this question: the dialog's text is herdr-core's, and a transcript's
+ * questions only add the rest of that same dialog.
+ */
+export const asksOnScreen = (msg: string, text: string): boolean =>
+  parseQuestion(msg)?.text === text || msg.startsWith(`answer: ${text} (`)
+
+/**
  * The questions of the dialog a terminal is blocked on: as the fleet already
  * knows them, else read from its transcript now, else the one question its
- * status carries. The transcript's are used only when their first question
- * is the one on screen.
+ * status carries. The transcript's are used only when herdr-core's status
+ * names their first question.
  */
 export async function dialogQuestions(
   deps: Pick<TerminalDeps, "transcripts" | "annotate">,
@@ -71,7 +79,7 @@ export async function dialogQuestions(
   const read = session
     ? await deps.transcripts.pendingQuestions(session).catch(() => undefined)
     : undefined
-  if (read && (!shown || read[0]?.text === shown.text)) {
+  if (read && read[0] !== undefined && asksOnScreen(msg, read[0].text)) {
     deps.annotate?.(terminal.address, msg, read)
     return read
   }
@@ -311,7 +319,8 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         const sdkId = found.labels["lasso.sdk"]
         if (sdkId) {
           await reachSdk(() => sendSdk(sdkId, { type: "user", text }))
-          return { ok: true, status: "working", started: true }
+          // The runner reports its turn to herdr-core; until it has, its status is what herdr-core said.
+          return { ok: true, status: found.status?.state ?? null, started: true }
         }
         if (found.status?.state === "blocked") {
           throw new ActionError("it is waiting on a dialog; answer that first", 409)
@@ -355,12 +364,13 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       run: async ({ address }) => {
         const found = find(address)
         if (!found?.live) throw new ActionError("no such terminal", 404)
+        // Whether it works is herdr-core's word, an SDK agent's too (its runner reports it).
+        if (found.status?.state !== "working") throw new ActionError("it is not working", 409)
         const sdkId = found.labels["lasso.sdk"]
         if (sdkId) {
           await reachSdk(() => sendSdk(sdkId, { type: "interrupt" }))
           return { ok: true, outcome: "stopped" }
         }
-        if (found.status?.state !== "working") throw new ActionError("it is not working", 409)
         const done = await call<{ outcome?: string }>("terminal.interrupt", {
           terminal: address,
           timeout: 5,
