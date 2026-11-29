@@ -10,7 +10,9 @@
 // A log is read line by line, a page at a time, never as a byte window: a
 // record can carry a pasted image as base64 many megabytes long. Each string
 // past `stringCap` is cut to a prefix, a data URL to its scheme, so a page
-// stays small whatever the session pasted.
+// stays small whatever the session pasted. An image block loses its bytes
+// but keeps `lasso_image` (`<session>:<line>:<n>`, its line and its place
+// among that line's images), by which `image` hands its bytes over alone.
 import { homedir } from "node:os"
 import { join } from "node:path"
 import type { DialogQuestion } from "@lasso/protocol"
@@ -89,6 +91,63 @@ export function elide(value: unknown, cap = stringCap): unknown {
     return out
   }
   return value
+}
+
+type Json = Record<string, unknown>
+const isJson = (value: unknown): value is Json =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** A base64 image block, as Claude Code records one (a paste, or a tool's screenshot). */
+const isImageBlock = (value: Json): value is Json & { source: Json & { data: string } } =>
+  value.type === "image" &&
+  isJson(value.source) &&
+  value.source.type === "base64" &&
+  typeof value.source.data === "string"
+
+/**
+ * Every image block a line's records hold, in one fixed order (depth first),
+ * so the n-th is the same whether marked for a page or looked up for its bytes.
+ */
+function walkImages(value: unknown, visit: (block: Json) => unknown): unknown {
+  if (Array.isArray(value)) return value.map((one) => walkImages(one, visit))
+  if (!isJson(value)) return value
+  if (isImageBlock(value)) return visit(value)
+  const out: Json = {}
+  for (const [key, one] of Object.entries(value)) out[key] = walkImages(one, visit)
+  return out
+}
+
+/** A line's records with each image block's bytes cut and the block marked `lasso_image: <at>:<n>`. */
+export function markImages(records: ReadonlyArray<unknown>, at: string): ReadonlyArray<unknown> {
+  let n = 0
+  return records.map((record) =>
+    walkImages(record, (block) => ({
+      ...block,
+      source: { ...(block.source as Json), data: "…" },
+      lasso_image: `${at}:${n++}`,
+    })),
+  )
+}
+
+/** The n-th image of a line's records: its claimed type and base64, or undefined. */
+export function imageOf(
+  records: ReadonlyArray<unknown>,
+  n: number,
+): { mediaType: string; data: string } | undefined {
+  let seen = 0
+  let found: { mediaType: string; data: string } | undefined
+  for (const record of records)
+    walkImages(record, (block) => {
+      if (seen++ === n && isImageBlock(block)) {
+        const mediaType = block.source.media_type
+        found = {
+          mediaType: typeof mediaType === "string" ? mediaType : "",
+          data: block.source.data,
+        }
+      }
+      return block
+    })
+  return found
 }
 
 interface FileRead {
@@ -279,12 +338,16 @@ export class Transcripts {
       const line = text.slice(from, end)
       from = end + 1
       if (bytes > 0 && bytes + line.length > pageBytes) break
+      const number = next
       next += 1
       if (line.trim() === "") continue
       try {
         const parsed: unknown = JSON.parse(line)
         // An omp session's records are read as Claude Code's, which the chat renders.
-        for (const one of session.kind === "omp" ? ompToClaude(parsed) : [parsed]) {
+        for (const one of markImages(
+          session.kind === "omp" ? ompToClaude(parsed) : [parsed],
+          at(number),
+        )) {
           const record = elide(one)
           bytes += Math.min(line.length, JSON.stringify(record).length)
           records.push(record)
@@ -304,9 +367,10 @@ export class Transcripts {
       if (raw.trim() !== "") {
         try {
           const value: unknown = JSON.parse(raw)
-          const records = (session.kind === "omp" ? ompToClaude(value) : [value]).map((one) =>
-            elide(one),
-          )
+          const records = markImages(
+            session.kind === "omp" ? ompToClaude(value) : [value],
+            `${session.id}:${line}`,
+          ).map((one) => elide(one))
           parsed.push({
             line,
             records,
@@ -402,6 +466,29 @@ export class Transcripts {
       more: false,
       older: from > 1 ? at(from) : null,
     }
+  }
+
+  /**
+   * The bytes of one image a page marked (`<session>:<line>:<n>`), read from
+   * its line alone; undefined when the ref is of another session, the line is
+   * not whole JSON (or past herdr-core's 8 MB read), or holds no such image.
+   */
+  async image(
+    session: Session,
+    ref: string,
+  ): Promise<{ mediaType: string; data: string } | undefined> {
+    const match = /^([A-Za-z0-9_-]{1,128}):(\d{1,9}):(\d{1,4})$/.exec(ref)
+    if (!match || match[1] !== session.id) return undefined
+    const file = await this.read(session, Number(match[2]), 1).catch(() => undefined)
+    if (!file) return undefined
+    const end = file.text.indexOf("\n")
+    let value: unknown
+    try {
+      value = JSON.parse(end < 0 ? file.text : file.text.slice(0, end))
+    } catch {
+      return undefined
+    }
+    return imageOf(session.kind === "omp" ? ompToClaude(value) : [value], Number(match[3]))
   }
 
   /**

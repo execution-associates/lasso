@@ -192,6 +192,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledAgentView: { id: Schema.String, view: Schema.Literals(["chat", "terminal"]) },
   PressedAgentView: {},
   ToggledChatItem: { key: Schema.String },
+  OpenedChatImage: { src: Schema.String },
+  ClosedChatImage: {},
   SentChat: { id: Schema.String },
   InterruptedAgent: { id: Schema.String },
   AttachedPath: { id: Schema.String },

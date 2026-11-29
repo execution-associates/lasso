@@ -117,6 +117,7 @@ import {
 } from "./model.ts"
 import { emptyLive, foldSdkEvents } from "./domain/sdk.ts"
 import { chatOfRecords } from "./domain/transcript.ts"
+import { transcriptImageSrc } from "./client.ts"
 import { ChatView, chatInput } from "./agent/Chat.ts"
 import { currentQuestion, cardRefs } from "./now/Cards.ts"
 import { Creator } from "./now/Creator.ts"
@@ -545,6 +546,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   drafts: {},
   agentView: {},
   chatOpen: {},
+  chatImage: null,
   files: {},
   picks: {},
   answered: {},
@@ -1792,6 +1794,10 @@ export const App = Html.component({
           },
         })
       }
+      case "OpenedChatImage":
+        return $.set({ ...model, chatImage: message.src })
+      case "ClosedChatImage":
+        return $.set({ ...model, chatImage: null })
       case "ToggledChatItem":
         return $.set({
           ...model,
@@ -1889,7 +1895,9 @@ export const App = Html.component({
               [message.address]: {
                 state: "present",
                 records,
-                events: chatOfRecords(records, cwd),
+                events: chatOfRecords(records, cwd, (ref) =>
+                  transcriptImageSrc(message.address, ref),
+                ),
                 cursor: message.cursor,
                 older,
               },
@@ -1922,7 +1930,9 @@ export const App = Html.component({
               [message.address]: {
                 ...held,
                 records,
-                events: chatOfRecords(records, cwd),
+                events: chatOfRecords(records, cwd, (ref) =>
+                  transcriptImageSrc(message.address, ref),
+                ),
                 older: message.older,
                 loadingOlder: false,
               },
@@ -2761,6 +2771,29 @@ export const App = Html.component({
               Dismissed: () => AppMessage.DismissedPalette(),
             },
           }),
+        Modal(h, {
+          key: "chat-image",
+          open: model.chatImage !== null,
+          onClose: AppMessage.ClosedChatImage(),
+          popupClass: "chat-image-full relative w-auto max-w-[min(96vw,1600px)] p-2",
+          content: (dialog) =>
+            model.chatImage === null
+              ? []
+              : [
+                  dialog.title(h.h2.class("sr-only")).children("Image"),
+                  h.img
+                    .class("block max-h-[88dvh] max-w-full object-contain")
+                    .attr("src", model.chatImage)
+                    .attr("alt", "Image from the chat"),
+                  dialog
+                    .close(
+                      h.button.class(
+                        "chat-image-close absolute top-2 right-2 rounded-input bg-surface-deep/80 px-2 py-1 text-12 text-strong",
+                      ),
+                    )
+                    .children("Close"),
+                ],
+        }),
         Modal(h, {
           key: "rename",
           open: renaming !== undefined && model.renaming?.inline !== true,

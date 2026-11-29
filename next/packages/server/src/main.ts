@@ -9,7 +9,7 @@ import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
 import { actionTools, chatTools, serveAction } from "./actions.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
-import { dialogQuestions } from "./api-terminals.ts"
+import { dialogQuestions, terminalSession } from "./api-terminals.ts"
 import { Access, publicHostname } from "./cloudflare.ts"
 import { Bots } from "./bots.ts"
 import { BrowserManager, BrowserStore, BrowserTokens } from "./browsers.ts"
@@ -30,6 +30,7 @@ import { AdminPush, AgentNotices } from "./push.ts"
 import { ProvisionError, type ProvisionSettings, toolsPath } from "./provision.ts"
 import { serveAvatar } from "./avatar.ts"
 import { servePasteFile } from "./paste.ts"
+import { serveTranscriptImage } from "./transcript-image.ts"
 import { localFolder, packFolder, remoteFolder } from "./folder.ts"
 import { readModels, writeAgents } from "./models.ts"
 import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
@@ -543,6 +544,25 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (role === "bots") return new Response("not found", { status: 404 })
       // A file pasted or dropped into a terminal or the new-agent prompt (paste.ts).
       if (url.pathname === "/api/paste-file") return servePasteFile(request, url, { call })
+      // One image of a chat, by the ref its transcript page carries (transcript-image.ts).
+      const imaged = /^\/api\/(terminals|parked)\/([^/]+)\/transcript\/image$/.exec(url.pathname)
+      if (imaged && request.method === "GET") {
+        let which: string
+        try {
+          which = decodeURIComponent(imaged[2]!)
+        } catch {
+          return new Response("not found", { status: 404 })
+        }
+        return serveTranscriptImage(
+          url,
+          async () => {
+            if (imaged[1] === "parked") return parkedAgents.sessionOf(Number(which))
+            const terminal = fleet.snapshot().terminals.find((one) => one.address === which)
+            return terminal ? terminalSession(transcripts, terminal) : undefined
+          },
+          transcripts,
+        )
+      }
       // A bot's picture: raw bytes in and out, never JSON (avatar.ts).
       const pictured = /^\/api\/bots\/([^/]+)\/avatar$/.exec(url.pathname)
       if (pictured) {

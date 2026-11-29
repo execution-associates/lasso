@@ -96,6 +96,8 @@ export const AppModel = Schema.Struct({
   agentView: Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
   /** Open disclosures in a chat (thinking, tool calls, runs, tasks, the todo dock), by `<agent>:<event>`. */
   chatOpen: Schema.Record(Schema.String, Schema.Boolean),
+  /** The chat image open full size, by its URL; null when none is. */
+  chatImage: Schema.NullOr(Schema.String),
   /** The file each agent's Changes pane shows. */
   files: Schema.Record(Schema.String, Schema.String),
   /** Picks in a dialog of several questions, by `<agent>:<question>`. */

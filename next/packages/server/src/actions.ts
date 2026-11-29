@@ -72,6 +72,10 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
   { path: "chat/stream", why: "chat's live stream of events" },
   { path: "chat/attachments", why: "a file's bytes, up or down" },
   { path: "paste-file", why: "a pasted or dropped file's bytes in, its path out" },
+  {
+    path: "terminals/:address/transcript/image",
+    why: "one image of a chat, as bytes (also parked/:id/transcript/image)",
+  },
 ]
 
 export const fields = <F extends Schema.Struct.Fields>(f: F) => Schema.Struct(f)

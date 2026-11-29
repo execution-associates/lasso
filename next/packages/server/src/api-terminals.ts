@@ -19,7 +19,7 @@ import { nameable, trivialCommand } from "./naming.ts"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { readSdkEvents, sdkSpec, SdkUnreachable, sdkState, sendSdk } from "./sdk/agents.ts"
-import { machineOf, projectSlug, type Transcripts } from "./transcript.ts"
+import { machineOf, projectSlug, type Session, type Transcripts } from "./transcript.ts"
 
 export interface TerminalDeps {
   readonly fleet: () => Fleet
@@ -79,30 +79,29 @@ export async function dialogQuestions(
   return [{ header: "", text: shown.text, options: shown.options, multi: false }]
 }
 
+/** The session a terminal's chat reads: an SDK agent's is its runner's (its foreground is the runner, not claude). */
+export async function terminalSession(
+  transcripts: Transcripts,
+  terminal: Terminal,
+): Promise<Session | undefined> {
+  const sdkId = terminal.labels["lasso.sdk"]
+  if (!sdkId) return transcripts.session(terminal.address)
+  const state = await sdkState(sdkId)
+  const spec = await sdkSpec(sdkId)
+  if (!state?.sessionId || !spec) return undefined
+  return {
+    id: state.sessionId,
+    path: join(homedir(), ".claude", "projects", projectSlug(spec.cwd), `${state.sessionId}.jsonl`),
+    machine: null,
+  }
+}
+
 export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> {
   const { call, fleet } = deps
   const find = (address: string) => fleet().terminals.find((one) => one.address === address)
   const modPanes = deps.modPanes ?? new ModPanes()
 
-  /** An SDK agent's session is the runner's (its terminal's foreground is the runner, not claude). */
-  const sessionOf = async (terminal: Terminal) => {
-    const sdkId = terminal.labels["lasso.sdk"]
-    if (!sdkId) return deps.transcripts.session(terminal.address)
-    const state = await sdkState(sdkId)
-    const spec = await sdkSpec(sdkId)
-    if (!state?.sessionId || !spec) return undefined
-    return {
-      id: state.sessionId,
-      path: join(
-        homedir(),
-        ".claude",
-        "projects",
-        projectSlug(spec.cwd),
-        `${state.sessionId}.jsonl`,
-      ),
-      machine: null,
-    }
-  }
+  const sessionOf = (terminal: Terminal) => terminalSession(deps.transcripts, terminal)
 
   const reachSdk = async (send: () => Promise<void>) => {
     try {

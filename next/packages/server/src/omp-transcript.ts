@@ -72,7 +72,12 @@ const userBlocks = (content: unknown): Array<Json> =>
       return [
         {
           type: "image",
-          source: { type: "base64", media_type: str(block.mimeType) ?? "image/png", data: "…" },
+          // The bytes stay: the page cuts them, keeping a ref the chat fetches them by.
+          source: {
+            type: "base64",
+            media_type: str(block.mimeType) ?? "image/png",
+            data: str(block.data) ?? "",
+          },
         },
       ]
     return []
