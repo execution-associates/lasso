@@ -528,10 +528,15 @@ test("the agent tools keep their arguments and bounds", async () => {
   expect(vague.text).toContain("names 2 projects")
   expect((await tool("create_agent", { project: "missing", prompt: "x" })).error).toBe(true)
   expect((await tool("create_agent", { project: "lasso" })).error).toBe(true)
-  expect((await tool("send_agent", { agent: "t1", message: "hi" })).text).toBe(
-    "sent; the agent is working",
-  )
-  expect((await tool("read_agent", { agent: "t1", lines: 9999 })).text).toBe("screen")
+  expect((await tool("send_agent", { agent: "t1", message: "hi" })).json()).toMatchObject({
+    sent: true,
+    agent: "t1",
+    status: "working",
+  })
+  expect((await tool("read_agent", { agent: "t1", lines: 9999 })).json()).toMatchObject({
+    agent: "t1",
+    text: "screen",
+  })
   expect(calls.at(-1)).toBe('terminal.read {"terminal":"t1","lines":400}')
   expect((await tool("list_agents")).json()[0]).toMatchObject({ address: "t1", project: "lasso" })
   expect((await tool("list_projects")).json().projects.length).toBe(3)
@@ -1022,4 +1027,70 @@ test("resume_agent brings a finished agent back in its folder, staying as a shel
   expect(w.calls.some((one) => one.startsWith("terminal.kill"))).toBe(false)
   w.terminals.push(terminal("t4", { live: false, labels: { "lasso.kind": "terminal" } }))
   expect((await w.http("POST", "agents/resume", { agent: "t4" })).status).toBe(400)
+})
+
+// ---- the voice workflow's names ------------------------------------------------
+
+test("agents are found as a person names them, by today's lasso's argument names too", async () => {
+  const { tool, terminals, calls } = world()
+  terminals.push(
+    terminal("t2", { title: "Hello from scratch", project: "scratch" }),
+    terminal("minime/t3", { title: "Hello on the mini", labels: {} }),
+    // Started outside lasso (hc run claude): no labels, still an agent by its program.
+    terminal("t4", { title: "", name: "hcprobe", labels: {}, cwd: "/home/x/hc" }),
+  )
+  const sent = (await tool("send_agent", { to: "the hello from scratch agent", text: "hi" })).json()
+  expect(sent).toMatchObject({ sent: true, agent: "t2" })
+  expect(calls.at(-1)).toContain('"terminal":"t2"')
+  // Two match "hello": refused with both named, until the machine says which.
+  const vague = await tool("read_agent", { to: "hello" })
+  expect(vague.error).toBe(true)
+  expect(vague.text).toContain("t2")
+  expect(vague.text).toContain("minime/t3")
+  expect((await tool("read_agent", { to: "hello", host: "minime" })).json().agent).toBe("minime/t3")
+  expect((await tool("read_agent", { to: "t3", host: "minime" })).json().agent).toBe("minime/t3")
+  const listed = (await tool("list_agents")).json() as Array<{ address: string; kind: string }>
+  expect(listed.find((one) => one.address === "t4")?.kind).toBe("agent")
+  expect((await tool("list_agents", { host: "minime" })).json().length).toBe(1)
+  expect((await tool("close_agent", { agent_id: "hcprobe" })).json()).toMatchObject({
+    closed: "t4",
+  })
+  expect(calls).toContain('terminal.kill {"terminal":"t4"}')
+  expect((await tool("close_agent", { to: "nothing like this" })).error).toBe(true)
+})
+
+test("create_agent takes host, repo and type scratch, and names a scratch folder itself", async () => {
+  const { tool, runs } = world()
+  const was = process.env.HOME
+  process.env.HOME = mkdtempSync(join(tmpdir(), "lasso-scratch-home-"))
+  try {
+    const made = (
+      await tool("create_agent", { type: "scratch", host: "local", prompt: "Say hello" })
+    ).json()
+    expect(made.checkout).toMatch(/\/scratch\/say-hello-[a-z0-9]{1,4}$/)
+    // This machine by its own name is no other machine.
+    expect(runs.at(-1)?.on).toBeUndefined()
+    expect(
+      (await tool("create_agent", { repo: "exa/lasso", prompt: "x", checkout: "none" })).json(),
+    ).toMatchObject({ checkout: "/p/exa/lasso" })
+    const remote = await tool("create_agent", {
+      type: "scratch",
+      cwd: "hello",
+      host: "minime",
+      prompt: "hi",
+    })
+    expect(remote.error).toBe(false)
+    expect(runs.at(-1)?.on).toBe("minime")
+  } finally {
+    process.env.HOME = was
+  }
+})
+
+test("a tool's other argument names are in its schema, typed as the ones they stand for", () => {
+  const { tools } = world()
+  const send = tools.find((one) => one.name === "send_agent")!.inputSchema as {
+    properties: Record<string, { type?: string; description?: string }>
+  }
+  expect(send.properties.to).toMatchObject({ type: "string", description: "The same as agent." })
+  expect(send.properties.text?.description).toBe("The same as message.")
 })

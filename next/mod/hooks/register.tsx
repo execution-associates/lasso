@@ -410,7 +410,50 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
     })
     .catch(() => {})
   await $.tool.register(OPEN_FILE).catch(() => {})
+  await $.tool.register(CLOSE_SELF).catch(() => {})
   return next(e)
+}
+
+// close_self: the agent ends itself, as lasso's close_agent ends any agent.
+const CLOSE_SELF = {
+  name: "close_self",
+  description:
+    'Close yourself when your work is done and you were asked to: lasso ends your session and removes your terminal, as close_agent does (your worktree is removed only when it holds nothing unmerged). Nothing after this call runs. Without lasso, `hc kill "$HC_TERMINAL_ID" && hc rm "$HC_TERMINAL_ID"` in a shell does the same.',
+  inputSchema: { type: "object", properties: {} },
+}
+
+/** The address of the terminal this session runs in, from herdr-core's environment. */
+async function ownTerminal($: EngineInterface): Promise<string | null> {
+  const id = ((await $.env.get("HC_TERMINAL_ID").catch(() => "")) || "").trim()
+  return /^t[0-9a-z]+$/.test(id) ? id : null
+}
+
+async function onCloseSelf($: EngineInterface) {
+  const terminal = await ownTerminal($)
+  if (!terminal) {
+    return { deny: "no $HC_TERMINAL_ID here: this session is not in a herdr-core terminal" }
+  }
+  const own = ((await $.env.get("LASSO_URL").catch(() => "")) || "").trim().replace(/\/+$/, "")
+  const base = /^https?:\/\/[^/\s]+$/.test(own)
+    ? own
+    : (lassoBase() ?? DEFAULT_GATEWAY.replace(/\/llm\/?$/, ""))
+  try {
+    const r = await $.http.fetch(`${base}/api/terminals/close`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ agent: terminal }),
+    })
+    if (r.status < 200 || r.status > 299) {
+      return {
+        deny: `lasso did not close ${terminal}: ${r.text || `status ${r.status}`}. In a shell: hc kill "$HC_TERMINAL_ID" && hc rm "$HC_TERMINAL_ID"`,
+      }
+    }
+    return { result: r.text || `Closed ${terminal}.` }
+  } catch (err) {
+    return {
+      deny: `lasso did not answer (${message(err)}). In a shell: hc kill "$HC_TERMINAL_ID" && hc rm "$HC_TERMINAL_ID"`,
+    }
+  }
 }
 
 // open_file: show the person a file in lasso's Files sidebar, as today's lasso's tool does.
@@ -841,4 +884,5 @@ export const register: Register = (on) => {
   on("ui.render", { component: "Pane", plugin: "*" }, onAnyPane)
   on("ui.close", onPaneClose)
   on("tool.run", { tool: "mcp__lasso__open_file" }, onOpenFile)
+  on("tool.run", { tool: "mcp__lasso__close_self" }, onCloseSelf)
 }

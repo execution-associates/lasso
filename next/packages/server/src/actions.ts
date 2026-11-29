@@ -159,10 +159,7 @@ export async function serveAction(
       Object.assign(raw, parsed)
     }
   }
-  for (const [from, to] of Object.entries(found.action.aliases ?? {})) {
-    if (raw[from] !== undefined && raw[to] === undefined) raw[to] = raw[from]
-    delete raw[from]
-  }
+  applyAliases(found.action, raw)
   Object.assign(raw, found.params)
   try {
     const out = await runAction(found.action, raw)
@@ -175,12 +172,34 @@ export async function serveAction(
   }
 }
 
+/**
+ * An action's other names for its arguments (`host` for `machine`, `to` for
+ * `agent`), moved onto the names its schema takes; the schema's own name wins.
+ */
+export function applyAliases(one: LassoAction, raw: Record<string, unknown>): void {
+  for (const [from, to] of Object.entries(one.aliases ?? {})) {
+    if (raw[from] !== undefined && raw[to] === undefined) raw[to] = raw[from]
+    delete raw[from]
+  }
+}
+
 /** A tool input's JSON Schema, closed to unknown properties. */
-export function inputSchema(schema: Schema.Top | undefined): Record<string, unknown> {
+export function inputSchema(
+  schema: Schema.Top | undefined,
+  aliases?: Readonly<Record<string, string>>,
+): Record<string, unknown> {
   if (!schema) return { type: "object", properties: {}, additionalProperties: false }
   const doc = Schema.toJsonSchemaDocument(schema).schema as Record<string, unknown>
   if (doc.type !== "object") return { type: "object", properties: {}, additionalProperties: false }
-  return { ...doc, additionalProperties: false }
+  const properties = { ...(doc.properties as Record<string, Record<string, unknown>> | undefined) }
+  // Each other name is offered as a property of its own, typed as the one it stands for.
+  for (const [from, to] of Object.entries(aliases ?? {})) {
+    const target = properties[to]
+    if (!target || properties[from]) continue
+    const { description: _d, ...shape } = target
+    properties[from] = { ...shape, description: `The same as ${to}.` }
+  }
+  return { ...doc, properties, additionalProperties: false }
 }
 
 const textOf = (out: unknown): string =>
@@ -191,8 +210,12 @@ export function actionTools(actions: ReadonlyArray<LassoAction>): ReadonlyArray<
   return actions.map((one) => ({
     name: one.name,
     description: one.description,
-    inputSchema: inputSchema(one.input),
-    run: async (args) => textOf(await runAction(one, args)),
+    inputSchema: inputSchema(one.input, one.aliases),
+    run: async (args) => {
+      const raw = { ...args }
+      applyAliases(one, raw)
+      return textOf(await runAction(one, raw))
+    },
   }))
 }
 

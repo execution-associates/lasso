@@ -23,6 +23,38 @@ export const attention = (terminal: Terminal): Attention => {
 
 export const isBot = (terminal: Terminal): boolean => terminal.labels[kindLabel] === "bot"
 
+/** The programs that are coding agents, by their process name: Claude Code and Oh My Pi. */
+export const agentPrograms: ReadonlySet<string> = new Set(["claude", "omp"])
+
+/** Login shells: what is in the foreground when nothing else runs. */
+export const shellPrograms: ReadonlySet<string> = new Set([
+  "bash",
+  "zsh",
+  "sh",
+  "fish",
+  "dash",
+  "nu",
+])
+
+/**
+ * A shell or a command rather than an agent: labelled a terminal, or running a
+ * program that is no agent. An agent whose claude has exited to its shell is a
+ * terminal until an agent runs in it again (`claude -c`); only an unknown
+ * program keeps a labelled agent an agent. A terminal started outside lasso
+ * (`hc run claude`) is an agent by its program, labels or none.
+ */
+export const isTerminal = (terminal: Terminal): boolean =>
+  terminal.labels[kindLabel] === "terminal" ||
+  (terminal.program !== null &&
+    !agentPrograms.has(terminal.program) &&
+    // An API-credits agent runs lasso's SDK runner, not claude: an agent until its shell is back.
+    !(terminal.labels["lasso.harness"] === "claude-sdk" && !shellPrograms.has(terminal.program)) &&
+    !isBot(terminal))
+
+/** What a terminal is, by the rule every view lists by. */
+export const terminalKind = (terminal: Terminal): "bot" | "agent" | "terminal" =>
+  isBot(terminal) ? "bot" : isTerminal(terminal) ? "terminal" : "agent"
+
 /**
  * The terminal a child was started from, by address: herdr-core's own
  * parent (an agent's `hc run --bg`), else the label lasso puts on the

@@ -12,6 +12,7 @@ export type NotifyKind =
   | "bot_ask"
   | "bot_down"
   | "bot_recovered"
+  | "agent_notify"
 
 export interface KindDef {
   readonly id: NotifyKind
@@ -69,6 +70,17 @@ export const notifyKinds: ReadonlyArray<KindDef> = [
       "A bot that was down is back. Sent only when Settings › Alerts pushes recoveries; otherwise the down notification just goes.",
     byDefault: true,
     preview: { title: "olivia recovered", body: "Back after 4m." },
+  },
+  {
+    id: "agent_notify",
+    label: "Agent notifications",
+    blurb:
+      "An agent, or Claude on claude.ai, sends you a notification with lasso's notify tool: once, as it was sent.",
+    byDefault: true,
+    preview: {
+      title: "Per-tab host for the file viewer",
+      body: "The migration is green: merge it?",
+    },
   },
 ]
 

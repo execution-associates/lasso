@@ -23,6 +23,8 @@ export const pushKinds = [
   "bot_ask",
   "bot_down",
   "bot_recovered",
+  // An agent or claude.ai asking for the person with the notify tool: sent as asked, never gated.
+  "agent_notify",
 ] as const
 export type PushKind = (typeof pushKinds)[number]
 export type Kinds = Record<PushKind, boolean>
@@ -36,6 +38,7 @@ export const defaultKinds: Kinds = {
   // a recovery only when Settings › Alerts says so).
   bot_down: true,
   bot_recovered: true,
+  agent_notify: true,
 }
 
 export interface PushDevice {
