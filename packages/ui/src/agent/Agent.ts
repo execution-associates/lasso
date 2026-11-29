@@ -1,0 +1,376 @@
+import type { Html } from "@effect/ui/html"
+import type { Changes as FolderChanges, Terminal } from "@lasso/protocol"
+import { UsageStrip } from "../shell/Usage.ts"
+import { type DiffFile, parseDiff } from "../domain/diff.ts"
+import { childrenOf, idOf, machineOf, parkable, projectOf, titleOf } from "../domain/fleet.ts"
+import { AppMessage } from "../messages.ts"
+import { type AppModel, hasClaudeSession, viewOf } from "../model.ts"
+import { agentsRoute, type AgentTab, href } from "../routes.ts"
+import { Bar, MoreButton } from "../ui.ts"
+import { Tag } from "../ui/Badge.ts"
+import { Button, RemoteLink } from "../ui/Button.ts"
+import { Loading } from "../ui/Loading.ts"
+import { ModeMenu } from "../ui/ModeMenu.ts"
+import { agentOverflow } from "../shell/header.ts"
+import { Counts, DiffTable } from "./Chat.ts"
+import { ModPanes } from "./ModPanes.ts"
+import { AgentWork } from "./Splits.ts"
+import { FilesFace } from "../files/FilesFace.ts"
+import { RightSidebar } from "../shell/RightSidebar.ts"
+
+const statusText = {
+  modified: "M",
+  added: "A",
+  deleted: "D",
+  renamed: "R",
+  untracked: "U",
+} as const
+
+/** One changed file with its part of the diff, as text, and its counts. */
+export interface FileChange {
+  readonly path: string
+  readonly status: keyof typeof statusText
+  readonly added: number
+  readonly removed: number
+  readonly diff: string
+}
+
+/** How many diff lines are drawn for one file. */
+const drawnLines = 4000
+
+const textOf = (file: DiffFile | undefined): string =>
+  (file?.lines ?? [])
+    .slice(0, drawnLines)
+    .map((line) =>
+      line.kind === "added"
+        ? `+${line.text}`
+        : line.kind === "removed"
+          ? `-${line.text}`
+          : line.kind === "context"
+            ? ` ${line.text}`
+            : line.text,
+    )
+    .join("\n")
+
+/** The folder's changes file by file: the server's list, each with its share of the diff. */
+export const fileChanges = (changes: FolderChanges): ReadonlyArray<FileChange> => {
+  const diffs = parseDiff(changes.diff)
+  return changes.files.map((file) => {
+    const diff = diffs.find((one) => one.path === file.path)
+    return {
+      path: file.path,
+      status: file.status,
+      added: diff?.lines.filter((line) => line.kind === "added").length ?? 0,
+      removed: diff?.lines.filter((line) => line.kind === "removed").length ?? 0,
+      diff: textOf(diff),
+    }
+  })
+}
+
+/** One file's part of the diff, a line per row, its gutter saying + or − so hue is never the only cue. */
+const Diff = (h: Html.H<AppMessage>, change: FileChange) =>
+  h.div
+    .class("diff min-h-0 flex-1 overflow-auto")
+    .attr("role", "region")
+    .attr("aria-label", `Diff of ${change.path}`)
+    .attr("tabindex", "0")
+    .children(DiffTable(h, change.diff, "−"))
+
+/** The Changes tab: the files the agent changed, and the selected one's diff. */
+export const Changes = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
+  const id = idOf(terminal)
+  const changes = model.world.changes[terminal.address]
+  const empty = (text: string) =>
+    h.div
+      .class("changes-empty px-page py-6")
+      .children(h.p.class("empty text-13 text-muted").children(text))
+  if (!changes)
+    return h.div.class("changes-empty px-page py-6").children(Loading(h, "Loading its changes…"))
+  if (!changes.repository) return empty("Its folder is not in a git repository.")
+  const files = fileChanges(changes)
+  if (files.length === 0) return empty("No changes in its folder.")
+  const picked = files.find((file) => file.path === model.files[id]) ?? files[0]!
+  const added = files.reduce((sum, file) => sum + file.added, 0)
+  const removed = files.reduce((sum, file) => sum + file.removed, 0)
+  return h.div.class("changes flex min-h-0 flex-1 flex-col bg-plate").children(
+    h.div.class("changes-files max-h-1/3 flex-none overflow-auto border-b border-line").children(
+      h.div
+        .class("changes-summary flex items-center gap-3 border-b border-line px-page py-2")
+        .children(
+          h.span
+            .class("label font-label text-11 tracking-label text-muted")
+            .children(`${files.length} files`),
+          Counts(h, added, removed, "−"),
+          changes.branch !== null
+            ? Tag(h, changes.branch, { hook: "tag tag-quiet" }).class("ml-auto")
+            : false,
+        ),
+      h.ul
+        .class("files")
+        .attr("role", "listbox")
+        .attr("aria-label", "Changed files")
+        .children(
+          files.map((file) =>
+            h.li.key(file.path).children(
+              h.button
+                .class(
+                  "file flex w-full cursor-pointer items-baseline gap-3 border-b border-line px-page py-2 text-left font-mono text-12",
+                  file.path === picked.path
+                    ? "file-on bg-here text-strong"
+                    : "text-ink hover:bg-hover",
+                )
+                .attr("type", "button")
+                .attr("role", "option")
+                .attr("aria-selected", file.path === picked.path ? "true" : "false")
+                .on("click", AppMessage.PickedFile({ id, path: file.path }))
+                .children(
+                  h.span
+                    .class("file-status w-2 flex-none text-muted")
+                    .attr("title", file.status)
+                    .children(statusText[file.status]),
+                  h.span
+                    .class("file-path min-w-0 flex-1 wrap-anywhere")
+                    .children(
+                      h.span
+                        .class("file-dir text-muted")
+                        .children(
+                          file.path.includes("/")
+                            ? file.path.slice(0, file.path.lastIndexOf("/") + 1)
+                            : "",
+                        ),
+                      file.path.slice(file.path.lastIndexOf("/") + 1),
+                    ),
+                  h.span
+                    .class("file-counts flex flex-none gap-2")
+                    .children(Counts(h, file.added, file.removed, "−")),
+                ),
+            ),
+          ),
+        ),
+    ),
+    h.div.class("changes-diff flex min-h-0 flex-1 flex-col bg-stage").children(
+      h.div
+        .class(
+          "changes-diff-head flex items-center gap-2 border-b border-line px-page py-2 text-strong",
+        )
+        .children(
+          h.span.class("mono min-w-0 flex-1 font-mono text-12 wrap-anywhere").children(picked.path),
+          terminal.cwd &&
+            Button(h, { kind: "link", label: "Open in Files", hook: "changes-open-file" }).on(
+              "click",
+              AppMessage.OpenedChangeInFiles({
+                path: picked.path.startsWith("/")
+                  ? picked.path
+                  : `${terminal.cwd.replace(/\/$/, "")}/${picked.path}`,
+              }),
+            ),
+        ),
+      Diff(h, picked),
+    ),
+  )
+}
+
+/**
+ * An agent's page is its terminal. The header is one row: title, where it
+ * runs, a "Changes" toggle and the menu. The changes open beside the
+ * terminal where there is room (a container query), else in its place.
+ */
+export const AgentView = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  terminal: Terminal,
+  _tab: AgentTab,
+) => {
+  const id = idOf(terminal)
+  const folder = model.world.changes[terminal.address]
+  const machine = machineOf(terminal.address) ?? (model.world.core || "this machine")
+  const branch = terminal.labels["lasso.branch"] ?? folder?.branch ?? undefined
+  const kids = childrenOf(model.world, terminal.address).length
+  const meta = [projectOf(terminal).split(" · ")[0] ?? "", ...(branch ? [branch] : []), machine]
+  // Where a split's terminals go, as AgentWork places them: the icon draws that.
+  const chosen = model.splits[id]?.orientation
+  const beside = chosen === undefined ? model.atLeast1024 : chosen === "beside"
+  // The sidebar on screen: a phone's only while asked for, a desktop's as kept.
+  const shownSidebar = model.narrow ? model.sidebarPhone : model.sidebar.open
+  // What of the header's group folds into its ⋯ at this width.
+  const folded = agentOverflow(model, terminal)
+  return h.div.class("view view-work view-agent ground flex h-full min-h-0 flex-col").children(
+    Bar(h, {
+      title: titleOf(terminal),
+      meta,
+      back: model.narrow ? { href: href(agentsRoute), label: "Agents" } : null,
+      // Its title renames it: a double or right click, edited in place.
+      rename: {
+        start: AppMessage.StartedRename({ id }),
+        editing:
+          model.renaming?.inline === true && model.renaming.id === id
+            ? {
+                draft: model.renaming.draft,
+                typed: (text) => AppMessage.TypedRename({ text }),
+                save: AppMessage.SubmittedRename(),
+                cancel: AppMessage.CancelledRename(),
+              }
+            : null,
+      },
+      controls: [
+        // A phone has the Chat only, so nothing to choose.
+        !model.narrow &&
+          hasClaudeSession(terminal) &&
+          ModeMenu(h, {
+            key: `mode-${id}`,
+            props: {
+              label: "Show",
+              current: viewOf(model, terminal),
+              items: [
+                { value: "chat", label: "Chat" },
+                { value: "terminal", label: "Terminal" },
+              ],
+            },
+            onEmit: {
+              Chose: ({ value }) =>
+                AppMessage.ToggledAgentView({ id, view: value === "chat" ? "chat" : "terminal" }),
+            },
+          }),
+        !model.narrow &&
+          !folded.includes("split") &&
+          Button(h, {
+            // With terminals open it carries their count like Changes does.
+            kind: kids > 0 ? "secondary" : "icon",
+            icon: beside ? "beside" : "below",
+            hook: "toggle split-toggle",
+            ariaLabel: kids > 0 ? `Split, ${kids} open` : "Split",
+            ...(kids > 0 ? { label: String(kids) } : {}),
+          })
+            .attr("aria-keyshortcuts", "Meta+D Control+D")
+            .attr(
+              "title",
+              `Split: a terminal ${beside ? "beside" : "below"} · right-click for more`,
+            )
+            .on("click", AppMessage.ClickedSplit({ id }))
+            .on(
+              "contextmenu",
+              ({ x, y }) => AppMessage.OpenedMenu({ target: `split:${id}`, x, y }),
+              {
+                preventDefault: true,
+              },
+            ),
+        // The sidebar's toggle is the footer's; a phone, with no footer toggle, keeps one here.
+        model.narrow &&
+          Button(h, {
+            kind: "icon",
+            icon: "threads",
+            hook: "toggle sidebar-toggle",
+            ariaLabel: shownSidebar ? "Hide the sidebar" : "Show the sidebar",
+            pressed: shownSidebar,
+          })
+            .attr("aria-keyshortcuts", "Meta+Backslash Control+Backslash")
+            .attr("title", `${shownSidebar ? "Hide" : "Show"} the files (⌘\\)`)
+            .on("click", AppMessage.ToggledSidebar()),
+        // Remote control on: the session's own page on claude.ai.
+        typeof model.remote[terminal.address] === "string" &&
+          !folded.includes("remote") &&
+          RemoteLink(h, model.remote[terminal.address]!),
+        parkable(terminal) &&
+          !folded.includes("park") &&
+          Button(h, { kind: "icon", icon: "park", hook: "agent-park", ariaLabel: "Park" })
+            .attr("title", "Mark done: end its terminal, keep its conversation to resume later")
+            .on("click", AppMessage.ChoseMenu({ target: `agent:${id}`, id: "park" })),
+        !folded.includes("close") &&
+          Button(h, { kind: "icon", icon: "close-agent", hook: "agent-close", ariaLabel: "Close" })
+            .attr("title", "Close")
+            .on("click", AppMessage.ChoseMenu({ target: `agent:${id}`, id: "close" })),
+        // The ⋯ only when the group did not fit, holding just what folded.
+        folded.length > 0 &&
+          MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) =>
+            // Its own target: a row's right click on this same agent opens the row's menu.
+            AppMessage.OpenedMenu({ target: `agentf:${id}`, x, y }),
+          ),
+      ],
+    }),
+    // A phone's usage bar under the header, on the chat.
+    model.narrow && viewOf(model, terminal) === "chat" && UsageStrip(h, model),
+    // Other mods' panes, mirrored by the lasso mod, above the chat (the terminal draws its own).
+    viewOf(model, terminal) === "chat" &&
+      h.section
+        .key(`panes-${terminal.address}`)
+        .class("mod-panes flex-none border-b border-line bg-plate")
+        .attr("aria-label", "Mod panes")
+        .onMount(ModPanes({ address: terminal.address })),
+    // The work, and the right sidebar beside it (over it on a tablet, the whole screen on a phone).
+    h.div
+      .class("agent-body relative flex min-h-0 flex-1")
+      .children(
+        AgentWork(h, model, terminal),
+        (model.narrow ? model.sidebarPhone : model.sidebar.open) &&
+          AgentSidebar(h, model, terminal),
+      ),
+  )
+}
+
+/**
+ * An agent's right sidebar: its Files, rooted at the folder of the pane last
+ * focused (a split's terminal its own), on the agent's machine.
+ */
+const AgentSidebar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
+  const focused = model.focusedPane
+  const pane =
+    focused !== null && focused !== terminal.address
+      ? childrenOf(model.world, terminal.address).find((kid) => kid.address === focused)
+      : undefined
+  const at = pane ?? terminal
+  const ask = model.openAsk
+  // Changes: the agent's folder's, its count on the tab; only where there is a repository.
+  const changed = model.world.changes[terminal.address]
+  const count = changed?.files.length ?? 0
+  const tab =
+    model.sidebar.agentTab === "changes" && changed?.repository !== false ? "changes" : "files"
+  // A file an agent asked to show is this page's when it came from this agent or its panes.
+  const mine =
+    ask !== null &&
+    (ask.terminal === null ||
+      ask.terminal === terminal.address ||
+      childrenOf(model.world, terminal.address).some((kid) => kid.address === ask.terminal))
+  return RightSidebar(h, {
+    label: `${titleOf(terminal)}'s sidebar`,
+    tabs: [
+      { id: "files", label: "Files", icon: "folder" },
+      ...(changed === undefined || changed.repository
+        ? [
+            {
+              id: "changes" as const,
+              label: "Changes",
+              icon: "changes" as const,
+              ...(count > 0 ? { count } : {}),
+            },
+          ]
+        : []),
+    ],
+    active: tab,
+    width: model.sidebar.width,
+    dragging: model.sidebarDrag,
+    picked: (picked) => AppMessage.PickedSidebarTab({ kind: "agent", tab: picked }),
+    close: AppMessage.ToggledSidebar(),
+    dragStart: AppMessage.StartedSidebarDrag(),
+    dragTo: (width) => AppMessage.DraggedSidebar({ width }),
+    dragEnd: AppMessage.EndedSidebarDrag(),
+    reset: AppMessage.ResetSidebarWidth(),
+    nudge: (by) => AppMessage.NudgedSidebar({ by }),
+    content:
+      tab === "changes"
+        ? Changes(h, model, terminal)
+        : at.cwd === null || at.cwd === undefined || at.cwd === ""
+          ? h.p
+              .class("px-3 py-2 text-13 text-muted")
+              .children("Lasso does not know its folder yet.")
+          : FilesFace(h, {
+              key: `files-${terminal.address}`,
+              props: {
+                host: machineOf(at.address) ?? null,
+                root: at.cwd,
+                request:
+                  mine && ask !== null ? { seq: ask.seq, path: ask.path, line: ask.line } : null,
+              },
+              onEmit: { OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }) },
+            }),
+  })
+}

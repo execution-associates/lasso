@@ -1,8 +1,7 @@
 name: ci
 
-# Build + test on every push to main and every PR. Mirrors the local pre-merge
-# checks (mise run build / test, frontend typecheck + lint) so a red main is
-# caught before a release is tagged.
+# The same checks and tests as `mise run check` and `mise run test`, which run
+# them in the isb sandbox on a workstation; here the runner is the sandbox.
 
 on:
   push:
@@ -10,31 +9,29 @@ on:
   pull_request:
 
 jobs:
-  build:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-go@v5
         with:
-          go-version-file: src/go.mod
-
-      - name: Frontend (typecheck, lint, build the embedded bundle)
-        working-directory: src/web
+          go-version-file: relay/go.mod
+      - run: bun install --frozen-lockfile
+      - name: Typecheck
         run: |
-          bun install --frozen-lockfile
-          bun run typecheck
-          bun run lint
-          bun run build
-
-      - name: Stage the embedded MCP skill (SKILL.md + docs)
-        run: ./scripts/stage-skill.sh
-
-      - name: Go (format, vet, build, test)
-        working-directory: src
+          (cd packages/server && bunx tsc -p .)
+          (cd packages/ui && bunx tsc -p . && bun scripts/classes.ts)
+          (cd packages/chat && bunx tsc -p .)
+      - name: Lint and format
         run: |
-          test -z "$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
-          go vet .
-          go build -o ../lasso .
-          go test .
+          bunx oxlint
+          bunx oxfmt --check
+          test -z "$(gofmt -l relay)"
+          (cd relay && go vet ./...)
+      - name: Test
+        run: |
+          bun test packages/server
+          bun test packages/chat
+          (cd relay && go test ./...)
+          (cd packages/ui && bun run test)

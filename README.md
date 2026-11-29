@@ -1,224 +1,380 @@
-<div align="center">
+# lasso
 
-<img src="brand/lasso-wordmark.png" alt="lasso: the Execution Associates EXA monogram beside the word lasso, over a blue-hour Orange County coast" width="460">
-
-**Run coding agents on every machine you own. Watch them from a browser tab.
-Answer them from your phone.**
-
-[Docs](docs/index.md) · [Install](#install) · [For agents](SKILL.md)
-
-</div>
-
-<table align="center">
-<tr>
-<td align="center" valign="top">
-<img src="docs/assets/screenshots/hero.png" width="605" alt="lasso on a desktop: the herdr terminal in the middle, herdr's workspace list on the left, the Files browser on the right, and the usage footer along the bottom">
-</td>
-<td align="center" valign="top">
-<img src="docs/assets/screenshots/mobile-dial.png" width="170" alt="lasso on a phone: the same workspace, with the radial input dial open over the terminal">
-</td>
-</tr>
-<tr>
-<td align="center"><sub>Your desk: the whole fleet, the diff, the files, the budget.</sub></td>
-<td align="center"><sub>Pocket: same workspace, real keys.</sub></td>
-</tr>
-</table>
-
-<p align="center"><sub>Real UI captures from isolated demo workspaces. Identifying details are redacted.</sub></p>
-
-An agent that has been waiting forty minutes on a `y/n` you never saw is an
-agent doing nothing. lasso is a single Go binary that puts your coding agents
-(every SSH-reachable machine, its [herdr](https://herdr.dev) session, every
-pane) in a browser tab, and in a phone app that **buzzes when one of them needs
-you**.
-
-- **Your real terminal, anywhere.** Your actual herdr session over `ttyd`, with
-  lasso around it, never in front of it.
-- **The phone is a first-class client.** A home-screen app that opens on an
-  Inbox of what is waiting on you, answered with a tap or by dictation; the
-  full UI is a switch away, with a radial dial for Esc/Ctrl-C/Tab/arrows and
-  photo upload straight to the agent's host.
-- **A Mac app.** Lasso for the Mac keeps that Inbox on the edge of your
-  screen, with a window per agent and a shortcut to start one from anywhere.
-- **It tells you when an agent is stuck.** Web Push to a locked phone when an
-  agent blocks on an approval or a question, on any host. Each device picks
-  what may interrupt it.
-- **The sidebar follows the focused pane.** A file editor and live git diff on
-  the machine that pane is actually working on.
-- **A browser you and your agents share.** A real Chromium you watch and click
-  in while an agent drives it.
-- **Bots that stay up.** Long-lived Claude Code sessions with their own
-  folder, MCP servers, channels and encrypted secrets, read like a messaging
-  app, with a push when one answers. Ask a bot to change its own settings and
-  it can.
-- **Agents orchestrating agents.** An MCP server lets one agent spawn, list,
-  inspect and close the others, across the fleet, and `/herdr-mcp` serves
-  herdr's own API as MCP tools on any host (no separate herdr-mcp to run).
-
-## What it looks like
-
-<table>
-  <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/readme/terminal.webp"><img src="docs/assets/readme/terminal.webp" alt="The herdr terminal in lasso: herdr's workspaces and agents down the left, and an omp agent's pane reporting the change it made"></a><br>
-      <b>Your real herdr terminal</b><br>
-      <a href="docs/web-ui/terminal.md#the-herdr-terminal">The herdr terminal →</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/readme/desktop.webp"><img src="docs/assets/readme/desktop.webp" alt="Lasso, the Mac app: the edge rail with the inbox's count, the inbox card answering an agent's question, and an agent's own window rendering its Markdown reply"></a><br>
-      <b>The Mac app: an edge rail, an inbox of what's waiting, agent windows</b><br>
-      <a href="docs/getting-started/desktop.md">Mac app →</a> ·
-      <a href="docs/getting-started/desktop.md#using-it">the Inbox</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/readme/grid.webp"><img src="docs/assets/readme/grid.webp" alt="The Grid: every agent on three machines as a card with the tail of its conversation, one of them blocked and asking for input"></a><br>
-      <b>Every agent at once</b><br>
-      <a href="docs/web-ui/terminal.md#grid">Grid →</a>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/readme/bots.webp"><img src="docs/assets/readme/bots.webp" alt="The Bots view: three bots in a list like a messaging app, one running, one idle, one stopped, and a conversation with one of them"></a><br>
-      <b>Bots that stay up</b><br>
-      <a href="docs/web-ui/bots.md#the-list">Bots →</a> ·
-      <a href="docs/web-ui/bots.md#talking-to-a-bot">talking to one</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/readme/files.webp"><img src="docs/assets/readme/files.webp" alt="The Files sidebar beside the terminal, showing the agent's worktree README rendered with its diagram and table"></a><br>
-      <b>Files follow the focused pane</b><br>
-      <a href="docs/web-ui/sidebar.md#files">Files →</a> ·
-      <a href="docs/concepts/hosts.md#the-sidebar-follows-the-pane-not-just-the-tab">on any host</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/readme/chat.webp"><img src="docs/assets/readme/chat.webp" alt="Chat view of an agent on another machine: its tool calls, and the question it is asking as three options to pick from"></a><br>
-      <b>Read and answer it as a chat</b><br>
-      <a href="docs/web-ui/terminal.md#chat-view">Chat view →</a>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/readme/browser.webp"><img src="docs/assets/readme/browser.webp" alt="The Browser sidebar showing the page an agent just built, in the Chromium it shares with you"></a><br>
-      <b>A browser you share with agents</b><br>
-      <a href="docs/concepts/shared-browser.md#what-you-and-agents-each-see">Shared browser →</a> ·
-      <a href="docs/web-ui/sidebar.md#browser">Browser tab</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/readme/new-agent.webp"><img src="docs/assets/readme/new-agent.webp" alt="The New dialog over the Grid, starting a git agent on another machine: the prompt, the repository and branch, the harness and the host"></a><br>
-      <b>Start an agent on any host</b><br>
-      <a href="docs/web-ui/new-agent.md#the-agent-form">New dialog →</a> ·
-      <a href="docs/web-ui/new-agent.md#choosing-the-host">choosing the host</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/readme/hosts.webp"><img src="docs/assets/readme/hosts.webp" alt="The host menu over the Grid: lasso's own machine, two more reached over ssh, and a laptop that did not answer"></a><br>
-      <b>One lasso, every machine</b><br>
-      <a href="docs/concepts/hosts.md#how-the-host-menu-groups-them">Hosts →</a>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/readme/mcp.webp"><img src="docs/assets/readme/mcp.webp" alt="An omp session using lasso's MCP tools to list the agents on every host and start another agent on a second machine"></a><br>
-      <b>Agents orchestrating agents</b><br>
-      <a href="docs/mcp/index.md#two-servers">MCP server →</a> ·
-      <a href="docs/mcp/cli.md#lasso-mcp">lasso mcp</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/readme/phone.webp"><img src="docs/assets/readme/phone.webp" alt="lasso on two phones: an agent's question to answer with a tap, and the terminal with the radial input dial open"></a><br>
-      <b>Answer from your phone</b><br>
-      <a href="docs/getting-started/phone.md">Phone app →</a> ·
-      <a href="docs/web-ui/terminal.md#the-input-dial-phones-and-narrow-windows">input dial</a>
-    </td>
-    <td width="33%" align="center" valign="top">
-      <a href="docs/assets/readme/plugins.webp"><img src="docs/assets/readme/plugins.webp" alt="A plugin's approval dialog listing exactly what it asks for: a sidebar tab, a sandboxed MCP server, no network, no secrets"></a><br>
-      <b>Plugins you approve</b><br>
-      <a href="docs/plugins/index.md">Plugins →</a> ·
-      <a href="docs/plugins/index.md#the-trust-model">trust model</a>
-    </td>
-  </tr>
-</table>
-
-<p align="center"><sub>Taken from a demo lasso in a throwaway VM, with real omp agents at work on three machines. <code>mise run readme:shots</code> retakes them, all but the Mac app, which comes from its own renders of sample data.</sub></p>
+A single-user cockpit for coding agents and bots, over
+[herdr-core](https://github.com/herdrdev/herdr-core): every terminal on every
+machine herdr-core reaches, the agents in them, the bots that run for you, and
+one Inbox for everything that needs you. `TASKS.md` says what is done and what
+is left.
 
 ## Install
 
-```bash
-curl -fsSL https://executionassociates.com/install-lasso | sh
-lasso start                 # run it in the background
-open http://127.0.0.1:8090
+```sh
+curl -fsSL https://raw.githubusercontent.com/execution-associates/lasso/main/install.sh | sh
 ```
 
-lasso needs [herdr](https://herdr.dev) and [ttyd](https://github.com/tsl0922/ttyd) on
-the same machine. Run `lasso doctor`
-if anything looks off. Then register lasso's MCP servers with the agent CLIs on
-the machine:
+It installs the newest release for Linux (x64, arm64) or macOS (Apple
+silicon): `lasso`, `lasso-chat-relay`, `lasso-ask-wait` and the Claude Code mod
+in `~/.local/share/lasso`, with `lasso` and `lasso-ask-wait` linked into
+`~/.local/bin`. Lasso needs herdr-core (`hc`) on the same machine. `lasso
+--version` says which release runs. To run it as a service, see Deploying below.
 
-```bash
-lasso connect
+### From lasso 8
+
+Lasso 9 is a new program. Its terminals are herdr-core's, its state is
+`~/.lasso/next/lasso.db`, and its bots launch differently. An 8.x install
+neither updates itself to 9 nor shares state with it: 9's release has no
+`lasso-<os>-<arch>` asset, so `lasso update` on 8 stops with "no asset".
+Install 9 beside it with the command above. `bun scripts/migrate-bots.ts`
+lists what moving each bot would change, without changing anything. Recreate
+each bot in 9 and move its heartbeat with `scripts/migrate-alerts.ts`. Stop 8's
+service when nothing needs it.
+
+**Chat**, the bot inbox (people, threads, asks, jobs and watches, the Claude
+Code channel), is part of lasso: it runs in lasso's process, on lasso's
+database (`packages/chat/README.md`). **Gate**, the MCP gateway (which bot
+sees which servers, tools and skills), is its own repository, reached through
+a door on lasso's server so its token never reaches a browser.
+
+## Layout
+
+- `packages/protocol`: the wire types the server and the UI share, as Effect Schemas.
+- `packages/server`: a Bun server whose one runtime dependency is the Claude
+  Agent SDK (pinned exactly), for agents on the API credits. It runs on the
+  host, where herdr-core's socket is.
+  - `hc.ts`, `fleet.ts`: herdr-core's framed protocol and the live list of terminals.
+  - `main.ts`: the listeners and routes. `guard.ts` refuses unknown hosts and
+    cross-site requests first; `access.ts` verifies Cloudflare Access on the
+    listener a tunnel points at.
+  - `launch.ts`: sessions start from the person's interactive login shell, so
+    they have the environment of a terminal the person opened.
+  - `checkouts.ts`: an agent's own git worktree, removed only when it holds nothing.
+  - `actions.ts`, `api.ts`: every `/api` route as an action with one schema,
+    served both as the route and as an MCP tool on `/mcp` (`mcp.ts`); chat's
+    person actions are tools too.
+  - `agent-asks.ts`, `agent-asks-http.ts`: agents' asks, lasso's own (a bot's
+    ask is chat's): a question any agent puts to the person, in the same Inbox
+    and on the same cards as a bot's, with its title, a link to it and its
+    labels. The asker is the terminal the mod names in `X-Lasso-Terminal`,
+    never an argument. Nothing is pushed into the agent: `GET
+    /api/agent-asks/<id>/wait` and `GET /api/agent-asks/wait?terminal=&label=`
+    hold up to 50 s and answer one line per settled ask, which
+    `scripts/lasso-ask-wait` (installed on agents' PATH by deploy.sh) loops on
+    for Claude Code's Monitor. `ask_user`, `get_ask`, `withdraw_ask` and
+    `list_my_asks` are the mod's session tools and, asked as claude.ai, `/mcp`
+    tools too. A dismissal reads open to the agent until its undo has run out.
+    A session on another machine does not reach lasso's loopback: its mod
+    files its dialogs' asks through the person's lasso connector, on `/mcp`,
+    naming the session (`session: {id, title}`) and the dialog (`dialog:
+    question | permission`), and the asker is that session.
+  - `bots.ts`, `folder.ts`: bots and the supervisor that keeps them running;
+    a bot's folder on whichever machine it runs (here, or another machine
+    herdr-core reaches over ssh, through its `machine.exec`).
+  - `fnox.ts`, `botmcp.ts`: a bot's environment, its folder's fnox store (its
+    own age key, values on stdin, the session under `fnox exec`); its MCP
+    servers, its `.mcp.json`, where a credential is a `${NAME}` of its store.
+  - `sdk/`: agents on the Claude Agent SDK, billed to the plan's monthly API
+    credits through the Claude API key (Settings › Models › Claude API, a
+    reference resolved at launch and handed to the runner in a 0600 file it
+    reads once; the plan's login is never offered, and a session reporting any
+    key source but `ANTHROPIC_API_KEY` stops). `runner.ts` is `lasso sdk-run
+    <dir>`, run in the agent's own terminal: it writes every SDK message,
+    partial ones included, to `events.jsonl` (`read_sdk_stream`, which the
+    Chat view polls to draw the reply as it is written), takes follow-ups and
+    interrupts on `control.sock`, and keeps each turn's cost in `spend.jsonl`.
+    `credits.ts` computes what remains of the month's grant for the footer:
+    no Anthropic API gives the balance, so it is the grant less lasso's own
+    agents' spend this cycle (or the organization's, from the Admin API's
+    cost report, where an Admin key may read it).
+  - `profiles.ts`: model profiles, each a named set of environment variables
+    an agent or bot that names it starts with (`ANTHROPIC_BASE_URL` from its
+    endpoint: lasso's model gateway, Claude Code's own, or a URL;
+    `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS/SONNET/HAIKU_MODEL`,
+    `CLAUDE_CODE_SUBAGENT_MODEL`, `ANTHROPIC_AUTH_TOKEN` from a reference, and
+    more). On no profile a session is plain `claude` on the person's own
+    subscription; there is no default profile. Tools `list_profiles`,
+    `set_profile`, `delete_profile`.
+  - `browsers.ts`, `cdp.ts`, `handoff.ts`, `api-browsers.ts`: browsers for
+    agents and bots, each launched by lasso with a profile of its own
+    (`LASSO_STATE_DIR/browsers/<id>`, optionally through a socks5 or http
+    proxy) or a remote one at its DevTools address. Each is reached at
+    `/cdp/b/<id>/<token>/`, which answers like Chromium's own DevTools port
+    (its JSON rewritten to lasso's websocket addresses, the sockets piped
+    unparsed) on the local and bots listeners, never behind Access. The token
+    names its holder (a bot, one agent's launch, the admin) and is signed with
+    `LASSO_STATE_DIR/browser-token.key`; it works while that holder's grant
+    stands; `/cdp/b/<id>/<token>/devtools/browser` is the browser's own
+    socket without its run's id, resolved at connect time. A granted bot gets
+    `LASSO_BROWSER_URL` and a chrome-devtools-mcp server in its `.mcp.json`
+    at each start. A Claude Code agent started or resumed on this machine
+    gets every browser granted to agents, each a chrome-devtools-mcp server
+    `browser-<id>` (in a 0600 file under `LASSO_STATE_DIR/agent-browsers`,
+    passed with `--mcp-config`), so it is told "use minime" in plain words;
+    the default for agents is also its `LASSO_BROWSER_URL` and the one it
+    uses when none is named. chrome-devtools-mcp connects by `--wsEndpoint`:
+    it resolves a `--browserUrl`'s `/json/version` from the root, past
+    lasso's path.
+  - `llm/`: lasso's model gateway at `/llm/` on the local listener, for
+    `<provider>/<model>` ids: saved providers (OpenAI chat or Anthropic
+    format, keys by reference) and `codex`, found when this machine's Codex
+    keeps a ChatGPT login (`~/.codex/auth.json`). Its models (`codex/<slug>`,
+    from Codex's own list) are asked of ChatGPT's Codex backend as Codex CLI
+    asks them and count against the plan's Codex allowance; lasso reads
+    Codex's token fresh each time and refreshes it only once it has expired,
+    under Codex's `auth.lock`.
+  - `secrets.ts`: references for lasso's own secrets (`op://…`, `env:NAME`).
+  - `naming.ts`: new agents and terminals named from their prompt or command,
+    by a gateway model or `claude -p` with no tools, in the background.
+  - `parked.ts`, `changes.ts`, `projects.ts`, `models.ts`: parking and seen
+    marks, a folder's changes, the project list, and the model settings the
+    mod reads.
+  - `api-terminals.ts`, `transcript.ts`, `dialogs.ts`: plain terminals and
+    splits, an agent's session as its transcript (found from Claude Code's
+    `~/.claude/sessions/<pid>.json`, read through herdr-core on its machine),
+    sending, interrupting, and answering its dialogs with keys
+    (`docs/spikes/dialog-keys.md`); a dialog's questions on the fleet.
+  - `api-settings.ts`, `usage.ts`, `push.ts`, `cloudflare.ts`, `skills.ts`:
+    the appearance, Claude Code's usage windows, the admin's Web Push devices
+    and kinds (on chat's push system), Access (each bot's Cloudflare Access
+    app and its people, the admins), a bot's skills.
+  - `chat.ts`, `provision.ts`: chat in lasso (its tables in `lasso.db`,
+    `/api/chat` as the administrator, the bot routes, the one-time import),
+    and connecting a bot (its inbox, its tools token, its `.mcp.json`).
+  - `bot-tools.ts`: a bot's own MCP server at `/bot-mcp`, on its token: the
+    agent tools, itself read only, and its granted browsers (`botAccess`
+    classifies every action).
+- `packages/chat`: chat's protocol, server library, admin CLI and
+  end-to-end suite. Owner-side operations are one table of actions with a
+  schema each (`server/src/actions.ts`).
+- `relay`: `lasso-chat-relay`, the Go program (standard library only) a bot's
+  `.mcp.json` runs beside it, which talks to lasso.
+- `packages/ui`: the web UI on [Effect UI](https://github.com/Effect-TS/ui),
+  with xterm.js mounted for terminals. Effect UI is installed from a pinned
+  snapshot commit; its guide is `node_modules/@effect/ui/AGENTS.md`.
+  `@xterm/xterm` and `@xterm/addon-image` are pinned to exact betas because
+  `src/terminal/kittyPlacements.ts` and `kittyPlaceholders.ts` reach into
+  their private internals (each turns itself off with a console warning when
+  the shape is gone). After bumping either, run
+  `bunx vitest run src/terminal/kittyHooks.test.ts` in `packages/ui`: it
+  attaches both to a real Terminal and ImageAddon and fails when they would
+  switch off.
+- `mod`: the lasso mod for Claude Code: Claude Code's questions and
+  permission prompts as asks in the Inbox, other mods' panes in the Chat, the
+  chat's channel tools kept in front, and an agent's own `ask_user`,
+  `close_self` and `open_file` (`mcp__lasso__open_file`). It needs nothing set:
+  it reaches the lasso on its machine (`LASSO_URL`, set on agents on lasso's
+  machine, else the loopback, asked once), and from any other machine files a
+  dialog's asks through the person's lasso connector.
+  `mod/README.md` describes it. It is published to the Execution Associates
+  marketplace (`execution-associates/claude-plugins`, as `plugins/lasso`) by
+  `scripts/publish-mod.sh [--minor|--major] [--dry-run]`, which syncs it into a
+  clone outside this tree (`MARKETPLACE_DIR`, default `~/projects/claude-plugins`),
+  bumps the version, validates, and commits to that repo's main, which publishes
+  it. Lasso gives a local Claude Code agent or bot `--plugin-dir <mod>` unless
+  the person has the `lasso` plugin enabled, installed at user scope
+  (`~/.claude/plugins/installed_plugins.json`) or synced from their claude.ai
+  account (`~/.claude/plugins/synced/*/manifest.json`), read once a minute.
+- `infra`: the deployment, an [Alchemy](https://alchemy.run) stack run only in the
+  sandbox (`alchemy.run.ts`; `src/Release.ts` is the release resource).
+- `deploy/host`: the host's half of a deploy, a systemd path unit and the installer it runs.
+- `docs/spikes`: measurements behind decisions.
+
+## Working on it
+
+Installs, checks, tests and builds run in this directory's isb sandbox
+(`isb.yaml`), never on the host. The server runs on the host.
+
+```sh
+mise run install
+mise run check      # tsc, oxlint, oxfmt --check
+mise run test       # the server's, chat's (end-to-end through the relay), the relay's and the UI's
+mise run build      # the UI, then one binary with the UI inside: dist/lasso, and dist/lasso-chat-relay*
+mise run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the lasso on 127.0.0.1:8390
+mise run dev -- --server   # the same, plus this checkout's server with hot reload (bun --watch)
+mise run plan       # what a deploy would change
+mise run deploy     # build a release; the host installs it and restarts lasso-next.service
+mise run deploy:yes # the same with the plan approved up front, where nobody can answer a prompt
 ```
 
-### The Mac app
+`mise run dev` (`scripts/dev.sh`) runs Vite in a sandbox of its own
+(`isb.dev-web.yaml`, so ending it never stops the build sandbox), published
+on the first free loopback port from 5173 and put on the tailnet over HTTPS
+by `tailscale serve` on the same port; it prints the URL. Vite passes `/api`
+and the `/ws` terminal sockets to a running lasso's local listener
+(`LASSO_DEV_BACKEND=<port>` for another than 8390), speaking for the page as
+the backend's own origin only when the request came from the dev page, so a
+foreign origin is still refused. The UI reloads as its files change. One run
+per worktree; the sandbox stops when the run ends or whoever started it goes
+away.
 
-[Download Lasso for the Mac](https://github.com/execution-associates/lasso/releases/latest/download/Lasso.dmg)
-for a Mac with Apple silicon on macOS 14 or later, and drag it onto
-Applications. It keeps lasso's Inbox on the edge of your screen and connects to
-a lasso you already run, on the same Mac or another machine: first launch asks
-for its address. It is signed, notarized and updates itself.
-[The Mac app](docs/getting-started/desktop.md) has the details.
+With `--server` (or `LASSO_DEV_SERVER=1`) the run also starts this checkout's
+server on the host with `bun --watch`, on the first free loopback port from
+8291, and points Vite at it, so a server edit is live in about a second with
+no deploy. It is the run's child and ends with it, even when the run is killed.
+It shares production's `lasso.db` and herdr-core, so it starts with
+`LASSO_RUNNER=0`: the once-only work stays with production, which holds the
+runner lease (`packages/server/src/lease.ts`, a row in `lasso.db` renewed
+every 5 s, taken over 30 s after its holder goes quiet) — the bot supervisor,
+the admin's agent notifications and the trust dialog's answer — and chat's
+loops, which hold their own lock. It takes production's settings by name from
+`/etc/lasso-next.env` (`LASSO_DEV_SERVER_ENV` for another file): the mod
+folder, hostnames, admins and VAPID subject, never its Access or bots
+listeners. Bots keep talking to production. A server change that production
+should run still needs a deploy.
 
-### Reach it from your other devices
+## Deploying
 
-lasso listens on loopback only. To reach it from your phone or another
-machine, serve it on your tailnet with `lasso serve -tailnet`
-([Tailscale](docs/deployment/tailnet.md)), or publish it through a Cloudflare
-tunnel and Access with `-listen-access` ([Cloudflare](docs/deployment/cloudflare.md)).
-Both serve HTTPS, which the phone app and push need, and lasso checks who is
-calling on every request. Read the [security model](docs/security.md) first;
-the terminal is a writable shell and lasso never belongs on a public interface.
+Each install's settings live in `deploy.env` (git-ignored): copy
+`deploy.env.example` and fill it in with your domain, Cloudflare zone, tunnel,
+account and token, and who may sign in. A secret there may be an `op://`
+reference, and the scripts then resolve it with `op run`, so no secret sits in the
+file.
 
-## Documentation
+`mise run deploy` is `alchemy deploy` in the sandbox (`scripts/alchemy.sh`, which
+hands it those settings as environment). Its exit
+status is Alchemy's. A plan with changes waits for approval; with no terminal to
+ask at, Alchemy changes nothing and the task fails (status 3). `mise run
+deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. The stack
+(`infra/alchemy.run.ts`, state in `infra/.alchemy/`, git-ignored) holds:
 
-| | |
-| --- | --- |
-| [Getting started](docs/getting-started/index.md) | Install, first run, connecting agents, the phone app, the Mac app |
-| [Concepts](docs/concepts/index.md) | Hosts, agents and worktrees, the shared browser, notifications |
-| [Web UI](docs/web-ui/index.md) | The terminal, the sidebar, the New dialog, theming, bots |
-| [MCP server](docs/mcp/index.md) | Tools (the browser tools among them), the herdr MCP, the CLI, OAuth, agent scope |
-| [Plugins](docs/plugins/index.md) | Installing plugins, and [writing one](docs/plugins/authoring.md) |
-| [Deployment](docs/deployment/index.md) | systemd, Cloudflare Tunnel and Access, tailnet, updating |
-| [Security](docs/security.md) · [Troubleshooting](docs/troubleshooting.md) | |
-| [Reference](docs/reference/index.md) | CLI, configuration, files, HTTP routes, architecture, development |
+- **`Release`**: builds lasso in a snapshot of the source, as `scripts/deploy.sh`
+  does (typecheck, tests, the UI embedded in one binary, the Go relay), and writes
+  `<drop>/<version>/` (`lasso`, `lasso-chat-relay`, `mod/`, `env`, `manifest.json`
+  with a sha256 per file), then points `<drop>/current` at it. The drop folder is
+  `LASSO_RELEASE_DROP` (default `~/.local/share/lasso-next-drop`), outside the
+  checkout so that removing a checkout never removes the host's releases, and
+  mounted into the sandbox by `isb.release.yaml`. The version is a
+  hash of the source and the env, so an unchanged tree builds nothing. The deploy
+  waits up to 90 s (`LASSO_AWAIT_INSTALL`) for the host's report in
+  `<drop>/status.json` and fails if the install failed. Removing the resource
+  removes nothing.
+- **Cloudflare**: the `LASSO_DOMAIN` CNAME to your tunnel (`CLOUDFLARE_TUNNEL_ID`)
+  and the Access application in front of it, adopted when they exist
+  (`LASSO_ACCESS_APP_ID`) and made otherwise, admitting `LASSO_ADMIN_EMAILS`. Only
+  the app's identity is declared, plus its policy when `LASSO_ADMIN_EMAILS` is set;
+  its other settings keep their live values. Both are protected: a plan that would
+  delete or replace them fails. The tunnel's ingress (the domain to lasso's Access
+  listener) is the tunnel's own config and is not part of the stack.
+- **`LassoRuntimeToken`**: an account token limited to Access apps and policies,
+  for lasso itself. It reaches the host only through the release's `env`, which the
+  installer writes into `/etc/lasso-next.env` as `LASSO_CLOUDFLARE_API_TOKEN` and
+  `LASSO_CLOUDFLARE_ACCOUNT_ID`. Creating it needs a deploy token with "API Tokens
+  Write"; `LASSO_INFRA_TOKEN=0` deploys without it.
 
-Agents working with lasso should read [SKILL.md](SKILL.md).
+On the host, `lasso-next-release.path` watches `<drop>/current` and starts
+`lasso-next-release.service`, which runs root's copy of
+`deploy/host/install-release.sh`. It copies the release out of the drop folder into
+`~/.local/share/lasso-next/releases/` as the user, checks that copy against its
+manifest (plain files only, exactly the listed files, each sha256), installs the
+binary, the relay and the mod the way `scripts/deploy.sh` does, restarts
+`lasso-next.service` and records the result. The previous release stays there.
 
-## Building from source
-
-```bash
-mise run build      # build the frontend (src/web/dist) then the binary
-./lasso             # serves on 127.0.0.1:8090
+```sh
+sudo deploy/host/install-host.sh       # install the units and the installer, for the user who ran sudo; again after editing them
+sudo deploy/host/install-host.sh --drop "$LASSO_RELEASE_DROP"   # when deploy.env names another drop folder
+sudo deploy/host/install-host.sh --service   # also lasso-next.service itself, from deploy/host/lasso-next.service.in
+/usr/local/lib/lasso-next/install-release.sh --status
+mise run deploy:rollback               # the previous release back, and a restart
+sudo /usr/local/lib/lasso-next/install-release.sh --force   # reinstall what current names
+journalctl -u lasso-next-release       # what the installer did
+mise run deploy:script                 # the old path: build and install directly
 ```
 
-Frontend tooling runs inside a per-worktree incus container, never on the host.
-See [Development](docs/reference/development.md).
+A rolled-back release is not installed again until a new one is deployed (or
+`--force`). `LASSO_INFRA_READONLY=1` makes every Cloudflare API call other than a
+read fail before it is sent, for proving that a deploy writes nothing there.
 
-## Usage analytics
+## Settings
 
-The installer asks whether lasso may send anonymous usage analytics. Answer `n`,
-or install with `LASSO_TELEMETRY=0` or `sh -s -- --no-telemetry`, to turn them off,
-and turn them on or off later in Settings or with `lasso telemetry on|off`.
-[Usage analytics](docs/reference/analytics.md) lists exactly what is sent.
+All from the environment.
 
-## License
+| variable                                 |                                                                                                                                                                                                            |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LASSO_PORT`                             | the local listener's port (default 8290). It trusts loopback.                                                                                                                                              |
+| `LASSO_HOSTNAMES`                        | extra host names the local listener answers to, comma-separated                                                                                                                                            |
+| `LASSO_LISTEN_ACCESS`                    | a second loopback listener for a tunnel, where every request must carry a verified Cloudflare Access assertion, except `GET /healthz` (`ok`, or 503 when herdr-core does not answer) for an uptime monitor |
+| `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD`  | the Access team and application audiences that are accepted                                                                                                                                                |
+| `LASSO_ACCESS_EMAILS`                    | the admins: only they are admitted, and no service token; `/mcp` there is served to them only. Settings › Access adds more                                                                                 |
+| `LASSO_STATE_DIR`                        | lasso's own state (default `~/.lasso/next`)                                                                                                                                                                |
+| `LASSO_SDK_DIR`                          | where agents on the API credits keep their spec, events, socket and spend (default `~/.lasso/sdk`)                                                                                                         |
+| `LASSO_CHECKOUTS_DIR`                    | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                                                                                  |
+| `LASSO_PROJECT_ROOTS`                    | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                  |
+| `LASSO_MODELS_FILE`                      | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                                                                           |
+| `LASSO_THEMES_DIR`                       | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                                                                           |
+| `LASSO_LISTEN_BOTS`                      | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                          |
+| `LASSO_RELAY`                            | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                                                                                 |
+| `LASSO_ADMIN_PERSON`                     | the chat person the administrator is, by id or name, when several people own bots                                                                                                                          |
+| `LASSO_VAPID_SUBJECT`                    | the contact Web Push services are given, a `mailto:` or `https:` URL                                                                                                                                       |
+| `LASSO_PUBLIC_HOSTNAME`                  | the hostname bots are served under, `<hostname>/b/<bot>/` (default: the first of `LASSO_HOSTNAMES`)                                                                                                        |
+| `LASSO_CLOUDFLARE_API_TOKEN`             | lasso's token for its bots' Access apps and policies; without it Access reads as not connected                                                                                                             |
+| `LASSO_CLOUDFLARE_ACCOUNT_ID`            | the Cloudflare account those apps are in                                                                                                                                                                   |
+| `LASSO_LAUNCH_SHELL`                     | `0` starts programs with herdr-core's own environment instead of the login shell                                                                                                                           |
+| `LASSO_CHROME`                           | the Chromium lasso launches for its browsers (default: the first of chromium, chromium-browser, google-chrome-stable, google-chrome, chrome on `PATH`)                                                     |
+| `LASSO_BROWSER_CPU`, `LASSO_BROWSER_MEM` | the CPUQuota and MemoryHigh of the systemd user scope each launched browser runs in (default `200%`, `2G`; both empty: no scope)                                                                           |
+| `LASSO_UI_DIR`                           | serve the UI from a folder; a release binary carries it inside                                                                                                                                             |
 
-lasso is source-available under the
-[Execution Associates Source License 1.0](LICENSE) (EXA-SL-1.0). In short:
+### Bot alerts
 
-- **Free to use, change and share** for individuals and for companies under
-  10M USD in annual revenue (gross revenue or ARR, counted with affiliates).
-- **Companies at 10M USD or more need a commercial license** from
-  [Execution Associates](https://executionassociates.com).
-- **No competing products**: you may not use lasso to offer a product that
-  substitutes for it.
-- **Every version becomes Apache 2.0** two years after its release, with
-  neither limit.
+`alerts.ts` (actions in `api-alerts.ts`, Settings › Alerts) is the current
+lasso's liveness alerting (`docs/design/bot-alerts.md` at the repository
+root), judged on the supervisor's five-second tick by the runner lease's
+holder only, with its verdict in `bot_alert_state` for every lasso on the
+database. A bot that should be running (not stopped, not held, kept running
+or running now) is `gone` (no live terminal), `shell` (a terminal where
+Claude Code reports nothing and the channel is silent) or `deaf` (its
+lasso-chat relay has not polled for 75 s, a chat event has waited longer than
+`handle_within`, or one of its `health_checks` fails); `starting` covers 90 s
+after a launch, and `unknown` (herdr-core not connected) pages only after
+three `down_after` windows. Transitions only: `down` after `down_after`
+(120 s), `recovered` after `up_after` (60 s), optional reminders.
 
-The [LICENSE](LICENSE) is what binds; this summary is not. See [NOTICE](NOTICE)
-for the copyright notice and third-party code.
+A hold (`hold_bot`, `release_bot`; `hold_until`/`hold_reason` on the bot) is a
+deliberate outage and not a stop: the supervisor does not bring the bot back,
+`gone` and `shell` alert nobody and an alerted outage resolves at once, and a
+bot that is up and deaf still alerts. Where alerts go: lasso's own push to the
+admin's devices (kinds `bot_down` and `bot_recovered`, the `push` setting),
+and channels: `webhook` (signed JSON, `X-Lasso-Signature`), `slack` (a Slack
+or Mattermost incoming webhook), `discord`, and `heartbeat`, bound to one bot
+and pinged every `every` seconds while it is up with its `ping_secret` as a
+bearer, so its monitor (Monicron) also goes down when lasso does; it posts
+the reason to `<url>/report` on an outage and pauses the monitor
+(`<url>/pause`, `/resume`) while the bot is stopped or held. A channel's
+secret fields are sealed with AES-256-GCM under `LASSO_STATE_DIR/alert-secrets.key`
+and never returned (`secrets_set` names them); errors are scrubbed of URLs and
+secret values before they are stored or logged. Each bot inherits the default
+channels, chooses its own, or routes nowhere (`set_bot_alerts`). The current
+lasso's email and Telegram channels are not here.
+
+### The right sidebar
+
+Beside an agent (or a terminal) and a bot: Files, the folder of the agent or of
+its focused split terminal, on its machine through herdr-core (`list_files`,
+`read_file`, `write_file`, all behind `/api`'s door), and a bot's Threads as a
+tab of it. A save goes over the version the file was read at and is refused
+(409) when the copy on disk changed meanwhile, or when the file or its folder
+is reached through a symlink. `open_file` shows a file in the Files of every
+open page that shows that agent (`/api/files/opened` streams the requests); a
+page showing something else offers it in a notice, and unsaved edits are never
+replaced (the person is asked first). Its width (260–960px), whether it is open
+and each kind's last tab are kept in the UI state (`sidebar`); ⌘\\ shows or
+hides it; on a tablet it lies over the work, on a phone it is a sheet shown only
+when asked for.
+
+### Themes
+
+Lasso ships two themes, Execution Associates and Orange County AI. Every
+other theme is a file: one `<id>.json` per theme in `~/.config/lasso/themes`,
+each matching the theme JSON Schema (`GET /api/theme/schema.json`, the
+`get_theme_schema` tool, or Settings › Appearance › Copy theme schema). Lasso
+reads the folder on every listing, so a file a person or an agent writes there
+shows up without a restart; a file that is not a theme is listed in Settings ›
+Appearance with what is wrong with it. A theme may set its terminals' text
+(`terminal`) and borrow a built-in theme's backdrops (`wallpapersFrom`).
+Importing, duplicating, editing and deleting in Settings write and delete those
+files, as do the `save_theme` and `delete_theme` tools. The rest of the
+appearance (mode, which theme each scheme uses, texture, backdrop, text) is
+kept in `lasso.db`.
+
+A secret reference, for lasso's own secrets, is `op://vault/item/field` or
+`env:NAME`. A bot's environment is its folder's fnox store, set with
+`set_bot_env` (or `PUT /api/bots/<name>/env/<key>`); lasso keeps each bot's
+age key under `LASSO_STATE_DIR/bot-keys`.
