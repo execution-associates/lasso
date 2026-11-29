@@ -401,7 +401,8 @@ export const ThreadsFace = Html.component({
   view: (h, model) => {
     const { bot, threadsOpen, running, now } = h.props
     // The bot's open asks for the carousel under the threads, its place kept in range.
-    const pending = h.props.asks.filter((ask) => ask.state === "open")
+    // This bot's open asks only; the Inbox holds every bot's.
+    const pending = h.props.asks.filter((ask) => ask.state === "open" && ask.bot === bot)
     const askAt = Math.min(model.askAt, Math.max(0, pending.length - 1))
     const asks = h.props.asks.filter((ask) => ask.bot === bot)
     const at = Object.fromEntries(Object.entries(model.activity).map(([id, seen]) => [id, seen.at]))
