@@ -8,7 +8,7 @@ import { Tag } from "./Badge.ts"
 import { buttonClass } from "./Button.ts"
 import { cx } from "./cx.ts"
 import { Icon } from "../icons.ts"
-import { isArtifactLink } from "./Prose.ts"
+import { isArtifactLink, Prose } from "./Prose.ts"
 
 export const cardClass = (focused: boolean, inline = false) =>
   cx(
@@ -67,10 +67,18 @@ export const CardHead = <M>(
     )
 
 export const CardTitle = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
-  h.h2.class("card-title text-16 font-medium text-strong").children(text)
+  h.h2.class("card-title min-w-0 wrap-anywhere text-16 font-medium text-strong").children(text)
 
 export const CardDetail = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
-  h.p.class("card-detail text-13 text-muted").children(text)
+  h.p.class("card-detail min-w-0 wrap-anywhere text-13 text-muted").children(text)
+
+/**
+ * The detail as the chat draws a message (ui/Prose.ts): an ask's `why` is
+ * the bot's own Markdown, so `[#91](…)` is a link "#91", `**this**` bold and
+ * `code` a chip, while plain text reads exactly as written.
+ */
+export const CardProse = <M>(h: Html.H<M>, text: string) =>
+  h.div.class("card-detail min-w-0 text-13 text-muted").children(Prose(h, text))
 
 // A bare https link in plain text, up to whitespace; closing punctuation stays text.
 const linkRe = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'”’]/g
@@ -100,17 +108,21 @@ export const Linked = <M>(h: Html.H<M>, text: string) => {
   return h.span.children(...out)
 }
 
-/** The choices: 28px buttons 8px apart, wrapping. */
+/** The choices: buttons at least 28px tall, 8px apart, wrapping; a long one takes lines of its own. */
 export const CardActions = <M>(h: Html.H<M>, ...kids: View.Children<M, never>) =>
-  h.div.class("card-choices flex flex-wrap items-center gap-2").children(kids)
+  h.div.class("card-choices flex min-w-0 flex-wrap items-center gap-2").children(kids)
 
-/** A choice: the first is primary; a multi-select's picked ones are pressed. On the focused card its key shows. */
+/**
+ * A choice: the first is primary; a multi-select's picked ones are pressed.
+ * On the focused card its key shows. Its label wraps, so a long option stays
+ * inside the card at any width.
+ */
 export const chipClass = (primary: boolean, pressed: boolean) =>
   cx(
     "chip",
     primary && "chip-primary",
     pressed && "chip-on",
-    buttonClass(primary ? "primary" : "secondary", pressed),
+    buttonClass(primary ? "primary" : "secondary", pressed, true),
     "text-13",
   )
 

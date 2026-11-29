@@ -10,11 +10,20 @@ import { Spinner } from "./Spinner.ts"
 /** `danger`: a secondary in the bad colour, for what cannot be undone (Delete bot…). */
 export type ButtonKind = "primary" | "secondary" | "danger" | "quiet" | "icon" | "link"
 
-export const buttonClass = (kind: ButtonKind = "secondary", pressed = false) =>
+/**
+ * `wrap`: a label of any length (an ask's option) takes as many lines as it
+ * needs inside its row, breaking a word only when one cannot fit; at least
+ * 28px tall, never wider than the row.
+ */
+export const buttonClass = (kind: ButtonKind = "secondary", pressed = false, wrap = false) =>
   cx(
-    "inline-flex flex-none items-center justify-center gap-2 whitespace-nowrap font-sans font-medium cursor-pointer",
+    "inline-flex items-center justify-center gap-2 font-sans font-medium cursor-pointer",
+    wrap
+      ? "min-w-0 max-w-full whitespace-normal wrap-anywhere text-left"
+      : "flex-none whitespace-nowrap",
     "disabled:cursor-default disabled:opacity-50",
-    kind !== "link" && "h-control border text-12",
+    kind !== "link" && (wrap ? "min-h-control py-1" : "h-control"),
+    kind !== "link" && "border text-12",
     kind === "primary" &&
       "border-strong bg-strong px-3 text-surface enabled:hover:border-accent enabled:hover:bg-accent",
     kind === "secondary" &&

@@ -253,4 +253,46 @@ describe("AskCard", () => {
         gone.expect(HtmlLocator.role("article")).toBeAbsent()
       }),
   )
+
+  it.effect(
+    "a long option wraps inside the card, and the why is the bot's Markdown: a link reads as its text",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene(
+          ask("a1", 1, {
+            labels: ["sweep-agent-with-a-label-far-too-long-for-one-card-at-phone-width"],
+            options: [
+              {
+                id: "merge",
+                label:
+                  "Merge with lending and review-platform studies as drafts (ship Call Coach, Gobsmack, the website #90 and the topic API for both) — https://github.com/example/very-long-repository-name/pull/91/files#diff-0123456789abcdef0123456789abcdef",
+              },
+              { id: "no", label: "No" },
+            ],
+            why: "Opened [#91](https://github.com/example/site/pull/91) as a **draft**; plain words stay plain.",
+          }),
+        )
+        // Each choice may shrink and wrap: never wider than its row, breaking a word only when it must.
+        s.expect(button(/Merge with lending/))
+          .toHaveAttribute("class", /\bwhitespace-normal\b/)
+          .expect(button(/Merge with lending/))
+          .toHaveAttribute("class", /\bwrap-anywhere\b/)
+          .expect(button(/Merge with lending/))
+          .toHaveAttribute("class", /\bmax-w-full\b/)
+          .expect(button(/Merge with lending/))
+          .toHaveAttribute("class", /\bmin-w-0\b/)
+          .expect(button(/Merge with lending/))
+          .toHaveAttribute("class", /^(?!.*\bwhitespace-nowrap\b)/)
+          .expect(Locator.text("sweep-agent-with-a-label-far-too-long-for-one-card-at-phone-width"))
+          .toHaveAttribute("class", /\btruncate-1\b/)
+        s.expect(HtmlLocator.role("link", { name: "#91" }))
+          .toHaveAttribute("href", "https://github.com/example/site/pull/91")
+          .expect(Locator.tag("strong"))
+          .toHaveText("draft")
+          .expect(HtmlLocator.role("article"))
+          .toHaveText(/Opened #91 as a draft; plain words stay plain\./)
+          .expect(HtmlLocator.role("article"))
+          .toHaveText(/^(?!.*\[#91\])/s)
+      }),
+  )
 })
