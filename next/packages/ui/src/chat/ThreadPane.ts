@@ -1,5 +1,5 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui"
-import { Html, Markdown, MarkdownParser } from "@effect/ui/html"
+import { Html } from "@effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import {
@@ -16,6 +16,7 @@ import {
 import { remember, remembered } from "../storage.ts"
 import { Button } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
+import { Prose } from "../ui/Prose.ts"
 import { AskCard } from "./AskCard.ts"
 import { chatEvents } from "./stream.ts"
 
@@ -162,41 +163,8 @@ export const WatchTop = Mount.makeStream("WatchTop", {}, (node: HTMLElement) =>
   ),
 )
 
-const parsed = new Map<string, Markdown.Document>()
-
-/** A bot's words as light Markdown, parsed once per text. Blocks 8px apart, lists marked, code on a fill; links open beside lasso. */
-const Rich = <M>(h: Html.H<M>, text: string) => {
-  let document = parsed.get(text)
-  if (!document) {
-    document = MarkdownParser.parseMarkdown(text)
-    if (parsed.size > 500) parsed.clear()
-    parsed.set(text, document)
-  }
-  return Markdown.view(h, document, {
-    views: {
-      Strong: (inner, _strong, content) =>
-        inner.strong.class("font-semibold text-strong").children(content),
-      Emphasis: (inner, _emphasis, content) => inner.em.class("text-strong").children(content),
-      InlineCode: (inner, { value }) =>
-        inner.code.class("border border-line bg-fill px-1 font-mono text-12").children(value),
-      List: (inner, list, items) =>
-        list.isOrdered
-          ? inner.ol
-              .class("flex list-decimal flex-col gap-1 pl-6 marker:text-muted")
-              .children(items)
-          : inner.ul.class("flex list-disc flex-col gap-1 pl-6 marker:text-muted").children(items),
-      Link: (inner, link, content) =>
-        inner.a
-          .class(
-            "underline decoration-faint underline-offset-4 hover:text-accent hover:decoration-current",
-          )
-          .attr("href", link.url)
-          .attr("target", "_blank")
-          .attr("rel", "noreferrer")
-          .children(content),
-    },
-  }).class("prose flex flex-col items-start gap-2")
-}
+/** A bot's words as Markdown, in claude.ai's chat layout; links open beside lasso. */
+const Rich = <M>(h: Html.H<M>, text: string) => Prose(h, text)
 
 const ThreadPaneProps = Schema.Struct({
   /** The thread's id. A pane is one thread's for its whole life. */

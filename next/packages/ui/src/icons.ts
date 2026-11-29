@@ -11,6 +11,8 @@ import {
   Square,
   SquareSplitHorizontal,
   Check,
+  Copy,
+  Files,
   ChevronLeft,
   ChevronRight,
   Columns2,
@@ -74,6 +76,9 @@ const icons = {
   restart: RotateCcw,
   park: Archive,
   "close-agent": Power,
+  // A chat's code block copy button, and the mark claude.ai puts on an artifact link.
+  copy: Copy,
+  artifact: Files,
   // A chat's tool calls, one glyph per kind (as orca's native chat draws them).
   "tool-command": SquareTerminal,
   "tool-read": FileText,
