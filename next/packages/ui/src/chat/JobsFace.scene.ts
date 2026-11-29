@@ -64,6 +64,45 @@ describe("JobsFace", () => {
       }),
   )
 
+  it.effect("a one-off says when it runs once, and once it has fired, that it is done", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([
+        job("call-dana", {
+          cron: "",
+          once_at: "2026-12-03T17:00:00.000Z",
+          done: false,
+          next_run: "2026-12-03T17:00:00.000Z",
+        }),
+        {
+          id: "reminded",
+          bot: "stub",
+          name: "reminded",
+          message: "Do the thing",
+          cron: "",
+          once_at: "2026-11-29T17:00:00.000Z",
+          done: true,
+          time_zone: "America/Los_Angeles",
+          enabled: true,
+          last_status: "queued",
+          last_run: new Date(epoch - 2 * 3600_000).toISOString(),
+        },
+      ])
+      s.expect(table)
+        .toHaveText(/call-dana.*Once.*Once, Thu,? 3 Dec,? 09:00.*next Thu,? 3 Dec,? 09:00/s)
+        .expect(table)
+        .toHaveText(/reminded.*Once, Sun,? 29 Nov,? 09:00.*Done.*queued.*2 h ago/s)
+        .click(button("Edit reminded"))
+        .childEmit(
+          JobForm,
+          "edit:reminded",
+          JobFormEvents.Saved({ job: job("reminded", { message: "Call Dana at noon." }) }),
+        )
+        .emitted(JobsFaceEvents.Noticed({ text: "Saved job reminded." }))
+        .expect(table)
+        .toHaveText(/Call Dana at noon/)
+    }),
+  )
+
   it.effect("a stopped bot's jobs do not fire, so nothing runs now", () =>
     Effect.gen(function* () {
       const s = yield* scene([job("morning")], false)

@@ -335,6 +335,11 @@ const migrations: readonly string[] = [
   ALTER TABLE chat_jobs ADD COLUMN legacy_hook TEXT;
   CREATE UNIQUE INDEX chat_jobs_legacy_hook ON chat_jobs(legacy_hook) WHERE legacy_hook IS NOT NULL;
   `,
+  // A one-off: the instant (ms) a job fires once, instead of a cron (then '').
+  // Once fired, or missed, its next_run is NULL and it stays as a record.
+  `
+  ALTER TABLE chat_jobs ADD COLUMN once_at INTEGER;
+  `,
 ]
 
 /** Opens the database and brings its schema up to date. Safe on every start. */

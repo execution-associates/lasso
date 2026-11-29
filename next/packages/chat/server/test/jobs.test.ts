@@ -503,3 +503,201 @@ describe("a bot's own jobs", () => {
     expect((await tool("job_list")).json.jobs[0].enabled).toBe(true)
   })
 })
+
+describe("a one-off (once_at)", () => {
+  const once = (body: Record<string, unknown> = {}) =>
+    create({ name: "call-dana", cron: undefined, once_at: "2026-06-03T09:00", ...body })
+  const read = async (id: string) => (await h.call(w.annToken, "GET", `/v1/jobs/${id}`)).json.job
+
+  test("is read on its zone's clock, instead of a cron, and must be ahead", async () => {
+    const made = await once()
+    expect(made.status).toBe(201)
+    expect(made.json.job).toMatchObject({
+      cron: "",
+      once_at: "2026-06-03T16:00:00.000Z",
+      done: false,
+      next_run: "2026-06-03T16:00:00.000Z",
+      time_zone: LA,
+    })
+    // With an offset it is that instant, whatever the zone.
+    const offset = await once({ name: "o2", once_at: "2026-06-03T09:00:00+02:00" })
+    expect(offset.json.job.once_at).toBe("2026-06-03T07:00:00.000Z")
+    const refused = async (body: Record<string, unknown>) =>
+      (await once({ name: "x", ...body })).json.error
+    expect((await refused({ cron: "30 8 * * *" })).message).toContain("not both")
+    expect((await refused({ once_at: undefined })).message).toContain("needs a schedule")
+    expect((await refused({ once_at: "2026-06-01T11:59" })).code).toBe("once_at_passed")
+    expect((await refused({ once_at: "next tuesday" })).message).toContain("2026-12-03T09:00")
+    expect((await refused({ once_at: "2026-02-30T09:00" })).message).toContain("2026-12-03T09:00")
+    // 02:30 does not exist in Los Angeles on the night clocks go forward.
+    expect((await refused({ once_at: "2027-03-14T02:30" })).message).toContain("skips")
+    // The preview says its one time, or why not.
+    const preview = (body: Record<string, unknown>) =>
+      h.call(w.annToken, "POST", "/v1/jobs/preview", { time_zone: LA, ...body })
+    expect((await preview({ once_at: "2026-06-03T09:00" })).json.times).toEqual([
+      "2026-06-03T16:00:00.000Z",
+    ])
+    expect((await preview({ once_at: "2026-05-01T09:00" })).json.error.code).toBe("once_at_passed")
+    const saved = await h.call(w.annToken, "GET", `/v1/jobs/${made.json.job.id}/preview`)
+    expect(saved.json.times).toEqual(["2026-06-03T16:00:00.000Z"])
+    // The bot's own tool takes it too.
+    const viaTool = await tool("job_create", {
+      name: "remind",
+      message: "Remind me.",
+      once_at: "2026-06-05T10:00",
+      time_zone: LA,
+    })
+    expect(viaTool.json.job.once_at).toBe("2026-06-05T17:00:00.000Z")
+  })
+
+  test("fires exactly once at its time, then is done and never fires again", async () => {
+    const job = (await once()).json.job
+    await fireAt("2026-06-03T08:59:00-07:00")
+    expect(jobEvents(job.id)).toHaveLength(0)
+    await fireAt("2026-06-03T09:00:02-07:00")
+    expect(jobEvents(job.id)).toEqual([{ id: 1, state: "queued", count: 1 }])
+    const e = await h.claim(w.jess.token)
+    expect(e?.content).toBe("Write the morning brief.")
+    expect(e?.meta).toMatchObject({ job_id: job.id, trigger: "schedule" })
+    const after = await read(job.id)
+    expect(after).toMatchObject({ done: true, enabled: true, last_status: "queued" })
+    expect(after.next_run).toBeUndefined()
+    expect(after.last_run).toStartWith("2026-06-03T16:00:02")
+    // A minute, a day and a year on: nothing more.
+    for (const t of ["2026-06-03T09:01:02", "2026-06-04T09:00:02", "2027-06-03T09:00:02"]) {
+      await fireAt(`${t}-07:00`)
+    }
+    expect(jobEvents(job.id)).toHaveLength(1)
+    // Run now still works by hand, and leaves it done.
+    expect((await h.call(w.annToken, "POST", `/v1/jobs/${job.id}/run`)).status).toBe(202)
+    expect((await read(job.id)).done).toBe(true)
+  })
+
+  test("no refire after a restart: a new process on the same database sees it done", async () => {
+    const job = (await once()).json.job
+    await fireAt("2026-06-03T09:00:02-07:00")
+    expect(jobEvents(job.id)).toHaveLength(1)
+    h.runner.stop()
+    const db = openDatabase(h.dbPath)
+    const clock = () => Date.now() + h.clock.offset
+    const store = new Store(db, { now: clock, jobOfflineMs: OFFLINE })
+    const runner = new Runner(store, new Notifier(store), 5000)
+    h.clock.offset += 61_000 // past the old holder's lease
+    await store.claim(w.jess.id, "session-two")
+    expect(await runner.tick()).toBe(true)
+    h.clock.offset += 3_600_000
+    expect(await runner.tick()).toBe(true)
+    expect(jobEvents(job.id)).toHaveLength(1)
+    expect(store.jobs.get(w.jess.id, job.id).done).toBe(true)
+    runner.stop()
+    db.close()
+  })
+
+  test("found late (the server was down): it fires once within the grace, past it is missed", async () => {
+    const soon = (await once({ name: "soon" })).json.job
+    const later = (await once({ name: "later", once_at: "2026-06-04T09:00" })).json.job
+    // Down at 09:00, back at 09:40: it still fires, once.
+    await fireAt("2026-06-03T09:40:00-07:00")
+    expect(jobEvents(soon.id)).toHaveLength(1)
+    expect(await read(soon.id)).toMatchObject({ done: true, last_status: "queued" })
+    // Down from before 09:00 until 10:30 the next day: too late, missed, done.
+    await fireAt("2026-06-04T10:30:00-07:00")
+    expect(jobEvents(later.id)).toHaveLength(0)
+    expect(await read(later.id)).toMatchObject({ done: true, last_status: "missed" })
+    await fireAt("2026-06-05T09:00:00-07:00")
+    expect(jobEvents(later.id)).toHaveLength(0)
+  })
+
+  test("its bot's channel away at its time: it waits for the channel within the grace", async () => {
+    const job = (await once()).json.job
+    // The channel has never polled: nothing is dropped, nothing fired.
+    await fireAt("2026-06-03T09:00:02-07:00", false)
+    expect(jobEvents(job.id)).toHaveLength(0)
+    const waiting = await read(job.id)
+    expect(waiting.done).toBe(false)
+    expect(waiting.last_status).toBeUndefined()
+    // It connects twenty minutes on, and gets it then.
+    await fireAt("2026-06-03T09:20:00-07:00")
+    expect(jobEvents(job.id)).toHaveLength(1)
+    expect((await read(job.id)).done).toBe(true)
+    // One whose channel never came back within the hour is missed.
+    const gone = (await once({ name: "gone", once_at: "2026-06-04T09:00" })).json.job
+    h.clock.offset = Date.parse("2026-06-04T09:00:02-07:00") - Date.now()
+    await h.runner.tick()
+    h.clock.offset += 61 * 60_000
+    await h.runner.tick()
+    expect(jobEvents(gone.id)).toHaveLength(0)
+    expect(await read(gone.id)).toMatchObject({ done: true, last_status: "missed" })
+  })
+
+  test("an edit: a fired one stays done unless moved; a cron and once_at replace each other", async () => {
+    const job = (await once()).json.job
+    await fireAt("2026-06-03T09:00:02-07:00")
+    const patch = (body: Record<string, unknown>) =>
+      h.call(w.annToken, "PATCH", `/v1/jobs/${job.id}`, body)
+    // Touching anything else leaves a fired one-off done, though its time has passed.
+    const renamed = await patch({ message: "Call Dana.", enabled: false })
+    expect(renamed.json.job).toMatchObject({ done: true, once_at: "2026-06-03T16:00:00.000Z" })
+    await patch({ enabled: true })
+    await fireAt("2026-06-03T09:05:00-07:00")
+    expect(jobEvents(job.id)).toHaveLength(1)
+    // Moved into the past: refused. Moved ahead: it fires again, once.
+    expect((await patch({ once_at: "2026-06-02T09:00" })).json.error.code).toBe("once_at_passed")
+    const moved = await patch({ once_at: "2026-06-05T09:00" })
+    expect(moved.json.job).toMatchObject({ done: false, next_run: "2026-06-05T16:00:00.000Z" })
+    await fireAt("2026-06-05T09:00:02-07:00")
+    expect(jobEvents(job.id)).toHaveLength(2)
+    // A cron makes it repeat again, and once_at goes.
+    const repeating = await patch({ cron: "0 9 * * *" })
+    expect(repeating.json.job.once_at).toBeUndefined()
+    expect(repeating.json.job.cron).toBe("0 9 * * *")
+    expect(repeating.json.job.next_run).toBe("2026-06-06T16:00:00.000Z")
+    // And back: once_at clears the cron.
+    const back = await patch({ once_at: "2026-06-07T09:00" })
+    expect(back.json.job).toMatchObject({ cron: "", once_at: "2026-06-07T16:00:00.000Z" })
+    expect((await patch({ once_at: "" })).json.error.message).toContain("needs a schedule")
+    expect((await patch({ cron: "0 9 * * *", once_at: "2026-06-08T09:00" })).status).toBe(400)
+    // The message was never touched by any of it.
+    expect((await read(job.id)).message).toBe("Call Dana.")
+  })
+
+  test("a watch can be a one-off: its command runs once", async () => {
+    const job = (
+      await once({ name: "check-once", message: "", command: "echo hi", timeout_seconds: 30 })
+    ).json.job
+    await fireAt("2026-06-03T09:00:02-07:00")
+    expect(h.store.jobs.claimRun(w.jess.id)?.job_id).toBe(job.id)
+    expect((await read(job.id)).done).toBe(true)
+    await fireAt("2026-06-04T09:00:02-07:00")
+    expect(h.store.jobs.claimRun(w.jess.id)).toBeNull()
+  })
+})
+
+describe("the migration's dated crons", () => {
+  test("a cron naming one date is its first fire after it was made; any other cron is not", async () => {
+    const { datedCronAt } = await import("../src/index.ts")
+    const made = Date.parse("2026-11-29T06:07:44Z")
+    expect(new Date(datedCronAt("0 9 30 11 *", LA, made) as number).toISOString()).toBe(
+      "2026-11-30T17:00:00.000Z",
+    )
+    expect(new Date(datedCronAt("5 9 30 11 *", LA, made) as number).toISOString()).toBe(
+      "2026-11-30T17:05:00.000Z",
+    )
+    // Made the night before, at 22:07 in Los Angeles: today's 09:00.
+    expect(new Date(datedCronAt("0 9 29 11 *", LA, made) as number).toISOString()).toBe(
+      "2026-11-29T17:00:00.000Z",
+    )
+    expect(new Date(datedCronAt("0 8 7 12 *", LA, made) as number).toISOString()).toBe(
+      "2026-12-07T16:00:00.000Z",
+    )
+    for (const cron of [
+      "0 9 * * *",
+      "0 9 30 11 1",
+      "*/5 9 30 11 *",
+      "0 9 1,15 * *",
+      "0 9 30 * *",
+    ]) {
+      expect(datedCronAt(cron, LA, made)).toBeUndefined()
+    }
+  })
+})

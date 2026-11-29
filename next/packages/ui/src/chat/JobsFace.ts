@@ -27,6 +27,9 @@ export const JobsFaceMessage = UiSchema.TaggedEnum({
   SucceededDeleteJob: { id: Schema.String },
   FailedJob: { reason: Schema.String },
   CreatedJobForm: { job: JobRow },
+  ClickedEdit: { id: Schema.String },
+  SavedJobForm: { job: JobRow },
+  ClosedJobForm: {},
 })
 
 type JobsFaceMessage = typeof JobsFaceMessage.Type
@@ -108,6 +111,8 @@ const JobsFaceModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   /** The job whose deleting waits for a second press. */
   deleting: Schema.NullOr(Schema.String),
+  /** The job open in the editor. */
+  editing: Schema.NullOr(Schema.String),
 })
 
 const upsert = (jobs: ReadonlyArray<JobRow> | null, job: JobRow): ReadonlyArray<JobRow> =>
@@ -150,7 +155,9 @@ export const JobsFace = Html.component({
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ jobs: null, error: null, deleting: null }).run(ListJobs.make({ bot: $.props.bot })),
+    $.set({ jobs: null, error: null, deleting: null, editing: null }).run(
+      ListJobs.make({ bot: $.props.bot }),
+    ),
   update: {
     Ticked: ($) => $.run(ListJobs.make({ bot: $.props.bot })),
     SucceededListJobs: ($, { jobs }) => $.evolve({ jobs, error: null }),
@@ -183,6 +190,12 @@ export const JobsFace = Html.component({
       $.evolve({ jobs: (jobs) => upsert(jobs, job) }).emit(
         JobsFaceEvents.Noticed({ text: `Added job ${job.name}.` }),
       ),
+    ClickedEdit: ($, { id }) => $.evolve({ editing: id, deleting: null, error: null }),
+    SavedJobForm: ($, { job }) =>
+      $.evolve({ editing: null, jobs: (jobs) => upsert(jobs, job) }).emit(
+        JobsFaceEvents.Noticed({ text: `Saved job ${job.name}.` }),
+      ),
+    ClosedJobForm: ($) => $.evolve({ editing: null }),
   },
   subscriptions: () => [
     Subscription.make("refresh", jobsEvery, (every) =>
@@ -195,17 +208,21 @@ export const JobsFace = Html.component({
   view: (h, model) => {
     const { bot, running, now } = h.props
     const jobs = model.jobs
+    const editingJob = jobs?.find((one) => one.id === model.editing)
     const sep = () => h.span.class("sep mx-2").attr("aria-hidden", "true").children("·")
     const row = (job: JobRow): TableRow<JobsFaceMessage> => {
       const failed = failedStatus(job.last_status)
       const watch = job.command !== undefined && job.command !== ""
-      const next = !job.enabled
-        ? h.span.class("text-muted").children("Off")
-        : !running
-          ? h.span.class("text-muted").children("Bot stopped")
-          : job.next_run === undefined
-            ? h.span.class("text-muted").children("No next run")
-            : h.span.children(`next ${clockIn(job.next_run, job.time_zone)}`)
+      const once = job.once_at !== undefined
+      const next = job.done
+        ? h.span.class("job-done text-muted").children("Done")
+        : !job.enabled
+          ? h.span.class("text-muted").children("Off")
+          : !running
+            ? h.span.class("text-muted").children("Bot stopped")
+            : job.next_run === undefined
+              ? h.span.class("text-muted").children("No next run")
+              : h.span.children(`next ${clockIn(job.next_run, job.time_zone)}`)
       const result = () =>
         h.div.class("job-result flex flex-wrap items-center gap-2", failed && "text-bad").children(
           resultOf(job.last_status),
@@ -233,7 +250,7 @@ export const JobsFace = Html.component({
                 "job-name flex items-center gap-2 font-medium",
                 job.enabled ? "text-strong" : "text-muted",
               )
-              .children(job.name, watch && Tag(h, "Watch")),
+              .children(job.name, watch && Tag(h, "Watch"), once && Tag(h, "Once")),
             h.div
               .class("job-message max-w-prose text-12 text-muted")
               .children(
@@ -242,9 +259,13 @@ export const JobsFace = Html.component({
             h.div
               .class("job-when text-12 text-ink")
               .children(
-                describeCron(job.cron),
-                sep(),
-                h.span.class("font-mono whitespace-nowrap text-muted").children(job.cron),
+                once
+                  ? `Once, ${clockIn(job.once_at ?? "", job.time_zone)}`
+                  : [
+                      describeCron(job.cron),
+                      sep(),
+                      h.span.class("font-mono whitespace-nowrap text-muted").children(job.cron),
+                    ],
                 sep(),
                 h.span.class("font-mono whitespace-nowrap text-muted").children(job.time_zone),
                 sep(),
@@ -270,21 +291,29 @@ export const JobsFace = Html.component({
                     JobsFaceMessage.ClickedKeep(),
                   ),
                 )
-            : h.span.class("cell-action flex items-center justify-end gap-3").children(
-                Button(h, {
-                  label: job.last_status === "running" ? "Running…" : "Run now",
-                  hook: "job-run",
-                  ariaLabel: `Run ${job.name} now`,
-                })
-                  .disabled(!running || job.last_status === "running")
-                  .on("click", JobsFaceMessage.ClickedRun({ id: job.id })),
-                Button(h, {
-                  kind: "link",
-                  label: "Delete",
-                  hook: "job-delete",
-                  ariaLabel: `Delete ${job.name}`,
-                }).on("click", JobsFaceMessage.ClickedDelete({ id: job.id })),
-              ),
+            : h.span
+                .class("cell-action flex flex-wrap items-center justify-end gap-x-3 gap-y-1")
+                .children(
+                  Button(h, {
+                    label: job.last_status === "running" ? "Running…" : "Run now",
+                    hook: "job-run",
+                    ariaLabel: `Run ${job.name} now`,
+                  })
+                    .disabled(!running || job.last_status === "running")
+                    .on("click", JobsFaceMessage.ClickedRun({ id: job.id })),
+                  Button(h, {
+                    kind: "link",
+                    label: "Edit",
+                    hook: "job-edit",
+                    ariaLabel: `Edit ${job.name}`,
+                  }).on("click", JobsFaceMessage.ClickedEdit({ id: job.id })),
+                  Button(h, {
+                    kind: "link",
+                    label: "Delete",
+                    hook: "job-delete",
+                    ariaLabel: `Delete ${job.name}`,
+                  }).on("click", JobsFaceMessage.ClickedDelete({ id: job.id })),
+                ),
         ],
       }
     }
@@ -324,11 +353,25 @@ export const JobsFace = Html.component({
                 rows: jobs.map(row),
               }),
       ),
-      JobForm(h, {
-        key: bot,
-        props: { bot },
-        onEmit: { Created: ({ job }) => JobsFaceMessage.CreatedJobForm({ job }) },
-      }),
+      editingJob !== undefined
+        ? JobForm(h, {
+            key: `edit:${editingJob.id}`,
+            props: { bot, job: editingJob },
+            onEmit: {
+              Created: ({ job }) => JobsFaceMessage.CreatedJobForm({ job }),
+              Saved: ({ job }) => JobsFaceMessage.SavedJobForm({ job }),
+              Closed: () => JobsFaceMessage.ClosedJobForm(),
+            },
+          })
+        : JobForm(h, {
+            key: bot,
+            props: { bot },
+            onEmit: {
+              Created: ({ job }) => JobsFaceMessage.CreatedJobForm({ job }),
+              Saved: ({ job }) => JobsFaceMessage.SavedJobForm({ job }),
+              Closed: () => JobsFaceMessage.ClosedJobForm(),
+            },
+          }),
     )
   },
 })

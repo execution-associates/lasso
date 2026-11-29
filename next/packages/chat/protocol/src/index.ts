@@ -243,7 +243,12 @@ export const Job = Schema.Struct({
   bot: Schema.String,
   name: Schema.String,
   message: Schema.String,
+  /** Five cron fields; "" for a one-off. */
   cron: Schema.String,
+  /** A one-off's instant (UTC ISO 8601): it fires once then, instead of on a cron. */
+  once_at: Schema.optionalKey(Schema.String),
+  /** A one-off whose time has come: it fired (or was missed) and never fires again. */
+  done: Schema.optionalKey(Schema.Boolean),
   time_zone: Schema.String,
   enabled: Schema.Boolean,
   next_run: Schema.optionalKey(Schema.String),
@@ -290,9 +295,13 @@ const jobFields = {
   ).annotate({
     description: "A watch only: seconds before its command is killed (default 120, at most 900).",
   }),
-  cron: text(Limits.cron).annotate({
+  cron: Schema.String.check(Schema.isMaxLength(Limits.cron)).annotate({
     description:
-      "Five fields: minute hour day-of-month month day-of-week, e.g. `30 8 * * 1-5` for 8:30 on weekdays.",
+      "A repeating schedule, five fields: minute hour day-of-month month day-of-week, e.g. `30 8 * * 1-5` for 8:30 on weekdays. A job has a cron or a once_at, never both; on an update, setting one clears the other.",
+  }),
+  once_at: Schema.String.check(Schema.isMaxLength(64)).annotate({
+    description:
+      'A one-off instead of a cron: the job fires once at this time, then stays as a record (done) and never fires again. A wall-clock date and time read in time_zone, e.g. `2026-12-03T09:00`, or ISO 8601 with an offset (`2026-12-03T09:00:00-08:00`). It must be in the future. On an update, "" removes it (give a cron then).',
   }),
   // No minimum length: an empty zone is answered like a missing one, by name.
   time_zone: Schema.String.check(Schema.isMaxLength(64)).annotate({
@@ -309,7 +318,8 @@ const jobFields = {
 export const CreateJobRequest = Schema.Struct({
   name: jobFields.name,
   message: Schema.optionalKey(jobFields.message),
-  cron: jobFields.cron,
+  cron: Schema.optionalKey(jobFields.cron),
+  once_at: Schema.optionalKey(jobFields.once_at),
   time_zone: Schema.optionalKey(jobFields.time_zone),
   enabled: Schema.optionalKey(jobFields.enabled),
   command: Schema.optionalKey(jobFields.command),
@@ -321,6 +331,7 @@ export const UpdateJobRequest = Schema.Struct({
   name: Schema.optionalKey(jobFields.name),
   message: Schema.optionalKey(jobFields.message),
   cron: Schema.optionalKey(jobFields.cron),
+  once_at: Schema.optionalKey(jobFields.once_at),
   time_zone: Schema.optionalKey(jobFields.time_zone),
   enabled: Schema.optionalKey(jobFields.enabled),
   command: Schema.optionalKey(jobFields.command),
@@ -344,7 +355,9 @@ export const ImportWebhookRequest = Schema.Struct({
 export type ImportWebhookRequest = typeof ImportWebhookRequest.Type
 
 export const PreviewRequest = Schema.Struct({
-  cron: text(Limits.cron),
+  cron: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(Limits.cron))),
+  /** A one-off to check instead of a cron: its one time, or why it is refused. */
+  once_at: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
   time_zone: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
   count: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Limits.previewMax })),
@@ -617,6 +630,7 @@ export const JobUpdateRequest = Schema.Struct({
   name: Schema.optionalKey(jobFields.name),
   message: Schema.optionalKey(jobFields.message),
   cron: Schema.optionalKey(jobFields.cron),
+  once_at: Schema.optionalKey(jobFields.once_at),
   time_zone: Schema.optionalKey(jobFields.time_zone),
   enabled: Schema.optionalKey(jobFields.enabled),
   command: Schema.optionalKey(jobFields.command),

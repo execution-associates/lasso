@@ -126,6 +126,38 @@ export const browserZone = (): string => {
   }
 }
 
+/**
+ * An instant as a `datetime-local` input holds it on a zone's clock,
+ * `2026-12-03T09:00`; empty when the zone is unknown.
+ */
+export const wallInput = (at: number, zone: string): string => {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).formatToParts(at)
+    const part = (type: string) => parts.find((one) => one.type === type)?.value ?? ""
+    return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`
+  } catch {
+    return ""
+  }
+}
+
+/** A one-off's starting value: tomorrow at 09:00 on the zone's clock. */
+export const tomorrowAtNine = (now: number, zone: string): string => {
+  const day = wallInput(now + 86_400_000, zone)
+  return day === "" ? "" : `${day.slice(0, 10)}T09:00`
+}
+
+/** Whether a `datetime-local` value is a whole date and time. */
+export const wallValid = (value: string): boolean =>
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value.trim())
+
 export interface JobDraft {
   readonly name: string
   readonly message: string

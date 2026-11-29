@@ -4,6 +4,7 @@ import { Effect } from "effect"
 import {
   CreateJob,
   JobForm,
+  UpdateJob,
   JobFormEvents,
   JobFormMessage,
   PreviewSchedule,
@@ -86,6 +87,7 @@ describe("JobForm", () => {
         name: "Invoice watch",
         message: "Tell me about new invoices.",
         cron: "0 * * * *",
+        once_at: "",
         time_zone: "Europe/Berlin",
         command: "bin/invoices --new",
       })
@@ -115,6 +117,87 @@ describe("JobForm", () => {
         .toHaveAttribute("aria-invalid", "true")
         .submit(HtmlLocator.role("form", { name: "Add a job" }))
         .expectNone()
+    }),
+  )
+
+  it.effect(
+    "once at a date and time: chat checks that one time, and the job goes with once_at",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(JobForm, { bot: "stub" })
+        s.click(button("Add a job"))
+        previews(s)
+        s.type(field("Name"), "Call Dana").type(field("Time zone"), "Europe/Berlin")
+        previews(s)
+        s.type(field("Tell the bot"), "Remind me to call Dana.").click(
+          HtmlLocator.role("radio", { name: "Once at" }),
+        )
+        previews(s)
+        // It starts tomorrow at 09:00; a time is picked.
+        s.type(HtmlLocator.label("On"), "2026-12-03T09:00")
+        assert.deepStrictEqual(s.pending.map((run) => run.command.args).at(-1), {
+          cron: "once:2026-12-03T09:00",
+          zone: "Europe/Berlin",
+        })
+        s.resolve(
+          PreviewSchedule,
+          JobFormMessage.SucceededPreviewSchedule({
+            key: previewKey("once:2026-12-03T09:00", "Europe/Berlin"),
+            times: ["2026-12-03T08:00:00.000Z"],
+          }),
+        )
+        s.expect(HtmlLocator.role("status")).toHaveText(
+          /Once, Thu,? 3 Dec,? 09:00, then never again/,
+        )
+        s.click(button("Add job")).expectExact(CreateJob)
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          bot: "stub",
+          name: "Call Dana",
+          message: "Remind me to call Dana.",
+          cron: "",
+          once_at: "2026-12-03T09:00",
+          time_zone: "Europe/Berlin",
+          command: null,
+        })
+        s.resolve(CreateJob, JobFormMessage.SucceededCreateJob({ job: made })).emitted(
+          JobFormEvents.Created({ job: made }),
+        )
+      }),
+  )
+
+  it.effect("edits a job: a fired one-off says it is done, and only what changed is sent", () =>
+    Effect.gen(function* () {
+      const fired: JobRow = {
+        ...made,
+        name: "Call Dana",
+        cron: "",
+        once_at: "2026-11-29T08:00:00.000Z",
+        done: true,
+        last_run: "2026-11-29T08:00:01.000Z",
+        last_status: "queued",
+      }
+      const s = yield* HtmlScene.make(JobForm, { bot: "stub", job: fired })
+      s.resolve(
+        PreviewSchedule,
+        JobFormMessage.FailedPreviewSchedule({
+          key: previewKey("once:2026-11-29T09:00", "Europe/Berlin"),
+          reason: "once_at 2026-11-29T08:00:00.000Z has already passed.",
+        }),
+      )
+      s.expect(HtmlLocator.role("form", { name: "Edit Call Dana" }))
+        .toHaveAttribute("aria-label", "Edit Call Dana")
+        .expect(HtmlLocator.role("status"))
+        .toHaveText(/Done: it was due Sun,? 29 Nov,? 09:00, ran Sun,? 29 Nov,? 09:00/)
+        .type(field("Tell the bot"), "Call Dana at noon.")
+        .click(button("Save"))
+        .expectExact(UpdateJob)
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        id: "j1",
+        patch: { message: "Call Dana at noon." },
+      })
+      s.resolve(UpdateJob, JobFormMessage.SucceededUpdateJob({ job: fired })).emitted(
+        JobFormEvents.Saved({ job: fired }),
+      )
     }),
   )
 })

@@ -48,6 +48,12 @@ export interface StoreOptions {
   jobOfflineMs?: number
   /** A scheduled firing found this late (the server was down) is skipped (10 min). */
   jobGraceMs?: number
+  /**
+   * A one-off (`once_at`) found late, because the server was down or the
+   * bot's channel was away at its time, still fires once within this long
+   * of its time (1 h); past it, it is marked missed and never fires.
+   */
+  jobOnceGraceMs?: number
   /** One attachment's size cap in bytes (10 MiB). */
   attachmentMaxBytes?: number
   /** What one person's attachments may add up to (500 MiB, 2000 files). */
