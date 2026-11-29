@@ -478,7 +478,8 @@ describe("the app", () => {
       s.send(created)
       s.resolve(StartAgent, AppMessage.Started({ address: "t9", title: "Fix login", open: false }))
       assert.strictEqual(s.model.creator.open, false)
-      assert.strictEqual(s.model.notice?.text, "Started Fix login")
+      // It opens what it made, so no notice repeats it over the page.
+      assert.isNull(s.model.notice)
       assert.deepStrictEqual(
         s.pending.find((one) => one.command.name === SaveAgentDefaults.name)?.command.args,
         {

@@ -654,14 +654,6 @@ export const LoadSdkStream = Command.make(
     }),
 )
 
-/** A page of claude.ai in a new tab, from the header's ⋯ (a link's own click does it for the button). */
-export const OpenTab = Command.make("app/OpenTab", { args: { url: Schema.String } }, ({ url }) =>
-  Effect.sync(() => {
-    if (url.startsWith("https://claude.ai/")) window.open(url, "_blank", "noopener,noreferrer")
-    return Component.noop
-  }),
-)
-
 /** An ask's own thread, made the first time: where its card's Open thread goes. */
 export const OpenAskThread = Command.make(
   "app/OpenAskThread",

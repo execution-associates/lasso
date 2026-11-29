@@ -50,7 +50,6 @@ import {
   LoadSdkStream,
   LoadUiState,
   OpenAskThread,
-  OpenTab,
   SaveUiState,
   SaveAgentDefaults,
 } from "./commands.ts"
@@ -362,6 +361,12 @@ const groupOf = (json: string): { name: string; ids: ReadonlyArray<string> } => 
   }
 }
 
+/** "Open in claude.ai" as a link item, only for a claude.ai address. */
+const claudeLink = (url: string | null | undefined) =>
+  typeof url === "string" && url.startsWith("https://claude.ai/")
+    ? [{ id: "remote", label: "Open in claude.ai", danger: false, href: url }]
+    : []
+
 const menuItemsOf = (
   model: AppModel,
   target: string,
@@ -422,7 +427,7 @@ const menuItemsOf = (
         ...(onPage
           ? agentOverflow(model, terminal).flatMap((one) =>
               one === "remote"
-                ? [{ id: "remote", label: "Open in claude.ai", danger: false }]
+                ? claudeLink(model.remote[terminal.address])
                 : one === "changes"
                   ? [
                       {
@@ -488,7 +493,11 @@ const menuItemsOf = (
     items: onPage
       ? [
           ...(held.includes("remote")
-            ? [{ id: "remote", label: "Open in claude.ai", danger: false }]
+            ? (() => {
+                const terminal = terminalOfBot(model.world.terminals, bot.name)
+                const url = terminal ? model.remote[terminal.address] : undefined
+                return claudeLink(url)
+              })()
             : []),
           ...actions.filter((one) => held.includes(one.id === "restart" ? "restart" : "run")),
         ]
@@ -1027,13 +1036,9 @@ export const App = Html.component({
             }
             case "split":
               return split(id)
-            case "remote": {
-              const terminal = agentById(world, id)
-              const url = terminal ? model.remote[terminal.address] : undefined
-              return typeof url === "string"
-                ? $.set(model).run(OpenTab.make({ url }))
-                : $.set(model)
-            }
+            // A link item: its anchor opened the page; the menu only closes.
+            case "remote":
+              return $.set(model)
             case "view:chat":
             case "view:terminal": {
               const terminal = agentById(world, id)
@@ -1100,11 +1105,8 @@ export const App = Html.component({
         if (message.id.startsWith("nav:")) {
           return $.set(model).run(go(botRoute(id, message.id.slice(4) as BotTab)))
         }
-        if (message.id === "remote") {
-          const terminal = terminalOfBot(world.terminals, id)
-          const url = terminal ? model.remote[terminal.address] : undefined
-          return typeof url === "string" ? $.set(model).run(OpenTab.make({ url })) : $.set(model)
-        }
+        // A link item: its anchor opened the page; the menu only closes.
+        if (message.id === "remote") return $.set(model)
         switch (message.id) {
           case "open":
             return $.set(model).run(go(botRoute(id)))
@@ -1712,24 +1714,21 @@ export const App = Html.component({
       // Stays on the current view; the notice has Open once the fleet lists it.
       case "Started": {
         const picks = model.creator.picks
-        const next = notice(
-          {
-            ...model,
-            creator: { ...model.creator, open: false, busy: false, picks: null },
-            lastKind: picks?.kind ?? model.lastKind,
-            awaiting: message.open ? message.address : model.awaiting,
-          },
-          `Started ${message.title}`,
-          { open: message.address },
-        )
-        // A Create from the dialog goes to what it made, as a history entry.
-        const created = picks !== null && message.address !== null
-        const there = created ? { ...next, awaiting: message.address } : next
+        // What was made opens at once, as a history entry; a notice over it
+        // would only repeat what is on screen. One that does not open says so.
+        const going = message.address !== null && (picks !== null || message.open)
+        const settled = {
+          ...model,
+          creator: { ...model.creator, open: false, busy: false, picks: null },
+          lastKind: picks?.kind ?? model.lastKind,
+          awaiting: going ? message.address : model.awaiting,
+        }
+        const next = going
+          ? settled
+          : notice(settled, `Started ${message.title}`, { open: message.address })
         const saved =
-          picks === null
-            ? $.set(there)
-            : $.set(there).run(SaveAgentDefaults.make({ change: picks }))
-        return created ? saved.run(go(agentRoute(message.address!.replaceAll("/", "~")))) : saved
+          picks === null ? $.set(next) : $.set(next).run(SaveAgentDefaults.make({ change: picks }))
+        return going ? saved.run(go(agentRoute(message.address!.replaceAll("/", "~")))) : saved
       }
       case "FailedStart":
         return $.set({
