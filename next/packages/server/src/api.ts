@@ -63,6 +63,12 @@ export interface ApiDeps {
   readonly call: <T>(method: string, params: Record<string, unknown>) => Promise<T>
   /** Starts a program in a new terminal, from the person's login shell. */
   readonly runProgram: (params: Record<string, unknown>) => Promise<{ address?: string }>
+  /**
+   * The lasso mod's folder on this machine, for a Claude Code agent started
+   * here: loaded first, so its subagents are there and other mods' panes reach
+   * the agent's Chat (mod/hooks/panes.ts). Null or absent: agents start without it.
+   */
+  readonly agentMod?: () => Promise<string | null>
   readonly bots: Bots
   readonly parked: ParkedAgents
   readonly seen: Seen
@@ -504,8 +510,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (asked && machine !== null) {
           throw new ActionError("a browser reaches agents on this machine only")
         }
+        const mod = !omp && !sdk && machine === null ? await deps.agentMod?.() : null
         const claude = [
           "claude",
+          ...(mod ? ["--plugin-dir", mod] : []),
           ...(claudeModel !== "" ? ["--model", claudeModel] : []),
           ...(claudeEffort !== "" ? ["--effort", claudeEffort] : []),
           ...(!omp && !sdk && args.planMode ? ["--permission-mode", "plan"] : []),

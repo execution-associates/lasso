@@ -1,4 +1,5 @@
 import { Component } from "@effect/ui"
+import { ModPanes } from "./agent/ModPanes.ts"
 import { PaintChrome } from "./shell/chrome.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
@@ -153,6 +154,8 @@ describe("the app on screen", () => {
           '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
           AppMessage.ChangedNarrow({ narrow: true }),
         )
+        // Its Chat shows other mods' panes too, as the lasso mod mirrors them.
+        s.expectMount(ModPanes({ address: "t1" }))
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         const call = (id: string, name: string, input: Record<string, unknown>) => ({
           type: "assistant",

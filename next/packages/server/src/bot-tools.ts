@@ -92,6 +92,8 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   read_parked_transcript: "admin",
   read_transcript: "admin",
   get_remote_control: "admin",
+  put_mod_pane: "admin",
+  list_mod_panes: "admin",
   read_sdk_stream: "admin",
   reconnect_access: "admin",
   remove_bot_env: "admin",
