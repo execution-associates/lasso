@@ -343,6 +343,12 @@ const deps: ApiDeps = {
   fleet: () => fleet.snapshot(),
   call,
   runProgram,
+  agentMod: async () => {
+    // A release keeps the mod beside the binary; a checkout has it in mod/.
+    const installed = process.env.LASSO_MOD_DIR ?? join(import.meta.dir, "../../../mod")
+    const there = await stat(join(installed, ".claude-plugin", "plugin.json")).catch(() => null)
+    return there ? installed : null
+  },
   bots,
   parked: parkedAgents,
   seen,

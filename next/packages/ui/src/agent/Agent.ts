@@ -13,6 +13,7 @@ import { cx } from "../ui/cx.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
 import { agentOverflow } from "../shell/header.ts"
 import { Counts, DiffTable } from "./Chat.ts"
+import { ModPanes } from "./ModPanes.ts"
 import { AgentWork, mainIsWide } from "./Splits.ts"
 
 const statusText = {
@@ -238,6 +239,13 @@ export const AgentView = (
     }),
     // A phone's usage bar under the header, on the chat.
     model.narrow && viewOf(model, terminal) === "chat" && UsageStrip(h, model),
+    // Other mods' panes, mirrored by the lasso mod, above the chat (the terminal draws its own).
+    viewOf(model, terminal) === "chat" &&
+      h.section
+        .key(`panes-${terminal.address}`)
+        .class("mod-panes flex-none border-b border-line bg-plate")
+        .attr("aria-label", "Mod panes")
+        .onMount(ModPanes({ address: terminal.address })),
     AgentWork(
       h,
       model,

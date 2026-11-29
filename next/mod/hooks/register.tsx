@@ -8,6 +8,7 @@
 // Every model request the engine sends passes `http.fetch`. One whose model is a
 // `<provider>/<model>` id goes to lasso's model gateway instead of Anthropic,
 // unchanged in body and without the Claude login; every other goes on as it came.
+import { paneKey, paneQueue, QUIET, queuePane, takePane, type PaneMirror } from "./panes.ts"
 import { atom, read, update } from "claude-code"
 import type { EngineInterface, Register } from "claude-code"
 import type { Edit, FileView, GatewayView, PaneState } from "../types"
@@ -678,6 +679,55 @@ async function onPane($: EngineInterface, e: any) {
   )
 }
 
+// Other mods' panes, mirrored to lasso's Chat (panes.ts): lasso's own server is the gateway's.
+const paneSends = paneQueue()
+/** The plugin each open pane belongs to, by its id: `ui.close` names the id alone. */
+const paneOwners = new Map<string, string>()
+const lassoBase = () => (gateway.url ? gateway.url.replace(/\/llm\/?$/, "") : null)
+
+/** Sends a pane once it has been quiet: its latest tree, unless it is unchanged. */
+async function sendPaneLater($: EngineInterface, pane: PaneMirror) {
+  if (!queuePane(paneSends, pane)) return
+  await $.clock.sleep(QUIET).catch(() => undefined)
+  const body = takePane(paneSends, paneKey(pane), await $.session.id())
+  const base = lassoBase()
+  if (!body || !base) return
+  await $.http
+    .fetch(`${base}/api/mod-panes`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    })
+    .catch(() => undefined)
+}
+
+async function onAnyPane($: EngineInterface, e: any, next: any) {
+  const tree = await next(e)
+  if (typeof e.plugin === "string" && e.plugin !== "lasso") {
+    paneOwners.set(e.requestId, e.plugin)
+    const pane = {
+      plugin: e.plugin,
+      requestId: e.requestId,
+      title: String(e.props?.title ?? e.requestId),
+      tree,
+    }
+    void sendPaneLater($, pane).catch(() => undefined)
+  }
+  return tree
+}
+
+async function onPaneClose($: EngineInterface, e: any, next: any) {
+  const closed = await next(e)
+  const plugin = paneOwners.get(e.id)
+  if (plugin) {
+    paneOwners.delete(e.id)
+    void sendPaneLater($, { plugin, requestId: e.id, title: e.id, tree: null }).catch(
+      () => undefined,
+    )
+  }
+  return closed
+}
+
 export const register: Register = (on) => {
   on("session.start", onSessionStart)
   on("command.run", { command: COMMAND }, onCommand)
@@ -690,4 +740,6 @@ export const register: Register = (on) => {
   on("tool.call", { tool: /^(Skill|mcp__lasso-chat__reply)$/ }, onToolCall)
   on("http.fetch", onHttpFetch).catch(onHttpFetchFailed)
   on("ui.render", { component: "Pane", requestId: PANE }, onPane)
+  on("ui.render", { component: "Pane", plugin: "*" }, onAnyPane)
+  on("ui.close", onPaneClose)
 }

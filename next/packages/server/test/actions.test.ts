@@ -40,7 +40,7 @@ const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
 })
 
 /** Lasso's actions over fakes: herdr-core's calls are recorded, a bot's store is a map. */
-function world() {
+function world(extra: Partial<ApiDeps> = {}) {
   const db = openStore(":memory:")
   const terminals: Array<Terminal> = [terminal("t1")]
   const calls: Array<string> = []
@@ -123,6 +123,7 @@ function world() {
       }
     })(),
   }
+  Object.assign(deps, extra)
   const actions = lassoActions(deps)
   const tools = actionTools(actions)
   const tool = async (name: string, args: Record<string, unknown> = {}) => {
@@ -485,6 +486,14 @@ test("list_branches names the current branch first, then local, then remote ones
     branches: ["main", "feature/x", "origin/main"],
   })
   expect((await tool("list_branches", { project: "/nonexistent-repo" })).error).toBe(true)
+})
+
+test("a Claude Code agent here starts with the lasso mod first; omp and other machines do not", async () => {
+  const { tool, runs } = world({ agentMod: async () => "/opt/lasso-mod" })
+  await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none" })
+  expect(runs.at(-1)?.argv).toEqual(["claude", "--plugin-dir", "/opt/lasso-mod", "x"])
+  await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none", harness: "omp" })
+  expect(runs.at(-1)?.argv).not.toContain("--plugin-dir")
 })
 
 test("the new-agent defaults are one record, set field by field and per project", async () => {

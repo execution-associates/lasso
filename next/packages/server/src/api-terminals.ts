@@ -14,6 +14,7 @@ import {
   DialogError,
   type DialogDeps,
 } from "./dialogs.ts"
+import { ModPaneError, ModPanes } from "./mod-panes.ts"
 import { nameable, trivialCommand } from "./naming.ts"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -33,6 +34,8 @@ export interface TerminalDeps {
   ) => void
   /** Pauses between keys; tests make it instant. */
   readonly sleep?: (ms: number) => Promise<void>
+  /** Other mods' panes, mirrored by the lasso mod (mod-panes.ts); one store per lasso. */
+  readonly modPanes?: ModPanes
   /** Names a terminal started with a command and no title (`naming.ts`). */
   readonly naming?: {
     readonly settings: () => { readonly terminals: boolean }
@@ -79,6 +82,7 @@ export async function dialogQuestions(
 export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> {
   const { call, fleet } = deps
   const find = (address: string) => fleet().terminals.find((one) => one.address === address)
+  const modPanes = deps.modPanes ?? new ModPanes()
 
   /** An SDK agent's session is the runner's (its terminal's foreground is the runner, not claude). */
   const sessionOf = async (terminal: Terminal) => {
@@ -239,6 +243,42 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         if (!find(address)) throw new ActionError("no such terminal", 404)
         const session = await deps.transcripts.session(address)
         return { url: session?.remote ?? null }
+      },
+    }),
+    action({
+      name: "put_mod_pane",
+      description:
+        "The lasso mod's mirror of a pane another Claude Code mod drew in a session: its plugin, id, title and render tree (null when it closed). Lasso keeps the latest of each for that session's Chat.",
+      method: "POST",
+      path: "mod-panes",
+      input: S.Struct({
+        session: S.String,
+        plugin: S.String,
+        requestId: S.String,
+        title: S.String,
+        tree: S.Unknown,
+      }),
+      run: async (pane) => {
+        try {
+          modPanes.put(pane)
+        } catch (error) {
+          if (error instanceof ModPaneError) throw new ActionError(error.message)
+          throw error
+        }
+        return { ok: true }
+      },
+    }),
+    action({
+      name: "list_mod_panes",
+      description:
+        "The panes other Claude Code mods have open in an agent's session, as the lasso mod mirrored them: each one's plugin, id, title and render tree, the most recently drawn first. Empty when its session has none or does not run the lasso mod.",
+      method: "GET",
+      path: "terminals/:address/panes",
+      input: S.Struct({ address: S.String }),
+      run: async ({ address }) => {
+        if (!find(address)) throw new ActionError("no such terminal", 404)
+        const session = await deps.transcripts.session(address)
+        return { panes: session ? modPanes.of(session.id) : [] }
       },
     }),
     action({
