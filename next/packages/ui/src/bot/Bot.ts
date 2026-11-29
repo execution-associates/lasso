@@ -621,7 +621,8 @@ export const BotPage = Html.component({
           // The ⋯ only while something has folded into it, and only what has.
           folded.length > 0 &&
             MoreButton(h, `More for ${name}`, (x, y) =>
-              BotPageMessage.ClickedMore({ x, y, folded: false }),
+              // The header's ⋯ always: its own target, apart from the rail row's menu.
+              BotPageMessage.ClickedMore({ x, y, folded: true }),
             ),
         ],
       }),
