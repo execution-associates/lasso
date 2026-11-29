@@ -244,6 +244,7 @@ All from the environment.
 | `LASSO_CHECKOUTS_DIR`                    | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                              |
 | `LASSO_PROJECT_ROOTS`                    | folders searched for repositories, colon-separated (default `~/projects`)                                                                              |
 | `LASSO_MODELS_FILE`                      | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                       |
+| `LASSO_THEMES_DIR`                       | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                       |
 | `LASSO_LISTEN_BOTS`                      | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`      |
 | `LASSO_RELAY`                            | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                             |
 | `LASSO_ADMIN_PERSON`                     | the chat person the administrator is, by id or name, when several people own bots                                                                      |
@@ -255,6 +256,21 @@ All from the environment.
 | `LASSO_CHROME`                           | the Chromium lasso launches for its browsers (default: the first of chromium, chromium-browser, google-chrome-stable, google-chrome, chrome on `PATH`) |
 | `LASSO_BROWSER_CPU`, `LASSO_BROWSER_MEM` | the CPUQuota and MemoryHigh of the systemd user scope each launched browser runs in (default `200%`, `2G`; both empty: no scope)                       |
 | `LASSO_UI_DIR`                           | serve the UI from a folder; a release binary carries it inside                                                                                         |
+
+### Themes
+
+Lasso ships two themes, Execution Associates and Orange County AI. Every
+other theme is a file: one `<id>.json` per theme in `~/.config/lasso/themes`,
+each matching the theme JSON Schema (`GET /api/theme/schema.json`, the
+`get_theme_schema` tool, or Settings › Appearance › Copy theme schema). Lasso
+reads the folder on every listing, so a file a person or an agent writes there
+shows up without a restart; a file that is not a theme is listed in Settings ›
+Appearance with what is wrong with it. A theme may set its terminals' text
+(`terminal`) and borrow a built-in theme's backdrops (`wallpapersFrom`).
+Importing, duplicating, editing and deleting in Settings write and delete those
+files, as do the `save_theme` and `delete_theme` tools. The rest of the
+appearance (mode, which theme each scheme uses, texture, backdrop, text) is
+kept in `lasso.db`.
 
 A secret reference, for lasso's own secrets, is `op://vault/item/field` or
 `env:NAME`. A bot's environment is its folder's fnox store, set with

@@ -125,6 +125,12 @@ export const ThemeFile = Schema.Struct({
   ansi: ThemeAnsi,
   fonts: Schema.optionalKey(ThemeFonts),
   terminal: Schema.optionalKey(ThemeTerminal),
+  wallpapersFrom: Schema.optionalKey(
+    Schema.Literals(["execution-associates", "ocai"]).annotate({
+      description:
+        "Offer a built-in theme's backdrops (its wallpapers) with this one: execution-associates or ocai. Omitted: no backdrops, only None.",
+    }),
+  ),
   texture: Schema.optionalKey(
     Schema.Literals(["off", "subtle", "full"]).annotate({
       description: "The grain over the page by default: off, subtle (the default) or full.",
@@ -133,7 +139,7 @@ export const ThemeFile = Schema.Struct({
 }).annotate({
   title: "Lasso theme",
   description:
-    "A lasso theme: the interface's colour roles, the terminals' 16 ANSI colours, and optionally its faces and grain. Paste it into Settings › Appearance › Import a theme.",
+    "A lasso theme: the interface's colour roles, the terminals' 16 ANSI colours, and optionally its faces, terminal text, backdrops and grain. Save it as <id>.json in ~/.config/lasso/themes (lasso reads that folder as it changes), or paste it into Settings › Appearance › Import a theme.",
 })
 export type ThemeFile = typeof ThemeFile.Type
 
@@ -230,4 +236,69 @@ export const themeFileProblems = (value: unknown): ReadonlyArray<string> => {
   for (const [parent, keys] of missing)
     problems.push(`${parent === "" ? "The theme" : parent} is missing ${keys.join(", ")}.`)
   return problems.length > 0 ? problems : ["This is not a lasso theme."]
+}
+
+/** The faces lasso loads, which a theme that names none paints with. */
+export const lassoThemeFonts = {
+  sans: '"Space Grotesk", "Geist", system-ui, sans-serif',
+  mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+  label: '"Space Mono", "JetBrains Mono", ui-monospace, monospace',
+  display: '"Space Grotesk", system-ui, sans-serif',
+} as const
+
+const pick = (from: unknown, keys: ReadonlyArray<string>): Record<string, unknown> => {
+  const o = (typeof from === "object" && from !== null ? from : {}) as Record<string, unknown>
+  return Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]))
+}
+
+/**
+ * A theme file in one canonical form: only the schema's keys, in the schema's
+ * order, lasso's own defaults left out (its faces, the subtle grain). Two
+ * themes that paint the same read the same here, whichever way they were
+ * written, so lasso can tell an edit from a copy it served.
+ */
+export const canonicalThemeFile = (value: unknown): ThemeFile => {
+  const o = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>
+  const fonts = Object.fromEntries(
+    Object.entries(pick(o.fonts, Object.keys(ThemeFonts.fields))).filter(
+      ([k, v]) => v !== lassoThemeFonts[k as keyof typeof lassoThemeFonts],
+    ),
+  )
+  const terminal = pick(o.terminal, Object.keys(ThemeTerminal.fields))
+  return {
+    id: o.id as string,
+    name: typeof o.name === "string" ? o.name.trim() : (o.name as string),
+    scheme: o.scheme as ThemeFile["scheme"],
+    ui: pick(o.ui, Object.keys(ThemeUi.fields)) as ThemeFile["ui"],
+    ansi: pick(o.ansi, Object.keys(ThemeAnsi.fields)) as ThemeFile["ansi"],
+    ...(Object.keys(fonts).length > 0 ? { fonts } : {}),
+    ...(Object.keys(terminal).length > 0 ? { terminal } : {}),
+    ...(o.wallpapersFrom !== undefined
+      ? { wallpapersFrom: o.wallpapersFrom as NonNullable<ThemeFile["wallpapersFrom"]> }
+      : {}),
+    ...(o.texture !== undefined && o.texture !== "subtle"
+      ? { texture: o.texture as NonNullable<ThemeFile["texture"]> }
+      : {}),
+  }
+}
+
+/**
+ * A theme as the UI holds it (its faces filled in, its wallpapers listed) back
+ * as a file. A copy of a built-in keeps that theme's backdrops by name.
+ */
+export const themeFileOfUi = (theme: Record<string, unknown>): ThemeFile => {
+  const papers = Array.isArray(theme.wallpapers)
+    ? (theme.wallpapers as Array<{ image?: unknown }>)
+    : []
+  const from =
+    theme.wallpapersFrom ??
+    papers
+      .map((one) =>
+        typeof one.image === "string" ? /^\/wallpapers\/([^/]+)\//.exec(one.image) : null,
+      )
+      .find((m) => m !== null)?.[1]
+  return canonicalThemeFile({
+    ...theme,
+    ...(from === "execution-associates" || from === "ocai" ? { wallpapersFrom: from } : {}),
+  })
 }

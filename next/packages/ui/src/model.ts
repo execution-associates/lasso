@@ -207,6 +207,12 @@ export const AppModel = Schema.Struct({
   systemDark: Schema.Boolean,
   /** Themes the person imported or duplicated; kept with the appearance. */
   customThemes: Schema.Array(ThemeDef),
+  /** The folder the person's own themes are files in (~/.config/lasso/themes). */
+  themesDir: Schema.String,
+  /** Files there that are not themes, with what is wrong with each. */
+  themeProblems: Schema.Array(
+    Schema.Struct({ file: Schema.String, problems: Schema.Array(Schema.String) }),
+  ),
   /** The texture images for the active theme, as blob URLs, and what they were drawn for. */
   fx: Schema.Struct({ key: Schema.String, glow: Schema.String, grain: Schema.String }),
   /** The theme whose card Settings › Appearance has open, and the custom one being edited. */

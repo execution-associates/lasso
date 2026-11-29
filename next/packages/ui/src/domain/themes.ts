@@ -80,6 +80,10 @@ export const ThemeDef = Schema.Struct({
   }),
   /** The terminals' text, where the theme sets it; Settings › Appearance › Text wins. */
   terminal: Schema.optionalKey(ThemeTerminal),
+  /** A theme file's backdrops are a built-in theme's, named here. */
+  wallpapersFrom: Schema.optionalKey(Schema.Literals(["execution-associates", "ocai"])),
+  /** Where a person's own theme lives: its file in the themes folder. */
+  file: Schema.optionalKey(Schema.String),
   /** Defaults a person can change per theme in Settings > Appearance. */
   texture: Texture,
   backdrop: Schema.String,
@@ -220,29 +224,8 @@ export const orangeCountyAi: ThemeDef = {
   builtIn: true,
 }
 
-/**
- * Execution Associates as its terminals were set before they took today's
- * lasso's typography: plain JetBrains Mono (no Nerd Font icons), weight 500,
- * line height 1.15. Kept to compare the two.
- */
-export const executionAssociatesLegacy: ThemeDef = {
-  ...executionAssociates,
-  id: "execution-associates-legacy",
-  name: "Execution Associates (legacy)",
-  terminal: {
-    font: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
-    weight: 500,
-    boldWeight: 700,
-    lineHeight: 1.15,
-    letterSpacing: 0,
-  },
-}
-
-export const builtInThemes: ReadonlyArray<ThemeDef> = [
-  executionAssociates,
-  executionAssociatesLegacy,
-  orangeCountyAi,
-]
+/** Lasso's own themes, which ship with it; every other is a file in ~/.config/lasso/themes. */
+export const builtInThemes: ReadonlyArray<ThemeDef> = [executionAssociates, orangeCountyAi]
 
 const hexRe = /^#[0-9a-f]{6}$/i
 
@@ -418,7 +401,10 @@ export const parseTheme = (
       texture: (o.texture as Texture | undefined) ?? "subtle",
       backdrop: "none",
       dim: 0.7,
-      wallpapers: [],
+      ...(o.wallpapersFrom === "execution-associates" || o.wallpapersFrom === "ocai"
+        ? { wallpapersFrom: o.wallpapersFrom }
+        : {}),
+      wallpapers: builtInThemes.find((one) => one.id === o.wallpapersFrom)?.wallpapers ?? [],
       builtIn: false,
     },
   }
@@ -439,6 +425,7 @@ export const exportTheme = (theme: ThemeDef, schemaUrl?: string): string =>
       ansi: theme.ansi,
       fonts: theme.fonts,
       ...(theme.terminal ? { terminal: theme.terminal } : {}),
+      ...(theme.wallpapersFrom ? { wallpapersFrom: theme.wallpapersFrom } : {}),
       texture: theme.texture,
     },
     null,
@@ -480,4 +467,21 @@ export const xtermTheme = (theme: ThemeDef, text?: TextSettings): string => {
     selection: mix(u.accent, u.panelBg, 0.55),
     ansi: { ...a },
   })
+}
+
+/**
+ * A theme file as lasso served it (`GET /api/appearance`): a ThemeFile and
+ * the file it is in. Undefined when it is not one (the server reports those).
+ */
+export const fileTheme = (raw: unknown): ThemeDef | undefined => {
+  const file =
+    typeof raw === "object" && raw !== null && typeof (raw as { file?: unknown }).file === "string"
+      ? (raw as { file: string }).file
+      : undefined
+  const { file: _file, ...theme } = (typeof raw === "object" && raw !== null ? raw : {}) as Record<
+    string,
+    unknown
+  >
+  const parsed = parseTheme(JSON.stringify(theme), [])
+  return parsed.ok ? { ...parsed.theme, ...(file ? { file } : {}) } : undefined
 }

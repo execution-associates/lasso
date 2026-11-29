@@ -3,6 +3,7 @@
 // admins, session length, each bot's application) and a bot's people. Each
 // is an `/api` route and an MCP tool of the same name (`actions.ts`).
 import { textProblem } from "./text.ts"
+import { shownDir, ThemeStore } from "./themes.ts"
 import { themeJsonSchema } from "@lasso/protocol"
 import type { Database } from "bun:sqlite"
 import { Schema } from "effect"
@@ -23,6 +24,8 @@ export interface SettingsDeps {
   /** Undefined while chat is not there, which holds the push system. */
   readonly push?: AdminPush | undefined
   readonly access: Access
+  /** The person's own themes, as files; ~/.config/lasso/themes unless given. */
+  readonly themes?: ThemeStore
 }
 
 const S = Schema
@@ -60,6 +63,33 @@ const Appearance = S.Struct({
 const Theme = S.Record(S.String, S.Unknown)
 
 const appearanceKey = "appearance"
+
+/**
+ * The appearance as lasso.db keeps it. Themes once lived beside it there; they
+ * are files now, and the first read moves any that are left (each written
+ * before the row lets it go).
+ */
+const readStoredAppearance = (store: Database, themes: ThemeStore): unknown => {
+  const row = store
+    .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
+    .get(appearanceKey)
+  if (!row) return defaultAppearance
+  let stored: { appearance?: unknown; themes?: unknown }
+  try {
+    stored = JSON.parse(row.value) as typeof stored
+  } catch {
+    return defaultAppearance
+  }
+  const left = Array.isArray(stored.themes) ? (stored.themes as Array<Record<string, unknown>>) : []
+  if (left.length > 0) {
+    const refused = themes.saveFromPage(left)
+    if (refused.length === 0)
+      store
+        .query("UPDATE kv SET value = ? WHERE key = ?")
+        .run(JSON.stringify({ appearance: stored.appearance ?? defaultAppearance }), appearanceKey)
+  }
+  return stored.appearance ?? defaultAppearance
+}
 
 /** What the UI keeps of its own across restarts, tabs and devices. */
 export interface UiState {
@@ -150,6 +180,7 @@ const refusing = async <A>(run: () => A | Promise<A>): Promise<A> => {
 }
 
 export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> {
+  const themeStore = deps.themes ?? new ThemeStore()
   const { store, access } = deps
   /** The credits, when the Claude API is set up at all; read at most every five minutes. */
   const creditsNow = async (): Promise<Credits | undefined> => {
@@ -178,25 +209,24 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_appearance",
       description:
-        "The UI's appearance, kept by lasso for every browser: the mode (system, light, dark), the theme for each scheme, each theme's texture, backdrop and dim, and the person's own themes.",
+        "The UI's appearance, kept by lasso for every browser: the mode (system, light, dark), the theme for each scheme, each theme's texture, backdrop and dim; and the person's own themes, read from their files in ~/.config/lasso/themes (themesDir), with what is wrong with any file that is not a theme (themeProblems).",
       method: "GET",
       path: "appearance",
       run: () => {
-        const row = store
-          .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
-          .get(appearanceKey)
-        if (!row) return { appearance: defaultAppearance, themes: [] }
-        try {
-          return JSON.parse(row.value) as unknown
-        } catch {
-          return { appearance: defaultAppearance, themes: [] }
+        const appearance = readStoredAppearance(store, themeStore)
+        const listing = themeStore.list()
+        return {
+          appearance,
+          themes: listing.themes,
+          themesDir: shownDir(listing.dir),
+          themeProblems: listing.problems,
         }
       },
     }),
     action({
       name: "update_appearance",
       description:
-        "Replace the UI's appearance whole: the mode, the light and dark themes, each theme's preferences, and the person's own themes (each with an id and a name).",
+        "Replace the UI's appearance whole: the mode, the light and dark themes, each theme's preferences. The person's own themes it carries are written to their files in ~/.config/lasso/themes when they differ from what lasso served; none is deleted here (delete_theme does that).",
       method: "PUT",
       path: "appearance",
       input: S.Struct({ appearance: Appearance, themes: S.Array(Theme) }),
@@ -217,14 +247,72 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
           if (ids.has(id)) throw new ActionError(`two themes are ${id}`)
           ids.add(id)
         }
-        const value = JSON.stringify({ appearance, themes })
-        if (value.length > storedLimit) throw new ActionError("the themes are too large to keep")
+        const value = JSON.stringify({ appearance })
+        if (value.length > storedLimit) throw new ActionError("the appearance is too large to keep")
+        // Themes still in the row (a lasso before files) move first, so this write keeps none.
+        readStoredAppearance(store, themeStore)
         store
           .query(
             "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           )
           .run(appearanceKey, value)
-        return { appearance, themes }
+        const refused = themeStore.saveFromPage(themes)
+        if (refused.length > 0) throw new ActionError(`not saved: ${refused.join(" · ")}`)
+        return { appearance, themes: themeStore.list().themes }
+      },
+    }),
+    action({
+      name: "list_themes",
+      description:
+        "The person's own themes: every theme file in ~/.config/lasso/themes (each a lasso theme, see get_theme_schema), and what is wrong with any file there that is not one. Lasso's own two (execution-associates, ocai) are built in and not listed. You may also write a theme there yourself as <id>.json matching the schema; lasso reads the folder as it changes.",
+      method: "GET",
+      path: "themes",
+      run: () => {
+        const listing = themeStore.list()
+        return {
+          dir: shownDir(listing.dir),
+          themes: listing.themes,
+          problems: listing.problems,
+        }
+      },
+    }),
+    action({
+      name: "get_theme",
+      description: "One of the person's own themes, by its id, as its file has it.",
+      method: "GET",
+      path: "themes/:id",
+      input: S.Struct({ id: S.String }),
+      run: ({ id }) => {
+        const theme = themeStore.get(id)
+        if (!theme) throw new ActionError(`no theme ${id}`)
+        return { theme }
+      },
+    }),
+    action({
+      name: "save_theme",
+      description:
+        "Create or replace one of the person's own themes: a lasso theme (get_theme_schema), written to ~/.config/lasso/themes/<id>.json. Refused with every problem at once when it does not match the schema. Writing that file directly does the same.",
+      method: "PUT",
+      path: "themes/:id",
+      input: S.Struct({ id: S.String, theme: S.Unknown }),
+      run: ({ id, theme }) => {
+        if (typeof theme !== "object" || theme === null || (theme as { id?: unknown }).id !== id)
+          throw new ActionError("the theme's id is the one in the path")
+        const saved = themeStore.save(theme)
+        if (!saved.ok) throw new ActionError(saved.problems.join(" · "))
+        return { theme: saved.theme }
+      },
+    }),
+    action({
+      name: "delete_theme",
+      description:
+        "Delete one of the person's own themes: its file in ~/.config/lasso/themes goes. A scheme that used it falls back to lasso's own.",
+      method: "DELETE",
+      path: "themes/:id",
+      input: S.Struct({ id: S.String }),
+      run: ({ id }) => {
+        if (!themeStore.remove(id)) throw new ActionError(`no theme ${id}`)
+        return { ok: true }
       },
     }),
 
