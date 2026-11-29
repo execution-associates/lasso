@@ -486,11 +486,19 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     name: string,
     head: View.Input<AppMessage, never>,
     body: View.Input<AppMessage, never>,
-  ) =>
-    h.section
-      .class("rail-section border-t border-line bg-plate-deep pb-2 pt-1")
+    /** Parked: pushed to the foot of the list, flush with it when folded. */
+    atFoot = false,
+  ) => {
+    const folded = model.folded[name.toLowerCase()] === true
+    return h.section
+      .class(
+        "rail-section border-t border-line bg-plate-deep pt-1",
+        folded && atFoot ? "pb-0" : "pb-2",
+        atFoot && "mt-auto",
+      )
       .attr("aria-label", name)
-      .children(head, model.folded[name.toLowerCase()] === true ? false : body)
+      .children(head, folded ? false : body)
+  }
   return h.nav
     .class(
       "rail ground flex h-full w-rail flex-none flex-col border-r border-line bg-plate-deep max-md:hidden",
@@ -577,6 +585,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
               "Parked",
               SectionHead(h, model, "parked", "Parked", model.world.parked.length),
               ParkedRows(h, model, "rail", place),
+              true,
             ),
         ),
       h.div
