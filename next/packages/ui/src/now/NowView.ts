@@ -217,7 +217,13 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
                   : AskCard(h, model, one.ask, true, index === focus, index),
             ),
           ),
-      // The bots, under what needs the person and above the lists.
+      // What is working now, then the bots, then what is done and quiet.
+      busy.length > 0 &&
+        ListPanel(h, {
+          label: "Working",
+          count: busy.length,
+          rows: busy.map((terminal) => Line(h, model, terminal, false)),
+        }),
       BotGrid(h, model),
       done.length > 0 &&
         ListPanel(h, {
@@ -231,12 +237,6 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
               ),
           ],
           rows: done.map((terminal) => Line(h, model, terminal, true)),
-        }),
-      busy.length > 0 &&
-        ListPanel(h, {
-          label: "Working",
-          count: busy.length,
-          rows: busy.map((terminal) => Line(h, model, terminal, false)),
         }),
       idle.length > 0 &&
         ListPanel(h, {
