@@ -8,6 +8,7 @@ import { dirname } from "node:path"
 import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { inboxItems, lassoAnswersTrust } from "@lasso/protocol"
 import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
+import { gateAccess, Health, serveHealth } from "./healthz.ts"
 import { actionTools, chatTools, type LassoAction, serveAction } from "./actions.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { agentAskTools, type AgentAskDeps, serveAgentAsks } from "./agent-asks-http.ts"
@@ -765,6 +766,12 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
 // The role comes from the socket a request arrived on, never from a header.
 type Role = "local" | "access" | "bots"
 const access = accessFromEnv(process.env, () => frontDoor.admins())
+// /healthz: up, and herdr-core answers a cheap call (healthz.ts).
+const health = new Health(() => {
+  const hc = fleet.client()
+  if (!hc) return Promise.reject(new Error("herdr-core is not connected"))
+  return hc.call("machine.list", {})
+})
 
 const listen = (role: Role, hostname: string, listenPort: number) =>
   Bun.serve<Socket>({
@@ -779,12 +786,23 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (request.headers.get("accept")?.includes("text/event-stream")) {
         bunServer.timeout(request, 0)
       }
+      const url = new URL(request.url)
       let caller: AccessIdentity | undefined
       if (role === "access") {
-        caller = await access?.verify(request.headers.get(accessHeader))
-        if (!caller) return new Response("forbidden", { status: 403 })
+        // Only GET/HEAD /healthz is answered without a verified assertion.
+        const gated = await gateAccess(
+          request,
+          url,
+          (token) => access?.verify(token) ?? Promise.resolve(undefined),
+          health,
+          accessHeader,
+        )
+        if (gated instanceof Response) return gated
+        caller = gated
+      } else {
+        const healthy = serveHealth(request, url, health)
+        if (healthy) return healthy
       }
-      const url = new URL(request.url)
       // A browser's DevTools, for whoever holds its address (cdp.ts): on this
       // machine's listeners, the bots one included, never behind Access.
       if (role !== "access" && url.pathname.startsWith("/cdp/b/")) {
