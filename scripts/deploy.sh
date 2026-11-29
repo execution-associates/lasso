@@ -33,6 +33,9 @@ mv "$dest/lasso-chat-relay.new" "$dest/lasso-chat-relay"
 install -m 755 scripts/lasso-ask-wait "$dest/lasso-ask-wait"
 mkdir -p "$HOME/.local/bin"
 ln -sf "$dest/lasso-ask-wait" "$HOME/.local/bin/lasso-ask-wait"
+# The command an agent or bot on any harness asks the person with.
+install -m 755 scripts/lasso-ask "$dest/lasso-ask"
+ln -sf "$dest/lasso-ask" "$HOME/.local/bin/lasso-ask"
 # The mod lasso hands a session it starts (--plugin-dir) where the person has not
 # installed it as a plugin. LASSO_MOD_DIR in the unit's environment names it.
 rsync -a --delete --exclude .claude-plugin/types mod/ "$dest/mod/"

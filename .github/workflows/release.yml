@@ -1,8 +1,8 @@
 name: release
 
 # A version tag (v9.0.0) publishes a GitHub Release: one archive per platform
-# holding the lasso binary (the UI built into it), lasso-chat-relay, lasso-ask-wait
-# and the Claude Code mod, plus checksums.txt and install.sh, which installs the
+# holding the lasso binary (the UI built into it), lasso-chat-relay, lasso-ask,
+# lasso-ask-wait and the Claude Code mod, plus checksums.txt and install.sh, which installs the
 # newest archive.
 #
 # The archives are named lasso-<version>-<os>-<arch>.tar.gz. Lasso 8's
@@ -56,6 +56,7 @@ jobs:
             (cd relay && CGO_ENABLED=0 GOOS="${go%/*}" GOARCH="${go#*/}" \
               go build -trimpath -ldflags "-s -w" -o "../$stage/lasso-chat-relay" .)
             install -m 755 scripts/lasso-ask-wait "$stage/lasso-ask-wait"
+            install -m 755 scripts/lasso-ask "$stage/lasso-ask"
             cp -R mod "$stage/mod"
             rm -rf "$stage/mod/.claude-plugin/types"
             tar -C build -czf "out/lasso-${version}-${name}.tar.gz" "lasso-${version}-${name}"

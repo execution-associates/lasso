@@ -12,8 +12,9 @@ curl -fsSL https://raw.githubusercontent.com/execution-associates/lasso/main/ins
 ```
 
 It installs the newest release for Linux (x64, arm64) or macOS (Apple
-silicon): `lasso`, `lasso-chat-relay`, `lasso-ask-wait` and the Claude Code mod
-in `~/.local/share/lasso`, with `lasso` and `lasso-ask-wait` linked into
+silicon): `lasso`, `lasso-chat-relay`, `lasso-ask`, `lasso-ask-wait` and the
+Claude Code mod in `~/.local/share/lasso`, with `lasso`, `lasso-ask` and
+`lasso-ask-wait` linked into
 `~/.local/bin`. Lasso needs herdr-core (`hc`) on the same machine. `lasso
 --version` says which release runs. To run it as a service, see Deploying below.
 
@@ -83,9 +84,14 @@ a door on lasso's server so its token never reaches a browser.
     omp sessions are typed into (Claude Code queues a line typed mid-turn and
     reads it at its next step; omp reads it at once and puts the command it was
     running in the background), by the lasso holding the runner lease. An omp
-    agent has no mod: it files with its `$HC_TERMINAL_ID` alone (`POST
-    /api/agent-asks/mine` with `X-Lasso-Terminal`, or `ask_user` on the local
-    `/mcp` with that header) and lasso reads which session its terminal runs.
+    agent has no mod: it asks with `scripts/lasso-ask` (on agents' PATH beside
+    `lasso-ask-wait`), a command any harness can run, which files as its
+    `$HC_TERMINAL_ID` alone (a form to `POST /api/agent-asks/mine` with
+    `X-Lasso-Terminal`; `ask_user` on the local `/mcp` with that header does
+    the same) and lasso reads which session its terminal runs. An omp agent
+    lasso starts on its own machine is told of the command in its system
+    prompt (`harness.ts` `askCommandNote`). A bot may use it too: the ask is
+    then its terminal's, in the Inbox, not one on a chat thread.
     An asker
     with no terminal (claude.ai, a session outside herdr-core), a hook's mirror
     of a dialog and a settlement older than a week are left to a pull. What is
