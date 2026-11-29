@@ -143,6 +143,8 @@ export interface OmpLaunch {
   readonly advisor?: boolean | undefined
   /** A config overlay to merge for this run (plan mode), as a path on the agent's machine. */
   readonly overlay?: string | undefined
+  /** Extra CLI flags (splitArgs), before the prompt. */
+  readonly extra?: ReadonlyArray<string> | undefined
 }
 
 /**
@@ -151,6 +153,47 @@ export interface OmpLaunch {
  * first, then the model, thinking and advisor, and the prompt after "--" so
  * no value-taking flag swallows it.
  */
+/**
+ * Extra CLI flags as a person types them (the new-agent form's Advanced), split
+ * into words as a shell would: whitespace separates, '…' and "…" keep spaces,
+ * a backslash escapes one character. Nothing is expanded: the words go to the
+ * CLI as argv, never through a shell. Throws on an unclosed quote or a line break.
+ */
+export const splitArgs = (text: string): ReadonlyArray<string> => {
+  if (/[\r\n\0]/.test(text)) throw new Error("extra CLI args are one line")
+  const words: Array<string> = []
+  let word = ""
+  let started = false
+  let quote: "'" | '"' | null = null
+  for (let at = 0; at < text.length; at += 1) {
+    const char = text[at]!
+    if (quote !== null) {
+      if (char === quote) quote = null
+      else if (char === "\\" && quote === '"' && at + 1 < text.length) word += text[(at += 1)]
+      else word += char
+    } else if (char === "'" || char === '"') {
+      quote = char
+      started = true
+    } else if (char === "\\" && at + 1 < text.length) {
+      word += text[(at += 1)]
+      started = true
+    } else if (/\s/.test(char)) {
+      if (started) words.push(word)
+      word = ""
+      started = false
+    } else {
+      word += char
+      started = true
+    }
+  }
+  if (quote !== null) throw new Error("extra CLI args: a quote is not closed")
+  if (started) words.push(word)
+  if (words.length > 64 || words.some((one) => one.length > 1000)) {
+    throw new Error("extra CLI args: at most 64, each under 1000 characters")
+  }
+  return words
+}
+
 export const ompArgv = (launch: OmpLaunch): ReadonlyArray<string> => {
   const argv = ["omp", "--yolo"]
   if (launch.overlay) argv.push("--config", launch.overlay)
@@ -159,6 +202,7 @@ export const ompArgv = (launch: OmpLaunch): ReadonlyArray<string> => {
   const effort = launch.effort?.trim()
   if (effort) argv.push("--thinking", effort)
   if (launch.advisor) argv.push("--advisor")
+  if (launch.extra) argv.push(...launch.extra)
   if (launch.prompt !== "") argv.push("--", launch.prompt)
   return argv
 }

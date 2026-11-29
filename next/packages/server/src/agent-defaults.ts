@@ -29,6 +29,8 @@ export interface AgentDefaults {
   /** Claude Code's model and thinking effort picked last (`--model`, `--effort`). */
   readonly claudeModel?: string
   readonly claudeEffort?: string
+  /** The extra CLI flags typed last (Advanced). */
+  readonly extraArgs?: string
   readonly projects: Readonly<Record<string, ProjectDefaults>>
 }
 
@@ -43,6 +45,7 @@ export interface DefaultsChange {
   readonly ompEffort?: string | null
   readonly claudeModel?: string | null
   readonly claudeEffort?: string | null
+  readonly extraArgs?: string | null
 }
 
 export interface ProjectChange {
@@ -110,6 +113,7 @@ export class AgentDefaultsStore {
       ompEffort: text(raw.ompEffort),
       claudeModel: text(raw.claudeModel),
       claudeEffort: text(raw.claudeEffort),
+      extraArgs: text(raw.extraArgs),
       projects,
     })
   }

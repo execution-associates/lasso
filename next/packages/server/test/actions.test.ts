@@ -395,8 +395,34 @@ test("an omp agent runs omp as the current lasso does, labelled, with its plan-m
   expect(
     (await tool("create_agent", { project: "lasso", prompt: "x", model: "--dangerous" })).text,
   ).toContain("claude's model")
+  // Advanced, as today's lasso: plan mode, extra flags as words before the prompt,
+  // the files it was handed named after the prompt.
+  const advanced = await tool("create_agent", {
+    project: "lasso",
+    prompt: "look",
+    checkout: "none",
+    planMode: true,
+    extraArgs: `--add-dir "/srv/a b" --verbose`,
+    attachments: ["/home/u/.lasso/uploads/dropped-files/a.png"],
+  })
+  expect(advanced.error).toBeFalsy()
+  expect(runs.at(-1)?.argv).toEqual([
+    "claude",
+    "--permission-mode",
+    "plan",
+    "--add-dir",
+    "/srv/a b",
+    "--verbose",
+    "look\n\nAttachments (absolute paths): /home/u/.lasso/uploads/dropped-files/a.png",
+  ])
   expect(
-    (await tool("create_agent", { project: "lasso", prompt: "x", planMode: true })).text,
+    (await tool("create_agent", { project: "lasso", prompt: "x", extraArgs: `--x "open` })).text,
+  ).toContain("not closed")
+  expect(
+    (await tool("create_agent", { project: "lasso", prompt: "x", attachments: ["rel/path"] })).text,
+  ).toContain("absolute paths")
+  expect(
+    (await tool("create_agent", { project: "lasso", prompt: "x", advisor: true })).text,
   ).toContain("omp's")
   // The harnesses, omp's models from this machine's config or the fallback list.
   const listed = (await tool("list_harnesses")).json() as {
@@ -416,6 +442,10 @@ test("an omp agent runs omp as the current lasso does, labelled, with its plan-m
     (await tool("set_agent_defaults", { claudeModel: "fable", claudeEffort: "high" })).json(),
   ).toMatchObject({ claudeModel: "fable", claudeEffort: "high" })
   expect((await tool("set_agent_defaults", { claudeEffort: "ultra" })).error).toBe(true)
+  expect((await tool("set_agent_defaults", { extraArgs: "--verbose" })).json()).toMatchObject({
+    extraArgs: "--verbose",
+  })
+  expect((await tool("set_agent_defaults", { extraArgs: `"open` })).error).toBe(true)
 })
 
 test("the agent tools keep their arguments and bounds", async () => {
@@ -459,7 +489,7 @@ test("list_branches names the current branch first, then local, then remote ones
 
 test("the new-agent defaults are one record, set field by field and per project", async () => {
   const { tool, http } = world()
-  expect((await tool("get_agent_defaults")).json()).toEqual({ projects: {} })
+  expect((await tool("get_agent_defaults")).json()).toEqual({ projects: {}, autoTitle: true })
   const set = await tool("set_agent_defaults", {
     kind: "git",
     project: "lasso",
@@ -478,6 +508,7 @@ test("the new-agent defaults are one record, set field by field and per project"
     kind: "git",
     project: "/p/exa/lasso",
     projects: { "/p/exa/lasso": { base: "origin/main" } },
+    autoTitle: true,
   })
   expect((await tool("set_agent_defaults", { base: "main" })).text).toContain("for_project")
   expect((await tool("set_agent_defaults", { for_project: "lasso", base: "a..b" })).error).toBe(

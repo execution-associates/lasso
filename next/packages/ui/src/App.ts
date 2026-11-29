@@ -1665,6 +1665,7 @@ export const App = Html.component({
             : {
                 profile: message.pickedProfile === "" ? null : message.pickedProfile,
                 harness: message.harness,
+                extraArgs: message.extraArgs === "" ? null : message.extraArgs,
                 ...(message.harness === "claude"
                   ? {
                       claudeModel: message.model === "" ? null : message.model,
@@ -1711,6 +1712,10 @@ export const App = Html.component({
             harness: message.harness,
             model: message.model,
             effort: message.effort,
+            planMode: message.planMode,
+            autoTitle: message.autoTitle,
+            extraArgs: message.extraArgs,
+            attachments: message.attachments,
           }),
         )
       }

@@ -365,9 +365,13 @@ export const StartAgent = Command.make(
       harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
       model: Schema.String,
       effort: Schema.String,
+      planMode: Schema.Boolean,
+      autoTitle: Schema.NullOr(Schema.Boolean),
+      extraArgs: Schema.String,
+      attachments: Schema.Array(Schema.String),
     },
   },
-  ({ harness, model, effort, ...args }) =>
+  ({ harness, model, effort, planMode, autoTitle, extraArgs, attachments, ...args }) =>
     Effect.promise(async () => {
       const read = await client.startAgent({
         ...args,
@@ -376,6 +380,10 @@ export const StartAgent = Command.make(
         ...(harness !== "claude" ? { harness } : {}),
         ...(model.trim() === "" ? {} : { model: model.trim() }),
         ...(effort === "" ? {} : { effort }),
+        ...(planMode ? { planMode } : {}),
+        ...(autoTitle === null ? {} : { autoTitle }),
+        ...(extraArgs === "" ? {} : { extraArgs }),
+        ...(attachments.length === 0 ? {} : { attachments }),
       })
       return read.ok
         ? AppMessage.Started({ address: read.value.address, title: args.title, open: false })
