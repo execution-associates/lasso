@@ -39,6 +39,8 @@ import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.
 import { resolveRef } from "./secrets.ts"
 import { openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
+import { fileActions, Files, type OpenRequest } from "./files.ts"
+import { machineOf } from "./changes.ts"
 import { embedded } from "./ui.generated.ts"
 import { chromeColours, withChrome } from "./chrome.ts"
 import { Usage, type UsageProvider } from "./usage.ts"
@@ -76,6 +78,31 @@ const json = (value: unknown, status = 200) =>
     status,
     headers: { "content-type": "application/json" },
   })
+
+/** Open requests (open_file) for a page, as they come, while it listens. */
+function openFileStream(request: Request): Response {
+  const encoder = new TextEncoder()
+  let stop = () => {}
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const unwatch = files.watch((one: OpenRequest) => {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(one)}\n\n`))
+      })
+      const beat = setInterval(() => controller.enqueue(encoder.encode(": beat\n\n")), 15000)
+      stop = () => {
+        unwatch()
+        clearInterval(beat)
+      }
+      request.signal.addEventListener("abort", stop)
+    },
+    cancel() {
+      stop()
+    },
+  })
+  return new Response(body, {
+    headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+  })
+}
 
 function fleetStream(request: Request): Response {
   const encoder = new TextEncoder()
@@ -425,8 +452,29 @@ const threadNamer = new ThreadNamer({
   log: (line) => console.log(line),
 })
 chat.store.onPersonMessage = (_person, thread) => void threadNamer.afterMessage(thread)
+// The Files sidebar's reads and saves, and open_file, by which an agent shows a file.
+const files = new Files(call)
+const placeOf = (address: string) => {
+  const found = fleet.snapshot().terminals.find((one) => one.address === address)
+  return found
+    ? { address: found.address, machine: machineOf(found.address) ?? null, cwd: found.cwd ?? null }
+    : undefined
+}
 const actions = [
   ...lassoActions(deps),
+  ...fileActions({
+    files,
+    terminalAt: placeOf,
+    // The live terminal whose Claude Code session this is (read through its transcript).
+    sessionTerminal: async (session) => {
+      for (const one of fleet.snapshot().terminals) {
+        if (!one.live) continue
+        const found = await terminalSession(transcripts, one).catch(() => undefined)
+        if (found?.id === session) return placeOf(one.address)
+      }
+      return undefined
+    },
+  }),
   ...threadNamingActions(threadNamer, () => chat.adminPersonId()),
 ]
 // A bot's own tools at /bot-mcp: botAccess over the same actions.
@@ -628,6 +676,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       ) {
         return fleetStream(request)
       }
+      if (url.pathname === "/api/files/opened") return openFileStream(request)
       // The model gateway: a session's requests for a model that is not
       // Anthropic's. Local only, like every door that spends a provider's key.
       if (url.pathname.startsWith("/llm/")) {
