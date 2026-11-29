@@ -321,7 +321,9 @@ export function evalHealth(s: Signals): Health {
   if (s.queued > 0) deaf.push(`chat event ${s.queued} is still waiting to be delivered`)
   deaf.push(...s.checks)
   if (deaf.length > 0) return { state: "deaf", reason: deaf.join("; ") }
-  if (s.starting) return { state: "starting" }
+  // Inside the grace, a bot already reporting and hearing is up: only a channel
+  // that has not polled yet keeps it starting.
+  if (s.starting && s.channel && !hears) return { state: "starting" }
   return { state: "ok" }
 }
 
