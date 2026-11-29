@@ -703,6 +703,13 @@ select.field {
   }
 }
 
+/* A chat holds its reader's place itself when a page arrives above
+   (agent/Chat.ts chatAnchor), in every browser; the browser's own scroll
+   anchoring would correct the same move twice. */
+:is(.chat-scroll, .chat-session) {
+  overflow-anchor: none;
+}
+
 /* A compact ask (the Threads panel's foot): tight, small chips, secondary to the list. */
 .ask-compact {
   gap: 0.375rem;

@@ -78,6 +78,12 @@ export const Transcript = Schema.Struct({
   older: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** An earlier page is on its way. */
   loadingOlder: Schema.optionalKey(Schema.Boolean),
+  /**
+   * How many events earlier pages have added in front of the first one read:
+   * an event's index less this is its place for good, so a row keeps its key
+   * (and its element) as pages arrive above it and the reader stays put.
+   */
+  base: Schema.optionalKey(Schema.Number),
   /** Pages read back in a row without a turn's start showing yet; capped, so one gesture never reads the whole file. */
   chained: Schema.optionalKey(Schema.Number),
 })

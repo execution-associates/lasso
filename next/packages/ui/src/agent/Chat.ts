@@ -32,32 +32,126 @@ export const chatOf = (model: AppModel, terminal: Terminal): ReadonlyArray<ChatE
  * before. Its scroller is its own, or a bot session's whole column (app.css),
  * and runs bottom up, so the top is where scrollTop reaches -(height - view).
  */
+/**
+ * Keeps what a chat's reader is looking at where it is when content is added
+ * above it: `mark` notes the row at the view's top and where it sits, `hold`
+ * scrolls by exactly as far as that row moved, then notes it again. Nothing is
+ * held while the reader is at the bottom, which follows the newest instead.
+ */
+export const chatAnchor = (scroller: HTMLElement, stream: HTMLElement) => {
+  type Anchor = {
+    el: Element
+    top: number
+    /** The content's height when marked: unchanged, nothing was added, so nothing moves. */
+    height: number
+    turn?: { start: string; end: string; path: ReadonlyArray<number> }
+  }
+  let anchor: Anchor | null = null
+  const mark = () => {
+    const box = scroller.getBoundingClientRect()
+    if (Math.abs(scroller.scrollTop) < 40) {
+      anchor = null
+      return
+    }
+    // The very thing on screen near the view's top (a paragraph, a tool row),
+    // not the turn around it: a turn can grow above the view while what the
+    // reader sees stays put, and holding the turn would move them.
+    const y = box.top + Math.min(120, box.height / 3)
+    const seen =
+      typeof document.elementFromPoint === "function"
+        ? document.elementFromPoint(box.left + box.width / 2, y)
+        : null
+    const el =
+      seen && stream.contains(seen) && seen !== stream
+        ? seen
+        : [...stream.children].find((row) => row.getBoundingClientRect().bottom > box.top + 1)
+    const turn = el && placeIn(el)
+    anchor = el
+      ? {
+          el,
+          top: el.getBoundingClientRect().top,
+          height: scroller.scrollHeight,
+          ...(turn ? { turn } : {}),
+        }
+      : null
+  }
+  const placeIn = (el: Element) => {
+    const turn = el.closest(".chat-turn")
+    if (!turn || !stream.contains(turn)) return undefined
+    const path: Array<number> = []
+    for (let at: Element = el; at !== turn && at.parentElement; at = at.parentElement)
+      path.unshift([...at.parentElement.children].indexOf(at))
+    return {
+      start: turn.getAttribute("data-start") ?? "",
+      end: turn.getAttribute("data-end") ?? "",
+      path,
+    }
+  }
+  const hold = () => {
+    // A smooth scroll (Scroll to latest) is under way while nothing grew:
+    // setting scrollTop would stop it short.
+    const grew = anchor !== null && scroller.scrollHeight !== anchor.height
+    const el = grew && anchor && (anchor.el.isConnected ? anchor.el : redrawn(anchor))
+    if (anchor && el) {
+      const moved = el.getBoundingClientRect().top - anchor.top
+      if (Math.abs(moved) >= 1) scroller.scrollTop += moved
+    }
+    mark()
+  }
+  // A turn is drawn anew when its key changes (the last turn once another
+  // follows it): the same place in the turn that took its place.
+  const redrawn = (was: Anchor) => {
+    if (!was.turn) return null
+    const turn = stream.querySelector(
+      `.chat-turn[data-start="${was.turn.start}"], .chat-turn[data-end="${was.turn.end || "-"}"]`,
+    )
+    let el: Element | null = turn
+    for (const at of was.turn.path) el = el?.children[at] ?? null
+    return el
+  }
+  return { mark, hold }
+}
+
 export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =>
   EffectStream.callback<true>(
     Effect.fnUntraced(function* (near) {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           const scroller = node.closest<HTMLElement>(".chat-session") ?? node
-          // Every scroll while near the top asks, as today's lasso does: a page that
-          // only lengthened a folded turn grew nothing, so no crossing would come.
+          const stream = node.querySelector<HTMLElement>(".chat-stream") ?? node
+          // Asked early, within a screen and a half of the top, so the page is
+          // usually here before the reader is; the app ignores an ask while one
+          // is on its way or none is left.
           const check = () => {
             const left =
               scroller.scrollHeight - scroller.clientHeight - Math.abs(scroller.scrollTop)
-            if (left < 300) Queue.offerUnsafe(near, true)
+            if (left < scroller.clientHeight * 1.5) Queue.offerUnsafe(near, true)
           }
-          scroller.addEventListener("scroll", check, { passive: true })
-          // A page too short to fill the view never scrolls: each time the
-          // chat's content changes (a page arrived), look again, and ask anew
-          // while the top is still in reach. The app ignores an ask while a
-          // page is on its way or none is left.
+          // What the reader is looking at: the row at the view's top and where it
+          // sits. Content added above it (an earlier page, the loading row) moves
+          // the view back by exactly as far, before the browser paints, in every
+          // browser (Safari has no scroll anchoring of its own). Only by the
+          // difference, so a flick's momentum carries on. At the bottom the chat
+          // follows its newest instead.
+          const { mark, hold } = chatAnchor(scroller, stream)
+          const scrolled = () => {
+            mark()
+            check()
+          }
+          scroller.addEventListener("scroll", scrolled, { passive: true })
+          // A mutation observer runs after the DOM changes and before the frame
+          // is painted: the anchor is held there. A page too short to fill the
+          // view never scrolls, so the top is looked at again after it too.
           let frame = 0
           const changed = new MutationObserver(() => {
+            hold()
             cancelAnimationFrame(frame)
             frame = requestAnimationFrame(check)
           })
-          changed.observe(node, { childList: true, subtree: true })
+          changed.observe(node, { childList: true, subtree: true, characterData: true })
+          mark()
           return () => {
-            scroller.removeEventListener("scroll", check)
+            scroller.removeEventListener("scroll", scrolled)
             changed.disconnect()
             cancelAnimationFrame(frame)
           }
@@ -458,18 +552,26 @@ const Stream = (
   events: ReadonlyArray<ChatEvent>,
   /** Earlier records are still to load: a first turn without its prompt is only partly here. */
   cut = false,
+  /** Events added in front by earlier pages: indices less this are each row's lasting key. */
+  base = 0,
 ) => {
   const id = idOf(terminal)
   const working = attention(terminal) === "working"
-  const turns = turnsOf(events)
+  const turns = turnsOf(events).map((turn) => fromBase(turn, base))
   return turns.map((turn, at) => {
     const live = working && at === turns.length - 1
     const answer = turn.answer.filter(({ event }) => (event.text ?? "").trim() !== "")
     // A turn with nothing to show draws nothing: no empty block, no stray gap.
     if (!turn.prompt && turn.work.length === 0 && answer.length === 0 && turn.after.length === 0)
       return false
+    // A turn's key is where it ends, which an earlier page never moves: the
+    // first turn grows at its start as its earlier work arrives. The last turn
+    // grows at its end instead, so it is known by its start until another follows.
+    const next = turns[at + 1]
     return h.section
-      .key(`turn${turn.index}`)
+      .key(next ? `turn-to${next.index}` : `turn${turn.index}`)
+      .attr("data-start", String(turn.index))
+      .attr("data-end", next ? String(next.index) : "")
       .class("chat-turn flex min-w-0 flex-col gap-3", at > 0 && "mt-8", live && "chat-turn-live")
       .children(
         turn.prompt ? Prompt(h, turn.prompt, turn.index) : false,
@@ -511,6 +613,18 @@ const Thumbs = (h: Html.H<AppMessage>, images: ReadonlyArray<string> | undefined
         ),
       )
     : false
+
+/** A turn's indices counted from the first event read, not the first loaded: stable keys. */
+const fromBase = (turn: Turn, base: number): Turn =>
+  base === 0
+    ? turn
+    : {
+        ...turn,
+        index: turn.index - base,
+        work: turn.work.map((one) => ({ ...one, index: one.index - base })),
+        answer: turn.answer.map((one) => ({ ...one, index: one.index - base })),
+        after: turn.after.map((one) => ({ ...one, index: one.index - base })),
+      }
 
 /** What the person asked, heading its turn. */
 const Prompt = (h: Html.H<AppMessage>, event: ChatEvent, index: number) =>
@@ -858,7 +972,7 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
                   : events.length === 0
                     ? h.p.class("empty text-13 text-muted").children("Nothing said yet.")
                     : false,
-              Stream(h, model, terminal, events, Boolean(transcript?.older)),
+              Stream(h, model, terminal, events, Boolean(transcript?.older), transcript?.base ?? 0),
               LiveTurn(h, model, terminal),
               blocked
                 ? h.div
