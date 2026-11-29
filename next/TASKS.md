@@ -11,6 +11,7 @@ The work lives in one repository:
 
 Everything the owner has asked for that is not finished, with where it stands. A request goes here the moment it is made, and moves to its section below once it is done and verified live.
 
+- [ ] Heavier default text in chat and terminal for legibility, and typography settings (fonts, size, weight, line height, letter spacing for chat and terminal) as the current lasso has them, kept by lasso
 - [x] The new-agent form follows the current lasso's (NewDialog.tsx) as the spec: AI agent | Model | Thinking effort in one row for every harness (Claude Code included: --model and --effort), Machine beside Advanced at the foot, and Model profile under Advanced
 - [ ] The new-agent form's Advanced still lacks what today's lasso has there: Start in plan mode (Claude Code), auto-title on/off, extra CLI args, attachments
 - [x] Phone: the usage bar under a chat's header fits the width (it cut off at API credits): short labels, narrow bars, spread evenly; seen at 375 and 390
