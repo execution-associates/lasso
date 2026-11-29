@@ -1987,6 +1987,7 @@ export const App = Html.component({
                 loadingOlder: more,
                 chained,
               },
+                base: (held.base ?? 0) + (events.length - held.events.length),
             },
           }),
         )
