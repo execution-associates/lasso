@@ -25,7 +25,7 @@ export const ThreadActivityProps = Schema.Struct({
   status: Schema.NullOr(Schema.String),
   /** A dialog's text, while one waits on the person. */
   waiting: Schema.NullOr(Schema.String),
-  /** What a turn that is not this thread's is busy with. */
+  /** What a turn known not to be this thread's is busy with; null draws the working row. */
   busyWith: Schema.NullOr(Schema.String),
   /** Where its session is answered, and where its terminal is. */
   sessionHref: Schema.String,
@@ -118,7 +118,8 @@ const rowClass = "thread-activity msg flex max-w-prose min-w-0 flex-col gap-1 te
 /**
  * The bot's activity on this thread: working (live, expandable to its tool
  * rows), quiet too long (a warning, the terminal, an interrupt), waiting on
- * a dialog (its text and the way to answer), or busy with something else.
+ * a dialog (its text and the way to answer), or busy with another thread or
+ * job it names. Never "something else": an origin nobody knows is working.
  */
 export const ThreadActivity = Html.component({
   name: "ThreadActivity",
@@ -139,11 +140,11 @@ export const ThreadActivity = Html.component({
   view: (h, model) => {
     const props = h.props
     const { bot } = props
-    if (props.state === "elsewhere")
+    if (props.state === "elsewhere" && props.busyWith !== null)
       return h.p
         .class("thread-activity thread-elsewhere flex items-center gap-2 text-12 text-muted")
         .attr("role", "status")
-        .children(Dots(h, true), `${bot} is busy with ${props.busyWith ?? "something else"}`)
+        .children(Dots(h, true), `${bot} is busy with ${props.busyWith}`)
     if (props.state === "blocked")
       return h.div
         .class(rowClass, "thread-waiting border-l-2 border-warn pl-3")
