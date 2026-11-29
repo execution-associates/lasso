@@ -605,3 +605,30 @@ describe("/lasso", () => {
     }
   })
 })
+
+describe("outside lasso", () => {
+  test("with no lasso said or answering, the mod does nothing: no file, no command, no agents, one probe", async ($, on) => {
+    const w = world(on, { file: null, env: { LASSO_GATEWAY_URL: "" }, gateway: "down" })
+    await start($)
+    expect(w.files.has(PATH)).toBe(false)
+    expect(w.registered).toEqual([])
+    expect(w.sent.map((one) => one.url)).toEqual(["http://127.0.0.1:8390/llm/v1/models"])
+    // A step on a gateway-shaped model is left to the engine: nothing routed, no note.
+    const { result } = await step($, { turnId: "t1", model: "deepseek/v4-flash" })
+    expect(result.answer).toBe("from deepseek/v4-flash")
+    expect(w.logs).toEqual([])
+  })
+
+  test("lasso answering on this machine's loopback is a lasso: the mod works as in a session lasso started", async ($, on) => {
+    const w = world(on, { file: null, env: { LASSO_GATEWAY_URL: "" } })
+    await start($)
+    expect(w.files.has(PATH)).toBe(true)
+    expect(w.ran.length).toBeGreaterThan(0)
+  })
+
+  test("LASSO_SESSION alone says lasso started it", async ($, on) => {
+    const w = world(on, { env: { LASSO_GATEWAY_URL: "", LASSO_SESSION: "1" }, gateway: "down" })
+    await start($)
+    expect(w.registered.map((one) => one.name)).toContain("deep")
+  })
+})

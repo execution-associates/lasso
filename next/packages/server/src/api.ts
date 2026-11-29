@@ -476,7 +476,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           labels["lasso.sdk"] = sdkId
         }
         if (title !== "") labels["lasso.title"] = title
-        const env: Record<string, string> = {}
+        // The lasso mod acts only in a session lasso started (or on lasso's host).
+        const env: Record<string, string> = { LASSO_SESSION: "1" }
         if (args.profile) {
           const profile = profiles.get(args.profile)
           if (!profile) {
@@ -1046,7 +1047,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           .catch(() => undefined)
         const slash = found.address.indexOf("/")
         const machine = slash >= 0 ? found.address.slice(0, slash) : null
-        const env: Record<string, string> = {}
+        // The lasso mod acts only in a session lasso started (or on lasso's host).
+        const env: Record<string, string> = { LASSO_SESSION: "1" }
         const named = found.labels["lasso.profile"]
         const profile = named ? profiles.get(named) : undefined
         if (profile) {

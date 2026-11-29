@@ -8,6 +8,19 @@ It does three things:
 - **Lasso's channel tools stay in front.** Every tool named `mcp__lasso-chat__*` is described to the model not deferred (`isDeferred: false`), because a deferred reply tool is not called.
 - **Skills before the first reply, on gateway models.** A main-loop prompt for a model that is not Anthropic's carries one extra line of system prompt asking it to load the skills that cover a task before replying.
 
+**It does nothing outside lasso.** It acts only in a session lasso started (lasso sets `LASSO_SESSION=1`, and `LASSO_GATEWAY_URL` when it names its gateway) or on the machine lasso runs on, where lasso answers on its loopback (one request at session start). Anywhere else it reads no file, registers nothing and sends nothing. The channel tools rule above applies only where lasso's channel tools exist.
+
+## Install
+
+From the Execution Associates marketplace, in Claude Code:
+
+```
+/plugin marketplace add execution-associates/claude-plugins
+/plugin install lasso --marketplace execution-associates/claude-plugins
+```
+
+or in claude.ai: Plugins › Add › Add marketplace › Add from a repository, `execution-associates/claude-plugins`, then install lasso. Lasso also loads this folder into the agents it starts (`--plugin-dir`) when the plugin is not installed.
+
 A model profile is not the mod's. Lasso gives an agent or bot it starts on a profile that profile's environment variables (`ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` and the rest), and a session on no profile is plain `claude`.
 
 Anthropic does not support routing Claude Code to non-Claude models through a gateway. This mod does it anyway; expect rough edges on models that handle tool use or long prompts differently from Claude.

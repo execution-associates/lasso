@@ -370,8 +370,8 @@ test("an agent starts with its title, machine, profile, branch, base, in a scrat
   ).toBe(400)
   await w.http("POST", "agents", { cwd: "/r", prompt: "x", machine: "box" })
   expect(w.runs[2]).toMatchObject({ on: "box", cwd: "/r", argv: ["claude", "x"] })
-  // On no profile: nothing added. An unknown profile, or the gateway from elsewhere, is refused.
-  expect(w.runs[2]?.env).toBeUndefined()
+  // On no profile: only LASSO_SESSION. An unknown profile, or the gateway from elsewhere, is refused.
+  expect(w.runs[2]?.env).toEqual({ LASSO_SESSION: "1" })
   const unknown = await w.http("POST", "agents", { cwd: "/p", prompt: "x", profile: "../x" })
   expect(unknown.status).toBe(400)
   expect(unknown.json.error).toContain("list_profiles")

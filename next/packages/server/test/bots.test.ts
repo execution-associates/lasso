@@ -238,7 +238,7 @@ test("a bot on another machine runs in its folder there, under fnox driven there
   expect(saved.machine).toBe("eba-box")
   await bots.tick()
   expect(runs[0]).toMatchObject({ on: "eba-box", cwd: "/home/dev/bot", argv: mine })
-  expect(runs[0]?.env).toBeUndefined()
+  expect(runs[0]?.env).toEqual({ LASSO_SESSION: "1" })
   await bots.environment("boxed").set("CLAUDE_CODE_OAUTH_TOKEN", "tok")
   await bots.restart("boxed")
   expect(runs[1]?.argv).toEqual(["fnox", "exec", "--", "claude", "--continue", ...mine.slice(1)])
@@ -332,7 +332,7 @@ test("a bot is launched with the lasso mod when it is installed", async () => {
   expect(runs[0]?.argv).toEqual(["claude", "--plugin-dir", "/opt/mod", ...mine.slice(1)])
 })
 
-test("a bot's profile is its session's environment; on none, nothing is added", async () => {
+test("a bot's profile is its session's environment; on none, only LASSO_SESSION", async () => {
   const { bots, runs } = world()
   bots.save({ name: "cheap", folder: "/bots/cheap", profile: "economy" })
   bots.save({ name: "plain", folder: "/bots/plain" })
@@ -340,8 +340,8 @@ test("a bot's profile is its session's environment; on none, nothing is added", 
   await bots.tick()
   const env = (name: string) =>
     runs.find((run) => (run.labels as Record<string, string>)["lasso.bot"] === name)?.env
-  expect(env("cheap")).toEqual({ ANTHROPIC_MODEL: "deepseek/v4-flash" })
-  expect(env("plain")).toBeUndefined()
+  expect(env("cheap")).toEqual({ LASSO_SESSION: "1", ANTHROPIC_MODEL: "deepseek/v4-flash" })
+  expect(env("plain")).toEqual({ LASSO_SESSION: "1" })
   // A profile that does not exist fails the launch, saying why.
   expect(env("lost")).toBeUndefined()
   expect(bots.list().find((one) => one.name === "lost")?.error).toBe("no model profile gone")

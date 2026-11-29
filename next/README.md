@@ -104,8 +104,17 @@ a door on lasso's server so its token never reaches a browser.
   with xterm.js mounted for terminals. Effect UI is installed from a pinned
   snapshot commit; its guide is `node_modules/@effect/ui/AGENTS.md`.
 - `mod`: the lasso mod for Claude Code: subagents on other models through
-  lasso's model gateway, and the chat's channel tools kept in front.
-  `mod/README.md` describes it.
+  lasso's model gateway, other mods' panes in the Chat, and the chat's channel
+  tools kept in front. It does nothing outside lasso (a session lasso started
+  carries `LASSO_SESSION=1`; elsewhere it asks lasso's loopback once).
+  `mod/README.md` describes it. It is published to the Execution Associates
+  marketplace (`execution-associates/claude-plugins`, as `plugins/lasso`) by
+  `scripts/publish-mod.sh [--minor|--major] [--dry-run]`, which syncs it into a
+  clone outside this tree (`MARKETPLACE_DIR`, default `~/projects/claude-plugins`),
+  bumps the version, validates, and commits to that repo's main, which publishes
+  it. Lasso gives a local Claude Code agent or bot `--plugin-dir <mod>` unless
+  the person has the `lasso` plugin installed and enabled at user scope
+  (`~/.claude/plugins/installed_plugins.json`, read once a minute).
 - `infra`: the deployment, an [Alchemy](https://alchemy.run) stack run only in the
   sandbox (`alchemy.run.ts`; `src/Release.ts` is the release resource).
 - `deploy/host`: the host's half of a deploy, a systemd path unit and the installer it runs.
