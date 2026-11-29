@@ -1503,7 +1503,14 @@ export const App = Html.component({
           return $.set(notice(settled, `Closed ${titleOf(shown)}.`)).run(go(nowRoute))
         }
         const step = arrived ? $.set(settled).run(go(agentRoute(idOf(arrived)))) : $.set(settled)
-        return reread ? step.run(LoadChanges.make({ address: onScreen!.address })) : step
+        // An agent that left may be in Done now (lasso marks one whose Claude Code exited).
+        const left = world.terminals.some(
+          (one) =>
+            one.labels["lasso.kind"] === "agent" &&
+            !fleet.terminals.some((other) => other.address === one.address),
+        )
+        const read = left ? step.run(LoadParked.make()) : step
+        return reread ? read.run(LoadChanges.make({ address: onScreen!.address })) : read
       }
       // The terminals stay as they were last known; only the link is down.
       case "LostFleet":
