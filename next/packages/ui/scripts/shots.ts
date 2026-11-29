@@ -23,7 +23,7 @@ const sizes = option("sizes", "1440x900,1000x800,400x860")
 const wait = Number(option("wait", "3500"))
 // --click "<css selector>": clicked once the page has settled, then shot again as <name>-click.
 const click = option("click", "")
-// --steps "click:<css>;shot;at:20,20;probe:<js>;key:Escape;shot": real input
+// --steps "click:<css>;shot;at:20,20;probe:<js>;wait:2000;key:Escape;shot": real input
 // through CDP, so pointer and key handlers see what a person does; each
 // shot is <name>-<n>-<width>, each probe prints what its expression gives.
 const steps = option("steps", "")
@@ -116,7 +116,10 @@ for (const [width, height] of sizes) {
     let n = 0
     for (const step of steps) {
       const [verb, rest = ""] = step.split(/:(.*)/s) as [string, string?]
-      if (verb === "shot") {
+      if (verb === "wait") {
+        // wait:<ms>: let the page run (its timers, polls and requests) before the next step.
+        await Bun.sleep(Number(rest) || 0)
+      } else if (verb === "shot") {
         const shot = await send("Page.captureScreenshot", { format: "png" })
         writeFileSync(`${out}/${name}-${++n}-${width}.png`, Buffer.from(shot.data, "base64"))
       } else if (verb === "probe") {

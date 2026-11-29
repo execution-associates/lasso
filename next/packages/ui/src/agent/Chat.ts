@@ -402,6 +402,8 @@ const Stream = (
   model: AppModel,
   terminal: Terminal,
   events: ReadonlyArray<ChatEvent>,
+  /** Earlier records are still to load: a first turn without its prompt is only partly here. */
+  cut = false,
 ) => {
   const id = idOf(terminal)
   const working = attention(terminal) === "working"
@@ -417,7 +419,9 @@ const Stream = (
       )
       .children(
         turn.prompt ? Prompt(h, turn.prompt, turn.index) : false,
-        turn.work.length > 0 ? Work(h, model, id, turn, live) : false,
+        turn.work.length > 0
+          ? Work(h, model, id, turn, live, cut && at === 0 && turn.prompt === undefined)
+          : false,
         turn.answer.map(({ event, index }) =>
           h.div
             .key(`a${index}`)
@@ -451,7 +455,14 @@ const Prompt = (h: Html.H<AppMessage>, event: ChatEvent, index: number) =>
         )
 
 /** A turn's work as one line, opened to the narration and the tool runs in order. */
-const Work = (h: Html.H<AppMessage>, model: AppModel, id: string, turn: Turn, live: boolean) => {
+const Work = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  id: string,
+  turn: Turn,
+  live: boolean,
+  partial = false,
+) => {
   const key = `${id}:work${turn.index}`
   // Folded by default, a running turn too: the line says how long and what so
   // far, and a running turn keeps its last few steps in view under it.
@@ -478,7 +489,10 @@ const Work = (h: Html.H<AppMessage>, model: AppModel, id: string, turn: Turn, li
             .children(Icon(h, "chevron").class("size-3")),
           h.span
             .class("chat-work-line min-w-0 truncate-1", live && "text-ink")
-            .children(workLine(turn, live, model.now)),
+            .children(
+              partial && "Earlier work (scroll up for the rest) · ",
+              workLine(turn, live, model.now),
+            ),
         ),
       open || tail
         ? h.div
@@ -734,7 +748,7 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
                   : events.length === 0
                     ? h.p.class("empty text-13 text-muted").children("Nothing said yet.")
                     : false,
-              Stream(h, model, terminal, events),
+              Stream(h, model, terminal, events, Boolean(transcript?.older)),
               LiveTurn(h, model, terminal),
               blocked
                 ? h.div
