@@ -3,8 +3,9 @@
 // `/api/agent-asks/mine…` is the asking agent's side. The asker is the
 // terminal the lasso mod names in `X-Lasso-Terminal` (its session's own
 // `$HC_TERMINAL_ID`), with `X-Lasso-Session` (and, outside herdr-core,
-// `X-Lasso-Title`), never a field the model fills. `/api/agent-asks/:id/wait`
-// and `/api/agent-asks/wait` are for `lasso-ask-wait`, the Monitor's command.
+// `X-Lasso-Title`), never a field the model fills. `/api/agent-asks/:id/wait`,
+// `/api/agent-asks/wait` and `/api/agent-asks/:id/ack` are for
+// `lasso-ask-wait`: the pull beside lasso's own push (ask-delivery.ts).
 // `/api/agent-asks` and `…/:id/answer|drop|reopen` are the person's (the UI).
 // None of this is an action: the asker comes from the request, which an
 // action never reads (actions.ts `notActions`).
@@ -18,6 +19,28 @@ export interface AgentAskDeps {
   readonly terminals: () => ReadonlyArray<Terminal>
   /** A new ask was filed: push it (unless quiet), through the Inbox's gate. */
   readonly filed?: (id: string) => void
+  /** The session a terminal runs now, so a wait by a resumed agent's terminal finds the asks its session filed. */
+  readonly session?: (address: string) => Promise<string | undefined>
+  /** Whether lasso types settled asks into their askers' terminals (ask-delivery.ts). */
+  readonly pushes?: () => boolean
+}
+
+/** The shape of a terminal's address: `t7`, `machine/t7`. */
+const terminalRule = /^([A-Za-z0-9._-]{1,64}\/)?t[0-9a-z]{1,32}$/
+
+/**
+ * How a new ask's answer reaches its asker: `push` when lasso will type it
+ * into the asker's terminal (a session in one of herdr-core's terminals that
+ * filed it with ask_user), else `pull`.
+ */
+export const deliveryOf = (asker: Asker, hook: boolean, pushes: boolean): "push" | "pull" =>
+  pushes && !hook && terminalRule.test(asker.address) && (asker.session ?? "") !== ""
+    ? "push"
+    : "pull"
+
+const deliveryNote = {
+  push: "lasso types one line into your terminal once this is settled, as a message to you: `[lasso inbox] <ask_id> answered <choice> <text>` (choice `-` for their own words), or `<ask_id> dismissed` / `expired`. No Monitor is needed; go on with other work. wait_command prints the same line, should you want to wait on it.",
+  pull: "nothing is typed into this session: wait with wait_command (it prints one line once this is settled, then exits), or read it with get_ask.",
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status })
@@ -39,7 +62,7 @@ export function askerOf(request: Request, terminals: ReadonlyArray<Terminal>): A
   const terminal = (request.headers.get("x-lasso-terminal") ?? "").trim()
   const session = (request.headers.get("x-lasso-session") ?? "").trim().slice(0, 100)
   const given = (request.headers.get("x-lasso-title") ?? "").trim().slice(0, 200)
-  if (/^([A-Za-z0-9._-]{1,64}\/)?t[0-9a-z]{1,32}$/.test(terminal)) {
+  if (terminalRule.test(terminal)) {
     const found = terminals.find((one) => one.address === terminal)
     return {
       address: terminal,
@@ -112,7 +135,7 @@ export function newAskOf(raw: Record<string, unknown>): NewAsk {
   }
 }
 
-/** The one line a Monitor prints, then the command it can wait with. */
+/** The command that waits for one ask and prints its line. */
 export const waitCommand = (id: string): string => `lasso-ask-wait ${id}`
 
 /** `/api/agent-asks…`, or undefined for any other path. */
@@ -156,6 +179,8 @@ export async function serveAgentAsks(
       }
       if (verb === "drop") return json({ ask: asks.drop(id) })
       if (verb === "reopen") return json({ ask: asks.reopen(id) })
+      // lasso-ask-wait printed this ask's line: it has reached its agent.
+      if (verb === "ack") return json({ ask_id: id, delivered: asks.delivered(id, "pull") })
     }
 
     // ---- the Monitor's: one line when it is settled, nothing (204) while it is open
@@ -164,6 +189,7 @@ export async function serveAgentAsks(
         parts[0] as string,
         seconds(url.searchParams.get("timeout"), WAIT_MAX_S) * 1000,
         request.signal,
+        { acks: url.searchParams.get("ack") === "1" },
       )
       return got
         ? new Response(`${lineOf(got)}\n`, { headers: { "content-type": "text/plain" } })
@@ -172,14 +198,29 @@ export async function serveAgentAsks(
     if (parts.length === 1 && parts[0] === "wait" && method === "GET") {
       const terminal = url.searchParams.get("terminal") ?? ""
       if (terminal === "") throw new AskError("terminal is the asking agent's $HC_TERMINAL_ID")
+      const label = url.searchParams.get("label") ?? undefined
+      const wait = seconds(url.searchParams.get("timeout"), WAIT_MAX_S) * 1000
+      // What is settled and not yet delivered: lasso keeps the place, the caller acknowledges.
+      if (url.searchParams.get("undelivered") === "1") {
+        const session = terminalRule.test(terminal)
+          ? await deps.session?.(terminal).catch(() => undefined)
+          : undefined
+        const got = await asks.waitUndelivered(
+          { terminal, session },
+          { label: label === "" ? undefined : label },
+          wait,
+          request.signal,
+        )
+        const lines = [...got.map(lineOf), "# undelivered"]
+        return new Response(`${lines.join("\n")}\n`, { headers: { "content-type": "text/plain" } })
+      }
       const afterRaw = url.searchParams.get("after") ?? "0"
       const after = afterRaw === "now" ? asks.cursorNow() : Number(afterRaw)
       if (!Number.isInteger(after) || after < 0) throw new AskError("after is a cursor or now")
-      const label = url.searchParams.get("label") ?? undefined
       const got = await asks.waitMine(
         terminal,
         { label: label === "" ? undefined : label, after },
-        seconds(url.searchParams.get("timeout"), WAIT_MAX_S) * 1000,
+        wait,
         request.signal,
       )
       // The cursor is the last line, so a loop can carry it to its next call.
@@ -204,6 +245,7 @@ export async function serveAgentAsks(
         ...(hook ? { source: "hook" as const, terminal_only: b.terminal_only === true } : {}),
       })
       if (made.created) deps.filed?.(made.ask.id)
+      const delivery = deliveryOf(asker, hook, deps.pushes?.() ?? false)
       return json(
         {
           ask_id: made.ask.id,
@@ -211,6 +253,8 @@ export async function serveAgentAsks(
           ...(made.created
             ? {}
             : { note: "an ask with this dedupe_key is still open: this is it" }),
+          // A hook waits on its own ask; an agent is told how its answer comes.
+          ...(hook ? {} : { delivery, answer: deliveryNote[delivery] }),
           wait_command: waitCommand(made.ask.id),
           agent: made.ask.agent,
         },

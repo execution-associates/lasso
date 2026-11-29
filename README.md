@@ -54,17 +54,38 @@ a door on lasso's server so its token never reaches a browser.
     ask is chat's): a question any agent puts to the person, in the same Inbox
     and on the same cards as a bot's, with its title, a link to it and its
     labels. The asker is the terminal the mod names in `X-Lasso-Terminal`,
-    never an argument. Nothing is pushed into the agent: `GET
-    /api/agent-asks/<id>/wait` and `GET /api/agent-asks/wait?terminal=&label=`
-    hold up to 50 s and answer one line per settled ask, which
+    never an argument. Lasso records whether each settlement has reached its
+    agent, and three things hand it over, whichever is first: lasso's own push
+    (`ask-delivery.ts`), a pull, or the agent reading its ask. The pulls are
+    `GET /api/agent-asks/<id>/wait` and `GET
+    /api/agent-asks/wait?terminal=&label=&undelivered=1`, which hold up to 50 s
+    and answer one line per ask settled and not yet delivered;
     `scripts/lasso-ask-wait` (installed on agents' PATH by deploy.sh) loops on
-    for Claude Code's Monitor. `ask_user`, `get_ask`, `withdraw_ask` and
+    them and acknowledges each line it printed (`POST
+    /api/agent-asks/<id>/ack`). An unacknowledged line is handed out again
+    after 15 s, so a wait that is stopped and started loses nothing. `ask_user`, `get_ask`, `withdraw_ask` and
     `list_my_asks` are the mod's session tools and, asked as claude.ai, `/mcp`
     tools too. A dismissal reads open to the agent until its undo has run out.
     A session on another machine does not reach lasso's loopback: its mod
     files its dialogs' asks through the person's lasso connector, on `/mcp`,
     naming the session (`session: {id, title}`) and the dialog (`dialog:
     question | permission`), and the asker is that session.
+  - `ask-delivery.ts`: the push. When an ask an agent filed with `ask_user` is
+    settled, lasso types one line into the terminal running the session that
+    asked, through herdr-core's `terminal.send`: `[lasso inbox] <ask_id>
+    answered <choice> <text>` (or `dismissed`, `expired`), the line
+    `lasso-ask-wait` prints behind lasso's mark, so the agent needs no Monitor.
+    The target is found by the Claude Code session, not the address: a resumed
+    agent's new terminal and a terminal on another machine are found, and a
+    terminal that no longer runs that session (a shell, another agent) is
+    never typed into. It waits while the terminal is blocked on a dialog, and
+    herdr-core holds the line while a person is typing there. Only Claude Code
+    sessions are typed into, by the lasso holding the runner lease. An asker
+    with no terminal (claude.ai, a session outside herdr-core), a hook's mirror
+    of a dialog and a settlement older than a week are left to a pull. What is
+    owed is in the database, so it goes on after a restart; a send lasso died
+    in the middle of is typed again, the one case an agent may read a line
+    twice. `LASSO_ASK_PUSH=0` turns the push off.
   - `bots.ts`, `folder.ts`: bots and the supervisor that keeps them running;
     a bot's folder on whichever machine it runs (here, or another machine
     herdr-core reaches over ssh, through its `machine.exec`).

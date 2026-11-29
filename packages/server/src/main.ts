@@ -11,6 +11,7 @@ import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
 import { gateAccess, Health, serveHealth } from "./healthz.ts"
 import { actionTools, chatTools, type LassoAction, serveAction } from "./actions.ts"
 import { AgentAsks } from "./agent-asks.ts"
+import { AskDelivery } from "./ask-delivery.ts"
 import { agentAskTools, type AgentAskDeps, serveAgentAsks } from "./agent-asks-http.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { ReplyInbox } from "./replies.ts"
@@ -257,8 +258,13 @@ const chat: Chat = new Chat({
 const adminPush: AdminPush = new AdminPush(chat)
 // Agents' asks (agent-asks.ts): lasso's own, in the Inbox beside the bots'.
 // A change reaches the UI on chat's stream as an `ask` event, as a bot's does.
+// Set once the transcripts it reads sessions from exist; until then nothing is pushed.
+let askDelivery: AskDelivery | undefined
+/** LASSO_ASK_PUSH=0: answers are never typed into a terminal; agents pull them (lasso-ask-wait, get_ask). */
+const askPush = process.env.LASSO_ASK_PUSH !== "0"
 const agentAsks = new AgentAsks(store, {
   changed: (ask) => {
+    askDelivery?.kick()
     try {
       chat.store.emit(chat.adminPersonId(), "", "ask", { ask })
     } catch {
@@ -279,11 +285,15 @@ const agentAskDeps: AgentAskDeps = {
       url: ask.agent.page ?? "/",
     })
   },
+  session: async (address) => (await transcripts.session(address))?.id,
+  pushes: () => askPush,
 }
-// A dismissal the agent may now hear of, an ask past its deadline.
+// A dismissal the agent may now hear of, an ask past its deadline, and what
+// is settled (here or by another lasso on this database) and still owed its agent.
 setInterval(() => {
   try {
     agentAsks.sweep()
+    askDelivery?.kick()
   } catch {
     // The next tick tries again.
   }
@@ -479,6 +489,21 @@ async function provisionSettings(): Promise<ProvisionSettings> {
 }
 
 const transcripts = new Transcripts(call)
+// Settled asks typed into the terminals of the sessions that asked (ask-delivery.ts),
+// by the runner lease's holder alone, so two lassos on one database type a line once.
+if (askPush) {
+  askDelivery = new AskDelivery({
+    asks: agentAsks,
+    terminals: () => fleet.snapshot().terminals,
+    session: (address) => transcripts.session(address),
+    send: (address, text) => call("terminal.send", { terminal: address, text }),
+    active: () => runner.held() && fleet.client() !== undefined,
+    log: (line) => console.log(line),
+  })
+  const delivery = askDelivery
+  fleet.watch((current) => delivery.fleetChanged(current.terminals))
+  delivery.kick()
+}
 const projectList = new Projects(store)
 const envAdmins = (process.env.LASSO_ACCESS_EMAILS ?? "")
   .split(",")
