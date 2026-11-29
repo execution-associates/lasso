@@ -356,6 +356,8 @@ export const forgetParked = (id: number) => done("DELETE", `/api/parked/${id}`)
 
 export const startBot = (name: string) => done("POST", `/api/bots/${path(name)}/start`)
 export const stopBot = (name: string) => done("POST", `/api/bots/${path(name)}/stop`)
+/** DELETE /api/bots/:name (delete_bot): stops it first; its folder, fnox store and chat inbox stay. */
+export const deleteBot = (name: string) => done("DELETE", `/api/bots/${path(name)}`)
 
 const askOf = Schema.decodeUnknownSync(Schema.Struct({ ask: Ask }))
 export const answerAsk = (id: string, answer: { choice: string } | { other: string }) =>

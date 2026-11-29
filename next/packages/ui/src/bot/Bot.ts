@@ -9,7 +9,6 @@ import { AppRoute, BotTab, botRoute, botsRoute, href } from "../routes.ts"
 import { TerminalPane } from "../terminal/TerminalPane.ts"
 import {
   connectBot,
-  deleteBot,
   loadChatBots,
   restartBot,
   saveBot,
@@ -43,10 +42,7 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   ToggledAutostart: { on: Schema.Boolean },
   PickedProfile: { value: Schema.String },
   CompletedSaveBot: { text: Schema.String, reason: Schema.NullOr(Schema.String) },
-  ClickedDelete: {},
-  ClickedKeep: {},
-  ClickedConfirmDelete: {},
-  CompletedDeleteBot: { reason: Schema.NullOr(Schema.String) },
+  RequestedDeleteChild: {},
   SettledAskThreads: { ask: Ask },
   ToggledThreadsChat: {},
   SidebarOpThreads: SidebarOpFields,
@@ -77,7 +73,9 @@ export const BotPageEvents = UiSchema.TaggedEnum({
   SettledAsk: { ask: Ask },
   /** An ask to show whole, in the Inbox's carousel at that ask. */
   OpenedAsk: { id: Schema.String },
-  /** The bot was saved, started, restarted or deleted: the shell reads /api/bots again. */
+  /** Settings' Delete bot…: the shell asks, in the dialog the rail's Delete… opens. */
+  RequestedDelete: {},
+  /** The bot was saved, started or restarted: the shell reads /api/bots again. */
   ChangedBot: {},
   /** A line for the shell's notice at the foot. */
   Noticed: { text: Schema.String },
@@ -142,16 +140,6 @@ export const RunBot = Command.make(
     }),
 )
 
-export const DeleteBot = Command.make(
-  "bot/DeleteBot",
-  { args: { name: Schema.String } },
-  ({ name }) =>
-    Effect.promise(async () => {
-      const done = await deleteBot(name)
-      return BotPageMessage.CompletedDeleteBot({ reason: done.ok ? null : done.reason })
-    }),
-)
-
 const BotPageProps = Schema.Struct({
   bot: Bot,
   tab: BotTab,
@@ -197,8 +185,6 @@ const BotPageModel = Schema.Struct({
   running: Schema.NullOr(Schema.Literals(["stop", "restart"])),
   /** The settings on their way to the server, shown meanwhile. */
   saving: Schema.NullOr(BotSpec),
-  /** Waiting for the second press before deleting. */
-  confirming: Schema.NullOr(Schema.Literals(["delete"])),
   error: Schema.NullOr(Schema.String),
 })
 type BotPageModel = typeof BotPageModel.Type
@@ -235,7 +221,6 @@ export const BotPage = Html.component({
       starting: false,
       running: null,
       saving: null,
-      confirming: null,
       error: null,
     }).run(LoadChatBots.make()),
   update: {
@@ -292,7 +277,6 @@ export const BotPage = Html.component({
         : $.evolve({
             saving: specWith($.props.bot, { ownMcpOnly: on }),
             error: null,
-            confirming: null,
           }).run(
             SaveBot.make({
               spec: specWith($.props.bot, { ownMcpOnly: on }),
@@ -305,7 +289,6 @@ export const BotPage = Html.component({
         : $.evolve({
             saving: specWith($.props.bot, { autostart: on }),
             error: null,
-            confirming: null,
           }).run(
             SaveBot.make({
               spec: specWith($.props.bot, { autostart: on }),
@@ -318,7 +301,6 @@ export const BotPage = Html.component({
         : $.evolve({
             saving: specWith($.props.bot, { profile: value === "" ? null : value }),
             error: null,
-            confirming: null,
           }).run(
             SaveBot.make({
               spec: specWith($.props.bot, { profile: value === "" ? null : value }),
@@ -334,16 +316,7 @@ export const BotPage = Html.component({
             .emit(BotPageEvents.ChangedBot())
             .emit(BotPageEvents.Noticed({ text: `Saved: ${text}` }))
         : $.evolve({ saving: null, error: reason }),
-    ClickedDelete: ($) => $.evolve({ confirming: "delete" }),
-    ClickedKeep: ($) => $.evolve({ confirming: null }),
-    ClickedConfirmDelete: ($) =>
-      $.evolve({ confirming: null, error: null }).run(DeleteBot.make({ name: $.props.bot.name })),
-    CompletedDeleteBot: ($, { reason }) =>
-      reason === null
-        ? $.run(Router.push(AppRoute, botsRoute).pipe(Command.asNoop))
-            .emit(BotPageEvents.ChangedBot())
-            .emit(BotPageEvents.Noticed({ text: `Deleted ${$.props.bot.name}. Its folder stays.` }))
-        : $.evolve({ error: reason }),
+    RequestedDeleteChild: ($) => $.emit(BotPageEvents.RequestedDelete()),
     SettledAskThreads: ($, { ask }) => $.emit(BotPageEvents.SettledAsk({ ask })),
     ToggledThreadsChat: ($) => $.emit(BotPageEvents.ToggledThreads()),
     OpenedFileImage: ($, { src }) => $.emit(BotPageEvents.OpenedImage({ src })),
@@ -511,6 +484,7 @@ export const BotPage = Html.component({
           ChangedBot: () => BotPageMessage.ChangedBotEnv(),
           RequestedConnect: () => BotPageMessage.ClickedConnect(),
           ChangedPicture: () => BotPageMessage.ChangedPictureChild(),
+          RequestedDelete: () => BotPageMessage.RequestedDeleteChild(),
         },
       })
     }

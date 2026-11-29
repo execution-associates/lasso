@@ -1,7 +1,7 @@
 import { AwayFromLatest, NearTop } from "./agent/Chat.ts"
 import { FocusAndSelect } from "./ui/HeaderBar.ts"
-import { Component } from "@effect/ui"
-import { Dialog } from "@effect/ui-kit"
+import { Component, Router } from "@effect/ui"
+import { Dialog, Menu, MenuEvents } from "@effect/ui-kit"
 import { ModPanes } from "./agent/ModPanes.ts"
 import { PaintChrome } from "./shell/chrome.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
@@ -11,6 +11,7 @@ import { Effect, Option } from "effect"
 import { HtmlCommand } from "@effect/ui/html"
 import type { Bot } from "@lasso/protocol"
 import { App } from "./App.ts"
+import { BotPage, BotPageEvents } from "./bot/Bot.ts"
 import {
   AnswerQuestion,
   LoadAppearance,
@@ -32,6 +33,7 @@ import {
   SaveUiState,
   RenderTexture,
   SaveBotOrder,
+  DeleteBot,
 } from "./commands.ts"
 import {
   blocked,
@@ -43,7 +45,7 @@ import {
 } from "./domain/fleet.fixtures.ts"
 import type { Fleet } from "./domain/fleet.ts"
 import { AppMessage } from "./messages.ts"
-import { agentRoute, nowRoute, settingsRoute } from "./routes.ts"
+import { agentRoute, botRoute, botsRoute, nowRoute, settingsRoute } from "./routes.ts"
 
 const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
   core: "devbox",
@@ -504,6 +506,110 @@ describe("the bots' order", () => {
         Locator.inside(Locator.attr("title", "cy"), Locator.attr("data-kind", "needs-you")),
       ).toExist()
       assert.deepStrictEqual(shown(s), ["ada", "bea", "cy"])
+    }),
+  )
+})
+
+describe("deleting a bot", () => {
+  const fitty: Bot = {
+    name: "fitty",
+    folder: "/home/you/bots/fitty",
+    machine: null,
+    model: null,
+    profile: null,
+    channel: null,
+    channels: [],
+    args: [],
+    ownMcpOnly: true,
+    autostart: false,
+    held: true,
+    terminal: null,
+    status: null,
+  }
+  const dialog = HtmlLocator.role("dialog", { name: "Delete fitty?" })
+  const rows = HtmlLocator.role("list", { name: "Bots" })
+  const classed = (name: string): Locator.Locator => ({
+    description: name,
+    all: (root) =>
+      Locator.elements(root).filter((one) => (one.attrs?.class ?? "").split(" ").includes(name)),
+  })
+  const row = Locator.inside(rows, Locator.attr("title", "fitty"))
+  /** The rail row's right click, then Delete… in its menu (the `n`th menu opened). */
+  const chooseDelete = (s: Effect.Success<ReturnType<typeof scene>>, n = 1) => {
+    s.fire(row, "contextmenu", { clientX: 40, clientY: 80 })
+    s.childEmit(Menu, `menu-${n}`, MenuEvents.Picked({ value: "delete" }))
+  }
+
+  it.effect("a stopped bot's row menu ends in Delete…, set apart, in the bad colour", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [fitty])
+      s.fire(row, "contextmenu", { clientX: 40, clientY: 80 })
+      const items = s.all(classed("menu-item"))
+      const last = items.at(-1)
+      assert.include(last?.attrs?.class ?? "", "menu-item-danger")
+      assert.include(last?.attrs?.class ?? "", "menu-item-apart")
+      s.expect(Locator.inside(classed("menu-item-danger"), Locator.text("Delete…"))).toExist()
+    }),
+  )
+
+  it.effect("Delete… asks once, says what stays, and Delete deletes it", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [fitty])
+      chooseDelete(s)
+      s.expect(dialog).toExist()
+      s.expect(dialog).toHaveText(/lasso forgets it/)
+      s.expect(dialog).toHaveText(/\/home\/you\/bots\/fitty/)
+      s.expect(dialog).toHaveText(/stays as it is/)
+      // A stopped bot (fitty, retired): nothing to stop first.
+      s.expect(Locator.inside(dialog, classed("delete-running"))).toBeAbsent()
+      s.click(Locator.inside(dialog, button("Delete"))).expectExact(DeleteBot)
+      assert.deepStrictEqual(s.pending[0]!.command.args, { name: "fitty" })
+      s.expect(Locator.inside(dialog, button("Deleting…"))).toBeDisabled()
+      s.resolve(DeleteBot, AppMessage.DeletedBot({ name: "fitty", reason: null })).expectHas(
+        LoadBots,
+      )
+      s.expect(dialog).toBeAbsent()
+      s.expect(Locator.text("Deleted fitty; its folder stays")).toExist()
+      s.expect(row).toBeAbsent()
+      s.resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
+    }),
+  )
+
+  it.effect("Cancel does nothing; a refusal keeps the dialog open with why", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [fitty])
+      chooseDelete(s)
+      // Cancel is the dialog's close part: the kit asks to close, and nothing is sent.
+      s.childEmit(Dialog, "delete-bot", {
+        _tag: "RequestedClose",
+        reason: "close-press",
+      }).expectNone()
+      s.expect(dialog).toBeAbsent()
+      chooseDelete(s, 2)
+      s.click(Locator.inside(dialog, button("Delete"))).expectExact(DeleteBot)
+      s.resolve(DeleteBot, AppMessage.DeletedBot({ name: "fitty", reason: "refused for the test" }))
+      s.expect(Locator.inside(dialog, HtmlLocator.role("alert"))).toHaveText(/refused for the test/)
+      s.expect(row).toExist()
+    }),
+  )
+
+  it.effect("Settings' Delete bot… (its page's RequestedDelete) opens the same dialog", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(botRoute("fitty", "setup"), [fitty])
+      s.expect(dialog).toBeAbsent()
+      s.childEmit(BotPage, "fitty", BotPageEvents.RequestedDelete())
+      s.expect(dialog).toExist()
+      s.click(Locator.inside(dialog, button("Delete"))).expectHas(DeleteBot)
+      // Its page went with it: to Bots, which lists what is left.
+      s.resolve(DeleteBot, AppMessage.DeletedBot({ name: "fitty", reason: null })).expectHas(
+        Router.Push,
+      )
+      assert.deepStrictEqual(
+        s.pending.find((run) => run.command.name.endsWith("Router/Push"))?.command.args,
+        { route: botsRoute },
+      )
+      s.resolve(Router.Push, "navigated" as never)
+      s.resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
     }),
   )
 })

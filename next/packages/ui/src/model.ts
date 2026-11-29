@@ -79,6 +79,14 @@ export const AppModel = Schema.Struct({
   menus: Schema.Number,
   /** The agent whose Close waits for a second word, because it has terminals beside it or changes in its worktree. */
   confirm: Schema.NullOr(Schema.String),
+  /** The bot whose Delete waits for the dialog's word; `busy` while the server stops and forgets it. */
+  deletingBot: Schema.NullOr(
+    Schema.Struct({
+      name: Schema.String,
+      busy: Schema.Boolean,
+      error: Schema.NullOr(Schema.String),
+    }),
+  ),
   /** The agent being renamed, by id, and the title typed so far. */
   /** A rename under way: in a dialog (the rail's Rename…), or in place in a header's title. */
   renaming: Schema.NullOr(

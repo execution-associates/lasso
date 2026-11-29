@@ -21,6 +21,7 @@ import {
   AnswerQuestionText,
   BotAction,
   CloseTerminal,
+  DeleteBot,
   fleetChanges,
   ForgetParked,
   Hold,
@@ -142,6 +143,7 @@ import {
   agentRoute,
   AppRoute,
   botRoute,
+  botsRoute,
   type BotTab,
   nowRoute,
   parkedRoute,
@@ -165,7 +167,7 @@ import { Inbox } from "./shell/Inbox.ts"
 import { agentOverflow, botOverflow } from "./shell/header.ts"
 import { Modal } from "./ui/Modal.ts"
 import { Loading } from "./ui/Loading.ts"
-import { buttonClass, ButtonLink } from "./ui/Button.ts"
+import { Button, buttonClass, ButtonLink } from "./ui/Button.ts"
 
 const here = (model: AppModel) => placeOf(model.route)
 /** A notice's Open or Undo: an accent text control, 28px. */
@@ -560,6 +562,8 @@ const menuItemsOf = (
       : [
           { id: "nav:threads", label: "Open", danger: false },
           ...actions.map((one, at) => ({ ...one, apart: at === 0 })),
+          // Set apart at the foot: it asks first, in the dialog Settings' Delete bot… opens.
+          { id: "delete", label: "Delete…", danger: true, apart: true },
         ],
   }
 }
@@ -581,6 +585,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   menu: null,
   menus: 0,
   confirm: null,
+  deletingBot: null,
   renaming: null,
   seen: {},
   marking: {},
@@ -972,6 +977,12 @@ export const App = Html.component({
     const bot = (name: string, action: "start" | "stop" | "restart") =>
       $.set(model).run(BotAction.make({ name, action }))
 
+    /** The delete dialog, for a bot that is there; one already deleting keeps its dialog. */
+    const askDelete = (name: string) =>
+      model.deletingBot?.busy === true || !world.bots.some((one) => one.name === name)
+        ? $.set(model)
+        : $.set({ ...model, deletingBot: { name, busy: false, error: null } })
+
     const answerChoice = (id: string, choice: number) => {
       const terminal = agentById(world, id)
       const option = terminal ? questionOf(terminal)?.options[choice - 1] : undefined
@@ -1244,6 +1255,8 @@ export const App = Html.component({
             return bot(id, "start")
           case "restart":
             return bot(id, "restart")
+          case "delete":
+            return askDelete(id)
           default:
             return bot(id, "stop")
         }
@@ -2414,6 +2427,41 @@ export const App = Html.component({
         return bot(message.name, "restart")
       case "ChangedBot":
         return $.run(LoadBots.make())
+      case "AskedDeleteBot":
+        return askDelete(message.name)
+      case "CancelledDeleteBot":
+        // Stopping a running bot takes seconds: the dialog stays, saying so, until lasso answers.
+        return model.deletingBot?.busy === true ? model : $.set({ ...model, deletingBot: null })
+      case "ConfirmedDeleteBot":
+        return model.deletingBot === null ||
+          model.deletingBot.busy ||
+          model.deletingBot.name !== message.name
+          ? model
+          : $.set({ ...model, deletingBot: { name: message.name, busy: true, error: null } }).run(
+              DeleteBot.make({ name: message.name }),
+            )
+      case "DeletedBot": {
+        if (message.reason !== null)
+          // Refused: the dialog stays open, with why, to be read and tried again.
+          return $.set({
+            ...model,
+            deletingBot: { name: message.name, busy: false, error: message.reason },
+          })
+        const gone = { ...model, deletingBot: null }
+        const place = placeOf(model.route)
+        // Its page is gone with it: to Bots. Anywhere else stays where it is.
+        const leave = place.kind === "bot" && place.name === message.name
+        const next = $.set(
+          notice(
+            {
+              ...gone,
+              world: { ...world, bots: world.bots.filter((one) => one.name !== message.name) },
+            },
+            `Deleted ${message.name}; its folder stays`,
+          ),
+        ).run(LoadBots.make())
+        return leave ? next.run(go(botsRoute)) : next
+      }
 
       // The bots' order: a drag on a row, or Alt+↑/↓ on it.
       case "PressedBotRow": {
@@ -3001,6 +3049,10 @@ export const App = Html.component({
               return parked ? parkedTerminal(parked) : undefined
             })()
           : agentById(world, model.renaming.id)
+    const deleting =
+      model.deletingBot === null
+        ? undefined
+        : world.bots.find((one) => one.name === model.deletingBot?.name)
     const confirmKids = confirming === undefined ? [] : childrenOf(world, confirming.address)
     const confirmChanges =
       confirming === undefined ? 0 : (world.changes[confirming.address]?.files.length ?? 0)
@@ -3118,6 +3170,7 @@ export const App = Html.component({
               ChangedBot: () => AppMessage.ChangedBot(),
               Noticed: ({ text }) => AppMessage.Noticed({ text }),
               ChangedPicture: () => AppMessage.ChangedPicture({ bot: bot.name }),
+              RequestedDelete: () => AppMessage.AskedDeleteBot({ name: bot.name }),
             },
           })
         }
@@ -3394,6 +3447,54 @@ export const App = Html.component({
                       .initialFocus(
                         dialog.close(h.button.class("button", buttonClass("secondary"))),
                       )
+                      .children("Cancel"),
+                  ),
+                ],
+        }),
+        // One dialog for every Delete of a bot: its row's menu and its Settings' Delete bot….
+        // What it says is what delete_bot does: lasso stops it and forgets it, nothing else.
+        Modal(h, {
+          key: "delete-bot",
+          open: deleting !== undefined,
+          onClose: AppMessage.CancelledDeleteBot(),
+          popupClass: "confirm delete-bot w-field p-6",
+          content: (dialog) =>
+            deleting === undefined || model.deletingBot === null
+              ? []
+              : [
+                  dialog
+                    .title(
+                      h.h2.class("confirm-title text-18 font-medium text-strong wrap-anywhere"),
+                    )
+                    .children(`Delete ${deleting.name}?`),
+                  h.p
+                    .class("confirm-text mt-2 text-13 wrap-anywhere")
+                    .children(
+                      botState(world, deleting) !== "stopped" &&
+                        h.span
+                          .class("delete-running")
+                          .children("It is running: deleting stops it first. "),
+                      "lasso forgets it. Its folder ",
+                      h.span.class("mono font-mono text-12").children(deleting.folder),
+                      ` on ${whereOf(deleting, world.core)} stays as it is, with its instructions, skills and fnox secrets; its chat inbox and threads stay in lasso's chat, and its sessions in Claude Code's history.`,
+                    ),
+                  model.deletingBot.error !== null &&
+                    h.p
+                      .class("confirm-error mt-2 text-13 text-bad wrap-anywhere")
+                      .attr("role", "alert")
+                      .children(`Could not delete ${deleting.name}: ${model.deletingBot.error}`),
+                  h.div.class("confirm-actions mt-4 flex flex-wrap gap-2").children(
+                    Button(h, {
+                      kind: "danger",
+                      label: model.deletingBot.busy ? "Deleting…" : "Delete",
+                      pending: model.deletingBot.busy,
+                      hook: "delete-bot-confirm",
+                    }).on("click", AppMessage.ConfirmedDeleteBot({ name: deleting.name })),
+                    dialog
+                      .initialFocus(
+                        dialog.close(h.button.class("button", buttonClass("secondary"))),
+                      )
+                      .disabled(model.deletingBot.busy)
                       .children("Cancel"),
                   ),
                 ],

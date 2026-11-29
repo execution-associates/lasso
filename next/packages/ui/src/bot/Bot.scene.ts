@@ -135,6 +135,10 @@ describe("BotPage", () => {
       s.childEmit(BotSettings, "stub-setup", BotSettingsEvents.ChangedBot()).emitted(
         BotPageEvents.ChangedBot(),
       )
+      // Delete bot… goes up as it came: the shell's one dialog asks.
+      s.childEmit(BotSettings, "stub-setup", BotSettingsEvents.RequestedDelete()).emitted(
+        BotPageEvents.RequestedDelete(),
+      )
     }),
   )
 
