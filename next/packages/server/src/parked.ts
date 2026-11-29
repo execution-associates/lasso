@@ -5,6 +5,7 @@
 // here too: which turn of each terminal the person has looked at.
 import type { Database } from "bun:sqlite"
 import type { Parked, Terminal } from "@lasso/protocol"
+import { trustedLabel } from "@lasso/protocol"
 import type { Session } from "./transcript.ts"
 
 export function migrateParked(db: Database): void {
@@ -121,7 +122,8 @@ export class ParkedAgents {
         ...(message ? [message] : []),
       ],
       cwd: parked.cwd,
-      labels: parked.labels,
+      // The folder it ran in before: lasso answers the trust dialog there.
+      labels: parked.cwd ? { ...parked.labels, [trustedLabel]: parked.cwd } : parked.labels,
     }
     if (parked.machine) params.on = parked.machine
     return { params, parked, row }

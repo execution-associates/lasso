@@ -19,7 +19,6 @@ const kinds = {
   agent_question: true,
   agent_permission: true,
   bot_ask: true,
-  agent_done: false,
   bot_down: true,
   bot_recovered: true,
 }
@@ -42,7 +41,7 @@ const loaded = NotificationsSectionMessage.SucceededLoadPush({ push, here: null 
 
 describe("NotificationsSection", () => {
   it.effect(
-    "is kinds by devices: each device's switch per kind, Finished work off by default",
+    "is kinds by devices: each device's switch per kind, and no kind for finished work",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(NotificationsSection, { now })
@@ -52,7 +51,7 @@ describe("NotificationsSection", () => {
           .expect(kindSwitch("Agent questions on Chrome on Mac"))
           .toBeChecked()
           .expect(kindSwitch("Finished work on Chrome on Mac"))
-          .toBeChecked(false)
+          .toHaveCount(0)
           .expect(HtmlLocator.role("definition"))
           .toHaveText(/key is set/)
       }),
@@ -62,15 +61,15 @@ describe("NotificationsSection", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(NotificationsSection, { now })
       s.resolve(LoadPush, loaded)
-        .click(kindSwitch("Finished work on Safari on iPhone"))
+        .click(kindSwitch("Bot asks on Safari on iPhone"))
         .expectExact(SaveKinds)
       assert.deepStrictEqual(s.pending[0]!.command.args, {
         id: "d1",
-        kinds: { ...kinds, agent_done: true },
+        kinds: { ...kinds, bot_ask: false },
       })
       s.resolve(SaveKinds, NotificationsSectionMessage.SavedKinds({ reason: null }))
-        .expect(kindSwitch("Finished work on Safari on iPhone"))
-        .toBeChecked()
+        .expect(kindSwitch("Bot asks on Safari on iPhone"))
+        .toBeChecked(false)
     }),
   )
 

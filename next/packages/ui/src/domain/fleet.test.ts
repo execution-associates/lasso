@@ -40,7 +40,7 @@ describe("what needs the person", () => {
   it("is every blocked agent, the longest wait first", () => {
     const fleet = world(blocked("t1", 30, "answer: Go? (Yes · No)"), blocked("t2", 10), busy("t3"))
     expect(
-      waiting(fleet).map((one) => (one.kind === "agent" ? one.terminal.address : one.ask.id)),
+      waiting(fleet).map((one) => (one.kind === "agent" ? one.terminal.address : one.kind)),
     ).toEqual(["t2", "t1"])
   })
 

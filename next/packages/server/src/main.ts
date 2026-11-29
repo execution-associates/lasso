@@ -4,7 +4,8 @@ import { existsSync } from "node:fs"
 import { join, normalize } from "node:path"
 import { stat } from "node:fs/promises"
 import { dirname } from "node:path"
-import type { BotSpec, TerminalControl, TerminalNotice } from "@lasso/protocol"
+import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@lasso/protocol"
+import { inboxItems, lassoAnswersTrust } from "@lasso/protocol"
 import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
 import { actionTools, chatTools, serveAction } from "./actions.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
@@ -31,7 +32,7 @@ import { mcpAdmitted, serveMcp } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { Chat } from "./chat.ts"
 import { Projects } from "./projects.ts"
-import { AdminPush, AgentNotices } from "./push.ts"
+import { AdminPush, AgentNotices, PushGate } from "./push.ts"
 import { ProvisionError, type ProvisionSettings, toolsPath } from "./provision.ts"
 import { serveAvatar } from "./avatar.ts"
 import { servePasteFile } from "./paste.ts"
@@ -221,13 +222,19 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
 // The chat between people and bots lives in lasso's database.
 // Names new agents, terminals and chat threads (the Naming settings).
 const namer = new Namer({ store, log: (line) => console.log(line) })
+// Set once the fleet, chat and the bots it reads are made (below).
+let pushGate: PushGate | undefined
 const chat: Chat = new Chat({
   db: store,
   dataDir: stateDir(),
   adminPerson: process.env.LASSO_ADMIN_PERSON || undefined,
   ...(process.env.LASSO_VAPID_SUBJECT ? { vapidSubject: process.env.LASSO_VAPID_SUBJECT } : {}),
-  // The admin's devices choose by kind; a bot's ask is `bot_ask`.
-  deviceAccepts: (deviceId, payload): boolean => adminPush.accepts(deviceId, payload),
+  // The admin's devices choose by kind; a bot's ask is `bot_ask`, and reaches
+  // one of them only while it is in the Inbox (the push gate).
+  deviceAccepts: (deviceId, payload): boolean =>
+    adminPush.accepts(deviceId, payload) &&
+    (adminPush.kindsOf(deviceId) === undefined ||
+      (payload.ask_id !== undefined && pushGate?.allows(`ask:${payload.ask_id}`) === true)),
   log: (line) => console.log(line),
   // Chat's loops hold their own lock; a process that never runs loops starts no timer.
   ...(runsLoops ? {} : { runnerTickMs: 0 }),
@@ -340,7 +347,12 @@ const alerts = new Alerts({
   launchedAt: (name) => bots.launchedAt(name),
   launchError: (name) => bots.launchError(name),
   launching: (name) => bots.isLaunching(name),
-  push: (kind, notice) => adminPush.send(kind, notice),
+  askedAt: (name) => bots.askedAt(name),
+  // Through the gate: a bot that is down is in the Inbox; a recovery is not,
+  // and is pushed only when Settings › Alerts asks for it.
+  push: (kind, notice) =>
+    (kind === "bot_recovered" ? pushGate?.exempt(kind, notice) : pushGate?.send(kind, notice)) ??
+    Promise.resolve(0),
   log: (line) => console.log(line),
 })
 // The supervisor: every five seconds, start whatever should be running and
@@ -539,30 +551,74 @@ fleet.watch((current) => {
   if (questionTries.size > 500) questionTries.clear()
 })
 
-// The admin's notifications from herdr-core's status: a question, a
-// permission request, finished work, each to the devices that chose it.
-const agentNotices = new AgentNotices((kind, notice) =>
-  runner.held() ? adminPush.send(kind, notice) : Promise.resolve(0),
-)
+// The Inbox as the server reads it, by the rule the UI lists by: what the
+// push gate lets through, and what leaving it closes on the devices.
+const serverInbox = (): ReadonlyArray<InboxItem> | undefined => {
+  const now = fleet.snapshot()
+  if (!now.connected) return undefined
+  try {
+    const asks = chat.store.listAsks(chat.adminPersonId(), "open")
+    return inboxItems({ terminals: now.terminals, asks, bots: bots.list() })
+  } catch {
+    return undefined
+  }
+}
+const sentKey = "push_sent_tags"
+pushGate = new PushGate({
+  inbox: serverInbox,
+  send: (kind, notice) => adminPush.send(kind, notice),
+  close: (tags) => adminPush.close(tags),
+  sent: {
+    load: () => {
+      const row = store
+        .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
+        .get(sentKey)
+      try {
+        return row ? (JSON.parse(row.value) as Record<string, number>) : {}
+      } catch {
+        return {}
+      }
+    },
+    save: (all) =>
+      store
+        .query(
+          "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        )
+        .run(sentKey, JSON.stringify(all)),
+  },
+  log: (line) => console.log(line),
+})
+
+// The admin's notifications from herdr-core's status: a question or a
+// permission request, each to the devices that chose it, through the gate.
+const agentNotices = new AgentNotices((kind, notice) => {
+  if (runner.held()) pushGate?.offer(kind, notice)
+})
 fleet.watch((current) => agentNotices.observe(current))
+// What left the Inbox is closed on the devices: on a change of the fleet, at
+// most once a second, and on the supervisor's tick for asks and bots.
+let sweptAt = 0
+const sweepPushes = () => {
+  if (!runner.held() || Date.now() - sweptAt < 1000) return
+  sweptAt = Date.now()
+  void pushGate?.sweep().catch(() => undefined)
+}
+fleet.watch(() => sweepPushes())
+setInterval(sweepPushes, 5000)
 
 // A worktree lasso made is a copy of a repository the person chose to start an
-// agent on, so lasso answers the trust dialog there itself, once per terminal.
-// In any other folder the dialog waits for the person.
+// agent on, a bot's folder is the one the person gave it, and a resumed agent
+// goes back to the folder it ran in: in each lasso answers the trust dialog
+// itself, once per terminal (lassoAnswersTrust, which the push gate also
+// reads, so such a dialog never notifies). In any other folder it waits for
+// the person.
 const trustTries = new Map<string, number>()
 fleet.watch((current) => {
   // One process presses the key, or the dialog gets it twice.
   if (!runner.held()) return
   for (const terminal of current.terminals) {
     const tries = trustTries.get(terminal.address) ?? 0
-    if (
-      terminal.live &&
-      terminal.status?.state === "blocked" &&
-      terminal.status.msg === trustMessage &&
-      terminal.labels["lasso.checkout"] !== undefined &&
-      terminal.cwd === terminal.labels["lasso.checkout"] &&
-      tries < 3
-    ) {
+    if (lassoAnswersTrust(terminal) && tries < 3) {
       trustTries.set(terminal.address, tries + 1)
       const answer = () => void trustFolder(deps, terminal.address).catch(() => undefined)
       // The dialog is reported a moment before it takes keys, and a key sent

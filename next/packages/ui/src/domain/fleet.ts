@@ -1,10 +1,27 @@
 // The rules over terminals and bots that every view shares: what needs the
 // person, what works, what is quiet, how a terminal is named and grouped.
-import { type Bot, Fleet, kindLabel, parseQuestion, type Question, Terminal } from "@lasso/protocol"
-import { type Ask, askMs, openAsks, pressing } from "./chat.ts"
+// What needs the person is the Inbox's rule, shared with the server's push
+// gate (@lasso/protocol's inbox.ts).
+import {
+  attention,
+  type Attention,
+  type Bot,
+  Fleet,
+  inboxItems,
+  type InboxItem,
+  isBot,
+  kindLabel,
+  parentOf,
+  parseQuestion,
+  type Question,
+  Terminal,
+  trustMessage,
+} from "@lasso/protocol"
+import { type Ask, openAsks } from "./chat.ts"
 import type { AskQuestion } from "./world.ts"
 
-export { Fleet, Terminal }
+export { attention, Fleet, isBot, parentOf, Terminal, trustMessage }
+export type { Attention }
 
 /** The part of the world these rules read: terminals, and for bots the asks. */
 export interface Fleetish {
@@ -12,24 +29,7 @@ export interface Fleetish {
 }
 export interface Asking extends Fleetish {
   readonly asks: ReadonlyArray<Ask>
-}
-
-/** What the mark beside a terminal says. */
-export type Attention = "needs-you" | "working" | "done" | "error" | "quiet"
-
-export const attention = (terminal: Terminal): Attention => {
-  switch (terminal.status?.state) {
-    case "blocked":
-      return "needs-you"
-    case "working":
-      return "working"
-    case "done":
-      return "done"
-    case "error":
-      return "error"
-    default:
-      return "quiet"
-  }
+  readonly bots?: ReadonlyArray<Bot>
 }
 
 /** The machine a terminal is on, from its address (`laptop/t7`), or null for this one. */
@@ -37,8 +37,6 @@ export const machineOf = (address: string): string | null => {
   const slash = address.lastIndexOf("/")
   return slash > 0 ? address.slice(0, slash) : null
 }
-
-export const isBot = (terminal: Terminal): boolean => terminal.labels[kindLabel] === "bot"
 
 /** The bot a terminal belongs to, by name. */
 export const botOf = (terminal: Terminal): string | null =>
@@ -149,14 +147,6 @@ export const isTerminal = (terminal: Terminal): boolean =>
 /** Login shells: what is in the foreground when nothing else runs. */
 const shellPrograms: ReadonlySet<string> = new Set(["bash", "zsh", "sh", "fish", "dash", "nu"])
 
-/**
- * The terminal a child was started from, by address: herdr-core's own
- * parent (an agent's `hc run --bg`), else the label lasso puts on the
- * splits it starts.
- */
-export const parentOf = (terminal: Terminal): string | undefined =>
-  terminal.parent ?? terminal.labels["lasso.parent"]
-
 /** Who started a child: the person (lasso's split), or the agent itself. */
 export const starterOf = (terminal: Terminal): "agent" | "you" => {
   const by = terminal.labels["lasso.by"]
@@ -235,32 +225,14 @@ export const quiet = (world: Fleetish, seen: Seen): ReadonlyArray<Terminal> => {
   return agents(world).filter((terminal) => !busy.has(terminal))
 }
 
-/** One thing that needs the person: an agent's dialog or a bot's ask. */
-export type Waiting =
-  | { readonly kind: "agent"; readonly terminal: Terminal; readonly at: number }
-  | { readonly kind: "ask"; readonly ask: Ask; readonly at: number }
-
-const minute = 60_000
+/** One thing that needs the person: an agent's dialog, a bot's ask, a bot that is down. */
+export type Waiting = InboxItem<Ask, Bot>
 
 /**
- * Everything that needs the person, the longest wait first. Within one
- * minute, a bot's ask about money, people or a permission goes first.
+ * Everything that needs the person, the longest wait first: the Inbox, by
+ * the rule the server's notifications obey too.
  */
-export const waiting = (world: Asking): ReadonlyArray<Waiting> => {
-  const all: Array<Waiting> = [
-    ...asking(world).map((terminal): Waiting => ({
-      kind: "agent",
-      terminal,
-      at: terminal.statusMs ?? 0,
-    })),
-    ...openAsks(world.asks).map((ask): Waiting => ({ kind: "ask", ask, at: askMs(ask) })),
-  ]
-  const rank = (one: Waiting) => (one.kind === "ask" && pressing(one.ask) ? 0 : 1)
-  return all.toSorted(
-    (a, b) =>
-      Math.floor(a.at / minute) - Math.floor(b.at / minute) || rank(a) - rank(b) || a.at - b.at,
-  )
-}
+export const waiting = (world: Asking): ReadonlyArray<Waiting> => inboxItems(world)
 
 /** How many things need the person: open dialogs and open asks. */
 export const needsCount = (world: Asking): number => waiting(world).length
@@ -290,9 +262,6 @@ export const questionsOf = (terminal: Terminal): ReadonlyArray<AskQuestion> => {
       ]
     : []
 }
-
-/** What Claude Code's status says while its "trust this folder" dialog is up. */
-export const trustMessage = "trust this folder"
 
 export const asksTrust = (terminal: Terminal): boolean =>
   attention(terminal) === "needs-you" &&

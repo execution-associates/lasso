@@ -16,7 +16,7 @@ import {
 
 const names = (terminals: ReadonlyArray<Terminal>, asks: Parameters<typeof waiting>[0]["asks"]) =>
   waiting({ terminals, asks }).map((one) =>
-    one.kind === "ask" ? one.ask.id : one.terminal.address,
+    one.kind === "ask" ? one.ask.id : one.kind === "agent" ? one.terminal.address : one.bot.name,
   )
 
 describe("the Needs you queue", () => {

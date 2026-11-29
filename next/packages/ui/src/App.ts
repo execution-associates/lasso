@@ -4,14 +4,17 @@ import { PaintChrome } from "./shell/chrome.ts"
 import { clampWidth, initialSidebar, sidebarWidth } from "./shell/RightSidebar.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
-import { type Terminal, themeJsonSchema, themeSchemaPath } from "@lasso/protocol"
-import { Schedule, Schema, Stream } from "effect"
+import { inboxTag, type Terminal, themeJsonSchema, themeSchemaPath } from "@lasso/protocol"
+import { Effect, Schedule, Schema, Stream } from "effect"
+import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
 import { AgentView } from "./agent/Agent.ts"
 import { clampSplit, splitBox, splitDefault, splitDefaultBelow } from "./agent/Splits.ts"
 import { BotPage } from "./bot/Bot.ts"
 import {
   AnswerAsk,
+  DropAskNow,
+  ReopenAskNow,
   AnswerPermission,
   AnswerQuestion,
   AnswerQuestions,
@@ -91,6 +94,7 @@ import {
   titleOf,
   unseen,
   waiting,
+  type Waiting,
   whereOf,
   reachOf,
 } from "./domain/fleet.ts"
@@ -258,6 +262,14 @@ const agentOnScreen = (model: AppModel): Terminal | undefined => {
   return place.kind === "agent" ? agentById(model.world, place.id) : undefined
 }
 
+/** Where a waiting thing is answered: its agent, its bot's chat, or the bot that is down. */
+const waitingRoute = (one: Waiting): AppRoute =>
+  one.kind === "agent"
+    ? agentRoute(idOf(one.terminal))
+    : one.kind === "bot"
+      ? botRoute(one.bot.name)
+      : askRoute(one.ask)
+
 /** Every agent, bot and section the palette can reach, and its actions. */
 export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
   const world = shownWorld(model)
@@ -269,6 +281,15 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
         label: rowTitleOf(one.terminal),
         hint: statusLine(one.terminal),
         meta: projectOf(one.terminal),
+        mark: "needs-you",
+        group: "Needs you",
+      })
+    } else if (one.kind === "bot") {
+      items.push({
+        id: `bot:${one.bot.name}`,
+        label: one.bot.name,
+        hint: one.bot.health?.reason ?? "Down",
+        meta: one.bot.machine ?? "this machine",
         mark: "needs-you",
         group: "Needs you",
       })
@@ -577,6 +598,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   picks: {},
   answered: {},
   answeredAsks: {},
+  lastDrop: null,
   quietOpen: true,
   notice: null,
   held: {},
@@ -681,7 +703,12 @@ export const App = Html.component({
     const notice = (
       next: AppModel,
       text: string,
-      options: { undo?: ReadonlyArray<number>; open?: string | null; error?: boolean } = {},
+      options: {
+        undo?: ReadonlyArray<number>
+        open?: string | null
+        error?: boolean
+        reopen?: string
+      } = {},
     ): AppModel => ({
       ...next,
       notice: {
@@ -690,6 +717,7 @@ export const App = Html.component({
         undo: options.undo ?? [],
         open: options.open ?? null,
         error: options.error ?? false,
+        ...(options.reopen === undefined ? {} : { reopen: options.reopen }),
       },
       made: next.made + 1,
     })
@@ -821,6 +849,27 @@ export const App = Html.component({
         ),
       ).run(AnswerAsk.make({ id: askId, choice, other }))
     }
+
+    /**
+     * Dismisses an ask without answering: its card goes at once, and the
+     * notice's Undo (or ⌘Z) brings it back until chat tells the bot.
+     */
+    const dropAsk = (askId: string) => {
+      const ask = world.asks.find((one) => one.id === askId)
+      if (!ask || ask.state !== "open") return $.set(model)
+      return $.set(
+        notice(
+          { ...model, answeredAsks: { ...model.answeredAsks, [askId]: true } },
+          `Dropped ${ask.bot}'s question.`,
+          // A relayed approval has nothing to undo: chat tells nobody of it.
+          ask.category === "permission" ? {} : { reopen: askId },
+        ),
+      ).run(DropAskNow.make({ id: askId }))
+    }
+
+    /** Brings back a dropped ask; chat refuses once the bot has been told. */
+    const reopenAsk = (base: AppModel, askId: string) =>
+      $.set({ ...base, notice: null, lastDrop: null }).run(ReopenAskNow.make({ id: askId }))
 
     /** Opens the creator, or, open already, switches its kind as ⌘O and ⌘⇧O do. */
     const openCreator = (
@@ -1067,12 +1116,12 @@ export const App = Html.component({
         const at = all.findIndex((one) =>
           one.kind === "agent"
             ? place.kind === "agent" && place.id === idOf(one.terminal)
-            : place.kind === "bot" && place.thread === one.ask.thread_id,
+            : one.kind === "bot"
+              ? place.kind === "bot" && place.name === one.bot.name
+              : place.kind === "bot" && place.thread === one.ask.thread_id,
         )
         const next = all[(at + 1) % all.length]!
-        return $.run(
-          go(next.kind === "agent" ? agentRoute(idOf(next.terminal)) : askRoute(next.ask)),
-        )
+        return $.run(go(waitingRoute(next)))
       }
       case "OpenedMenu":
         return $.set({
@@ -1228,6 +1277,8 @@ export const App = Html.component({
       case "TickedNotice":
         return model.notice?.n === message.n ? $.set({ ...model, notice: null }) : model
       case "ClickedUndo": {
+        const reopen = model.notice?.reopen
+        if (reopen !== undefined) return reopenAsk(model, reopen)
         const undo = model.notice?.undo ?? []
         if (undo.length === 0) return model
         const held = Object.fromEntries(
@@ -1406,6 +1457,10 @@ export const App = Html.component({
         const one = all[Math.min(model.focusCard, all.length - 1)]
         if (!one) return model
         const yes = message._tag === "PressedYes"
+        // A bot that is down: y restarts it.
+        if (one.kind === "bot") {
+          return message._tag === "PressedYes" ? bot(one.bot.name, "restart") : model
+        }
         if (one.kind === "ask") {
           const ask = one.ask
           const index =
@@ -1438,7 +1493,7 @@ export const App = Html.component({
       case "PressedOpenFocused": {
         const one = waiting(shownWorld(model))[model.focusCard]
         if (!one) return model
-        return $.run(go(one.kind === "agent" ? agentRoute(idOf(one.terminal)) : askRoute(one.ask)))
+        return $.run(go(waitingRoute(one)))
       }
       case "OpenedHelp":
         return $.set({ ...model, help: true, inbox: false, palette: false, menu: null })
@@ -2306,8 +2361,32 @@ export const App = Html.component({
           Object.entries(model.answeredAsks).filter(([id]) => id !== message.ask),
         )
         return $.set(
-          notice({ ...model, answeredAsks }, `Not answered: ${message.reason}`, { error: true }),
+          notice({ ...model, answeredAsks }, `Not sent: ${message.reason}`, { error: true }),
         )
+      }
+      case "DroppedAsk":
+        return dropAsk(message.ask)
+      case "SettledDrop": {
+        const answeredAsks = Object.fromEntries(
+          Object.entries(model.answeredAsks).filter(([id]) => id !== message.ask.id),
+        )
+        const until =
+          message.ask.reopen_until === undefined ? Number.NaN : Date.parse(message.ask.reopen_until)
+        return $.set({
+          ...withWorld({ asks: withAsk(world.asks, message.ask, 0) }),
+          answeredAsks,
+          lastDrop: Number.isNaN(until) ? model.lastDrop : { ask: message.ask.id, until },
+        })
+      }
+      case "PressedUndoDrop": {
+        const last = model.lastDrop
+        if (last === null || last.until <= Date.now()) return $.set({ ...model, lastDrop: null })
+        return reopenAsk(model, last.ask)
+      }
+      case "PressedDrop": {
+        const all = waiting(shownWorld(model))
+        const one = all[Math.min(model.focusCard, all.length - 1)]
+        return one?.kind === "ask" ? dropAsk(one.ask.id) : model
       }
       case "ClickedStartBot":
         return bot(message.name, "start")
@@ -2720,6 +2799,10 @@ export const App = Html.component({
         whileTyping: true,
         message: AppMessage.PressedAgentView(),
       },
+      // ⌘Z brings back the ask just dropped, while chat still lets it.
+      ...(model.lastDrop !== null
+        ? [{ key: "z", mod: true, whileModal: true, message: AppMessage.PressedUndoDrop() }]
+        : []),
       // The Inbox's keys while it is open: the arrows move, the card's own keys answer.
       ...(model.inbox
         ? [
@@ -2727,6 +2810,7 @@ export const App = Html.component({
             { key: "ArrowRight", whileModal: true, message: AppMessage.MovedInbox({ by: 1 }) },
             { key: "y", whileModal: true, message: AppMessage.PressedYes() },
             { key: "d", whileModal: true, message: AppMessage.PressedNo() },
+            { key: "x", whileModal: true, message: AppMessage.PressedDrop() },
             ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({
               key: String(n),
               whileModal: true,
@@ -2741,6 +2825,7 @@ export const App = Html.component({
             { key: "k", message: AppMessage.MovedCardFocus({ by: -1 }) },
             { key: "y", message: AppMessage.PressedYes() },
             { key: "d", message: AppMessage.PressedNo() },
+            { key: "x", message: AppMessage.PressedDrop() },
             { key: "n", message: AppMessage.OpenedCreator({ kind: "last", path: "" }) },
             ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({
               key: String(n),
@@ -2769,6 +2854,19 @@ export const App = Html.component({
           Stream.drop(1),
           Stream.map(() => AppMessage.TickedTranscript()),
         ),
+      ),
+    // What has left the Inbox goes from this device's notifications too, once
+    // the fleet, chat and the bots have each answered (until then, nothing is known gone).
+    model.world.fleetLoaded &&
+      model.world.botsLoaded &&
+      model.world.chat !== "unknown" &&
+      Subscription.make(
+        "close-notifications",
+        waiting(model.world).map(inboxTag).join("\n"),
+        (tags) =>
+          Stream.fromEffect(
+            Effect.promise(() => closeGoneNotifications(tags === "" ? [] : tags.split("\n"))),
+          ).pipe(Stream.flatMap(() => Stream.empty)),
       ),
     model.notice !== null &&
       Subscription.make("notice", model.notice.n, (n) =>
@@ -2997,7 +3095,8 @@ export const App = Html.component({
                               .class(noticeActionClass)
                               .attr("href", AppRoute.print(agentRoute(idOf(openTerminal))))
                               .children("Open"),
-                          model.notice.undo.some((id) => model.held[String(id)] !== undefined) &&
+                          (model.notice.reopen !== undefined ||
+                            model.notice.undo.some((id) => model.held[String(id)] !== undefined)) &&
                             h.button
                               .class(noticeActionClass)
                               .attr("type", "button")

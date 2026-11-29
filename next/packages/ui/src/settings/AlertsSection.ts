@@ -18,6 +18,7 @@ import { Confirm, Empty, ErrorLine, State } from "./parts.ts"
 const Settings = Schema.Struct({
   enabled: Schema.Boolean,
   push: Schema.Boolean,
+  push_recovered: Schema.optionalKey(Schema.Boolean),
   channels: Schema.Array(Schema.Number),
   down_after: Schema.Number,
   up_after: Schema.Number,
@@ -143,6 +144,7 @@ export const AlertsSectionMessage = UiSchema.TaggedEnum({
   Failed: { reason: Schema.String },
   ToggledEnabled: {},
   ToggledPush: {},
+  ToggledPushRecovered: {},
   ToggledDefault: { id: Schema.Number },
   EditedThreshold: { key: Schema.String, value: Schema.String },
   SubmittedThresholds: {},
@@ -352,6 +354,21 @@ export const AlertsSection = Html.component({
               "/api/alerts/settings",
               { push: !s.push },
               s.push ? "No push for bot alerts" : "Bot alerts push to your devices",
+            ),
+          )
+        : $.model
+    },
+    ToggledPushRecovered: ($) => {
+      const s = $.model.data?.settings
+      return s
+        ? $.run(
+            send(
+              "PATCH",
+              "/api/alerts/settings",
+              { push_recovered: s.push_recovered !== true },
+              s.push_recovered === true
+                ? "A recovery only clears the down notification"
+                : "Recoveries push to your devices",
             ),
           )
         : $.model
@@ -589,9 +606,16 @@ export const AlertsSection = Html.component({
       Switch(h, {
         on: s.push,
         label: "Push to your devices",
-        hint: "Built in: lasso's own notification to the devices you turned on in Notifications (kinds Bot down and Bot recovered).",
+        hint: "Built in: lasso's own notification to the devices you turned on in Notifications. A bot that is down is also a card in the Inbox until it is back.",
         message: M.ToggledPush(),
       }),
+      s.push &&
+        Switch(h, {
+          on: s.push_recovered === true,
+          label: "Push when a bot recovers too",
+          hint: "Off, a recovery takes the card out of the Inbox and the down notification off your devices, and sends nothing new.",
+          message: M.ToggledPushRecovered(),
+        }),
       h.form
         .class("flex flex-col gap-3 border-t border-line pt-3")
         .attr("novalidate", "")

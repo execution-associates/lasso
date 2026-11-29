@@ -159,13 +159,20 @@ test("holds: gone while held pages nobody, and a hold resolves an outage at once
   ).toEqual(["120:down", "125:recovered"])
 })
 
-test("holds: a held bot that is up and deaf still alerts", () => {
+test("holds: nothing about a held bot alerts, deaf included, and a hold resolves a deaf outage", () => {
   expect(
     run([
       [deaf, true, 0],
       [deaf, true, 120_000],
     ]).events,
-  ).toEqual(["120:down"])
+  ).toEqual([])
+  expect(
+    run([
+      [deaf, false, 0],
+      [deaf, false, 120_000],
+      [deaf, true, 125_000],
+    ]).events,
+  ).toEqual(["120:down", "125:recovered"])
 })
 
 test("unknown waits three windows before it pages", () => {
@@ -238,7 +245,7 @@ const botTerminal = (
   createdMs: 0,
 })
 
-function world() {
+function world(askedAt?: () => number | undefined) {
   const db = openStore(":memory:")
   const dir = mkdtempSync(join(tmpdir(), "alerts-"))
   let clock = 1_800_000_000_000
@@ -250,6 +257,7 @@ function world() {
     fleet: (): Fleet => ({ core: "test", connected: true, terminals }),
     launchedAt: () => undefined,
     launchError: () => undefined,
+    ...(askedAt ? { askedAt: () => askedAt() } : {}),
     push: async (kind, notice) => {
       pushed.push(`${kind}:${notice.title}`)
       return 1
@@ -335,23 +343,59 @@ test("the tick: a bot gone past down_after alerts its channels and the admin, th
   // Signed over its timestamp.
   const ts = sent?.headers.get("x-lasso-timestamp") ?? ""
   expect(sent?.headers.get("x-lasso-signature")).toBe(webhookSignature("k3y", ts, sent?.body ?? ""))
-  // Back: recovered after up_after, once.
+  // Back: recovered after up_after, once; the admin's devices are not told
+  // (the down card and notification just go) unless recoveries push.
   w.terminals.push(botTerminal("tester"))
   await w.tick()
   await w.tick(30_000)
   expect(w.pushed.length).toBe(1)
   await w.tick(35_000)
-  expect(w.pushed).toEqual(["bot_down:tester is gone", "bot_recovered:tester recovered"])
+  expect(w.pushed).toEqual(["bot_down:tester is gone"])
   expect(w.alerts.deliveries("tester").map((d) => `${d.event}:${d.status}`)).toEqual([
     "recovered:sent",
     "down:sent",
+  ])
+  // Recoveries pushed when asked for.
+  w.alerts.updateSettings({ push_recovered: true })
+  w.terminals.length = 0
+  await w.tick()
+  await w.tick(130_000)
+  w.terminals.push(botTerminal("tester"))
+  await w.tick()
+  await w.tick(65_000)
+  expect(w.pushed).toEqual([
+    "bot_down:tester is gone",
+    "bot_down:tester is gone",
+    "bot_recovered:tester recovered",
   ])
   // A bot alerted "off" routes nothing and pushes nothing.
   w.alerts.setBotAlerts("tester", { mode: "off" })
   w.terminals.length = 0
   await w.tick()
   await w.tick(130_000)
-  expect(w.pushed.length).toBe(2)
+  expect(w.pushed.length).toBe(3)
+})
+
+test("the tick: a bot lasso was asked to restart is not alerted while it comes back", async () => {
+  let asked: number | undefined
+  const w = world(() => asked)
+  w.terminals.push(botTerminal("tester"))
+  await w.tick()
+  // Save & restart, restart_bot or a migration's cutover: gone, then up behind a dialog.
+  asked = w.advance(0)
+  w.terminals.length = 0
+  await w.tick()
+  await w.tick(60_000)
+  w.terminals.push(botTerminal("tester", null))
+  await w.tick(60_000)
+  await w.tick(50_000)
+  expect(w.alerts.stateOf("tester")?.down).toBe(false)
+  expect(w.pushed).toEqual([])
+  // Past the grace, a bot still not back is alerted.
+  w.terminals.length = 0
+  await w.tick(20_000)
+  await w.tick(125_000)
+  expect(w.pushed).toEqual(["bot_down:tester is gone"])
 })
 
 test("the tick: a delivery is retried, and its error stored scrubbed", async () => {

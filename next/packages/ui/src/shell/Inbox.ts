@@ -3,7 +3,8 @@
 // Now's order. The cards sit on an Embla carousel: a touch drag, a trackpad's
 // two-finger swipe (its wheel-gestures plugin), the arrow keys or the buttons
 // at the foot move one card. The cards are Now's own, so the digits, y and d
-// answer the one on screen, and answering takes it out of the list, which
+// answer the one on screen, x drops an ask (⌘Z brings it back while chat
+// lets it), and answering takes it out of the list, which
 // brings the next one into its place. The ui-kit's Dialog closes it on
 // Escape, a press outside it or the close button.
 import { Mount } from "@effect/ui"
@@ -15,7 +16,7 @@ import { idOf, waiting, type Waiting } from "../domain/fleet.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
-import { AgentCard, AskCard } from "../now/Cards.ts"
+import { AgentCard, AskCard, BotDownCard } from "../now/Cards.ts"
 import { Badge } from "../ui/Badge.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { Kicker } from "../ui/Kicker.ts"
@@ -54,7 +55,11 @@ export const InboxCarousel = Mount.makeStream(
 )
 
 const keyOf = (one: Waiting) =>
-  one.kind === "agent" ? `agent:${idOf(one.terminal)}` : `ask:${one.ask.id}`
+  one.kind === "agent"
+    ? `agent:${idOf(one.terminal)}`
+    : one.kind === "bot"
+      ? `bot:${one.bot.name}`
+      : `ask:${one.ask.id}`
 
 /** The footer's tray: the Inbox's door, with how many things wait. */
 export const InboxButton = (h: Html.H<AppMessage>, count: number) =>
@@ -109,7 +114,9 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
                   .children(Icon(h, "check"), "Nothing is waiting on you."),
                 h.p
                   .class("text-13 text-muted")
-                  .children("Questions from agents and asks from bots land here."),
+                  .children(
+                    "Questions from agents, asks from bots and bots that are down land here.",
+                  ),
               )
           : // The strip: Embla moves the inner row; a vertical drag still scrolls a card.
             h.div
@@ -133,7 +140,9 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
                       .children(
                         one.kind === "agent"
                           ? AgentCard(h, model, one.terminal, index === at)
-                          : AskCard(h, model, one.ask, true, index === at),
+                          : one.kind === "bot"
+                            ? BotDownCard(h, model, one.bot, index === at)
+                            : AskCard(h, model, one.ask, true, index === at),
                       ),
                   ),
                 ),
@@ -171,7 +180,7 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
             h.div.class("flex items-center justify-end gap-2").children(
               h.span
                 .class("inbox-keys font-mono text-11 text-muted max-md:hidden")
-                .children("← → · 1-9 · y d · esc"),
+                .children("← → · 1-9 · y d · x drop · esc"),
               h.button
                 .class("inbox-next", buttonClass("icon"))
                 .attr("type", "button")

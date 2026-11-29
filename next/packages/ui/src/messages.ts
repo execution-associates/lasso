@@ -305,6 +305,14 @@ export const AppMessage = UiSchema.TaggedEnum({
   SentAskReply: { ask: Schema.String },
   SettledAsk: { ask: Ask },
   FailedAsk: { ask: Schema.String, reason: Schema.String },
+  /** Drop on an ask's card, or x on the focused one: dismissed without an answer. */
+  DroppedAsk: { ask: Schema.String },
+  /** Chat's word on a drop: the dropped ask, with until when it can be brought back. */
+  SettledDrop: { ask: Ask },
+  /** ⌘Z: brings back the ask just dropped, while chat still lets it. */
+  PressedUndoDrop: {},
+  /** x on the focused card of Now or the Inbox. */
+  PressedDrop: {},
   ClickedStartBot: { name: Schema.String },
   ClickedStopBot: { name: Schema.String },
   ClickedRestartBot: { name: Schema.String },

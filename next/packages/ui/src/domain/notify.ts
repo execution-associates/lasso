@@ -1,12 +1,15 @@
 // The kinds of notification lasso sends, as lasso's notifications.md keeps
 // them, by the ids the server stores: a closed catalog, chosen per device. A choice never hides anything
-// from Now; it only decides what interrupts that device.
+// from Now; it only decides what interrupts that device. Every one stands for
+// something in the Inbox (a finished turn is not, so it is never pushed), and
+// goes from the device when that thing leaves the Inbox.
+
+import { inboxTagPrefixes } from "@lasso/protocol"
 
 export type NotifyKind =
   | "agent_question"
   | "agent_permission"
   | "bot_ask"
-  | "agent_done"
   | "bot_down"
   | "bot_recovered"
 
@@ -52,23 +55,18 @@ export const notifyKinds: ReadonlyArray<KindDef> = [
     },
   },
   {
-    id: "agent_done",
-    label: "Finished work",
-    blurb: "An agent is done. Off by default: Now has it when you look.",
-    byDefault: false,
-    preview: { title: "exa-site · OG images", body: "Done in 34m · 6 files changed" },
-  },
-  {
     id: "bot_down",
     label: "Bot down",
-    blurb: "A bot that should be running is gone, stuck, or not hearing its channel.",
+    blurb:
+      "A bot that should be running is gone, stuck, or not hearing its channel. It is in the Inbox until it is back.",
     byDefault: true,
     preview: { title: "olivia is deaf", body: "its lasso-chat channel last polled 3m ago" },
   },
   {
     id: "bot_recovered",
     label: "Bot recovered",
-    blurb: "A bot that was down is back.",
+    blurb:
+      "A bot that was down is back. Sent only when Settings › Alerts pushes recoveries; otherwise the down notification just goes.",
     byDefault: true,
     preview: { title: "olivia recovered", body: "Back after 4m." },
   },
@@ -79,3 +77,21 @@ export const defaultKinds = (): Record<NotifyKind, boolean> =>
     NotifyKind,
     boolean
   >
+
+/**
+ * Closes the notifications showing on this device whose thing has left the
+ * Inbox: lasso's own tags (`inboxTagPrefixes`) not among `tags`. Lasso
+ * closes them with a push too, but not on Apple's service, where a push that
+ * shows nothing costs the permission: there the page does it when it opens.
+ */
+export const closeGoneNotifications = async (tags: ReadonlyArray<string>): Promise<void> => {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return
+  const registration = await navigator.serviceWorker.getRegistration().catch(() => undefined)
+  if (!registration) return
+  const here = new Set(tags)
+  for (const one of await registration.getNotifications().catch(() => [])) {
+    if (inboxTagPrefixes.some((prefix) => one.tag.startsWith(prefix)) && !here.has(one.tag)) {
+      one.close()
+    }
+  }
+}

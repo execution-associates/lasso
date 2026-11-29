@@ -516,3 +516,4 @@ export const Browser = Schema.Struct({
 export type Browser = typeof Browser.Type
 
 export * from "./theme.ts"
+export * from "./inbox.ts"

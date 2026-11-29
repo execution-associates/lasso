@@ -28,7 +28,7 @@ const Figure = (h: Html.H<AppMessage>, n: number) =>
   h.b.class("font-mono font-bold tabular text-strong").children(String(n))
 import { panelClass } from "../ui/Panel.ts"
 import { Kicker } from "../ui/Kicker.ts"
-import { AgentCard, AskCard } from "./Cards.ts"
+import { AgentCard, AskCard, BotDownCard } from "./Cards.ts"
 
 /**
  * A list of agents as a plate: a compact head (its kicker and count, actions
@@ -211,7 +211,9 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
             blocked.map((one, index) =>
               one.kind === "agent"
                 ? AgentCard(h, model, one.terminal, index === focus, index)
-                : AskCard(h, model, one.ask, true, index === focus, index),
+                : one.kind === "bot"
+                  ? BotDownCard(h, model, one.bot, index === focus, index)
+                  : AskCard(h, model, one.ask, true, index === focus, index),
             ),
           ),
       done.length > 0 &&

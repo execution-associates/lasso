@@ -20,7 +20,7 @@ const agent = (more: Partial<Terminal> = {}): Terminal => ({
   ...more,
 })
 
-test("a parked agent comes back in its folder, on its machine, with its labels", () => {
+test("a parked agent comes back in its folder, on its machine, with its labels, the folder vouched for", () => {
   const parked = new ParkedAgents(openStore(":memory:"), () => 1000)
   const here = parked.park(agent())
   const there = parked.park(agent({ address: "box/t9", cwd: "/home/dev/x" }))
@@ -30,7 +30,12 @@ test("a parked agent comes back in its folder, on its machine, with its labels",
   expect(parked.take(here?.id ?? 0)?.params).toEqual({
     argv: ["claude", "--continue"],
     cwd: "/work/checkout",
-    labels: { "lasso.kind": "agent", "lasso.project": "lasso" },
+    // lasso answers the trust dialog in the folder it ran in.
+    labels: {
+      "lasso.kind": "agent",
+      "lasso.project": "lasso",
+      "lasso.trusted": "/work/checkout",
+    },
   })
   expect(parked.take(here?.id ?? 0)).toBeUndefined()
   expect(parked.take(there?.id ?? 0)?.params).toMatchObject({ on: "box", cwd: "/home/dev/x" })

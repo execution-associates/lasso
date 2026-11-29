@@ -92,7 +92,7 @@ export const PushDevice = Schema.Struct({
   name: Schema.String,
   /** When it was added, in epoch milliseconds. */
   added_at: Schema.Number,
-  /** Per kind (domain/notify.ts: agent_question, agent_permission, bot_ask, agent_done), whether it pushes. */
+  /** Per kind (domain/notify.ts: agent_question, agent_permission, bot_ask, bot_down, bot_recovered), whether it pushes. */
   kinds: Schema.Record(Schema.String, Schema.Boolean),
 })
 export type PushDevice = typeof PushDevice.Type
@@ -111,7 +111,7 @@ export const loadPush = () => send(Schema.decodeUnknownSync(PushState))("GET", "
 
 /**
  * OWED: `POST /api/push/devices {endpoint, keys: {p256dh, auth}, name}` adds
- * this browser's subscription with the default kinds (all but agent_done).
+ * this browser's subscription with the default kinds.
  * Answers `{device: PushDevice}`; the endpoint is never sent back.
  */
 export const addDevice = (subscription: unknown, name: string) =>

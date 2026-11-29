@@ -1,11 +1,11 @@
 import { Html } from "@effect/ui/html"
-import type { Terminal } from "@lasso/protocol"
+import type { Bot, Terminal } from "@lasso/protocol"
 import type { Ask } from "../domain/chat.ts"
 import { asksTrust, idOf, permissionOf, projectOf, questionsOf, titleOf } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
-import { agentRoute, askRoute, href, threadRoute } from "../routes.ts"
+import { agentRoute, askRoute, botRoute, href, threadRoute } from "../routes.ts"
 import { Mark } from "../ui.ts"
 import { Icon } from "../icons.ts"
 import { Button } from "../ui/Button.ts"
@@ -354,6 +354,16 @@ export const AskCard = (
             send: AppMessage.SentAskReply({ ask: ask.id }),
             value: draftOf(model, `ask:${ask.id}`),
           }),
+        // Dismissed without an answer: the bot is told only once the Undo has run out.
+        Button(h, {
+          kind: "link",
+          label: "Drop",
+          hook: "ask-drop ml-auto",
+          ariaLabel: `Drop ${ask.bot}'s question`,
+        })
+          .attr("aria-keyshortcuts", focused ? "x" : undefined)
+          .on("click", AppMessage.DroppedAsk({ ask: ask.id }))
+          .on("keydown", stay),
         // Talk it over in its own thread, made the first time.
         Button(h, {
           kind: "link",
@@ -361,6 +371,50 @@ export const AskCard = (
           hook: "ask-thread",
           ariaLabel: `Open the thread for ${ask.bot}'s question`,
         }).on("click", AppMessage.OpenedAskThread({ ask: ask.id })),
+      ),
+    )
+}
+
+/**
+ * A bot whose outage was alerted: what is wrong with it, since when, and a
+ * way to it. It leaves the Inbox when the bot is back, stopped or held.
+ */
+export const BotDownCard = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  bot: Bot,
+  focused = false,
+  index: number | null = null,
+) => {
+  const state = bot.health?.state ?? "down"
+  const since = bot.health?.since ? Date.parse(bot.health.since) : Number.NaN
+  return CardShell(h, index, AppMessage.ClickedGo({ route: botRoute(bot.name) }))
+    .key(`bot:${bot.name}`)
+    .class(cardClass(focused), "bot-down-card focus:outline-none")
+    .attr("aria-label", `${bot.name} is down`)
+    .attr("aria-current", focused ? "true" : undefined)
+    .children(
+      Head(h, {
+        kind: "Down",
+        who: bot.name,
+        where: bot.machine ?? "this machine",
+        link: href(botRoute(bot.name)),
+        age: Number.isNaN(since) ? "" : elapsed(model.now - since),
+      }),
+      CardTitle(h, `${bot.name} is ${state === "ok" || state === "starting" ? "down" : state}`),
+      bot.health?.reason ? CardDetail(h, bot.health.reason) : false,
+      CardActions(
+        h,
+        Chip(h, {
+          label: "Restart",
+          message: AppMessage.ClickedRestartBot({ name: bot.name }),
+          primary: true,
+          ...(focused ? { key: "y" } : {}),
+        }),
+        Chip(h, {
+          label: "Open bot",
+          message: AppMessage.ClickedGo({ route: botRoute(bot.name, "terminal") }),
+        }),
       ),
     )
 }
