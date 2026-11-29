@@ -1,0 +1,292 @@
+// A session's chat given its shape, as orca's native chat gives it: the TURN
+// is the unit. What the person asked heads it; then the turn's WORK (the
+// narration between tool calls, thinking, the tool calls themselves, grouped
+// into runs); then its ANSWER, the reply's last words. A turn's work reads as
+// one line ("Worked for 3m 12s · ran 12 commands, read 5 files"), opened on
+// demand; its answer reads in full. Pure: the view draws what this returns.
+import type { ChatEvent } from "./transcript.ts"
+
+export interface Turn {
+  /** The index of its first event in the session, a stable key. */
+  readonly index: number
+  /** What the person asked (or the slash command run), when the turn has one. */
+  readonly prompt: ChatEvent | undefined
+  /** Everything between the prompt and the answer, oldest first. */
+  readonly work: ReadonlyArray<{ readonly event: ChatEvent; readonly index: number }>
+  /** The reply's closing text: what the turn ends on. */
+  readonly answer: ReadonlyArray<{ readonly event: ChatEvent; readonly index: number }>
+  /** What follows the answer: its files rollup, an interruption, a note. */
+  readonly after: ReadonlyArray<{ readonly event: ChatEvent; readonly index: number }>
+}
+
+/** Events that are work, never an answer. */
+const workKinds = new Set<ChatEvent["kind"]>(["tool", "thinking", "task", "spawn", "todos"])
+/** Events that end a turn after its answer. */
+const afterKinds = new Set<ChatEvent["kind"]>(["turnEnd", "interrupted"])
+
+/** The session as turns, oldest first: each starts at what the person said. */
+export const turnsOf = (events: ReadonlyArray<ChatEvent>): ReadonlyArray<Turn> => {
+  const segments: Array<Array<{ event: ChatEvent; index: number }>> = []
+  events.forEach((event, index) => {
+    const starts = event.kind === "user" || (event.kind === "note" && segments.length === 0)
+    if (starts || segments.length === 0) segments.push([])
+    segments.at(-1)!.push({ event, index })
+  })
+  return segments.map((segment) => {
+    const head = segment[0]!
+    const prompt = head.event.kind === "user" || head.event.kind === "note" ? head.event : undefined
+    const rest = prompt ? segment.slice(1) : segment
+    // What ends the turn after its answer: trailing rollups and interruptions.
+    let end = rest.length
+    while (end > 0 && afterKinds.has(rest[end - 1]!.event.kind)) end -= 1
+    const body = rest.slice(0, end)
+    const after = rest.slice(end)
+    // The answer: the text after the last piece of work.
+    let lastWork = -1
+    body.forEach(({ event }, at) => {
+      if (workKinds.has(event.kind) || event.kind === "note") lastWork = at
+    })
+    const answer = body.slice(lastWork + 1).filter(({ event }) => event.kind === "text")
+    const work = body.filter((item, at) => at <= lastWork || item.event.kind !== "text")
+    return { index: head.index, prompt, work, answer, after }
+  })
+}
+
+// ---------------------------------------------------------------- tool rows
+
+export type ToolKind =
+  | "command"
+  | "read"
+  | "edit"
+  | "write"
+  | "search"
+  | "list"
+  | "fetch"
+  | "web"
+  | "subagent"
+  | "todos"
+  | "mcp"
+  | "other"
+
+export interface ToolLabel {
+  readonly kind: ToolKind
+  /** The verb as the call stands: "Running" while it runs, "Ran" once done, "Tried to run" when it failed. */
+  readonly verb: string
+  /** What it acted on, the part to read first (a file's name, a command's start). */
+  readonly target: string
+  /** Read after the target, quieter: a file's folder, a search's scope, a server's name. */
+  readonly context: string
+  /** A Bash command's whole text, a Read's range: shown when the row opens. */
+  readonly detail: string
+  /** Whether it failed. */
+  readonly failed: boolean
+  /** Whether it still runs (no result yet). */
+  readonly running: boolean
+}
+
+const verbsOf: Record<ToolKind, readonly [present: string, past: string, tried: string]> = {
+  command: ["Running", "Ran", "Tried to run"],
+  read: ["Reading", "Read", "Tried to read"],
+  edit: ["Editing", "Edited", "Tried to edit"],
+  write: ["Writing", "Wrote", "Tried to write"],
+  search: ["Searching", "Searched", "Tried to search"],
+  list: ["Listing", "Listed", "Tried to list"],
+  fetch: ["Fetching", "Fetched", "Tried to fetch"],
+  web: ["Searching the web", "Searched the web", "Tried to search the web"],
+  subagent: ["Subagent", "Subagent", "Subagent failed"],
+  todos: ["Updating todos", "Updated todos", "Tried to update todos"],
+  mcp: ["Calling", "Called", "Tried to call"],
+  other: ["Using", "Used", "Tried to use"],
+}
+
+const kindOf = (name: string): ToolKind => {
+  if (name === "Bash" || name === "BashOutput" || name === "KillShell") return "command"
+  if (name === "Read" || name === "NotebookRead") return "read"
+  if (name === "Edit" || name === "MultiEdit" || name === "NotebookEdit") return "edit"
+  if (name === "Write") return "write"
+  if (name === "Grep") return "search"
+  if (name === "Glob" || name === "LS") return "list"
+  if (name === "WebFetch") return "fetch"
+  if (name === "WebSearch") return "web"
+  if (name === "Task" || name === "Agent") return "subagent"
+  if (name === "TodoWrite") return "todos"
+  if (name.startsWith("mcp__")) return "mcp"
+  return "other"
+}
+
+const parse = (input: string | undefined): Record<string, unknown> => {
+  if (!input) return {}
+  try {
+    const value = JSON.parse(input) as unknown
+    return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+const text = (value: unknown): string => (typeof value === "string" ? value : "")
+
+/** A command's first meaningful part: `cd X &&` (and `cd X;`) prefixes left out, first line only. */
+export const commandHead = (command: string): string => {
+  let rest = command.trim()
+  for (;;) {
+    const cd = /^cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*/.exec(rest)
+    if (!cd) break
+    rest = rest.slice(cd[0].length)
+  }
+  return rest.split("\n")[0]!.trim() || command.trim().split("\n")[0]!
+}
+
+const splitPath = (path: string): { name: string; folder: string } => {
+  const clean = path.replace(/\/+$/, "")
+  const at = clean.lastIndexOf("/")
+  return at < 0
+    ? { name: clean, folder: "" }
+    : { name: clean.slice(at + 1), folder: clean.slice(0, at) }
+}
+
+/** A tool call as one row: its kind, its verb by state, what it acted on. */
+export const toolLabel = (event: ChatEvent): ToolLabel => {
+  const name = event.name ?? "Tool"
+  const kind = kindOf(name)
+  const input = parse(event.input)
+  const failed = event.failed === true || (event.summary ?? "").startsWith("failed:")
+  const running = !failed && event.done !== true && event.output === undefined
+  const [present, past, tried] = verbsOf[kind]
+  const verb = failed ? tried : running ? present : past
+  const base = { kind, verb, failed, running }
+  const target = event.target ?? ""
+  switch (kind) {
+    case "command": {
+      const command = text(input.command) || target
+      return {
+        ...base,
+        target: commandHead(command),
+        context: text(input.description),
+        detail: command,
+      }
+    }
+    case "read":
+    case "edit":
+    case "write": {
+      const { name: file, folder } = splitPath(target)
+      const offset = typeof input.offset === "number" ? input.offset : undefined
+      const limit = typeof input.limit === "number" ? input.limit : undefined
+      const range =
+        offset !== undefined || limit !== undefined
+          ? `lines ${offset ?? 1}–${(offset ?? 1) + (limit ?? 0) - (limit ? 1 : 0)}`
+          : ""
+      return { ...base, target: file || target, context: folder, detail: range }
+    }
+    case "search":
+      return {
+        ...base,
+        target: text(input.pattern) || target,
+        context: [text(input.path), text(input.glob) || text(input.type)]
+          .filter(Boolean)
+          .join(" · "),
+        detail: "",
+      }
+    case "list":
+      return {
+        ...base,
+        target: text(input.pattern) || target,
+        context: text(input.path),
+        detail: "",
+      }
+    case "fetch": {
+      const url = text(input.url) || target
+      let host = url
+      try {
+        host = new URL(url).host
+      } catch {
+        // not a URL: shown as written
+      }
+      return { ...base, target: host, context: "", detail: url }
+    }
+    case "web":
+      return { ...base, target: text(input.query) || target, context: "", detail: "" }
+    case "mcp": {
+      const [, server = "", tool = name] = name.split("__")
+      return { ...base, target: tool, context: server, detail: "" }
+    }
+    default:
+      return { ...base, target: target || name, context: kind === "other" ? name : "", detail: "" }
+  }
+}
+
+// ---------------------------------------------------------------- summaries
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+/** What a group of tool calls did, by kind, in the order they first appear: "ran 4 commands, read 3 files". */
+export const countsOf = (events: ReadonlyArray<ChatEvent>): ReadonlyArray<string> => {
+  const counts = new Map<ToolKind, number>()
+  for (const event of events) {
+    if (event.kind === "task") counts.set("subagent", (counts.get("subagent") ?? 0) + 1)
+    if (event.kind !== "tool") continue
+    const kind = kindOf(event.name ?? "")
+    counts.set(kind, (counts.get(kind) ?? 0) + 1)
+  }
+  const words: Record<ToolKind, (n: number) => string> = {
+    command: (n) => `ran ${plural(n, "command", "commands")}`,
+    read: (n) => `read ${plural(n, "file", "files")}`,
+    edit: (n) => `edited ${plural(n, "file", "files")}`,
+    write: (n) => `wrote ${plural(n, "file", "files")}`,
+    search: (n) => `searched ${plural(n, "time", "times")}`,
+    list: (n) => `listed ${plural(n, "folder", "folders")}`,
+    fetch: (n) => `fetched ${plural(n, "page", "pages")}`,
+    web: (n) => `searched the web ${plural(n, "time", "times")}`,
+    subagent: (n) => `started ${plural(n, "subagent", "subagents")}`,
+    todos: (n) => `updated todos ${plural(n, "time", "times")}`,
+    mcp: (n) => `made ${plural(n, "tool call", "tool calls")}`,
+    other: (n) => `used ${plural(n, "tool", "tools")}`,
+  }
+  return [...counts].map(([kind, n]) => words[kind](n))
+}
+
+/** A run's line: "Ran 4 commands · Read 3 files", capitalised. */
+export const runLine = (events: ReadonlyArray<ChatEvent>): string =>
+  countsOf(events)
+    .map((one) => one.charAt(0).toUpperCase() + one.slice(1))
+    .join(" · ")
+
+/** A span of time as people say it: "42s", "3m 12s", "1h 4m". */
+export const spanOf = (ms: number): string => {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m ${s % 60}s`
+  return `${Math.floor(m / 60)}h ${m % 60}m`
+}
+
+/** How long a turn's work took: from what was asked to its last event, when both carry a time. */
+export const workSpan = (turn: Turn, now?: number): number | undefined => {
+  const start = turn.prompt?.at ?? turn.work[0]?.event.at
+  const stamps = [...turn.work, ...turn.answer].map(({ event }) => event.at ?? 0)
+  const end = now ?? Math.max(0, ...stamps)
+  return start !== undefined && end > start ? end - start : undefined
+}
+
+/** A turn's work as one line: "Worked for 3m 12s · ran 12 commands, read 5 files". */
+export const workLine = (turn: Turn, live: boolean, now?: number): string => {
+  const events = turn.work.map(({ event }) => event)
+  const span = workSpan(turn, live ? now : undefined)
+  const counts = countsOf(events)
+  const head = live
+    ? `Working${span !== undefined ? ` ${spanOf(span)}` : "…"}`
+    : span !== undefined
+      ? `Worked for ${spanOf(span)}`
+      : "Worked"
+  const steps = events.filter((event) => event.kind === "text").length
+  const tail =
+    counts.length > 0 ? counts.join(", ") : steps > 0 ? plural(steps, "step", "steps") : ""
+  return tail ? `${head} · ${tail}` : head
+}
+
+/** What the turn is doing now, for a live line: its last running or finished tool call. */
+export const nowDoing = (turn: Turn): string | undefined => {
+  const last = [...turn.work].reverse().find(({ event }) => event.kind === "tool")
+  if (!last) return undefined
+  const label = toolLabel(last.event)
+  return `${label.verb.toLowerCase()} ${label.target}`.trim()
+}

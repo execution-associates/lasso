@@ -51,6 +51,12 @@ export const ChatEvent = Schema.Struct({
   ),
   /** The tool call a tool event answers to, while its result is awaited. */
   id: Schema.optionalKey(Schema.String),
+  /** When it was written (ms since the epoch), from its record's timestamp. */
+  at: Schema.optionalKey(Schema.Number),
+  /** A tool call's result arrived (its call is no longer running). */
+  done: Schema.optionalKey(Schema.Boolean),
+  /** A tool call's result was an error. */
+  failed: Schema.optionalKey(Schema.Boolean),
 })
 export type ChatEvent = typeof ChatEvent.Type
 
@@ -158,14 +164,17 @@ export const chatOfRecords = (
   for (const record of records) {
     if (!isObject(record) || record.isSidechain === true || record.isMeta === true) continue
     const message = isObject(record.message) ? record.message : undefined
+    const stamp = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : Number.NaN
+    const push = (event: ChatEvent) =>
+      events.push(Number.isFinite(stamp) ? { ...event, at: stamp } : event)
     if (record.type === "user" && message) {
       const content = message.content
       if (typeof content === "string") {
-        if (interruptedText.test(content)) events.push({ kind: "interrupted" })
+        if (interruptedText.test(content)) push({ kind: "interrupted" })
         else {
           const note = commandNote(content)
-          if (note !== undefined) events.push({ kind: "note", text: note })
-          else if (content.trim() !== "") events.push({ kind: "user", text: content })
+          if (note !== undefined) push({ kind: "note", text: note })
+          else if (content.trim() !== "") push({ kind: "user", text: content })
         }
         continue
       }
@@ -184,15 +193,17 @@ export const chatOfRecords = (
               : {
                   ...call,
                   output,
+                  done: true,
+                  ...(failed ? { failed: true } : {}),
                   summary: failed
                     ? `failed: ${firstLine(output)}`
                     : (call.summary ?? firstLine(output)),
                 }
         } else if (block.type === "text") {
           const text = str(block.text) ?? ""
-          if (interruptedText.test(text)) events.push({ kind: "interrupted" })
+          if (interruptedText.test(text)) push({ kind: "interrupted" })
           else if (text.trim() !== "" && commandNote(text) === undefined) {
-            events.push({ kind: "user", text })
+            push({ kind: "user", text })
           }
         }
       }
@@ -203,10 +214,10 @@ export const chatOfRecords = (
         if (!isObject(block)) continue
         if (block.type === "text") {
           const text = str(block.text) ?? ""
-          if (text.trim() !== "") events.push({ kind: "text", text })
+          if (text.trim() !== "") push({ kind: "text", text })
         } else if (block.type === "thinking") {
           const text = str(block.thinking) ?? ""
-          if (text.trim() !== "") events.push({ kind: "thinking", text })
+          if (text.trim() !== "") push({ kind: "thinking", text })
         } else if (block.type === "tool_use") {
           const name = str(block.name) ?? "Tool"
           const input = isObject(block.input) ? block.input : {}
@@ -218,13 +229,15 @@ export const chatOfRecords = (
                 text: str(todo.content) ?? str(todo.activeForm) ?? "",
                 state: todoState(todo.status),
               }))
-            events.push({ kind: "todos", todos })
+            push({ kind: "todos", todos })
             continue
           }
           if (name === "Task" || name === "Agent") {
             calls.set(id, events.length)
-            events.push({
+            const agentType = str(input.subagent_type)
+            push({
               kind: "task",
+              ...(agentType ? { name: agentType } : {}),
               text: str(input.description) ?? "a subagent",
               summary: "working",
               id,
@@ -234,13 +247,13 @@ export const chatOfRecords = (
           const command = str(input.command) ?? ""
           const spawned = /\bhc run --bg\b(?:\s+--)?\s+(.+)$/.exec(command)
           if (name === "Bash" && spawned) {
-            events.push({ kind: "spawn", text: spawned[1]!.trim() })
+            push({ kind: "spawn", text: spawned[1]!.trim() })
             continue
           }
           const edit = name === "Edit" || name === "MultiEdit" ? editDiff(input) : undefined
           const written = name === "Write" ? lines(str(input.content) ?? "").length : undefined
           calls.set(id, events.length)
-          events.push({
+          push({
             kind: "tool",
             name,
             target: targetOf(name, input, cwd),

@@ -11,6 +11,7 @@ The work lives in one repository:
 
 Everything the owner has asked for that is not finished, with where it stands. A request goes here the moment it is made, and moves to its section below once it is done and verified live.
 
+- [~] A chat has information architecture, after orca's native chat: the turn is the unit (what was asked heads it, its work folds into one line "Worked for 3m 12s · ran 12 commands, read 5 files", open while it runs, its answer in full under it, the files it changed after); inside the work, tool calls are rows (glyph, verb by state, target first, context quieter, "Tried to …" on failure) grouped into runs ("Ran 4 commands · Read 3 files") that open onto each call's command, diff, range and clipped output
 - [~] An agent whose claude exited to its shell shows under Terminals, and moves back to Agents when `claude -c` runs (committed, not yet seen live)
 - [ ] Heavier default text in chat and terminal for legibility, and typography settings (fonts, size, weight, line height, letter spacing for chat and terminal) as the current lasso has them, kept by lasso
 - [x] The new-agent form follows the current lasso's (NewDialog.tsx) as the spec: AI agent | Model | Thinking effort in one row for every harness (Claude Code included: --model and --effort), Machine beside Advanced at the foot, and Model profile under Advanced
