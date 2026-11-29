@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ompSessionPath, ompSessionScript, ompToClaude } from "../src/omp-transcript.ts"
@@ -142,6 +142,13 @@ test("the shell names a process's session: its open file, else its folder's newe
     expect(named).toBe(file)
     expect(ompSessionPath(named)).toBe(file)
     expect(ompSessionPath("/etc/passwd")).toBeUndefined()
+    // A file from before the process (an earlier session in that folder) is not its session.
+    const before = new Date(Date.now() - 60_000)
+    await utimes(file, before, before)
+    const stale = Bun.spawnSync(["sh", "-c", ompSessionScript, "sh", String(proc.pid)], {
+      env: { ...process.env, HOME: home },
+    })
+    expect(stale.stdout.toString().trim()).toBe("")
   } finally {
     proc.kill()
   }
