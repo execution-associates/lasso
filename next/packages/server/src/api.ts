@@ -19,6 +19,7 @@ import { action, ActionError, type LassoAction } from "./actions.ts"
 import { AgentDefaultsStore } from "./agent-defaults.ts"
 import {
   claudeHarness,
+  claudeEffortLevels,
   ompArgv,
   ompEffortLevel,
   ompEffortLevels,
@@ -342,13 +343,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         model: optional(
           S.String.annotate({
             description:
-              "omp: its --model, a provider/id selector or a role alias (@slow). claude-sdk: a Claude model (opus, sonnet, or a full id).",
+              "claude: its --model, an alias (fable, opus, sonnet, haiku) or a model id. omp: its --model, a provider/id selector or a role alias (@slow). claude-sdk: a Claude model (opus, sonnet, or a full id).",
           }),
         ),
         effort: optional(
           S.String.annotate({
             description:
-              "omp: its --thinking level (list_harnesses). claude-sdk: low, medium, high or max.",
+              "claude: its --effort (low, medium, high, xhigh, max). omp: its --thinking level (list_harnesses). claude-sdk: low, medium, high or max.",
           }),
         ),
         planMode: optional(
@@ -361,10 +362,17 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const harness = args.harness ?? "claude"
         const omp = harness === "omp"
         const sdk = harness === "claude-sdk"
-        if (!omp && !sdk && (args.model || args.effort || args.planMode || args.advisor)) {
-          throw new ActionError(
-            "model, effort, planMode and advisor are omp's; claude takes a profile",
-          )
+        if (!omp && !sdk && (args.planMode || args.advisor)) {
+          throw new ActionError("planMode and advisor are omp's")
+        }
+        // Claude Code's --model (an alias or any id) and --effort, as today's lasso passes them.
+        const claudeModel = !omp && !sdk ? (args.model ?? "").trim() : ""
+        const claudeEffort = !omp && !sdk ? (args.effort ?? "").trim() : ""
+        if (claudeModel !== "" && !/^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,127}$/.test(claudeModel)) {
+          throw new ActionError("claude's model: an alias such as opus, or a model id")
+        }
+        if (claudeEffort !== "" && !claudeEffortLevels.includes(claudeEffort)) {
+          throw new ActionError(`claude's effort: ${claudeEffortLevels.join(", ")}`)
         }
         if (sdk && (args.planMode || args.advisor)) {
           throw new ActionError("planMode and advisor are omp's")
@@ -459,7 +467,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (asked && machine !== null) {
           throw new ActionError("a browser reaches agents on this machine only")
         }
-        const claude = ["claude"]
+        const claude = [
+          "claude",
+          ...(claudeModel !== "" ? ["--model", claudeModel] : []),
+          ...(claudeEffort !== "" ? ["--effort", claudeEffort] : []),
+        ]
+        // Kept on the terminal, so a resume runs with the same model and effort.
+        if (claudeModel !== "") labels["lasso.model"] = claudeModel
+        if (claudeEffort !== "") labels["lasso.effort"] = claudeEffort
         if (browsers && browser) {
           const token = browsers.tokens.token(browser.id, BrowserTokens.agentHolder())
           env.LASSO_BROWSER_URL = cdpAddress(browsers.localBase(), browser.id, token)
@@ -662,7 +677,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "set_agent_defaults",
       description:
-        "Change what the new-agent dialog starts on (the kind, project, machine, profile, harness, and omp's model and thinking level); what is not given stays, and null clears a field. With for_project (a name from list_projects, or a repository path), base and prefix set that project's own defaults: base is what its worktrees start from, such as origin/main (fetched first when it names a remote branch), prefix goes before each new branch's name, such as alice. Returns every default.",
+        "Change what the new-agent dialog starts on (the kind, project, machine, profile, harness, omp's model and thinking level, and Claude Code's model and effort); what is not given stays, and null clears a field. With for_project (a name from list_projects, or a repository path), base and prefix set that project's own defaults: base is what its worktrees start from, such as origin/main (fetched first when it names a remote branch), prefix goes before each new branch's name, such as alice. Returns every default.",
       method: "POST",
       path: "agents/defaults",
       input: S.Struct({
@@ -675,6 +690,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         harness: optional(S.NullOr(S.Literals(["claude", "omp", "claude-sdk"]))),
         ompModel: optional(S.NullOr(S.String)),
         ompEffort: optional(S.NullOr(S.String)),
+        claudeModel: optional(S.NullOr(S.String)),
+        claudeEffort: optional(S.NullOr(S.String)),
         for_project: optional(S.String),
         base: optional(S.NullOr(S.String)),
         prefix: optional(S.NullOr(S.String)),
@@ -687,10 +704,19 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         harness,
         ompModel,
         ompEffort,
+        claudeModel,
+        claudeEffort,
         for_project,
         base,
         prefix,
       }) => {
+        if (
+          typeof claudeEffort === "string" &&
+          claudeEffort.trim() !== "" &&
+          !claudeEffortLevels.includes(claudeEffort.trim())
+        ) {
+          throw new ActionError(`claude's effort: ${claudeEffortLevels.join(", ")}`)
+        }
         if (
           typeof ompEffort === "string" &&
           ompEffort.trim() !== "" &&
@@ -721,6 +747,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...(harness === undefined ? {} : { harness }),
           ...(ompModel === undefined ? {} : { ompModel }),
           ...(ompEffort === undefined ? {} : { ompEffort }),
+          ...(claudeModel === undefined ? {} : { claudeModel }),
+          ...(claudeEffort === undefined ? {} : { claudeEffort }),
         }
         const forProject =
           for_project === undefined
@@ -965,7 +993,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         delete labels["lasso.browser"]
         if (named && !profile) delete labels["lasso.profile"]
         const ran = await deps.runProgram({
-          argv: ["claude", ...(session ? ["--resume", session.id] : ["--continue"])],
+          argv: [
+            "claude",
+            ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
+            ...(labels["lasso.effort"] ? ["--effort", labels["lasso.effort"]] : []),
+            ...(session ? ["--resume", session.id] : ["--continue"]),
+          ],
           cwd: found.cwd,
           labels,
           stay: true,

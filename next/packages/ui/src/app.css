@@ -670,6 +670,23 @@
   min-width: 0;
 }
 
+/* An iPhone's notch and home indicator (viewport-fit=cover): on a phone a
+   dialog keeps clear of both, a full-screen sheet starts below the notch, and
+   a sheet's foot (its Create, Save or Close) clears the home indicator. The
+   tab bar does the same for itself (Rail.ts). */
+@media (width < 860px) {
+  .modal-viewport:not([data-place="sheet"]) {
+    padding-top: max(0.75rem, env(safe-area-inset-top));
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+  .modal-viewport[data-place="sheet"] .modal-popup {
+    padding-top: env(safe-area-inset-top);
+  }
+  .sheet-foot {
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+}
+
 /* A bot's session is one scrolling column (ThreadsFace): its chat is not a
    scroller of its own there, and the composer stays docked at the foot. */
 .chat-session .chat-view,

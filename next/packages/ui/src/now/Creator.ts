@@ -296,6 +296,10 @@ export const CreatorEvents = UiSchema.TaggedEnum({
   },
 })
 
+/** Claude Code's model aliases (any id may be typed) and its thinking efforts, as today's lasso offers. */
+const claudeModels: ReadonlyArray<string> = ["fable", "opus", "sonnet", "haiku"]
+const claudeEfforts: ReadonlyArray<string> = ["low", "medium", "high", "xhigh", "max"]
+
 /** An API-credits agent's model aliases and effort levels: Claude Code's own. */
 const sdkModels: ReadonlyArray<string> = ["opus", "sonnet", "haiku"]
 const sdkEfforts: ReadonlyArray<string> = ["low", "medium", "high", "max"]
@@ -516,13 +520,18 @@ export const Creator = Html.component({
         !model.touched.includes("harness") && defaults.harness !== undefined
           ? defaults.harness
           : model.harness
+      // The model and effort remembered for the harness it starts on: Claude Code's or omp's.
+      const remembered =
+        harness === "claude"
+          ? { model: defaults.claudeModel, effort: defaults.claudeEffort }
+          : { model: defaults.ompModel, effort: defaults.ompEffort }
       const ompModel =
-        !model.touched.includes("ompModel") && defaults.ompModel !== undefined
-          ? defaults.ompModel
+        !model.touched.includes("ompModel") && remembered.model !== undefined
+          ? remembered.model
           : model.ompModel
       const ompEffort =
-        !model.touched.includes("ompEffort") && defaults.ompEffort !== undefined
-          ? defaults.ompEffort
+        !model.touched.includes("ompEffort") && remembered.effort !== undefined
+          ? remembered.effort
           : model.ompEffort
       const placed = project === "" ? {} : withProject(seeded, project)
       const typing = model.filter !== "" || model.prompt !== ""
@@ -640,10 +649,14 @@ export const Creator = Html.component({
       ),
     PickedProfile: ($, { value }) =>
       $.evolve({ profile: value, touched: touch($.model, "profile") }),
+    // Models and efforts are each harness's own (claude's "opus" means nothing to omp):
+    // a switch goes back to the new one's default rather than carry a value over.
     PickedHarness: ($, { value }) =>
       $.evolve({
         harness: value === "omp" || value === "claude-sdk" ? value : "claude",
-        touched: touch($.model, "harness"),
+        ompModel: "",
+        ompEffort: "",
+        touched: touch($.model, "harness", "ompModel", "ompEffort"),
       }),
     UpdatedOmpModel: ($, { value }) =>
       $.evolve({ ompModel: value, touched: touch($.model, "ompModel") }),
@@ -721,8 +734,8 @@ export const Creator = Html.component({
           pickedProfile: model.profile,
           browser: model.browser,
           harness: model.harness,
-          model: model.harness === "claude" ? "" : model.ompModel.trim(),
-          effort: model.harness === "claude" ? "" : model.ompEffort,
+          model: model.ompModel.trim(),
+          effort: model.ompEffort,
         }),
       )
     },
@@ -917,8 +930,9 @@ export const Creator = Html.component({
     )
     // An API-credits agent's models and efforts are Claude's; omp's come from its machine.
     const sdk = model.harness === "claude-sdk"
-    const modelChoices = sdk ? sdkModels : model.ompModels
-    const effortChoices = sdk ? sdkEfforts : model.ompEfforts
+    const claude = model.harness === "claude"
+    const modelChoices = sdk ? sdkModels : claude ? claudeModels : model.ompModels
+    const effortChoices = sdk ? sdkEfforts : claude ? claudeEfforts : model.ompEfforts
     const ompModelRow = row(
       "ompModel",
       "Model",
@@ -928,7 +942,7 @@ export const Creator = Html.component({
         .attr("list", h.id("ompModels"))
         .attr("spellcheck", "false")
         .attr("autocomplete", "off")
-        .attr("placeholder", sdk ? "Claude Code's default" : "omp's default")
+        .attr("placeholder", sdk || claude ? "Claude Code's default" : "omp's default")
         .value(model.ompModel)
         .on("input", ({ value }) => CreatorMessage.UpdatedOmpModel({ value })),
       h.datalist
@@ -1002,18 +1016,22 @@ export const Creator = Html.component({
         onEmit: { Chose: ({ value }) => CreatorMessage.PickedBase({ value }) },
       }),
     )
+    // Advanced, as today's lasso has it: the model profile (Claude Code's environment),
+    // the worktree and its branch, and the browser, for a scratch agent too.
     const advanced =
-      git &&
       model.advanced &&
       h.div.class("creator-advanced grid grid-cols-2 gap-3 max-md:grid-cols-1").children(
-        h.div.class("col-span-2 max-md:col-span-1").children(
-          Switch(h, {
-            on: model.worktree,
-            label: "In a new worktree, on a new branch",
-            message: CreatorMessage.ToggledWorktree({ on: !model.worktree }),
-          }),
-        ),
-        model.worktree &&
+        claude && h.div.class("col-span-2 max-md:col-span-1").children(profileRow),
+        git &&
+          h.div.class("col-span-2 max-md:col-span-1").children(
+            Switch(h, {
+              on: model.worktree,
+              label: "In a new worktree, on a new branch",
+              message: CreatorMessage.ToggledWorktree({ on: !model.worktree }),
+            }),
+          ),
+        git &&
+          model.worktree &&
           row(
             "prefix",
             "Branch prefix",
@@ -1025,7 +1043,8 @@ export const Creator = Html.component({
               .value(model.prefix)
               .on("input", ({ value }) => CreatorMessage.UpdatedPrefix({ value })),
           ),
-        model.worktree &&
+        git &&
+          model.worktree &&
           row(
             "branch",
             "Branch name",
@@ -1134,13 +1153,7 @@ export const Creator = Html.component({
               .children(model.problem),
           h.div
             .class("creator-agent-row grid grid-cols-3 gap-x-4 gap-y-3 max-md:grid-cols-1")
-            .children(
-              harnessRow,
-              ...(model.harness !== "claude"
-                ? [ompModelRow, ompEffortRow]
-                : [h.div.class("col-span-2 max-md:col-span-1").children(profileRow)]),
-            ),
-          grid(machineRow),
+            .children(harnessRow, ompModelRow, ompEffortRow),
           advanced,
         ]
     const segment = (selected: boolean) =>
@@ -1238,10 +1251,27 @@ export const Creator = Html.component({
               .children(...(body as ReadonlyArray<View.Input<typeof CreatorMessage.Type, never>>)),
             h.footer
               .class(
-                "creator-foot flex flex-none items-center gap-3 border-t border-line px-4 py-3",
+                "creator-foot sheet-foot flex flex-none flex-wrap items-center gap-3 border-t border-line px-4 py-3",
               )
               .children(
-                git &&
+                // As today's lasso: the machine beside Advanced, Create on the right.
+                !terminal &&
+                  h.select
+                    .id(h.id("machine"))
+                    .class(fieldClass("creator-machine w-auto max-w-field"))
+                    .attr("aria-label", "Machine")
+                    .on("change", ({ value }) => CreatorMessage.PickedMachine({ value }))
+                    .children(
+                      machines.map((machine) =>
+                        h.option
+                          .key(machine.name)
+                          .attr("value", machine.name)
+                          .disabled(!machine.ready)
+                          .selected(model.machine === machine.name)
+                          .children(machine.label),
+                      ),
+                    ),
+                !terminal &&
                   Button(h, {
                     kind: "quiet",
                     label: [

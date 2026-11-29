@@ -84,6 +84,9 @@ export const AgentDefaults = Schema.Struct({
   harness: Schema.optionalKey(Schema.Literals(["claude", "omp", "claude-sdk"])),
   ompModel: Schema.optionalKey(Schema.String),
   ompEffort: Schema.optionalKey(Schema.String),
+  /** Claude Code's model and thinking effort picked last. */
+  claudeModel: Schema.optionalKey(Schema.String),
+  claudeEffort: Schema.optionalKey(Schema.String),
   /** Each project's own: what its worktrees start from, what its branches are prefixed with. */
   projects: Schema.Record(
     Schema.String,
@@ -104,6 +107,8 @@ export const AgentDefaultsChange = Schema.Struct({
   harness: Schema.optionalKey(Schema.NullOr(Schema.Literals(["claude", "omp", "claude-sdk"]))),
   ompModel: Schema.optionalKey(Schema.NullOr(Schema.String)),
   ompEffort: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  claudeModel: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  claudeEffort: Schema.optionalKey(Schema.NullOr(Schema.String)),
   for_project: Schema.optionalKey(Schema.String),
   base: Schema.optionalKey(Schema.NullOr(Schema.String)),
   prefix: Schema.optionalKey(Schema.NullOr(Schema.String)),

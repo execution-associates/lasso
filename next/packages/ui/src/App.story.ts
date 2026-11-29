@@ -488,6 +488,8 @@ describe("the app", () => {
             machine: null,
             profile: null,
             harness: "claude",
+            claudeModel: null,
+            claudeEffort: null,
             project: "/w/app",
             for_project: "/w/app",
             base: "origin/main",
