@@ -930,6 +930,7 @@ select.field {
    Everything is in em, so it follows the person's chat size. */
 .prose {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .prose > * + *,
 .prose li > * + *,
@@ -1015,6 +1016,59 @@ select.field {
   height: 1em;
   margin-right: 0.3em;
   vertical-align: -0.15em;
+}
+/* An app link (sms:, tel:, mailto:, facetime:) is an action, a pill with its
+   app's glyph; an sms: one has "Copy message" beside it. */
+.prose-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4em;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.prose-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  max-width: 100%;
+  padding: 0.3em 0.8em;
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--peach) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--peach) 40%, transparent);
+  font-weight: 550;
+  text-decoration: none;
+}
+.prose-action:hover {
+  background-color: color-mix(in srgb, var(--peach) 22%, transparent);
+}
+.prose-action .glyph,
+.prose-copy-text .glyph {
+  flex: none;
+  margin-right: 0;
+}
+.prose-copy-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0.3em 0.7em;
+  border-radius: 999px;
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  font-size: 0.86em;
+  cursor: pointer;
+}
+.prose-copy-text:hover {
+  color: var(--white);
+}
+.prose-copy-text[data-copied] {
+  color: var(--good);
+}
+.prose-copy-text[data-copied] > span {
+  display: none;
+}
+.prose-copy-text[data-copied]::after {
+  content: "Copied";
 }
 .prose-code {
   position: relative;

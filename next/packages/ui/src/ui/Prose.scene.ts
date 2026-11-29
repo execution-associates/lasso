@@ -3,7 +3,7 @@ import { HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { isArtifactLink, parseLenient, Prose } from "./Prose.ts"
+import { isArtifactLink, linkKind, parseLenient, Prose, smsBody } from "./Prose.ts"
 
 // The answer the person compared with claude.ai's (t4q, "Effect UI Kit Best Practices").
 const answer = `**The app is on TestFlight and you're invited**: open the TestFlight app on your phone and install **Effect UI Patterns**.
@@ -26,6 +26,12 @@ const Shown = Html.component({
   update: {},
   view: (h) => Prose(h, h.props.text),
 })
+
+// The shape jessica sent: Messages' group form, a long percent-encoded body
+// with `~` either side of an amount (which read as strikethrough) and `_`s.
+const smsUrl =
+  "sms:/open?addresses=+15550100001,+15550100002&body=Hey%20JT%2C%20we%20went%20~1%2C920%20over~%2C%20see%20the_plan_doc.%0A%0A2.%20Then%20we%20settle%20up."
+const smsLink = `Here it is:\n\n[Tap to send to Saul + JT](${smsUrl})`
 
 const tags = (text: string) => parseLenient(text).blocks.map((block) => block._tag)
 
@@ -91,5 +97,88 @@ describe("Prose", () => {
     expect(isArtifactLink("https://claude.ai/code/artifact/abc")).toBe(true)
     expect(isArtifactLink("https://claude.ai.evil.com/artifact/abc")).toBe(false)
     expect(isArtifactLink("https://example.com/artifact/abc")).toBe(false)
+  })
+  it.effect(
+    "an sms: link is an action with its text, the href as written, and a copy of its message",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(Shown, { text: smsLink })
+        s.expect(Locator.tag("a")).toHaveCount(1)
+        s.expect(Locator.text("Tap to send to Saul + JT"))
+          .toExist()
+          .expect(Locator.attr("href", smsUrl))
+          .toHaveCount(1)
+          .expect(Locator.attr("class", "prose-link prose-action"))
+          .toHaveCount(1)
+        // It opens Messages in place, not in a blank tab.
+        s.expect(Locator.attr("target")).toHaveCount(0)
+        s.expect(Locator.tag("del")).toHaveCount(0)
+        s.expect(Locator.tag("em")).toHaveCount(0)
+        s.expect(Locator.text("Copy message")).toExist()
+        s.expect(Locator.attr("class", "prose-copy-text")).toHaveAttribute(
+          "data-text",
+          "Hey JT, we went ~1,920 over~, see the_plan_doc.\n\n2. Then we settle up.",
+        )
+      }),
+  )
+
+  it.effect("tel:, mailto: and facetime: links are actions too, with no copy button", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(Shown, {
+        text: "[Call](tel:+15550100001), [write](mailto:a@example.com?subject=Hi%20there) or [FaceTime](facetime:+15550100001).",
+      })
+      s.expect(Locator.attr("class", "prose-link prose-action")).toHaveCount(3)
+      s.expect(Locator.attr("href", "tel:+15550100001")).toHaveText("Call")
+      s.expect(Locator.attr("href", "mailto:a@example.com?subject=Hi%20there")).toHaveText("write")
+      s.expect(Locator.attr("href", "facetime:+15550100001")).toHaveText("FaceTime")
+      s.expect(Locator.text("Copy message")).toHaveCount(0)
+    }),
+  )
+
+  it.effect("a link to any other scheme reads as its text, URL and all, unformatted", () =>
+    Effect.gen(function* () {
+      const text = "Never [this](javascript:alert(1)//~x~_y_) or [that](data:text/html,~a~)."
+      const s = yield* HtmlScene.make(Shown, { text })
+      s.expect(Locator.tag("a")).toHaveCount(0)
+      s.expect(Locator.tag("del")).toHaveCount(0)
+      s.expect(Locator.tag("em")).toHaveCount(0)
+      s.expect(Locator.text(text)).toExist()
+    }),
+  )
+
+  it.effect("a bare URL is never formatted: no strikethrough or emphasis inside it", () =>
+    Effect.gen(function* () {
+      const text = `Paste ${smsUrl} or https://example.com/a~b~/c_d_e?q=1%2C2 here.`
+      const s = yield* HtmlScene.make(Shown, { text })
+      s.expect(Locator.tag("del")).toHaveCount(0)
+      s.expect(Locator.tag("em")).toHaveCount(0)
+      s.expect(Locator.text(smsUrl)).toExist()
+      s.expect(Locator.attr("href", "https://example.com/a~b~/c_d_e?q=1%2C2")).toHaveCount(1)
+    }),
+  )
+
+  it("an sms: link survives a line the parser refuses for something else", () => {
+    const shown = JSON.stringify(parseLenient(`[Tap](${smsUrl}) and <div>`))
+    expect(shown).toContain(`"url":${JSON.stringify(smsUrl)}`)
+    expect(shown).not.toContain("lasso-link")
+    expect(shown).not.toContain("Strikethrough")
+  })
+
+  it("keeps the scheme allowlist explicit", () => {
+    expect(linkKind("https://example.com")).toBe("web")
+    expect(linkKind("/relative")).toBe("web")
+    for (const url of ["sms:+1555", "tel:+1555", "mailto:a@b.c", "facetime:+1555"])
+      expect(linkKind(url)).toBe("app")
+    for (const url of [
+      "javascript:alert(1)",
+      "JaVa\tscript:x",
+      "data:text/html,x",
+      "vbscript:x",
+      "file:///etc",
+    ])
+      expect(linkKind(url)).toBeUndefined()
+    expect(smsBody("sms:+1555;?&body=Hi%20you")).toBe("Hi you")
+    expect(smsBody("sms:+1555")).toBeUndefined()
+    expect(smsBody("tel:+1555?body=x")).toBeUndefined()
   })
 })

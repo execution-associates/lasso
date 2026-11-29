@@ -36,10 +36,10 @@ const taskBoxes = (line: string) =>
 /** A line opening with `::` is an island directive to the parser; in a chat it is text. */
 const noIslands = (line: string) => line.replace(/^(\s{0,3}):(?=:)/, "$1\\:")
 
-/** `<` and `[` on one line made literal, except inside inline code. */
-const literalLine = (line: string) =>
-  line.replace(/(`+)[^`]*?\1|([<[])/g, (all, _ticks, special: string | undefined) =>
-    special === undefined ? all : `\\${special}`,
+/** `<` on one line made literal, then `[` too, except inside inline code. */
+const literalLine = (line: string, special: RegExp) =>
+  line.replace(/(`+)[^`]*?\1|\\.|(.)/g, (all, _ticks, one: string | undefined) =>
+    one === undefined || !special.test(one) ? all : `\\${one}`,
   )
 
 const plain = (text: string): Markdown.Document =>
@@ -50,15 +50,129 @@ const plain = (text: string): Markdown.Document =>
       .map((one) => ({ _tag: "Paragraph", content: [{ _tag: "Text", value: one }] })),
   }) as unknown as Markdown.Document
 
+// Links. The parser takes http(s), mailto and tel and refuses every other
+// scheme for the whole line, which then read as text with the link's URL
+// parsed as Markdown: an `sms:` link's percent-encoded body struck through
+// between two `~`. So before parsing, every link and URL-ish token is settled
+// here: an app link the parser refuses (sms:, facetime:) is parked behind a
+// placeholder and put back after, a link to any other refused scheme is made
+// literal whole, and a bare scheme token has its `*`, `_` and `~` escaped, so
+// no URL is ever read as emphasis or strikethrough.
+
+/** A URL's scheme, lower-cased, reading past controls and spaces as browsers do. */
+export const schemeOf = (url: string): string | undefined =>
+  /^([a-z][a-z0-9+.-]*):/i
+    .exec([...url].filter((char) => char.charCodeAt(0) > 32).join(""))?.[1]
+    ?.toLowerCase()
+
+/** Schemes that open an app: drawn as an action, never in a new tab. */
+const appSchemes = new Set(["sms", "tel", "mailto", "facetime", "facetime-audio"])
+/** App schemes the parser refuses, carried past it behind a placeholder. */
+const parkedSchemes = new Set(["sms", "facetime", "facetime-audio"])
+/** Schemes a bare token is taken for a URL by even without `//`. */
+const bareSchemes = new Set([
+  ...appSchemes,
+  "javascript",
+  "data",
+  "vbscript",
+  "file",
+  "geo",
+  "maps",
+])
+
+/** What a link's URL may be: a web page, an app, or nothing (drawn as text). */
+export const linkKind = (url: string): "web" | "app" | undefined => {
+  const scheme = schemeOf(url)
+  if (scheme === undefined || scheme === "http" || scheme === "https") return "web"
+  return appSchemes.has(scheme) ? "app" : undefined
+}
+
+const placeholder = "#lasso-link-"
+
+/** Every ASCII punctuation mark escaped, so the parser reads the text as it is. */
+const literal = (text: string) => text.replace(/[!-/:-@[-`{-~]/g, "\\$&")
+
+const linkish = new RegExp(
+  [
+    // An inline link: [text](destination "title")
+    /(!?)\[((?:[^[\]\\]|\\.)*)\]\((\s*)([^\s()]*(?:\([^\s()]*\)[^\s()]*)*)((?:\s+"[^"]*")?\s*)\)/
+      .source,
+    // An autolink: <scheme:...>
+    /<([a-z][a-z0-9+.-]{1,31}:[^<>\s]*)>/.source,
+    // A bare scheme token.
+    /(?<![\w\\/@.:-])([a-z][a-z0-9+.-]{1,31}:[^\s<>]+)/.source,
+  ].join("|"),
+  "gi",
+)
+
+/** One line's links settled (see above), outside its inline code. */
+const settleLinks = (line: string, parked: Array<string>) =>
+  line.replace(/(`+)[^`]*?\1|([^`]+|`+)/g, (all, _ticks, rest: string | undefined) =>
+    rest === undefined
+      ? all
+      : rest.replace(
+          linkish,
+          (
+            match: string,
+            bang: string | undefined,
+            text: string | undefined,
+            space: string | undefined,
+            url: string | undefined,
+            title: string | undefined,
+            angle: string | undefined,
+            bare: string | undefined,
+          ) => {
+            if (url !== undefined) {
+              const scheme = schemeOf(url)
+              if (scheme !== undefined && parkedSchemes.has(scheme) && bang === "") {
+                parked.push(url)
+                return `[${text}](${space}${placeholder}${parked.length - 1}${title})`
+              }
+              return linkKind(url) === undefined ? literal(match) : match
+            }
+            if (angle !== undefined) {
+              const scheme = schemeOf(angle)
+              if (scheme !== undefined && parkedSchemes.has(scheme)) {
+                parked.push(angle)
+                return `[${literal(angle)}](${placeholder}${parked.length - 1})`
+              }
+              return linkKind(angle) === undefined ? literal(match) : match
+            }
+            if (bare === undefined) return match
+            const scheme = schemeOf(bare)
+            if (scheme === "http" || scheme === "https") return match
+            if (!bareSchemes.has(scheme ?? "") && !/^[^:]+:\/\//.test(bare)) return match
+            return bare.replace(/[*_~]/g, "\\$&")
+          },
+        ),
+  )
+
+/** The parked URLs put back into the links that stand for them. */
+const unpark = (node: unknown, parked: ReadonlyArray<string>): unknown => {
+  if (Array.isArray(node)) return node.map((one) => unpark(one, parked))
+  // Only the parser's plain records: an Option (a link's title) stays itself.
+  if (node === null || typeof node !== "object" || Object.getPrototypeOf(node) !== Object.prototype)
+    return node
+  const copy = Object.fromEntries(
+    Object.entries(node).map(([key, value]) => [key, unpark(value, parked)]),
+  ) as Record<string, unknown>
+  if (copy._tag === "Link" && typeof copy.url === "string" && copy.url.startsWith(placeholder)) {
+    copy.url = parked[Number(copy.url.slice(placeholder.length))] ?? copy.url
+  }
+  return copy
+}
+
 /**
  * Markdown that always parses: what the parser refuses on a line is made
  * literal on that line, and text that still fails reads as plain paragraphs.
  */
 export const parseLenient = (text: string): Markdown.Document => {
-  let source = outsideFences(text, (line) => noIslands(taskBoxes(line)))
+  const parked: Array<string> = []
+  let source = outsideFences(text, (line) => settleLinks(noIslands(taskBoxes(line)), parked))
   for (let tries = 0; tries < 24; tries++) {
     try {
-      return MarkdownParser.parseMarkdown(source)
+      const document = MarkdownParser.parseMarkdown(source)
+      return parked.length === 0 ? document : (unpark(document, parked) as Markdown.Document)
     } catch (error) {
       const line = (error as { line?: number }).line
       if (typeof line !== "number") break
@@ -66,13 +180,32 @@ export const parseLenient = (text: string): Markdown.Document => {
       const at = line - 1
       const was = lines[at]
       if (was === undefined) break
-      const now = literalLine(was)
+      let now = literalLine(was, /</)
+      if (now === was) {
+        // A parked link made literal shows its own URL, never the placeholder.
+        now = literalLine(was, /\[/).replace(/\(#lasso-link-(\d+)\)/g, (all, index: string) => {
+          const url = parked[Number(index)]
+          return url === undefined ? all : `\\(${literal(url)}\\)`
+        })
+      }
       if (now === was) break
       lines[at] = now
       source = lines.join("\n")
     }
   }
   return plain(text)
+}
+
+/** The message an `sms:` link would put in the compose box, decoded. */
+export const smsBody = (url: string): string | undefined => {
+  if (schemeOf(url) !== "sms") return undefined
+  const found = /[?&;]body=([^&]*)/i.exec(url)?.[1]
+  if (found === undefined || found === "") return undefined
+  try {
+    return decodeURIComponent(found)
+  } catch {
+    return found
+  }
 }
 
 const parsed = new Map<string, Markdown.Document>()
@@ -91,22 +224,38 @@ const documentOf = (text: string) => {
 export const isArtifactLink = (url: string) =>
   /^https:\/\/claude\.ai\/(?:artifact|code\/artifact|public\/artifacts)\//.test(url)
 
-// The copy button of a code block: one listener for the document, since the
-// button carries no message of its own (it changes nothing in the app).
+// The copy buttons, of a code block and of an `sms:` link's message: one
+// listener for the document, since they carry no message of their own (they
+// change nothing in the app).
 let copyWired = false
 const wireCopy = () => {
   if (copyWired || typeof document === "undefined") return
   copyWired = true
   document.addEventListener("click", (event) => {
-    const button = (event.target as Element | null)?.closest?.(".prose-copy")
-    const code = button?.parentElement?.querySelector("pre")?.textContent
-    if (!button || code == null) return
+    const target = event.target as Element | null
+    const button = target?.closest?.(".prose-copy, .prose-copy-text")
+    if (!button) return
+    const text = button.classList.contains("prose-copy-text")
+      ? button.getAttribute("data-text")
+      : button.parentElement?.querySelector("pre")?.textContent
+    if (text == null) return
     const done = () => {
       button.setAttribute("data-copied", "")
       setTimeout(() => button.removeAttribute("data-copied"), 1500)
     }
-    navigator.clipboard?.writeText(code).then(done, () => undefined)
+    navigator.clipboard?.writeText(text).then(done, () => undefined)
   })
+}
+
+const appIcon = (url: string) => {
+  const scheme = schemeOf(url)
+  return scheme === "sms"
+    ? "link-sms"
+    : scheme === "tel"
+      ? "link-tel"
+      : scheme === "mailto"
+        ? "link-mailto"
+        : "link-facetime"
 }
 
 /** Text as Markdown in claude.ai's chat layout (app.css `.prose`). */
@@ -114,13 +263,39 @@ export const Prose = <M>(h: Html.H<M>, text: string) => {
   const document = documentOf(text)
   return Markdown.view(h, document, {
     views: {
-      Link: (inner, link, content) =>
-        inner.a
-          .class("prose-link")
+      Link: (inner, link, content) => {
+        const kind = linkKind(link.url)
+        // A scheme nothing here opens reads as its text, never a link.
+        if (kind === undefined) return inner.span.children(content)
+        if (kind === "web")
+          return inner.a
+            .class("prose-link")
+            .attr("href", link.url)
+            .attr("target", "_blank")
+            .attr("rel", "noopener noreferrer")
+            .children(isArtifactLink(link.url) ? [Icon(inner, "artifact"), ...content] : content)
+        // An app link (Messages, a call, Mail, FaceTime) opens in place, its
+        // href exactly as written; an `sms:` one can copy its message too, for
+        // a desktop with no Messages set up.
+        const action = inner.a
+          .class("prose-link prose-action")
           .attr("href", link.url)
-          .attr("target", "_blank")
-          .attr("rel", "noopener noreferrer")
-          .children(isArtifactLink(link.url) ? [Icon(inner, "artifact"), ...content] : content),
+          .children(Icon(inner, appIcon(link.url)), inner.span.children(content))
+        const body = smsBody(link.url)
+        if (body === undefined) return action
+        wireCopy()
+        return inner.span
+          .class("prose-actions")
+          .children(
+            action,
+            inner.button
+              .class("prose-copy-text")
+              .attr("type", "button")
+              .attr("data-text", body)
+              .attr("title", "Copy the message, to paste wherever you send it")
+              .children(Icon(inner, "copy"), inner.span.children("Copy message")),
+          )
+      },
       CodeBlock: (inner, block) => {
         wireCopy()
         const language = block.language._tag === "Some" ? block.language.value : undefined
