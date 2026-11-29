@@ -282,11 +282,3 @@ export const workLine = (turn: Turn, live: boolean, now?: number): string => {
     counts.length > 0 ? counts.join(", ") : steps > 0 ? plural(steps, "step", "steps") : ""
   return tail ? `${head} · ${tail}` : head
 }
-
-/** What the turn is doing now, for a live line: its last running or finished tool call. */
-export const nowDoing = (turn: Turn): string | undefined => {
-  const last = [...turn.work].reverse().find(({ event }) => event.kind === "tool")
-  if (!last) return undefined
-  const label = toolLabel(last.event)
-  return `${label.verb.toLowerCase()} ${label.target}`.trim()
-}

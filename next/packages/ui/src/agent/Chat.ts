@@ -3,15 +3,7 @@ import type { Terminal } from "@lasso/protocol"
 import { asksTrust, attention, botOf, idOf, permissionOf, questionOf } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
 import type { ChatEvent, Todo } from "../domain/transcript.ts"
-import {
-  nowDoing,
-  runLine,
-  type ToolKind,
-  toolLabel,
-  type Turn,
-  turnsOf,
-  workLine,
-} from "../domain/turns.ts"
+import { runLine, type ToolKind, toolLabel, type Turn, turnsOf, workLine } from "../domain/turns.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
 import { AgentCard } from "../now/Cards.ts"
@@ -431,12 +423,13 @@ const Prompt = (h: Html.H<AppMessage>, event: ChatEvent, index: number) =>
 /** A turn's work as one line, opened to the narration and the tool runs in order. */
 const Work = (h: Html.H<AppMessage>, model: AppModel, id: string, turn: Turn, live: boolean) => {
   const key = `${id}:work${turn.index}`
-  // A running turn shows its work until folded; a finished one opens on demand.
-  const open = live ? model.chatOpen[key] !== true : model.chatOpen[key] === true
-  const doing = live ? nowDoing(turn) : undefined
+  // Folded by default, a running turn too: the line says how long and what so
+  // far, and a running turn keeps its last few steps in view under it.
+  const open = model.chatOpen[key] === true
+  const tail = live && !open ? { ...turn, work: turn.work.slice(-tailSteps) } : undefined
   return h.div
     .key(key)
-    .class("chat-work min-w-0", open && "chat-work-open")
+    .class("chat-work min-w-0", open && "chat-work-open", live && "chat-work-live")
     .children(
       h.button
         .class(
@@ -453,23 +446,24 @@ const Work = (h: Html.H<AppMessage>, model: AppModel, id: string, turn: Turn, li
             )
             .attr("aria-hidden", "true")
             .children(Icon(h, "chevron").class("size-3")),
-          live
-            ? h.span
-                .class("typing-dots inline-flex flex-none gap-1")
-                .attr("aria-hidden", "true")
-                .children(h.span.class(dotClass), h.span.class(dotClass), h.span.class(dotClass))
-            : false,
           h.span
-            .class("chat-work-line min-w-0 truncate-1")
-            .children(workLine(turn, live, model.now), doing ? ` · ${doing}` : ""),
+            .class("chat-work-line min-w-0 truncate-1", live && "text-ink")
+            .children(workLine(turn, live, model.now)),
         ),
-      open
+      open || tail
         ? h.div
-            .class("chat-work-body flex min-w-0 flex-col gap-1", nestClass)
-            .children(WorkBody(h, model, id, turn))
+            .class(
+              "chat-work-body flex min-w-0 flex-col gap-1",
+              nestClass,
+              tail && "chat-work-tail",
+            )
+            .children(WorkBody(h, model, id, tail ?? turn))
         : false,
     )
 }
+
+/** How many of a running turn's latest steps show under its folded work line. */
+const tailSteps = 3
 
 /** A turn's work in order: narration quieter than an answer, tool calls grouped into runs. */
 const WorkBody = (h: Html.H<AppMessage>, model: AppModel, id: string, turn: Turn) => {

@@ -29,12 +29,14 @@ const click = option("click", "")
 const steps = option("steps", "")
   .split(";")
   .filter((one) => one !== "")
+// --port: the headless Chrome's debugging port; give each concurrent run its own.
+const portOption = option("port", "9334")
 const views = args.length > 0 ? args : ["now:/now"]
 mkdirSync(out, { recursive: true })
 
 const root = `${homedir()}/browsers/chrome-headless-shell`
 const chrome = `${root}/${readdirSync(root)[0]}/chrome-headless-shell-linux64/chrome-headless-shell`
-const port = 9334
+const port = Number(portOption)
 const proc = Bun.spawn(
   [
     chrome,
