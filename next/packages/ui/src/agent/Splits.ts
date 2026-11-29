@@ -15,9 +15,9 @@ import { Icon } from "../icons.ts"
 // time on a phone. The divider drags and takes the arrow keys; where the
 // split sits is kept per agent.
 
-/** The agent's share of the split, by default and at its limits. */
-export const splitDefault = 0.58
-export const splitDefaultBelow = 0.66
+/** The agent's share of the split, by default (an even half, beside or below) and at its limits. */
+export const splitDefault = 0.5
+export const splitDefaultBelow = 0.5
 export const splitMin = 0.3
 export const splitMax = 0.8
 
