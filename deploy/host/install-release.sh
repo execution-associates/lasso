@@ -283,7 +283,7 @@ put_in_place() {
     as_user mv "$DEST/lasso-chat-relay.new" "$DEST/lasso-chat-relay"
   fi
   if [ -d "$rel/mod" ]; then
-    as_user rsync -a --delete --exclude .claude-plugin/types --exclude .claude-plugin/marketplace.json "$rel/mod/" "$DEST/mod/"
+    as_user rsync -a --delete --exclude .claude-plugin/types "$rel/mod/" "$DEST/mod/"
   fi
   log "installed $1 into $DEST"
   restart

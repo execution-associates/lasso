@@ -1,4 +1,5 @@
 import { Component } from "@effect/ui"
+import { AnswerPastes } from "./answerFiles.ts"
 import { Menu, MenuEvents } from "@effect/ui-kit"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
@@ -91,6 +92,7 @@ const scene = (loaded: ReadonlyArray<Bot> | null, asks: ReadonlyArray<Ask> = [])
       if (s.pending.some((run) => run.command.name === command.name))
         s.resolve(command, Component.noop)
     s.expectMount(PaintChrome({ color: "#1b0a2c", scheme: "dark" }))
+    s.expectMount(AnswerPastes({}))
     s.subscription('fleet:"live"', AppMessage.ChangedFleet({ fleet }))
     return s
   })

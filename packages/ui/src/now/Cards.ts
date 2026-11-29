@@ -7,6 +7,7 @@ import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
 import { agentRoute, askRoute, botRoute, href, threadRoute } from "../routes.ts"
 import { Mark } from "../ui.ts"
+import { machineOfAddress } from "../terminal/clipboard.ts"
 import { Icon } from "../icons.ts"
 import { Button } from "../ui/Button.ts"
 import {
@@ -87,23 +88,43 @@ const Code = (h: Html.H<AppMessage>, model: AppModel, key: string, text: string)
   )
 }
 
-/** The person's own words: AskUserQuestion always takes them. Sent with Enter. */
+/**
+ * The person's own words: AskUserQuestion always takes them. Enter or ⌘Enter
+ * (Ctrl+Enter) sends, Shift+Enter starts a new line. A pasted or dropped image
+ * goes to the asker's machine and reads "[Image 1]" here, as in Claude Code;
+ * the answer names its path there.
+ */
 const OwnAnswer = (
   h: Html.H<AppMessage>,
-  options: { key: string; label: string; send: AppMessage; value: string; placeholder?: string },
+  options: {
+    key: string
+    label: string
+    send: AppMessage
+    value: string
+    machine: string
+    placeholder?: string
+  },
 ) =>
   h.form
-    .class("own flex min-w-wrap flex-1 items-center gap-2")
+    .class("own flex min-w-wrap flex-1 items-end gap-2")
     .on("submit", options.send, { preventDefault: true })
     .children(
-      h.input
-        .class(fieldClass("own-field flex-1"))
-        .attr("type", "text")
+      h.textarea
+        .class(fieldClass("own-field min-h-8 flex-1 resize-none field-sizing-content"))
+        .attr("rows", "1")
         .attr("aria-label", options.label)
-        .attr("placeholder", options.placeholder ?? "Or answer in your own words")
+        .attr("aria-keyshortcuts", "Enter Meta+Enter Control+Enter")
+        .attr("placeholder", options.placeholder ?? "Or answer in your own words · paste an image")
         .value(options.value)
         .on("input", ({ value }) => AppMessage.UpdatedDraft({ key: options.key, value }))
-        .on("keydown", stay),
+        .on(
+          "keydown",
+          ({ key: pressed, shift }) => (pressed === "Enter" && !shift ? options.send : undefined),
+          { preventDefault: true },
+        )
+        // The app's one AnswerPastes watcher takes a file pasted or dropped here.
+        .attr("data-answer-field", options.key)
+        .attr("data-answer-machine", options.machine),
       Button(h, { kind: "secondary", label: "Send", type: "submit" })
         .on("keydown", stay)
         .disabled(options.value.trim() === ""),
@@ -211,6 +232,7 @@ const Questions = (
           ? AppMessage.SentQuestionText({ id })
           : AppMessage.CommittedAnswerText({ id, q }),
         value: draftOf(model, key),
+        machine: machineOfAddress(terminal.address),
       }),
     ).key("choices"),
   )
@@ -383,6 +405,10 @@ export const AskCard = (
             label: `Answer ${who} in your own words`,
             send: AppMessage.SentAskReply({ ask: ask.id }),
             value: draftOf(model, `ask:${ask.id}`),
+            // The asker's machine: an agent's, or where the bot runs.
+            machine: agent
+              ? machineOfAddress(agent.address)
+              : (model.world.bots.find((one) => one.name === ask.bot)?.machine ?? ""),
           }),
         // Dismissed without an answer: the bot is told only once the Undo has run out.
         Button(h, {

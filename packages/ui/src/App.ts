@@ -1,4 +1,5 @@
-import { Command, Component, Router, Subscription } from "@effect/ui"
+import { Command, Component, Mount, Router, Subscription } from "@effect/ui"
+import { addFiles, AnswerPastes, dropFile, resolveFiles } from "./now/answerFiles.ts"
 import { ChatFont, chatSpec, chatVars, TerminalFont, terminalSpec } from "./domain/text.ts"
 import { PaintChrome } from "./shell/chrome.ts"
 import { clampWidth, initialSidebar, sidebarWidth } from "./shell/RightSidebar.ts"
@@ -129,6 +130,7 @@ import {
   AppModel,
   defaultAppearance,
   draftOf,
+  draftFilesOf,
   type Held,
   prefsOf,
   seenOf,
@@ -669,6 +671,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   pins: [],
   pinRev: 0,
   drafts: {},
+  draftFiles: {},
   agentView: {},
   chatOpen: {},
   chatFiles: {},
@@ -811,6 +814,9 @@ export const App = Html.component({
       },
       made: next.made + 1,
     })
+    /** An answer whose pasted file is still on its way: held until it lands. */
+    const stillSending = (next: AppModel): AppModel =>
+      notice(next, "A pasted file is still uploading. Send again once it lands.")
 
     const withWorld = (change: Partial<World>): AppModel => ({
       ...model,
@@ -960,6 +966,7 @@ export const App = Html.component({
             ...model,
             answeredAsks: { ...model.answeredAsks, [askId]: true },
             drafts: { ...model.drafts, [`ask:${askId}`]: "" },
+            draftFiles: { ...model.draftFiles, [`ask:${askId}`]: [] },
           },
           `Answered ${askerOf(ask)}: ${label}`,
         ),
@@ -1849,7 +1856,9 @@ export const App = Html.component({
       }
       case "CommittedAnswerText": {
         const key = `answer:${message.id}:${message.q}`
-        const text = draftOf(model, key).trim()
+        const draft = resolveFiles(draftOf(model, key).trim(), draftFilesOf(model, key))
+        if (draft.waiting) return $.set(stillSending(model))
+        const text = draft.text
         const terminal = chatTerminal(world, message.id)
         const question = terminal ? questionsOf(terminal)[message.q] : undefined
         if (text === "" || !question) return model
@@ -1857,6 +1866,7 @@ export const App = Html.component({
         return $.set({
           ...model,
           drafts: { ...model.drafts, [key]: "" },
+          draftFiles: { ...model.draftFiles, [key]: [] },
           picks: {
             ...model.picks,
             [`${message.id}:${message.q}`]: question.multi ? [...held, text] : [text],
@@ -1873,9 +1883,15 @@ export const App = Html.component({
         return answerChoice(message.id, message.choice)
       case "SentQuestionText": {
         const key = `answer:${message.id}:0`
-        const text = draftOf(model, key).trim()
+        const draft = resolveFiles(draftOf(model, key).trim(), draftFilesOf(model, key))
+        if (draft.waiting) return $.set(stillSending(model))
+        const text = draft.text
         if (text === "") return model
-        const cleared = { ...model, drafts: { ...model.drafts, [key]: "" } }
+        const cleared = {
+          ...model,
+          drafts: { ...model.drafts, [key]: "" },
+          draftFiles: { ...model.draftFiles, [key]: [] },
+        }
         const terminal = chatTerminal(world, message.id)
         if (!terminal || terminal.status?.state !== "blocked") return $.set(cleared)
         return $.set(
@@ -2539,6 +2555,30 @@ export const App = Html.component({
         return $.set(arrange(model, message.id, { pane: message.pane }))
       case "UpdatedDraft":
         return $.set({ ...model, drafts: { ...model.drafts, [message.key]: message.value } })
+      case "PastedAnswerFile": {
+        const { key, event } = message
+        const files = draftFilesOf(model, key)
+        if (event.phase === "landed") {
+          const landed = files.map((one) =>
+            one.id === event.id ? { ...one, path: event.path } : one,
+          )
+          return $.set({ ...model, draftFiles: { ...model.draftFiles, [key]: landed } })
+        }
+        const next =
+          event.phase === "sending"
+            ? addFiles(draftOf(model, key), files, event)
+            : dropFile(draftOf(model, key), files, event.id)
+        const updated = {
+          ...model,
+          drafts: { ...model.drafts, [key]: next.text },
+          draftFiles: { ...model.draftFiles, [key]: next.files },
+        }
+        return $.set(
+          event.phase === "failed"
+            ? notice(updated, `Not attached: ${event.reason}`, { error: true })
+            : updated,
+        )
+      }
       case "PickedFile":
         return $.set({ ...model, files: { ...model.files, [message.id]: message.path } })
       case "ToggledQuiet":
@@ -2552,8 +2592,10 @@ export const App = Html.component({
       case "AnsweredAsk":
         return answerAsk(message.ask, message.option, null)
       case "SentAskReply": {
-        const text = draftOf(model, `ask:${message.ask}`).trim()
-        return text === "" ? model : answerAsk(message.ask, null, text)
+        const key = `ask:${message.ask}`
+        const draft = resolveFiles(draftOf(model, key).trim(), draftFilesOf(model, key))
+        if (draft.waiting) return $.set(stillSending(model))
+        return draft.text === "" ? model : answerAsk(message.ask, null, draft.text)
       }
       case "SettledAsk": {
         const answeredAsks = Object.fromEntries(
@@ -3408,6 +3450,15 @@ export const App = Html.component({
           .class("hidden")
           .attr("aria-hidden", "true")
           .onMount(PaintChrome({ color: theme.ui.panelBg, scheme: theme.scheme })),
+        // Files pasted or dropped on an ask's answer field (now/answerFiles.ts).
+        h.span
+          .class("hidden")
+          .attr("aria-hidden", "true")
+          .onMount(
+            AnswerPastes({}).pipe(
+              Mount.map(({ field, event }) => AppMessage.PastedAnswerFile({ key: field, event })),
+            ),
+          ),
         model.railOpen ? Rail(h, model, place) : RailStrip(h, model),
         h.main
           .class("main flex min-h-0 min-w-0 flex-1 flex-col")
