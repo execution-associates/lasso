@@ -45,7 +45,15 @@ import { ask } from "./domain/chat.fixtures.ts"
 import { AppMessage } from "./messages.ts"
 import { hasClaudeSession, shownWorld, viewOf } from "./model.ts"
 import { groupMenuTarget } from "./shell/Rail.ts"
-import { agentRoute, AppRoute, botRoute, nowRoute, settingsRoute, threadRoute } from "./routes.ts"
+import {
+  agentRoute,
+  AppRoute,
+  botRoute,
+  nowRoute,
+  parkedRoute,
+  settingsRoute,
+  threadRoute,
+} from "./routes.ts"
 
 const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
   core: "devbox",
@@ -544,6 +552,35 @@ describe("the app", () => {
       )
       s.resolve(ParkTerminal, AppMessage.ParkedTerminal()).resolve(LoadParked, Component.noop)
       s.resolve(ParkTerminal, AppMessage.ParkedTerminal()).resolve(LoadParked, Component.noop)
+    }),
+  )
+
+  it.effect("opening a done agent reads its kept session, with no terminal to ask", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.ChangedRoute({ route: parkedRoute(3) }))
+      assert.deepInclude(
+        s.pending.find((one) => one.command.name === LoadTranscript.name)?.command.args as object,
+        { address: "parked:3", after: "" },
+      )
+      s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "parked:3", absent: false }))
+      // A read that failed is tried again while its page shows.
+      s.send(AppMessage.TickedTranscript())
+      s.expectHas(LoadTranscript)
+      s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "parked:3", absent: true }))
+      s.expectNone()
+    }),
+  )
+
+  it.effect("a page opened on a done agent reads its kept session at once", () =>
+    Effect.gen(function* () {
+      const s = yield* story(parkedRoute(3))
+      assert.deepInclude(
+        s.pending.find((one) => one.command.name === LoadTranscript.name)?.command.args as object,
+        { address: "parked:3", after: "" },
+      )
+      s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "parked:3", absent: true }))
+      s.expectNone()
     }),
   )
 
