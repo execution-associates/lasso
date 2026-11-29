@@ -1,9 +1,9 @@
-// Whether the person has the lasso mod installed as a plugin (from the Execution
-// Associates marketplace, or any marketplace that lists it as `lasso`). When they
-// do, Claude Code loads it in every session and lasso does not also hand it
-// `--plugin-dir`, which would load a second copy. Read from Claude Code's own
-// files, cached for a minute.
-import { readFile } from "node:fs/promises"
+// Whether the person has the lasso mod as a plugin: installed from a marketplace
+// that lists it as `lasso` (the Execution Associates one), or synced from their
+// claude.ai account's plugins. When they do, Claude Code loads it in every
+// session and lasso does not also hand it `--plugin-dir`, which would load a
+// second copy. Read from Claude Code's own files, cached for a minute.
+import { readdir, readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -18,9 +18,22 @@ export interface ModPluginOptions {
 const readJson = async (file: string): Promise<unknown> =>
   JSON.parse(await readFile(file, "utf8").catch(() => "null"))
 
+/** The account's synced plugins (`plugins/synced/<account>/manifest.json`) list one named lasso. */
+async function syncedFromAccount(claudeDir: string): Promise<boolean> {
+  const root = join(claudeDir, "plugins", "synced")
+  for (const account of await readdir(root).catch(() => [] as string[])) {
+    const manifest = (await readJson(join(root, account, "manifest.json")).catch(() => null)) as {
+      plugins?: ReadonlyArray<{ name?: string }>
+    } | null
+    if (manifest?.plugins?.some((one) => one.name === "lasso")) return true
+  }
+  return false
+}
+
 /**
- * True when a `lasso@<marketplace>` plugin is installed at user scope and not
- * turned off in the user's settings (`enabledPlugins` false).
+ * True when a `lasso@<marketplace>` plugin is installed at user scope, or the
+ * account syncs one (`lasso@synced`), and it is not turned off in the user's
+ * settings (`enabledPlugins` false).
  */
 export async function modPluginInstalled(claudeDir: string): Promise<boolean> {
   try {
@@ -32,6 +45,7 @@ export async function modPluginInstalled(claudeDir: string): Promise<boolean> {
         ([key, entries]) => key.startsWith("lasso@") && entries.some((e) => e.scope === "user"),
       )
       .map(([key]) => key)
+    if (await syncedFromAccount(claudeDir)) keys.push("lasso@synced")
     if (keys.length === 0) return false
     const settings = (await readJson(join(claudeDir, "settings.json"))) as {
       enabledPlugins?: Record<string, boolean>
