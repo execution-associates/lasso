@@ -176,6 +176,9 @@ export const AgentView = (
   const changes = tab === "changes"
   const meta = [projectOf(terminal).split(" · ")[0] ?? "", ...(branch ? [branch] : []), machine]
   const wide = mainIsWide(model)
+  // Where a split's terminals go, as AgentWork places them: the icon draws that.
+  const chosen = model.splits[id]?.orientation
+  const beside = !changes && (chosen === undefined ? wide : chosen === "beside")
   // What of the header's group folds into its ⋯ at this width.
   const folded = agentOverflow(model, terminal)
   return h.div.class("view view-work view-agent ground flex h-full min-h-0 flex-col").children(
@@ -229,14 +232,18 @@ export const AgentView = (
         !model.narrow &&
           !folded.includes("split") &&
           Button(h, {
-            kind: "icon",
-            icon: "split",
+            // With terminals open it carries their count like Changes does.
+            kind: kids > 0 ? "secondary" : "icon",
+            icon: beside ? "beside" : "below",
             hook: "toggle split-toggle",
-            ariaLabel: "Split",
-            ...(kids > 0 ? { badge: { text: String(kids) } } : {}),
+            ariaLabel: kids > 0 ? `Split, ${kids} open` : "Split",
+            ...(kids > 0 ? { label: String(kids) } : {}),
           })
             .attr("aria-keyshortcuts", "Meta+D Control+D")
-            .attr("title", "Split · right-click for down")
+            .attr(
+              "title",
+              `Split: a terminal ${beside ? "beside" : "below"} · right-click for more`,
+            )
             .on("click", AppMessage.ClickedSplit({ id }))
             .on(
               "contextmenu",
