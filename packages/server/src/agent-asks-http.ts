@@ -6,6 +6,9 @@
 // `X-Lasso-Title`), never a field the model fills. `/api/agent-asks/:id/wait`,
 // `/api/agent-asks/wait` and `/api/agent-asks/:id/ack` are for
 // `lasso-ask-wait`: the pull beside lasso's own push (ask-delivery.ts).
+// `scripts/lasso-ask` is the same side as a command, for an agent or bot on a
+// harness with no mod (omp, Codex): it names its terminal, posts a form, and
+// lasso reads which session that terminal runs.
 // `/api/agent-asks` and `…/:id/answer|drop|reopen` are the person's (the UI).
 // None of this is an action: the asker comes from the request, which an
 // action never reads (actions.ts `notActions`).
@@ -93,9 +96,41 @@ export async function withSession(asker: Asker, deps: AgentAskDeps): Promise<Ask
   return session ? { ...asker, session } : asker
 }
 
+/**
+ * An ask's fields from a form (`lasso-ask`, a shell's curl, which has no JSON
+ * to write): `option` and `label` repeat, the flags are 1 or 0.
+ */
+export function formAsk(text: string): Record<string, unknown> {
+  const form = new URLSearchParams(text)
+  const out: Record<string, unknown> = {}
+  for (const name of ["question", "why", "dedupe_key"]) {
+    const value = form.get(name)
+    if (value !== null) out[name] = value
+  }
+  if (form.has("option")) out.options = form.getAll("option")
+  if (form.has("label")) out.labels = form.getAll("label")
+  for (const name of ["allow_other", "blocking", "quiet"]) {
+    const value = form.get(name)
+    if (value === null) continue
+    if (!["0", "1", "true", "false"].includes(value)) throw new AskError(`${name} is 1 or 0`)
+    out[name] = value === "1" || value === "true"
+  }
+  const minutes = form.get("expires_in_minutes")
+  if (minutes !== null) {
+    if (minutes.trim() === "" || !Number.isFinite(Number(minutes))) {
+      throw new AskError("expires_in_minutes is a number")
+    }
+    out.expires_in_minutes = Number(minutes)
+  }
+  return out
+}
+
 const body = async (request: Request): Promise<Record<string, unknown>> => {
   const text = await request.text()
   if (text.trim() === "") return {}
+  if ((request.headers.get("content-type") ?? "").includes("application/x-www-form-urlencoded")) {
+    return formAsk(text)
+  }
   const parsed = JSON.parse(text) as unknown
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new AskError("expected a JSON object")
