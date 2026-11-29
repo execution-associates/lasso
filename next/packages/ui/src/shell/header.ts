@@ -20,7 +20,6 @@ export const headerTier = (model: AppModel): HeaderTier =>
 export const agentOverflow = (model: AppModel, terminal: Terminal): ReadonlyArray<string> => {
   const order = [
     ...(typeof model.remote[terminal.address] === "string" ? ["remote"] : []),
-    ...((model.world.changes[terminal.address]?.files.length ?? 0) > 0 ? ["changes"] : []),
     // A phone has no terminal, so nothing to split beside.
     ...(parentOf(terminal) === undefined && !model.narrow ? ["split"] : []),
     ...(parkable(terminal) ? ["park"] : []),

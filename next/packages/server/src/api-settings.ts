@@ -109,7 +109,7 @@ export interface Sidebar {
   readonly open?: boolean
   /** Its width in px. */
   readonly width?: number
-  readonly agentTab?: "files"
+  readonly agentTab?: "files" | "changes"
   readonly botTab?: "threads" | "files"
 }
 
@@ -124,7 +124,7 @@ const keptSidebar = (raw: unknown): Sidebar | undefined => {
     ...(typeof o.width === "number" && Number.isFinite(o.width)
       ? { width: Math.round(Math.min(sidebarWidth.max, Math.max(sidebarWidth.min, o.width))) }
       : {}),
-    ...(o.agentTab === "files" ? { agentTab: "files" as const } : {}),
+    ...(o.agentTab === "files" || o.agentTab === "changes" ? { agentTab: o.agentTab } : {}),
     ...(o.botTab === "threads" || o.botTab === "files" ? { botTab: o.botTab } : {}),
   }
   return Object.keys(kept).length > 0 ? kept : undefined
@@ -461,7 +461,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
           S.Struct({
             open: optional(S.Boolean),
             width: optional(S.Number),
-            agentTab: optional(S.Literals(["files"])),
+            agentTab: optional(S.Literals(["files", "changes"])),
             botTab: optional(S.Literals(["threads", "files"])),
           }),
         ),

@@ -563,8 +563,8 @@ export const BotPage = Html.component({
                 Chose: ({ value }) => BotPageMessage.ChoseTab({ tab: value }),
               },
             }),
-          // The right sidebar (Threads, Files): shown or hidden, as ⌘\\ does.
-          tab === "threads" &&
+          // The sidebar's toggle is the footer's; a phone, with no footer toggle, keeps one here.
+          narrow &&
             hasInbox &&
             Button(h, {
               kind: "icon",

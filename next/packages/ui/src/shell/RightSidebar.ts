@@ -8,7 +8,7 @@ import { Icon, type IconName } from "../icons.ts"
 import { Button } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 
-export type SidebarTab = "files" | "threads"
+export type SidebarTab = "files" | "threads" | "changes"
 
 export const sidebarWidth = { min: 260, max: 960, fallback: 380 } as const
 
@@ -18,8 +18,8 @@ export const clampWidth = (width: number) =>
 export interface SidebarState {
   readonly open: boolean
   readonly width: number
-  readonly agentTab: "files"
-  readonly botTab: SidebarTab
+  readonly agentTab: "files" | "changes"
+  readonly botTab: "threads" | "files"
 }
 
 export const initialSidebar: SidebarState = {
@@ -35,6 +35,8 @@ export interface RightSidebarOptions<M, R = never> {
     readonly id: SidebarTab
     readonly label: string
     readonly icon: IconName
+    /** A count beside the label, such as the files changed. */
+    readonly count?: number
   }>
   readonly active: SidebarTab
   readonly width: number
@@ -113,7 +115,12 @@ export const RightSidebar = <M, R = never>(h: Html.H<M>, o: RightSidebarOptions<
               .attr("role", "tab")
               .attr("aria-selected", tab.id === o.active ? "true" : "false")
               .on("click", o.picked(tab.id))
-              .children(Icon(h, tab.icon), tab.label),
+              .children(
+                Icon(h, tab.icon),
+                tab.label,
+                tab.count !== undefined &&
+                  h.span.class("font-mono text-11 text-muted tabular").children(String(tab.count)),
+              ),
           ),
           h.span.class("flex-1").attr("aria-hidden", "true"),
           Button(h, {

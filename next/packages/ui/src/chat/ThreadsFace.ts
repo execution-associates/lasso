@@ -565,7 +565,12 @@ export const ThreadsFace = Html.component({
         active: h.props.tab,
         width: h.props.width,
         dragging: h.props.dragging,
-        picked: (tab) => ThreadsFaceMessage.SidebarOp({ op: "tab", tab, value: 0 }),
+        picked: (tab) =>
+          ThreadsFaceMessage.SidebarOp({
+            op: "tab",
+            tab: tab === "threads" ? "threads" : "files",
+            value: 0,
+          }),
         close: ThreadsFaceMessage.ClickedToggleThreads(),
         dragStart: ThreadsFaceMessage.SidebarOp({ op: "start", tab: null, value: 0 }),
         dragTo: (width) => ThreadsFaceMessage.SidebarOp({ op: "drag", tab: null, value: width }),

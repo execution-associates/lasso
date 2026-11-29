@@ -825,17 +825,23 @@ const After = (h: Html.H<AppMessage>, id: string, event: ChatEvent, index: numbe
   const files = event.files ?? []
   const added = files.reduce((sum, f) => sum + f.added, 0)
   const removed = files.reduce((sum, f) => sum + f.removed, 0)
-  return h.a
-    .key(`e${index}`)
-    .class(
-      "chat-rollup my-1 inline-flex items-baseline gap-3 self-start border border-faint bg-plate-deep px-3 py-2 text-13 text-ink no-underline hover:border-accent",
-    )
-    .attr("href", href(agentRoute(id, "changes")))
-    .children(
-      h.span.children(`${files.length} ${files.length === 1 ? "file" : "files"} changed`),
-      Counts(h, added, removed, "-"),
-      h.span.class("chat-rollup-open text-12 text-accent").children("Changes"),
-    )
+  return (
+    h.a
+      .key(`e${index}`)
+      .class(
+        "chat-rollup my-1 inline-flex items-baseline gap-3 self-start border border-faint bg-plate-deep px-3 py-2 text-13 text-ink no-underline hover:border-accent",
+      )
+      .attr("href", href(agentRoute(id, "changes")))
+      // Opens the Changes tab of the sidebar beside it (an old link's route does the same).
+      .on("click", AppMessage.PickedSidebarTab({ kind: "agent", tab: "changes" }), {
+        preventDefault: true,
+      })
+      .children(
+        h.span.children(`${files.length} ${files.length === 1 ? "file" : "files"} changed`),
+        Counts(h, added, removed, "-"),
+        h.span.class("chat-rollup-open text-12 text-accent").children("Changes"),
+      )
+  )
 }
 
 /**
