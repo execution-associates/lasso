@@ -466,3 +466,29 @@ test("a start by hand while the supervisor is launching starts the bot once", as
   expect(w.terminals.length).toBe(1)
   expect(w.runs.length).toBe(1)
 })
+
+test("a hold keeps the supervisor from bringing a bot back, without stopping it", async () => {
+  const w = world()
+  w.bots.save(spec)
+  await w.bots.tick()
+  expect(w.runs.length).toBe(1)
+  // Held for an hour (alerts.ts): still running, and not brought back once gone.
+  const until = Math.floor((1_000_000 + 3_600_000) / 1000)
+  w.db
+    .query("UPDATE bots SET hold_until = ?, hold_reason = 'deploy' WHERE name = 'jess'")
+    .run(until)
+  expect(w.bots.get("jess").hold).toEqual({
+    until: new Date(until * 1000).toISOString(),
+    reason: "deploy",
+  })
+  expect(w.terminals.length).toBe(1)
+  w.crash()
+  w.advance(120_000)
+  await w.bots.tick()
+  expect(w.runs.length).toBe(1)
+  // Once it lapses, the supervisor brings it back.
+  w.advance(3_600_000)
+  await w.bots.tick()
+  expect(w.runs.length).toBe(2)
+  expect(w.bots.get("jess").hold).toBeNull()
+})

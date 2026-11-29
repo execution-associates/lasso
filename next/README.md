@@ -260,6 +260,38 @@ All from the environment.
 | `LASSO_BROWSER_CPU`, `LASSO_BROWSER_MEM` | the CPUQuota and MemoryHigh of the systemd user scope each launched browser runs in (default `200%`, `2G`; both empty: no scope)                       |
 | `LASSO_UI_DIR`                           | serve the UI from a folder; a release binary carries it inside                                                                                         |
 
+### Bot alerts
+
+`alerts.ts` (actions in `api-alerts.ts`, Settings › Alerts) is the current
+lasso's liveness alerting (`docs/design/bot-alerts.md` at the repository
+root), judged on the supervisor's five-second tick by the runner lease's
+holder only, with its verdict in `bot_alert_state` for every lasso on the
+database. A bot that should be running (not stopped, not held, kept running
+or running now) is `gone` (no live terminal), `shell` (a terminal where
+Claude Code reports nothing and the channel is silent) or `deaf` (its
+lasso-chat relay has not polled for 75 s, a chat event has waited longer than
+`handle_within`, or one of its `health_checks` fails); `starting` covers 90 s
+after a launch, and `unknown` (herdr-core not connected) pages only after
+three `down_after` windows. Transitions only: `down` after `down_after`
+(120 s), `recovered` after `up_after` (60 s), optional reminders.
+
+A hold (`hold_bot`, `release_bot`; `hold_until`/`hold_reason` on the bot) is a
+deliberate outage and not a stop: the supervisor does not bring the bot back,
+`gone` and `shell` alert nobody and an alerted outage resolves at once, and a
+bot that is up and deaf still alerts. Where alerts go: lasso's own push to the
+admin's devices (kinds `bot_down` and `bot_recovered`, the `push` setting),
+and channels: `webhook` (signed JSON, `X-Lasso-Signature`), `slack` (a Slack
+or Mattermost incoming webhook), `discord`, and `heartbeat`, bound to one bot
+and pinged every `every` seconds while it is up with its `ping_secret` as a
+bearer, so its monitor (Monicron) also goes down when lasso does; it posts
+the reason to `<url>/report` on an outage and pauses the monitor
+(`<url>/pause`, `/resume`) while the bot is stopped or held. A channel's
+secret fields are sealed with AES-256-GCM under `LASSO_STATE_DIR/alert-secrets.key`
+and never returned (`secrets_set` names them); errors are scrubbed of URLs and
+secret values before they are stored or logged. Each bot inherits the default
+channels, chooses its own, or routes nowhere (`set_bot_alerts`). The current
+lasso's email and Telegram channels are not here.
+
 ### The right sidebar
 
 Beside an agent (or a terminal) and a bot: Files, the folder of the agent or of

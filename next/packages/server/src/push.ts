@@ -11,7 +11,14 @@ import type { Fleet, Terminal } from "@lasso/protocol"
 import { parseQuestion } from "@lasso/protocol"
 import type { Chat } from "./chat.ts"
 
-export const pushKinds = ["agent_question", "agent_permission", "bot_ask", "agent_done"] as const
+export const pushKinds = [
+  "agent_question",
+  "agent_permission",
+  "bot_ask",
+  "agent_done",
+  "bot_down",
+  "bot_recovered",
+] as const
 export type PushKind = (typeof pushKinds)[number]
 export type Kinds = Record<PushKind, boolean>
 
@@ -21,6 +28,9 @@ export const defaultKinds: Kinds = {
   agent_permission: true,
   bot_ask: true,
   agent_done: false,
+  // A bot down when it should be running, and back (alerts.ts).
+  bot_down: true,
+  bot_recovered: true,
 }
 
 export interface PushDevice {
@@ -200,7 +210,7 @@ export class AdminPush {
     for (const sub of subs) {
       const result = await this.chat.notifier.webpush.send(sub, JSON.stringify(notice), {
         ttl: kind === "agent_permission" ? 600 : 24 * 60 * 60,
-        urgent: kind !== "agent_done",
+        urgent: kind !== "agent_done" && kind !== "bot_recovered",
       })
       if (result === "sent") sent++
       // Only a push service saying the subscription is gone removes it.

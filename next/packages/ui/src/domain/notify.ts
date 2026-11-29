@@ -2,7 +2,13 @@
 // them, by the ids the server stores: a closed catalog, chosen per device. A choice never hides anything
 // from Now; it only decides what interrupts that device.
 
-export type NotifyKind = "agent_question" | "agent_permission" | "bot_ask" | "agent_done"
+export type NotifyKind =
+  | "agent_question"
+  | "agent_permission"
+  | "bot_ask"
+  | "agent_done"
+  | "bot_down"
+  | "bot_recovered"
 
 export interface KindDef {
   readonly id: NotifyKind
@@ -51,6 +57,20 @@ export const notifyKinds: ReadonlyArray<KindDef> = [
     blurb: "An agent is done. Off by default: Now has it when you look.",
     byDefault: false,
     preview: { title: "exa-site · OG images", body: "Done in 34m · 6 files changed" },
+  },
+  {
+    id: "bot_down",
+    label: "Bot down",
+    blurb: "A bot that should be running is gone, stuck, or not hearing its channel.",
+    byDefault: true,
+    preview: { title: "olivia is deaf", body: "its lasso-chat channel last polled 3m ago" },
+  },
+  {
+    id: "bot_recovered",
+    label: "Bot recovered",
+    blurb: "A bot that was down is back.",
+    byDefault: true,
+    preview: { title: "olivia recovered", body: "Back after 4m." },
   },
 ]
 

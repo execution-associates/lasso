@@ -331,6 +331,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     ["agents", "Agents: repos directories and naming"],
     ["machines", "Machines"],
     ["browsers", "Browsers"],
+    ["alerts", "Alerts: when a bot is down, channels and heartbeats"],
     ["appearance", "Appearance: themes and texture"],
     ["notifications", "Notifications"],
   ]

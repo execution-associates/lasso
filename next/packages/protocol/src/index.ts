@@ -201,6 +201,29 @@ export const Bot = Schema.Struct({
   status: Schema.NullOr(TerminalStatus),
   /** Why its last launch failed, while it has not started since. */
   error: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * A hold (hold_bot): down on purpose, so lasso does not bring it back and
+   * its being gone alerts nobody. Not a stop. `until` null: until released.
+   */
+  hold: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({ until: Schema.NullOr(Schema.String), reason: Schema.NullOr(Schema.String) }),
+    ),
+  ),
+  /**
+   * Its liveness as the runner last judged it: ok, starting, stopped, gone,
+   * shell, deaf or unknown; `down` once that has been alerted.
+   */
+  health: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        state: Schema.String,
+        reason: Schema.NullOr(Schema.String),
+        since: Schema.NullOr(Schema.String),
+        down: Schema.Boolean,
+      }),
+    ),
+  ),
 })
 export type Bot = typeof Bot.Type
 

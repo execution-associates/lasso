@@ -498,7 +498,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_push",
       description:
-        "The admin's Web Push: this lasso's public key, and each device that takes notifications with the kinds it chose (agent_question, agent_permission, bot_ask, agent_done).",
+        "The admin's Web Push: this lasso's public key, and each device that takes notifications with the kinds it chose (agent_question, agent_permission, bot_ask, agent_done, bot_down, bot_recovered).",
       method: "GET",
       path: "push",
       run: async () => {
@@ -523,7 +523,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "set_push_kinds",
       description:
-        "Choose which kinds of notification a device takes, as the whole map: agent_question, agent_permission, bot_ask, agent_done. A kind left out is off.",
+        "Choose which kinds of notification a device takes, as the whole map: agent_question, agent_permission, bot_ask, agent_done, bot_down, bot_recovered. A kind left out is off.",
       method: "PUT",
       path: "push/devices/:id",
       input: S.Struct({ id: S.String, kinds: S.Record(S.String, S.Boolean) }),

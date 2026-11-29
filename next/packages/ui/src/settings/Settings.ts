@@ -5,6 +5,7 @@ import type { AppModel } from "../model.ts"
 import { href, type SettingsSection, settingsRoute } from "../routes.ts"
 import { Bar } from "../ui.ts"
 import { cx } from "../ui/cx.ts"
+import { AlertsSection } from "./AlertsSection.ts"
 import { Appearance } from "./Appearance.ts"
 import { BrowsersSection } from "./BrowsersSection.ts"
 import { MachinesSection } from "./MachinesSection.ts"
@@ -19,6 +20,7 @@ const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: st
   { id: "agents", label: "Agents" },
   { id: "machines", label: "Machines" },
   { id: "browsers", label: "Browsers" },
+  { id: "alerts", label: "Alerts" },
   { id: "notifications", label: "Notifications" },
 ]
 
@@ -70,6 +72,8 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
         props: { bots: world.bots.map((bot) => bot.name) },
         onEmit,
       })
+    case "alerts":
+      return AlertsSection(h, { props: {}, onEmit })
     case "notifications":
       return NotificationsSection(h, { props: { now: model.now }, onEmit })
   }

@@ -23,11 +23,11 @@ const Strip = Html.component({
 const tab = (name: string) => HtmlLocator.role("tab", { name })
 
 describe("Settings › the tab strip", () => {
-  it.effect("six tabs in order, the open one from the route, each linking its own route", () =>
+  it.effect("seven tabs in order, the open one from the route, each linking its own route", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(Strip, { start: "agents" })
       s.expect(HtmlLocator.role("tablist", { name: "Settings sections" })).toHaveText(
-        "AppearanceModelsAgentsMachinesBrowsersNotifications",
+        "AppearanceModelsAgentsMachinesBrowsersAlertsNotifications",
       )
       s.expect(tab("Agents"))
         .toHaveAttribute("aria-selected", "true")

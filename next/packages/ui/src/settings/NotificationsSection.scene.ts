@@ -15,7 +15,14 @@ import {
 } from "./NotificationsSection.ts"
 
 const now = Date.UTC(2026, 10, 28, 12)
-const kinds = { agent_question: true, agent_permission: true, bot_ask: true, agent_done: false }
+const kinds = {
+  agent_question: true,
+  agent_permission: true,
+  bot_ask: true,
+  agent_done: false,
+  bot_down: true,
+  bot_recovered: true,
+}
 const push: PushState = {
   key: true,
   public_key:
@@ -77,7 +84,9 @@ describe("NotificationsSection", () => {
         TestDevice,
         NotificationsSectionMessage.CompletedTest({ name: "Chrome on Mac", reason: null }),
       ).emitted(
-        SettingsSectionEvents.Noticed({ text: "Sent a test notification to Chrome on Mac. If nothing appears, check your system's notification settings for that browser (and Focus or Do Not Disturb)." }),
+        SettingsSectionEvents.Noticed({
+          text: "Sent a test notification to Chrome on Mac. If nothing appears, check your system's notification settings for that browser (and Focus or Do Not Disturb).",
+        }),
       )
       s.click(gridButton("Remove Chrome on Mac")).expectExact(RemoveDevice)
       s.resolve(RemoveDevice, NotificationsSectionMessage.SucceededRemoveDevice({ id: "d2" }))

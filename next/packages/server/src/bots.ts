@@ -37,6 +37,9 @@ interface Row {
   own_mcp_only: number
   profile: string | null
   channels: string
+  /** A hold (alerts.ts): 0 none, -1 until released, else epoch seconds. Not a stop. */
+  hold_until?: number
+  hold_reason?: string | null
 }
 
 /** A bot's environment, its folder's fnox store (`fnox.ts`). */
@@ -81,6 +84,12 @@ export interface Core {
 
 const nameRule = /^[a-z0-9][a-z0-9-]{0,30}$/
 const channelRule = /^[a-z0-9][a-z0-9_-]{0,30}$/
+
+/** Whether a hold keeps the bot down on purpose now. */
+const holding = (row: Row, now: number): boolean => {
+  const until = row.hold_until ?? 0
+  return until === -1 || (until > 0 && until * 1000 > now)
+}
 
 const specOf = (row: Row): BotSpec => ({
   name: row.name,
@@ -157,6 +166,16 @@ export class Bots {
         terminal: terminal?.address ?? null,
         status: terminal?.status ?? null,
         error: terminal ? null : (this.errors.get(row.name) ?? null),
+        hold: holding(row, this.now())
+          ? {
+              until:
+                (row.hold_until ?? 0) > 0
+                  ? new Date((row.hold_until ?? 0) * 1000).toISOString()
+                  : null,
+              reason: row.hold_reason ?? null,
+            }
+          : null,
+        health: this.health(row.name),
       }
     })
   }
@@ -166,6 +185,16 @@ export class Bots {
     const found = this.list().find((one) => one.name === name)
     if (!found) throw new BotError("no such bot", 404)
     return found
+  }
+
+  /** When the supervisor or a start last launched the bot, epoch ms. */
+  launchedAt(name: string): number | undefined {
+    return this.attempts.get(name)?.at
+  }
+
+  /** Why the bot's last launch failed, while it has not started since. */
+  launchError(name: string): string | undefined {
+    return this.errors.get(name)
   }
 
   /** A bot's settings. */
@@ -306,6 +335,8 @@ export class Bots {
       const rows = this.db
         .query<Row, []>("SELECT * FROM bots WHERE autostart = 1 AND held = 0")
         .all()
+        // A held bot (hold_bot) is down on purpose: it is not brought back.
+        .filter((row) => !holding(row, this.now()))
       for (const row of rows) {
         const attempt = this.attempts.get(row.name)
         if (this.terminalOf(row.name, row.machine, fleet)) {
@@ -320,6 +351,27 @@ export class Bots {
       }
     } finally {
       this.ticking = false
+    }
+  }
+
+  // The liveness the runner last saw (alerts.ts), for every lasso's views.
+  private health(name: string): Bot["health"] {
+    try {
+      const st = this.db
+        .query<{ state: string; reason: string; since: string; down: number }, [string]>(
+          "SELECT state, reason, since, down FROM bot_alert_state WHERE bot = ?",
+        )
+        .get(name)
+      return st?.state
+        ? {
+            state: st.state,
+            reason: st.reason || null,
+            since: st.since || null,
+            down: st.down === 1,
+          }
+        : null
+    } catch {
+      return null
     }
   }
 
