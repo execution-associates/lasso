@@ -10,7 +10,6 @@ import {
   LoadBotBrowsers,
   PicturePicker,
   RemovePicture,
-  RemoveBot,
   SaveSettings,
   specWith,
 } from "./Settings.ts"
@@ -100,7 +99,7 @@ describe("a bot's settings", () => {
       }),
   )
 
-  it.effect("Save & restart restarts it; Delete bot… asks once", () =>
+  it.effect("Save & restart restarts it; Delete bot… asks the shell", () =>
     Effect.gen(function* () {
       const s = yield* opened()
       s.change(HtmlLocator.role("combobox", { name: "Thinking effort" }), "low")
@@ -113,10 +112,8 @@ describe("a bot's settings", () => {
         BotSettingsEvents.ChangedBot(),
         BotSettingsEvents.Noticed({ text: "eba saved and restarting" }),
       )
-      s.click(button("Delete bot…")).expectNone()
-      s.click(button("Delete")).expectExact(RemoveBot)
-      s.resolve(RemoveBot, BotSettingsMessage.CompletedDelete({ reason: "refused for the test" }))
-      s.expect(HtmlLocator.role("alert")).toHaveText("refused for the test")
+      // Delete bot… deletes nothing here: the shell asks, in the one dialog the rail's Delete… opens.
+      s.click(button("Delete bot…")).expectNone().emitted(BotSettingsEvents.RequestedDelete())
     }),
   )
 

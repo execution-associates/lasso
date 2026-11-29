@@ -6,19 +6,19 @@
 // Delete bot…, Save & restart and Save, its fields a draft until saved.
 // Today's Talk, Instructions and avatar have nothing behind them here yet,
 // so they are not drawn.
-import { Command, Mount, Router, UiSchema, type View } from "@effect/ui"
+import { Command, Mount, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Bot, BotSpec } from "@lasso/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { JobsFace } from "../chat/JobsFace.ts"
-import { AppRoute, botRoute, botsRoute, href, settingsRoute } from "../routes.ts"
+import { botRoute, href, settingsRoute } from "../routes.ts"
 import { Switch } from "../ui.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Hint } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
-import { deleteBot, restartBot, saveBot, specOf, startBot, stopBot } from "./client.ts"
+import { restartBot, saveBot, specOf, startBot, stopBot } from "./client.ts"
 import { Mark } from "./parts.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
 import { BotConnections } from "./Connections.ts"
@@ -131,9 +131,6 @@ export const BotSettingsMessage = UiSchema.TaggedEnum({
   ClickedSave: { restart: Schema.Boolean },
   CompletedSave: { restart: Schema.Boolean, reason: Schema.NullOr(Schema.String) },
   ClickedDelete: {},
-  ClickedKeep: {},
-  ClickedConfirmDelete: {},
-  CompletedDelete: { reason: Schema.NullOr(Schema.String) },
   ClickedRun: { run: Schema.Literals(["start", "stop", "restart"]) },
   CompletedRun: { text: Schema.String, reason: Schema.NullOr(Schema.String) },
   ClickedConnect: {},
@@ -151,6 +148,8 @@ export const BotSettingsEvents = UiSchema.TaggedEnum({
   ChangedPicture: {},
   ChangedBot: {},
   RequestedConnect: {},
+  /** Delete bot…: the shell asks, in the one dialog the rail's Delete… opens too. */
+  RequestedDelete: {},
 })
 
 export const SaveSettings = Command.make(
@@ -179,16 +178,6 @@ export const RunBot = Command.make(
             : await restartBot(name)
       const said = { start: "Starting", stop: "Stopped", restart: "Restarting" }[run]
       return M.CompletedRun({ text: `${said} ${name}`, reason: done.ok ? null : done.reason })
-    }),
-)
-
-export const RemoveBot = Command.make(
-  "bot/RemoveBot",
-  { args: { name: Schema.String } },
-  ({ name }) =>
-    Effect.promise(async () => {
-      const done = await deleteBot(name)
-      return M.CompletedDelete({ reason: done.ok ? null : done.reason })
     }),
 )
 
@@ -284,7 +273,6 @@ const BotSettingsModel = Schema.Struct({
   /** The draft as last saved, to tell an edit. */
   base: Draft,
   saving: Schema.Boolean,
-  confirming: Schema.Boolean,
   browsers: Schema.NullOr(Schema.Array(Schema.String)),
   error: Schema.NullOr(Schema.String),
 })
@@ -317,13 +305,12 @@ export const BotSettings = Html.component({
       draft,
       base: draft,
       saving: false,
-      confirming: false,
       browsers: null,
       error: null,
     }).run(LoadBotBrowsers.make({ name: $.props.bot.name }))
   },
   update: {
-    PickedTab: ($, { tab }) => $.evolve({ tab, confirming: false }),
+    PickedTab: ($, { tab }) => $.evolve({ tab }),
     Edited: ($, { field, value }) => $.evolve({ draft: (draft) => ({ ...draft, [field]: value }) }),
     ToggledOwnMcp: ($) =>
       $.evolve({ draft: (draft) => ({ ...draft, ownMcpOnly: !draft.ownMcpOnly }) }),
@@ -353,17 +340,7 @@ export const BotSettings = Html.component({
               text: `${$.props.bot.name} saved${restart ? " and restarting" : ""}`,
             }),
           ),
-    ClickedDelete: ($) => $.evolve({ confirming: true }),
-    ClickedKeep: ($) => $.evolve({ confirming: false }),
-    ClickedConfirmDelete: ($) =>
-      $.evolve({ confirming: false }).run(RemoveBot.make({ name: $.props.bot.name })),
-    CompletedDelete: ($, { reason }) =>
-      reason !== null
-        ? $.evolve({ error: reason })
-        : $.run(Router.push(AppRoute, botsRoute).pipe(Command.asNoop)).emit(
-            BotSettingsEvents.ChangedBot(),
-            BotSettingsEvents.Noticed({ text: `Deleted ${$.props.bot.name}; its folder stays` }),
-          ),
+    ClickedDelete: ($) => $.emit(BotSettingsEvents.RequestedDelete()),
     ClickedRun: ($, { run }) => $.run(RunBot.make({ name: $.props.bot.name, run })),
     CompletedRun: ($, { text, reason }) =>
       reason !== null
@@ -722,21 +699,10 @@ export const BotSettings = Html.component({
             "bot-settings-foot flex flex-none flex-wrap items-center gap-2 border-t border-line bg-plate-deep px-3 py-2",
           )
           .children(
-            model.confirming
-              ? h.span
-                  .class("flex flex-wrap items-center gap-2 text-13 text-ink")
-                  .children(
-                    `Delete ${name}? Its folder stays.`,
-                    Button(h, { kind: "primary", label: "Delete" }).on(
-                      "click",
-                      M.ClickedConfirmDelete(),
-                    ),
-                    Button(h, { kind: "quiet", label: "Keep" }).on("click", M.ClickedKeep()),
-                  )
-              : Button(h, { kind: "quiet", label: "Delete bot…", hook: "hover:text-bad" }).on(
-                  "click",
-                  M.ClickedDelete(),
-                ),
+            Button(h, { kind: "danger", label: "Delete bot…", hook: "bot-delete" }).on(
+              "click",
+              M.ClickedDelete(),
+            ),
             h.span.class("ml-auto"),
             dirty && h.span.class("text-12 text-muted").children("Unsaved changes"),
             running &&

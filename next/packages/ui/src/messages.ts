@@ -317,6 +317,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedStopBot: { name: Schema.String },
   ClickedRestartBot: { name: Schema.String },
   ChangedBot: {},
+  /** Delete… on a bot's row menu, or Delete bot… in its Settings: the one dialog asks. */
+  AskedDeleteBot: { name: Schema.String },
+  ConfirmedDeleteBot: { name: Schema.String },
+  CancelledDeleteBot: {},
+  DeletedBot: { name: Schema.String, reason: Schema.NullOr(Schema.String) },
   /** A press on a bot's row (a mouse's anywhere on it, a touch's on its grip): a drag may start. */
   PressedBotRow: { name: Schema.String, inset: Schema.String, y: Schema.Number },
   /** A bot row's box, measured as a drag began. */

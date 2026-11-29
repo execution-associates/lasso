@@ -550,6 +550,17 @@ export const BotAction = Command.make(
     }),
 )
 
+/** The one dialog's Delete: lasso stops the bot if it runs, then forgets it. */
+export const DeleteBot = Command.make(
+  "app/DeleteBot",
+  { args: { name: Schema.String } },
+  ({ name }) =>
+    Effect.promise(async () => {
+      const done = await client.deleteBot(name)
+      return AppMessage.DeletedBot({ name, reason: done.ok ? null : done.reason })
+    }),
+)
+
 export const AnswerAsk = Command.make(
   "app/AnswerAsk",
   {

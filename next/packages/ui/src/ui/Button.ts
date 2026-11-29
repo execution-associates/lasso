@@ -7,7 +7,8 @@ import { Badge, type BadgeTone } from "./Badge.ts"
 import { cx } from "./cx.ts"
 import { Spinner } from "./Spinner.ts"
 
-export type ButtonKind = "primary" | "secondary" | "quiet" | "icon" | "link"
+/** `danger`: a secondary in the bad colour, for what cannot be undone (Delete bot…). */
+export type ButtonKind = "primary" | "secondary" | "danger" | "quiet" | "icon" | "link"
 
 export const buttonClass = (kind: ButtonKind = "secondary", pressed = false) =>
   cx(
@@ -18,6 +19,7 @@ export const buttonClass = (kind: ButtonKind = "secondary", pressed = false) =>
       "border-strong bg-strong px-3 text-surface enabled:hover:border-accent enabled:hover:bg-accent",
     kind === "secondary" &&
       "border-faint px-3 text-ink enabled:hover:border-outline enabled:hover:text-strong",
+    kind === "danger" && "border-bad px-3 text-bad enabled:hover:bg-bad enabled:hover:text-surface",
     kind === "quiet" && "border-transparent px-2 text-muted enabled:hover:text-strong",
     kind === "icon" && "size-control border-faint p-0 text-ink enabled:hover:text-accent",
     kind === "link" &&
