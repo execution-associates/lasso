@@ -52,6 +52,7 @@ export const ASKS_NOTE = [
   "2. Arm Claude Code's Monitor on the `wait_command` it returns, `lasso-ask-wait <ask_id>`: it prints exactly one line once they answer, then exits: `<ask_id> answered <choice> <text>` (choice `-` when they wrote their own words), or `<ask_id> dismissed` / `expired`. For several asks under one label, one Monitor on `lasso-ask-wait --label <label>` keeps running and prints one such line per ask as each is settled (it first prints any already settled; `--new` skips those).",
   "3. Meanwhile go on with other work. When the line arrives, act on the answer (`get_ask` reads it in full). Dismissed means no: leave that thing undone and do not ask it again unless something changes.",
   'Before you end a turn that leaves a decision or a go-ahead with the person, file it as an ask. An offer at the end of a report ("say the word and I will…", "want me to…?") counts: it waits on them, so it is an ask, not a line in the terminal.',
+  "When the person answers an open ask of yours somewhere else (in this terminal, in a chat, by doing the thing themselves), act on that answer and take the ask back with `withdraw_ask` at once, so it leaves their Inbox. They should never have to answer the same thing twice.",
   "`withdraw_ask` takes back an ask you no longer need; `list_my_asks` (label, state) shows yours. Never put secrets in an ask.",
 ].join("\n")
 
