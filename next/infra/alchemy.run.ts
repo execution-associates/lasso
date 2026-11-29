@@ -3,8 +3,10 @@
 // install (the domain, the Cloudflare zone and tunnel, who may sign in) comes
 // from deploy.env (deploy.env.example lists it), never from this file.
 //
-// - Release: builds lasso and drops a versioned release into ../releases,
-//   which the host's lasso-next-release.path installs (deploy/host/).
+// - Release: builds lasso and drops a versioned release into the drop folder
+//   (LASSO_RELEASE_DIR, the host's LASSO_RELEASE_DROP as the sandbox sees it,
+//   outside this checkout), which the host's lasso-next-release.path installs
+//   (deploy/host/).
 // - Cloudflare: the hostname's CNAME to your tunnel and the Access
 //   application in front of it, adopted when they exist and never recreated.
 //   The tunnel's ingress (hostname to lasso's Access listener) is the
@@ -16,7 +18,7 @@
 // for deploying with credentials that cannot create API tokens. Everything in
 // Cloudflare is protected: a plan that would delete or replace one of them,
 // including by leaving it out once it is in the state, fails instead.
-import { join, resolve } from "node:path"
+import { resolve } from "node:path"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import * as Alchemy from "alchemy"
 import { adopt } from "alchemy/AdoptPolicy"
@@ -31,6 +33,15 @@ import { sourceHash } from "./src/tree.ts"
 if (process.env.LASSO_INFRA_READONLY === "1") guardReadOnly()
 
 const next = resolve(import.meta.dirname, "..")
+
+// The drop folder, as the sandbox sees it: scripts/alchemy.sh mounts the
+// host's LASSO_RELEASE_DROP there (isb.release.yaml). Never a folder inside
+// this checkout, which an agent's worktree cleanup could remove.
+const dropDir = (): string => {
+  const dir = process.env.LASSO_RELEASE_DIR
+  if (!dir) throw new Error("LASSO_RELEASE_DIR is not set: run the deploy through scripts/alchemy.sh")
+  return dir
+}
 const withToken = process.env.LASSO_INFRA_TOKEN !== "0"
 
 const required = (name: string): string => {
@@ -127,7 +138,7 @@ export default Alchemy.Stack(
 
     const release = yield* Release("Release", {
       source: next,
-      dropDir: join(next, "releases"),
+      dropDir: dropDir(),
       sourceHash: sourceHash(next),
       env: cf.runtimeToken
         ? {

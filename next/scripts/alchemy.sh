@@ -17,24 +17,49 @@
 # and token) come from deploy.env; see deploy.env.example. Creating the
 # runtime token needs a token with "API Tokens Write" on the account;
 # LASSO_INFRA_TOKEN=0 leaves that token out.
+#
+# The release is written into the drop folder LASSO_RELEASE_DROP (default
+# ~/.local/share/lasso-next-drop), mounted into the sandbox at
+# /home/dev/releases by isb.release.yaml. It is outside this checkout so that
+# removing the checkout never removes the host's releases, and it is not
+# ~/.local/share/lasso-next itself, which the sandbox must never write: the
+# installer copies a release from the drop folder into there and verifies it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/deploy-env.sh
 need LASSO_DOMAIN CLOUDFLARE_ZONE_ID CLOUDFLARE_TUNNEL_ID CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
 export ALCHEMY_STAGE=${ALCHEMY_STAGE:-prod}
+export LASSO_RELEASE_DROP=${LASSO_RELEASE_DROP:-${XDG_DATA_HOME:-$HOME/.local/share}/lasso-next-drop}
+here=$(pwd)
+case $LASSO_RELEASE_DROP in
+  /*) ;;
+  *)
+    echo "LASSO_RELEASE_DROP must be an absolute path" >&2
+    exit 2
+    ;;
+esac
+case ${LASSO_RELEASE_DROP%/}/ in
+  "$here"/* | "${XDG_DATA_HOME:-$HOME/.local/share}/lasso-next/"*)
+    echo "LASSO_RELEASE_DROP must be outside this checkout and outside ~/.local/share/lasso-next" >&2
+    exit 2
+    ;;
+esac
+mkdir -p "$LASSO_RELEASE_DROP"
+# Where the sandbox sees it (isb.release.yaml).
+export LASSO_RELEASE_DIR=/home/dev/releases
 
 pass=()
 for name in ALCHEMY_STAGE LASSO_INFRA_TOKEN LASSO_INFRA_READONLY LASSO_AWAIT_INSTALL \
   LASSO_DOMAIN CLOUDFLARE_ZONE_ID CLOUDFLARE_TUNNEL_ID LASSO_ACCESS_APP_ID LASSO_ADMIN_EMAILS \
   LASSO_ACCESS_APP_NAME LASSO_DNS_COMMENT LASSO_RUNTIME_TOKEN_NAME \
-  CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+  CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID LASSO_RELEASE_DIR; do
   if [[ -n ${!name+x} ]]; then
     export "${name?}"
     pass+=(-e "$name")
   fi
 done
 
-isb up -d >/dev/null
+isb up -f isb.yaml -f isb.release.yaml -d >/dev/null
 isb exec dev -- bash -lc 'cd infra && bun install --frozen-lockfile >/dev/null'
 
 args=("$@")
