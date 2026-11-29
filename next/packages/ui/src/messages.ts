@@ -30,7 +30,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedGo: { route: AppRoute },
   Ticked: { now: Schema.Number },
   ChangedNarrow: { narrow: Schema.Boolean },
-  ChangedWide: { at: Schema.Literals(["1440", "1248"]), on: Schema.Boolean },
+  ChangedWide: { at: Schema.Literals(["1440", "1248", "1024"]), on: Schema.Boolean },
   ChangedVisibility: { visible: Schema.Boolean },
   ToggledRail: {},
   OpenedPalette: {},

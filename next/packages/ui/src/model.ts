@@ -68,6 +68,8 @@ export const AppModel = Schema.Struct({
   /** Whether the viewport is 1440px or 1248px wide: with the rail open or folded, a main area of 1200px. */
   atLeast1440: Schema.Boolean,
   atLeast1248: Schema.Boolean,
+  /** Wider than a tablet: the header's Split puts terminals beside the agent. */
+  atLeast1024: Schema.Boolean,
   /** Whether the page is in view; the shared marks are read again only then. */
   visible: Schema.Boolean,
   palette: Schema.Boolean,

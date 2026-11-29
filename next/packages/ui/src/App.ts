@@ -5,6 +5,7 @@ import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import { type Terminal, themeJsonSchema, themeSchemaPath } from "@lasso/protocol"
 import { Schedule, Schema, Stream } from "effect"
+import { keepHeld } from "./shell/held.ts"
 import { AgentView } from "./agent/Agent.ts"
 import { clampSplit, splitBox, splitDefault, splitDefaultBelow } from "./agent/Splits.ts"
 import { BotPage } from "./bot/Bot.ts"
@@ -539,6 +540,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   railOpen: true,
   atLeast1440: false,
   atLeast1248: false,
+  atLeast1024: true,
   visible: true,
   palette: false,
   menu: null,
@@ -968,7 +970,9 @@ export const App = Html.component({
         return $.set(
           message.at === "1440"
             ? { ...model, atLeast1440: message.on }
-            : { ...model, atLeast1248: message.on },
+            : message.at === "1248"
+              ? { ...model, atLeast1248: message.on }
+              : { ...model, atLeast1024: message.on },
         )
       case "ChangedVisibility": {
         if (!message.visible || model.visible) return $.set({ ...model, visible: message.visible })
@@ -2393,6 +2397,8 @@ export const App = Html.component({
       ),
     HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
     // Remote control is toggled in the session (/rc): its link is read again every five seconds.
+    // A close or park still waiting for its Undo is sent if the page goes first.
+    Subscription.make("held", JSON.stringify(model.held), () => keepHeld(model.held)),
     (placeOf(model.route).kind === "agent" || placeOf(model.route).kind === "bot") &&
       Subscription.make("remote", AppRoute.print(model.route), () =>
         // At once (and again in a second, for a fleet still arriving), then every five seconds.
@@ -2431,6 +2437,9 @@ export const App = Html.component({
       AppMessage.ChangedWide({ at: "1440", on }),
     ),
     HtmlSubscription.onMediaQuery("(min-width: 1248px)", (on) =>
+    HtmlSubscription.onMediaQuery("(min-width: 1024px)", (on) =>
+      AppMessage.ChangedWide({ at: "1024", on }),
+    ),
       AppMessage.ChangedWide({ at: "1248", on }),
     ),
     HtmlSubscription.shortcuts([
