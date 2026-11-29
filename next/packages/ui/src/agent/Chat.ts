@@ -47,7 +47,24 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
             was = now
           }
           scroller.addEventListener("scroll", check, { passive: true })
-          return () => scroller.removeEventListener("scroll", check)
+          // A page too short to fill the view never scrolls: each time the
+          // chat's content changes (a page arrived), look again, and ask anew
+          // while the top is still in reach. The app ignores an ask while a
+          // page is on its way or none is left.
+          let frame = 0
+          const changed = new MutationObserver(() => {
+            cancelAnimationFrame(frame)
+            frame = requestAnimationFrame(() => {
+              was = false
+              check()
+            })
+          })
+          changed.observe(node, { childList: true, subtree: true })
+          return () => {
+            scroller.removeEventListener("scroll", check)
+            changed.disconnect()
+            cancelAnimationFrame(frame)
+          }
         }),
         (stop) => Effect.sync(stop),
       )
