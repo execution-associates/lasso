@@ -117,6 +117,7 @@ import {
 } from "./model.ts"
 import { emptyLive, foldSdkEvents } from "./domain/sdk.ts"
 import { chatOfRecords } from "./domain/transcript.ts"
+import { turnsOf } from "./domain/turns.ts"
 import { transcriptImageSrc } from "./client.ts"
 import { ChatView, chatInput } from "./agent/Chat.ts"
 import { currentQuestion, cardRefs } from "./now/Cards.ts"
@@ -1919,7 +1920,7 @@ export const App = Html.component({
           withWorld({
             transcripts: {
               ...world.transcripts,
-              [message.address]: { ...held, loadingOlder: true },
+              [message.address]: { ...held, loadingOlder: true, chained: 0 },
             },
           }),
         ).run(LoadOlderTranscript.make({ address: message.address, before: held.older }))
@@ -1930,22 +1931,36 @@ export const App = Html.component({
         if (!held || held.older !== message.before) return model
         const records = [...message.records, ...held.records]
         const cwd = world.terminals.find((one) => one.address === message.address)?.cwd ?? null
-        return $.set(
+        const events = chatOfRecords(records, cwd, (ref) =>
+          transcriptImageSrc(message.address, ref),
+        )
+        // A page that only lengthened the oldest turn's folded work shows nothing new:
+        // read on until that turn's start is here (or the file's), at most a dozen pages.
+        const chained = (held.chained ?? 0) + 1
+        const before = message.older
+        const more =
+          !message.failed &&
+          before !== null &&
+          turnsOf(events)[0]?.prompt === undefined &&
+          chained < 12
+        const next = $.set(
           withWorld({
             transcripts: {
               ...world.transcripts,
               [message.address]: {
                 ...held,
                 records,
-                events: chatOfRecords(records, cwd, (ref) =>
-                  transcriptImageSrc(message.address, ref),
-                ),
-                older: message.older,
-                loadingOlder: false,
+                events,
+                older: before,
+                loadingOlder: more,
+                chained,
               },
             },
           }),
         )
+        return more && before !== null
+          ? next.run(LoadOlderTranscript.make({ address: message.address, before }))
+          : next
       }
       // No session in the terminal yet (or none at all): an empty chat, read again on the next tick.
       case "LostTranscript":

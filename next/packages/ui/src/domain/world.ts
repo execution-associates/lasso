@@ -78,6 +78,8 @@ export const Transcript = Schema.Struct({
   older: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** An earlier page is on its way. */
   loadingOlder: Schema.optionalKey(Schema.Boolean),
+  /** Pages read back in a row without a turn's start showing yet; capped, so one gesture never reads the whole file. */
+  chained: Schema.optionalKey(Schema.Number),
 })
 export type Transcript = typeof Transcript.Type
 

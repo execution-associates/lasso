@@ -38,13 +38,12 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           const scroller = node.closest<HTMLElement>(".chat-session") ?? node
-          let was = false
+          // Every scroll while near the top asks, as today's lasso does: a page that
+          // only lengthened a folded turn grew nothing, so no crossing would come.
           const check = () => {
             const left =
               scroller.scrollHeight - scroller.clientHeight - Math.abs(scroller.scrollTop)
-            const now = left < 300
-            if (now && !was) Queue.offerUnsafe(near, true)
-            was = now
+            if (left < 300) Queue.offerUnsafe(near, true)
           }
           scroller.addEventListener("scroll", check, { passive: true })
           // A page too short to fill the view never scrolls: each time the
@@ -54,10 +53,7 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
           let frame = 0
           const changed = new MutationObserver(() => {
             cancelAnimationFrame(frame)
-            frame = requestAnimationFrame(() => {
-              was = false
-              check()
-            })
+            frame = requestAnimationFrame(check)
           })
           changed.observe(node, { childList: true, subtree: true })
           return () => {
@@ -755,9 +751,31 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
               transcript?.older
                 ? h.div
                     .key("earlier")
-                    .class("chat-earlier self-center py-2 text-12 text-muted")
-                    .children(transcript.loadingOlder ? "Loading earlier…" : "Earlier messages")
-                : false,
+                    .class(
+                      "chat-earlier flex items-center justify-center gap-2 self-center py-2 text-12 text-muted",
+                    )
+                    .children(
+                      transcript.loadingOlder === true
+                        ? [
+                            h.span
+                              .class(
+                                "chat-earlier-spin size-3 animate-spin rounded-full border-2 border-muted border-t-transparent",
+                              )
+                              .attr("aria-hidden", "true"),
+                            h.span.attr("role", "status").children("Loading earlier…"),
+                          ]
+                        : Button(h, {
+                            kind: "link",
+                            label: "Load earlier",
+                            hook: "chat-load-earlier",
+                          }).on("click", AppMessage.ReachedChatTop({ address: terminal.address })),
+                    )
+                : transcript?.state === "present" && transcript.records.length > 0
+                  ? h.p
+                      .key("earlier")
+                      .class("chat-start self-center py-2 text-12 text-muted")
+                      .children("Start of conversation")
+                  : false,
               transcript?.state === "absent"
                 ? h.div
                     .class("chat-absent flex flex-col items-start gap-3 py-6")
