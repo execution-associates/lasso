@@ -20,6 +20,7 @@ import { AgentDefaultsStore } from "./agent-defaults.ts"
 import {
   claudeHarness,
   claudeEffortLevels,
+  claudeSchemeArgs,
   ompArgv,
   splitArgs,
   ompEffortLevel,
@@ -378,6 +379,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               "Extra CLI flags for claude or omp, one line, split as a shell would (quotes keep spaces; nothing is expanded), before the prompt.",
           }),
         ),
+        scheme: optional(
+          S.Literals(["light", "dark"]).annotate({
+            description:
+              "The scheme the screen it is created from shows: Claude Code paints with the terminal's own colours for it (light-ansi, dark-ansi), so its dim text reads on a light theme.",
+          }),
+        ),
         attachments: optional(
           S.Array(S.String).annotate({
             description:
@@ -517,7 +524,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...(claudeModel !== "" ? ["--model", claudeModel] : []),
           ...(claudeEffort !== "" ? ["--effort", claudeEffort] : []),
           ...(!omp && !sdk && args.planMode ? ["--permission-mode", "plan"] : []),
+          ...(!omp && !sdk && args.scheme ? claudeSchemeArgs(args.scheme) : []),
         ]
+        if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
         // Kept on the terminal, so a resume runs with the same model and effort.
         if (claudeModel !== "") labels["lasso.model"] = claudeModel
         if (claudeEffort !== "") labels["lasso.effort"] = claudeEffort
@@ -1063,6 +1072,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             "claude",
             ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
             ...(labels["lasso.effort"] ? ["--effort", labels["lasso.effort"]] : []),
+            ...(labels["lasso.scheme"] === "light" || labels["lasso.scheme"] === "dark"
+              ? claudeSchemeArgs(labels["lasso.scheme"])
+              : []),
             ...(session ? ["--resume", session.id] : ["--continue"]),
           ],
           cwd: found.cwd,

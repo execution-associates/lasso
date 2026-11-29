@@ -477,6 +477,8 @@ describe("the app", () => {
         // Auto-titled (Settings' default): the title is only shown here, never sent,
         // so the server names it from its prompt.
         named: false,
+        // Claude Code paints its session for the scheme this screen shows.
+        scheme: "dark",
       })
       s.resolve(StartAgent, AppMessage.FailedStart({ reason: "the prompt is empty" }))
       assert.strictEqual(s.model.creator.problem, "the prompt is empty")

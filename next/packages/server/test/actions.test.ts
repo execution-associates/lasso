@@ -416,6 +416,12 @@ test("an omp agent runs omp as the current lasso does, labelled, with its plan-m
     "--verbose",
     "look\n\nAttachments (absolute paths): /home/u/.lasso/uploads/dropped-files/a.png",
   ])
+  // The scheme it is created in picks Claude Code's ANSI theme for that session only.
+  await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "light" })
+  expect(runs.at(-1)).toMatchObject({
+    argv: ["claude", "--settings", '{"theme":"light-ansi"}', "y"],
+    labels: { "lasso.scheme": "light" },
+  })
   expect(
     (await tool("create_agent", { project: "lasso", prompt: "x", extraArgs: `--x "open` })).text,
   ).toContain("not closed")
