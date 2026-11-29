@@ -358,9 +358,9 @@ export const AskCard = (
         // Dismissed without an answer: the bot is told only once the Undo has run out.
         Button(h, {
           kind: "link",
-          label: "Drop",
+          label: "Dismiss",
           hook: "ask-drop ml-auto",
-          ariaLabel: `Drop ${ask.bot}'s question`,
+          ariaLabel: `Dismiss ${ask.bot}'s question`,
         })
           .attr("aria-keyshortcuts", focused ? "x" : undefined)
           .on("click", AppMessage.DroppedAsk({ ask: ask.id }))

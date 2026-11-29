@@ -86,7 +86,7 @@ describe("AskCard", () => {
     Effect.gen(function* () {
       const shown = ask("a1", 1)
       const s = yield* scene(shown)
-      s.click(button("Drop stub's question")).expectExact(DropAsk)
+      s.click(button("Dismiss stub's question")).expectExact(DropAsk)
       assert.deepStrictEqual(s.pending[0]?.command.args, { id: "a1" })
       const dropped: Ask = { ...shown, state: "dropped", revision: 2, reopen_until: at(61) }
       s.resolve(DropAsk, AskCardMessage.SucceededDropAsk({ ask: dropped })).emitted(
@@ -95,7 +95,7 @@ describe("AskCard", () => {
       // The owner of the asks hands the dropped one back.
       s.props({ ask: dropped, first: false, keyed: false, linked: true })
         .expect(HtmlLocator.role("status"))
-        .toHaveText(/Dropped\..*Undo.*stub: Question a1\?/s)
+        .toHaveText(/Dismissed\..*Undo.*stub: Question a1\?/s)
         .expect(HtmlLocator.role("article"))
         .toBeAbsent()
         .click(button("Undo"))
