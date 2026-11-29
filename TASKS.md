@@ -350,7 +350,7 @@ Everything the owner has asked for that is not finished, with where it stands. A
 - [ ] Signed-in path checked in a browser (the edge shows the Access sign-in; nobody has signed in yet)
 - [x] The release is one file: the built UI is inside the binary
 - [ ] Self-update
-- [ ] Cut over from the current release as the next major version
+- [x] Released as lasso 9.0.0: this implementation is the repository (the Go server, React UI and Mac app removed), CI runs check and test, a v* tag publishes per-platform archives and install.sh. The old lasso.service (8.13.0) still runs on titan until its retirement
 
 ## Chat
 
