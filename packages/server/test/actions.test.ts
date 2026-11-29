@@ -478,12 +478,37 @@ test("an omp agent runs omp as the current lasso does, labelled, with its plan-m
     "--verbose",
     "look\n\nAttachments (absolute paths): /home/u/.lasso/uploads/dropped-files/a.png",
   ])
-  // The scheme it is created in picks Claude Code's ANSI theme for that session only.
-  await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "light" })
-  expect(runs.at(-1)).toMatchObject({
-    argv: ["claude", "--settings", '{"theme":"light-ansi"}', "y"],
-    labels: { "lasso.scheme": "light" },
-  })
+  // The scheme it is created in picks Claude Code's theme for that session only:
+  // on a light one lasso's look, written on its machine (light-ansi, the prompt's border in red).
+  const lookHome = mkdtempSync(join(tmpdir(), "lasso-look-home-"))
+  const look = join(lookHome, ".lasso/next/claude-look")
+  process.env.HOME = lookHome
+  try {
+    await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "light" })
+    expect(runs.at(-1)).toMatchObject({
+      argv: [
+        "claude",
+        "--plugin-dir",
+        look,
+        "--settings",
+        '{"theme":"custom:lasso-look:light"}',
+        "y",
+      ],
+      labels: { "lasso.scheme": "light" },
+    })
+    expect(JSON.parse(readFileSync(join(look, "themes/light.json"), "utf8"))).toEqual({
+      name: "Lasso light",
+      base: "light-ansi",
+      overrides: { promptBorder: "ansi:red", promptBorderShimmer: "ansi:redBright" },
+    })
+    expect(JSON.parse(readFileSync(join(look, ".claude-plugin/plugin.json"), "utf8")).name).toBe(
+      "lasso-look",
+    )
+    await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "dark" })
+    expect(runs.at(-1)?.argv).toEqual(["claude", "--settings", '{"theme":"dark-ansi"}', "y"])
+  } finally {
+    process.env.HOME = was
+  }
   expect(
     (await tool("create_agent", { project: "lasso", prompt: "x", extraArgs: `--x "open` })).text,
   ).toContain("not closed")
