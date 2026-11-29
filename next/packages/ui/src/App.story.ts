@@ -377,7 +377,11 @@ describe("the app", () => {
     Effect.gen(function* () {
       const s = yield* story()
       s.send(AppMessage.ChangedFleet({ fleet: fleetOf(done("t1", 5, { labels: lassos })) }))
-      s.send(AppMessage.ClickedClose({ id: "t1" })).keepPending(Hold)
+      // Close always asks first; nothing goes until it is confirmed.
+      s.send(AppMessage.ClickedClose({ id: "t1" }))
+      assert.strictEqual(s.model.confirm, "t1")
+      assert.strictEqual(shownWorld(s.model).terminals.length, 1)
+      s.send(AppMessage.ConfirmedClose({ id: "t1" })).keepPending(Hold)
       // Gone from the screen at once, with an Undo.
       assert.strictEqual(shownWorld(s.model).terminals.length, 0)
       assert.strictEqual(s.model.notice?.undo.length, 1)
@@ -390,6 +394,7 @@ describe("the app", () => {
       s.expectNone()
 
       s.send(AppMessage.ClickedClose({ id: "t1" }))
+      s.send(AppMessage.ConfirmedClose({ id: "t1" }))
       const again = s.pending.find((run) => run.command.name === Hold.name)!
       s.resolve(Hold, AppMessage.ElapsedHold({ id: (again.command.args as { id: number }).id }))
       s.resolve(

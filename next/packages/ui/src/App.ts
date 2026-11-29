@@ -764,11 +764,8 @@ export const App = Html.component({
       const terminal = agentById(world, id)
       if (!terminal) return $.set({ ...model, confirm: null })
       const kids = childrenOf(world, terminal.address)
-      const changed =
-        (world.changes[terminal.address]?.files.length ?? 0) > 0 &&
-        terminal.labels["lasso.checkout"] !== undefined
-      if ((changed || kids.length > 0) && !confirmed)
-        return $.set({ ...model, confirm: id, menu: null })
+      // Closing always asks first, whatever the agent has beside it.
+      if (!confirmed) return $.set({ ...model, confirm: id, menu: null })
       const closing = children === "close" ? [terminal, ...kids] : [terminal]
       const also =
         kids.length === 0 || children === "keep"
@@ -3152,6 +3149,11 @@ export const App = Html.component({
                           .children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
                         " so nothing is lost.",
                       ),
+                  confirmChanges === 0 &&
+                    confirmKids.length === 0 &&
+                    h.p
+                      .class("confirm-text mt-2 text-13 wrap-anywhere")
+                      .children("Its terminal ends; its conversation stays on disk."),
                   confirmKids.length > 0 &&
                     h.p
                       .class("confirm-text mt-2 text-13 wrap-anywhere")
@@ -3167,7 +3169,13 @@ export const App = Html.component({
                       .class("button button-primary", buttonClass("primary"))
                       .attr("type", "button")
                       .on("click", AppMessage.ConfirmedClose({ id: idOf(confirming) }))
-                      .children(confirmKids.length > 0 ? "Close all" : "Close, keep the worktree"),
+                      .children(
+                        confirmKids.length > 0
+                          ? "Close all"
+                          : confirmChanges > 0
+                            ? "Close, keep the worktree"
+                            : "Close",
+                      ),
                     confirmKids.length > 0 &&
                       h.button
                         .class("button", buttonClass("secondary"))
