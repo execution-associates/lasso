@@ -784,6 +784,10 @@ export const App = Html.component({
         .run(SaveSidebar.make({ sidebar: { open: true, agentTab: "changes" } }))
         .run(replace(agentRoute(first.id)))
     }
+    // A page opened on a done agent reads its kept session at once.
+    if (first.kind === "parked") {
+      return drawn.run(LoadTranscript.make({ address: parkedAddress(first.id), after: "" }))
+    }
     return tag === "Home" || tag === "NotFound" ? drawn.run(replace(nowRoute)) : drawn
   },
   update: ($, message) => {
@@ -1175,6 +1179,14 @@ export const App = Html.component({
                 )
               : opened
           }
+        }
+        // A done agent has no terminal: its kept session is read by its id.
+        if (place.kind === "parked") {
+          const address = parkedAddress(place.id)
+          const transcript = world.transcripts[address]
+          return transcript?.state === "absent"
+            ? $.set(moved)
+            : $.set(moved).run(LoadTranscript.make({ address, after: transcript?.cursor ?? "" }))
         }
         return $.set(moved)
       }
@@ -3229,7 +3241,9 @@ export const App = Html.component({
       HtmlSubscription.onDocument("pointercancel", () => AppMessage.CancelledBotDrag()),
     // The session on screen, read again every two seconds while its chat shows.
     // A bot's thread while the bot works, too: its activity row reads the same session.
+    // A done agent's kept session as well, so a read that failed is tried again.
     (placeOf(model.route).kind === "agent" ||
+      placeOf(model.route).kind === "parked" ||
       botSessionOnScreen(model) !== undefined ||
       busyBotThreadOnScreen(model) !== undefined) &&
       Subscription.make("transcript", "2 seconds", (every) =>

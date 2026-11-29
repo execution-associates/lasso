@@ -42,11 +42,44 @@ export const claudeEffortLevels: ReadonlyArray<string> = ["low", "medium", "high
  * Without it Claude Code paints its own (or a pinned custom) palette, made for
  * a dark ground, and its dim text vanishes on a light one. Never written to the
  * person's ~/.claude settings: it rides this session's --settings alone.
+ *
+ * On a light scheme, with lasso's look written on the agent's machine (`look`,
+ * its folder there), the session paints from the look's theme instead.
  */
-export const claudeSchemeArgs = (scheme: "light" | "dark"): ReadonlyArray<string> => [
-  "--settings",
-  JSON.stringify({ theme: scheme === "light" ? "light-ansi" : "dark-ansi" }),
-]
+export const claudeSchemeArgs = (scheme: "light" | "dark", look?: string): ReadonlyArray<string> =>
+  scheme === "light" && look
+    ? [
+        "--plugin-dir",
+        look,
+        "--settings",
+        JSON.stringify({ theme: `custom:${claudeLook.name}:light` }),
+      ]
+    : ["--settings", JSON.stringify({ theme: scheme === "light" ? "light-ansi" : "dark-ansi" })]
+
+/**
+ * Lasso's look for Claude Code on a light scheme: a plugin holding one theme,
+ * light-ansi with the prompt's border in the terminal's red. light-ansi draws
+ * that border in white, which a light theme keeps as a fill a shade off its
+ * ground (a sent prompt's band is painted with it), and a terminal does not
+ * lift a box-drawing line's contrast as it does text, so the border vanished.
+ * The colours stay references into the terminal's palette, so the look follows
+ * whichever lasso theme is showing.
+ */
+export const claudeLook = {
+  name: "lasso-look",
+  files: {
+    ".claude-plugin/plugin.json": JSON.stringify({
+      name: "lasso-look",
+      version: "1.0.0",
+      description: "Lasso's Claude Code theme for a light scheme.",
+    }),
+    "themes/light.json": JSON.stringify({
+      name: "Lasso light",
+      base: "light-ansi",
+      overrides: { promptBorder: "ansi:red", promptBorderShimmer: "ansi:redBright" },
+    }),
+  },
+} as const
 
 export const claudeHarness: Harness = {
   id: "claude",
