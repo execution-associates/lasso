@@ -23,6 +23,7 @@ import { replyFooter, type ReplyInbox } from "./replies.ts"
 import {
   claudeHarness,
   claudeEffortLevels,
+  claudeLook,
   claudeSchemeArgs,
   ompArgv,
   splitArgs,
@@ -190,6 +191,25 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       throw new ActionError("could not write omp's config overlay")
     }
     return made.stdout.trim()
+  }
+
+  /**
+   * Writes lasso's Claude Code look (harness.ts) on the agent's machine and
+   * answers its folder there; undefined when it could not be written, and the
+   * session then runs on plain light-ansi.
+   */
+  const writeClaudeLook = async (machine: string | null): Promise<string | undefined> => {
+    const files = Object.entries(claudeLook.files)
+    const made = await shellOn(machine, [
+      "sh",
+      "-c",
+      // Each file lands whole (written beside itself, then moved): another agent may be starting from it.
+      'umask 077 && d="$HOME/.lasso/next/claude-look" && mkdir -p "$d/.claude-plugin" "$d/themes" && while [ $# -gt 1 ]; do printf %s "$2" > "$d/$1.$$" && mv -f "$d/$1.$$" "$d/$1" || exit 1; shift 2; done && printf %s "$d"',
+      "sh",
+      ...files.flat(),
+    ]).catch(() => undefined)
+    const folder = made?.code === 0 ? made.stdout.trim() : ""
+    return isAbsolute(folder) ? folder : undefined
   }
 
   /**
@@ -678,7 +698,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...(claudeModel !== "" ? ["--model", claudeModel] : []),
           ...(claudeEffort !== "" ? ["--effort", claudeEffort] : []),
           ...(!omp && !sdk && args.planMode ? ["--permission-mode", "plan"] : []),
-          ...(!omp && !sdk && args.scheme ? claudeSchemeArgs(args.scheme) : []),
+          ...(!omp && !sdk && args.scheme
+            ? claudeSchemeArgs(
+                args.scheme,
+                args.scheme === "light" ? await writeClaudeLook(machine) : undefined,
+              )
+            : []),
         ]
         if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
         // Kept on the terminal, so a resume runs with the same model and effort.
@@ -1370,9 +1395,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             "claude",
             ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
             ...(labels["lasso.effort"] ? ["--effort", labels["lasso.effort"]] : []),
-            ...(labels["lasso.scheme"] === "light" || labels["lasso.scheme"] === "dark"
-              ? claudeSchemeArgs(labels["lasso.scheme"])
-              : []),
+            ...(labels["lasso.scheme"] === "light"
+              ? claudeSchemeArgs("light", await writeClaudeLook(machine))
+              : labels["lasso.scheme"] === "dark"
+                ? claudeSchemeArgs("dark")
+                : []),
             ...(session ? ["--resume", session.id] : ["--continue"]),
             ...handed.claude,
           ],
