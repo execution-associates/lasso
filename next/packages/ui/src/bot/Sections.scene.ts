@@ -176,4 +176,32 @@ describe("Setup sections", () => {
           .toExist()
       }),
   )
+
+  it.effect(
+    "environment: a plain value shows as it is, with no Reveal, and an edit starts from it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(BotEnv, { bot: "fitty", running: true, now: epoch })
+        s.resolve(
+          LoadEnv,
+          BotEnvMessage.SucceededLoadEnv({
+            env: [
+              {
+                name: "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+                secret: false,
+                provider: "plain",
+                value: "500000",
+              },
+            ],
+          }),
+        )
+          .expect(HtmlLocator.role("region", { name: "Environment" }))
+          .toHaveText(/CLAUDE_CODE_AUTO_COMPACT_WINDOW.*500000.*plain/s)
+          .expect(button("Reveal CLAUDE_CODE_AUTO_COMPACT_WINDOW"))
+          .toBeAbsent()
+          .click(button("Edit CLAUDE_CODE_AUTO_COMPACT_WINDOW"))
+          .expect(HtmlLocator.label("Value"))
+          .toHaveValue("500000")
+      }),
+  )
 })

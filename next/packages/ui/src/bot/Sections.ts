@@ -669,10 +669,10 @@ export const BotEnv = Html.component({
         form: {
           original: name,
           name,
-          // A value is never listed, so an edit types it again.
-          value: "",
+          // A secret is never listed, so an edit types it again; a plain value starts as it is.
+          value: known.value ?? "",
           secret: known.secret,
-          show: false,
+          show: !known.secret,
           problem: null,
         },
         error: null,
@@ -838,6 +838,8 @@ export const BotEnv = Html.component({
                 const shown = model.revealed[one.name]
                 const left = shown === undefined ? 0 : shown.at + revealMs - now
                 const visible = shown !== undefined && left > 0
+                // A value that is not secret is listed, and shows as it is.
+                const plain = !one.secret && one.value !== undefined
                 return h.li
                   .key(one.name)
                   .class(
@@ -853,11 +855,11 @@ export const BotEnv = Html.component({
                     h.span
                       .class(
                         "env-value flex-1 font-mono",
-                        visible
+                        plain || visible
                           ? "env-shown min-w-0 text-strong break-all"
                           : "whitespace-nowrap text-muted",
                       )
-                      .children(visible ? shown.value : "••••••"),
+                      .children(plain ? one.value : visible ? shown.value : "••••••"),
                     // The tag and the actions wrap as one, at the right.
                     h.span.class("ml-auto flex flex-none items-center gap-3").children(
                       Tag(
@@ -866,18 +868,19 @@ export const BotEnv = Html.component({
                         one.secret ? { hook: "tag tag-secret", tone: "accent" } : {},
                       ),
                       h.span.class("env-actions flex items-center gap-3").children(
-                        Button(h, {
-                          kind: "link",
-                          label: visible ? `Hide (${Math.ceil(left / 1000)}s)` : "Reveal",
-                          ariaLabel: `${visible ? "Hide" : "Reveal"} ${one.name}`,
-                        })
-                          .attr("title", visible ? undefined : "Shows the value for ten seconds")
-                          .on(
-                            "click",
-                            visible
-                              ? BotEnvMessage.ClickedHide({ name: one.name })
-                              : BotEnvMessage.ClickedReveal({ name: one.name }),
-                          ),
+                        !plain &&
+                          Button(h, {
+                            kind: "link",
+                            label: visible ? `Hide (${Math.ceil(left / 1000)}s)` : "Reveal",
+                            ariaLabel: `${visible ? "Hide" : "Reveal"} ${one.name}`,
+                          })
+                            .attr("title", visible ? undefined : "Shows the value for ten seconds")
+                            .on(
+                              "click",
+                              visible
+                                ? BotEnvMessage.ClickedHide({ name: one.name })
+                                : BotEnvMessage.ClickedReveal({ name: one.name }),
+                            ),
                         Button(h, {
                           kind: "link",
                           label: "Edit",
