@@ -923,7 +923,7 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
               return h.button
                 .key("latest")
                 .class(
-                  "chat-latest absolute bottom-full left-1/2 mb-2 flex h-9 min-w-9 -translate-x-1/2 cursor-pointer items-center justify-center gap-1 rounded-full border border-faint bg-surface-deep px-2 text-12 text-ink shadow-float hover:text-accent max-md:h-11 max-md:min-w-11 motion-safe:animate-in motion-safe:fade-in",
+                  "chat-latest absolute bottom-full left-1/2 mb-2 flex h-8 min-w-8 -translate-x-1/2 cursor-pointer items-center justify-center gap-1 rounded-full border bg-surface-deep px-2 text-12 text-strong hover:text-accent",
                 )
                 .attr("type", "button")
                 .attr("aria-label", "Scroll to latest")
