@@ -1436,6 +1436,19 @@ export const App = Html.component({
           palette: false,
           menu: null,
         })
+      case "OpenedInboxAt": {
+        const at = waiting(shownWorld(model)).findIndex(
+          (one) => one.kind === "ask" && one.ask.id === message.ask,
+        )
+        return $.set({
+          ...model,
+          inbox: true,
+          focusCard: Math.max(0, at),
+          help: false,
+          palette: false,
+          menu: null,
+        })
+      }
       case "ClosedInbox":
         return $.set({ ...model, inbox: false })
       case "MovedInbox":
@@ -2723,6 +2736,7 @@ export const App = Html.component({
                 AppMessage.OpenedMenu({ target: `${folded ? "botf" : "bot"}:${bot.name}`, x, y }),
               ToggledThreads: () => AppMessage.ToggledThreads(),
               SettledAsk: ({ ask }) => AppMessage.SettledAsk({ ask }),
+              OpenedAsk: ({ id }) => AppMessage.OpenedInboxAt({ ask: id }),
               ChangedBot: () => AppMessage.ChangedBot(),
               Noticed: ({ text }) => AppMessage.Noticed({ text }),
               ChangedPicture: () => AppMessage.ChangedPicture({ bot: bot.name }),

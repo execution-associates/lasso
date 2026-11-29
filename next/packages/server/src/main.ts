@@ -23,6 +23,7 @@ import { ModPlugin } from "./modplugin.ts"
 import { serveLlm } from "./llm/gateway.ts"
 import { Lease } from "./lease.ts"
 import { Namer } from "./naming.ts"
+import { ThreadNamer, threadNamingActions } from "./thread-naming.ts"
 import { mcpAdmitted, serveMcp } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { Chat } from "./chat.ts"
@@ -184,6 +185,8 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
   })
 }
 // The chat between people and bots lives in lasso's database.
+// Names new agents, terminals and chat threads (the Naming settings).
+const namer = new Namer({ store, log: (line) => console.log(line) })
 const chat: Chat = new Chat({
   db: store,
   dataDir: stateDir(),
@@ -402,7 +405,7 @@ const deps: ApiDeps = {
     access: frontDoor,
   },
   // New agents and terminals named from their prompt or command.
-  naming: new Namer({ store, log: (line) => console.log(line) }),
+  naming: namer,
   browsers: {
     ...cdpDeps,
     localBase: () => `http://127.0.0.1:${server.port}`,
@@ -415,7 +418,17 @@ const deps: ApiDeps = {
     ? [process.execPath, "sdk-run"]
     : [process.execPath, process.argv[1] ?? "", "sdk-run"],
 }
-const actions = lassoActions(deps)
+// A chat thread named from its first message, as agents are from their prompt.
+const threadNamer = new ThreadNamer({
+  namer,
+  threads: chat.store,
+  log: (line) => console.log(line),
+})
+chat.store.onPersonMessage = (_person, thread) => void threadNamer.afterMessage(thread)
+const actions = [
+  ...lassoActions(deps),
+  ...threadNamingActions(threadNamer, () => chat.adminPersonId()),
+]
 // A bot's own tools at /bot-mcp: botAccess over the same actions.
 const botToolTokens = new BotToolTokens(store)
 const botBase = (name: string): string | undefined => {

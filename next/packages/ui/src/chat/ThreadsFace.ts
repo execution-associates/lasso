@@ -15,6 +15,7 @@ import { AppRoute, botRoute, href, threadRoute } from "../routes.ts"
 import { Mark } from "../bot/parts.ts"
 import { Icon } from "../icons.ts"
 import { InboxCarousel } from "../shell/Inbox.ts"
+import { RowMenu } from "../shell/Menu.ts"
 import { Button } from "../ui/Button.ts"
 import { Loading, Skeleton } from "../ui/Loading.ts"
 import { cx } from "../ui/cx.ts"
@@ -31,6 +32,16 @@ export const ThreadsFaceMessage = UiSchema.TaggedEnum({
   SucceededCreateThread: { thread: Thread },
   FailedCreateThread: { reason: Schema.String },
   ClickedRename: {},
+  /** A thread row's right click, at where it was pressed. */
+  OpenedThreadMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
+  ClosedThreadMenu: {},
+  ChoseThreadMenu: { value: Schema.String },
+  /** A thread row's title double-clicked: renamed in place. */
+  DoubleClickedThread: { id: Schema.String },
+  SucceededNameThread: { thread: Thread },
+  FailedNameThread: { id: Schema.String, reason: Schema.String },
+  /** A compact ask card's question: the shell shows it in the Inbox's carousel. */
+  ClickedAsk: { id: Schema.String },
   UpdatedRename: { value: Schema.String },
   SubmittedRename: {},
   ClickedCancelRename: {},
@@ -55,6 +66,8 @@ export const ThreadsFaceEvents = UiSchema.TaggedEnum({
   SettledAsk: { ask: Ask },
   /** The drawer's Close, its scrim, or a thread picked in it: the shell toggles it. */
   ToggledThreads: {},
+  /** An ask to show whole, in the Inbox's carousel, at that ask. */
+  OpenedAsk: { id: Schema.String },
 })
 
 const decodeThreads = Schema.decodeUnknownSync(ThreadsAnswer)
@@ -111,6 +124,22 @@ export const RenameThread = Command.make(
     }),
 )
 
+/** Lasso's naming model titles the thread from what was said in it ("Name with AI"). */
+export const NameThread = Command.make(
+  "threads/NameThread",
+  { args: { id: Schema.String } },
+  ({ id }) =>
+    Effect.promise(async () => {
+      const answer = await request("POST", `/api/thread-names/${encodeURIComponent(id)}`, {})
+      if (!answer.ok) return ThreadsFaceMessage.FailedNameThread({ id, reason: answer.reason })
+      try {
+        return ThreadsFaceMessage.SucceededNameThread(decodeThread(answer.body))
+      } catch {
+        return ThreadsFaceMessage.FailedNameThread({ id, reason: "lasso's answer made no sense" })
+      }
+    }),
+)
+
 export const ArchiveThread = Command.make(
   "threads/ArchiveThread",
   { args: { id: Schema.String } },
@@ -141,8 +170,20 @@ const ThreadsFaceModel = Schema.Struct({
   /** Each thread's newest message this page has seen: when, and its words. */
   activity: Schema.Record(Schema.String, Schema.Struct({ at: Schema.Number, text: Schema.String })),
   error: Schema.NullOr(Schema.String),
-  /** The open thread's title being changed, or null. */
-  renaming: Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String })),
+  /** A thread's title being changed, in the band over it or in its row, or null. */
+  renaming: Schema.NullOr(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      where: Schema.Literals(["head", "row"]),
+    }),
+  ),
+  /** A thread row's menu, where it was opened; `n` counts openings. */
+  menu: Schema.NullOr(
+    Schema.Struct({ id: Schema.String, x: Schema.Number, y: Schema.Number, n: Schema.Number }),
+  ),
+  /** Threads being named by the naming model. */
+  naming: Schema.Array(Schema.String),
   /** The thread whose archiving waits for a second press. */
   archiving: Schema.NullOr(Schema.String),
   busy: Schema.Boolean,
@@ -196,6 +237,8 @@ export const ThreadsFace = Html.component({
       activity: {},
       error: null,
       renaming: null,
+      menu: null,
+      naming: [],
       archiving: null,
       busy: false,
       askAt: 0,
@@ -220,9 +263,58 @@ export const ThreadsFace = Html.component({
     ClickedRename: ($) => {
       const open = openThreadOf(threadsOf($.model.threads ?? [], $.props.bot, {}), $.props.thread)
       return open
-        ? $.evolve({ renaming: { id: open.id, title: open.title }, archiving: null, error: null })
+        ? $.evolve({
+            renaming: { id: open.id, title: open.title, where: "head" },
+            archiving: null,
+            error: null,
+          })
         : $.model
     },
+    OpenedThreadMenu: ($, { id, x, y }) =>
+      $.evolve({ menu: (menu) => ({ id, x, y, n: (menu?.n ?? 0) + 1 }) }),
+    ClosedThreadMenu: ($) => $.evolve({ menu: null }),
+    ChoseThreadMenu: ($, { value }) => {
+      const id = $.model.menu?.id
+      const thread = (($.model.threads ?? []) as ReadonlyArray<Thread>).find((one) => one.id === id)
+      const closed = $.evolve({ menu: null })
+      if (thread === undefined) return closed
+      if (value === "rename")
+        return closed.evolve({
+          renaming: { id: thread.id, title: thread.title, where: "row" },
+          archiving: null,
+          error: null,
+        })
+      if (value === "name")
+        return $.model.naming.includes(thread.id)
+          ? closed
+          : closed
+              .evolve({ naming: (naming) => [...naming, thread.id], error: null })
+              .run(NameThread.make({ id: thread.id }))
+      if (value === "archive")
+        return $.model.busy
+          ? closed
+          : closed
+              .evolve({ busy: true, archiving: null, error: null })
+              .run(ArchiveThread.make({ id: thread.id }))
+      return closed
+    },
+    DoubleClickedThread: ($, { id }) => {
+      const thread = (($.model.threads ?? []) as ReadonlyArray<Thread>).find((one) => one.id === id)
+      return thread === undefined
+        ? $.model
+        : $.evolve({ renaming: { id, title: thread.title, where: "row" }, archiving: null })
+    },
+    SucceededNameThread: ($, { thread }) =>
+      $.evolve({
+        naming: (naming) => naming.filter((one) => one !== thread.id),
+        threads: (threads) => upsert(threads, thread),
+      }),
+    FailedNameThread: ($, { id, reason }) =>
+      $.evolve({
+        naming: (naming) => naming.filter((one) => one !== id),
+        error: `Not named: ${reason}`,
+      }),
+    ClickedAsk: ($, { id }) => $.emit(ThreadsFaceEvents.OpenedAsk({ id })),
     UpdatedRename: ($, { value }) =>
       $.evolve({
         renaming: (renaming) => (renaming === null ? null : { ...renaming, title: value }),
@@ -247,10 +339,10 @@ export const ThreadsFace = Html.component({
         ? $.model
         : $.evolve({ busy: true, archiving: null, error: null }).run(ArchiveThread.make({ id })),
     // An archived thread leaves the list, and the chat goes back to the bot's session.
-    SucceededArchiveThread: ($, { thread }) =>
-      $.evolve({ busy: false, threads: (threads) => upsert(threads, thread) }).run(
-        go(botRoute($.props.bot)),
-      ),
+    SucceededArchiveThread: ($, { thread }) => {
+      const archived = $.evolve({ busy: false, threads: (threads) => upsert(threads, thread) })
+      return thread.id === $.props.thread ? archived.run(go(botRoute($.props.bot))) : archived
+    },
     FailedArchiveThread: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     ChangedThread: ($, { thread }) => $.evolve({ threads: (threads) => upsert(threads, thread) }),
     ArrivedMessage: ($, { thread, at, text }) =>
@@ -303,7 +395,7 @@ export const ThreadsFace = Html.component({
         .children(model.error)
 
     const head = (thread: Thread) => {
-      if (model.renaming?.id === thread.id) {
+      if (model.renaming?.id === thread.id && model.renaming.where === "head") {
         return h.form
           .class("chat-head chat-head-edit", bandClass, "px-4")
           .on("submit", ThreadsFaceMessage.SubmittedRename(), { preventDefault: true })
@@ -411,6 +503,7 @@ export const ThreadsFace = Html.component({
                             onEmit: {
                               Settled: ({ ask: settled }) =>
                                 ThreadsFaceMessage.SettledAskPane({ ask: settled }),
+                              OpenedAsk: () => undefined,
                             },
                           }),
                         ),
@@ -480,27 +573,57 @@ export const ThreadsFace = Html.component({
               const asked = asking(thread)
               const seen = model.activity[thread.id]
               const on = thread.id === open?.id
+              const naming = model.naming.includes(thread.id)
+              // Renamed in place: Enter saves, Escape puts it back.
+              if (model.renaming?.id === thread.id && model.renaming.where === "row") {
+                return h.li
+                  .key(thread.id)
+                  .class("row thread thread-renaming px-page py-1")
+                  .children(
+                    h.form
+                      .class("flex items-center")
+                      .on("submit", ThreadsFaceMessage.SubmittedRename(), { preventDefault: true })
+                      .children(
+                        h.input
+                          .class(fieldClass("thread-rename flex-1"))
+                          .attr("aria-label", `New title for ${titleOfThread(thread)}`)
+                          .attr("maxlength", "120")
+                          .attr("autofocus", "")
+                          .value(model.renaming.title)
+                          .on("input", ({ value }) => ThreadsFaceMessage.UpdatedRename({ value }))
+                          .on("keydown", ({ key }) =>
+                            key === "Escape" ? ThreadsFaceMessage.ClickedCancelRename() : undefined,
+                          ),
+                      ),
+                  )
+              }
               return Row(h, {
+                context: (x, y) => ThreadsFaceMessage.OpenedThreadMenu({ id: thread.id, x, y }),
                 key: thread.id,
                 href: href(threadRoute(bot, thread.id)),
                 inset: "page",
                 here: on,
                 hook: cx("thread", on && "thread-on", asked !== undefined && "thread-unread"),
                 ...(asked !== undefined ? { mark: Mark(h, "needs-you") } : {}),
-                title: titleOfThread(thread),
+                title: h.span
+                  .on("dblclick", ThreadsFaceMessage.DoubleClickedThread({ id: thread.id }))
+                  .children(titleOfThread(thread)),
                 titleText: titleOfThread(thread),
                 titleTone: on || asked !== undefined ? "strong" : "ink",
                 second: h.span
                   .class("thread-last")
+                  .attr("aria-busy", naming ? "true" : undefined)
                   .children(
-                    asked !== undefined
-                      ? [
-                          h.span.class("thread-asks text-accent").children("Asks you: "),
-                          asked.question,
-                        ]
-                      : seen !== undefined
-                        ? plain(seen.text)
-                        : "",
+                    naming
+                      ? h.span.class("thread-naming text-muted").children("Naming…")
+                      : asked !== undefined
+                        ? [
+                            h.span.class("thread-asks text-accent").children("Asks you: "),
+                            asked.question,
+                          ]
+                        : seen !== undefined
+                          ? plain(seen.text)
+                          : "",
                   ),
                 secondTone: "muted",
                 meta: h.span
@@ -556,6 +679,7 @@ export const ThreadsFace = Html.component({
                               onEmit: {
                                 Settled: ({ ask: settled }) =>
                                   ThreadsFaceMessage.SettledAskPane({ ask: settled }),
+                                OpenedAsk: () => ThreadsFaceMessage.ClickedAsk({ id: ask.id }),
                               },
                             }),
                           ),
@@ -579,6 +703,21 @@ export const ThreadsFace = Html.component({
                   ),
               ),
         ),
+      // A thread row's menu: rename it here, have the naming model name it, or archive it.
+      model.menu !== null &&
+        RowMenu(h, {
+          key: `thread-menu-${model.menu.n}`,
+          x: model.menu.x,
+          y: model.menu.y,
+          label: "Thread",
+          items: [
+            { id: "rename", label: "Rename…", danger: false },
+            { id: "name", label: "Name with AI", danger: false },
+            { id: "archive", label: "Archive", danger: false, apart: true },
+          ],
+          onChose: (value) => ThreadsFaceMessage.ChoseThreadMenu({ value }),
+          onDismissed: ThreadsFaceMessage.ClosedThreadMenu(),
+        }),
     )
   },
 })
