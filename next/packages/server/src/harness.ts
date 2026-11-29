@@ -34,6 +34,18 @@ export const ompFallbackModels = [
 /** Claude Code's thinking efforts (`--effort`), as today's lasso offers them. */
 export const claudeEffortLevels: ReadonlyArray<string> = ["low", "medium", "high", "xhigh", "max"]
 
+/**
+ * Claude Code's theme for one session, by the scheme it is shown in: the ANSI
+ * variants paint with the terminal's own colours, which are the lasso theme's.
+ * Without it Claude Code paints its own (or a pinned custom) palette, made for
+ * a dark ground, and its dim text vanishes on a light one. Never written to the
+ * person's ~/.claude settings: it rides this session's --settings alone.
+ */
+export const claudeSchemeArgs = (scheme: "light" | "dark"): ReadonlyArray<string> => [
+  "--settings",
+  JSON.stringify({ theme: scheme === "light" ? "light-ansi" : "dark-ansi" }),
+]
+
 export const claudeHarness: Harness = {
   id: "claude",
   label: "Claude Code",

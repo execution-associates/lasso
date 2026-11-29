@@ -369,6 +369,8 @@ export const StartAgent = Command.make(
       autoTitle: Schema.NullOr(Schema.Boolean),
       /** Whether title names it on the server; else it is only shown here and the server names it. */
       named: Schema.Boolean,
+      /** The scheme this screen shows: Claude Code paints its session for it. */
+      scheme: Schema.Literals(["light", "dark"]),
       extraArgs: Schema.String,
       attachments: Schema.Array(Schema.String),
     },
@@ -380,6 +382,7 @@ export const StartAgent = Command.make(
       const read = await client.startAgent({
         ...rest,
         ...(named && title !== "" ? { title } : {}),
+        scheme: args.scheme,
         checkout: args.worktree ? "worktree" : "none",
         // Every harness takes its model and thinking effort; empty is its own default.
         ...(harness !== "claude" ? { harness } : {}),

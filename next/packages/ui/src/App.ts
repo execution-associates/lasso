@@ -1716,6 +1716,7 @@ export const App = Html.component({
             planMode: message.planMode,
             autoTitle: message.autoTitle,
             named: message.named,
+            scheme: activeTheme(model).scheme,
             extraArgs: message.extraArgs,
             attachments: message.attachments,
           }),

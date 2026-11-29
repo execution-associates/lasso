@@ -225,6 +225,8 @@ export const startAgent = (body: {
   readonly autoTitle?: boolean
   readonly extraArgs?: string
   readonly attachments?: ReadonlyArray<string>
+  /** The scheme the creating screen shows, for Claude Code's theme. */
+  readonly scheme?: "light" | "dark"
 }) =>
   read(
     Schema.decodeUnknownSync(
