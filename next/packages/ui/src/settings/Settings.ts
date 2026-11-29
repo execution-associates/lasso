@@ -5,7 +5,9 @@ import type { AppModel } from "../model.ts"
 import { href, type SettingsSection, settingsRoute } from "../routes.ts"
 import { Bar } from "../ui.ts"
 import { cx } from "../ui/cx.ts"
+import { PanelStack } from "../ui/Panel.ts"
 import { AlertsSection } from "./AlertsSection.ts"
+import { ClaudeUpdatesPanel } from "./ClaudeUpdatesPanel.ts"
 import { Appearance } from "./Appearance.ts"
 import { BrowsersSection } from "./BrowsersSection.ts"
 import { MachinesSection } from "./MachinesSection.ts"
@@ -73,7 +75,12 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
         onEmit,
       })
     case "alerts":
-      return AlertsSection(h, { props: {}, onEmit })
+      // Bot liveness, then the daily Claude Code updates that restart bots on purpose.
+      return PanelStack(
+        h,
+        AlertsSection(h, { props: {}, onEmit }),
+        ClaudeUpdatesPanel(h, { props: {}, onEmit }),
+      )
     case "notifications":
       return NotificationsSection(h, { props: { now: model.now }, onEmit })
   }

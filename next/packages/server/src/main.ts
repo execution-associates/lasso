@@ -31,6 +31,8 @@ import { serveLlm } from "./llm/gateway.ts"
 import { Lease } from "./lease.ts"
 import { Alerts } from "./alerts.ts"
 import { alertActions } from "./api-alerts.ts"
+import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
+import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { Namer } from "./naming.ts"
 import { ThreadNamer, threadNamingActions } from "./thread-naming.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
@@ -393,6 +395,37 @@ const alerts = new Alerts({
     Promise.resolve(0),
   log: (line) => console.log(line),
 })
+// Daily Claude Code updates (claude-updates.ts): a bot behind its machine's
+// install is restarted onto it at the chosen time, by the runner lease's holder.
+const claudeUpdates = new ClaudeUpdates({
+  db: store,
+  bots: () => bots.list(),
+  restart: (name, session) => bots.restart(name, session),
+  foreground: async (terminal) => {
+    const got = await call<Record<string, unknown>>("terminal.get", { terminal })
+    const record = (got.terminal ?? got) as {
+      foreground?: { pid?: number; name?: string } | null
+    }
+    return record.foreground ?? undefined
+  },
+  exec: async (machine, argv) => {
+    const ran = await call<{ code: number | null; stdout: string }>("machine.exec", {
+      argv,
+      timeout: 30,
+      ...(machine === null ? {} : { on: machine }),
+    })
+    return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
+  },
+  latest: async () => {
+    const answer = await fetch(latestUrl, { signal: AbortSignal.timeout(10_000) })
+    return answer.ok ? (await answer.text()).trim() : undefined
+  },
+  log: (line) => console.log(line),
+})
+setInterval(() => {
+  if (!runner.held() || fleet.client() === undefined) return
+  void claudeUpdates.tick().catch((error: unknown) => console.log(`claude updates: ${error}`))
+}, 60_000)
 // The supervisor: every five seconds, start whatever should be running and
 // judge every bot, in the one process holding the runner lease.
 setInterval(() => {
@@ -544,6 +577,7 @@ const placeOf = (address: string) => {
 const actions: ReadonlyArray<LassoAction> = [
   ...lassoActions(deps),
   ...alertActions(alerts),
+  ...claudeUpdateActions(claudeUpdates),
   ...fileActions({
     files,
     terminalAt: placeOf,
