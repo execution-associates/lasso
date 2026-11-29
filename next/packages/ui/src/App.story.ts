@@ -417,6 +417,57 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("reading back goes on by itself until the oldest turn's start is shown", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(working("t1")) }))
+      const work = (id: string) => ({
+        type: "assistant",
+        message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: "ls" } }] },
+      })
+      s.send(
+        AppMessage.LoadedTranscript({
+          address: "t1",
+          records: [work("c3")],
+          cursor: "s:900",
+          from: "",
+          older: "s:700",
+        }),
+      )
+      s.send(AppMessage.ReachedChatTop({ address: "t1" })).expectExact(LoadOlderTranscript)
+      // A page of more work in the same turn: nothing new to see, so the next is asked for.
+      s.resolve(
+        LoadOlderTranscript,
+        AppMessage.LoadedOlderTranscript({
+          address: "t1",
+          before: "s:700",
+          records: [work("c2")],
+          older: "s:500",
+          failed: false,
+        }),
+      ).expectExact(LoadOlderTranscript)
+      assert.deepStrictEqual(s.pending.at(-1)?.command.args, { address: "t1", before: "s:500" })
+      assert.strictEqual(s.model.world.transcripts.t1?.loadingOlder, true)
+      // The page with the turn's ask: it shows, and reading back stops there.
+      s.resolve(
+        LoadOlderTranscript,
+        AppMessage.LoadedOlderTranscript({
+          address: "t1",
+          before: "s:500",
+          records: [
+            { type: "user", message: { role: "user", content: "Tidy the repo" } },
+            work("c1"),
+          ],
+          older: "s:300",
+          failed: false,
+        }),
+      )
+      s.expectNone()
+      assert.strictEqual(s.model.world.transcripts.t1?.loadingOlder, false)
+      assert.strictEqual(s.model.world.transcripts.t1?.older, "s:300")
+    }),
+  )
+
   it.effect("reads a session page by page into its chat", () =>
     Effect.gen(function* () {
       const s = yield* story()
