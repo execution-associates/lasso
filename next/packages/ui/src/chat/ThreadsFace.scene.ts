@@ -256,4 +256,20 @@ describe("ThreadsFace", () => {
         .toExist()
     }),
   )
+
+  it.effect("the sidebar's asks are this bot's alone; another bot's wait in the Inbox", () =>
+    Effect.gen(function* () {
+      const mine = ask("a1", 5, { bot: "stub", question: "Pay the $42.18 invoice?" })
+      const theirs = ask("a2", 5, { bot: "eba", question: "Redeploy the staging api stack?" })
+      const s = yield* HtmlScene.make(ThreadsFace, {
+        ...props,
+        threadsOpen: true,
+        asks: [mine, theirs],
+      })
+      s.resolve(ListThreads, listed)
+      s.expect(HtmlLocator.role("region", { name: "stub's asks" })).toHaveText(/1 of 1/)
+      s.expect(Locator.text("Redeploy the staging api stack?")).toBeAbsent()
+      s.expectMount(InboxCarousel({ index: 0 }))
+    }),
+  )
 })

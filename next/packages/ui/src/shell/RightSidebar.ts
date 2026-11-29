@@ -1,7 +1,7 @@
 // The right sidebar beside an agent or a bot, as today's lasso has one: a
 // strip of tabs (Files; a bot's Threads), a close in its corner, and a left
-// edge that drags its width. Beside the work from 1024px wide, over it on a
-// tablet, the whole screen on a phone. Its width and tab are lasso's to keep.
+// edge that drags its width. Beside the work (which narrows, never covered)
+// from a tablet up, the whole screen on a phone. Its width and tab are lasso's to keep.
 import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Icon, type IconName } from "../icons.ts"
@@ -59,15 +59,15 @@ export const RightSidebar = <M, R = never>(h: Html.H<M>, o: RightSidebarOptions<
       cx(
         // Its own solid ground (app.css), never the see-through plate.
         "right-sidebar threads relative flex min-h-0 max-w-full flex-none flex-col border-l border-line",
-        // A tablet: over the work at the right; a phone: the whole screen.
-        "max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-20 max-lg:shadow-lg",
-        "max-md:inset-0 max-md:w-full! max-md:border-l-0",
+        // Beside the work from a tablet up (the work narrows); a phone: the whole screen.
+        "max-md:absolute max-md:inset-0 max-md:z-20 max-md:w-full! max-md:max-w-full! max-md:border-l-0",
         o.dragging && "select-none",
         o.shown === false && "hidden",
         o.hook,
       ),
     )
-    .style({ width: `${o.width}px` })
+    // The work beside it keeps at least 320px, whatever width was kept.
+    .style({ width: `${o.width}px`, maxWidth: "calc(100% - 320px)" })
     .attr("aria-label", o.label)
     .children(
       // A 1px edge; its ::before widens the grip to 9px for the pointer.
