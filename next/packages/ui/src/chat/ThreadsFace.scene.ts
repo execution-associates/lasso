@@ -93,6 +93,56 @@ describe("ThreadsFace", () => {
     }),
   )
 
+  it.effect(
+    "in the Terminal view the sidebar docks beside the terminal, and a thread picked is its chat",
+    () =>
+      Effect.gen(function* () {
+        const sidebar = HtmlLocator.role("complementary", { name: "stub's threads" })
+        const s = yield* HtmlScene.make(
+          ThreadsFace,
+          { ...props, view: "terminal" as const, threadsOpen: true },
+          {
+            slots: (h) => ({
+              session: h.p.children("The session transcript"),
+              terminal: h.div.attr("role", "region").attr("aria-label", "terminal").children("$ _"),
+            }),
+          },
+        )
+        // The terminal fills the work and the sidebar sits beside it: no session, no thread.
+        s.resolve(ListThreads, listed)
+          .expect(HtmlLocator.role("region", { name: "terminal" }))
+          .toExist()
+          .expect(HtmlLocator.role("region", { name: "stub's session" }))
+          .toBeAbsent()
+          .expect(sidebar)
+          .toExist()
+          .expect(HtmlLocator.role("tab", { name: "Threads" }))
+          .toHaveAttribute("aria-selected", "true")
+          // A thread is a link to its route, which is the Chat view at that thread.
+          .expect(HtmlLocator.role("link", { name: /Cloudflare invoice/ }))
+          .toHaveAttribute("href", "/bot/stub/threads/t_bills")
+          .expect(HtmlLocator.role("link", { name: /Cloudflare invoice/ }))
+          .toHaveAttribute("aria-current", false)
+          .click(button("Close the sidebar"))
+          .emitted(ThreadsFaceEvents.ToggledThreads())
+        // Closed as the shell keeps it: hidden (still mounted), the terminal has the width.
+        s.props({ ...props, view: "terminal", threadsOpen: false })
+          .expect(sidebar)
+          .toHaveAttribute("class", /\bhidden\b/)
+        // That route: the same face shows the thread, the sidebar open beside it, the list not read again.
+        s.props({ ...props, view: "chat", thread: "t_bills", threadsOpen: true })
+          .expect(HtmlLocator.role("region", { name: "Cloudflare invoice" }))
+          .toExist()
+          .expect(HtmlLocator.role("region", { name: "terminal" }))
+          .toBeAbsent()
+          .expect(sidebar)
+          .toExist()
+          .expect(HtmlLocator.role("link", { name: /Cloudflare invoice/ }))
+          .toHaveAttribute("aria-current", "page")
+        assert.deepStrictEqual(s.pending, [])
+      }),
+  )
+
   it.effect("a newer message on the stream shows as the row's last line", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThreadsFace, { ...props, thread: "t_bills" })

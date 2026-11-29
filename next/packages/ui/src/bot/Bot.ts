@@ -1,4 +1,4 @@
-import { Command, Router, Subscription, UiSchema } from "@effect/ui"
+import { Command, Router, Subscription, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Bot, BotSpec, Terminal } from "@lasso/protocol"
 import { Effect, Schema, Stream } from "effect"
@@ -392,34 +392,45 @@ export const BotPage = Html.component({
               ],
         )
 
+    // The bot's chat, or its terminal, beside the right sidebar (Threads, Files).
+    const threadsFace = (view: "chat" | "terminal") =>
+      // Inferring a slotted child's options against the page's whole message type
+      // runs past TypeScript's instantiation depth (TS2589), as the App's BotPage does.
+      // @ts-expect-error TS2589
+      ThreadsFace(h, {
+        key: name,
+        props: {
+          view,
+          bot: name,
+          thread: h.props.thread,
+          asks,
+          threadsOpen,
+          running,
+          now,
+          width: h.props.sidebarWidth,
+          dragging: h.props.sidebarDrag,
+          tab: h.props.sidebarTab,
+          folder: bot.folder,
+          machine: bot.machine,
+        },
+        slots: {
+          session: view === "chat" ? h.slots.session : false,
+          terminal: view === "terminal" ? terminalWork() : false,
+        },
+        onEmit: {
+          SettledAsk: ({ ask }) => BotPageMessage.SettledAskThreads({ ask }),
+          ToggledThreads: () => BotPageMessage.ToggledThreadsChat(),
+          OpenedImage: ({ src }) => BotPageMessage.OpenedFileImage({ src }),
+          SidebarOp: (op) =>
+            BotPageMessage.SidebarOpThreads({ op: op.op, tab: op.tab, value: op.value }),
+          OpenedAsk: ({ id }) => BotPageMessage.OpenedAskThreads({ id }),
+        },
+      })
+
     const body =
       tab === "threads"
         ? hasInbox
-          ? ThreadsFace(h, {
-              key: name,
-              props: {
-                bot: name,
-                thread: h.props.thread,
-                asks,
-                threadsOpen,
-                running,
-                now,
-                width: h.props.sidebarWidth,
-                dragging: h.props.sidebarDrag,
-                tab: h.props.sidebarTab,
-                folder: bot.folder,
-                machine: bot.machine,
-              },
-              slots: { session: h.slots.session },
-              onEmit: {
-                SettledAsk: ({ ask }) => BotPageMessage.SettledAskThreads({ ask }),
-                ToggledThreads: () => BotPageMessage.ToggledThreadsChat(),
-                OpenedImage: ({ src }) => BotPageMessage.OpenedFileImage({ src }),
-                SidebarOp: (op) =>
-                  BotPageMessage.SidebarOpThreads({ op: op.op, tab: op.tab, value: op.value }),
-                OpenedAsk: ({ id }) => BotPageMessage.OpenedAskThreads({ id }),
-              },
-            })
+          ? threadsFace("chat")
           : model.chat === "unknown"
             ? // Not known yet whether it has an inbox: its session, or the chat's shape waiting.
               h.div
@@ -431,36 +442,38 @@ export const BotPage = Html.component({
         : tab === "jobs" || tab === "setup"
           ? settings()
           : tab === "terminal"
-            ? h.div
-                .class("work bot-terminal relative flex min-h-0 min-w-0 flex-1 bg-plate")
-                .children(
-                  h.props.terminal !== null && running
-                    ? // The xterm fills what the page leaves it, never more: a flex child with no minimum.
-                      h.div
-                        .class("term flex min-h-0 min-w-0 flex-1 cursor-text flex-col bg-stage")
-                        .children(
-                          TerminalPane(h, {
-                            key: h.props.terminal.address,
-                            props: {
-                              address: h.props.terminal.address,
-                              watching: false,
-                              cols: 0,
-                              rows: 0,
-                              ...(h.props.painting === undefined
-                                ? {}
-                                : { painting: h.props.painting }),
-                            },
-                          }),
-                        )
-                    : h.p
-                        .class(emptyClass, "work-empty px-page py-6")
-                        .children(
-                          state === "starting"
-                            ? `${name} is starting. Its terminal shows here once it is up.`
-                            : `${name} is stopped. Start it to see its terminal.`,
-                        ),
-                )
+            ? hasInbox
+              ? // Docked beside the same sidebar as the chat: the terminal narrows and refits.
+                threadsFace("terminal")
+              : h.div
+                  .class("work bot-terminal relative flex min-h-0 min-w-0 flex-1 bg-plate")
+                  .children(terminalWork())
             : settings()
+
+    // The bot's live terminal, or why there is none.
+    function terminalWork(): View.Input<BotPageMessage, never> {
+      return h.props.terminal !== null && running
+        ? // The xterm fills what the page leaves it, never more: a flex child with no minimum.
+          h.div.class("term flex min-h-0 min-w-0 flex-1 cursor-text flex-col bg-stage").children(
+            TerminalPane(h, {
+              key: h.props.terminal.address,
+              props: {
+                address: h.props.terminal.address,
+                watching: false,
+                cols: 0,
+                rows: 0,
+                ...(h.props.painting === undefined ? {} : { painting: h.props.painting }),
+              },
+            }),
+          )
+        : h.p
+            .class(emptyClass, "work-empty px-page py-6")
+            .children(
+              state === "starting"
+                ? `${name} is starting. Its terminal shows here once it is up.`
+                : `${name} is stopped. Start it to see its terminal.`,
+            )
+    }
 
     // Settings, laid out as today's lasso: General, Connections, Jobs, People, Skills,
     // Environment, Launch. /bot/<name>/jobs opens it on Jobs; /setup on General.

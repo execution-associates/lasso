@@ -142,6 +142,37 @@ describe("BotPage", () => {
     }),
   )
 
+  it.effect(
+    "the Terminal view has the same sidebar as the chat: the threads face, its terminal beside it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* page({
+          tab: "terminal",
+          state: "stopped",
+          terminal: null,
+          threadsOpen: true,
+        })
+        // The terminal fills the face's work; the face's sidebar ops reach the shell as the chat's do.
+        s.expect(Locator.text("stub is stopped. Start it to see its terminal."))
+          .toExist()
+          .childEmit(ThreadsFace, "stub", ThreadsFaceEvents.ToggledThreads())
+          .emitted(BotPageEvents.ToggledThreads())
+          .childEmit(
+            ThreadsFace,
+            "stub",
+            ThreadsFaceEvents.SidebarOp({ op: "drag", tab: null, value: 420 }),
+          )
+          .emitted(BotPageEvents.SidebarOp({ op: "drag", tab: null, value: 420 }))
+        // A bot with no inbox has no threads: its terminal alone, as its chat has none.
+        const lone = yield* page(
+          { tab: "terminal", state: "stopped", terminal: null, threadsOpen: true },
+          BotPageMessage.SucceededLoadChatBots({ bots: [] }),
+        )
+        lone.expect(Locator.text("stub is stopped. Start it to see its terminal.")).toExist()
+        assert.throws(() => lone.childEmit(ThreadsFace, "stub", ThreadsFaceEvents.ToggledThreads()))
+      }),
+  )
+
   it.effect("on a phone the tabs leave the header for the ⋯ menu, and the way back is Bots", () =>
     Effect.gen(function* () {
       const s = yield* page({ narrow: true })
