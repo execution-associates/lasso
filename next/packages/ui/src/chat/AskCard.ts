@@ -7,7 +7,7 @@ import { Ask, AskAnswer, timeOf, undoable } from "../domain/chat.ts"
 import { AppRoute, askRoute, href, threadRoute } from "../routes.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Button } from "../ui/Button.ts"
-import { CardActions, CardDetail, CardTitle, cardClass, chipClass } from "../ui/Card.ts"
+import { CardActions, CardDetail, Linked, CardTitle, cardClass, chipClass } from "../ui/Card.ts"
 import { fieldClass } from "../ui/Field.ts"
 
 export const AskCardMessage = UiSchema.TaggedEnum({
@@ -297,7 +297,7 @@ export const AskCard = Html.component({
               .on("click", AskCardMessage.ClickedQuestion())
               .children(ask.question)
           : CardTitle(h, ask.question),
-        !compact && ask.why !== undefined && CardDetail(h, ask.why),
+        !compact && ask.why !== undefined && CardDetail(h, Linked(h, ask.why)),
         // The session's own words about the tool call: shown as text, in a
         // block that renders nothing.
         ...(ask.permission === undefined || compact

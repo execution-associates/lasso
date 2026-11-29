@@ -12,6 +12,7 @@ import { Button } from "../ui/Button.ts"
 import {
   CardActions,
   CardDetail,
+  Linked,
   CardHead,
   CardTitle,
   cardClass,
@@ -334,7 +335,7 @@ export const AskCard = (
         age: elapsed(model.now - Date.parse(ask.created_at)),
       }),
       CardTitle(h, ask.question),
-      ask.why ? CardDetail(h, ask.why) : false,
+      ask.why ? CardDetail(h, Linked(h, ask.why)) : false,
       ask.permission ? Code(h, model, `ask:${ask.id}`, ask.permission.input_preview) : false,
       CardActions(
         h,

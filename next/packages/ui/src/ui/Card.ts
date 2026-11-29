@@ -7,6 +7,8 @@ import type { Html } from "@effect/ui/html"
 import { Tag } from "./Badge.ts"
 import { buttonClass } from "./Button.ts"
 import { cx } from "./cx.ts"
+import { Icon } from "../icons.ts"
+import { isArtifactLink } from "./Prose.ts"
 
 export const cardClass = (focused: boolean, inline = false) =>
   cx(
@@ -69,6 +71,34 @@ export const CardTitle = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
 
 export const CardDetail = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
   h.p.class("card-detail text-13 text-muted").children(text)
+
+// A bare https link in plain text, up to whitespace; closing punctuation stays text.
+const linkRe = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'”’]/g
+
+/**
+ * Plain text with its bare links made real ones (a new tab; a claude.ai
+ * artifact marked as the chat marks it). The rest stays text, never markup.
+ */
+export const Linked = <M>(h: Html.H<M>, text: string) => {
+  const out: Array<string | Html.Element<M, never, any, any, any>> = []
+  let at = 0
+  for (const match of text.matchAll(linkRe)) {
+    const url = match[0]
+    const start = match.index ?? 0
+    if (start > at) out.push(text.slice(at, start))
+    out.push(
+      h.a
+        .class("prose-link wrap-anywhere")
+        .attr("href", url)
+        .attr("target", "_blank")
+        .attr("rel", "noopener noreferrer")
+        .children(isArtifactLink(url) ? [Icon(h, "artifact"), url] : [url]),
+    )
+    at = start + url.length
+  }
+  if (at < text.length) out.push(text.slice(at))
+  return h.span.children(...out)
+}
 
 /** The choices: 28px buttons 8px apart, wrapping. */
 export const CardActions = <M>(h: Html.H<M>, ...kids: View.Children<M, never>) =>
