@@ -660,11 +660,14 @@
   height: auto;
 }
 
-/* In the threads' narrow asks carousel an ask's own-words answer shrinks to
-   the card rather than holding the width it keeps elsewhere. */
-.threads-asks :is(.own, .own-field) {
+/* In the threads' narrow asks carousel an ask's own-words answer takes a
+   line of its own, as wide as the card, rather than the width it keeps elsewhere. */
+.threads-asks .own {
+  flex-basis: 100%;
   min-width: 0;
-  max-width: 100%;
+}
+.threads-asks .own-field {
+  min-width: 0;
 }
 
 /* A bot's session is one scrolling column (ThreadsFace): its chat is not a
