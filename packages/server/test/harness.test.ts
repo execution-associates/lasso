@@ -9,6 +9,7 @@ import {
   ompPresetNames,
   ompPresetOverlay,
   ompRoleModels,
+  parseOmpCatalog,
   splitArgs,
 } from "../src/harness.ts"
 
@@ -159,4 +160,32 @@ test("the overlay text reads back as the same keys, a selector like @task kept a
   const text = ompOverlayText({ ...keys, plan: { enabled: true, defaultOnStartup: true } }, "test")
   expect(text.startsWith("# lasso's omp overlay")).toBe(true)
   expect(Bun.YAML.parse(text)).toEqual({ ...keys, plan: { enabled: true, defaultOnStartup: true } })
+})
+
+test("omp's catalog keeps the chat models that have a selector, in omp's order", () => {
+  const printed = JSON.stringify({
+    models: [
+      {
+        provider: "anthropic",
+        kind: "chat",
+        selector: "anthropic/claude-opus-5-5",
+        name: "Claude Opus 5.5",
+        contextWindow: 1_000_000,
+      },
+      { provider: "openai", kind: "embedding", selector: "openai/text-embedding-4" },
+      { provider: "local", selector: "local/mine" },
+      { provider: "broken", kind: "chat", name: "No selector" },
+    ],
+  })
+  expect(parseOmpCatalog(printed)).toEqual([
+    {
+      selector: "anthropic/claude-opus-5-5",
+      name: "Claude Opus 5.5",
+      provider: "anthropic",
+      contextWindow: 1_000_000,
+    },
+    { selector: "local/mine", name: "", provider: "local", contextWindow: 0 },
+  ])
+  expect(() => parseOmpCatalog("omp: unknown flag --json")).toThrow("did not print JSON")
+  expect(() => parseOmpCatalog("{}")).toThrow("listed no models")
 })

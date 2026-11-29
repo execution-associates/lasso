@@ -13,6 +13,7 @@ import { cx } from "../ui/cx.ts"
 import { FocusAndSelect } from "../ui/HeaderBar.ts"
 import { type DialogParts, Modal } from "../ui/Modal.ts"
 import { Picker as PickerField } from "../ui/Picker.ts"
+import { OmpModelPicker } from "./OmpModelPicker.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { fuzzy } from "../shell/Palette.ts"
 import { pastedFile, uploadPaste } from "../terminal/clipboard.ts"
@@ -119,6 +120,7 @@ export const LoadHarnesses = Command.make(
         ? CreatorMessage.LoadedHarnesses({
             machine,
             models: [...omp.models],
+            aliases: { ...omp.aliases },
             efforts: [...omp.effortLevels],
             presets: [...(omp.presets ?? [])],
           })
@@ -199,6 +201,8 @@ const CreatorModel = Schema.Struct({
   ompEffort: Schema.String,
   /** omp's models on the picked machine (its role aliases first) and its thinking levels. */
   ompModels: Schema.Array(Schema.String),
+  /** What each of that machine's omp roles (@slow) resolves to. */
+  ompAliases: Schema.Record(Schema.String, Schema.String),
   ompEfforts: Schema.Array(Schema.String),
   /** omp's model preset ("" for none: omp's own roles), that machine's presets, and the one picked last. */
   ompPreset: Schema.String,
@@ -275,6 +279,7 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   LoadedHarnesses: {
     machine: Schema.String,
     models: Schema.Array(Schema.String),
+    aliases: Schema.Record(Schema.String, Schema.String),
     efforts: Schema.Array(Schema.String),
     presets: Schema.Array(Schema.String),
   },
@@ -536,6 +541,7 @@ export const Creator = Html.component({
       extraArgs: "",
       attachments: [],
       ompModels: [],
+      ompAliases: {},
       ompEfforts: [],
       ompPreset: "",
       ompPresets: [],
@@ -802,12 +808,13 @@ export const Creator = Html.component({
       $.evolve({ ompEffort: value, touched: touch($.model, "ompEffort") }),
     PickedOmpPreset: ($, { value }) =>
       $.evolve({ ompPreset: value, touched: touch($.model, "ompPreset") }),
-    LoadedHarnesses: ($, { machine, models, efforts, presets }) => {
+    LoadedHarnesses: ($, { machine, models, aliases, efforts, presets }) => {
       const asked = $.model.machine === ($.props.machines[0]?.name ?? "") ? "" : $.model.machine
       return machine !== asked
         ? $.model
         : $.evolve({
             ompModels: [...models],
+            ompAliases: { ...aliases },
             ompEfforts: [...efforts],
             ompPresets: [...presets],
             // Only a preset this machine defines; else omp's own roles.
@@ -1133,35 +1140,54 @@ export const Creator = Html.component({
     const otherValue = "__other__"
     const typed =
       model.otherModel || (model.ompModel !== "" && !modelChoices.includes(model.ompModel))
+    // omp lists every model it can run on the machine, so its Model opens a
+    // dialog over that catalog; Claude's few aliases stay a select.
     const ompModelRow = row(
       "ompModel",
       "Model",
-      h.select
-        .id(h.id("ompModel"))
-        .class(fieldClass())
-        .value(typed ? otherValue : model.ompModel)
-        .on("change", ({ value }) =>
-          CreatorMessage.PickedModel({
-            value: value === otherValue ? "" : value,
-            other: value === otherValue,
-          }),
-        )
-        .children(
-          h.option
-            .key("")
-            .attr("value", "")
-            .selected(!typed && model.ompModel === "")
-            .children("default"),
-          modelChoices.map((one) =>
+      !sdk &&
+        !claude &&
+        OmpModelPicker(h, {
+          key: "omp-model",
+          props: {
+            id: h.id("ompModel"),
+            machine: model.machine === (machines[0]?.name ?? "") ? "" : model.machine,
+            value: model.ompModel,
+            configured: model.ompModels,
+            aliases: model.ompAliases,
+          },
+          onEmit: {
+            Chose: ({ value }) => CreatorMessage.PickedModel({ value, other: false }),
+          },
+        }),
+      (sdk || claude) &&
+        h.select
+          .id(h.id("ompModel"))
+          .class(fieldClass())
+          .value(typed ? otherValue : model.ompModel)
+          .on("change", ({ value }) =>
+            CreatorMessage.PickedModel({
+              value: value === otherValue ? "" : value,
+              other: value === otherValue,
+            }),
+          )
+          .children(
             h.option
-              .key(one)
-              .attr("value", one)
-              .selected(!typed && model.ompModel === one)
-              .children(one),
+              .key("")
+              .attr("value", "")
+              .selected(!typed && model.ompModel === "")
+              .children("default"),
+            modelChoices.map((one) =>
+              h.option
+                .key(one)
+                .attr("value", one)
+                .selected(!typed && model.ompModel === one)
+                .children(one),
+            ),
+            h.option.key(otherValue).attr("value", otherValue).selected(typed).children("Other…"),
           ),
-          h.option.key(otherValue).attr("value", otherValue).selected(typed).children("Other…"),
-        ),
-      typed &&
+      (sdk || claude) &&
+        typed &&
         h.input
           .id(h.id("ompModelOther"))
           .class(fieldClass("creator-model-other mt-2 font-mono"))
@@ -1543,66 +1569,71 @@ export const Creator = Html.component({
           )
           .children(
             h.header
-              .class(
-                "creator-head flex flex-none flex-wrap items-start gap-3 border-b border-line py-3 pr-3 pl-4",
-              )
+              .class("creator-head flex flex-none items-start gap-3 border-b border-line px-4 py-3")
               .children(
                 dialog
                   .title(
+                    // As wide as the close button's side, so the kinds between them sit centred.
                     h.h2.class(
-                      "creator-title flex h-control items-center text-16 font-medium text-strong",
+                      "creator-title flex h-control min-w-0 flex-1 items-center text-16 font-medium text-strong",
                     ),
                   )
                   .children("New"),
                 // Agents (in Git or a scratch folder) are one group; a terminal stands apart.
-                h.div.class("creator-agent-group flex flex-col items-center gap-1").children(
-                  KindToggle(h, {
-                    key: "agent-kind",
-                    props: {
-                      value: terminal ? [] : [kind],
-                      items: [{ value: "git" }, { value: "scratch" }],
-                    },
-                    onEmit: ({ value }) =>
-                      value[0] === "git" || value[0] === "scratch"
-                        ? CreatorMessage.ClickedKind({ kind: value[0] })
-                        : undefined,
-                    view: (toggle) =>
-                      toggle
-                        .root(h.div.class("creator-agent-kinds flex h-control border border-faint"))
-                        .attr("aria-label", "Agent")
-                        .children(
-                          toggle
-                            .item({
-                              element: h.button.class(segment(!terminal && git)),
-                              value: "git",
-                            })
-                            .children("Git", h.kbd.class("max-md:hidden").children("⌘O")),
-                          toggle
-                            .item({
-                              element: h.button.class(segment(!terminal && !git)),
-                              value: "scratch",
-                            })
-                            .children("Scratch", h.kbd.class("max-md:hidden").children("⌘⇧O")),
-                        ),
-                  }),
-                  h.span
-                    .class("creator-agent-caption text-11 text-muted")
-                    .attr("aria-hidden", "true")
-                    .children("Agent"),
+                h.div.class("creator-kinds flex flex-none items-start gap-3").children(
+                  h.div.class("creator-agent-group flex flex-col items-center gap-1").children(
+                    KindToggle(h, {
+                      key: "agent-kind",
+                      props: {
+                        value: terminal ? [] : [kind],
+                        items: [{ value: "git" }, { value: "scratch" }],
+                      },
+                      onEmit: ({ value }) =>
+                        value[0] === "git" || value[0] === "scratch"
+                          ? CreatorMessage.ClickedKind({ kind: value[0] })
+                          : undefined,
+                      view: (toggle) =>
+                        toggle
+                          .root(
+                            h.div.class("creator-agent-kinds flex h-control border border-faint"),
+                          )
+                          .attr("aria-label", "Agent")
+                          .children(
+                            toggle
+                              .item({
+                                element: h.button.class(segment(!terminal && git)),
+                                value: "git",
+                              })
+                              .children("Git", h.kbd.class("max-md:hidden").children("⌘O")),
+                            toggle
+                              .item({
+                                element: h.button.class(segment(!terminal && !git)),
+                                value: "scratch",
+                              })
+                              .children("Scratch", h.kbd.class("max-md:hidden").children("⌘⇧O")),
+                          ),
+                    }),
+                    h.span
+                      .class("creator-agent-caption text-11 text-muted")
+                      .attr("aria-hidden", "true")
+                      .children("Agent"),
+                  ),
+                  h.button
+                    .class(
+                      "creator-terminal flex h-control self-start border border-faint",
+                      segment(terminal),
+                    )
+                    .attr("type", "button")
+                    .attr("aria-pressed", terminal ? "true" : "false")
+                    .on("click", CreatorMessage.ClickedKind({ kind: "terminal" }))
+                    .children("Terminal", h.kbd.class("max-md:hidden").children("⌘I")),
                 ),
-                h.button
-                  .class(
-                    "creator-terminal flex h-control self-start border border-faint",
-                    segment(terminal),
-                  )
-                  .attr("type", "button")
-                  .attr("aria-pressed", terminal ? "true" : "false")
-                  .on("click", CreatorMessage.ClickedKind({ kind: "terminal" }))
-                  .children("Terminal", h.kbd.class("max-md:hidden").children("⌘I")),
-                dialog
-                  .close(h.button.class("ml-auto", buttonClass("icon")))
-                  .attr("aria-label", "Close")
-                  .children(Icon(h, "close")),
+                h.div.class("creator-close flex min-w-0 flex-1 justify-end").children(
+                  dialog
+                    .close(h.button.class(buttonClass("icon")))
+                    .attr("aria-label", "Close")
+                    .children(Icon(h, "close")),
+                ),
               ),
             h.div
               .class(
@@ -1616,6 +1647,12 @@ export const Creator = Html.component({
                 "creator-foot sheet-foot flex flex-none flex-wrap items-center gap-3 border-t border-line px-4 py-3",
               )
               .children(
+                // Why the server refused the last Create, beside the button that was pressed.
+                h.props.refused !== null &&
+                  h.p
+                    .class("creator-refused basis-full text-12 text-bad")
+                    .attr("role", "alert")
+                    .children(`Could not start it: ${h.props.refused}`),
                 // As today's lasso: the machine beside Advanced, Create on the right.
                 !terminal &&
                   h.select

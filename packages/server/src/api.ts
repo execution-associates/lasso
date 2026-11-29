@@ -31,6 +31,8 @@ import {
   ompEffortLevel,
   ompEffortLevels,
   ompHarness,
+  type OmpCatalogModel,
+  parseOmpCatalog,
   ompPlanOverlay,
   ompOverlayText,
   ompPresetOverlay,
@@ -158,6 +160,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const naming = deps.naming ?? new Namer({ store: deps.store, askClaude: null })
   const profiles = new Profiles(deps.store)
   const agentDefaults = new AgentDefaultsStore(deps.store)
+
+  /** Each machine's omp catalog as last read ("" is this machine): the read takes a second or more. */
+  const ompCatalogs = new Map<string, { at: number; models: ReadonlyArray<OmpCatalogModel> }>()
+  const ompCatalogTtl = 5 * 60_000
 
   /** Runs a shell line on a machine (this one when null), its output as text; exit status kept. */
   const shellOn = async (
@@ -938,6 +944,50 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           () => ({ code: 1, stdout: "" }),
         )
         return { harnesses: [claudeHarness, ompHarness(read.code === 0 ? read.stdout : undefined)] }
+      },
+    }),
+    action({
+      name: "list_omp_models",
+      description:
+        "Every chat model a machine's omp can run (omp models --json): each one's selector (create_agent's model), name, provider and context window, in omp's order. Read on that machine in its login shell, and kept for five minutes; refresh reads it again. When omp cannot be read, models is empty and error says why.",
+      method: "GET",
+      path: "omp-models",
+      input: S.Struct({
+        machine: optional(S.String.annotate({ description: "Another machine; absent: this one." })),
+        refresh: optional(
+          S.Union([S.Boolean, S.String]).annotate({
+            description: "true reads omp's list again instead of the kept one.",
+          }),
+        ),
+      }),
+      run: async ({ machine, refresh }) => {
+        const on = machine?.trim() || null
+        if (on !== null && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(on)) {
+          throw new ActionError("no such machine")
+        }
+        const key = on ?? ""
+        const kept = ompCatalogs.get(key)
+        const again = refresh === true || refresh === "true" || refresh === "1"
+        if (!again && kept !== undefined && Date.now() - kept.at < ompCatalogTtl) {
+          return { models: kept.models }
+        }
+        try {
+          const read = await shellOn(on, [
+            "sh",
+            "-c",
+            'exec "${SHELL:-sh}" -lc "omp models --json"',
+          ])
+          if (read.code !== 0) throw new Error("omp models --json failed (is omp installed there?)")
+          const models = parseOmpCatalog(read.stdout)
+          ompCatalogs.set(key, { at: Date.now(), models })
+          return { models }
+        } catch (error) {
+          // Not kept: the next read tries again. The dialog still takes a typed selector.
+          return {
+            models: [],
+            error: error instanceof Error ? error.message : "omp did not answer",
+          }
+        }
       },
     }),
     action({
