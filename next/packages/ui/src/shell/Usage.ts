@@ -286,16 +286,15 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
         // Claude Code's quotas, then the API's credits; a server that cannot read them shows a dash.
         ...providers(model).map((one) => Provider(h, one, model.now, model.tip)),
       ),
-      h.div
-        .class("usage-end flex flex-none items-center gap-4")
-        .children(
-          model.world.fleetLoaded &&
-            !model.world.connected &&
-            h.span
-              .class("usage-down text-bad")
-              .attr("role", "status")
-              .children("herdr-core is not connected"),
-          InboxButton(h, needsCount(model.world)),
-          SidebarToggle(h, model),
-        ),
+      h.div.class("usage-end flex flex-none items-center gap-4").children(
+        model.world.fleetLoaded &&
+          !model.world.connected &&
+          h.span
+            .class("usage-down text-bad")
+            .attr("role", "status")
+            .children("herdr-core is not connected"),
+        // The Inbox lives in the rail's foot; a phone has no rail, so it stays here there.
+        model.narrow && InboxButton(h, needsCount(model.world)),
+        SidebarToggle(h, model),
+      ),
     )
