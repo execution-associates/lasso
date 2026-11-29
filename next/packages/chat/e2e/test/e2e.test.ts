@@ -194,6 +194,24 @@ describe("the channel, end to end", () => {
     expect(first.meta.person).toBe("Bob")
   })
 
+  /**
+   * A message's state once its channel has acked it: a channel acks a moment
+   * after it hands an event over, so this waits on that, never a fixed sleep.
+   */
+  const acked = async (thread: string, id: string, within = 15_000) => {
+    const deadline = Date.now() + within
+    let state = ""
+    while (Date.now() < deadline) {
+      const page = await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)
+      state =
+        (page.json.messages as Array<{ id: string; state: string }>).find((one) => one.id === id)
+          ?.state ?? ""
+      if (state === "delivered") break
+      await Bun.sleep(25)
+    }
+    return state
+  }
+
   test("an event claimed but never acked is delivered again after the channel restarts", async () => {
     const thread = await w.mainThread(w.annToken, "jess")
     const sent = await w.send(w.annToken, thread, "did this survive?")
@@ -207,32 +225,29 @@ describe("the channel, end to end", () => {
     expect(again.meta.event_id).toBe(String(lost?.id))
     expect(again.meta.reply_token).not.toBe(lost?.meta.reply_token as string)
 
-    // Delivered, acked: a third channel process is handed nothing.
+    // Delivered, acked: a third channel process is handed nothing. The channel
+    // acks a moment after it hands the event over, so wait for that ack while it
+    // is still alive: closed first, an unacked event rightly goes back to queued.
+    expect(await acked(thread, sent.id)).toBe("delivered")
     await c.close()
     channels.length = 0
-    // The ack lands a moment after the event is handed over: wait for it, don't race it.
-    let state = ""
-    for (let tries = 0; tries < 50 && state !== "delivered"; tries += 1) {
-      const page = await h.call(w.annToken, "GET", `/v1/threads/${thread}/messages`)
-      state = page.json.messages[0].state
-      if (state !== "delivered") await Bun.sleep(40)
-    }
-    expect(state).toBe("delivered")
     expect(await h.claim(w.jess.token, "a-third-channel")).toBeNull()
-  })
+  }, 20_000)
 
   test("a channel killed mid-session leaves nothing lost: its successor picks up", async () => {
     const first = await channel()
     const thread = await w.mainThread(w.annToken, "jess")
-    await w.send(w.annToken, thread, "one")
+    const one = await w.send(w.annToken, thread, "one")
     expect((await first.next()).content).toBe("one")
+    // Its ack lands a moment after the hand-over: closed before it, "one" would rightly come again.
+    expect(await acked(thread, one.id)).toBe("delivered")
     await first.close()
     channels.length = 0
 
     await w.send(w.annToken, thread, "two")
     const second = await channel()
     expect((await second.next()).content).toBe("two")
-  })
+  }, 20_000)
 
   test("ask, the answer as an event, ask_resolve, ask_withdraw and thread_read", async () => {
     const c = await channel()
