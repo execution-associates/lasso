@@ -9,7 +9,7 @@ It does these things:
 - **Skills before the first reply, on gateway models.** A main-loop prompt for a model that is not Anthropic's carries one extra line of system prompt asking it to load the skills that cover a task before replying.
 - **Closing itself.** `close_self` (one of the session's own tools, so an MCP server named lasso cannot hide it) ends the session's own agent through lasso, as `close_agent` does (its terminal, `$HC_TERMINAL_ID`, and the worktree rules). With no lasso to answer, `hc run --bg --no-parent --rm sh -c 'hc kill "$1"; hc rm "$1"' sh "$HC_TERMINAL_ID"` in a shell does the same: from a terminal of its own, because killing the agent's own terminal ends the shell that would run the `hc rm`.
 
-- **Asking the person.** `ask_user`, `get_ask`, `withdraw_ask` and `list_my_asks` are the session's own tools (added through `tool.list`, like `close_self`): an ask lands in lasso's Inbox and on Now with the session's title, a link to it and its `labels`, and pushes to the person's phone unless `quiet`. The asker is the session's `$HC_TERMINAL_ID` and session id, sent as headers, never an argument. The answer is waited for with Claude Code's Monitor on `lasso-ask-wait <ask_id>` (one line, `<ask_id> answered <choice> <text>` or `<ask_id> dismissed|expired|withdrawn`, then it exits) or `lasso-ask-wait --label <label> [--new]` (one line per settled ask of this agent with that label, and it keeps running). Every session's system prompt gets a section on this, `lasso:asks` (asks.ts).
+- **Asking the person.** `ask_user`, `get_ask`, `withdraw_ask` and `list_my_asks` are the session's own tools (added through `tool.list`, like `close_self`): an ask lands in lasso's Inbox and on Now with the session's title, a link to it and its `labels`, and pushes to the person's phone unless `quiet`. The asker is the session's `$HC_TERMINAL_ID` and session id, sent as headers, never an argument. The answer is waited for with Claude Code's Monitor on `lasso-ask-wait <ask_id>` (one line, `<ask_id> answered <choice> <text>` or `<ask_id> dismissed|expired|withdrawn`, then it exits) or `lasso-ask-wait --label <label> [--new]` (one line per settled ask of this agent with that label, and it keeps running). Every session's system prompt gets a section on this, `lasso:asks` (asks.ts). A session started with `LASSO_ASKS_QUIET=1` files every ask without a push.
 - **Claude Code's dialogs in the Inbox.** While AskUserQuestion is up, each question is an ask labelled `question` too; the first answer wins: answered in lasso, the dialog closes and the answers are the tool's result (no keys typed, so it works outside herdr-core's terminals too); answered in the terminal, the asks are withdrawn. A multi-select or a number question stays in the terminal alone. The Inbox shows the ask in place of the terminal's own dialog card. A permission prompt in a session outside herdr-core's terminals is an ask lasso only shows (`permission`, "answer it in the terminal"), withdrawn when the session moves on; in a herdr-core terminal lasso shows and answers the prompt from the terminal's status, so nothing is filed. The prompt hook (`tool.check`) only reads the engine's verdict and never changes it; no PermissionRequest hook is registered.
 
 **It does nothing outside lasso.** It acts only in a session lasso started (lasso sets `LASSO_SESSION=1`, and `LASSO_GATEWAY_URL` when it names its gateway) or on the machine lasso runs on, where lasso answers on its loopback (one request at session start). Anywhere else it reads no file, registers nothing and sends nothing. The channel tools rule above applies only where lasso's channel tools exist.
@@ -24,6 +24,15 @@ From the Execution Associates marketplace, in Claude Code:
 ```
 
 or in claude.ai: Plugins › Add › Add marketplace › Add from a repository, `execution-associates/claude-plugins`, then install lasso. Lasso also loads this folder into the agents it starts (`--plugin-dir`) when the plugin is not installed.
+
+On lasso-next's own machine, `scripts/deploy.sh` makes the deployed copy a marketplace of one plugin, `lasso@lasso-next` (`~/.local/share/lasso-next/mod`, read in place, so each deploy updates it). Installed at user scope, every Claude Code session there has the mod, and lasso stops passing `--plugin-dir`:
+
+```
+claude plugin marketplace add ~/.local/share/lasso-next/mod
+claude plugin install lasso@lasso-next --scope user
+```
+
+`claude plugin uninstall lasso@lasso-next` and `claude plugin marketplace remove lasso-next` take it out again.
 
 A model profile is not the mod's. Lasso gives an agent or bot it starts on a profile that profile's environment variables (`ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` and the rest), and a session on no profile is plain `claude`.
 
