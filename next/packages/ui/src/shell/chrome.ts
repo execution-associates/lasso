@@ -11,13 +11,19 @@ const paint = (color: string, scheme: string) => {
   root.style.backgroundColor = color
   root.style.colorScheme = scheme
   document.body.style.backgroundColor = color
-  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
-  if (!meta) {
-    meta = document.createElement("meta")
+  // The server's page carries one theme-color per scheme (server chrome.ts);
+  // the theme on screen now is the one to show, whatever the scheme.
+  const metas = [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')]
+  if (metas.length === 0) {
+    const meta = document.createElement("meta")
     meta.name = "theme-color"
     document.head.append(meta)
+    metas.push(meta)
   }
-  meta.content = color
+  for (const meta of metas) {
+    meta.removeAttribute("media")
+    meta.content = color
+  }
 }
 
 export const PaintChrome = Mount.makeStream(

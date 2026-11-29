@@ -36,6 +36,7 @@ import { resolveRef } from "./secrets.ts"
 import { openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
 import { embedded } from "./ui.generated.ts"
+import { chromeColours, withChrome } from "./chrome.ts"
 import { Usage } from "./usage.ts"
 import type { HcClient } from "./hc.ts"
 import type { ServerWebSocket } from "bun"
@@ -96,18 +97,29 @@ function fleetStream(request: Request): Response {
   })
 }
 
+/** The app's page, with the kept theme's colours in its head (chrome.ts). */
+const appPage = async (file: ReturnType<typeof Bun.file>): Promise<Response> =>
+  new Response(withChrome(await file.text(), chromeColours(store)), {
+    headers: { "content-type": "text/html;charset=utf-8", "cache-control": "no-cache" },
+  })
+
 async function staticFile(pathname: string): Promise<Response> {
   // A release binary carries the UI inside it.
   if (Object.keys(embedded).length > 0) {
-    const file = embedded[pathname === "/" ? "/index.html" : pathname] ?? embedded["/index.html"]
-    return file ? new Response(Bun.file(file)) : new Response("not found", { status: 404 })
+    const known = embedded[pathname === "/" ? "/index.html" : pathname]
+    if (known && pathname !== "/" && pathname !== "/index.html")
+      return new Response(Bun.file(known))
+    const index = embedded["/index.html"]
+    return index ? appPage(Bun.file(index)) : new Response("not found", { status: 404 })
   }
   const clean = normalize(pathname).replace(/^(\.\.[/\\])+/, "")
-  const file = Bun.file(join(uiDir, clean === "/" ? "index.html" : clean))
-  if (await file.exists()) return new Response(file)
+  if (clean !== "/" && clean !== "/index.html") {
+    const file = Bun.file(join(uiDir, clean))
+    if (await file.exists()) return new Response(file)
+  }
   // The UI routes on the client, so an unknown path is the app.
   const index = Bun.file(join(uiDir, "index.html"))
-  if (await index.exists()) return new Response(index)
+  if (await index.exists()) return appPage(index)
   return new Response("the UI is not built", { status: 404 })
 }
 
