@@ -152,7 +152,7 @@ export const executionAssociates: ThemeDef = {
   },
   fonts: lassoFonts,
   texture: "subtle",
-  backdrop: "01-golden-hour",
+  backdrop: "02-night",
   dim: 0.7,
   wallpapers: [
     wallpaper("execution-associates", "01-golden-hour", "Golden Hour"),
