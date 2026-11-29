@@ -18,6 +18,7 @@ import { writeBotBrowsers } from "./handoff.ts"
 import { FleetWatch } from "./fleet.ts"
 import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
 import { refuse } from "./guard.ts"
+import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
 import { ModPlugin } from "./modplugin.ts"
 import { serveLlm } from "./llm/gateway.ts"
@@ -75,6 +76,8 @@ const port = Number(process.env.LASSO_PORT ?? 8290)
 const uiDir = process.env.LASSO_UI_DIR ?? join(import.meta.dir, "../../ui/dist")
 const fleet = new FleetWatch()
 void fleet.start()
+/** Placeholder pictures each terminal drew, for its next viewer (kittykeep.ts). */
+const kittyKeep = new KittyKeep()
 
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
@@ -756,8 +759,13 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
           }
           viewer.hc = hc
           viewer.channel = attached.channel
+          // The pictures herdr-core leaves out of the replay, sent ahead of it.
+          const kept = kittyKeep.replay(viewer.terminal)
+          if (kept) ws.send(kept)
+          const pictures = kittyKeep.reader(viewer.terminal)
           hc.open(attached.channel, {
             onData: (bytes) => {
+              pictures.feed(bytes)
               ws.send(bytes)
               hc.credit(attached.channel, bytes.byteLength)
             },
