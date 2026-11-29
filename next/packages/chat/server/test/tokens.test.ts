@@ -106,6 +106,7 @@ describe("the server and the CLI as processes", () => {
     return { out, err, code }
   }
 
+  // A dozen CLI processes and a server, one after another: a process-bound budget, not 5s.
   test("the CLI prints each token once and its listing shows none; the server logs none", async () => {
     const env = { LASSO_CHAT_DB: join(h.dir, "cli.db") }
     const cli = (...args: string[]) => run(["cli/src/main.ts", ...args], env)
@@ -198,7 +199,7 @@ describe("the server and the CLI as processes", () => {
     for (const token of [deviceToken, botToken, replyToken]) {
       expect(everything).not.toContain(token)
     }
-  })
+  }, 30_000)
 
   test("the server refuses to listen anywhere but loopback", async () => {
     const r = await run(["server/src/main.ts"], {
