@@ -123,6 +123,12 @@ export const World = Schema.Struct({
   changes: Schema.Record(Schema.String, Changes),
   /** Agents' sessions as chats, read for the agent on screen, by address. */
   transcripts: Schema.Record(Schema.String, Transcript),
+  /**
+   * Agents whose dialog was answered here, by address, while herdr-core still
+   * reports it: out of the Inbox and their cards gone, their status untouched
+   * until herdr-core moves on (set by the screen, never by the server).
+   */
+  answering: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type World = typeof World.Type
 

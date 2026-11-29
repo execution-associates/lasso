@@ -37,6 +37,7 @@ import {
   SaveAgentView,
   LoadSdkStream,
   LoadRemote,
+  InterruptTerminal,
 } from "./commands.ts"
 import { blocked, bot, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
 import { type Fleet, waiting } from "./domain/fleet.ts"
@@ -218,6 +219,8 @@ describe("the app", () => {
           expect: "answer: Keep POST /api/host? (Keep it · Remove it)",
         })
         assert.strictEqual(waiting(shownWorld(s.model)).length, 0)
+        // Out of the Inbox, but its status is still herdr-core's: blocked, not a guessed "working".
+        assert.strictEqual(shownWorld(s.model).terminals[0]?.status?.state, "blocked")
         s.resolve(
           AnswerQuestion,
           AppMessage.FailedAnswer({
@@ -267,6 +270,47 @@ describe("the app", () => {
         s.expectHas(TrustFolder)
         s.resolve(TrustFolder, Component.noop)
       }),
+  )
+
+  it.effect("an API-credits agent is stopped only while herdr-core says it works", () =>
+    Effect.gen(function* () {
+      const s = yield* story(agentRoute("t5"))
+      const settle = () => {
+        while (s.pending.some((run) => run.command.name === LoadChanges.name))
+          s.resolve(LoadChanges, Component.noop)
+      }
+      const sdk = (status: Fleet["terminals"][number]["status"]) =>
+        terminal("t5", {
+          labels: { "lasso.kind": "agent", "lasso.harness": "claude-sdk", "lasso.sdk": "abc" },
+          status,
+        })
+      s.send(
+        AppMessage.ChangedFleet({ fleet: fleetOf(sdk({ state: "done", kind: null, msg: null })) }),
+      )
+      settle()
+      // Its runner's stream saying busy is no status: herdr-core's word decides.
+      s.send(
+        AppMessage.LoadedSdkStream({
+          address: "t5",
+          from: 0,
+          next: 10,
+          busy: true,
+          error: null,
+          events: [],
+        }),
+      )
+      s.send(AppMessage.InterruptedAgent({ id: "t5" }))
+      assert.isFalse(s.pending.some((run) => run.command.name === InterruptTerminal.name))
+      s.send(
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(sdk({ state: "working", kind: null, msg: null })),
+        }),
+      )
+      settle()
+      s.send(AppMessage.InterruptedAgent({ id: "t5" }))
+      s.expectHas(InterruptTerminal)
+      s.resolve(InterruptTerminal, Component.noop)
+    }),
   )
 
   it.effect(

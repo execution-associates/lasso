@@ -366,27 +366,27 @@ export const heldTerminals = (model: AppModel): ReadonlySet<string> =>
 /**
  * The world as the screen shows it: terminals whose close or park is held
  * are gone already, cards answered here are gone until the terminal moves
- * on, and asks answered here are gone until chat says so.
+ * on, and asks answered here are gone until chat says so. A terminal's
+ * status is herdr-core's as it is: one answered here stays blocked until
+ * herdr-core says otherwise, and is only left out of the Inbox meanwhile.
  */
 export const shownWorld = (model: AppModel): World => {
   const hidden = heldTerminals(model)
   const world = model.world
   const answered = model.answered
+  const terminals = world.terminals.filter((terminal) => !hidden.has(terminal.address))
+  const answering = terminals
+    .filter((terminal) => {
+      const said = answered[terminal.address]
+      return (
+        said !== undefined && terminal.status?.state === "blocked" && statusKey(terminal) === said
+      )
+    })
+    .map((terminal) => terminal.address)
   return {
     ...world,
-    terminals: world.terminals.flatMap((terminal) => {
-      if (hidden.has(terminal.address)) return []
-      const said = answered[terminal.address]
-      // Answered here: until its status changes, it is working on the answer.
-      if (
-        said !== undefined &&
-        terminal.status?.state === "blocked" &&
-        statusKey(terminal) === said
-      ) {
-        return [{ ...terminal, status: { state: "working", kind: null, msg: null } }]
-      }
-      return [terminal]
-    }),
+    terminals,
+    ...(answering.length > 0 ? { answering } : {}),
     asks: world.asks.filter((ask) => model.answeredAsks[ask.id] !== true),
   }
 }
