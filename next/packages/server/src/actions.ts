@@ -69,6 +69,7 @@ export function action(spec: LassoAction): LassoAction {
  */
 export const notActions: ReadonlyArray<{ readonly path: string; readonly why: string }> = [
   { path: "fleet", why: "with Accept: text/event-stream it is the fleet's live stream" },
+  { path: "files/opened", why: "open_file's requests, live, for the pages that show them" },
   { path: "chat/stream", why: "chat's live stream of events" },
   { path: "chat/attachments", why: "a file's bytes, up or down" },
   { path: "paste-file", why: "a pasted or dropped file's bytes in, its path out" },
