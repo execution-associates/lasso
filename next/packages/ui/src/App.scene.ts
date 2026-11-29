@@ -1,4 +1,4 @@
-import { AwayFromLatest, NearTop } from "./agent/Chat.ts"
+import { AwayFromLatest, ChatAttach, NearTop } from "./agent/Chat.ts"
 import { FocusAndSelect } from "./ui/HeaderBar.ts"
 import { Component, Router } from "@effect/ui"
 import { Dialog, Menu, MenuEvents } from "@effect/ui-kit"
@@ -28,6 +28,7 @@ import {
   LoadTranscript,
   RenameTerminal,
   ScrollChatToLatest,
+  SendToTerminal,
   LoadUsage,
   MarkSeen,
   SaveUiState,
@@ -222,7 +223,9 @@ describe("the app on screen", () => {
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
         // Scrolled near its top, the chat asks for the page before.
-        s.expectMount(NearTop()).expectMount(AwayFromLatest({ address: "t1" }))
+        s.expectMount(NearTop())
+          .expectMount(AwayFromLatest({ address: "t1" }))
+          .expectMount(ChatAttach({ machine: "" }))
         // At the bottom there is no way back to offer; a screen up there is, and it brings you down.
         const latest = HtmlLocator.role("button", { name: "Scroll to latest" })
         s.expect(latest).toBeAbsent()
@@ -312,7 +315,9 @@ describe("the app on screen", () => {
         s.expectMount(ModPanes({ address: "t1" }))
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
-        s.expectMount(NearTop()).expectMount(AwayFromLatest({ address: "t1" }))
+        s.expectMount(NearTop())
+          .expectMount(AwayFromLatest({ address: "t1" }))
+          .expectMount(ChatAttach({ machine: "" }))
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         if (s.pending.some((run) => run.command.name === LoadTranscript.name))
           s.resolve(
@@ -662,7 +667,9 @@ describe("a chat whose session is not read", () => {
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         if (s.pending.some((run) => run.command.name === LoadTranscript.name))
           s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
-        s.expectMount(NearTop()).expectMount(AwayFromLatest({ address: "t1" }))
+        s.expectMount(NearTop())
+          .expectMount(AwayFromLatest({ address: "t1" }))
+          .expectMount(ChatAttach({ machine: "" }))
         s.expect(nothing)
           .toBeAbsent()
           .expect(Locator.text("Can't find Login fix's session — open the terminal."))
@@ -685,5 +692,130 @@ describe("a chat whose session is not read", () => {
           .expect(Locator.text("Can't find Login fix's session — open the terminal."))
           .toBeAbsent()
       }),
+  )
+})
+
+describe("a chat's attachments", () => {
+  const sending = {
+    key: "f1",
+    name: "shot.png",
+    image: true,
+    state: "sending" as const,
+    sent: 0,
+    size: 2048,
+    path: null,
+    error: null,
+  }
+  const open = () =>
+    Effect.gen(function* () {
+      const s = yield* scene(agentRoute("t1"))
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "claude", labels: lassos })),
+        }),
+      )
+      if (s.pending.some((run) => run.command.name === MarkSeen.name))
+        s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 0 }))
+      if (s.pending.some((run) => run.command.name === LoadChanges.name))
+        s.resolve(LoadChanges, Component.noop)
+      s.subscription(
+        '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+        AppMessage.ChangedNarrow({ narrow: true }),
+      )
+      s.expectMount(ModPanes({ address: "t1" }))
+      s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+      s.resolve(
+        LoadTranscript,
+        AppMessage.LoadedTranscript({
+          address: "t1",
+          from: "",
+          cursor: "s:1",
+          records: [{ type: "user", message: { content: "Fix the login" } }],
+        }),
+      )
+      s.expectMount(NearTop())
+        .expectMount(AwayFromLatest({ address: "t1" }))
+        .expectMount(ChatAttach({ machine: "" }))
+      return s
+    })
+
+  it.effect(
+    "picked files upload as chips, an image's with its thumbnail, and Send carries their paths after the words",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open()
+        // No field for typing a path any more.
+        s.expect(button("Add path")).toBeAbsent()
+        s.expect(HtmlLocator.role("textbox", { name: "A file path to paste into the message" }))
+          .toBeAbsent()
+          .expect(button("Attach files"))
+          .toExist()
+        const files = HtmlLocator.role("list", { name: "Attached files" })
+        s.mounted(ChatAttach, sending)
+        s.expect(files).toHaveText(/shot\.png\s*Uploading 0% of 2 KB/)
+        // Still going: nothing is sent.
+        s.expect(button("Send")).toBeDisabled()
+        s.mounted(ChatAttach, { ...sending, sent: 1024 })
+        s.expect(files).toHaveText(/Uploading 50% of 2 KB/)
+        s.mounted(ChatAttach, {
+          ...sending,
+          state: "landed",
+          sent: 2048,
+          path: "/home/me/.lasso/uploads/dropped-files/2026-11-29-101010-shot.png",
+        })
+        s.expect(files).toHaveText(/^(?![\s\S]*Uploading)/)
+        s.expect(
+          Locator.attr(
+            "src",
+            "/api/file/raw?path=%2Fhome%2Fme%2F.lasso%2Fuploads%2Fdropped-files%2F2026-11-29-101010-shot.png",
+          ),
+        ).toExist()
+        const notes = { ...sending, key: "f2", name: "notes.txt", image: false, size: 5 }
+        s.mounted(ChatAttach, notes)
+        s.mounted(ChatAttach, {
+          ...notes,
+          state: "landed",
+          sent: 5,
+          path: "/home/me/.lasso/uploads/dropped-files/2026-11-29-101011-notes.txt",
+        })
+        s.type(HtmlLocator.role("textbox", { name: "Message Login fix" }), "Look at these")
+        s.click(button("Send")).expectExact(SendToTerminal)
+        assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+          terminal: "t1",
+          text: "Look at these /home/me/.lasso/uploads/dropped-files/2026-11-29-101010-shot.png /home/me/.lasso/uploads/dropped-files/2026-11-29-101011-notes.txt",
+        })
+        s.resolve(SendToTerminal, Component.noop)
+        s.expect(files).toBeAbsent()
+      }),
+  )
+
+  it.effect("a refused upload says why; a chip removed is not sent, even one still going", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      const files = HtmlLocator.role("list", { name: "Attached files" })
+      s.mounted(ChatAttach, sending)
+      s.mounted(ChatAttach, { ...sending, key: "f2", name: "big.bin", image: false })
+      s.mounted(ChatAttach, {
+        ...sending,
+        key: "f2",
+        name: "big.bin",
+        image: false,
+        state: "failed",
+        error: "file too large",
+      })
+      s.expect(HtmlLocator.role("alert")).toHaveText("Not attached: file too large")
+      s.click(button("Remove big.bin"))
+      s.expect(HtmlLocator.role("alert")).toBeAbsent()
+      // Removed while it uploads: its landing later does not bring it back.
+      s.click(button("Remove shot.png"))
+      s.expect(files).toBeAbsent()
+      s.mounted(ChatAttach, { ...sending, state: "landed", path: "/u/shot.png" })
+      s.expect(files).toBeAbsent()
+      s.type(HtmlLocator.role("textbox", { name: "Message Login fix" }), "Just words")
+      s.click(button("Send")).expectExact(SendToTerminal)
+      assert.deepStrictEqual(s.pending.at(-1)?.command.args, { terminal: "t1", text: "Just words" })
+      s.resolve(SendToTerminal, Component.noop)
+    }),
   )
 })

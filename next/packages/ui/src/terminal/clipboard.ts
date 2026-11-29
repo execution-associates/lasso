@@ -70,6 +70,47 @@ export const uploadPaste = async (file: Blob, machine: string, name?: string): P
   return body.path
 }
 
+/**
+ * `uploadPaste`, telling how far it has got: `progress(sent, total)` as the
+ * bytes go (a fetch cannot say, so this one is an XMLHttpRequest).
+ */
+export const uploadPasteWithProgress = (
+  file: File,
+  machine: string,
+  progress: (sent: number, total: number) => void,
+): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const query = new URLSearchParams()
+    if (file.name) query.set("name", file.name)
+    if (machine) query.set("machine", machine)
+    const request = new XMLHttpRequest()
+    request.open("POST", `/api/paste-file?${query}`)
+    request.setRequestHeader("content-type", file.type || "application/octet-stream")
+    request.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable) progress(event.loaded, event.total)
+    })
+    request.addEventListener("load", () => {
+      let body: { path?: unknown; error?: unknown } = {}
+      try {
+        body = JSON.parse(request.responseText) as typeof body
+      } catch {
+        // Not JSON: a proxy's page, say. The status speaks for it.
+      }
+      if (request.status >= 200 && request.status < 300 && typeof body.path === "string") {
+        resolve(body.path)
+        return
+      }
+      reject(
+        new Error(
+          typeof body.error === "string" ? body.error : `upload failed (${request.status})`,
+        ),
+      )
+    })
+    request.addEventListener("error", () => reject(new Error("upload failed: no connection")))
+    request.addEventListener("abort", () => reject(new Error("upload cancelled")))
+    request.send(file)
+  })
+
 /** The file a paste carries, unless it carries text too (text wins, as in today's lasso). */
 export const pastedFile = (data: DataTransfer | null): File | undefined => {
   if (!data || data.getData("text/plain")) return undefined

@@ -8,6 +8,7 @@ import {
   attention,
   botOf,
   idOf,
+  machineOf,
   permissionOf,
   questionOf,
 } from "../domain/fleet.ts"
@@ -15,7 +16,7 @@ import { elapsed } from "../domain/time.ts"
 import type { ChatEvent, Todo } from "../domain/transcript.ts"
 import { runLine, type ToolKind, toolLabel, type Turn, turnsOf, workLine } from "../domain/turns.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel, draftOf } from "../model.ts"
+import { type AppModel, type ChatFile, draftOf } from "../model.ts"
 import { AgentCard } from "../now/Cards.ts"
 import { type AppRoute, agentRoute, href } from "../routes.ts"
 import { Icon, type IconName } from "../icons.ts"
@@ -23,7 +24,7 @@ import { Plus } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { Prose } from "../ui/Prose.ts"
-import { fieldClass } from "../ui/Field.ts"
+import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
 
 // An agent's session as a chat, after Orca's terminal-backed chat: the
 // session is still Claude Code's TUI in a herdr-core terminal; this view is
@@ -226,6 +227,179 @@ export const AwayFromLatest = Mount.makeStream(
       }),
     ),
 )
+
+let chatFileCount = 0
+
+/**
+ * The composer's files, as today's lasso takes them (src/web ChatView): the +
+ * opens the system's picker (any number of files), and a file pasted into the
+ * message or dropped on the composer comes the same way. Each goes at once to
+ * the agent's machine (/api/paste-file, under ~/.lasso/uploads/dropped-files)
+ * and is said as it goes, then landed with the path it has there, or refused.
+ * Pasted text stays the textarea's own.
+ */
+export const ChatAttach = Mount.makeStream(
+  "ChatAttach",
+  { args: { machine: Schema.String } },
+  (node: HTMLElement, { machine }) =>
+    EffectStream.callback<ChatFile>(
+      Effect.fnUntraced(function* (queue) {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const send = (files: ReadonlyArray<File>) => {
+              for (const file of files) {
+                chatFileCount += 1
+                const base: ChatFile = {
+                  key: `f${Date.now().toString(36)}-${chatFileCount}`,
+                  name: file.name || "pasted file",
+                  image: file.type.startsWith("image/"),
+                  state: "sending",
+                  sent: 0,
+                  size: file.size,
+                  path: null,
+                  error: null,
+                }
+                Queue.offerUnsafe(queue, base)
+                let said = 0
+                uploadPasteWithProgress(file, machine, (sent, total) => {
+                  // A tenth at a time is enough to watch it go.
+                  if (sent < total && sent - said < total / 10) return
+                  said = sent
+                  Queue.offerUnsafe(queue, { ...base, sent, size: total })
+                }).then(
+                  (path) =>
+                    Queue.offerUnsafe(queue, {
+                      ...base,
+                      state: "landed",
+                      sent: file.size,
+                      path,
+                      name: file.name || (path.split("/").at(-1) ?? "file"),
+                    }),
+                  (error: unknown) =>
+                    Queue.offerUnsafe(queue, {
+                      ...base,
+                      state: "failed",
+                      error: error instanceof Error ? error.message : String(error),
+                    }),
+                )
+              }
+            }
+            const picker = document.createElement("input")
+            picker.type = "file"
+            picker.multiple = true
+            const chose = () => {
+              const files = [...(picker.files ?? [])]
+              // Cleared, so the same file can be picked twice in a row.
+              picker.value = ""
+              send(files)
+            }
+            picker.addEventListener("change", chose)
+            const onClick = (event: MouseEvent) => {
+              const target = event.target as Element | null
+              if (target?.closest("[data-chat-attach]")) picker.click()
+            }
+            const onPaste = (event: ClipboardEvent) => {
+              const file = pastedFile(event.clipboardData)
+              if (!file) return
+              event.preventDefault()
+              send([file])
+            }
+            const onDragOver = (event: DragEvent) => {
+              if (event.dataTransfer?.types.includes("Files")) event.preventDefault()
+            }
+            const onDrop = (event: DragEvent) => {
+              const files = Array.from(event.dataTransfer?.files ?? [])
+              if (files.length === 0) return
+              event.preventDefault()
+              send(files)
+            }
+            node.addEventListener("click", onClick)
+            node.addEventListener("paste", onPaste)
+            node.addEventListener("dragover", onDragOver)
+            node.addEventListener("drop", onDrop)
+            return () => {
+              picker.removeEventListener("change", chose)
+              node.removeEventListener("click", onClick)
+              node.removeEventListener("paste", onPaste)
+              node.removeEventListener("dragover", onDragOver)
+              node.removeEventListener("drop", onDrop)
+            }
+          }),
+          (stop) => Effect.sync(stop),
+        )
+      }),
+    ),
+)
+
+/** The bytes of a file on `machine` (null: this one), as the Files viewer reads them. */
+const fileSrc = (machine: string | null, path: string) =>
+  `/api/file/raw?path=${encodeURIComponent(path)}${machine === null ? "" : `&host=${encodeURIComponent(machine)}`}`
+
+const sizeOf = (bytes: number) =>
+  bytes < 1024
+    ? `${bytes} B`
+    : bytes < 1024 ** 2
+      ? `${Math.round(bytes / 1024)} KB`
+      : `${(bytes / 1024 ** 2).toFixed(1)} MB`
+
+/** The files a message will carry, each a chip: a thumbnail for an image, how far it got, why it failed. */
+const ChatFiles = (
+  h: Html.H<AppMessage>,
+  id: string,
+  machine: string | null,
+  files: ReadonlyArray<ChatFile>,
+) =>
+  h.ul
+    .class("chat-files mb-2 flex flex-wrap gap-2")
+    .attr("aria-label", "Attached files")
+    .children(
+      files.map((file) =>
+        h.li
+          .key(file.key)
+          .class(
+            cx(
+              "chat-file flex max-w-full min-w-0 items-center gap-2 rounded-input border bg-surface-deep py-1 pr-1 pl-1 text-12",
+              file.state === "failed" ? "border-bad" : "border-line",
+            ),
+          )
+          .attr("title", file.path ?? file.name)
+          .children(
+            file.image && file.path !== null
+              ? h.img
+                  .class("chat-file-thumb size-6 flex-none rounded-sm object-cover")
+                  .attr("src", fileSrc(machine, file.path))
+                  .attr("alt", "")
+              : h.span
+                  .class(
+                    "chat-file-icon flex size-6 flex-none items-center justify-center text-muted",
+                  )
+                  .children(Icon(h, "file")),
+            h.span.class("flex min-w-0 flex-col").children(
+              h.span.class("chat-file-name min-w-0 truncate-1 text-strong").children(file.name),
+              file.state === "sending"
+                ? h.span
+                    .class("chat-file-progress font-mono text-11 text-muted")
+                    .attr("role", "status")
+                    .children(
+                      file.size > 0
+                        ? `Uploading ${Math.min(100, Math.round((file.sent / file.size) * 100))}% of ${sizeOf(file.size)}`
+                        : "Uploading…",
+                    )
+                : file.state === "failed"
+                  ? h.span
+                      .class("chat-file-error text-11 text-bad")
+                      .attr("role", "alert")
+                      .children(`Not attached: ${file.error ?? "it did not upload"}`)
+                  : false,
+            ),
+            Button(h, {
+              kind: "icon",
+              icon: "close",
+              ariaLabel: `Remove ${file.name}`,
+            }).on("click", AppMessage.RemovedChatFile({ id, key: file.key })),
+          ),
+      ),
+    )
 
 /** A reply as Markdown, in claude.ai's chat layout. */
 const Rich = (h: Html.H<AppMessage>, text: string) => Prose(h, text)
@@ -915,7 +1089,11 @@ export const ChatView = (
   const slash = /^\/\S*$/.test(draft)
     ? slashCommands.filter((command) => command.name.startsWith(draft))
     : []
-  const attaching = model.chatOpen[`${id}:attach`] === true
+  const files = model.chatFiles[id] ?? []
+  const machine = machineOf(terminal.address)
+  const uploading = files.some((file) => file.state === "sending")
+  const landed = files.some((file) => file.state === "landed")
+  const sendable = (draft.trim() !== "" || landed) && !blocked && !uploading
   const allDone = todos?.every((todo) => todo.state === "done") ?? false
   return h.section
     .class("chat-view flex min-h-0 min-w-0 flex-1 flex-col bg-plate")
@@ -1061,6 +1239,11 @@ export const ChatView = (
       h.form
         .class("compose chat-compose chat-column relative w-full flex-none pt-2 pb-3")
         .on("submit", AppMessage.SentChat({ id }), { preventDefault: true })
+        .onMount(
+          ChatAttach({ machine: machine ?? "" }).pipe(
+            Mount.map((file) => AppMessage.ChangedChatFile({ id, file })),
+          ),
+        )
         .children(
           // Scrolled up a screen or more: a way back to the newest, saying what is new since.
           terminal.address in model.chatAway &&
@@ -1105,25 +1288,7 @@ export const ChatView = (
                   ),
                 ),
               ),
-          attaching &&
-            h.div.class("attach-row mb-2 flex gap-2").children(
-              h.input
-                .class(fieldClass("mono field-small attach-field flex-1 font-mono"))
-                .attr("aria-label", "A file path to paste into the message")
-                .attr("placeholder", `${terminal.cwd ?? "~"}/`)
-                .value(draftOf(model, `attach:${id}`))
-                .on("input", ({ value }) => AppMessage.UpdatedDraft({ key: `attach:${id}`, value }))
-                .on(
-                  "keydown",
-                  ({ key: pressed }) =>
-                    pressed === "Enter" ? AppMessage.AttachedPath({ id }) : undefined,
-                  { preventDefault: true },
-                ),
-              Button(h, { hook: "button button-small", label: "Add path" }).on(
-                "click",
-                AppMessage.AttachedPath({ id }),
-              ),
-            ),
+          files.length > 0 && ChatFiles(h, id, machine, files),
           // One field: the attach square, the message, Send, each on the 28px family, 4px inside the box.
           h.div
             .class(
@@ -1133,12 +1298,13 @@ export const ChatView = (
               Button(h, {
                 kind: "icon",
                 hook: "icon attach",
-                ariaLabel: "Attach a file by its path",
+                ariaLabel: "Attach files",
                 label: Plus(h),
               })
-                .attr("aria-expanded", attaching ? "true" : "false")
-                .disabled(blocked)
-                .on("click", AppMessage.ToggledChatItem({ key: `${id}:attach` })),
+                .attr("title", "Attach files")
+                // ChatAttach opens the system's picker on its click.
+                .attr("data-chat-attach", "")
+                .disabled(blocked),
               h.textarea
                 .ref(chatInput(id))
                 .class(
@@ -1170,14 +1336,11 @@ export const ChatView = (
                   { preventDefault: true },
                 ),
               Button(h, {
-                kind: draft.trim() !== "" && !blocked ? "primary" : "secondary",
-                hook: cx(
-                  "button button-small compose-send",
-                  draft.trim() !== "" && !blocked && "button-primary",
-                ),
+                kind: sendable ? "primary" : "secondary",
+                hook: cx("button button-small compose-send", sendable && "button-primary"),
                 type: "submit",
                 label: "Send",
-              }).disabled(draft.trim() === "" || blocked),
+              }).disabled(!sendable),
             ),
         ),
     )

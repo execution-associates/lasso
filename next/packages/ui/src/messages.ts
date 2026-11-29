@@ -13,7 +13,7 @@ import { Schema } from "effect"
 import { Ask, Thread } from "./domain/chat.ts"
 import { ThemeDef } from "./domain/themes.ts"
 import { UsageProvider } from "./domain/world.ts"
-import { Appearance } from "./model.ts"
+import { Appearance, ChatFile } from "./model.ts"
 import { AppRoute } from "./routes.ts"
 
 const SeenMarks = Schema.Record(Schema.String, Schema.Number)
@@ -246,7 +246,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedChatImage: {},
   SentChat: { id: Schema.String },
   InterruptedAgent: { id: Schema.String },
-  AttachedPath: { id: Schema.String },
+  /** A file picked, pasted or dropped into a chat's composer, as its upload goes. */
+  ChangedChatFile: { id: Schema.String, file: ChatFile },
+  RemovedChatFile: { id: Schema.String, key: Schema.String },
   TickedTranscript: {},
   LoadedTranscript: {
     address: Schema.String,
