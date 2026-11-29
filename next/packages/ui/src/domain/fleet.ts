@@ -28,7 +28,13 @@ export type { Attention }
 /** The part of the world these rules read: terminals, and for bots the asks. */
 export interface Fleetish {
   readonly terminals: ReadonlyArray<Terminal>
+  /** Agents whose dialog was answered here while herdr-core still reports it (World's `answering`). */
+  readonly answering?: ReadonlyArray<string> | undefined
 }
+
+/** Whether the person answered this agent's dialog here and herdr-core has not moved on yet. */
+export const answeredHere = (world: Fleetish, terminal: Terminal): boolean =>
+  world.answering?.includes(terminal.address) === true
 export interface Asking extends Fleetish {
   readonly asks: ReadonlyArray<Ask>
   readonly bots?: ReadonlyArray<Bot>
@@ -209,7 +215,8 @@ export type Waiting = InboxItem<Ask, Bot>
  * Everything that needs the person, the longest wait first: the Inbox, by
  * the rule the server's notifications obey too.
  */
-export const waiting = (world: Asking): ReadonlyArray<Waiting> => inboxItems(world)
+export const waiting = (world: Asking): ReadonlyArray<Waiting> =>
+  inboxItems(world).filter((item) => item.kind !== "agent" || !answeredHere(world, item.terminal))
 
 /** How many things need the person: open dialogs and open asks. */
 export const needsCount = (world: Asking): number => waiting(world).length
@@ -281,8 +288,13 @@ export const statusLine = (terminal: Terminal): string => {
       return terminal.status?.msg ?? "Finished"
     case "error":
       return terminal.status?.msg ?? "Stopped on an error"
-    default:
-      return agentPrograms.has(terminal.program ?? "") ? "Idle, waiting for a prompt" : "Shell"
+    default: {
+      if (!agentPrograms.has(terminal.program ?? "")) return "Shell"
+      // herdr-core's word, or that it has none: lasso does not call a silent agent idle.
+      const word = terminal.status?.state
+      if (word === undefined) return "No status yet"
+      return word === "idle" ? "Idle, waiting for a prompt" : (terminal.status?.msg ?? word)
+    }
   }
 }
 

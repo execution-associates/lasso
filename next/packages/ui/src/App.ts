@@ -2119,13 +2119,8 @@ export const App = Html.component({
       }
       case "InterruptedAgent": {
         const terminal = chatTerminal(world, message.id)
-        // An SDK agent's runner says when it works; herdr-core sees only the runner.
-        const working =
-          terminal !== undefined &&
-          (isSdkAgent(terminal)
-            ? model.sdkLive[terminal.address]?.busy === true
-            : terminal.status?.state === "working")
-        if (!terminal || !working) return model
+        // Whether it works is herdr-core's word; an SDK agent's runner reports it there too.
+        if (!terminal || terminal.status?.state !== "working") return model
         return $.run(InterruptTerminal.make({ terminal: terminal.address }))
       }
       case "TickedTranscript": {

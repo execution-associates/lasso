@@ -123,6 +123,21 @@ describe("an agent's dialog", () => {
     expect(permissionOf(bash)).toBe("Bash(rm -rf build)")
     expect(statusLine(bash)).toBe("Wants to run Bash(rm -rf build)")
   })
+
+  it("leaves a dialog answered here out of the Inbox, its status still herdr-core's", () => {
+    const asking = blocked("t1", 1, "answer: Keep it? (Keep · Drop)")
+    expect(waiting({ ...world(asking), answering: ["t1"] })).toEqual([])
+    expect(waiting(world(asking)).length).toBe(1)
+  })
+
+  it("says herdr-core's word for a quiet agent, and never calls a silent one idle", () => {
+    const claude = (status: ReturnType<typeof terminal>["status"]) =>
+      terminal("t1", { program: "claude", status })
+    expect(statusLine(claude({ state: "idle", kind: null, msg: null }))).toBe(
+      "Idle, waiting for a prompt",
+    )
+    expect(statusLine(claude(null))).toBe("No status yet")
+  })
 })
 
 describe("names and groups", () => {

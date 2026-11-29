@@ -2,7 +2,15 @@ import { Mount } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import type { Terminal } from "@lasso/protocol"
 import { Effect, Queue, Schema, Stream as EffectStream } from "effect"
-import { asksTrust, attention, botOf, idOf, permissionOf, questionOf } from "../domain/fleet.ts"
+import {
+  answeredHere,
+  asksTrust,
+  attention,
+  botOf,
+  idOf,
+  permissionOf,
+  questionOf,
+} from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
 import type { ChatEvent, Todo } from "../domain/transcript.ts"
 import { runLine, type ToolKind, toolLabel, type Turn, turnsOf, workLine } from "../domain/turns.ts"
@@ -875,18 +883,8 @@ const LiveTurn = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) =>
                   h.code.class("mono truncate-1 font-mono text-12 text-muted").children(block.text),
               ),
     ),
-    live.busy &&
-      live.blocks.length === 0 &&
-      h.p
-        .class("chat-live-waiting flex items-center gap-2 text-13 text-muted")
-        .attr("role", "status")
-        .children(
-          h.span
-            .class("typing-dots inline-flex gap-1")
-            .attr("aria-hidden", "true")
-            .children(h.span.class(dotClass), h.span.class(dotClass), h.span.class(dotClass)),
-          "Working",
-        ),
+    // While it works, the chat's own working line says so, from herdr-core's status
+    // (the runner reports it there); the stream adds only what it has written.
     live.error !== null &&
       h.p.class("chat-live-error text-13 text-bad").attr("role", "alert").children(live.error),
   )
@@ -900,6 +898,7 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
   const kind = attention(terminal)
   const blocked =
     kind === "needs-you" &&
+    !answeredHere(model.world, terminal) &&
     (questionOf(terminal) !== undefined ||
       permissionOf(terminal) !== undefined ||
       asksTrust(terminal))
