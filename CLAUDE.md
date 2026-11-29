@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`packages/ui`), chat (`packages/chat`, in the server's process), the wire types they share (`packages/protocol`), a Go relay beside each bot (`relay`), and a Claude Code mod (`mod`). README.md describes every piece and how to run it. TASKS.md says what is done and what is left; keep it current as you work.
+Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`packages/ui`), chat (`packages/chat`, in the server's process), the wire types they share (`packages/protocol`), a Go relay beside each bot (`relay`), and a Claude Code mod (`mod`). README.md describes every piece and how to run it.
 
 ## Working here
 
@@ -17,7 +17,7 @@ Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`pa
 
 ## Releasing
 
-A `v<version>` tag whose version equals `package.json`'s publishes a GitHub Release (`.github/workflows/release.yml`). Each platform gets an archive with lasso, lasso-chat-relay, lasso-ask-wait and the mod, and `install.sh` installs the newest. Notes come from `docs/releases/<tag>.md` when that file exists, else GitHub generates them. The `wrap` skill (`.claude/skills/wrap`) runs a release. Committing or merging to `main` pushes it, so verify on the branch with main merged in first.
+A `v<version>` tag whose version equals `package.json`'s publishes a GitHub Release (`.github/workflows/release.yml`). Each platform gets an archive with lasso, lasso-chat-relay, lasso-ask, lasso-ask-wait and the mod, and `install.sh` installs the newest. Notes come from `docs/releases/<tag>.md` when that file exists, else GitHub generates them. The `wrap` skill (`.claude/skills/wrap`) runs a release. Committing or merging to `main` pushes it, so verify on the branch with main merged in first.
 
 ## Security
 

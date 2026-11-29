@@ -18,6 +18,7 @@ import {
   CONNECTOR,
   answerText,
   askId,
+  askNext,
   dialogAsks,
   dialogResult,
   type DialogQuestion,
@@ -163,9 +164,7 @@ async function onAskTool($: EngineInterface, e: any) {
       for (const key of ASK_FIELDS) if (e[key] !== undefined) fields[key] = e[key]
       const r = await askCall($, "POST", "/api/agent-asks/mine", fields)
       if (r.status < 200 || r.status > 299) return { deny: refusal(r) }
-      return {
-        result: `${JSON.stringify(r.json, null, 2)}\n\nArm the Monitor tool on: ${r.json.wait_command}\nIt prints one line when they answer or dismiss, then exits. Go on with other work meanwhile.`,
-      }
+      return { result: `${JSON.stringify(r.json, null, 2)}\n\n${askNext(r.json)}` }
     }
     if (tool === "list_my_asks") {
       const query = new URLSearchParams()

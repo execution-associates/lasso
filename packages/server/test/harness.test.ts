@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import {
+  askCommandNote,
   ompArgv,
   ompFallbackModels,
   ompHarness,
@@ -10,6 +11,23 @@ import {
   ompRoleModels,
   splitArgs,
 } from "../src/harness.ts"
+
+test("an omp agent is told how to ask the person: lasso's note, appended to its system prompt before the prompt", () => {
+  const argv = ompArgv({ prompt: "fix it", note: askCommandNote, extra: ["--smol", "x"] })
+  expect(argv).toEqual([
+    "omp",
+    "--yolo",
+    "--append-system-prompt",
+    askCommandNote,
+    "--smol",
+    "x",
+    "--",
+    "fix it",
+  ])
+  expect(askCommandNote).toContain('lasso-ask "<one clear question>"')
+  expect(askCommandNote).toContain("[lasso inbox] <ask_id> answered <choice> <text>")
+  expect(ompArgv({ prompt: "fix it" })).not.toContain("--append-system-prompt")
+})
 
 test("omp's argv is the current lasso's: --yolo, the overlay first, model, thinking, advisor, the prompt after --", () => {
   expect(ompArgv({ prompt: "" })).toEqual(["omp", "--yolo"])

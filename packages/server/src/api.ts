@@ -25,6 +25,7 @@ import {
   claudeEffortLevels,
   claudeLook,
   claudeSchemeArgs,
+  askCommandNote,
   ompArgv,
   splitArgs,
   ompEffortLevel,
@@ -764,6 +765,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                 effort: args.effort,
                 advisor: args.advisor,
                 overlay,
+                // Where this lasso is reached (the agent's own machine), how to ask the person.
+                note: machine === null && deps.gatewayUrl ? askCommandNote : undefined,
                 extra,
               })
             : told === ""

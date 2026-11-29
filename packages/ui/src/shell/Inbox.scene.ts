@@ -180,6 +180,11 @@ describe("the Inbox", () => {
           "href",
           "/agent/t7",
         )
+        // The question itself opens the agent that asked it.
+        s.expect(HtmlLocator.role("link", { name: "Archive aask_one?" })).toHaveAttribute(
+          "href",
+          "/agent/t7",
+        )
         s.expect(button("sweep")).toExist()
         s.expect(button("pr-84")).toExist()
         // No thread to open: an agent has none.

@@ -3,8 +3,12 @@
 // `/api/agent-asks/mine…` is the asking agent's side. The asker is the
 // terminal the lasso mod names in `X-Lasso-Terminal` (its session's own
 // `$HC_TERMINAL_ID`), with `X-Lasso-Session` (and, outside herdr-core,
-// `X-Lasso-Title`), never a field the model fills. `/api/agent-asks/:id/wait`
-// and `/api/agent-asks/wait` are for `lasso-ask-wait`, the Monitor's command.
+// `X-Lasso-Title`), never a field the model fills. `/api/agent-asks/:id/wait`,
+// `/api/agent-asks/wait` and `/api/agent-asks/:id/ack` are for
+// `lasso-ask-wait`: the pull beside lasso's own push (ask-delivery.ts).
+// `scripts/lasso-ask` is the same side as a command, for an agent or bot on a
+// harness with no mod (omp, Codex): it names its terminal, posts a form, and
+// lasso reads which session that terminal runs.
 // `/api/agent-asks` and `…/:id/answer|drop|reopen` are the person's (the UI).
 // None of this is an action: the asker comes from the request, which an
 // action never reads (actions.ts `notActions`).
@@ -18,6 +22,33 @@ export interface AgentAskDeps {
   readonly terminals: () => ReadonlyArray<Terminal>
   /** A new ask was filed: push it (unless quiet), through the Inbox's gate. */
   readonly filed?: (id: string) => void
+  /**
+   * The session a terminal runs now (Claude Code's or omp's). A wait by a
+   * resumed agent's terminal finds the asks its session filed, and an asker
+   * that names only its terminal (an omp agent, which has no mod to send its
+   * session) is given the session lasso reads there, so its answer is pushed.
+   */
+  readonly session?: (address: string) => Promise<string | undefined>
+  /** Whether lasso types settled asks into their askers' terminals (ask-delivery.ts). */
+  readonly pushes?: () => boolean
+}
+
+/** The shape of a terminal's address: `t7`, `machine/t7`. */
+const terminalRule = /^([A-Za-z0-9._-]{1,64}\/)?t[0-9a-z]{1,32}$/
+
+/**
+ * How a new ask's answer reaches its asker: `push` when lasso will type it
+ * into the asker's terminal (a session in one of herdr-core's terminals that
+ * filed it with ask_user), else `pull`.
+ */
+export const deliveryOf = (asker: Asker, hook: boolean, pushes: boolean): "push" | "pull" =>
+  pushes && !hook && terminalRule.test(asker.address) && (asker.session ?? "") !== ""
+    ? "push"
+    : "pull"
+
+const deliveryNote = {
+  push: "lasso types one line into your terminal once this is settled, as a message to you: `[lasso inbox] <ask_id> answered <choice> <text>` (choice `-` for their own words), or `<ask_id> dismissed` / `expired`. No Monitor is needed; go on with other work. wait_command prints the same line, should you want to wait on it.",
+  pull: "nothing is typed into this session: wait with wait_command (it prints one line once this is settled, then exits), or read it with get_ask.",
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status })
@@ -39,7 +70,7 @@ export function askerOf(request: Request, terminals: ReadonlyArray<Terminal>): A
   const terminal = (request.headers.get("x-lasso-terminal") ?? "").trim()
   const session = (request.headers.get("x-lasso-session") ?? "").trim().slice(0, 100)
   const given = (request.headers.get("x-lasso-title") ?? "").trim().slice(0, 200)
-  if (/^([A-Za-z0-9._-]{1,64}\/)?t[0-9a-z]{1,32}$/.test(terminal)) {
+  if (terminalRule.test(terminal)) {
     const found = terminals.find((one) => one.address === terminal)
     return {
       address: terminal,
@@ -55,9 +86,51 @@ export function askerOf(request: Request, terminals: ReadonlyArray<Terminal>): A
   return undefined
 }
 
+/**
+ * The asker with the session its terminal runs, when it named a terminal and
+ * no session: lasso reads it (transcript.ts), so the answer can follow it.
+ */
+export async function withSession(asker: Asker, deps: AgentAskDeps): Promise<Asker> {
+  if ((asker.session ?? "") !== "" || !terminalRule.test(asker.address)) return asker
+  const session = await deps.session?.(asker.address).catch(() => undefined)
+  return session ? { ...asker, session } : asker
+}
+
+/**
+ * An ask's fields from a form (`lasso-ask`, a shell's curl, which has no JSON
+ * to write): `option` and `label` repeat, the flags are 1 or 0.
+ */
+export function formAsk(text: string): Record<string, unknown> {
+  const form = new URLSearchParams(text)
+  const out: Record<string, unknown> = {}
+  for (const name of ["question", "why", "dedupe_key"]) {
+    const value = form.get(name)
+    if (value !== null) out[name] = value
+  }
+  if (form.has("option")) out.options = form.getAll("option")
+  if (form.has("label")) out.labels = form.getAll("label")
+  for (const name of ["allow_other", "blocking", "quiet"]) {
+    const value = form.get(name)
+    if (value === null) continue
+    if (!["0", "1", "true", "false"].includes(value)) throw new AskError(`${name} is 1 or 0`)
+    out[name] = value === "1" || value === "true"
+  }
+  const minutes = form.get("expires_in_minutes")
+  if (minutes !== null) {
+    if (minutes.trim() === "" || !Number.isFinite(Number(minutes))) {
+      throw new AskError("expires_in_minutes is a number")
+    }
+    out.expires_in_minutes = Number(minutes)
+  }
+  return out
+}
+
 const body = async (request: Request): Promise<Record<string, unknown>> => {
   const text = await request.text()
   if (text.trim() === "") return {}
+  if ((request.headers.get("content-type") ?? "").includes("application/x-www-form-urlencoded")) {
+    return formAsk(text)
+  }
   const parsed = JSON.parse(text) as unknown
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new AskError("expected a JSON object")
@@ -112,7 +185,7 @@ export function newAskOf(raw: Record<string, unknown>): NewAsk {
   }
 }
 
-/** The one line a Monitor prints, then the command it can wait with. */
+/** The command that waits for one ask and prints its line. */
 export const waitCommand = (id: string): string => `lasso-ask-wait ${id}`
 
 /** `/api/agent-asks…`, or undefined for any other path. */
@@ -156,6 +229,8 @@ export async function serveAgentAsks(
       }
       if (verb === "drop") return json({ ask: asks.drop(id) })
       if (verb === "reopen") return json({ ask: asks.reopen(id) })
+      // lasso-ask-wait printed this ask's line: it has reached its agent.
+      if (verb === "ack") return json({ ask_id: id, delivered: asks.delivered(id, "pull") })
     }
 
     // ---- the Monitor's: one line when it is settled, nothing (204) while it is open
@@ -164,6 +239,7 @@ export async function serveAgentAsks(
         parts[0] as string,
         seconds(url.searchParams.get("timeout"), WAIT_MAX_S) * 1000,
         request.signal,
+        { acks: url.searchParams.get("ack") === "1" },
       )
       return got
         ? new Response(`${lineOf(got)}\n`, { headers: { "content-type": "text/plain" } })
@@ -172,14 +248,29 @@ export async function serveAgentAsks(
     if (parts.length === 1 && parts[0] === "wait" && method === "GET") {
       const terminal = url.searchParams.get("terminal") ?? ""
       if (terminal === "") throw new AskError("terminal is the asking agent's $HC_TERMINAL_ID")
+      const label = url.searchParams.get("label") ?? undefined
+      const wait = seconds(url.searchParams.get("timeout"), WAIT_MAX_S) * 1000
+      // What is settled and not yet delivered: lasso keeps the place, the caller acknowledges.
+      if (url.searchParams.get("undelivered") === "1") {
+        const session = terminalRule.test(terminal)
+          ? await deps.session?.(terminal).catch(() => undefined)
+          : undefined
+        const got = await asks.waitUndelivered(
+          { terminal, session },
+          { label: label === "" ? undefined : label },
+          wait,
+          request.signal,
+        )
+        const lines = [...got.map(lineOf), "# undelivered"]
+        return new Response(`${lines.join("\n")}\n`, { headers: { "content-type": "text/plain" } })
+      }
       const afterRaw = url.searchParams.get("after") ?? "0"
       const after = afterRaw === "now" ? asks.cursorNow() : Number(afterRaw)
       if (!Number.isInteger(after) || after < 0) throw new AskError("after is a cursor or now")
-      const label = url.searchParams.get("label") ?? undefined
       const got = await asks.waitMine(
         terminal,
         { label: label === "" ? undefined : label, after },
-        seconds(url.searchParams.get("timeout"), WAIT_MAX_S) * 1000,
+        wait,
         request.signal,
       )
       // The cursor is the last line, so a loop can carry it to its next call.
@@ -199,11 +290,13 @@ export async function serveAgentAsks(
       const b = await body(request)
       const fields = newAskOf(b)
       const hook = b.source === "hook"
-      const made = asks.create(asker, {
+      const filer = hook ? asker : await withSession(asker, deps)
+      const made = asks.create(filer, {
         ...fields,
         ...(hook ? { source: "hook" as const, terminal_only: b.terminal_only === true } : {}),
       })
       if (made.created) deps.filed?.(made.ask.id)
+      const delivery = deliveryOf(filer, hook, deps.pushes?.() ?? false)
       return json(
         {
           ask_id: made.ask.id,
@@ -211,6 +304,8 @@ export async function serveAgentAsks(
           ...(made.created
             ? {}
             : { note: "an ask with this dedupe_key is still open: this is it" }),
+          // A hook waits on its own ask; an agent is told how its answer comes.
+          ...(hook ? {} : { delivery, answer: deliveryNote[delivery] }),
           wait_command: waitCommand(made.ask.id),
           agent: made.ask.agent,
         },
@@ -349,21 +444,41 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
     {
       name: "ask_user",
       description:
-        "Ask the person something that needs their judgement: it appears in lasso's Inbox (and on Now), with your options, and pushes to their phone unless quiet. Returns ask_id at once; get_ask (with wait_seconds) reads the answer. Withdraw it with withdraw_ask when you no longer need it.",
+        "Ask the person something that needs their judgement: it appears in lasso's Inbox (and on Now), with your options, and pushes to their phone unless quiet. Returns ask_id at once, and delivery: `push` when you run in one of lasso's terminals, where lasso types the answer into it as one line (`[lasso inbox] <ask_id> answered <choice> <text>`, or dismissed / expired), else `pull`: get_ask (with wait_seconds) reads the answer. Withdraw it with withdraw_ask when you no longer need it.",
       inputSchema: askUserSchema,
       run: async (args) => {
         const dialog = args.dialog
         if (dialog !== undefined && dialog !== "question" && dialog !== "permission") {
           throw new AskError("dialog is question or permission")
         }
-        const made = deps.asks.create(mcpAsker(args, caller()), {
-          ...newAskOf(args),
-          ...(dialog === undefined
-            ? {}
-            : { source: "hook" as const, terminal_only: dialog === "permission" }),
-        })
+        const named = mcpAsker(args, caller())
+        const made = deps.asks.create(
+          dialog === undefined ? await withSession(named, deps) : named,
+          {
+            ...newAskOf(args),
+            ...(dialog === undefined
+              ? {}
+              : { source: "hook" as const, terminal_only: dialog === "permission" }),
+          },
+        )
         if (made.created) deps.filed?.(made.ask.id)
-        return text({ ask_id: made.ask.id, state: made.status.state })
+        return text({
+          ask_id: made.ask.id,
+          state: made.status.state,
+          ...(dialog === undefined
+            ? {
+                delivery: deliveryOf(
+                  {
+                    address: made.ask.agent.address,
+                    title: "",
+                    session: deps.asks.sessionOf(made.ask.id),
+                  },
+                  false,
+                  deps.pushes?.() ?? false,
+                ),
+              }
+            : {}),
+        })
       },
     },
     {
