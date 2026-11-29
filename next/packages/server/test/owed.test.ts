@@ -619,3 +619,12 @@ test("each agent's Chat or Terminal is kept by its id, merged per agent, null fo
   expect(capped.b499).toBe("terminal")
   expect((await w.http("GET", "ui-state")).json.folded).toEqual({})
 })
+
+test("the right sidebar is kept: open, its width within range, the last tab per kind, merged field by field", async () => {
+  const w = world()
+  await w.http("PATCH", "ui-state", { sidebar: { open: true, width: 420, botTab: "files" } })
+  const after = await w.http("PATCH", "ui-state", { sidebar: { width: 5000 } })
+  expect(after.json.sidebar).toEqual({ open: true, width: 960, botTab: "files" })
+  expect((await w.http("PATCH", "ui-state", { sidebar: { botTab: "sideways" } })).status).toBe(400)
+  expect((await w.http("GET", "ui-state")).json.sidebar.width).toBe(960)
+})
