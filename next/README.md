@@ -231,6 +231,7 @@ binary, the relay and the mod the way `scripts/deploy.sh` does, restarts
 ```sh
 sudo deploy/host/install-host.sh       # install the units and the installer, for the user who ran sudo; again after editing them
 sudo deploy/host/install-host.sh --drop "$LASSO_RELEASE_DROP"   # when deploy.env names another drop folder
+sudo deploy/host/install-host.sh --service   # also lasso-next.service itself, from deploy/host/lasso-next.service.in
 /usr/local/lib/lasso-next/install-release.sh --status
 mise run deploy:rollback               # the previous release back, and a restart
 sudo /usr/local/lib/lasso-next/install-release.sh --force   # reinstall what current names
