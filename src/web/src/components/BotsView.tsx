@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronLeft,
   GripVertical,
+  Inbox,
   LayoutGrid,
   ListChecks,
   MessagesSquare,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 import { toast } from "sonner"
+import { AsksTab } from "@/components/AsksTab"
 import { BotModelBar, ContextMeter } from "@/components/BotModelBar"
 import {
   BotAvatar,
@@ -29,7 +31,7 @@ import {
 import { BotSessionsMenu } from "@/components/BotSessionsMenu"
 import { BotSettings } from "@/components/BotSettings"
 import { BotsManage } from "@/components/BotsManage"
-import { BotThreads, ThreadRail } from "@/components/BotThreads"
+import { AllThreads, BotThreads, ThreadRail } from "@/components/BotThreads"
 import { ChatView } from "@/components/ChatView"
 import { PeopleView } from "@/components/PeopleView"
 import { Button } from "@/components/ui/button"
@@ -50,6 +52,7 @@ import {
 import { Orb } from "@/components/ui/orb"
 import { api, type BotView } from "@/lib/api"
 import { moveTabToHost } from "@/lib/app-store"
+import { useAsks } from "@/lib/asks"
 import {
   botRunning,
   botsKey,
@@ -514,6 +517,41 @@ function useViewWidth(ref: React.RefObject<HTMLElement | null>): number {
   return width
 }
 
+// SectionLink: Inbox and Threads at the top of the bots list.
+function SectionLink({
+  icon,
+  label,
+  count,
+  on,
+  onClick,
+}: {
+  icon: React.ReactNode
+  label: string
+  count: number
+  on: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={on ? "page" : undefined}
+      className={cn(
+        "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] text-foreground hover:bg-accent",
+        on && "bg-accent font-medium"
+      )}
+    >
+      <span className="text-muted-foreground">{icon}</span>
+      <span className="min-w-0 flex-1 truncate text-left">{label}</span>
+      {count > 0 && (
+        <span className="rounded-full bg-primary px-1.5 text-[10.5px] text-primary-foreground">
+          {count}
+        </span>
+      )}
+    </button>
+  )
+}
+
 function BackToList({ onClick }: { onClick: () => void }) {
   return (
     <button
@@ -655,6 +693,16 @@ export function BotsView({
   const now = useMinuteClock()
 
   const drag = useBotDrag(bots)
+  const asks = useAsks(active)
+  const waiting = asks.data?.counts.waiting ?? 0
+  const allThreads = useQuery({
+    queryKey: qk.allThreads,
+    queryFn: () => api.threads.all(),
+    refetchInterval: active ? 10_000 : false,
+  })
+  const unreadThreads = (allThreads.data?.threads ?? []).filter(
+    (t) => t.unread > 0 && t.state !== "archived"
+  ).length
   // The bot whose right-click Delete… is being confirmed.
   const [deleting, setDeleting] = React.useState<BotView | null>(null)
 
@@ -850,8 +898,45 @@ export function BotsView({
           onOpenViews={onOpenViews}
         />
       )
+  } else if (route.page === "all") {
+    page = (
+      <AllThreads
+        bots={bots}
+        threadID={route.thread}
+        active={active}
+        compact={compact}
+        lead={back}
+        extra={<ViewsButton onOpen={onOpenViews} />}
+        onPick={(thread) => go({ page: "all", thread })}
+        onOpenBot={(name) => go({ page: "chat", name })}
+        onPeople={() => go({ page: "people" })}
+      />
+    )
+  } else if (
+    (route.page === "inbox" || route.page === "list") &&
+    (bots.length > 0 || isPending)
+  ) {
+    // The Bots view opens on what is waiting on you. On a phone the bare
+    // /bots is the list of sections instead, so only /bots/inbox lands here.
+    page = (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex flex-none items-center gap-2 border-border border-b px-2.5 py-1.5">
+          {back}
+          <span className="font-medium text-[12.5px] text-foreground">
+            Inbox
+          </span>
+          <span className="ml-auto" />
+          <ViewsButton onOpen={onOpenViews} />
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-2xl">
+            <AsksTab active={active} />
+          </div>
+        </div>
+      </div>
+    )
   } else {
-    // The list's own page at md+, where the list is already beside it.
+    // No bots yet: what a bot is, and how to make one.
     page = (
       <div className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center text-[13px] text-muted-foreground">
         {isPending ? (
@@ -916,6 +1001,23 @@ export function BotsView({
           <ViewsButton onOpen={onOpenViews} />
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-2 py-2">
+          <SectionLink
+            icon={<Inbox className="size-4" />}
+            label="Inbox"
+            count={waiting}
+            on={route.page === "inbox" || (route.page === "list" && !compact)}
+            onClick={() => go({ page: "inbox" })}
+          />
+          <SectionLink
+            icon={<MessagesSquare className="size-4" />}
+            label="Threads"
+            count={unreadThreads}
+            on={route.page === "all"}
+            onClick={() => go({ page: "all" })}
+          />
+          <div className="mt-1.5 px-2 font-medium text-[10.5px] text-muted-foreground uppercase tracking-wide">
+            Bots
+          </div>
           {error && (
             <div className="px-2 py-2 text-[12px] text-destructive">
               could not list bots: {(error as Error).message}

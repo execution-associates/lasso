@@ -63,6 +63,9 @@ export const qk = {
   usage: ["usage"] as const,
   asks: ["asks"] as const,
   botThreads: (bot: string) => ["bot-threads", bot] as const,
+  // Every thread across bots. A prefix of botThreads, so invalidating it
+  // refreshes every bot's list too.
+  allThreads: ["bot-threads"] as const,
   threadMessages: (id: string) => ["thread-messages", id] as const,
   // Server-level: bot liveness alerts (alertsapi.go). Everything under
   // "alerts" is dropped together after a change.

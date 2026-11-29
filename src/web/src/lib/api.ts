@@ -2345,6 +2345,11 @@ function operatorThreadURL(id: string, rest = ""): string {
 
 export const api = {
   threads: {
+    // Every thread of the operator's, across bots.
+    all: () =>
+      getJSON<{ threads: BotThread[] }>(
+        "/api/operator/threads?limit=100&state=all"
+      ),
     list: (bot: string) =>
       getJSON<{ threads: BotThread[] }>(
         `/api/operator/threads?limit=100&state=all&bot=${encodeURIComponent(bot)}`

@@ -59,7 +59,10 @@ const viewPaths: Record<BuiltinLeftView, string> = {
 // lasso's OWN things (a bot is a row in lasso.db, not herdr's focus), so a
 // link to one is fine to share and a Back between them is fine to take:
 //
-//	/bots                    the list (on a phone; at md+ it is beside a chat)
+//	/bots                    the Inbox (on a phone, the list of sections and bots)
+//	/bots/inbox              the Inbox, also on a phone
+//	/bots/threads            every thread, across bots
+//	/bots/threads/<id>       one of them
 //	/bots/<name>             that bot's conversation
 //	/bots/<name>/settings    its settings
 //	/bots/<name>/threads     your threads with it (the phone app's)
@@ -68,10 +71,12 @@ const viewPaths: Record<BuiltinLeftView, string> = {
 //	/bots/manage/new         the creator
 //	/bots/manage/people      the people who use the phone app
 //
-// "manage" is the one word a bot's name cannot claim here: a bot called that
+// "manage", "inbox" and "threads" are the words a bot's name cannot claim here: a bot called that
 // is reached from the list, not by its path.
 export type BotsRoute =
   | { page: "list" }
+  | { page: "inbox" }
+  | { page: "all"; thread?: string }
   | { page: "chat"; name: string }
   | { page: "settings"; name: string }
   | { page: "threads"; name: string; thread?: string }
@@ -85,10 +90,14 @@ const botsPath =
   /^\/bots(?:\/([a-z0-9][a-z0-9-]{0,39})(?:\/(settings|new|people|threads)(?:\/([A-Za-z0-9_-]{1,64}))?)?)?$/
 
 export function parseBotsPath(path: string): BotsRoute | null {
-  const m = botsPath.exec(path.replace(/\/+$/, ""))
+  const clean = path.replace(/\/+$/, "")
+  const all = /^\/bots\/threads(?:\/([A-Za-z0-9_-]{1,64}))?$/.exec(clean)
+  if (all) return all[1] ? { page: "all", thread: all[1] } : { page: "all" }
+  const m = botsPath.exec(clean)
   if (!m) return null
   const [, name, sub, thread] = m
   if (!name) return { page: "list" }
+  if (name === "inbox") return sub ? null : { page: "inbox" }
   if (thread && sub !== "threads") return null
   if (name === "manage") {
     if (sub === "new") return { page: "new" }
@@ -104,6 +113,10 @@ export function botsRoutePath(r: BotsRoute): string {
   switch (r.page) {
     case "list":
       return "/bots"
+    case "inbox":
+      return "/bots/inbox"
+    case "all":
+      return `/bots/threads${r.thread ? `/${r.thread}` : ""}`
     case "chat":
       return `/bots/${r.name}`
     case "settings":

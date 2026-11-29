@@ -317,7 +317,7 @@ if (wantsSimple()) {
   if (path === "/") window.location.replace(SIMPLE_BASE)
   else if (path === "/bots" || path === "/bots/")
     window.location.replace(simplePath({ view: "bots" }))
-  else if (bot && bot[1] !== "manage")
+  else if (bot && !["manage", "inbox", "threads"].includes(bot[1]))
     window.location.replace(
       simplePath({ view: "bot", name: decodeURIComponent(bot[1]) })
     )

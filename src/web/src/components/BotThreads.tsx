@@ -16,6 +16,7 @@ import {
 import * as React from "react"
 import { toast } from "sonner"
 import { AskCard } from "@/components/AsksTab"
+import { BotAvatar } from "@/components/BotParts"
 import { Markdown } from "@/components/Markdown"
 import {
   AlertDialog,
@@ -985,6 +986,401 @@ export function BotThreads({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  )
+}
+
+// The bot a thread is mostly with: its lead, else its first.
+function leadBot(t: BotThread): string {
+  return t.bots.find((b) => b.lead)?.name ?? t.bot ?? t.bots[0]?.name ?? ""
+}
+
+type ThreadFilter = "all" | "unread" | "shared"
+
+// AllThreads: every thread of yours, across bots, newest first. Bots are the
+// thread's participants, drawn as avatars on its row; picking one opens it
+// beside the list (or instead of it, when narrow).
+export function AllThreads({
+  bots,
+  threadID,
+  active,
+  compact,
+  lead,
+  extra,
+  onPick,
+  onOpenBot,
+  onPeople,
+}: {
+  bots: BotView[]
+  // A thread id, NEW_THREAD, or none.
+  threadID?: string
+  active: boolean
+  compact: boolean
+  lead: React.ReactNode
+  extra?: React.ReactNode
+  onPick: (thread?: string) => void
+  onOpenBot: (name: string) => void
+  onPeople: () => void
+}) {
+  const qc = useQueryClient()
+  const { data, error, isPending } = useQuery({
+    queryKey: qk.allThreads,
+    queryFn: () => api.threads.all(),
+    refetchInterval: active ? 5_000 : false,
+  })
+  const [query, setQuery] = React.useState("")
+  const [filter, setFilter] = React.useState<ThreadFilter>("all")
+  const [botFilter, setBotFilter] = React.useState("")
+  const [showArchived, setShowArchived] = React.useState(false)
+  const [newBot, setNewBot] = React.useState("")
+
+  const threads = [...(data?.threads ?? [])].sort((a, b) =>
+    b.last_activity_at.localeCompare(a.last_activity_at)
+  )
+  const q = query.trim().toLowerCase()
+  const shown = threads.filter(
+    (t) =>
+      (filter !== "unread" || t.unread > 0) &&
+      (filter !== "shared" || t.bots.length > 1) &&
+      (!botFilter || t.bots.some((b) => b.name === botFilter)) &&
+      (!q ||
+        threadTitle(t, leadBot(t)).toLowerCase().includes(q) ||
+        (t.last_message?.preview ?? "").toLowerCase().includes(q))
+  )
+  const live = shown.filter((t) => t.state !== "archived")
+  const archived = shown.filter((t) => t.state === "archived")
+  const composing = threadID === NEW_THREAD
+  const open = composing ? undefined : threads.find((t) => t.id === threadID)
+  const showList = !compact || (!open && !composing)
+  const showPane = !compact || open || composing
+  const byName = new Map(bots.map((b) => [b.name, b]))
+  const startWith = newBot || botFilter || bots[0]?.name || ""
+
+  const setState = async (t: BotThread, state: "open" | "archived") => {
+    try {
+      await api.threads.update(t.id, { state })
+      await qc.invalidateQueries({ queryKey: qk.allThreads })
+    } catch (e) {
+      toast.error((e as Error).message)
+    }
+  }
+
+  const avatars = (t: BotThread) => (
+    <span className="flex flex-none -space-x-1.5">
+      {t.bots.slice(0, 3).map((b) => (
+        <BotAvatar
+          key={b.name}
+          bot={byName.get(b.name) ?? { name: b.name }}
+          size={18}
+          className="ring-2 ring-card"
+        />
+      ))}
+    </span>
+  )
+
+  const row = (t: BotThread) => (
+    <ContextMenu key={t.id}>
+      <ContextMenuTrigger asChild>
+        <button
+          type="button"
+          onClick={() => onPick(t.id)}
+          aria-current={t.id === threadID ? "true" : undefined}
+          className={cn(
+            "flex w-full flex-col gap-0.5 border-border/50 border-b px-3 py-2 text-left hover:bg-accent",
+            t.id === threadID && "bg-accent"
+          )}
+        >
+          <span className="flex items-center gap-1.5">
+            {avatars(t)}
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate text-[12.5px] text-foreground",
+                t.unread > 0 ? "font-semibold" : "font-medium"
+              )}
+            >
+              {threadTitle(t, leadBot(t))}
+            </span>
+            {t.unread > 0 && (
+              <span className="rounded-full bg-primary px-1.5 text-[10.5px] text-primary-foreground">
+                {t.unread}
+              </span>
+            )}
+            <span className="flex-none text-[10.5px] text-muted-foreground">
+              {when(t.last_activity_at)}
+            </span>
+          </span>
+          {t.last_message && (
+            <span className="truncate text-[11.5px] text-muted-foreground">
+              {t.last_message.role === "user"
+                ? "You"
+                : (t.last_message.bot ?? leadBot(t))}
+              : {t.last_message.preview}
+            </span>
+          )}
+        </button>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        {t.state === "archived" ? (
+          <ContextMenuItem onSelect={() => void setState(t, "open")}>
+            <ArchiveRestore />
+            Reopen thread
+          </ContextMenuItem>
+        ) : (
+          <ContextMenuItem
+            disabled={t.kind === "main"}
+            onSelect={() => void setState(t, "archived")}
+          >
+            <Archive />
+            Close thread
+          </ContextMenuItem>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
+  )
+
+  const chip = (id: ThreadFilter, label: string) => (
+    <button
+      key={id}
+      type="button"
+      onClick={() => setFilter(id)}
+      aria-pressed={filter === id}
+      className={cn(
+        "rounded-full px-2 py-0.5 text-[11.5px]",
+        filter === id
+          ? "bg-primary/15 text-foreground"
+          : "text-muted-foreground hover:text-foreground"
+      )}
+    >
+      {label}
+    </button>
+  )
+
+  const list = (
+    <div
+      className={cn(
+        "flex min-h-0 flex-none flex-col border-border",
+        compact ? "w-full flex-1" : "w-80 border-r"
+      )}
+    >
+      <div className="flex flex-none items-center gap-1.5 border-border border-b px-2.5 py-1.5">
+        {lead}
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search threads…"
+          aria-label="Search threads"
+          className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-[12.5px] outline-none focus:border-primary"
+        />
+        <button
+          type="button"
+          onClick={() => onPick(NEW_THREAD)}
+          title="New thread"
+          aria-label="New thread"
+          className="flex size-7 flex-none items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <Plus className="size-4" />
+        </button>
+        {compact && extra}
+      </div>
+      <div className="flex flex-none flex-wrap items-center gap-1 border-border/60 border-b px-2 py-1.5">
+        {chip("all", "All")}
+        {chip("unread", "Unread")}
+        {chip("shared", "Shared")}
+        <select
+          value={botFilter}
+          onChange={(e) => setBotFilter(e.target.value)}
+          aria-label="Filter by bot"
+          className="ml-auto h-6 rounded-md border border-border bg-background px-1 text-[11.5px] text-muted-foreground"
+        >
+          <option value="">Any bot</option>
+          {bots.map((b) => (
+            <option key={b.name} value={b.name}>
+              {b.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {error ? (
+          <p className="px-3 py-3 text-[12px] text-destructive">
+            {(error as Error).message}
+          </p>
+        ) : isPending ? (
+          <div className="flex justify-center py-6">
+            <Orb state="working" px={18} />
+          </div>
+        ) : threads.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 px-4 py-6 text-center text-[12.5px] text-muted-foreground">
+            <p>
+              No threads yet. Start one with +, or give yourself access to a bot
+              under People.
+            </p>
+            <Button variant="outline" size="sm" onClick={onPeople}>
+              People
+            </Button>
+          </div>
+        ) : (
+          <>
+            {live.map(row)}
+            {live.length === 0 && (
+              <p className="px-3 py-3 text-[12px] text-muted-foreground">
+                Nothing matches.
+              </p>
+            )}
+            {archived.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowArchived((v) => !v)}
+                className="flex w-full items-center gap-1 px-3 py-1.5 text-left text-[11.5px] text-muted-foreground hover:text-foreground"
+              >
+                {showArchived ? (
+                  <ChevronDown className="size-3" />
+                ) : (
+                  <ChevronRight className="size-3" />
+                )}
+                Archived ({archived.length})
+              </button>
+            )}
+            {showArchived && archived.map(row)}
+          </>
+        )}
+      </div>
+    </div>
+  )
+
+  const back = compact ? (
+    <button
+      type="button"
+      aria-label="All threads"
+      title="All threads"
+      onClick={() => onPick(undefined)}
+      className="flex size-7 flex-none items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
+    >
+      <ArrowLeft className="size-4" />
+    </button>
+  ) : null
+
+  let pane: React.ReactNode
+  if (composing) {
+    pane = (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex flex-none items-center gap-2 border-border border-b px-2.5 py-1.5">
+          {back}
+          <span className="font-medium text-[12.5px] text-foreground">
+            New thread with
+          </span>
+          <select
+            value={startWith}
+            onChange={(e) => setNewBot(e.target.value)}
+            aria-label="Bot"
+            className="h-7 rounded-md border border-border bg-background px-1.5 text-[12.5px]"
+          >
+            {bots.map((b) => (
+              <option key={b.name} value={b.name}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+          <span className="ml-auto" />
+          {!compact && extra}
+        </div>
+        <p className="m-auto max-w-sm px-4 text-center text-[12.5px] text-muted-foreground">
+          Its first message starts it, and the bot names it. The bot sees only
+          this thread.
+        </p>
+        <Composer
+          placeholder={`Start a thread with ${startWith}…`}
+          onSend={async (text) => {
+            if (!startWith) throw new Error("no bot to start a thread with")
+            const { thread } = await api.threads.create(
+              startWith,
+              text,
+              clientID()
+            )
+            await qc.invalidateQueries({ queryKey: qk.allThreads })
+            onPick(thread.id)
+          }}
+        />
+      </div>
+    )
+  } else if (open) {
+    const who = leadBot(open)
+    const lb = byName.get(who)
+    pane = (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex flex-none items-center gap-2 border-border border-b px-2.5 py-1.5">
+          {back}
+          <span className="min-w-0 truncate font-medium text-[12.5px] text-foreground">
+            {threadTitle(open, who)}
+          </span>
+          {open.state === "archived" && (
+            <span
+              className="flex-none rounded-full border border-border px-1.5 text-[10.5px] text-muted-foreground"
+              title="Writing here opens it again"
+            >
+              archived
+            </span>
+          )}
+          <span className="ml-auto" />
+          {open.bots.map((b) => (
+            <button
+              key={b.name}
+              type="button"
+              onClick={() => onOpenBot(b.name)}
+              title={`Open ${b.name}`}
+              className="flex flex-none items-center gap-1 rounded-full py-0.5 pr-2 pl-0.5 text-[11.5px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <BotAvatar
+                bot={byName.get(b.name) ?? { name: b.name }}
+                size={18}
+              />
+              {b.name}
+            </button>
+          ))}
+          {open.kind !== "main" && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-[12px] text-muted-foreground"
+              onClick={() =>
+                void setState(
+                  open,
+                  open.state === "archived" ? "open" : "archived"
+                )
+              }
+            >
+              {open.state === "archived" ? <ArchiveRestore /> : <Archive />}
+              {open.state === "archived" ? "Reopen" : "Close"}
+            </Button>
+          )}
+          {!compact && extra}
+        </div>
+        <ThreadPane
+          key={open.id}
+          thread={open}
+          bot={who}
+          working={lb?.state === "working" || lb?.state === "starting"}
+          active={active}
+        />
+      </div>
+    )
+  } else {
+    pane = (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex flex-none items-center justify-end border-border border-b px-2.5 py-1.5">
+          {extra}
+        </div>
+        <p className="m-auto text-[12.5px] text-muted-foreground">
+          {threadID && data ? "That thread is not here." : "Pick a thread."}
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-1">
+      {showList && list}
+      {showPane && pane}
     </div>
   )
 }

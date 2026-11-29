@@ -132,7 +132,7 @@ export function AskCard({
       const { thread } = await api.asks.thread(ask.id)
       await queryClient.invalidateQueries({ queryKey: qk.botThreads(ask.bot) })
       queryClient.invalidateQueries({ queryKey: qk.asks })
-      openBotsRoute({ page: "threads", name: ask.bot, thread: thread.id })
+      openBotsRoute({ page: "all", thread: thread.id })
       onLeave?.()
     } catch (e) {
       toast.error((e as Error).message)
