@@ -1,3 +1,4 @@
+import { NearTop } from "./agent/Chat.ts"
 import { Component } from "@effect/ui"
 import { ModPanes } from "./agent/ModPanes.ts"
 import { PaintChrome } from "./shell/chrome.ts"
@@ -156,6 +157,8 @@ describe("the app on screen", () => {
         )
         // Its Chat shows other mods' panes too, as the lasso mod mirrors them.
         s.expectMount(ModPanes({ address: "t1" }))
+        // Scrolled near its top, the chat asks for the page before.
+        s.expectMount(NearTop())
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         const call = (id: string, name: string, input: Record<string, unknown>) => ({
           type: "assistant",

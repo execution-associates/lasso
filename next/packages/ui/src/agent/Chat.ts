@@ -1,13 +1,13 @@
 import { Mount } from "@effect/ui"
 import { Html, Markdown, MarkdownParser } from "@effect/ui/html"
 import type { Terminal } from "@lasso/protocol"
+import { Effect, Queue, Stream as EffectStream } from "effect"
 import { asksTrust, attention, botOf, idOf, permissionOf, questionOf } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
 import type { ChatEvent, Todo } from "../domain/transcript.ts"
 import { runLine, type ToolKind, toolLabel, type Turn, turnsOf, workLine } from "../domain/turns.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
-import { WatchTop } from "../chat/ThreadPane.ts"
 import { AgentCard } from "../now/Cards.ts"
 import { agentRoute, href } from "../routes.ts"
 import { Icon, type IconName } from "../icons.ts"
@@ -25,6 +25,34 @@ import { fieldClass } from "../ui/Field.ts"
 /** The chat an agent shows: its transcript as the server last paged it. */
 export const chatOf = (model: AppModel, terminal: Terminal): ReadonlyArray<ChatEvent> =>
   model.world.transcripts[terminal.address]?.events ?? []
+
+/**
+ * The chat scrolled to within a screen's reach of its top: time for the page
+ * before. Its scroller is its own, or a bot session's whole column (app.css),
+ * and runs bottom up, so the top is where scrollTop reaches -(height - view).
+ */
+export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =>
+  EffectStream.callback<true>(
+    Effect.fnUntraced(function* (near) {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const scroller = node.closest<HTMLElement>(".chat-session") ?? node
+          let was = false
+          const check = () => {
+            const left =
+              scroller.scrollHeight - scroller.clientHeight - Math.abs(scroller.scrollTop)
+            const now = left < 300
+            if (now && !was) Queue.offerUnsafe(near, true)
+            was = now
+          }
+          scroller.addEventListener("scroll", check, { passive: true })
+          return () => scroller.removeEventListener("scroll", check)
+        }),
+        (stop) => Effect.sync(stop),
+      )
+    }),
+  ),
+)
 
 const parsed = new Map<string, Markdown.Document>()
 
@@ -670,77 +698,77 @@ export const ChatView = (h: Html.H<AppMessage>, model: AppModel, terminal: Termi
     .class("chat-view flex min-h-0 min-w-0 flex-1 flex-col bg-plate")
     .attr("aria-label", `Chat with ${terminal.title}`)
     .children(
-      h.div.class("chat-scroll flex min-h-0 flex-1 flex-col-reverse overflow-y-auto").children(
-        h.div
-          .class("chat-stream flex w-full max-w-chat flex-col gap-2 px-4 pt-4 pb-3")
-          .attr("aria-live", "polite")
-          .children(
-            // The chat opens on its newest page; scrolled to the top it reads the one before.
-            transcript?.older
-              ? h.div
-                  .key(`earlier-${transcript.older}`)
-                  .class("chat-earlier self-center py-2 text-12 text-muted")
-                  .onMount(
-                    WatchTop().pipe(
-                      Mount.map(() => AppMessage.ReachedChatTop({ address: terminal.address })),
-                    ),
-                  )
-                  .children(transcript.loadingOlder ? "Loading earlier…" : "Earlier messages")
-              : false,
-            transcript?.state === "absent"
-              ? h.div
-                  .class("chat-absent flex flex-col items-start gap-3 py-6")
-                  .children(
-                    h.p
-                      .class("empty text-13 text-muted")
-                      .children(
-                        "The chat is not available yet: the server cannot read a session's transcript. Its terminal works as always.",
+      h.div
+        .class("chat-scroll flex min-h-0 flex-1 flex-col-reverse overflow-y-auto")
+        .onMount(
+          NearTop().pipe(Mount.map(() => AppMessage.ReachedChatTop({ address: terminal.address }))),
+        )
+        .children(
+          h.div
+            .class("chat-stream flex w-full max-w-chat flex-col gap-2 px-4 pt-4 pb-3")
+            .attr("aria-live", "polite")
+            .children(
+              // The chat opens on its newest page; scrolled to the top it reads the one before.
+              transcript?.older
+                ? h.div
+                    .key("earlier")
+                    .class("chat-earlier self-center py-2 text-12 text-muted")
+                    .children(transcript.loadingOlder ? "Loading earlier…" : "Earlier messages")
+                : false,
+              transcript?.state === "absent"
+                ? h.div
+                    .class("chat-absent flex flex-col items-start gap-3 py-6")
+                    .children(
+                      h.p
+                        .class("empty text-13 text-muted")
+                        .children(
+                          "The chat is not available yet: the server cannot read a session's transcript. Its terminal works as always.",
+                        ),
+                      Button(h, { label: "Show the terminal" }).on(
+                        "click",
+                        AppMessage.ToggledAgentView({ id, view: "terminal" }),
                       ),
-                    Button(h, { label: "Show the terminal" }).on(
-                      "click",
-                      AppMessage.ToggledAgentView({ id, view: "terminal" }),
-                    ),
-                  )
-              : transcript === undefined
-                ? h.p.class("empty text-13 text-muted").children("Reading the session…")
-                : events.length === 0
-                  ? h.p.class("empty text-13 text-muted").children("Nothing said yet.")
-                  : false,
-            Stream(h, model, terminal, events),
-            LiveTurn(h, model, terminal),
-            blocked
-              ? h.div
-                  .class("chat-card mt-2 max-w-dialog")
-                  .children(AgentCard(h, model, terminal, false))
-              : false,
-            kind === "working"
-              ? h.p
-                  .class("chat-working mt-2 flex flex-wrap items-center gap-3 text-13 text-ink")
-                  .attr("role", "status")
-                  .children(
-                    h.span
-                      .class("typing-dots inline-flex gap-1")
-                      .attr("aria-hidden", "true")
-                      .children(
-                        h.span.class(dotClass),
-                        h.span.class(dotClass),
-                        h.span.class(dotClass),
+                    )
+                : transcript === undefined
+                  ? h.p.class("empty text-13 text-muted").children("Reading the session…")
+                  : events.length === 0
+                    ? h.p.class("empty text-13 text-muted").children("Nothing said yet.")
+                    : false,
+              Stream(h, model, terminal, events),
+              LiveTurn(h, model, terminal),
+              blocked
+                ? h.div
+                    .class("chat-card mt-2 max-w-dialog")
+                    .children(AgentCard(h, model, terminal, false))
+                : false,
+              kind === "working"
+                ? h.p
+                    .class("chat-working mt-2 flex flex-wrap items-center gap-3 text-13 text-ink")
+                    .attr("role", "status")
+                    .children(
+                      h.span
+                        .class("typing-dots inline-flex gap-1")
+                        .attr("aria-hidden", "true")
+                        .children(
+                          h.span.class(dotClass),
+                          h.span.class(dotClass),
+                          h.span.class(dotClass),
+                        ),
+                      h.span
+                        .class("chat-working-text min-w-0")
+                        .children(terminal.status?.msg ?? "Working"),
+                      h.span
+                        .class("mono muted font-mono text-12 text-muted")
+                        .children(elapsed(model.now - (terminal.statusMs ?? model.now))),
+                      Button(h, { kind: "link", hook: "link-button", label: "Terminal" }).on(
+                        "click",
+                        AppMessage.ToggledAgentView({ id, view: "terminal" }),
                       ),
-                    h.span
-                      .class("chat-working-text min-w-0")
-                      .children(terminal.status?.msg ?? "Working"),
-                    h.span
-                      .class("mono muted font-mono text-12 text-muted")
-                      .children(elapsed(model.now - (terminal.statusMs ?? model.now))),
-                    Button(h, { kind: "link", hook: "link-button", label: "Terminal" }).on(
-                      "click",
-                      AppMessage.ToggledAgentView({ id, view: "terminal" }),
-                    ),
-                    h.span.class("muted small text-12 text-muted").children("Esc interrupts"),
-                  )
-              : false,
-          ),
-      ),
+                      h.span.class("muted small text-12 text-muted").children("Esc interrupts"),
+                    )
+                : false,
+            ),
+        ),
       todos && todos.length > 0
         ? Disclosure(
             h,
