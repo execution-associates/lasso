@@ -495,6 +495,15 @@ export const BotSettings = Html.component({
             .on("input", ({ value }) => M.Edited({ field: "args", value })),
           Hint(h, "One a line, given to claude as they are."),
         ),
+        // As today's lasso's General ends: whether it is kept running, after a rule.
+        h.div.class("border-t border-line pt-4").children(
+          Switch(h, {
+            on: draft.autostart,
+            label: "Keep running",
+            hint: `Bring it back on ${bot.machine === null ? "this machine" : where} when its session ends or the machine restarts, resuming the same conversation.`,
+            message: M.ToggledAutostart(),
+          }),
+        ),
       )
 
     const connections = () =>
@@ -565,43 +574,39 @@ export const BotSettings = Html.component({
       )
 
     const launch = () =>
-      h.div.class("flex flex-col gap-6").children(
-        section(
-          "Running",
-          Switch(h, {
-            on: draft.autostart,
-            label: "Keep it running",
-            hint: `Lasso starts it on ${bot.machine === null ? "this machine" : where} and brings it back when it stops.`,
-            message: M.ToggledAutostart(),
-          }),
-          h.div
-            .class("flex flex-wrap gap-2")
-            .children(
-              running || state === "starting"
-                ? [
-                    Button(h, { label: "Restart" }).on("click", M.ClickedRun({ run: "restart" })),
-                    Button(h, { label: "Stop" }).on("click", M.ClickedRun({ run: "stop" })),
-                  ]
-                : Button(h, { kind: "primary", label: "Start" }).on(
-                    "click",
-                    M.ClickedRun({ run: "start" }),
-                  ),
-            ),
-        ),
-        section(
-          "How it starts",
-          h.p
-            .class("font-mono text-12 text-ink wrap-anywhere")
-            .children(
-              [
-                "claude",
-                ...specWith(bot, draft).args,
-                ...(draft.ownMcpOnly ? ["--strict-mcp-config"] : []),
-              ].join(" "),
-            ),
-          Hint(h, `In ${draft.folder || bot.folder}, with its fnox environment.`),
-        ),
-      )
+      h.div
+        .class("flex flex-col gap-6")
+        .children(
+          section(
+            "Running",
+            h.div
+              .class("flex flex-wrap gap-2")
+              .children(
+                running || state === "starting"
+                  ? [
+                      Button(h, { label: "Restart" }).on("click", M.ClickedRun({ run: "restart" })),
+                      Button(h, { label: "Stop" }).on("click", M.ClickedRun({ run: "stop" })),
+                    ]
+                  : Button(h, { kind: "primary", label: "Start" }).on(
+                      "click",
+                      M.ClickedRun({ run: "start" }),
+                    ),
+              ),
+          ),
+          section(
+            "How it starts",
+            h.p
+              .class("font-mono text-12 text-ink wrap-anywhere")
+              .children(
+                [
+                  "claude",
+                  ...specWith(bot, draft).args,
+                  ...(draft.ownMcpOnly ? ["--strict-mcp-config"] : []),
+                ].join(" "),
+              ),
+            Hint(h, `In ${draft.folder || bot.folder}, with its fnox environment.`),
+          ),
+        )
 
     const body = (() => {
       switch (model.tab) {
