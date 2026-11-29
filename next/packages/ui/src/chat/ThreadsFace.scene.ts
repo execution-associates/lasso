@@ -6,6 +6,7 @@ import { Effect } from "effect"
 import { ask, at, epoch, thread } from "../domain/chat.fixtures.ts"
 import type { Thread } from "../domain/chat.ts"
 import { AppRoute } from "../routes.ts"
+import { InboxCarousel } from "../shell/Inbox.ts"
 import { AskCard, AskCardEvents } from "./AskCard.ts"
 import { ThreadPane, ThreadPaneEvents } from "./ThreadPane.ts"
 import {
@@ -49,7 +50,7 @@ describe("ThreadsFace", () => {
             slots: (h) => ({ session: h.p.children("The session transcript") }),
           },
         )
-        s.resolve(ListThreads, listed)
+        s.resolve(ListThreads, listed).expectMount(InboxCarousel({ index: 0 }))
           .expect(HtmlLocator.role("region", { name: "stub's session" }))
           .toHaveText(/The session transcript/)
           .expect(list)
@@ -57,6 +58,9 @@ describe("ThreadsFace", () => {
           // A session is not a thread: the list holds only threads.
           .expect(HtmlLocator.role("link", { name: /Main|Session/ }))
           .toBeAbsent()
+          // The bot's open asks sit at the threads' foot, one at a time.
+          .expect(HtmlLocator.role("region", { name: "stub's asks" }))
+          .toHaveText(/Asks.*1 of 1/s)
         // An ask settled from the session goes up as one settled in a thread does.
         s.childEmit(AskCard, "a1", AskCardEvents.Settled({ ask: asking })).emitted(
           ThreadsFaceEvents.SettledAsk({ ask: asking }),
@@ -68,7 +72,7 @@ describe("ThreadsFace", () => {
     Effect.gen(function* () {
       const asking = ask("a2", 5, { thread_id: "t_bills", question: "Approve it?" })
       const s = yield* HtmlScene.make(ThreadsFace, { ...props, thread: "t_bills", asks: [asking] })
-      s.resolve(ListThreads, listed)
+      s.resolve(ListThreads, listed).expectMount(InboxCarousel({ index: 0 }))
         .expect(HtmlLocator.role("region", { name: "Cloudflare invoice" }))
         .toExist()
         .expect(HtmlLocator.role("link", { name: /Cloudflare invoice/ }))
