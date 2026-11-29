@@ -38,7 +38,7 @@ description = "Alchemy plan in the sandbox: what a deploy would change (the rele
 run = "scripts/alchemy.sh plan"
 
 [tasks.deploy]
-description = "Alchemy deploy in the sandbox: build a release into releases/, which lasso-next-release.path installs. Fails when Alchemy stops for approval nobody can give"
+description = "Alchemy deploy in the sandbox: build a release into the drop folder (LASSO_RELEASE_DROP), which lasso-next-release.path installs. Fails when Alchemy stops for approval nobody can give"
 run = "scripts/alchemy.sh deploy"
 
 [tasks."deploy:yes"]

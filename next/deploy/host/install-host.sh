@@ -9,13 +9,17 @@
 #   sudo deploy/host/install-host.sh [--drop DIR] [--user NAME] [--no-enable]
 #   sudo deploy/host/install-host.sh --uninstall
 #
-# The drop folder defaults to releases/ beside this checkout's infra/. Run it
-# again after changing install-release.sh or moving the checkout: the units
-# and the installer are copies. Enabling the path unit installs nothing by
-# itself; the next pointer change does.
+# The drop folder defaults to ~/.local/share/lasso-next-drop of the release
+# user, the default of deploy.env's LASSO_RELEASE_DROP; pass --drop with the
+# same value when deploy.env sets another. It is never inside a checkout (an
+# agent's worktree cleanup would take the releases with it) and never inside
+# ~/.local/share/lasso-next, where the installer keeps its verified copies.
+# Run it again after changing install-release.sh or the drop folder: the
+# units and the installer are copies. Enabling the path unit installs nothing
+# by itself; the next pointer change does.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-drop=$(cd "$here/../.." && pwd)/releases
+drop=
 # The user lasso runs as: the one who ran sudo, or --user.
 user=${SUDO_USER:-}
 enable=1
@@ -59,8 +63,19 @@ if [ "$uninstall" = 1 ]; then
   exit 0
 fi
 
+home=$(getent passwd "$user" | cut -d: -f6)
+[ -n "$home" ] || {
+  echo "no home for $user" >&2
+  exit 2
+}
+drop=${drop:-$home/.local/share/lasso-next-drop}
 case $drop in /*) ;; *)
   echo "--drop must be absolute" >&2
+  exit 2
+  ;;
+esac
+case ${drop%/}/ in "$home/.local/share/lasso-next/"*)
+  echo "--drop must be outside $home/.local/share/lasso-next, where the installer keeps its verified copies" >&2
   exit 2
   ;;
 esac

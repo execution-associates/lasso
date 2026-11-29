@@ -198,11 +198,14 @@ deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. Th
 
 - **`Release`**: builds lasso in a snapshot of the source, as `scripts/deploy.sh`
   does (typecheck, tests, the UI embedded in one binary, the Go relay), and writes
-  `releases/<version>/` (`lasso`, `lasso-chat-relay`, `mod/`, `env`, `manifest.json`
-  with a sha256 per file), then points `releases/current` at it. The version is a
+  `<drop>/<version>/` (`lasso`, `lasso-chat-relay`, `mod/`, `env`, `manifest.json`
+  with a sha256 per file), then points `<drop>/current` at it. The drop folder is
+  `LASSO_RELEASE_DROP` (default `~/.local/share/lasso-next-drop`), outside the
+  checkout so that removing a checkout never removes the host's releases, and
+  mounted into the sandbox by `isb.release.yaml`. The version is a
   hash of the source and the env, so an unchanged tree builds nothing. The deploy
   waits up to 90 s (`LASSO_AWAIT_INSTALL`) for the host's report in
-  `releases/status.json` and fails if the install failed. Removing the resource
+  `<drop>/status.json` and fails if the install failed. Removing the resource
   removes nothing.
 - **Cloudflare**: the `LASSO_DOMAIN` CNAME to your tunnel (`CLOUDFLARE_TUNNEL_ID`)
   and the Access application in front of it, adopted when they exist
@@ -217,7 +220,7 @@ deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. Th
   `LASSO_CLOUDFLARE_ACCOUNT_ID`. Creating it needs a deploy token with "API Tokens
   Write"; `LASSO_INFRA_TOKEN=0` deploys without it.
 
-On the host, `lasso-next-release.path` watches `releases/current` and starts
+On the host, `lasso-next-release.path` watches `<drop>/current` and starts
 `lasso-next-release.service`, which runs root's copy of
 `deploy/host/install-release.sh`. It copies the release out of the drop folder into
 `~/.local/share/lasso-next/releases/` as the user, checks that copy against its
@@ -227,6 +230,7 @@ binary, the relay and the mod the way `scripts/deploy.sh` does, restarts
 
 ```sh
 sudo deploy/host/install-host.sh       # install the units and the installer, for the user who ran sudo; again after editing them
+sudo deploy/host/install-host.sh --drop "$LASSO_RELEASE_DROP"   # when deploy.env names another drop folder
 /usr/local/lib/lasso-next/install-release.sh --status
 mise run deploy:rollback               # the previous release back, and a restart
 sudo /usr/local/lib/lasso-next/install-release.sh --force   # reinstall what current names
