@@ -114,6 +114,10 @@
   height: 28px;
 }
 
+@utility min-h-control {
+  min-height: 28px;
+}
+
 @utility size-control {
   width: 28px;
   height: 28px;
@@ -760,8 +764,9 @@ select.field {
   gap: 0.375rem;
 }
 .ask-compact :is(.chip, button.chip) {
-  min-height: 0;
-  height: 1.5rem;
+  min-height: 1.5rem;
+  height: auto;
+  padding-block: 0.125rem;
   padding-inline: 0.5rem;
   font-size: 12px;
 }

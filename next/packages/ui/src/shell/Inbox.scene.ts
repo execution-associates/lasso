@@ -206,4 +206,45 @@ describe("the Inbox", () => {
         s.expect(Locator.text("Nothing waiting under this filter.")).toExist()
       }),
   )
+
+  it.effect(
+    "on Now a long option wraps inside its card, and an ask's why draws its Markdown link",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene([
+          ask("sweep", 0, {
+            bot: "sweep",
+            question: "What should happen to the studies?",
+            why: "Opened [#91](https://github.com/example/site/pull/91) for the **website**.",
+            options: [
+              {
+                id: "merge",
+                label:
+                  "Merge with lending and review-platform studies as drafts (ship Call Coach, Gobsmack, the website #90 and the topic API for both) — https://github.com/example/very-long-repository-name/pull/91/files#diff-0123456789abcdef0123456789abcdef",
+              },
+              { id: "keep", label: "Keep them apart" },
+            ],
+          }),
+        ])
+        s.subscription(
+          'fleet:"live"',
+          AppMessage.ChangedFleet({ fleet: { core: "devbox", connected: true, terminals: [] } }),
+        )
+        // The grid's tracks shrink to the page; each card and its choices may shrink inside them.
+        s.expect(HtmlLocator.role("region", { name: "Needs you" }))
+          .toHaveAttribute("class", /\bgrid-cols-1\b/)
+          .expect(HtmlLocator.role("article", { name: /from sweep/ }))
+          .toHaveAttribute("class", /\bmin-w-0\b/)
+          .expect(button(/Merge with lending/))
+          .toHaveAttribute("class", /\bwrap-anywhere\b/)
+          .expect(button(/Merge with lending/))
+          .toHaveAttribute("class", /\bmax-w-full\b/)
+          .expect(button(/Merge with lending/))
+          .toHaveAttribute("class", /^(?!.*\bwhitespace-nowrap\b)/)
+          .expect(HtmlLocator.role("link", { name: "#91" }))
+          .toHaveAttribute("href", "https://github.com/example/site/pull/91")
+          .expect(HtmlLocator.role("article", { name: /from sweep/ }))
+          .toHaveText(/^(?!.*\[#91\]).*Opened #91 for the website\./s)
+      }),
+  )
 })

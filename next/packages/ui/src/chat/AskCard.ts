@@ -7,7 +7,15 @@ import { Ask, AskAnswer, askerOf, askPath, closedWords, timeOf, undoable } from 
 import { AppRoute, askRoute, href, threadRoute } from "../routes.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Button } from "../ui/Button.ts"
-import { CardActions, CardDetail, Linked, CardTitle, cardClass, chipClass } from "../ui/Card.ts"
+import {
+  CardActions,
+  CardDetail,
+  CardProse,
+  Linked,
+  CardTitle,
+  cardClass,
+  chipClass,
+} from "../ui/Card.ts"
 import { fieldClass } from "../ui/Field.ts"
 
 export const AskCardMessage = UiSchema.TaggedEnum({
@@ -324,7 +332,7 @@ export const AskCard = Html.component({
           ? // The question opens the ask whole, in the Inbox's carousel; Open thread is the way into its thread.
             h.button
               .class(
-                "ask-question line-clamp-2 cursor-pointer text-left text-13 font-medium text-strong hover:text-accent",
+                "ask-question line-clamp-2 cursor-pointer wrap-anywhere text-left text-13 font-medium text-strong hover:text-accent",
               )
               .attr("type", "button")
               .attr("title", ask.question)
@@ -334,8 +342,12 @@ export const AskCard = Html.component({
         (ask.labels ?? []).length > 0 &&
           h.div
             .class("ask-labels flex min-w-0 flex-wrap items-center gap-1")
-            .children(...(ask.labels ?? []).map((label) => Tag(h, label, { hook: "ask-label" }))),
-        !compact && ask.why !== undefined && CardDetail(h, Linked(h, ask.why)),
+            .children(
+              ...(ask.labels ?? []).map((label) =>
+                Tag(h, label, { hook: "ask-label max-w-full truncate-1" }),
+              ),
+            ),
+        !compact && ask.why !== undefined && CardProse(h, ask.why),
         // The session's own words about the tool call: shown as text, in a
         // block that renders nothing.
         ...(ask.permission === undefined || compact
@@ -366,7 +378,9 @@ export const AskCard = Html.component({
                 keyed &&
                   index < 9 &&
                   h.kbd
-                    .class("chip-key border-current text-current opacity-75 max-md:hidden")
+                    .class(
+                      "chip-key flex-none border-current text-current opacity-75 max-md:hidden",
+                    )
                     .children(String(index + 1)),
                 option.label,
               ),

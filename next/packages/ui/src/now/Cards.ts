@@ -12,7 +12,7 @@ import { Button } from "../ui/Button.ts"
 import {
   CardActions,
   CardDetail,
-  Linked,
+  CardProse,
   CardHead,
   CardTitle,
   cardClass,
@@ -135,7 +135,7 @@ const Chip = (
       // The key takes the chip's own colour, so it reads on a primary chip too; a phone has no keys.
       options.key
         ? h.kbd
-            .class("chip-key border-current text-current opacity-75 max-md:hidden")
+            .class("chip-key flex-none border-current text-current opacity-75 max-md:hidden")
             .children(options.key)
         : false,
       options.label,
@@ -358,7 +358,7 @@ export const AskCard = (
       }),
       AskLabels(h, ask),
       CardTitle(h, ask.question),
-      ask.why ? CardDetail(h, Linked(h, ask.why)) : false,
+      ask.why ? CardProse(h, ask.why) : false,
       ask.permission ? Code(h, model, `ask:${ask.id}`, ask.permission.input_preview) : false,
       terminalOnly &&
         CardDetail(
@@ -417,7 +417,7 @@ const AskLabels = (h: Html.H<AppMessage>, ask: Ask) =>
       h.button
         .key(label)
         .class(
-          "ask-label cursor-pointer border border-faint px-1 font-mono text-11 text-muted whitespace-nowrap hover:border-accent hover:text-accent",
+          "ask-label max-w-full truncate-1 cursor-pointer border border-faint px-1 font-mono text-11 text-muted hover:border-accent hover:text-accent",
         )
         .attr("type", "button")
         .attr("title", `Show only asks labelled ${label}`)
