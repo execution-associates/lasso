@@ -644,12 +644,20 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
 /** Where this browser kept how the agents are listed, before lasso kept it: read once, to seed lasso's. */
 export const agentOrderKey = "lasso.agent-order"
 
+const SidebarPatch = Schema.Struct({
+  open: Schema.optionalKey(Schema.Boolean),
+  width: Schema.optionalKey(Schema.Number),
+  agentTab: Schema.optionalKey(Schema.Literals(["files"])),
+  botTab: Schema.optionalKey(Schema.Literals(["threads", "files"])),
+})
+
 const UiState = Schema.Struct({
   folded: Schema.Record(Schema.String, Schema.Boolean),
   agentOrder: Schema.optionalKey(Schema.Literals(["priority", "grouped"])),
   agentView: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
   ),
+  sidebar: Schema.optionalKey(SidebarPatch),
 })
 const decodeUiState = Schema.decodeUnknownSync(UiState)
 
@@ -664,6 +672,7 @@ export const LoadUiState = Command.make("app/LoadUiState", {}, () =>
         folded: state.folded,
         agentOrder: state.agentOrder ?? null,
         agentView: state.agentView ?? {},
+        ...(state.sidebar ? { sidebar: state.sidebar } : {}),
       })
     } catch {
       return Component.noop
@@ -688,6 +697,50 @@ export const SaveUiState = Command.make(
         : AppMessage.Noticed({ text: `The sidebar's state was not kept: ${answer.reason}` })
     }),
 )
+
+/** The right sidebar as it now is: open, its width, each kind's last tab. */
+export const SaveSidebar = Command.make(
+  "app/SaveSidebar",
+  { args: { sidebar: SidebarPatch } },
+  ({ sidebar }) =>
+    Effect.promise(async () => {
+      const answer = await request("PATCH", "/api/ui-state", { sidebar })
+      return AppMessage.SavedSidebar({ ok: answer.ok })
+    }),
+)
+
+const OpenAskWire = Schema.Struct({
+  seq: Schema.Number,
+  path: Schema.String,
+  host: Schema.NullOr(Schema.String),
+  line: Schema.NullOr(Schema.Number),
+  terminal: Schema.NullOr(Schema.String),
+})
+const decodeOpenAsk = Schema.decodeUnknownSync(OpenAskWire)
+
+/** Files agents ask to show (open_file), as they come, for as long as the page listens. */
+export const openFileAsks: Stream.Stream<ReturnType<typeof AppMessage.AskedOpenFile>> =
+  Stream.callback(
+    Effect.fnUntraced(function* (asks) {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const source = new EventSource("/api/files/opened")
+          source.onmessage = (event) => {
+            try {
+              Queue.offerUnsafe(
+                asks,
+                AppMessage.AskedOpenFile(decodeOpenAsk(JSON.parse(event.data))),
+              )
+            } catch {
+              // One that does not decode is skipped.
+            }
+          }
+          return () => source.close()
+        }),
+        (close) => Effect.sync(close),
+      )
+    }),
+  )
 
 /** One agent's Chat or Terminal, kept by lasso for every reload and device. */
 export const SaveAgentView = Command.make(

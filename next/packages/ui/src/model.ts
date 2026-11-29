@@ -100,6 +100,27 @@ export const AppModel = Schema.Struct({
   chatOpen: Schema.Record(Schema.String, Schema.Boolean),
   /** Agents whose view was just switched here and is still on its way to lasso: a poll leaves them be. */
   agentViewSaving: Schema.Record(Schema.String, Schema.Boolean),
+  /** The right sidebar beside an agent or a bot: open, its width, each kind's last tab. */
+  sidebar: Schema.Struct({
+    open: Schema.Boolean,
+    width: Schema.Number,
+    agentTab: Schema.Literals(["files"]),
+    botTab: Schema.Literals(["threads", "files"]),
+  }),
+  /** Its edge being dragged: the width is the page's until it is let go and kept. */
+  sidebarDrag: Schema.Boolean,
+  /** A change of it not yet kept by lasso: a read of lasso's state does not undo it. */
+  sidebarSaving: Schema.Boolean,
+  /** The last file an agent asked to show (open_file), for the Files of the page showing it. */
+  openAsk: Schema.NullOr(
+    Schema.Struct({
+      seq: Schema.Number,
+      path: Schema.String,
+      host: Schema.NullOr(Schema.String),
+      line: Schema.NullOr(Schema.Number),
+      terminal: Schema.NullOr(Schema.String),
+    }),
+  ),
   /**
    * Chats scrolled up away from their newest message, by terminal address: how
    * many events they held when the reader left, so the way back can say what is new.

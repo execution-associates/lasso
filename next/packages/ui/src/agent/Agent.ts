@@ -16,6 +16,8 @@ import { agentOverflow } from "../shell/header.ts"
 import { Counts, DiffTable } from "./Chat.ts"
 import { ModPanes } from "./ModPanes.ts"
 import { AgentWork, mainIsWide } from "./Splits.ts"
+import { FilesFace } from "../files/FilesFace.ts"
+import { RightSidebar } from "../shell/RightSidebar.ts"
 
 const statusText = {
   modified: "M",
@@ -254,6 +256,18 @@ export const AgentView = (
                 preventDefault: true,
               },
             ),
+        // The right sidebar (Files), as ⌘\\ does.
+        !folded.includes("sidebar") &&
+          Button(h, {
+            kind: "icon",
+            icon: "threads",
+            hook: "toggle sidebar-toggle",
+            ariaLabel: model.sidebar.open ? "Hide the sidebar" : "Show the sidebar",
+            pressed: model.sidebar.open,
+          })
+            .attr("aria-keyshortcuts", "Meta+Backslash Control+Backslash")
+            .attr("title", `${model.sidebar.open ? "Hide" : "Show"} the files (⌘\\)`)
+            .on("click", AppMessage.ToggledSidebar()),
         // Remote control on: the session's own page on claude.ai.
         typeof model.remote[terminal.address] === "string" &&
           !folded.includes("remote") &&
@@ -283,19 +297,69 @@ export const AgentView = (
         .class("mod-panes flex-none border-b border-line bg-plate")
         .attr("aria-label", "Mod panes")
         .onMount(ModPanes({ address: terminal.address })),
-    AgentWork(
-      h,
-      model,
-      terminal,
-      changes &&
-        h.aside
-          // Beside the terminal where the main area is 1200px or wider, else in its place.
-          .class(
-            "work-side flex min-w-0 flex-1 flex-col",
-            wide && "resize-x overflow-hidden border-l border-line",
-          )
-          .attr("aria-label", "Changes")
-          .children(Changes(h, model, terminal)),
+    // The work, and the right sidebar beside it (over it on a tablet, the whole screen on a phone).
+    h.div.class("agent-body relative flex min-h-0 flex-1").children(
+      AgentWork(
+        h,
+        model,
+        terminal,
+        changes &&
+          h.aside
+            // Beside the terminal where the main area is 1200px or wider, else in its place.
+            .class(
+              "work-side flex min-w-0 flex-1 flex-col",
+              wide && "resize-x overflow-hidden border-l border-line",
+            )
+            .attr("aria-label", "Changes")
+            .children(Changes(h, model, terminal)),
+      ),
+      model.sidebar.open && AgentSidebar(h, model, terminal),
     ),
   )
+}
+
+/**
+ * An agent's right sidebar: its Files, rooted at the folder of the pane last
+ * focused (a split's terminal its own), on the agent's machine.
+ */
+const AgentSidebar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
+  const focused = model.focusedPane
+  const pane =
+    focused !== null && focused !== terminal.address
+      ? childrenOf(model.world, terminal.address).find((kid) => kid.address === focused)
+      : undefined
+  const at = pane ?? terminal
+  const ask = model.openAsk
+  // A file an agent asked to show is this page's when it came from this agent or its panes.
+  const mine =
+    ask !== null &&
+    (ask.terminal === null ||
+      ask.terminal === terminal.address ||
+      childrenOf(model.world, terminal.address).some((kid) => kid.address === ask.terminal))
+  return RightSidebar(h, {
+    label: `${titleOf(terminal)}'s sidebar`,
+    tabs: [{ id: "files", label: "Files", icon: "folder" }],
+    active: "files",
+    width: model.sidebar.width,
+    dragging: model.sidebarDrag,
+    picked: (tab) => AppMessage.PickedSidebarTab({ kind: "agent", tab }),
+    close: AppMessage.ToggledSidebar(),
+    dragStart: AppMessage.StartedSidebarDrag(),
+    dragTo: (width) => AppMessage.DraggedSidebar({ width }),
+    dragEnd: AppMessage.EndedSidebarDrag(),
+    reset: AppMessage.ResetSidebarWidth(),
+    nudge: (by) => AppMessage.NudgedSidebar({ by }),
+    content:
+      at.cwd === null || at.cwd === undefined || at.cwd === ""
+        ? h.p.class("px-3 py-2 text-13 text-muted").children("Lasso does not know its folder yet.")
+        : FilesFace(h, {
+            key: `files-${terminal.address}`,
+            props: {
+              host: machineOf(at.address) ?? null,
+              root: at.cwd,
+              request:
+                mine && ask !== null ? { seq: ask.seq, path: ask.path, line: ask.line } : null,
+            },
+          }),
+  })
 }

@@ -1,0 +1,630 @@
+// The right sidebar's Files: a folder's tree, read a level at a time, and the
+// file picked from it, shown (text with its lines, Markdown read, a picture)
+// and edited in place. As in today's lasso, a save goes over the version the
+// file was read at (a newer copy on disk is never overwritten), and a file an
+// agent opens (open_file) never replaces edits not yet saved: the person is
+// asked first. The folder is on the agent's machine, through lasso's files API.
+import { Command, Component, Subscription, UiSchema } from "@effect/ui"
+import { Html, HtmlCommand } from "@effect/ui/html"
+import { Effect, Schema, Stream } from "effect"
+import { request } from "../api.ts"
+import { Icon } from "../icons.ts"
+import { Button } from "../ui/Button.ts"
+import { cx } from "../ui/cx.ts"
+import { areaClass } from "../ui/Field.ts"
+import { Failed, Loading, Skeleton } from "../ui/Loading.ts"
+import { Prose } from "../ui/Prose.ts"
+
+export const FileEntry = Schema.Struct({
+  name: Schema.String,
+  dir: Schema.Boolean,
+  link: Schema.Boolean,
+  ignored: Schema.Boolean,
+})
+export type FileEntry = typeof FileEntry.Type
+
+export const FileContent = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("text"),
+    path: Schema.String,
+    text: Schema.String,
+    version: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("image"),
+    path: Schema.String,
+    mediaType: Schema.String,
+    data: Schema.String,
+    version: Schema.String,
+  }),
+  Schema.Struct({ kind: Schema.Literal("binary"), path: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("missing"), path: Schema.String }),
+])
+export type FileContent = typeof FileContent.Type
+
+/** A file someone asked to show (open_file): its sequence number tells a new ask from the last. */
+export const OpenAsk = Schema.Struct({
+  seq: Schema.Number,
+  path: Schema.String,
+  line: Schema.NullOr(Schema.Number),
+})
+
+const FilesFaceProps = Schema.Struct({
+  /** The machine the folder is on; null for lasso's own. */
+  host: Schema.NullOr(Schema.String),
+  /** The folder the tree starts at: the agent's working folder. */
+  root: Schema.String,
+  request: Schema.NullOr(OpenAsk),
+})
+
+const Listing = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("loading") }),
+  Schema.Struct({ state: Schema.Literal("ok"), entries: Schema.Array(FileEntry) }),
+  Schema.Struct({ state: Schema.Literal("error"), reason: Schema.String }),
+])
+
+const Opened = Schema.Struct({
+  path: Schema.String,
+  line: Schema.NullOr(Schema.Number),
+  content: Schema.NullOr(FileContent),
+  error: Schema.NullOr(Schema.String),
+})
+
+const FilesFaceModel = Schema.Struct({
+  root: Schema.String,
+  listings: Schema.Record(Schema.String, Listing),
+  expanded: Schema.Record(Schema.String, Schema.Boolean),
+  open: Schema.NullOr(Opened),
+  /** The text being edited; null while it is only shown. */
+  draft: Schema.NullOr(Schema.String),
+  saving: Schema.Boolean,
+  saveError: Schema.NullOr(Schema.String),
+  /** The file changed on disk since it was read: the save was refused. */
+  conflict: Schema.Boolean,
+  /** A file asked to open while edits were unsaved: it waits for the person's word. */
+  waiting: Schema.NullOr(
+    Schema.Struct({ path: Schema.String, line: Schema.NullOr(Schema.Number) }),
+  ),
+  /** Markdown shown as its source rather than read. */
+  source: Schema.Boolean,
+  /** The last open ask taken, so one is taken once. */
+  seenSeq: Schema.Number,
+})
+type FilesFaceModel = typeof FilesFaceModel.Type
+
+export const FilesFaceMessage = UiSchema.TaggedEnum({
+  SetRoot: { root: Schema.String },
+  ToggledDir: { path: Schema.String },
+  ListedDir: { path: Schema.String, entries: Schema.Array(FileEntry) },
+  FailedListDir: { path: Schema.String, reason: Schema.String },
+  RetriedDir: { path: Schema.String },
+  ClickedFile: { path: Schema.String },
+  AskedOpen: { seq: Schema.Number, path: Schema.String, line: Schema.NullOr(Schema.Number) },
+  ReadFile: { content: FileContent },
+  FailedRead: { path: Schema.String, reason: Schema.String },
+  ClickedBack: {},
+  ClickedEdit: {},
+  TypedDraft: { value: Schema.String },
+  ClickedSave: {},
+  Saved: { version: Schema.String },
+  FailedSave: { reason: Schema.String, conflict: Schema.Boolean },
+  ClickedDiscard: {},
+  ClickedReload: {},
+  ClickedSaveThenOpen: {},
+  ClickedDiscardThenOpen: {},
+  ClickedKeepEditing: {},
+  ToggledSource: {},
+  PressedKey: { key: Schema.String, meta: Schema.Boolean },
+})
+const M = FilesFaceMessage
+
+export const FilesFaceEvents = UiSchema.TaggedEnum({
+  /** A file shown, by its path. */
+  OpenedFile: { path: Schema.String },
+})
+
+const decodeList = Schema.decodeUnknownSync(
+  Schema.Struct({ path: Schema.String, entries: Schema.Array(FileEntry) }),
+)
+const decodeContent = Schema.decodeUnknownSync(FileContent)
+const decodeSaved = Schema.decodeUnknownSync(Schema.Struct({ version: Schema.String }))
+
+const query = (host: string | null, path: string) =>
+  `path=${encodeURIComponent(path)}${host === null ? "" : `&host=${encodeURIComponent(host)}`}`
+
+export const ListDir = Command.make(
+  "files/ListDir",
+  { args: { host: Schema.NullOr(Schema.String), path: Schema.String } },
+  ({ host, path }) =>
+    Effect.promise(async () => {
+      const answer = await request("GET", `/api/files?${query(host, path)}`)
+      if (!answer.ok) return M.FailedListDir({ path, reason: answer.reason })
+      try {
+        return M.ListedDir({ path, entries: decodeList(answer.body).entries })
+      } catch {
+        return M.FailedListDir({ path, reason: "lasso's answer made no sense" })
+      }
+    }),
+)
+
+export const ReadFileCmd = Command.make(
+  "files/ReadFile",
+  { args: { host: Schema.NullOr(Schema.String), path: Schema.String } },
+  ({ host, path }) =>
+    Effect.promise(async () => {
+      const answer = await request("GET", `/api/file?${query(host, path)}`)
+      if (!answer.ok) return M.FailedRead({ path, reason: answer.reason })
+      try {
+        return M.ReadFile({ content: decodeContent(answer.body) })
+      } catch {
+        return M.FailedRead({ path, reason: "lasso's answer made no sense" })
+      }
+    }),
+)
+
+export const WriteFile = Command.make(
+  "files/WriteFile",
+  {
+    args: {
+      host: Schema.NullOr(Schema.String),
+      path: Schema.String,
+      text: Schema.String,
+      base: Schema.String,
+    },
+  },
+  ({ host, path, text, base }) =>
+    Effect.promise(async () => {
+      const answer = await request("PUT", "/api/file", {
+        path,
+        text,
+        base,
+        ...(host === null ? {} : { host }),
+      })
+      if (!answer.ok)
+        return M.FailedSave({ reason: answer.reason, conflict: answer.status === 409 })
+      try {
+        return M.Saved(decodeSaved(answer.body))
+      } catch {
+        return M.FailedSave({ reason: "lasso's answer made no sense", conflict: false })
+      }
+    }),
+)
+
+const lineRef = Html.ref("FilesFace.line", "span")
+
+/** The text shown or edited, and whether edits are unsaved. */
+const shownText = (model: FilesFaceModel) =>
+  model.open?.content?.kind === "text" ? model.open.content.text : null
+export const unsaved = (model: FilesFaceModel) =>
+  model.draft !== null && model.draft !== shownText(model)
+
+const markdown = (path: string) => /\.(md|markdown|mdx)$/i.test(path)
+
+const join = (dir: string, name: string) => (dir.endsWith("/") ? `${dir}${name}` : `${dir}/${name}`)
+
+/** A path as the header shows it: from the root when it is inside it. */
+const shown = (root: string, path: string) =>
+  path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path
+
+export const FilesFace = Html.component({
+  name: "FilesFace",
+  props: FilesFaceProps,
+  model: FilesFaceModel,
+  message: FilesFaceMessage,
+  events: FilesFaceEvents,
+  restore: false,
+}).make({
+  init: ($) =>
+    $.set({
+      root: $.props.root,
+      listings: { [$.props.root]: { state: "loading" } },
+      expanded: {},
+      open: null,
+      draft: null,
+      saving: false,
+      saveError: null,
+      conflict: false,
+      waiting: null,
+      source: false,
+      // An ask made before the sidebar opened is still taken.
+      seenSeq: 0,
+    }).run(ListDir.make({ host: $.props.host, path: $.props.root })),
+  update: {
+    // The agent's folder moved (a split's terminal focused, another agent): the tree starts over.
+    SetRoot: ($, { root }) =>
+      root === $.model.root
+        ? $.model
+        : $.evolve({
+            root,
+            listings: { [root]: { state: "loading" } },
+            expanded: {},
+          }).run(ListDir.make({ host: $.props.host, path: root })),
+    ToggledDir: ($, { path }) => {
+      const open = $.model.expanded[path] === true
+      const next = $.evolve({ expanded: (all) => ({ ...all, [path]: !open }) })
+      if (open || $.model.listings[path]?.state === "ok") return next
+      return next
+        .evolve({ listings: (all) => ({ ...all, [path]: { state: "loading" as const } }) })
+        .run(ListDir.make({ host: $.props.host, path }))
+    },
+    RetriedDir: ($, { path }) =>
+      $.evolve({
+        listings: (all) => ({ ...all, [path]: { state: "loading" as const } }),
+      }).run(ListDir.make({ host: $.props.host, path })),
+    ListedDir: ($, { path, entries }) =>
+      $.evolve({ listings: (all) => ({ ...all, [path]: { state: "ok" as const, entries } }) }),
+    FailedListDir: ($, { path, reason }) =>
+      $.evolve({ listings: (all) => ({ ...all, [path]: { state: "error" as const, reason } }) }),
+    ClickedFile: ($, { path }) =>
+      $.evolve(opening(path, null)).run(ReadFileCmd.make({ host: $.props.host, path })),
+    AskedOpen: ($, { seq, path, line }) => {
+      if (seq <= $.model.seenSeq) return $.model
+      // Unsaved edits are never replaced: the person decides.
+      if (unsaved($.model)) return $.evolve({ seenSeq: seq, waiting: { path, line } })
+      return $.evolve({ seenSeq: seq, ...opening(path, line) }).run(
+        ReadFileCmd.make({ host: $.props.host, path }),
+      )
+    },
+    ReadFile: ($, { content }) => {
+      const open = $.model.open
+      if (open === null || open.path !== content.path) return $.model
+      const next = $.evolve({ open: { ...open, content, error: null } })
+      return open.line !== null && content.kind === "text"
+        ? next.run(HtmlCommand.scrollIntoView(lineRef, () => Component.noop, { block: "center" }))
+        : next
+    },
+    FailedRead: ($, { path, reason }) => {
+      const open = $.model.open
+      return open === null || open.path !== path
+        ? $.model
+        : $.evolve({ open: { ...open, error: reason } })
+    },
+    ClickedBack: ($) =>
+      unsaved($.model) ? $.evolve({ waiting: { path: "", line: null } }) : $.evolve(closing),
+    ClickedEdit: ($) => {
+      const text = shownText($.model)
+      return text === null ? $.model : $.evolve({ draft: text, saveError: null, conflict: false })
+    },
+    TypedDraft: ($, { value }) => $.evolve({ draft: value }),
+    ClickedSave: ($) => {
+      const save = saveOf($.model, $.props.host)
+      return save === null ? $.model : $.evolve({ saving: true, saveError: null }).run(save)
+    },
+    Saved: ($, { version }) => {
+      const open = $.model.open
+      const draft = $.model.draft
+      if (open === null || open.content?.kind !== "text" || draft === null)
+        return $.evolve({ saving: false })
+      const saved = {
+        open: { ...open, content: { ...open.content, text: draft, version } },
+        draft: null,
+        saving: false,
+        saveError: null,
+        conflict: false,
+      }
+      // Saved on the way to a file someone asked to open, or out of the file.
+      const waiting = $.model.waiting
+      if (waiting === null) return $.evolve(saved)
+      if (waiting.path === "") return $.evolve({ ...saved, ...closing })
+      return $.evolve({ ...saved, ...opening(waiting.path, waiting.line) }).run(
+        ReadFileCmd.make({ host: $.props.host, path: waiting.path }),
+      )
+    },
+    FailedSave: ($, { reason, conflict }) =>
+      $.evolve({ saving: false, saveError: reason, conflict, waiting: null }),
+    ClickedDiscard: ($) => $.evolve({ draft: null, saveError: null, conflict: false }),
+    // The copy on disk, read again: what was being edited is let go.
+    ClickedReload: ($) => {
+      const open = $.model.open
+      return open === null
+        ? $.model
+        : $.evolve({
+            draft: null,
+            saveError: null,
+            conflict: false,
+            open: { ...open, content: null, error: null },
+          }).run(ReadFileCmd.make({ host: $.props.host, path: open.path }))
+    },
+    ClickedSaveThenOpen: ($) => {
+      const save = saveOf($.model, $.props.host)
+      return save === null ? $.model : $.evolve({ saving: true, saveError: null }).run(save)
+    },
+    ClickedDiscardThenOpen: ($) => {
+      const waiting = $.model.waiting
+      if (waiting === null) return $.evolve({ draft: null, saveError: null, conflict: false })
+      if (waiting.path === "") return $.evolve(closing)
+      return $.evolve(opening(waiting.path, waiting.line)).run(
+        ReadFileCmd.make({ host: $.props.host, path: waiting.path }),
+      )
+    },
+    ClickedKeepEditing: ($) => $.evolve({ waiting: null }),
+    ToggledSource: ($) => $.evolve({ source: (on) => !on }),
+    PressedKey: ($, { key, meta }) => {
+      const save = meta && key === "s" ? saveOf($.model, $.props.host) : null
+      return save === null ? $.model : $.evolve({ saving: true, saveError: null }).run(save)
+    },
+  },
+  subscriptions: ({ props }) => [
+    Subscription.make("root", props.root, (root) => Stream.make(M.SetRoot({ root }))),
+    props.request !== null &&
+      Subscription.make("ask", String(props.request.seq), () =>
+        Stream.make(
+          M.AskedOpen({
+            seq: props.request!.seq,
+            path: props.request!.path,
+            line: props.request!.line,
+          }),
+        ),
+      ),
+  ],
+  view: (h, model) => {
+    const open = model.open
+    return h.div
+      .class("files flex min-h-0 flex-1 flex-col")
+      .on(
+        "keydown",
+        // ⌘S / Ctrl+S saves; the browser's own save is held back only then.
+        ({ key, meta, ctrl }) =>
+          (meta || ctrl) && key === "s" ? M.PressedKey({ key, meta: true }) : undefined,
+        { preventDefault: true },
+      )
+      .children(open === null ? Tree(h, model) : Viewer(h, model, open))
+  },
+})
+
+/** What opening a file sets: it, reading, and nothing left of the last one. */
+const opening = (path: string, line: number | null) => ({
+  open: { path, line, content: null, error: null },
+  draft: null,
+  saveError: null,
+  conflict: false,
+  waiting: null,
+  source: false,
+})
+
+const closing = { open: null, draft: null, saveError: null, conflict: false, waiting: null }
+
+/** The save of the text being edited, over the version it was read at; none when there is none. */
+const saveOf = (model: FilesFaceModel, host: string | null) => {
+  const open = model.open
+  const draft = model.draft
+  if (open === null || open.content?.kind !== "text" || draft === null || model.saving) return null
+  return WriteFile.make({ host, path: open.path, text: draft, base: open.content.version })
+}
+
+const rowClass =
+  "files-row flex w-full min-w-0 cursor-pointer items-center gap-1.5 py-0.5 pr-2 text-left text-13 hover:bg-here"
+
+const Tree = (h: Html.H<typeof FilesFaceMessage.Type>, model: FilesFaceModel) => {
+  const level = (
+    dir: string,
+    depth: number,
+  ): ReadonlyArray<Html.Element<any, never, any, any, any> | false> => {
+    const listing = model.listings[dir]
+    if (listing === undefined || listing.state === "loading") {
+      return [
+        h.div
+          .key(`loading:${dir}`)
+          .style({ paddingLeft: `${depth * 12 + 8}px` })
+          .children(
+            depth === 0
+              ? Skeleton(h, { label: "Loading the files", rows: 6 })
+              : Loading(h, "Loading…"),
+          ),
+      ]
+    }
+    if (listing.state === "error") {
+      return [
+        h.div
+          .key(`error:${dir}`)
+          .class("px-2 py-1")
+          .style({ paddingLeft: `${depth * 12 + 8}px` })
+          .children(Failed(h, listing.reason, M.RetriedDir({ path: dir }))),
+      ]
+    }
+    const entries = listing.entries.filter((entry) => entry.name !== ".git")
+    if (entries.length === 0 && depth === 0) {
+      return [
+        h.p
+          .key(`empty:${dir}`)
+          .class("px-3 py-2 text-13 text-muted")
+          .children("This folder is empty."),
+      ]
+    }
+    return entries.flatMap((entry) => {
+      const path = join(dir, entry.name)
+      const expanded = model.expanded[path] === true
+      const quiet = entry.ignored || entry.name.startsWith(".")
+      const row = h.button
+        .key(`row:${path}`)
+        .class(rowClass, quiet ? "text-muted" : "text-ink", entry.ignored && "italic")
+        .style({ paddingLeft: `${depth * 12 + 8}px` })
+        .attr("type", "button")
+        .attr("title", path)
+        .attr("aria-expanded", entry.dir ? (expanded ? "true" : "false") : undefined)
+        .on("click", entry.dir ? M.ToggledDir({ path }) : M.ClickedFile({ path }))
+        .children(
+          h.span
+            .class("flex-none text-muted")
+            .attr("aria-hidden", "true")
+            .children(Icon(h, entry.dir ? (expanded ? "folder-open" : "folder") : "file")),
+          h.span.class("min-w-0 truncate-1").children(entry.name),
+          entry.link && h.span.class("flex-none text-11 text-muted").children("↗"),
+        )
+      return entry.dir && expanded ? [row, ...level(path, depth + 1)] : [row]
+    })
+  }
+  return h.div
+    .class("files-tree min-h-0 flex-1 overflow-y-auto py-1")
+    .attr("role", "tree")
+    .attr("aria-label", `Files in ${model.root}`)
+    .children(
+      h.div
+        .class("files-root truncate-1 px-3 pb-1 font-mono text-11 text-muted")
+        .attr("title", model.root)
+        .children(model.root),
+      ...level(model.root, 0),
+    )
+}
+
+const Viewer = (
+  h: Html.H<typeof FilesFaceMessage.Type>,
+  model: FilesFaceModel,
+  open: typeof Opened.Type,
+) => {
+  const content = open.content
+  const editing = model.draft !== null
+  const dirty = unsaved(model)
+  const text = content?.kind === "text" ? content : null
+  return h.div.class("files-viewer flex min-h-0 flex-1 flex-col").children(
+    h.div
+      .class("files-head flex flex-none items-center gap-1 border-b border-line px-2 py-1")
+      .children(
+        Button(h, { kind: "quiet", label: [Icon(h, "left"), "Files"], hook: "files-back" }).on(
+          "click",
+          M.ClickedBack(),
+        ),
+        h.span
+          .class("min-w-0 flex-1 truncate-1 font-mono text-12 text-ink")
+          .attr("title", open.path)
+          .children(
+            shown(model.root, open.path),
+            dirty && h.span.class("text-accent").children(" •"),
+          ),
+        text !== null &&
+          markdown(open.path) &&
+          !editing &&
+          Button(h, {
+            kind: "quiet",
+            label: model.source ? "Read" : "Source",
+            hook: "files-source",
+          }).on("click", M.ToggledSource()),
+        text !== null &&
+          !editing &&
+          Button(h, { kind: "quiet", label: "Edit", hook: "files-edit" }).on(
+            "click",
+            M.ClickedEdit(),
+          ),
+        editing &&
+          Button(h, { kind: "quiet", label: "Discard", hook: "files-discard" })
+            .disabled(model.saving)
+            .on("click", M.ClickedDiscard()),
+        editing &&
+          Button(h, {
+            kind: "primary",
+            label: model.saving ? "Saving…" : "Save",
+            pending: model.saving,
+            hook: "files-save",
+          })
+            .attr("aria-keyshortcuts", "Meta+S Control+S")
+            .attr("title", "Save (⌘S)")
+            .disabled(!dirty || model.saving)
+            .on("click", M.ClickedSave()),
+      ),
+    // A file an agent asked to show, held back while edits are unsaved.
+    model.waiting !== null &&
+      h.div
+        .class(
+          "files-waiting flex flex-none flex-wrap items-center gap-2 border-b border-line bg-here px-3 py-2 text-12",
+        )
+        .attr("role", "alert")
+        .children(
+          h.span
+            .class("min-w-0 flex-1")
+            .children(
+              model.waiting.path === ""
+                ? "Unsaved edits. Save them first?"
+                : `Asked to open ${shown(model.root, model.waiting.path)}, but your edits here are not saved.`,
+            ),
+          Button(h, {
+            kind: "secondary",
+            label: "Save",
+            hook: "files-waiting-save",
+            ariaLabel: "Save and open",
+          }).on("click", M.ClickedSaveThenOpen()),
+          Button(h, {
+            kind: "quiet",
+            label: "Discard",
+            hook: "files-waiting-discard",
+            ariaLabel: "Discard and open",
+          }).on("click", M.ClickedDiscardThenOpen()),
+          Button(h, { kind: "quiet", label: "Keep editing", hook: "files-waiting-keep" }).on(
+            "click",
+            M.ClickedKeepEditing(),
+          ),
+        ),
+    model.saveError !== null &&
+      h.div
+        .class(
+          "files-error flex flex-none flex-wrap items-center gap-2 border-b border-line px-3 py-2 text-12 text-bad",
+        )
+        .attr("role", "alert")
+        .children(
+          h.span.class("min-w-0 flex-1").children(`Not saved: ${model.saveError}`),
+          model.conflict &&
+            Button(h, { kind: "link", label: "Reload, losing my edits" }).on(
+              "click",
+              M.ClickedReload(),
+            ),
+        ),
+    h.div.class("files-body min-h-0 flex-1 overflow-auto").children(
+      open.error !== null
+        ? h.div.class("p-3").children(Failed(h, open.error, M.ClickedReload()))
+        : content === null
+          ? h.div.class("p-3").children(Loading(h, "Loading the file"))
+          : content.kind === "missing"
+            ? h.p.class("p-3 text-13 text-muted").children("There is no such file.")
+            : content.kind === "binary"
+              ? h.p
+                  .class("p-3 text-13 text-muted")
+                  .children("This file is not text; lasso shows text and pictures.")
+              : content.kind === "image"
+                ? h.div
+                    .class("p-3")
+                    .children(
+                      h.img
+                        .class("max-w-full rounded-input")
+                        .attr("alt", shown(model.root, open.path))
+                        .attr("src", `data:${content.mediaType};base64,${content.data}`),
+                    )
+                : editing
+                  ? h.textarea
+                      .class(
+                        areaClass(
+                          "files-editor h-full min-h-full resize-none rounded-none border-0 font-mono text-12 leading-normal",
+                        ),
+                      )
+                      .attr("spellcheck", "false")
+                      .attr("aria-label", `Editing ${shown(model.root, open.path)}`)
+                      .value(model.draft ?? "")
+                      .on("input", ({ value }) => M.TypedDraft({ value }))
+                  : markdown(open.path) && !model.source
+                    ? h.div.class("chat-text px-4 py-3").children(Prose(h, content.text))
+                    : Lines(h, content.text, open.line),
+    ),
+  )
+}
+
+/** A text file's lines, numbered; the line asked for is marked and scrolled to. */
+const Lines = (h: Html.H<typeof FilesFaceMessage.Type>, text: string, line: number | null) => {
+  const lines = text.replace(/\n$/, "").split("\n")
+  return h.pre.class("files-lines m-0 py-2 font-mono text-12 leading-normal").children(
+    ...lines.map((one, at) => {
+      const n = at + 1
+      const here = n === line
+      const row = h.span
+        .key(`l${n}`)
+        .class(cx("flex", here && "bg-here"))
+        .children(
+          h.span
+            .class("w-12 flex-none select-none pr-3 text-right text-muted")
+            .attr("aria-hidden", "true")
+            .children(String(n)),
+          h.span
+            .class("min-w-0 whitespace-pre-wrap break-all pr-3 text-ink")
+            .children(one === "" ? " " : one),
+        )
+      return here ? row.ref(lineRef) : row
+    }),
+  )
+}
