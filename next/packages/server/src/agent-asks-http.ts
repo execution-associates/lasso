@@ -132,7 +132,17 @@ export async function serveAgentAsks(
   const method = request.method
   try {
     // ---- the person's (the UI)
-    if (parts.length === 0 && method === "GET") return json({ asks: asks.listOpen() })
+    if (parts.length === 0 && method === "GET") {
+      // `?state=closed`: what was settled in the last `days` (7), for Done.
+      if (url.searchParams.get("state") === "closed") {
+        const days = Number(url.searchParams.get("days") ?? 7)
+        const limit = Number(url.searchParams.get("limit") ?? 100)
+        if (!(days > 0 && days <= 90)) throw new AskError("days is from 1 to 90")
+        if (!(limit >= 1)) throw new AskError("limit is 1 or more")
+        return json({ asks: asks.listClosed(days, limit) })
+      }
+      return json({ asks: asks.listOpen() })
+    }
     if (parts.length === 2 && parts[0] !== "mine" && method === "POST") {
       const [id, verb] = parts as [string, string]
       if (verb === "answer") {

@@ -3,12 +3,16 @@ import { blocked } from "./fleet.fixtures.ts"
 import { type Terminal, waiting } from "./fleet.ts"
 import { ask, at, epoch, message, thread } from "./chat.fixtures.ts"
 import {
+  closedWords,
+  doneAsk,
   presenceOf,
   stateOfMessage,
   streamEventOf,
+  threadItems,
   threadsOf,
   undoable,
   withAsk,
+  withClosedAsk,
   withMessage,
   withOpenAsks,
   withoutPending,
@@ -155,5 +159,92 @@ describe("threads and messages", () => {
       presenceOf({ name: "stub", connected: false, last_seen_at: at(0) }, epoch + 185_000),
     ).toBe("last seen 3m ago")
     expect(presenceOf({ name: "stub", connected: false }, epoch)).toBe("never connected")
+  })
+})
+
+describe("settled asks", () => {
+  it("say how they ended, the bot's note after", () => {
+    expect(
+      closedWords(
+        ask("a1", 1, {
+          bot: "jessica",
+          state: "withdrawn",
+          resolution: "Superseded: see the draft.",
+        }),
+      ),
+    ).toBe("Withdrawn by jessica · Superseded: see the draft.")
+    expect(
+      closedWords(
+        ask("a2", 1, {
+          bot: "",
+          state: "withdrawn",
+          agent: { address: "t7", title: "Sweep old agents", source: "tool" },
+        }),
+      ),
+    ).toBe("Withdrawn by Sweep old agents")
+    expect(
+      closedWords(ask("a3", 1, { state: "answered", answer: { choice: "y", label: "Yes" } })),
+    ).toBe("Answered · Yes")
+    expect(closedWords(ask("a4", 1, { state: "dropped" }))).toBe("Dismissed")
+    expect(closedWords(ask("a5", 1, { state: "expired" }))).toBe("Expired")
+  })
+
+  it("join the closed ones when they close and leave when opened again; approvals and dialogs stay out of Done", () => {
+    const open = ask("a1", 1)
+    const closed = withClosedAsk([], { ...open, state: "withdrawn" })
+    expect(closed.map((one) => one.state)).toEqual(["withdrawn"])
+    expect(withClosedAsk(closed, { ...open, state: "open", revision: 2 })).toEqual([])
+    expect(doneAsk(ask("p1", 1, { state: "answered", category: "permission" }))).toBe(false)
+    expect(
+      doneAsk(
+        ask("h1", 1, {
+          state: "withdrawn",
+          agent: { address: "t7", title: "x", source: "hook" },
+        }),
+      ),
+    ).toBe(false)
+    expect(doneAsk(ask("a2", 1, { state: "expired" }))).toBe(true)
+    expect(doneAsk(open)).toBe(false)
+  })
+
+  it("sit in their thread: in their message's place, else where they ended; an open one last", () => {
+    const order = (
+      complete: boolean,
+      messages = [
+        message("m1", 10),
+        message("m2", 20, { ask_id: "carried" }),
+        message("m3", 30, { ask_id: "carried" }),
+        message("m4", 40),
+      ],
+    ) => {
+      const { items, trailing } = threadItems(
+        messages,
+        [
+          ask("carried", 15, { state: "withdrawn", closed_at: at(50) }),
+          ask("early", 1, { state: "expired", closed_at: at(5) }),
+          ask("between", 1, { state: "answered", closed_at: at(35) }),
+          ask("late", 1, { state: "dropped", closed_at: at(60) }),
+          ask("open", 1),
+        ],
+        complete,
+      )
+      return [
+        ...items.map((one) => (one.kind === "ask" ? `ask:${one.ask.id}` : one.message.id)),
+        ...trailing.map((one) => `open:${one.id}`),
+      ]
+    }
+    expect(order(true)).toEqual([
+      "ask:early",
+      "m1",
+      "ask:carried",
+      // A later message carrying it is the bot's own words.
+      "m3",
+      "ask:between",
+      "m4",
+      "ask:late",
+      "open:open",
+    ])
+    // With older pages unread, one that ended before the first loaded message waits for its page.
+    expect(order(false)).not.toContain("ask:early")
   })
 })

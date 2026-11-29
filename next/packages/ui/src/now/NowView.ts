@@ -16,9 +16,13 @@ import {
 import { ago, elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
-import { agentRoute, href } from "../routes.ts"
+import { askerOf, closedWords, undoable } from "../domain/chat.ts"
+import { type DoneItem, doneItems, doneKey, shownDone } from "../domain/done.ts"
+import { projectOfParked } from "../domain/parked.ts"
+import { agentRoute, href, parkedRoute } from "../routes.ts"
+import { doneAskRoute } from "../shell/Rail.ts"
 import { countWord, Mark, MoreButton, NewAgentButton } from "../ui.ts"
-import { Button } from "../ui/Button.ts"
+import { Button, buttonClass } from "../ui/Button.ts"
 import { HeaderBar, headerBandClass } from "../ui/HeaderBar.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { List, Row } from "../ui/Row.ts"
@@ -64,7 +68,7 @@ const ListPanel = (
     )
 }
 
-/** One agent as a row: what it did or is doing, and for how long. Park and ⋯ sit on its title line. */
+/** One agent as a row: what it did or is doing, and for how long. Done and ⋯ sit on its title line. */
 const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: boolean) => {
   const id = idOf(terminal)
   const kind = attention(terminal)
@@ -105,21 +109,24 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
             ),
     meta: [
       h.span.class("line-time max-md:hidden pointer-coarse:hidden").children(time),
-      // On touch the row keeps room for one action; Park's width is held here so the title stops short of it.
+      // On touch the row keeps room for one action; Done's width is held here so the title stops short of it.
       park &&
         h.span
           .class(
             "invisible hidden border px-3 text-12 font-medium max-md:inline-block pointer-coarse:inline-block",
           )
           .attr("aria-hidden", "true")
-          .children("Park"),
+          .children("Done"),
     ],
     actions: [
+      // Marking it done ends its terminal and keeps its conversation, under Done, to resume.
       park &&
-        Button(h, { kind: "secondary", label: "Park", hook: "line-park" }).on(
-          "click",
-          AppMessage.ClickedPark({ id }),
-        ),
+        Button(h, {
+          kind: "secondary",
+          label: "Done",
+          hook: "line-park",
+          ariaLabel: `Mark ${title} done`,
+        }).on("click", AppMessage.ClickedPark({ id })),
       MoreButton(h, `More for ${title}`, open, "row-more"),
     ],
     inset: "page",
@@ -127,10 +134,97 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
   })
 }
 
+/** A Done row's menu, at the pointer. */
+const menuAt = (target: string) => (x: number, y: number) => AppMessage.OpenedMenu({ target, x, y })
+
+/**
+ * One done thing as a row: an agent marked done (Resume), or a settled ask
+ * saying how it ended (Undo while its dismissal can be taken back, else the
+ * way to its thread or its agent).
+ */
+const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
+  const time = ago(model.now, item.ms)
+  const second = (text: string) =>
+    h.span
+      .class("flex min-w-0 items-baseline gap-2")
+      .children(
+        h.span.class("line-text truncate-1 flex-1").children(text),
+        h.span
+          .class(
+            "line-time row-time hidden flex-none font-mono text-11 max-md:inline pointer-coarse:inline",
+          )
+          .children(time),
+      )
+  if (item.kind === "agent") {
+    const parked = item.parked
+    return Row(h, {
+      key: doneKey(item),
+      hook: "line line-done",
+      href: href(parkedRoute(parked.id)),
+      titleText: `${parked.title} · ${projectOfParked(parked)}`,
+      mark: Mark(h, "quiet"),
+      title: [
+        h.span.class("line-title font-medium text-ink").children(parked.title),
+        h.span
+          .class("line-project ml-3 font-mono text-11 text-accent max-md:hidden")
+          .children(projectOfParked(parked)),
+      ],
+      secondTone: "muted",
+      second: second(parked.summary ?? "Done"),
+      meta: [h.span.class("line-time max-md:hidden pointer-coarse:hidden").children(time)],
+      actions: [
+        Button(h, {
+          kind: "secondary",
+          label: "Resume",
+          hook: "line-resume",
+          ariaLabel: `Resume ${parked.title}`,
+        }).on("click", AppMessage.ClickedResume({ id: parked.id })),
+        MoreButton(h, `More for ${parked.title}`, menuAt(`parked:${parked.id}`), "row-more"),
+      ],
+      inset: "page",
+      context: menuAt(`parked:${parked.id}`),
+    })
+  }
+  const ask = item.ask
+  const asker = askerOf(ask)
+  const back = undoable(ask, model.now)
+    ? Button(h, {
+        kind: "secondary",
+        label: "Undo",
+        hook: "line-reopen",
+        ariaLabel: `Undo dismissing ${asker}'s question`,
+      }).on("click", AppMessage.ClickedReopenAsk({ id: ask.id }))
+    : h.a
+        .class("line-open", buttonClass("secondary"))
+        .attr("href", href(doneAskRoute(ask)))
+        .attr(
+          "aria-label",
+          ask.agent === undefined ? `Open the thread with ${asker}` : `Open ${asker}`,
+        )
+        .children(ask.agent === undefined ? "Open thread" : "Open agent")
+  return Row(h, {
+    key: doneKey(item),
+    hook: "line line-done line-ask",
+    href: href(doneAskRoute(ask)),
+    titleText: `${ask.question} · ${asker}`,
+    mark: Mark(h, "quiet"),
+    title: [
+      h.span.class("line-title font-medium text-ink").children(ask.question),
+      h.span.class("line-project ml-3 font-mono text-11 text-accent max-md:hidden").children(asker),
+    ],
+    secondTone: "muted",
+    second: second(closedWords(ask)),
+    meta: [h.span.class("line-time max-md:hidden pointer-coarse:hidden").children(time)],
+    actions: [back],
+    inset: "page",
+  })
+}
+
 /**
  * Home: one sentence that counts what needs the person, the cards
- * themselves (oldest first), then what finished since they looked, what is
- * working, and what is quiet. j/k move between cards, the digits and y/n
+ * themselves (oldest first), then what is working, the bots, what finished a
+ * turn since they looked, what is quiet, and what is done: agents marked done
+ * and asks settled lately, each with the way to bring it back. j/k move between cards, the digits and y/n
  * answer the focused one.
  */
 export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
@@ -139,6 +233,8 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const done = finished(world, model.seen)
   const busy = working(world)
   const idle = quiet(world, model.seen)
+  const history = doneItems(world)
+  const { shown, more } = shownDone(history, model.now, model.doneAll)
   const count = blocked.length
   // Until the fleet has answered once, nothing is known to need the person: no count, no "No agents yet".
   const loading = !world.fleetLoaded
@@ -183,7 +279,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
                       Figure(h, busy.length),
                       " working, ",
                       Figure(h, done.length),
-                      " done since you looked, ",
+                      " finished since you looked, ",
                       Figure(h, idle.length),
                       " quiet",
                     ),
@@ -194,7 +290,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
                       Figure(h, busy.length),
                       " working · ",
                       Figure(h, done.length),
-                      " done · ",
+                      " finished · ",
                       Figure(h, idle.length),
                       " quiet",
                     ),
@@ -227,11 +323,11 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
       BotGrid(h, model),
       done.length > 0 &&
         ListPanel(h, {
-          label: "Done since you looked",
+          label: "Finished since you looked",
           count: done.length,
           actions: [
             done.some(parkable) &&
-              Button(h, { kind: "quiet", label: "Park all done" }).on(
+              Button(h, { kind: "quiet", label: "Mark all done" }).on(
                 "click",
                 AppMessage.ClickedParkAllDone(),
               ),
@@ -244,7 +340,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
           count: idle.length,
           actions: [
             idle.some(parkable) &&
-              Button(h, { kind: "quiet", label: "Park all quiet" }).on(
+              Button(h, { kind: "quiet", label: "Mark all done" }).on(
                 "click",
                 AppMessage.ClickedParkAllQuiet(),
               ),
@@ -257,9 +353,25 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
           ],
           rows: model.quietOpen ? idle.map((terminal) => Line(h, model, terminal, false)) : null,
         }),
+      // What the person finished with: agents marked done and asks settled, to bring back.
+      history.length > 0 &&
+        ListPanel(h, {
+          label: "Done",
+          count: history.length,
+          actions: [
+            (more > 0 || model.doneAll) &&
+              Button(h, {
+                kind: "quiet",
+                label: model.doneAll ? "Show fewer" : `Show ${more} more`,
+              })
+                .attr("aria-expanded", model.doneAll ? "true" : "false")
+                .on("click", AppMessage.ToggledDoneAll()),
+          ],
+          rows: shown.map((item) => DoneLine(h, model, item)),
+        }),
       !loading &&
         count === 0 &&
-        done.length + busy.length + idle.length === 0 &&
+        done.length + busy.length + idle.length + history.length === 0 &&
         h.p
           .class("empty max-w-prose text-14 text-muted")
           .children("No agents yet. Start one with the + below, or ⌘O."),

@@ -101,7 +101,15 @@ import {
   reachOf,
 } from "./domain/fleet.ts"
 import { ago } from "./domain/time.ts"
-import { askerOf, openAsks, withAsk, withOpenAsks } from "./domain/chat.ts"
+import {
+  type Ask,
+  askerOf,
+  closedMs,
+  openAsks,
+  withAsk,
+  withClosedAsk,
+  withOpenAsks,
+} from "./domain/chat.ts"
 import { chatEvents } from "./chat/stream.ts"
 import {
   builtInThemes,
@@ -408,9 +416,9 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       id: `parked:${parked.id}`,
       label: parked.title,
       hint: parked.summary ?? "",
-      meta: `parked ${ago(model.now, parked.parkedMs)}`,
+      meta: `done ${ago(model.now, parked.parkedMs)}`,
       mark: "quiet",
-      group: "Parked",
+      group: "Done",
     })
   }
   const sections: ReadonlyArray<[SettingsSection, string]> = [
@@ -448,13 +456,13 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
   const seen = seenOf(model)
   items.push({
     id: "park-quiet",
-    label: "Park all quiet",
+    label: "Mark all quiet agents done",
     hint: `${quiet(world, seen).filter(parkable).length} agents`,
     group: "Actions",
   })
   items.push({
     id: "park-done",
-    label: "Park all done",
+    label: "Mark all finished agents done",
     hint: `${finished(world, seen).filter(parkable).length} agents`,
     group: "Actions",
   })
@@ -546,7 +554,7 @@ const menuItemsOf = (
               one === "remote"
                 ? claudeLink(model.remote[terminal.address])
                 : one === "park"
-                  ? [{ id: "park", label: "Park", danger: false, apart: true }]
+                  ? [{ id: "park", label: "Mark done", danger: false, apart: true }]
                   : one === "close"
                     ? [{ id: "close", label: "Close", danger: true }]
                     : [{ id: "split", label: "Split", danger: false }],
@@ -559,7 +567,7 @@ const menuItemsOf = (
           : [
               { id: "rename", label: "Rename…", danger: false },
               ...(parkable(terminal)
-                ? [{ id: "park", label: "Park", danger: false, apart: true }]
+                ? [{ id: "park", label: "Mark done", danger: false, apart: true }]
                 : []),
               { id: "close", label: "Close", danger: true, apart: !parkable(terminal) },
             ]),
@@ -670,6 +678,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   answeredAsks: {},
   lastDrop: null,
   quietOpen: true,
+  doneAll: false,
   notice: null,
   held: {},
   awaiting: null,
@@ -799,6 +808,11 @@ export const App = Html.component({
       ...model,
       world: { ...world, ...change },
     })
+    /** The world's asks once lasso learns of `ask`: held while open, kept for Done once settled. */
+    const asksWith = (ask: Ask, now: number): Partial<World> => ({
+      asks: withAsk(world.asks, ask, now),
+      closedAsks: withClosedAsk(world.closedAsks, ask),
+    })
 
     /** The bots in the person's new order, on screen at once and saved for every device. */
     const reorderBots = (next: AppModel, order: ReadonlyArray<string>) =>
@@ -859,8 +873,8 @@ export const App = Html.component({
       if (terminals.length === 0) return $.set(model)
       const text =
         terminals.length === 1
-          ? `Parked ${titleOf(terminals[0]!)}. Resume it from Parked.`
-          : `Parked ${terminals.length} agents. Resume them from Parked.`
+          ? `Marked ${titleOf(terminals[0]!)} done. Resume it from Done.`
+          : `Marked ${terminals.length} agents done. Resume them from Done.`
       return hold(
         model,
         terminals.map((terminal) => ({
@@ -1490,6 +1504,13 @@ export const App = Html.component({
           withWorld({
             chat: "present",
             asks: withOpenAsks(world.asks, message.asks, message.now),
+            ...(message.closed === undefined
+              ? {}
+              : {
+                  closedAsks: message.closed
+                    .filter((ask) => ask.state !== "open")
+                    .toSorted((a, b) => closedMs(b) - closedMs(a)),
+                }),
           }),
         )
         return world.chat === "present" ? next : next.run(LoadThreads.make())
@@ -1505,7 +1526,7 @@ export const App = Html.component({
       case "OpenedChatStream":
         return $.run(LoadAsks.make())
       case "ChangedAsk":
-        return $.set(withWorld({ asks: withAsk(world.asks, message.ask, message.now) }))
+        return $.set(withWorld(asksWith(message.ask, message.now)))
       case "ChangedThread":
         return $.set(
           withWorld({
@@ -2466,6 +2487,10 @@ export const App = Html.component({
         return $.set({ ...model, files: { ...model.files, [message.id]: message.path } })
       case "ToggledQuiet":
         return $.set({ ...model, quietOpen: !model.quietOpen })
+      case "ToggledDoneAll":
+        return $.set({ ...model, doneAll: !model.doneAll })
+      case "ClickedReopenAsk":
+        return reopenAsk(model, message.id)
 
       // Bots and chat.
       case "AnsweredAsk":
@@ -2478,7 +2503,7 @@ export const App = Html.component({
         const answeredAsks = Object.fromEntries(
           Object.entries(model.answeredAsks).filter(([id]) => id !== message.ask.id),
         )
-        return $.set({ ...withWorld({ asks: withAsk(world.asks, message.ask, 0) }), answeredAsks })
+        return $.set({ ...withWorld(asksWith(message.ask, 0)), answeredAsks })
       }
       case "FailedAsk": {
         const answeredAsks = Object.fromEntries(
@@ -2497,7 +2522,7 @@ export const App = Html.component({
         const until =
           message.ask.reopen_until === undefined ? Number.NaN : Date.parse(message.ask.reopen_until)
         return $.set({
-          ...withWorld({ asks: withAsk(world.asks, message.ask, 0) }),
+          ...withWorld(asksWith(message.ask, 0)),
           answeredAsks,
           lastDrop: Number.isNaN(until) ? model.lastDrop : { ask: message.ask.id, until },
         })
@@ -3169,7 +3194,7 @@ export const App = Html.component({
               h.h1.class("view-title text-22 font-medium text-strong").children(`${what} is gone`),
               h.p
                 .class("muted text-13 text-muted")
-                .children("It was closed or parked, or the link is old."),
+                .children("It was closed or marked done, or the link is old."),
               ButtonLink(h, AppRoute.print(nowRoute), { label: "Back to Now", hook: "button" }),
             ),
         )
@@ -3185,7 +3210,7 @@ export const App = Html.component({
           return BotsList(h, model, place)
         case "parked": {
           const parked = world.parked.find((one) => one.id === place.id)
-          return parked ? ParkedView(h, model, parked) : gone("This parked agent")
+          return parked ? ParkedView(h, model, parked) : gone("This done agent")
         }
         case "agent": {
           const terminal = agentById(world, place.id)
@@ -3223,7 +3248,13 @@ export const App = Html.component({
               tab: place.tab,
               thread: place.thread,
               terminal: terminalOfBot(world.terminals, bot.name) ?? null,
-              asks: world.asks,
+              // The settled ones too: a thread draws each where it was, closed.
+              asks: [
+                ...world.asks,
+                ...world.closedAsks.filter(
+                  (ask) => ask.bot === bot.name && !world.asks.some((one) => one.id === ask.id),
+                ),
+              ],
               state: botState(world, bot),
               where: whereOf(bot, world.core),
               reach: reachOf(bot.machine, world.machines),

@@ -9,6 +9,7 @@ import {
   MessagesAnswer,
   SentAnswer,
   stateOfMessage,
+  threadItems,
   timeOf,
   withMessage,
   withoutPending,
@@ -391,14 +392,9 @@ export const ThreadPane = Html.component({
   view: (h, model) => {
     const { bot, asks, running } = h.props
     const messages = model.messages
-    // A message that carries a live ask is drawn as that ask's card, in its place.
-    const carried = new Map(
-      messages.flatMap((message) => {
-        const ask = message.ask_id && asks.find((one) => one.id === message.ask_id)
-        return ask ? [[message.id, ask] as const] : []
-      }),
-    )
-    const placed = new Set([...carried.values()].map((ask) => ask.id))
+    // Its asks among its messages: live cards, and settled ones as closed cards
+    // that say how they ended (threadItems).
+    const { items, trailing } = threadItems(messages, asks, model.older === null)
     const askItem = (ask: (typeof asks)[number]) =>
       h.li
         .key(`ask-${ask.id}`)
@@ -407,7 +403,14 @@ export const ThreadPane = Html.component({
         .children(
           AskCard(h, {
             key: ask.id,
-            props: { ask, first: false, keyed: false, linked: false, here: h.props.thread },
+            props: {
+              ask,
+              first: false,
+              keyed: false,
+              linked: false,
+              here: h.props.thread,
+              closed: true,
+            },
             onEmit: {
               Settled: ({ ask: settled }) => ThreadPaneMessage.SettledAskCard({ ask: settled }),
               // A full card: its question is not a button.
@@ -448,9 +451,9 @@ export const ThreadPane = Html.component({
               messages.length === 0 &&
               model.pending.length === 0 &&
               h.li.key("none").class("empty text-13 text-muted").children(`Write to ${bot} below.`),
-            messages.map((message) => {
-              const live = carried.get(message.id)
-              if (live) return askItem(live)
+            items.map((item) => {
+              if (item.kind === "ask") return askItem(item.ask)
+              const message = item.message
               const state = stateOfMessage(message, messages)
               const mine = message.role === "person"
               return h.li
@@ -509,7 +512,7 @@ export const ThreadPane = Html.component({
                     .children(h.p.class("whitespace-pre-wrap").children(one.text)),
                 ),
             ),
-            asks.filter((ask) => !placed.has(ask.id)).map(askItem),
+            trailing.map(askItem),
             h.slots.activity,
           ),
       ),

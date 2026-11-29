@@ -87,6 +87,20 @@ export const Ask = Schema.Struct({
   labels: Schema.optionalKey(Schema.Array(Schema.String)),
   /** The agent cannot go on without the answer. */
   blocking: Schema.optionalKey(Schema.Boolean),
+  /** How the person answered it: an option (its id and label), or their own words. */
+  answer: Schema.optionalKey(
+    Schema.Struct({
+      choice: Schema.optionalKey(Schema.String),
+      label: Schema.optionalKey(Schema.String),
+      other: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  /** The bot's note when it was done with what the ask was about (`ask_resolve`). */
+  resolution: Schema.optionalKey(Schema.String),
+  resolved_at: Schema.optionalKey(Schema.String),
+  updated_at: Schema.optionalKey(Schema.String),
+  /** When it was settled: answered, dismissed, withdrawn or expired. */
+  closed_at: Schema.optionalKey(Schema.String),
 })
 export type Ask = typeof Ask.Type
 
@@ -354,4 +368,92 @@ export const timeOf = (instant: string): string => {
   return Number.isNaN(at.getTime())
     ? ""
     : `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`
+}
+
+/** When an ask was settled, else when it last changed. */
+export const closedMs = (ask: Ask): number =>
+  ms(ask.closed_at) || ms(ask.updated_at) || ms(ask.created_at)
+
+/**
+ * How a settled ask ended, in a few words: "Withdrawn by jessica · Superseded:
+ * …", "Answered · Yes", "Dismissed", "Expired". The bot's note follows when it
+ * left one.
+ */
+export const closedWords = (ask: Ask): string => {
+  const answer = ask.answer?.label ?? ask.answer?.other
+  const how =
+    ask.state === "withdrawn"
+      ? `Withdrawn by ${askerOf(ask)}`
+      : ask.state === "answered"
+        ? answer === undefined
+          ? "Answered"
+          : `Answered · ${answer}`
+        : ask.state === "dropped"
+          ? "Dismissed"
+          : ask.state === "expired"
+            ? "Expired"
+            : "Open"
+  const note = ask.resolution?.trim()
+  return note ? `${how} · ${note}` : how
+}
+
+/**
+ * Whether a settled ask belongs in Done: what someone asked and the person
+ * might want back. A relayed approval and a hook's mirror of a terminal
+ * dialog were answered where they were asked, so neither is.
+ */
+export const doneAsk = (ask: Ask): boolean =>
+  ask.state !== "open" && ask.category !== "permission" && ask.agent?.source !== "hook"
+
+/** The settled asks lasso holds once it learns of `ask`: it joins them when it closes, and leaves when it opens again. */
+export const withClosedAsk = (closed: ReadonlyArray<Ask>, ask: Ask): ReadonlyArray<Ask> => {
+  const known = closed.find((one) => one.id === ask.id)
+  if (known && known.revision > ask.revision) return closed
+  const rest = closed.filter((one) => one.id !== ask.id)
+  return ask.state === "open" ? rest : [ask, ...rest]
+}
+
+/** What a thread draws, in order: its messages, and its asks as cards. */
+export type ThreadItem =
+  | { readonly kind: "message"; readonly message: Message }
+  | { readonly kind: "ask"; readonly ask: Ask }
+
+/**
+ * A thread's messages with its asks among them. A message that carries an
+ * ask is drawn as that ask's card in its place (the first one carrying it;
+ * a later one stays the bot's own words). A settled ask no message carries
+ * sits where it ended, among the messages loaded (`complete`: the history is
+ * all there; otherwise one older than the first page waits for its page).
+ * An open ask no message carries goes after everything (`trailing`).
+ */
+export const threadItems = (
+  messages: ReadonlyArray<Message>,
+  asks: ReadonlyArray<Ask>,
+  complete: boolean,
+): { readonly items: ReadonlyArray<ThreadItem>; readonly trailing: ReadonlyArray<Ask> } => {
+  const placed = new Set<string>()
+  const carried = new Map<string, Ask>()
+  for (const message of messages) {
+    const ask =
+      message.ask_id === undefined ? undefined : asks.find((one) => one.id === message.ask_id)
+    if (ask && !placed.has(ask.id)) {
+      carried.set(message.id, ask)
+      placed.add(ask.id)
+    }
+  }
+  const oldest = complete ? -Infinity : ms(messages[0]?.created_at)
+  const loose = asks
+    .filter((ask) => ask.state !== "open" && !placed.has(ask.id) && closedMs(ask) >= oldest)
+    .toSorted((a, b) => closedMs(a) - closedMs(b))
+  for (const ask of loose) placed.add(ask.id)
+  const items: ThreadItem[] = []
+  for (const message of messages) {
+    const at = ms(message.created_at)
+    while (loose.length > 0 && closedMs(loose[0]!) <= at)
+      items.push({ kind: "ask", ask: loose.shift()! })
+    const ask = carried.get(message.id)
+    items.push(ask ? { kind: "ask", ask } : { kind: "message", message })
+  }
+  for (const ask of loose) items.push({ kind: "ask", ask })
+  return { items, trailing: asks.filter((ask) => !placed.has(ask.id) && ask.state === "open") }
 }

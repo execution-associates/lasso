@@ -73,7 +73,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   LoadedChanges: { address: Schema.String, changes: Changes },
   LoadedUsage: { usage: Schema.Array(UsageProvider) },
   LostUsage: { absent: Schema.Boolean },
-  LoadedAsks: { asks: Schema.Array(Ask), now: Schema.Number },
+  /** `closed`: the asks settled lately, when they were read too. */
+  LoadedAsks: {
+    asks: Schema.Array(Ask),
+    closed: Schema.optionalKey(Schema.Array(Ask)),
+    now: Schema.Number,
+  },
   LostAsks: { absent: Schema.Boolean },
   LoadedThreads: { threads: Schema.Array(Thread) },
   OpenedChatStream: {},
@@ -303,6 +308,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   UpdatedDraft: { key: Schema.String, value: Schema.String },
   PickedFile: { id: Schema.String, path: Schema.String },
   ToggledQuiet: {},
+  ToggledDoneAll: {},
+  /** Done's Undo on a dismissed ask, while the dismissal can be taken back. */
+  ClickedReopenAsk: { id: Schema.String },
 
   // Bots and chat.
   AnsweredAsk: { ask: Schema.String, option: Schema.String },

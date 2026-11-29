@@ -3,7 +3,7 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator, Story } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { ask, message } from "../domain/chat.fixtures.ts"
+import { ask, at, message } from "../domain/chat.fixtures.ts"
 import type { Message } from "../domain/chat.ts"
 import { AskCard, AskCardEvents } from "./AskCard.ts"
 import {
@@ -197,6 +197,41 @@ describe("ThreadPane", () => {
           .expect(HtmlLocator.role("button", { name: /Open the thread/ }))
           .toBeAbsent()
           // The card takes the ask's message's place: its question is not also a plain message.
+          .expect(HtmlLocator.role("log"))
+          .toHaveText(new RegExp(`^(?!.*${quoted}).*Why now\\?`, "s"))
+      }),
+  )
+
+  it.effect(
+    "a settled ask stays in its thread as its closed card, in its message's place, never gone",
+    () =>
+      Effect.gen(function* () {
+        // jessica withdrew her ask with a note: its own thread keeps it where it was.
+        const withdrawn = ask("a1", 5, {
+          thread_id: "t_main",
+          discussion_thread_id: "t_ask",
+          state: "withdrawn",
+          resolution: "Superseded: you asked for the fuller draft.",
+          closed_at: at(40),
+        })
+        const quoted = withdrawn.question.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        const s = yield* HtmlScene.make(ThreadPane, {
+          ...props,
+          thread: "t_ask",
+          asks: [withdrawn, ask("a2", 3, { state: "expired", closed_at: at(1.5) })],
+        })
+        s.resolve(
+          LoadMessages,
+          loaded([
+            message("m1", 1, { thread_id: "t_ask", text: withdrawn.question, ask_id: "a1" }),
+            message("m2", 2, { thread_id: "t_ask", role: "person", text: "Why now?" }),
+          ]),
+        )
+          .expect(Locator.attr("data-ask", "a1"))
+          .toExist()
+          // One settled on the thread with no message of its own is there too.
+          .expect(Locator.attr("data-ask", "a2"))
+          .toExist()
           .expect(HtmlLocator.role("log"))
           .toHaveText(new RegExp(`^(?!.*${quoted}).*Why now\\?`, "s"))
       }),

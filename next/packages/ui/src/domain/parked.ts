@@ -21,8 +21,8 @@ export const ago = (nowMs: number, thenMs: number): string => {
 /** What a round of parking came to, in one line. */
 export const parkedNotice = (parked: number, refused: number, reason: string | null): string => {
   const done =
-    parked === 0 ? "Parked nothing." : `Parked ${parked} agent${parked === 1 ? "" : "s"}.`
+    parked === 0 ? "Marked nothing done." : `Marked ${parked} agent${parked === 1 ? "" : "s"} done.`
   return refused === 0
     ? done
-    : `${done} ${refused} could not be parked${reason === null ? "." : `: ${reason}`}`
+    : `${done} ${refused} could not be marked done${reason === null ? "." : `: ${reason}`}`
 }

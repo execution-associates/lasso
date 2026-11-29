@@ -115,7 +115,11 @@ export const LoadAsks = Command.make("app/LoadAsks", {}, () =>
   Effect.promise(async () => {
     const read = await client.loadAsks()
     return read.ok
-      ? AppMessage.LoadedAsks({ asks: read.value, now: Date.now() })
+      ? AppMessage.LoadedAsks({
+          asks: read.value.open,
+          ...(read.value.closed === undefined ? {} : { closed: read.value.closed }),
+          now: Date.now(),
+        })
       : AppMessage.LostAsks({ absent: read.absent })
   }),
 )
@@ -381,7 +385,7 @@ export const ParkTerminal = Command.make(
       const done = await client.parkTerminal(terminal)
       return done.ok
         ? AppMessage.ParkedTerminal()
-        : AppMessage.FailedHeld({ id, reason: `Could not park ${title}: ${done.reason}` })
+        : AppMessage.FailedHeld({ id, reason: `Could not mark ${title} done: ${done.reason}` })
     }),
 )
 

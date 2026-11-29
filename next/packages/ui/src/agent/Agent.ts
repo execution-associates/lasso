@@ -276,7 +276,7 @@ export const AgentView = (
         parkable(terminal) &&
           !folded.includes("park") &&
           Button(h, { kind: "icon", icon: "park", hook: "agent-park", ariaLabel: "Park" })
-            .attr("title", "Park: end its terminal, keep its conversation to resume later")
+            .attr("title", "Mark done: end its terminal, keep its conversation to resume later")
             .on("click", AppMessage.ChoseMenu({ target: `agent:${id}`, id: "park" })),
         !folded.includes("close") &&
           Button(h, { kind: "icon", icon: "close-agent", hook: "agent-close", ariaLabel: "Close" })

@@ -293,3 +293,32 @@ test("ask_user and get_ask on /mcp ask as the MCP caller", async () => {
   })
   expect(lineOf(deps.asks.statusOf({ address: "", title: "" }, id))).toBe(`${id} answered y Yes`)
 })
+
+test("closed asks for Done: settled ones newest first, with when, within the days asked for", async () => {
+  const { call, agent, now } = setup()
+  const file = async (question: string) =>
+    (await call("POST", "/api/agent-asks/mine", { question, options: ["Yes", "No"] }, agent)).body
+      .ask_id as string
+  const old = await file("Old one?")
+  await call("POST", `/api/agent-asks/${old}/answer`, { choice: "yes" })
+  now.ms += 8 * 86_400_000
+  const answered = await file("Merge?")
+  now.ms += 1000
+  await call("POST", `/api/agent-asks/${answered}/answer`, { choice: "no" })
+  const withdrawn = await file("Rebase?")
+  now.ms += 1000
+  await call("POST", `/api/agent-asks/mine/${withdrawn}/withdraw`, undefined, agent)
+  const open = await file("Still open?")
+  const listed = await call("GET", "/api/agent-asks?state=closed")
+  expect(listed.status).toBe(200)
+  const asks = listed.body.asks as Array<Record<string, any>>
+  expect(asks.map((one) => one.id)).toEqual([withdrawn, answered])
+  expect(asks[0]).toMatchObject({ state: "withdrawn", closed_at: new Date(now.ms).toISOString() })
+  expect(asks[1]).toMatchObject({ state: "answered", answer: { choice: "no", label: "No" } })
+  expect(asks.some((one) => one.id === open)).toBe(false)
+  // The open list is as it was.
+  expect((await call("GET", "/api/agent-asks")).body.asks.map((one: any) => one.id)).toEqual([open])
+  const longer = await call("GET", "/api/agent-asks?state=closed&days=30")
+  expect(longer.body.asks.map((one: any) => one.id)).toEqual([withdrawn, answered, old])
+  expect((await call("GET", "/api/agent-asks?state=closed&days=0")).status).toBe(400)
+})

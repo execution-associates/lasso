@@ -3,7 +3,8 @@ import type { View } from "@effect/ui"
 import { Icon, modeIcon } from "../icons.ts"
 import { Html } from "@effect/ui/html"
 import type { Bot, Terminal } from "@lasso/protocol"
-import { openAsks } from "../domain/chat.ts"
+import { type Ask, askerOf, closedWords, openAsks, undoable } from "../domain/chat.ts"
+import { doneItems, doneKey, shownDone } from "../domain/done.ts"
 import {
   agents,
   attention,
@@ -30,6 +31,8 @@ import type { AppModel } from "../model.ts"
 import {
   agentRoute,
   agentsRoute,
+  type AppRoute,
+  askRoute,
   botRoute,
   botsRoute,
   href,
@@ -37,6 +40,7 @@ import {
   parkedRoute,
   type Place,
   settingsRoute,
+  threadRoute,
 } from "../routes.ts"
 import { InboxButton } from "./Inbox.ts"
 import { Mark, MoreButton, NewAgentButton } from "../ui.ts"
@@ -429,52 +433,118 @@ export const BotRows = (
   ).on("pointermove", ({ y }) => (drag !== null ? AppMessage.MovedBotDrag({ y }) : undefined))
 }
 
-/** The parked agents, each with its Resume, which takes the time's place on hover (always on touch). */
-export const ParkedRows = (
+/** Where a settled ask is taken up again: its thread (its own, once it has one), or the agent that asked. */
+export const doneAskRoute = (ask: Ask): AppRoute =>
+  ask.agent !== undefined
+    ? askRoute(ask)
+    : threadRoute(ask.bot, ask.discussion_thread_id ?? ask.thread_id)
+
+/** The time at a Done row's right, or its action in its place on hover (always on touch). */
+const DoneMeta = (h: Html.H<AppMessage>, time: string, action: View.Input<AppMessage, never>) =>
+  h.span
+    .class("flex items-center")
+    .children(
+      h.span
+        .class(
+          action === false
+            ? "row-time"
+            : "row-time group-hover/row:hidden group-focus-within/row:hidden pointer-coarse:hidden max-md:hidden",
+        )
+        .children(time),
+      action !== false &&
+        h.span
+          .class(
+            "hidden group-hover/row:flex group-focus-within/row:flex pointer-coarse:flex max-md:flex",
+          )
+          .children(action),
+    )
+
+/**
+ * Done: the agents marked done, each with its Resume, and the asks settled
+ * lately, each saying how it ended (Undo while a dismissal can be taken
+ * back), newest first. The last week's few, then "Show more".
+ */
+export const DoneRows = (
   h: Html.H<AppMessage>,
   model: AppModel,
   inset: Inset = "rail",
   place?: Place,
-) =>
-  List(
-    h,
-    { hook: "rows" },
-    ...model.world.parked.map((parked) =>
-      Row(h, {
-        key: String(parked.id),
-        // Its page shows its conversation without resuming it.
-        href: href(parkedRoute(parked.id)),
-        here: place?.kind === "parked" && place.id === parked.id,
-        mark: Mark(h, "quiet"),
-        title: parked.title,
-        titleText: `${parked.title}: ${parked.summary ?? ""}`,
-        meta: h.span.class("flex items-center").children(
-          h.span
-            .class(
-              "row-time group-hover/row:hidden group-focus-within/row:hidden pointer-coarse:hidden max-md:hidden",
-            )
-            .children(ago(model.now, parked.parkedMs)),
-          h.span
-            .class(
-              "hidden group-hover/row:flex group-focus-within/row:flex pointer-coarse:flex max-md:flex",
-            )
-            .children(
-              h.button
-                .class("row-action", buttonClass("secondary"))
-                .attr("type", "button")
-                .attr("aria-label", `Resume ${parked.title}`)
-                .on("click", AppMessage.ClickedResume({ id: parked.id }))
-                .children("Resume"),
+) => {
+  const { shown, more } = shownDone(doneItems(model.world), model.now, model.doneAll)
+  const rowAction = (label: string, aria: string, message: AppMessage) =>
+    h.button
+      .class("row-action", buttonClass("secondary"))
+      .attr("type", "button")
+      .attr("aria-label", aria)
+      .on("click", message)
+      .children(label)
+  return h.div.class("flex flex-col").children(
+    List(
+      h,
+      { hook: "rows" },
+      ...shown.map((item) => {
+        if (item.kind === "agent") {
+          const parked = item.parked
+          return Row(h, {
+            key: doneKey(item),
+            // Its page shows its conversation without resuming it.
+            href: href(parkedRoute(parked.id)),
+            here: place?.kind === "parked" && place.id === parked.id,
+            mark: Mark(h, "quiet"),
+            title: parked.title,
+            titleText: `${parked.title}: ${parked.summary ?? "done"}`,
+            meta: DoneMeta(
+              h,
+              ago(model.now, parked.parkedMs),
+              rowAction(
+                "Resume",
+                `Resume ${parked.title}`,
+                AppMessage.ClickedResume({ id: parked.id }),
+              ),
             ),
-        ),
-        actions: [More(h, parked.title, `parked:${parked.id}`)],
-        gutter: true,
-        inset,
-        hook: "row-parked",
-        context: contextOf(`parked:${parked.id}`),
+            actions: [More(h, parked.title, `parked:${parked.id}`)],
+            gutter: true,
+            inset,
+            hook: "row-parked row-done",
+            context: contextOf(`parked:${parked.id}`),
+          })
+        }
+        const ask = item.ask
+        const how = closedWords(ask)
+        return Row(h, {
+          key: doneKey(item),
+          href: href(doneAskRoute(ask)),
+          mark: Mark(h, "quiet"),
+          title: ask.question,
+          titleText: `${askerOf(ask)}: ${ask.question} · ${how}`,
+          titleTone: "muted",
+          meta: DoneMeta(
+            h,
+            ago(model.now, item.ms),
+            undoable(ask, model.now) &&
+              rowAction(
+                "Undo",
+                `Undo dismissing ${askerOf(ask)}'s question`,
+                AppMessage.ClickedReopenAsk({ id: ask.id }),
+              ),
+          ),
+          gutter: true,
+          inset,
+          hook: "row-ask-done row-done",
+        })
       }),
     ),
+    (more > 0 || model.doneAll) &&
+      h.div.class(inset === "rail" ? "pl-6" : "px-page").children(
+        h.button
+          .class("done-more cursor-pointer px-2 text-12 text-muted hover:text-strong")
+          .attr("type", "button")
+          .attr("aria-expanded", model.doneAll ? "true" : "false")
+          .on("click", AppMessage.ToggledDoneAll())
+          .children(model.doneAll ? "Show fewer" : `Show ${more} more`),
+      ),
   )
+}
 
 /** A rail section's head: a fold (its chevron in the rows' gutter), its name and count, and an action. */
 const SectionHead = (
@@ -525,7 +595,7 @@ const RailToggle = (h: Html.H<AppMessage>, open: boolean) =>
 
 /**
  * The left rail: the wordmark and the jump field, Now, the bots, the agents
- * by project, what is parked, and Settings at the foot. The rail is a ground;
+ * by project, what is done, and Settings at the foot. The rail is a ground;
  * each of its bands is a plate.
  */
 export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
@@ -534,7 +604,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     name: string,
     head: View.Input<AppMessage, never>,
     body: View.Input<AppMessage, never>,
-    /** Parked: pushed to the foot of the list, flush with it when folded. */
+    /** Done: pushed to the foot of the list, flush with it when folded. */
     atFoot = false,
   ) => {
     const folded = model.folded[name.toLowerCase()] === true
@@ -640,11 +710,11 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
                 .class("flex flex-col gap-1")
                 .children(AgentGroups(h, model, place, "rail", "terminals")),
             ),
-          model.world.parked.length > 0 &&
+          doneItems(model.world).length > 0 &&
             section(
-              "Parked",
-              SectionHead(h, model, "parked", "Parked", model.world.parked.length),
-              ParkedRows(h, model, "rail", place),
+              "Done",
+              SectionHead(h, model, "done", "Done", doneItems(model.world).length),
+              DoneRows(h, model, "rail", place),
               true,
             ),
         ),

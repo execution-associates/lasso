@@ -12,7 +12,7 @@ export const paletteGroups = [
   "Agents",
   "Terminals",
   "Bots",
-  "Parked",
+  "Done",
   "Settings",
   "Actions",
 ] as const
@@ -32,7 +32,7 @@ export const PaletteItem = Schema.Struct({
 export type PaletteItem = typeof PaletteItem.Type
 
 /** The groups shown before anything is typed: what is live, not every setting and action. */
-const browsing = new Set<string>(["Needs you", "Agents", "Terminals", "Bots", "Parked"])
+const browsing = new Set<string>(["Needs you", "Agents", "Terminals", "Bots", "Done"])
 
 /**
  * How well `query` matches `text` as a subsequence: higher is better, and
