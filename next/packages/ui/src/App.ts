@@ -32,6 +32,7 @@ import {
   LoadThreads,
   LoadOlderTranscript,
   LoadTranscript,
+  ScrollChatToLatest,
   LoadUsage,
   InterruptTerminal,
   SendToTerminal,
@@ -547,6 +548,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   drafts: {},
   agentView: {},
   chatOpen: {},
+  chatAway: {},
   chatImage: null,
   files: {},
   picks: {},
@@ -1911,6 +1913,20 @@ export const App = Html.component({
               },
             },
           }),
+        )
+      }
+      case "ScrolledChat": {
+        const { [message.address]: _, ...rest } = model.chatAway
+        if (!message.away)
+          return message.address in model.chatAway ? $.set({ ...model, chatAway: rest }) : model
+        if (message.address in model.chatAway) return model
+        const events = world.transcripts[message.address]?.events.length ?? 0
+        return $.set({ ...model, chatAway: { ...model.chatAway, [message.address]: events } })
+      }
+      case "ClickedLatest": {
+        const { [message.address]: _, ...rest } = model.chatAway
+        return $.set({ ...model, chatAway: rest }).run(
+          ScrollChatToLatest.make({ address: message.address }),
         )
       }
       case "ReachedChatTop": {
