@@ -55,6 +55,7 @@ import {
   OpenAskThread,
   SaveUiState,
   SaveAgentDefaults,
+  SaveAgentView,
   CopyText,
 } from "./commands.ts"
 import { remembered } from "./storage.ts"
@@ -550,6 +551,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   drafts: {},
   agentView: {},
   chatOpen: {},
+  agentViewSaving: {},
   chatAway: {},
   chatImage: null,
   files: {},
@@ -697,6 +699,13 @@ export const App = Html.component({
       return run
     }
 
+    // An agent's Chat or Terminal, shown at once and kept by lasso for every reload and device.
+    const keepView = (id: string, view: "chat" | "terminal") =>
+      $.set({
+        ...model,
+        agentView: { ...model.agentView, [id]: view },
+        agentViewSaving: { ...model.agentViewSaving, [id]: true },
+      }).run(SaveAgentView.make({ id, view }))
     const park = (ids: ReadonlyArray<string>) => {
       const terminals = ids
         .map((id) => agentById(world, id))
@@ -1071,13 +1080,9 @@ export const App = Html.component({
             case "view:terminal": {
               const terminal = agentById(world, id)
               const key = terminal ? idOf(terminal) : id
-              return $.set({
-                ...model,
-                agentView: {
-                  ...model.agentView,
-                  [key]: message.id === "view:chat" ? "chat" : "terminal",
-                },
-              }).run(go(agentRoute(id)))
+              return keepView(key, message.id === "view:chat" ? "chat" : "terminal").run(
+                go(agentRoute(id)),
+              )
             }
             case "changes":
               return $.set(model).run(
@@ -1512,11 +1517,19 @@ export const App = Html.component({
             SaveUiState.make({ agentOrder: kept }),
           )
         }
+        // lasso's views, but a switch made here and not yet kept stays as it was made.
+        const saving = Object.fromEntries(
+          Object.keys(model.agentViewSaving).flatMap((id) => {
+            const view = model.agentView[id]
+            return view === undefined ? [] : [[id, view] as const]
+          }),
+        )
         return $.set({
           ...model,
           uiStateRead: true,
           folded: message.folded,
           agentOrder: message.agentOrder ?? "priority",
+          agentView: { ...(message.agentView ?? {}), ...saving },
         })
       }
       case "CommittedAnswerText": {
@@ -1793,18 +1806,15 @@ export const App = Html.component({
 
       // An agent as a chat.
       case "ToggledAgentView":
-        return $.set({ ...model, agentView: { ...model.agentView, [message.id]: message.view } })
+        return keepView(message.id, message.view)
       case "PressedAgentView": {
         const terminal = agentOnScreen(model)
         if (!terminal || !hasClaudeSession(terminal)) return model
-        const id = idOf(terminal)
-        return $.set({
-          ...model,
-          agentView: {
-            ...model.agentView,
-            [id]: viewOf(model, terminal) === "chat" ? "terminal" : "chat",
-          },
-        })
+        return keepView(idOf(terminal), viewOf(model, terminal) === "chat" ? "terminal" : "chat")
+      }
+      case "SavedAgentView": {
+        const { [message.id]: _, ...rest } = model.agentViewSaving
+        return $.set({ ...model, agentViewSaving: rest })
       }
       case "OpenedChatImage":
         return $.set({ ...model, chatImage: message.src })

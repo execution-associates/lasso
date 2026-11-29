@@ -609,6 +609,9 @@ export const agentOrderKey = "lasso.agent-order"
 const UiState = Schema.Struct({
   folded: Schema.Record(Schema.String, Schema.Boolean),
   agentOrder: Schema.optionalKey(Schema.Literals(["priority", "grouped"])),
+  agentView: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
+  ),
 })
 const decodeUiState = Schema.decodeUnknownSync(UiState)
 
@@ -622,6 +625,7 @@ export const LoadUiState = Command.make("app/LoadUiState", {}, () =>
       return AppMessage.LoadedUiState({
         folded: state.folded,
         agentOrder: state.agentOrder ?? null,
+        agentView: state.agentView ?? {},
       })
     } catch {
       return Component.noop
@@ -644,6 +648,17 @@ export const SaveUiState = Command.make(
       return answer.ok
         ? Component.noop
         : AppMessage.Noticed({ text: `The sidebar's state was not kept: ${answer.reason}` })
+    }),
+)
+
+/** One agent's Chat or Terminal, kept by lasso for every reload and device. */
+export const SaveAgentView = Command.make(
+  "app/SaveAgentView",
+  { args: { id: Schema.String, view: Schema.Literals(["chat", "terminal"]) } },
+  ({ id, view }) =>
+    Effect.promise(async () => {
+      const answer = await request("PATCH", "/api/ui-state", { agentView: { [id]: view } })
+      return AppMessage.SavedAgentView({ id, ok: answer.ok })
     }),
 )
 

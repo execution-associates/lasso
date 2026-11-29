@@ -96,8 +96,14 @@ export const AppMessage = UiSchema.TaggedEnum({
   LoadedUiState: {
     folded: Schema.Record(Schema.String, Schema.Boolean),
     agentOrder: Schema.NullOr(Schema.Literals(["priority", "grouped"])),
+    /** Each agent's Chat or Terminal as lasso keeps it, by agent id. */
+    agentView: Schema.optionalKey(
+      Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
+    ),
   },
   TickedUiState: {},
+  /** An agent's view reached lasso (or did not): a poll may now take it over. */
+  SavedAgentView: { id: Schema.String, ok: Schema.Boolean },
   TickedRemote: {},
   TickedSdkStream: {},
   LoadedSdkStream: {
