@@ -111,6 +111,13 @@ a door on lasso's server so its token never reaches a browser.
 - `packages/ui`: the web UI on [Effect UI](https://github.com/Effect-TS/ui),
   with xterm.js mounted for terminals. Effect UI is installed from a pinned
   snapshot commit; its guide is `node_modules/@effect/ui/AGENTS.md`.
+  `@xterm/xterm` and `@xterm/addon-image` are pinned to exact betas because
+  `src/terminal/kittyPlacements.ts` and `kittyPlaceholders.ts` reach into
+  their private internals (each turns itself off with a console warning when
+  the shape is gone). After bumping either, run
+  `bunx vitest run src/terminal/kittyHooks.test.ts` in `packages/ui`: it
+  attaches both to a real Terminal and ImageAddon and fails when they would
+  switch off.
 - `mod`: the lasso mod for Claude Code: subagents on other models through
   lasso's model gateway, other mods' panes in the Chat, and the chat's channel
   tools kept in front. It does nothing outside lasso (a session lasso started
