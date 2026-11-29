@@ -164,7 +164,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "start_terminal",
       description:
-        "Start a plain terminal: a login shell, or a command, in a folder, on this machine or another. With parent, it is a split beside that terminal, ending with it.",
+        "Start a plain terminal: a login shell, or a command run in one (the shell stays at its prompt when the command ends), in a folder, on this machine or another. Leaving the shell (exit) removes the terminal. With parent, it is a split beside that terminal, ending with it.",
       method: "POST",
       path: "terminals",
       input: S.Struct({
@@ -172,7 +172,10 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
           S.String.annotate({ description: "An absolute folder; the home when empty." }),
         ),
         command: optional(
-          S.String.annotate({ description: "A shell line; a login shell when empty." }),
+          S.String.annotate({
+            description:
+              "A shell line, run in a login shell that stays after it; only the shell when empty.",
+          }),
         ),
         title: optional(S.String),
         machine: optional(S.NullOr(S.String)),
@@ -214,9 +217,13 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         }
         if (machine !== null) params.on = machine
         if (cwd !== "") params.cwd = cwd
-        // A shell of the person's, as a terminal they opened would be.
+        // A shell of the person's, as a terminal they opened would be. A command
+        // runs in one that stays: when it ends, the prompt is there in its folder.
         params.argv =
           command !== "" ? ["sh", "-c", command] : machine === null ? ["bash", "-l"] : []
+        if (command !== "") params.stay = true
+        // Leaving the shell (exit, ctrl+d) closes the terminal, as Close does.
+        params.rm = true
         const ran = await deps.runProgram(params)
         if (ran.address && naming && !plain && nameable(command)) {
           void naming.later(ran.address, command, cwd)

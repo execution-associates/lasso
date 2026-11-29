@@ -10,7 +10,8 @@ import { Switch } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
 import { cx } from "../ui/cx.ts"
-import { Modal } from "../ui/Modal.ts"
+import { FocusAndSelect } from "../ui/HeaderBar.ts"
+import { type DialogParts, Modal } from "../ui/Modal.ts"
 import { Picker as PickerField } from "../ui/Picker.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { fuzzy } from "../shell/Palette.ts"
@@ -209,6 +210,8 @@ const CreatorModel = Schema.Struct({
   /** A terminal's command (empty: the login shell) and its name (empty: the command). */
   command: Schema.String,
   name: Schema.String,
+  /** A terminal's folder (empty: the home folder). Its own: an agent's project is never carried over. */
+  folder: Schema.String,
   /** Set after a Create that could not go: what is missing. */
   problem: Schema.NullOr(Schema.String),
   /** Each project's saved base and prefix, by repository path, from lasso's defaults. */
@@ -542,6 +545,8 @@ export const Creator = Html.component({
       branch: "",
       command: "",
       name: "",
+      // "New terminal here" names its folder; otherwise it starts in the home folder.
+      folder: $.props.kind === "terminal" ? $.props.preset : "",
       problem: null,
       projectDefaults: {},
       touched: [],
@@ -692,6 +697,12 @@ export const Creator = Html.component({
     // A typed absolute path is a folder of its own, as today's creator takes one.
     BlurredProject: ($) => {
       const typed = $.model.filter.trim().replace(/\/+$/, "")
+      if ($.props.kind === "terminal") {
+        // A terminal's folder: a typed /path, or ~ for the home folder again.
+        return typed.startsWith("/") || $.model.filter.trim() === "~"
+          ? $.evolve({ folder: typed.startsWith("/") ? typed : "", picking: false, filter: "" })
+          : $.evolve({ picking: false, filter: "" })
+      }
       return typed.startsWith("/") && typed !== ""
         ? $.set({
             ...$.model,
@@ -714,6 +725,15 @@ export const Creator = Html.component({
           return $.evolve({ highlighted: (i) => (count === 0 ? 0 : (i - 1 + count) % count) })
         case "Enter": {
           const choice = choices[$.model.highlighted]
+          if ($.props.kind === "terminal") {
+            const typed = $.model.filter.trim()
+            const folder = typed === "~" ? "" : (choice?.path ?? null)
+            return folder === null
+              ? $.model
+              : $.evolve({ folder, picking: false, filter: "" }).run(
+                  HtmlCommand.focus(CommandField, () => Component.noop),
+                )
+          }
           return choice
             ? $.set({
                 ...$.model,
@@ -732,16 +752,20 @@ export const Creator = Html.component({
       }
     },
     PickedProject: ($, { path }) =>
-      $.set({
-        ...$.model,
-        ...withProject($.model, path),
-        picking: false,
-        filter: "",
-        problem: null,
-        touched: touch($.model, "project"),
-      })
-        .run(LoadBranches.make({ project: path }))
-        .run(HtmlCommand.focus(Prompt, () => Component.noop)),
+      $.props.kind === "terminal"
+        ? $.evolve({ folder: path, picking: false, filter: "" }).run(
+            HtmlCommand.focus(CommandField, () => Component.noop),
+          )
+        : $.set({
+            ...$.model,
+            ...withProject($.model, path),
+            picking: false,
+            filter: "",
+            problem: null,
+            touched: touch($.model, "project"),
+          })
+            .run(LoadBranches.make({ project: path }))
+            .run(HtmlCommand.focus(Prompt, () => Component.noop)),
     PickedBase: ($, { value }) => $.evolve({ base: value }),
     ToggledWorktree: ($, { on }) => $.evolve({ worktree: on }),
     PickedMachine: ($, { value }) =>
@@ -823,7 +847,7 @@ export const Creator = Html.component({
       if (kind === "terminal") {
         const command = model.command.trim()
         // No folder: the server starts it in the home folder.
-        const folder = model.project
+        const folder = model.folder
         return $.emit(
           CreatorEvents.Created({
             kind,
@@ -945,6 +969,7 @@ export const Creator = Html.component({
         ),
     )
     // The project picker; for a terminal it is the folder, and a typed /path is taken as one.
+    const placed = terminal ? model.folder : model.project
     const picker = (label: string) =>
       row(
         "project",
@@ -970,7 +995,7 @@ export const Creator = Html.component({
             .attr("autocomplete", "off")
             .attr("spellcheck", "false")
             .attr("placeholder", terminal ? "~ (home), a project, or a /path" : "Select a project…")
-            .value(model.picking ? model.filter : nameOf(projects, model.project) || model.project)
+            .value(model.picking ? model.filter : nameOf(projects, placed) || placed)
             .on("focus", CreatorMessage.FocusedProject())
             .on("blur", CreatorMessage.BlurredProject())
             .on("input", ({ value }) => CreatorMessage.UpdatedFilter({ value }))
@@ -1358,129 +1383,139 @@ export const Creator = Html.component({
       h.div
         .class("creator-grid grid grid-cols-2 gap-x-4 gap-y-3 max-md:grid-cols-1")
         .children(...cells)
-    const body: ReadonlyArray<View.Input<any, never>> = terminal
-      ? [
-          row(
-            "command",
-            "Command",
-            h.input
-              .id(h.id("command"))
-              .ref(CommandField)
-              .class(fieldClass("mono font-mono"))
-              .attr("spellcheck", "false")
-              .attr("autocomplete", "off")
-              .attr("placeholder", "bun test --watch, htop, ssh laptop; empty for the login shell")
-              .value(model.command)
-              .on("input", ({ value }) => CreatorMessage.UpdatedCommand({ value })),
-          ),
-          grid(
-            picker("Folder"),
-            machineRow,
+    // The dialog opens on its first field: a terminal's command, an agent's prompt.
+    const body = (dialog: DialogParts): ReadonlyArray<View.Input<any, never>> =>
+      terminal
+        ? [
             row(
-              "name",
-              "Name (optional)",
-              h.input
-                .id(h.id("name"))
-                .class(fieldClass())
-                .attr("placeholder", model.command.trim() || "shell")
-                .value(model.name)
-                .on("input", ({ value }) => CreatorMessage.UpdatedName({ value })),
+              "command",
+              "Command",
+              dialog
+                .initialFocus(h.input)
+                .id(h.id("command"))
+                .ref(CommandField)
+                // Switching to Terminal in an open dialog (⌘I, its tab) lands here too.
+                .onMount(FocusAndSelect())
+                .class(fieldClass("mono font-mono"))
+                .attr("spellcheck", "false")
+                .attr("autocomplete", "off")
+                .attr(
+                  "placeholder",
+                  "bun test --watch, htop, ssh laptop; empty for the login shell",
+                )
+                .value(model.command)
+                .on("input", ({ value }) => CreatorMessage.UpdatedCommand({ value })),
             ),
-          ),
-        ]
-      : [
-          row(
-            "prompt",
-            "Prompt (optional)",
-            h.textarea
-              .id(h.id("prompt"))
-              .ref(Prompt)
-              .class(areaClass("creator-prompt resize-y"))
-              .attr("rows", "5")
-              .attr("placeholder", PROMPT_PLACEHOLDERS[opened % PROMPT_PLACEHOLDERS.length] ?? "")
-              .value(model.prompt)
-              .on("input", ({ value }) => CreatorMessage.UpdatedPrompt({ value }))
-              .onMount(
-                PromptPaste({
-                  machine: model.machine === (h.props.machines[0]?.name ?? "") ? "" : model.machine,
-                }).pipe(Mount.map((pasted) => CreatorMessage.PastedFile(pasted))),
+            grid(
+              picker("Folder"),
+              machineRow,
+              row(
+                "name",
+                "Name (optional)",
+                h.input
+                  .id(h.id("name"))
+                  .class(fieldClass())
+                  .attr("placeholder", model.command.trim() || "shell")
+                  .value(model.name)
+                  .on("input", ({ value }) => CreatorMessage.UpdatedName({ value })),
               ),
-          ),
-          model.pasteNote !== null &&
-            h.p
-              .class("creator-paste text-12 text-muted")
-              .attr("role", "status")
-              .children(model.pasteNote),
-          // The pictures it will see, as today's lasso shows them: each image the
-          // prompt names or that is attached, read from the agent's machine,
-          // opening full size in a tab of its own.
-          pictures.length > 0 &&
-            h.ul
-              .class("creator-images flex flex-wrap gap-2")
-              .attr("aria-label", "Images")
-              .children(
-                pictures.map((path) =>
-                  h.li.key(path).children(
-                    h.a
+            ),
+          ]
+        : [
+            row(
+              "prompt",
+              "Prompt (optional)",
+              dialog
+                .initialFocus(h.textarea)
+                .id(h.id("prompt"))
+                .ref(Prompt)
+                .class(areaClass("creator-prompt resize-y"))
+                .attr("rows", "5")
+                .attr("placeholder", PROMPT_PLACEHOLDERS[opened % PROMPT_PLACEHOLDERS.length] ?? "")
+                .value(model.prompt)
+                .on("input", ({ value }) => CreatorMessage.UpdatedPrompt({ value }))
+                .onMount(
+                  PromptPaste({
+                    machine:
+                      model.machine === (h.props.machines[0]?.name ?? "") ? "" : model.machine,
+                  }).pipe(Mount.map((pasted) => CreatorMessage.PastedFile(pasted))),
+                ),
+            ),
+            model.pasteNote !== null &&
+              h.p
+                .class("creator-paste text-12 text-muted")
+                .attr("role", "status")
+                .children(model.pasteNote),
+            // The pictures it will see, as today's lasso shows them: each image the
+            // prompt names or that is attached, read from the agent's machine,
+            // opening full size in a tab of its own.
+            pictures.length > 0 &&
+              h.ul
+                .class("creator-images flex flex-wrap gap-2")
+                .attr("aria-label", "Images")
+                .children(
+                  pictures.map((path) =>
+                    h.li.key(path).children(
+                      h.a
+                        .class(
+                          "creator-image block rounded-input border border-line p-1 hover:border-input-hover focus-visible:outline-2 focus-visible:outline-accent",
+                        )
+                        .attr("href", pictureSrc(path))
+                        .attr("target", "_blank")
+                        .attr("rel", "noreferrer")
+                        .attr("title", path)
+                        .children(
+                          h.img
+                            .class("thumb block object-contain")
+                            .attr("src", pictureSrc(path))
+                            .attr("alt", path.split("/").at(-1) ?? path)
+                            .attr("loading", "lazy")
+                            .attr("decoding", "async"),
+                        ),
+                    ),
+                  ),
+                ),
+            // The files it is handed, each removable; named to it after the prompt.
+            model.attachments.length > 0 &&
+              h.ul
+                .class("creator-attachments flex flex-wrap gap-2")
+                .attr("aria-label", "Attachments")
+                .children(
+                  model.attachments.map((path) =>
+                    h.li
+                      .key(path)
                       .class(
-                        "creator-image block rounded-input border border-line p-1 hover:border-input-hover focus-visible:outline-2 focus-visible:outline-accent",
+                        "inline-flex min-w-0 max-w-full items-center gap-1 border border-line px-2 font-mono text-12 text-ink",
                       )
-                      .attr("href", pictureSrc(path))
-                      .attr("target", "_blank")
-                      .attr("rel", "noreferrer")
-                      .attr("title", path)
                       .children(
-                        h.img
-                          .class("thumb block object-contain")
-                          .attr("src", pictureSrc(path))
-                          .attr("alt", path.split("/").at(-1) ?? path)
-                          .attr("loading", "lazy")
-                          .attr("decoding", "async"),
+                        h.span
+                          .class("min-w-0 truncate-1")
+                          .attr("title", path)
+                          .children(path.split("/").at(-1) ?? path),
+                        Button(h, {
+                          kind: "icon",
+                          icon: "close",
+                          ariaLabel: `Remove ${path.split("/").at(-1) ?? path}`,
+                        }).on("click", CreatorMessage.RemovedAttachment({ path })),
                       ),
                   ),
                 ),
-              ),
-          // The files it is handed, each removable; named to it after the prompt.
-          model.attachments.length > 0 &&
-            h.ul
-              .class("creator-attachments flex flex-wrap gap-2")
-              .attr("aria-label", "Attachments")
-              .children(
-                model.attachments.map((path) =>
-                  h.li
-                    .key(path)
-                    .class(
-                      "inline-flex min-w-0 max-w-full items-center gap-1 border border-line px-2 font-mono text-12 text-ink",
-                    )
-                    .children(
-                      h.span
-                        .class("min-w-0 truncate-1")
-                        .attr("title", path)
-                        .children(path.split("/").at(-1) ?? path),
-                      Button(h, {
-                        kind: "icon",
-                        icon: "close",
-                        ariaLabel: `Remove ${path.split("/").at(-1) ?? path}`,
-                      }).on("click", CreatorMessage.RemovedAttachment({ path })),
-                    ),
-                ),
-              ),
-          git ? grid(repositoryRow, baseRow) : false,
-          !git &&
-            model.problem !== null &&
-            h.p
-              .class("creator-problem text-12 text-bad")
-              .attr("role", "alert")
-              .children(model.problem),
-          h.div
-            .class("creator-agent-row grid grid-cols-3 gap-x-4 gap-y-3 max-md:grid-cols-1")
-            .children(harnessRow, ompModelRow, ompEffortRow),
-          presetRow &&
+            git ? grid(repositoryRow, baseRow) : false,
+            !git &&
+              model.problem !== null &&
+              h.p
+                .class("creator-problem text-12 text-bad")
+                .attr("role", "alert")
+                .children(model.problem),
             h.div
-              .class("creator-preset-row grid grid-cols-3 gap-x-4 max-md:grid-cols-1")
-              .children(presetRow),
-          advanced,
-        ]
+              .class("creator-agent-row grid grid-cols-3 gap-x-4 gap-y-3 max-md:grid-cols-1")
+              .children(harnessRow, ompModelRow, ompEffortRow),
+            presetRow &&
+              h.div
+                .class("creator-preset-row grid grid-cols-3 gap-x-4 max-md:grid-cols-1")
+                .children(presetRow),
+            advanced,
+          ]
     const segment = (selected: boolean) =>
       cx(
         "creator-kind inline-flex min-w-0 cursor-pointer items-center gap-2 px-3 text-12 font-medium not-first:border-l not-first:border-faint",
@@ -1573,7 +1608,9 @@ export const Creator = Html.component({
               .class(
                 "creator-body flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:overflow-visible",
               )
-              .children(...(body as ReadonlyArray<View.Input<typeof CreatorMessage.Type, never>>)),
+              .children(
+                ...(body(dialog) as ReadonlyArray<View.Input<typeof CreatorMessage.Type, never>>),
+              ),
             h.footer
               .class(
                 "creator-foot sheet-foot flex flex-none flex-wrap items-center gap-3 border-t border-line px-4 py-3",
