@@ -4,7 +4,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { ask, at } from "../domain/chat.fixtures.ts"
 import { askRoute, href } from "../routes.ts"
-import type { Ask } from "../domain/chat.ts"
+import { askPath, type Ask } from "../domain/chat.ts"
 import { Router } from "@effect/ui"
 import {
   AnswerAsk,
@@ -182,6 +182,35 @@ describe("AskCard", () => {
           here: "t_a1",
         })
         inside.expect(button("Open the thread for stub's question")).toBeAbsent()
+      }),
+  )
+
+  it.effect(
+    "an agent's ask names the agent, links to it, shows its labels, has no thread, and dismisses through lasso",
+    () =>
+      Effect.gen(function* () {
+        const shown = ask("aask_x1", 1, {
+          bot: "",
+          thread_id: "",
+          agent: { address: "t7", title: "Sweep old agents", page: "/agent/t7", source: "tool" },
+          labels: ["sweep", "pr-84"],
+        })
+        const s = yield* scene(shown)
+        s.expect(HtmlLocator.role("article"))
+          .toHaveText(/Sweep old agents.*Question aask_x1\?.*sweep.*pr-84/s)
+          .expect(HtmlLocator.role("link", { name: "Sweep old agents" }))
+          .toHaveAttribute("href", "/agent/t7")
+          .expect(button(/Open the thread/))
+          .toBeAbsent()
+          .click(button("Dismiss Sweep old agents's question"))
+          .expectExact(DropAsk)
+        assert.deepStrictEqual(s.pending[0]?.command.args, { id: "aask_x1" })
+        assert.strictEqual(askPath("aask_x1"), "/api/agent-asks/aask_x1")
+        assert.strictEqual(askPath("ask_1"), "/api/chat/asks/ask_1")
+        const dropped = { ...shown, state: "dropped" as const }
+        s.resolve(DropAsk, AskCardMessage.SucceededDropAsk({ ask: dropped })).emitted(
+          AskCardEvents.Settled({ ask: dropped }),
+        )
       }),
   )
 })

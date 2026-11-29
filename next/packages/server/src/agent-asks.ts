@@ -1,0 +1,683 @@
+// Agent asks: a question any agent puts to the person, in the same Inbox and
+// on the same cards as a bot's ask. A bot's ask is chat's (filed on a thread
+// of the bot's); an agent has no thread, so its asks are lasso's own, kept
+// here, in lasso's database.
+//
+// The asker is the terminal the call came from, never an argument: the lasso
+// mod sends its session's own `$HC_TERMINAL_ID` (and its session id) with
+// every call, and lasso's `/mcp` names its caller itself. The card links back
+// to that agent.
+//
+// Nothing is pushed into the agent. It learns the answer by asking (`get_ask`)
+// or by waiting: `GET /api/agent-asks/<id>/wait` answers one line once the ask
+// is settled for the agent (answered, dismissed, expired or withdrawn), and
+// `GET /api/agent-asks/wait?terminal=&label=` one line per ask of that agent
+// settled after a cursor. `lasso-ask-wait` (scripts/lasso-ask-wait) wraps
+// both for Claude Code's Monitor tool.
+//
+// A dismissal can be undone for a while (the same window as a bot's ask): the
+// agent reads its ask as open until the window has run out, then dismissed.
+import type { Database } from "bun:sqlite"
+import { randomBytes } from "node:crypto"
+
+export interface AskOption {
+  readonly id: string
+  readonly label: string
+}
+
+/** Who asked: an agent's terminal (`t7`), or an MCP caller (no address). */
+export interface Asker {
+  /** The terminal's address, or "" for a caller that has none (claude.ai). */
+  readonly address: string
+  /** What the card calls it: the agent's title when the ask was filed. */
+  readonly title: string
+  /** The Claude Code session, when the mod sent it. */
+  readonly session?: string | undefined
+  /** The agent's page in the UI, when it has one. */
+  readonly page?: string | undefined
+}
+
+export interface NewAsk {
+  readonly question: string
+  readonly why?: string | undefined
+  readonly options?: ReadonlyArray<{ readonly id?: string; readonly label: string }> | undefined
+  readonly allow_other?: boolean | undefined
+  readonly blocking?: boolean | undefined
+  readonly dedupe_key?: string | undefined
+  readonly labels?: ReadonlyArray<string> | undefined
+  /** File it without a push notification. */
+  readonly quiet?: boolean | undefined
+  /** How long it stays open before it expires, in minutes. */
+  readonly expires_in_minutes?: number | undefined
+  /**
+   * What filed it: `tool` (ask_user) or `hook` (the mod's mirror of a
+   * dialog Claude Code shows: AskUserQuestion, a permission prompt).
+   */
+  readonly source?: "tool" | "hook" | undefined
+  /** On a hook's ask: the person answers in the terminal; lasso only shows it. */
+  readonly terminal_only?: boolean | undefined
+}
+
+type State = "open" | "answered" | "dropped" | "withdrawn" | "expired"
+
+interface Row {
+  id: string
+  terminal: string
+  session: string | null
+  title: string
+  page: string | null
+  question: string
+  why: string | null
+  options: string
+  allow_other: number
+  labels: string
+  dedupe_key: string | null
+  blocking: number
+  quiet: number
+  source: string
+  terminal_only: number
+  state: State
+  revision: number
+  answer: string | null
+  created_ms: number
+  updated_ms: number
+  closed_ms: number | null
+  deadline_ms: number | null
+  tell_ms: number | null
+  settle_seq: number | null
+}
+
+/** The answer as stored: an option, or the person's own words. */
+interface Answer {
+  readonly choice?: string
+  readonly label?: string
+  readonly text?: string
+  readonly at: number
+}
+
+/** An ask as the agent reads it. */
+export interface AgentAskStatus {
+  readonly ask_id: string
+  readonly state: "open" | "answered" | "dismissed" | "expired" | "withdrawn"
+  readonly question: string
+  readonly labels: ReadonlyArray<string>
+  /** The option picked, by its id. */
+  readonly choice: string | null
+  /** The option's label, or the person's own words. */
+  readonly text: string | null
+  readonly answered_at: string | null
+  readonly created_at: string
+}
+
+/** An ask as the UI reads it: the shape of a bot's ask, with who asked and its labels. */
+export interface AgentAskView {
+  readonly id: string
+  readonly bot: ""
+  readonly thread_id: ""
+  readonly question: string
+  readonly why?: string
+  readonly category: "other"
+  readonly options: ReadonlyArray<AskOption>
+  readonly allow_other: boolean
+  readonly state: State
+  readonly revision: number
+  readonly deadline?: string
+  readonly reopen_until?: string
+  readonly created_at: string
+  readonly agent: {
+    readonly address: string
+    readonly title: string
+    readonly page?: string
+    readonly source: "tool" | "hook"
+    readonly terminal_only?: boolean
+  }
+  readonly labels: ReadonlyArray<string>
+  readonly blocking?: boolean
+  readonly answer?: { readonly choice?: string; readonly label?: string; readonly other?: string }
+}
+
+export class AskError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message)
+  }
+}
+
+const LIMITS = { question: 2000, why: 8000, option: 200, options: 9, label: 32, labels: 8 }
+
+const clean = (text: string, max: number): string => text.replace(/\0/g, "").trim().slice(0, max)
+
+/** A label: short, lower case, letters, digits, `.`, `_`, `-`, `:` and `/`. */
+export const labelOf = (raw: string): string | null => {
+  const one = raw
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9._:/-]/g, "")
+    .slice(0, LIMITS.label)
+  return one === "" ? null : one
+}
+
+const optionId = (label: string, index: number, taken: Set<string>): string => {
+  let id =
+    label
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 32) || `option-${index + 1}`
+  while (taken.has(id)) id = `${id}-${index + 1}`
+  taken.add(id)
+  return id
+}
+
+const iso = (ms: number | null | undefined): string | null =>
+  ms === null || ms === undefined ? null : new Date(ms).toISOString()
+
+export interface AgentAsksOptions {
+  readonly now?: () => number
+  /** How long a dismissal can be undone before the agent hears of it. */
+  readonly undoMs?: number
+  /** Called after any change to an ask, with its view (the UI's stream). */
+  readonly changed?: (ask: AgentAskView) => void
+}
+
+export class AgentAsks {
+  private readonly now: () => number
+  private readonly undoMs: number
+  private readonly waiters = new Set<() => void>()
+
+  constructor(
+    readonly db: Database,
+    private readonly options: AgentAsksOptions = {},
+  ) {
+    this.now = options.now ?? Date.now
+    this.undoMs = options.undoMs ?? 60_000
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS agent_asks (
+        id            TEXT PRIMARY KEY,
+        terminal      TEXT NOT NULL,
+        session       TEXT,
+        title         TEXT NOT NULL,
+        page          TEXT,
+        question      TEXT NOT NULL,
+        why           TEXT,
+        options       TEXT NOT NULL DEFAULT '[]',
+        allow_other   INTEGER NOT NULL DEFAULT 1,
+        labels        TEXT NOT NULL DEFAULT '[]',
+        dedupe_key    TEXT,
+        blocking      INTEGER NOT NULL DEFAULT 0,
+        quiet         INTEGER NOT NULL DEFAULT 0,
+        source        TEXT NOT NULL DEFAULT 'tool',
+        terminal_only INTEGER NOT NULL DEFAULT 0,
+        state         TEXT NOT NULL,
+        revision      INTEGER NOT NULL DEFAULT 1,
+        answer        TEXT,
+        created_ms    INTEGER NOT NULL,
+        updated_ms    INTEGER NOT NULL,
+        closed_ms     INTEGER,
+        deadline_ms   INTEGER,
+        -- on a dismissal: when the agent hears of it; NULL once it has
+        tell_ms       INTEGER,
+        -- the order the agent hears its asks settle in: set once, when it does
+        settle_seq    INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS agent_asks_open ON agent_asks(state, created_ms);
+      CREATE INDEX IF NOT EXISTS agent_asks_terminal ON agent_asks(terminal, settle_seq);
+      CREATE UNIQUE INDEX IF NOT EXISTS agent_asks_dedupe ON agent_asks(terminal, dedupe_key)
+        WHERE state = 'open' AND dedupe_key IS NOT NULL;
+    `)
+  }
+
+  // ---- reading
+
+  private row(id: string): Row | undefined {
+    return (
+      this.db.query<Row, [string]>("SELECT * FROM agent_asks WHERE id = ?").get(id) ?? undefined
+    )
+  }
+
+  private nextSeq(): number {
+    const got = this.db
+      .query<{ n: number | null }, []>("SELECT MAX(settle_seq) AS n FROM agent_asks")
+      .get()
+    return (got?.n ?? 0) + 1
+  }
+
+  /** The ask as the UI shows it. */
+  view(row: Row): AgentAskView {
+    const answer = row.answer ? (JSON.parse(row.answer) as Answer) : undefined
+    return {
+      id: row.id,
+      bot: "",
+      thread_id: "",
+      question: row.question,
+      ...(row.why ? { why: row.why } : {}),
+      category: "other",
+      options: JSON.parse(row.options) as AskOption[],
+      allow_other: row.allow_other === 1,
+      state: row.state,
+      revision: row.revision,
+      ...(row.deadline_ms !== null ? { deadline: iso(row.deadline_ms) as string } : {}),
+      ...(row.state === "dropped" && row.tell_ms !== null
+        ? { reopen_until: iso(row.tell_ms) as string }
+        : {}),
+      created_at: iso(row.created_ms) as string,
+      agent: {
+        address: row.terminal,
+        title: row.title,
+        ...(row.page ? { page: row.page } : {}),
+        source: row.source === "hook" ? "hook" : "tool",
+        ...(row.terminal_only === 1 ? { terminal_only: true } : {}),
+      },
+      labels: JSON.parse(row.labels) as string[],
+      ...(row.blocking === 1 ? { blocking: true } : {}),
+      ...(answer
+        ? {
+            answer: {
+              ...(answer.choice !== undefined ? { choice: answer.choice } : {}),
+              ...(answer.label !== undefined ? { label: answer.label } : {}),
+              ...(answer.text !== undefined ? { other: answer.text } : {}),
+            },
+          }
+        : {}),
+    }
+  }
+
+  /** The ask as its agent reads it: a dismissal reads open until it cannot be undone. */
+  status(row: Row): AgentAskStatus {
+    const answer = row.answer ? (JSON.parse(row.answer) as Answer) : undefined
+    const state: AgentAskStatus["state"] =
+      row.state === "dropped"
+        ? row.tell_ms === null
+          ? "dismissed"
+          : "open"
+        : row.state === "answered"
+          ? "answered"
+          : row.state
+    return {
+      ask_id: row.id,
+      state,
+      question: row.question,
+      labels: JSON.parse(row.labels) as string[],
+      choice: state === "answered" ? (answer?.choice ?? null) : null,
+      text: state === "answered" ? (answer?.label ?? answer?.text ?? null) : null,
+      answered_at: state === "answered" ? iso(answer?.at) : null,
+      created_at: iso(row.created_ms) as string,
+    }
+  }
+
+  /** Settles what time settles: open asks past their deadline, dismissals past the undo. */
+  sweep(): void {
+    const now = this.now()
+    const changed: Row[] = []
+    this.db
+      .transaction(() => {
+        const late = this.db
+          .query<Row, [number]>(
+            "SELECT * FROM agent_asks WHERE state = 'open' AND deadline_ms IS NOT NULL AND deadline_ms <= ?",
+          )
+          .all(now)
+        for (const one of late) {
+          this.db
+            .query(
+              "UPDATE agent_asks SET state = 'expired', closed_ms = ?, updated_ms = ?, revision = revision + 1, settle_seq = ? WHERE id = ? AND state = 'open'",
+            )
+            .run(now, now, this.nextSeq(), one.id)
+          changed.push(one)
+        }
+        const told = this.db
+          .query<Row, [number]>(
+            "SELECT * FROM agent_asks WHERE state = 'dropped' AND tell_ms IS NOT NULL AND tell_ms <= ?",
+          )
+          .all(now)
+        for (const one of told) {
+          this.db
+            .query(
+              "UPDATE agent_asks SET tell_ms = NULL, updated_ms = ?, revision = revision + 1, settle_seq = ? WHERE id = ? AND state = 'dropped'",
+            )
+            .run(now, this.nextSeq(), one.id)
+          changed.push(one)
+        }
+      })
+      .immediate()
+    for (const one of changed) this.announce(one.id)
+  }
+
+  private announce(id: string): void {
+    const row = this.row(id)
+    if (row) this.options.changed?.(this.view(row))
+    // A waiter removes itself as it wakes, which a Set allows mid-iteration.
+    for (const wake of this.waiters) wake()
+  }
+
+  /** One ask, by its id, as the UI shows it. */
+  get(id: string): AgentAskView {
+    this.sweep()
+    const row = this.row(id)
+    if (!row) throw new AskError("no ask has that id", 404)
+    return this.view(row)
+  }
+
+  /** What the UI holds: the open asks, oldest first, and dismissals that can still be undone. */
+  listOpen(): AgentAskView[] {
+    this.sweep()
+    return this.db
+      .query<Row, []>(
+        "SELECT * FROM agent_asks WHERE state = 'open' OR (state = 'dropped' AND tell_ms IS NOT NULL) ORDER BY created_ms, id",
+      )
+      .all()
+      .map((row) => this.view(row))
+  }
+
+  /** The open asks, for the Inbox rule: `{id, bot, state, category, created_at}` and more. */
+  openForInbox(): AgentAskView[] {
+    return this.listOpen().filter((one) => one.state === "open")
+  }
+
+  // ---- the agent's side
+
+  private mine(asker: Asker, id: string): Row {
+    const row = this.row(id)
+    if (!row || (asker.address !== "" && row.terminal !== asker.address)) {
+      throw new AskError("you have no ask with that id", 404)
+    }
+    return row
+  }
+
+  /** Files an ask. Under a `dedupe_key` still open for this agent, that ask is answered instead. */
+  create(
+    asker: Asker,
+    input: NewAsk,
+  ): { ask: AgentAskView; status: AgentAskStatus; created: boolean } {
+    const question = clean(input.question ?? "", LIMITS.question)
+    if (question === "") throw new AskError("question is empty")
+    const why = input.why === undefined ? "" : clean(input.why, LIMITS.why)
+    const taken = new Set<string>()
+    const given = input.options ?? []
+    if (given.length > LIMITS.options) throw new AskError(`at most ${LIMITS.options} options`)
+    const options: AskOption[] = given.map((one, index) => {
+      const label = clean(String(one.label ?? ""), LIMITS.option)
+      if (label === "") throw new AskError(`option ${index + 1} has no label`)
+      const asked = one.id === undefined ? "" : clean(String(one.id), 64)
+      const id = asked !== "" && !taken.has(asked) ? asked : optionId(label, index, taken)
+      taken.add(id)
+      return { id, label }
+    })
+    const allowOther = input.allow_other ?? true
+    if (options.length === 0 && !allowOther && input.terminal_only !== true) {
+      throw new AskError("give options, or let the person answer in their own words")
+    }
+    const labels = [
+      ...new Set(
+        (input.labels ?? []).map((one) => labelOf(String(one))).filter((one) => one !== null),
+      ),
+    ].slice(0, LIMITS.labels) as string[]
+    const dedupe = input.dedupe_key === undefined ? "" : clean(input.dedupe_key, 200)
+    if (dedupe !== "") {
+      const open = this.db
+        .query<Row, [string, string]>(
+          "SELECT * FROM agent_asks WHERE terminal = ? AND dedupe_key = ? AND state = 'open'",
+        )
+        .get(asker.address, dedupe)
+      if (open) return { ask: this.view(open), status: this.status(open), created: false }
+    }
+    const minutes = input.expires_in_minutes
+    if (minutes !== undefined && !(minutes > 0 && minutes <= 60 * 24 * 30)) {
+      throw new AskError("expires_in_minutes is from 1 to 43200")
+    }
+    const now = this.now()
+    const id = `aask_${randomBytes(9).toString("base64url")}`
+    this.db
+      .query(
+        `INSERT INTO agent_asks (id, terminal, session, title, page, question, why, options, allow_other,
+          labels, dedupe_key, blocking, quiet, source, terminal_only, state, created_ms, updated_ms, deadline_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+      )
+      .run(
+        id,
+        asker.address,
+        asker.session ?? null,
+        clean(asker.title, 200) || "An agent",
+        asker.page ?? null,
+        question,
+        why === "" ? null : why,
+        JSON.stringify(options),
+        allowOther ? 1 : 0,
+        JSON.stringify(labels),
+        dedupe === "" ? null : dedupe,
+        input.blocking ? 1 : 0,
+        input.quiet ? 1 : 0,
+        input.source === "hook" ? "hook" : "tool",
+        input.terminal_only ? 1 : 0,
+        now,
+        now,
+        minutes === undefined ? null : now + Math.round(minutes * 60_000),
+      )
+    this.announce(id)
+    const row = this.row(id) as Row
+    return { ask: this.view(row), status: this.status(row), created: true }
+  }
+
+  /** Whether an ask was filed quiet: no push for it. */
+  quiet(id: string): boolean {
+    return this.row(id)?.quiet === 1
+  }
+
+  statusOf(asker: Asker, id: string): AgentAskStatus {
+    this.sweep()
+    return this.status(this.mine(asker, id))
+  }
+
+  /** The agent's own asks, newest first; `label` keeps those that carry it, `state` those in it. */
+  listMine(
+    asker: Asker,
+    filter: {
+      label?: string | undefined
+      state?: string | undefined
+      limit?: number | undefined
+    } = {},
+  ): AgentAskStatus[] {
+    this.sweep()
+    const label = filter.label === undefined ? null : labelOf(filter.label)
+    return this.db
+      .query<Row, [string, number]>(
+        "SELECT * FROM agent_asks WHERE terminal = ? ORDER BY created_ms DESC, id LIMIT ?",
+      )
+      .all(asker.address, Math.min(Math.max(filter.limit ?? 50, 1), 200))
+      .map((row) => this.status(row))
+      .filter((one) => label === null || one.labels.includes(label))
+      .filter((one) => filter.state === undefined || one.state === filter.state)
+  }
+
+  /** The agent takes its ask back: it no longer needs the answer. */
+  withdraw(asker: Asker, id: string): AgentAskStatus {
+    this.sweep()
+    const row = this.mine(asker, id)
+    if (row.state === "open" || (row.state === "dropped" && row.tell_ms !== null)) {
+      const now = this.now()
+      this.db
+        .query(
+          "UPDATE agent_asks SET state = 'withdrawn', tell_ms = NULL, closed_ms = ?, updated_ms = ?, revision = revision + 1, settle_seq = ? WHERE id = ?",
+        )
+        .run(now, now, this.nextSeq(), id)
+      this.announce(id)
+    }
+    return this.status(this.row(id) as Row)
+  }
+
+  /** Withdraws every open ask a hook filed for this session (its dialog was answered in the terminal). */
+  withdrawHooked(asker: Asker, except: ReadonlyArray<string> = []): number {
+    const open = this.db
+      .query<Row, [string]>(
+        "SELECT * FROM agent_asks WHERE terminal = ? AND source = 'hook' AND (state = 'open' OR (state = 'dropped' AND tell_ms IS NOT NULL))",
+      )
+      .all(asker.address)
+      .filter((row) => (asker.session ? row.session === asker.session : true))
+      .filter((row) => !except.includes(row.id))
+    for (const row of open) this.withdraw(asker, row.id)
+    return open.length
+  }
+
+  // ---- the person's side
+
+  answer(
+    id: string,
+    req: { choice?: string | undefined; other?: string | undefined },
+  ): AgentAskView {
+    if ((req.choice === undefined) === (req.other === undefined)) {
+      throw new AskError("give exactly one of choice and other")
+    }
+    this.sweep()
+    const row = this.row(id)
+    if (!row) throw new AskError("no ask has that id", 404)
+    if (row.state !== "open") {
+      // Answering again what was answered the same way is no error.
+      if (row.state === "answered") return this.view(row)
+      throw new AskError(`that ask is ${row.state === "dropped" ? "dismissed" : row.state}`, 409)
+    }
+    if (row.terminal_only === 1) {
+      throw new AskError("this one is answered in the agent's terminal", 409)
+    }
+    const options = JSON.parse(row.options) as AskOption[]
+    const picked = req.choice === undefined ? undefined : options.find((o) => o.id === req.choice)
+    if (req.choice !== undefined && !picked) throw new AskError("unknown choice")
+    const text = req.other === undefined ? "" : clean(req.other, LIMITS.why)
+    if (req.other !== undefined && (row.allow_other !== 1 || text === "")) {
+      throw new AskError(
+        row.allow_other === 1 ? "the answer is empty" : "this ask takes one of its options",
+      )
+    }
+    const now = this.now()
+    const answer: Answer = picked
+      ? { choice: picked.id, label: picked.label, at: now }
+      : { text, at: now }
+    const changed = this.db
+      .query(
+        "UPDATE agent_asks SET state = 'answered', answer = ?, closed_ms = ?, updated_ms = ?, revision = revision + 1, settle_seq = ? WHERE id = ? AND state = 'open'",
+      )
+      .run(JSON.stringify(answer), now, now, this.nextSeq(), id).changes
+    if (changed === 0) return this.view(this.row(id) as Row)
+    this.announce(id)
+    return this.view(this.row(id) as Row)
+  }
+
+  /** Dismisses without answering; the agent hears of it once the undo has run out. */
+  drop(id: string): AgentAskView {
+    this.sweep()
+    const row = this.row(id)
+    if (!row) throw new AskError("no ask has that id", 404)
+    if (row.state === "dropped") return this.view(row)
+    if (row.state !== "open") throw new AskError(`that ask is ${row.state}`, 409)
+    const now = this.now()
+    this.db
+      .query(
+        "UPDATE agent_asks SET state = 'dropped', closed_ms = ?, updated_ms = ?, tell_ms = ?, revision = revision + 1 WHERE id = ? AND state = 'open'",
+      )
+      .run(now, now, now + this.undoMs, id)
+    this.announce(id)
+    return this.view(this.row(id) as Row)
+  }
+
+  /** Undoes a dismissal while the agent has not heard of it. */
+  reopen(id: string): AgentAskView {
+    this.sweep()
+    const row = this.row(id)
+    if (!row) throw new AskError("no ask has that id", 404)
+    if (row.state === "open") return this.view(row)
+    if (row.state !== "dropped" || row.tell_ms === null) {
+      throw new AskError("that ask can no longer be reopened", 409)
+    }
+    const now = this.now()
+    this.db
+      .query(
+        "UPDATE agent_asks SET state = 'open', closed_ms = NULL, tell_ms = NULL, updated_ms = ?, revision = revision + 1 WHERE id = ?",
+      )
+      .run(now, id)
+    this.announce(id)
+    return this.view(this.row(id) as Row)
+  }
+
+  // ---- waiting
+
+  /** Resolves when something changes here, or after `ms`. */
+  private changeOrTimeout(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const done = () => {
+        if (timer) clearTimeout(timer)
+        this.waiters.delete(done)
+        signal?.removeEventListener("abort", done)
+        resolve()
+      }
+      timer = setTimeout(done, Math.max(0, ms))
+      this.waiters.add(done)
+      signal?.addEventListener("abort", done)
+    })
+  }
+
+  /**
+   * Waits up to `ms` for the ask to be settled for its agent. Another lasso
+   * on the same database settles asks too, so the row is read again every
+   * second whatever this one hears.
+   */
+  async waitOne(id: string, ms: number, signal?: AbortSignal): Promise<AgentAskStatus | undefined> {
+    const until = this.now() + ms
+    for (;;) {
+      this.sweep()
+      const row = this.row(id)
+      if (!row) throw new AskError("no ask has that id", 404)
+      const status = this.status(row)
+      if (status.state !== "open") return status
+      const left = until - this.now()
+      if (left <= 0 || signal?.aborted) return undefined
+      await this.changeOrTimeout(Math.min(left, 1000), signal)
+    }
+  }
+
+  /**
+   * The agent's asks settled after `after` (a cursor this returns), carrying
+   * `label` when one is given, waiting up to `ms` for the first. Withdrawn
+   * ones are the agent's own doing and are left out.
+   */
+  async waitMine(
+    terminal: string,
+    filter: { label?: string | undefined; after: number },
+    ms: number,
+    signal?: AbortSignal,
+  ): Promise<{ cursor: number; asks: AgentAskStatus[] }> {
+    const label = filter.label === undefined ? null : labelOf(filter.label)
+    const until = this.now() + ms
+    for (;;) {
+      this.sweep()
+      const rows = this.db
+        .query<Row, [string, number]>(
+          "SELECT * FROM agent_asks WHERE terminal = ? AND settle_seq > ? ORDER BY settle_seq",
+        )
+        .all(terminal, filter.after)
+      const cursor = rows.reduce((top, row) => Math.max(top, row.settle_seq ?? 0), filter.after)
+      const asks = rows
+        .map((row) => this.status(row))
+        .filter((one) => one.state !== "withdrawn" && one.state !== "open")
+        .filter((one) => label === null || one.labels.includes(label))
+      const left = until - this.now()
+      if (asks.length > 0 || left <= 0 || signal?.aborted) return { cursor, asks }
+      filter = { ...filter, after: cursor }
+      await this.changeOrTimeout(Math.min(left, 1000), signal)
+    }
+  }
+
+  /** The current end of every agent's settled asks: a cursor that skips what is already settled. */
+  cursorNow(): number {
+    return this.nextSeq() - 1
+  }
+}
+
+/** One settled ask as one line, for a Monitor: `<ask_id> <state> <choice> <text>`. */
+export const lineOf = (one: AgentAskStatus): string => {
+  const text = (one.text ?? "").replace(/\s+/g, " ").trim()
+  return one.state === "answered"
+    ? `${one.ask_id} answered ${one.choice ?? "-"} ${text}`.trimEnd()
+    : `${one.ask_id} ${one.state}`
+}

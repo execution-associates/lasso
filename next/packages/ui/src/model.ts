@@ -200,6 +200,13 @@ export const AppModel = Schema.Struct({
   tip: Schema.NullOr(Schema.String),
   /** The Inbox carousel, opened from the footer: one waiting thing at a time, at `focusCard`. */
   inbox: Schema.Boolean,
+  /** What the Inbox and Now's cards show: asks with one label, or one asker's; null for all. */
+  inboxFilter: Schema.NullOr(
+    Schema.Struct({
+      label: Schema.optionalKey(Schema.String),
+      asker: Schema.optionalKey(Schema.String),
+    }),
+  ),
   /**
    * How each agent's splits are arranged, by agent id: the agent's share of
    * the width or height, the child tab on top of a stack, and on a phone
@@ -388,6 +395,7 @@ export const shownWorld = (model: AppModel): World => {
     terminals,
     ...(answering.length > 0 ? { answering } : {}),
     asks: world.asks.filter((ask) => model.answeredAsks[ask.id] !== true),
+    ...(model.inboxFilter ? { filter: model.inboxFilter } : {}),
   }
 }
 

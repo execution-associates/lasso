@@ -12,7 +12,7 @@ import type { Html } from "@effect/ui/html"
 import EmblaCarousel from "embla-carousel"
 import { WheelGesturesPlugin } from "embla-carousel-wheel-gestures"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { idOf, waiting, type Waiting } from "../domain/fleet.ts"
+import { idOf, inboxFacets, waiting, type Waiting } from "../domain/fleet.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
@@ -101,6 +101,7 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
               .children(`${at + 1} of ${count}`),
           dialog.close(h.button.class("inbox-close", buttonClass("quiet"))).children("Close"),
         ),
+      InboxFilters(h, model),
       count === 0 && loading
         ? h.div
             .class("inbox-loading px-4 py-8")
@@ -111,7 +112,12 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
               .children(
                 h.p
                   .class("flex items-center gap-2 text-16 text-strong")
-                  .children(Icon(h, "check"), "Nothing is waiting on you."),
+                  .children(
+                    Icon(h, "check"),
+                    model.inboxFilter === null
+                      ? "Nothing is waiting on you."
+                      : "Nothing waiting under this filter.",
+                  ),
                 h.p
                   .class("text-13 text-muted")
                   .children(
@@ -192,4 +198,61 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
           ),
     ],
   })
+}
+
+/**
+ * A row of chips under the Inbox's head: each label the asks carry, and each
+ * agent that asked, a press showing only those (pressed again, everything).
+ * Nothing when the asks carry no labels and come from one agent at most.
+ */
+const InboxFilters = (h: Html.H<AppMessage>, model: AppModel) => {
+  const facets = inboxFacets({ ...model.world, filter: null })
+  const filter = model.inboxFilter
+  if (facets.labels.length === 0 && facets.askers.length < 2 && filter === null) return false
+  const chip = (text: string, on: boolean, message: AppMessage, hook: string, title: string) =>
+    h.button
+      .key(`${hook}:${text}`)
+      .class(
+        hook,
+        "cursor-pointer border px-1 font-mono text-11 whitespace-nowrap",
+        on ? "border-accent bg-accent text-surface" : "border-faint text-muted hover:text-accent",
+      )
+      .attr("type", "button")
+      .attr("aria-pressed", on ? "true" : "false")
+      .attr("title", title)
+      .on("click", message)
+      .children(text)
+  return h.div
+    .class(
+      "inbox-filters flex flex-none flex-wrap items-center gap-1 border-b border-line px-4 py-1",
+    )
+    .attr("role", "toolbar")
+    .attr("aria-label", "Filter the Inbox")
+    .children(
+      chip(
+        "all",
+        filter === null,
+        AppMessage.FilteredInbox({ label: null, asker: null }),
+        "inbox-filter-all",
+        "Show everything",
+      ),
+      ...facets.askers.map((asker) =>
+        chip(
+          asker,
+          filter?.asker === asker,
+          AppMessage.FilteredInbox({ label: null, asker }),
+          "inbox-filter-asker",
+          `Only what ${asker} asks`,
+        ),
+      ),
+      ...facets.labels.map((label) =>
+        chip(
+          `#${label}`,
+          filter?.label === label,
+          AppMessage.FilteredInbox({ label, asker: null }),
+          "inbox-filter-label",
+          `Only asks labelled ${label}`,
+        ),
+      ),
+    )
 }

@@ -29,6 +29,10 @@ mv "$dest/lasso.new" "$dest/lasso"
 # The relay a bot's .mcp.json runs; lasso finds it beside its binary.
 install -m 755 dist/lasso-chat-relay "$dest/lasso-chat-relay.new"
 mv "$dest/lasso-chat-relay.new" "$dest/lasso-chat-relay"
+# The command an agent's Monitor waits on its ask with (agent-asks.ts), on agents' PATH.
+install -m 755 scripts/lasso-ask-wait "$dest/lasso-ask-wait"
+mkdir -p "$HOME/.local/bin"
+ln -sf "$dest/lasso-ask-wait" "$HOME/.local/bin/lasso-ask-wait"
 # The mod bots are launched with. LASSO_MOD_DIR in the unit's environment names it.
 rsync -a --delete --exclude .claude-plugin/types mod/ "$dest/mod/"
 sudo systemctl restart lasso-next

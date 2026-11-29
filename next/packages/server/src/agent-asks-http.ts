@@ -1,0 +1,359 @@
+// Agent asks over HTTP and on `/mcp` (agent-asks.ts holds them).
+//
+// `/api/agent-asks/mine…` is the asking agent's side. The asker is the
+// terminal the lasso mod names in `X-Lasso-Terminal` (its session's own
+// `$HC_TERMINAL_ID`), with `X-Lasso-Session` (and, outside herdr-core,
+// `X-Lasso-Title`), never a field the model fills. `/api/agent-asks/:id/wait`
+// and `/api/agent-asks/wait` are for `lasso-ask-wait`, the Monitor's command.
+// `/api/agent-asks` and `…/:id/answer|drop|reopen` are the person's (the UI).
+// None of this is an action: the asker comes from the request, which an
+// action never reads (actions.ts `notActions`).
+import type { Terminal } from "@lasso/protocol"
+import { AgentAsks, AskError, lineOf, type Asker, type NewAsk } from "./agent-asks.ts"
+import type { Tool } from "./mcp.ts"
+import { pageOf, titleOf } from "./push.ts"
+
+export interface AgentAskDeps {
+  readonly asks: AgentAsks
+  readonly terminals: () => ReadonlyArray<Terminal>
+  /** A new ask was filed: push it (unless quiet), through the Inbox's gate. */
+  readonly filed?: (id: string) => void
+}
+
+const json = (body: unknown, status = 200) => Response.json(body, { status })
+const fail = (error: unknown) =>
+  error instanceof AskError
+    ? json({ error: error.message }, error.status)
+    : json({ error: error instanceof Error ? error.message : "failed" }, 500)
+
+/** The longest a wait holds a request: under the minute a client or proxy gives up at. */
+const WAIT_MAX_S = 50
+
+const seconds = (raw: string | null, fallback: number): number => {
+  const n = Number(raw ?? fallback)
+  return Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n), 0), WAIT_MAX_S) : fallback
+}
+
+/** The asking agent, from the headers the mod sends; undefined without one. */
+export function askerOf(request: Request, terminals: ReadonlyArray<Terminal>): Asker | undefined {
+  const terminal = (request.headers.get("x-lasso-terminal") ?? "").trim()
+  const session = (request.headers.get("x-lasso-session") ?? "").trim().slice(0, 100)
+  const given = (request.headers.get("x-lasso-title") ?? "").trim().slice(0, 200)
+  if (/^([A-Za-z0-9._-]{1,64}\/)?t[0-9a-z]{1,32}$/.test(terminal)) {
+    const found = terminals.find((one) => one.address === terminal)
+    return {
+      address: terminal,
+      title: found ? titleOf(found) : given || terminal,
+      ...(session ? { session } : {}),
+      ...(found ? { page: pageOf(found) } : {}),
+    }
+  }
+  // A session outside herdr-core's terminals (the mod installed for every session).
+  if (/^[A-Za-z0-9-]{8,100}$/.test(session)) {
+    return { address: `session:${session}`, title: given || "A Claude Code session", session }
+  }
+  return undefined
+}
+
+const body = async (request: Request): Promise<Record<string, unknown>> => {
+  const text = await request.text()
+  if (text.trim() === "") return {}
+  const parsed = JSON.parse(text) as unknown
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new AskError("expected a JSON object")
+  }
+  return parsed as Record<string, unknown>
+}
+
+const optionalString = (value: unknown, name: string): string | undefined => {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== "string") throw new AskError(`${name} is text`)
+  return value
+}
+
+/** A new ask's fields from a request's or a tool call's arguments, checked. */
+export function newAskOf(raw: Record<string, unknown>): NewAsk {
+  const question = optionalString(raw.question, "question") ?? ""
+  const options = raw.options
+  if (options !== undefined && options !== null && !Array.isArray(options)) {
+    throw new AskError("options is a list of {id, label}")
+  }
+  const labels = raw.labels
+  if (labels !== undefined && labels !== null && !Array.isArray(labels)) {
+    throw new AskError("labels is a list of short strings")
+  }
+  const bool = (value: unknown, name: string): boolean | undefined => {
+    if (value === undefined || value === null) return undefined
+    if (typeof value !== "boolean") throw new AskError(`${name} is true or false`)
+    return value
+  }
+  const minutes = raw.expires_in_minutes
+  if (minutes !== undefined && minutes !== null && typeof minutes !== "number") {
+    throw new AskError("expires_in_minutes is a number")
+  }
+  return {
+    question,
+    why: optionalString(raw.why, "why"),
+    options: ((options as unknown[] | undefined) ?? []).map((one) => {
+      if (typeof one === "string") return { label: one }
+      if (typeof one !== "object" || one === null) throw new AskError("an option is {id, label}")
+      const { id, label } = one as { id?: unknown; label?: unknown }
+      return {
+        ...(id === undefined || id === null ? {} : { id: String(id) }),
+        label: String(label ?? ""),
+      }
+    }),
+    allow_other: bool(raw.allow_other, "allow_other"),
+    blocking: bool(raw.blocking, "blocking"),
+    quiet: bool(raw.quiet, "quiet"),
+    dedupe_key: optionalString(raw.dedupe_key, "dedupe_key"),
+    labels: ((labels as unknown[] | undefined) ?? []).map(String),
+    expires_in_minutes: (minutes as number | undefined) ?? undefined,
+  }
+}
+
+/** The one line a Monitor prints, then the command it can wait with. */
+export const waitCommand = (id: string): string => `lasso-ask-wait ${id}`
+
+/** `/api/agent-asks…`, or undefined for any other path. */
+export async function serveAgentAsks(
+  request: Request,
+  url: URL,
+  deps: AgentAskDeps,
+): Promise<Response | undefined> {
+  const prefix = "/api/agent-asks"
+  if (url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`)) return undefined
+  const parts = url.pathname
+    .slice(prefix.length)
+    .split("/")
+    .filter((part) => part !== "")
+    .map((part) => decodeURIComponent(part))
+  const { asks } = deps
+  const method = request.method
+  try {
+    // ---- the person's (the UI)
+    if (parts.length === 0 && method === "GET") return json({ asks: asks.listOpen() })
+    if (parts.length === 2 && parts[0] !== "mine" && method === "POST") {
+      const [id, verb] = parts as [string, string]
+      if (verb === "answer") {
+        const b = await body(request)
+        return json({
+          ask: asks.answer(id, {
+            choice: optionalString(b.choice, "choice"),
+            other: optionalString(b.other, "other"),
+          }),
+        })
+      }
+      if (verb === "drop") return json({ ask: asks.drop(id) })
+      if (verb === "reopen") return json({ ask: asks.reopen(id) })
+    }
+
+    // ---- the Monitor's: one line when it is settled, nothing (204) while it is open
+    if (parts.length === 2 && parts[1] === "wait" && method === "GET") {
+      const got = await asks.waitOne(
+        parts[0] as string,
+        seconds(url.searchParams.get("timeout"), WAIT_MAX_S) * 1000,
+        request.signal,
+      )
+      return got
+        ? new Response(`${lineOf(got)}\n`, { headers: { "content-type": "text/plain" } })
+        : new Response(null, { status: 204 })
+    }
+    if (parts.length === 1 && parts[0] === "wait" && method === "GET") {
+      const terminal = url.searchParams.get("terminal") ?? ""
+      if (terminal === "") throw new AskError("terminal is the asking agent's $HC_TERMINAL_ID")
+      const afterRaw = url.searchParams.get("after") ?? "0"
+      const after = afterRaw === "now" ? asks.cursorNow() : Number(afterRaw)
+      if (!Number.isInteger(after) || after < 0) throw new AskError("after is a cursor or now")
+      const label = url.searchParams.get("label") ?? undefined
+      const got = await asks.waitMine(
+        terminal,
+        { label: label === "" ? undefined : label, after },
+        seconds(url.searchParams.get("timeout"), WAIT_MAX_S) * 1000,
+        request.signal,
+      )
+      // The cursor is the last line, so a loop can carry it to its next call.
+      const lines = [...got.asks.map(lineOf), `# cursor ${got.cursor}`]
+      return new Response(`${lines.join("\n")}\n`, { headers: { "content-type": "text/plain" } })
+    }
+
+    // ---- the asking agent's
+    if (parts[0] !== "mine") return json({ error: "not found" }, 404)
+    const asker = askerOf(request, deps.terminals())
+    if (!asker) {
+      throw new AskError(
+        "no asker: this is called by the lasso mod, which sends its session's $HC_TERMINAL_ID",
+      )
+    }
+    if (parts.length === 1 && method === "POST") {
+      const b = await body(request)
+      const fields = newAskOf(b)
+      const hook = b.source === "hook"
+      const made = asks.create(asker, {
+        ...fields,
+        ...(hook ? { source: "hook" as const, terminal_only: b.terminal_only === true } : {}),
+      })
+      if (made.created) deps.filed?.(made.ask.id)
+      return json(
+        {
+          ask_id: made.ask.id,
+          state: made.status.state,
+          ...(made.created
+            ? {}
+            : { note: "an ask with this dedupe_key is still open: this is it" }),
+          wait_command: waitCommand(made.ask.id),
+          agent: made.ask.agent,
+        },
+        made.created ? 201 : 200,
+      )
+    }
+    if (parts.length === 1 && method === "GET") {
+      return json({
+        asks: asks.listMine(asker, {
+          label: url.searchParams.get("label") ?? undefined,
+          state: url.searchParams.get("state") ?? undefined,
+        }),
+      })
+    }
+    if (
+      parts.length === 3 &&
+      parts[1] === "hooked" &&
+      parts[2] === "withdraw" &&
+      method === "POST"
+    ) {
+      const b = await body(request)
+      const except = Array.isArray(b.except) ? b.except.map(String) : []
+      return json({ withdrawn: asks.withdrawHooked(asker, except) })
+    }
+    if (parts.length === 2 && method === "GET") {
+      return json(asks.statusOf(asker, parts[1] as string))
+    }
+    if (parts.length === 3 && parts[2] === "withdraw" && method === "POST") {
+      return json(asks.withdraw(asker, parts[1] as string))
+    }
+    return json({ error: "not found" }, 404)
+  } catch (error) {
+    if (error instanceof SyntaxError) return json({ error: "expected JSON" }, 400)
+    return fail(error)
+  }
+}
+
+// ---- the same, as tools on lasso's /mcp (claude.ai and other MCP clients)
+
+const optionsSchema = {
+  type: "array",
+  maxItems: 9,
+  description:
+    "The likely answers, the one you would pick first. Each {id, label}: id is what get_ask returns as choice.",
+  items: {
+    type: "object",
+    properties: { id: { type: "string" }, label: { type: "string" } },
+    required: ["label"],
+  },
+}
+
+export const askUserSchema = {
+  type: "object",
+  properties: {
+    question: {
+      type: "string",
+      description: "One clear question, as the person reads it in the Inbox.",
+    },
+    why: {
+      type: "string",
+      description:
+        "Optional context: why it needs them, what each option means, links (markdown or bare URLs).",
+    },
+    options: optionsSchema,
+    allow_other: {
+      type: "boolean",
+      description: "Whether they may answer in their own words (default true).",
+    },
+    blocking: {
+      type: "boolean",
+      description:
+        "True when you cannot go on without the answer: the card says so and sorts first.",
+    },
+    labels: {
+      type: "array",
+      maxItems: 8,
+      items: { type: "string" },
+      description:
+        'A few short tags (e.g. ["sweep", "exa-website", "pr-84"]): shown on the card, filterable in the Inbox, and what lasso-ask-wait --label and list_my_asks filter by.',
+    },
+    dedupe_key: {
+      type: "string",
+      description: "While an ask of yours with this key is open, asking again returns that ask.",
+    },
+    expires_in_minutes: {
+      type: "number",
+      description: "Optional: the ask expires unanswered after this long.",
+    },
+    quiet: { type: "boolean", description: "File it without a push notification to their phone." },
+  },
+  required: ["question"],
+  additionalProperties: false,
+}
+
+/** ask_user and the rest on /mcp, where the asker is the MCP caller (no terminal of its own). */
+export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): ReadonlyArray<Tool> {
+  const text = (out: unknown) => JSON.stringify(out, null, 2)
+  return [
+    {
+      name: "ask_user",
+      description:
+        "Ask the person something that needs their judgement: it appears in lasso's Inbox (and on Now), with your options, and pushes to their phone unless quiet. Returns ask_id at once; get_ask (with wait_seconds) reads the answer. Withdraw it with withdraw_ask when you no longer need it.",
+      inputSchema: askUserSchema,
+      run: async (args) => {
+        const made = deps.asks.create(caller(), newAskOf(args))
+        if (made.created) deps.filed?.(made.ask.id)
+        return text({ ask_id: made.ask.id, state: made.status.state })
+      },
+    },
+    {
+      name: "get_ask",
+      description:
+        "One of your asks: state (open, answered, dismissed, expired, withdrawn), choice (the option's id), text (its label, or the person's own words) and answered_at. wait_seconds (at most 50) waits that long for it to be settled.",
+      inputSchema: {
+        type: "object",
+        properties: { ask_id: { type: "string" }, wait_seconds: { type: "number" } },
+        required: ["ask_id"],
+        additionalProperties: false,
+      },
+      run: async (args) => {
+        const id = String(args.ask_id ?? "")
+        const asker = caller()
+        const wait = seconds(String(args.wait_seconds ?? 0), 0)
+        if (wait > 0) await deps.asks.waitOne(id, wait * 1000)
+        return text(deps.asks.statusOf(asker, id))
+      },
+    },
+    {
+      name: "withdraw_ask",
+      description: "Take back one of your asks: it leaves the Inbox.",
+      inputSchema: {
+        type: "object",
+        properties: { ask_id: { type: "string" } },
+        required: ["ask_id"],
+        additionalProperties: false,
+      },
+      run: async (args) => text(deps.asks.withdraw(caller(), String(args.ask_id ?? ""))),
+    },
+    {
+      name: "list_my_asks",
+      description: "Your asks, newest first; label and state filter them.",
+      inputSchema: {
+        type: "object",
+        properties: { label: { type: "string" }, state: { type: "string" } },
+        additionalProperties: false,
+      },
+      run: async (args) =>
+        text({
+          asks: deps.asks.listMine(caller(), {
+            label: args.label === undefined ? undefined : String(args.label),
+            state: args.state === undefined ? undefined : String(args.state),
+          }),
+        }),
+    },
+  ]
+}

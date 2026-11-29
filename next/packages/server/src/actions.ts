@@ -72,6 +72,10 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
   { path: "files/opened", why: "open_file's requests, live, for the pages that show them" },
   { path: "file/raw", why: "a file's bytes for the viewer, with Range" },
   { path: "chat/stream", why: "chat's live stream of events" },
+  {
+    path: "agent-asks",
+    why: "agents' asks: the asker is the calling session (the mod's headers), and the waits hold a request open (agent-asks-http.ts)",
+  },
   { path: "chat/attachments", why: "a file's bytes, up or down" },
   { path: "paste-file", why: "a pasted or dropped file's bytes in, its path out" },
   {

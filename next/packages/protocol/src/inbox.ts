@@ -92,7 +92,24 @@ export interface InboxAsk {
   readonly state: string
   readonly category: string
   readonly created_at: string
+  /** An agent's ask (lasso's own, not chat's): the terminal that asked, and what filed it. */
+  readonly agent?: { readonly address: string; readonly source?: string } | undefined
+  /** The agent cannot go on without the answer. */
+  readonly blocking?: boolean | undefined
 }
+
+/**
+ * Whether an open ask stands for this terminal's dialog: the lasso mod files
+ * one when Claude Code shows AskUserQuestion, and the Inbox shows that ask in
+ * place of the terminal's own card, so the dialog is one item.
+ */
+export const dialogAsk = (asks: ReadonlyArray<InboxAsk>, terminal: Terminal): boolean =>
+  asks.some(
+    (ask) =>
+      ask.state === "open" &&
+      ask.agent?.source === "hook" &&
+      ask.agent.address === terminal.address,
+  )
 
 /** The part of a bot the rule reads. */
 export interface InboxBot {
@@ -132,13 +149,17 @@ const ms = (instant: string | null | undefined): number => {
 
 /** Asks about money, people and permissions go ahead of whatever else arrived that minute. */
 export const pressingAsk = (ask: InboxAsk): boolean =>
-  ask.category === "money" || ask.category === "people" || ask.category === "permission"
+  ask.category === "money" ||
+  ask.category === "people" ||
+  ask.category === "permission" ||
+  ask.blocking === true
 
 const minute = 60_000
 
 /**
  * Everything in the Inbox, the longest wait first: each top-level agent (not
- * a bot, not a child) blocked on a dialog, each open ask, and each bot whose
+ * a bot, not a child) blocked on a dialog (unless an ask of its stands for the
+ * dialog: `dialogAsk`), each open ask, a bot's or an agent's, and each bot whose
  * outage was alerted and that is neither stopped nor held. Within one
  * minute, a bot that is down and an ask about money, people or a permission
  * go first.
@@ -153,7 +174,8 @@ export const inboxItems = <A extends InboxAsk, B extends InboxBot>(
           terminal.live &&
           !isBot(terminal) &&
           parentOf(terminal) === undefined &&
-          attention(terminal) === "needs-you",
+          attention(terminal) === "needs-you" &&
+          !dialogAsk(world.asks, terminal),
       )
       .map((terminal): InboxItem<A, B> => ({
         kind: "agent",

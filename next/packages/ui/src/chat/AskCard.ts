@@ -3,7 +3,7 @@ import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { Mark } from "../bot/parts.ts"
-import { Ask, AskAnswer, timeOf, undoable } from "../domain/chat.ts"
+import { Ask, AskAnswer, askerOf, askPath, timeOf, undoable } from "../domain/chat.ts"
 import { AppRoute, askRoute, href, threadRoute } from "../routes.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Button } from "../ui/Button.ts"
@@ -45,7 +45,7 @@ type Settled =
   | { readonly ok: false; readonly reason: string }
 
 const settle = async (id: string, verb: string, body?: unknown): Promise<Settled> => {
-  const answer = await request("POST", `/api/chat/asks/${encodeURIComponent(id)}/${verb}`, body)
+  const answer = await request("POST", `${askPath(id)}/${verb}`, body)
   if (!answer.ok) return answer
   try {
     return { ok: true, ask: decodeAsk(answer.body).ask }
@@ -231,6 +231,7 @@ export const AskCard = Html.component({
   ],
   view: (h, model) => {
     const { ask, keyed, linked } = h.props
+    const asker = askerOf(ask)
     if (ask.state !== "open") {
       // Nothing once the drop is final: the bot has been told.
       if (!undoable(ask, model.now)) return h.div.attr("hidden", "")
@@ -242,17 +243,15 @@ export const AskCard = Html.component({
           Button(h, { kind: "link", label: "Undo", hook: "ask-undo" })
             .disabled(model.busy)
             .on("click", AskCardMessage.ClickedUndo()),
-          h.span
-            .class("ask-dropped-what min-w-0 truncate-1")
-            .children(`${ask.bot}: ${ask.question}`),
+          h.span.class("ask-dropped-what min-w-0 truncate-1").children(`${asker}: ${ask.question}`),
           model.error !== null && h.span.class("text-bad").children(model.error),
         )
     }
-    const who = linked ? ask.bot : `${ask.bot} asks`
+    const who = linked ? asker : `${asker} asks`
     const compact = h.props.compact === true
     return h.article
       .class(cardClass(keyed, !linked), compact && "ask-compact")
-      .attr("aria-label", `${kindLabel[ask.category]} from ${ask.bot}: ${ask.question}`)
+      .attr("aria-label", `${kindLabel[ask.category]} from ${asker}: ${ask.question}`)
       .children(
         h.header.class("card-head flex h-6 min-w-0 items-center gap-2").children(
           Mark(h, "needs-you"),
@@ -265,7 +264,7 @@ export const AskCard = Html.component({
                     "card-who group/who flex min-w-0 flex-1 items-baseline gap-2 no-underline whitespace-nowrap",
                   )
                   .attr("href", href(askRoute(ask)))
-                  .attr("title", `Open ${ask.bot}'s session`)
+                  .attr("title", `Open ${asker}'s session`)
                   .children(
                     h.span
                       .class(
@@ -297,6 +296,10 @@ export const AskCard = Html.component({
               .on("click", AskCardMessage.ClickedQuestion())
               .children(ask.question)
           : CardTitle(h, ask.question),
+        (ask.labels ?? []).length > 0 &&
+          h.div
+            .class("ask-labels flex min-w-0 flex-wrap items-center gap-1")
+            .children(...(ask.labels ?? []).map((label) => Tag(h, label, { hook: "ask-label" }))),
         !compact && ask.why !== undefined && CardDetail(h, Linked(h, ask.why)),
         // The session's own words about the tool call: shown as text, in a
         // block that renders nothing.
@@ -349,7 +352,7 @@ export const AskCard = Html.component({
                 h.input
                   .class(fieldClass("own-field flex-1"))
                   .attr("type", "text")
-                  .attr("aria-label", `Answer ${ask.bot} in your own words`)
+                  .attr("aria-label", `Answer ${asker} in your own words`)
                   .attr("placeholder", "Or answer in your own words")
                   .attr("autocomplete", "off")
                   .value(model.other)
@@ -364,17 +367,18 @@ export const AskCard = Html.component({
             kind: "link",
             label: "Dismiss",
             hook: "ask-drop ml-auto",
-            ariaLabel: `Dismiss ${ask.bot}'s question`,
+            ariaLabel: `Dismiss ${asker}'s question`,
           })
             .disabled(model.busy)
             .on("click", AskCardMessage.ClickedDrop()),
           // Talk it over in its own thread, made the first time; not from inside that thread.
-          (h.props.here === undefined || h.props.here !== ask.discussion_thread_id) &&
+          ask.agent === undefined &&
+            (h.props.here === undefined || h.props.here !== ask.discussion_thread_id) &&
             Button(h, {
               kind: "link",
               label: "Open thread",
               hook: "ask-thread",
-              ariaLabel: `Open the thread for ${ask.bot}'s question`,
+              ariaLabel: `Open the thread for ${asker}'s question`,
             })
               .disabled(model.busy)
               .on("click", AskCardMessage.ClickedOpenThread()),

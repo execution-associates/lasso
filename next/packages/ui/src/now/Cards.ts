@@ -1,6 +1,6 @@
 import { Html } from "@effect/ui/html"
 import type { Bot, Terminal } from "@lasso/protocol"
-import type { Ask } from "../domain/chat.ts"
+import { askerOf, type Ask } from "../domain/chat.ts"
 import { asksTrust, idOf, permissionOf, projectOf, questionsOf, titleOf } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
@@ -309,6 +309,10 @@ export const AskCard = (
   index: number | null = null,
 ) => {
   const thread = model.world.threads.find((one) => one.id === ask.thread_id)
+  const who = askerOf(ask)
+  const agent = ask.agent
+  // A hook's ask for a dialog outside lasso's terminals: shown, answered there.
+  const terminalOnly = agent?.terminal_only === true
   const keys = (index: number) =>
     focused
       ? ask.options.length === 2
@@ -319,27 +323,51 @@ export const AskCard = (
           ? String(index + 1)
           : undefined
       : undefined
-  return CardShell(h, index, linked ? AppMessage.ClickedGo({ route: askRoute(ask) }) : null)
+  const where = agent
+    ? agent.source === "hook"
+      ? "Dialog"
+      : "Agent"
+    : thread && thread.kind !== "main"
+      ? thread.title
+      : "Chat"
+  const link = agent
+    ? agent.page
+      ? agent.page
+      : null
+    : href(thread && thread.kind !== "main" ? threadRoute(ask.bot, thread.id) : askRoute(ask))
+  return CardShell(
+    h,
+    index,
+    linked && (!agent || agent.page) ? AppMessage.ClickedGo({ route: askRoute(ask) }) : null,
+  )
     .key(ask.id)
     .class(cardClass(focused, !linked), "focus:outline-none")
-    .attr("aria-label", `${categoryLabel[ask.category]} from ${ask.bot}`)
+    .attr("aria-label", `${categoryLabel[ask.category]} from ${who}`)
     .attr("aria-current", focused ? "true" : undefined)
     .children(
       Head(h, {
-        kind: categoryLabel[ask.category],
-        who: linked ? ask.bot : `${ask.bot} asks`,
-        where: linked ? (thread && thread.kind !== "main" ? thread.title : "Chat") : "",
-        link: linked
-          ? href(thread && thread.kind !== "main" ? threadRoute(ask.bot, thread.id) : askRoute(ask))
-          : null,
+        kind: ask.blocking
+          ? "Blocking"
+          : agent?.source === "hook"
+            ? "Question"
+            : categoryLabel[ask.category],
+        who: linked ? who : `${who} asks`,
+        where: linked ? where : "",
+        link: linked ? link : null,
         age: elapsed(model.now - Date.parse(ask.created_at)),
       }),
+      AskLabels(h, ask),
       CardTitle(h, ask.question),
       ask.why ? CardDetail(h, Linked(h, ask.why)) : false,
       ask.permission ? Code(h, model, `ask:${ask.id}`, ask.permission.input_preview) : false,
+      terminalOnly &&
+        CardDetail(
+          h,
+          "Answer it in the agent's own terminal: this session is not one lasso can type into.",
+        ),
       CardActions(
         h,
-        ...ask.options.map((option, index) => {
+        ...(terminalOnly ? [] : ask.options).map((option, index) => {
           const key = keys(index)
           return Chip(h, {
             label: option.label,
@@ -349,9 +377,10 @@ export const AskCard = (
           })
         }),
         ask.allow_other &&
+          !terminalOnly &&
           OwnAnswer(h, {
             key: `ask:${ask.id}`,
-            label: `Answer ${ask.bot} in your own words`,
+            label: `Answer ${who} in your own words`,
             send: AppMessage.SentAskReply({ ask: ask.id }),
             value: draftOf(model, `ask:${ask.id}`),
           }),
@@ -360,21 +389,43 @@ export const AskCard = (
           kind: "link",
           label: "Dismiss",
           hook: "ask-drop ml-auto",
-          ariaLabel: `Dismiss ${ask.bot}'s question`,
+          ariaLabel: `Dismiss ${who}'s question`,
         })
           .attr("aria-keyshortcuts", focused ? "x" : undefined)
           .on("click", AppMessage.DroppedAsk({ ask: ask.id }))
           .on("keydown", stay),
-        // Talk it over in its own thread, made the first time.
-        Button(h, {
-          kind: "link",
-          label: "Open thread",
-          hook: "ask-thread",
-          ariaLabel: `Open the thread for ${ask.bot}'s question`,
-        }).on("click", AppMessage.OpenedAskThread({ ask: ask.id })),
+        // Talk it over in its own thread, made the first time; an agent has no threads.
+        !agent &&
+          Button(h, {
+            kind: "link",
+            label: "Open thread",
+            hook: "ask-thread",
+            ariaLabel: `Open the thread for ${who}'s question`,
+          }).on("click", AppMessage.OpenedAskThread({ ask: ask.id })),
       ),
     )
 }
+
+/**
+ * An agent's labels for its ask, each a small tag that filters the Inbox to
+ * the asks carrying it; nothing for an ask with none.
+ */
+const AskLabels = (h: Html.H<AppMessage>, ask: Ask) =>
+  (ask.labels ?? []).length > 0 &&
+  h.div.class("ask-labels flex min-w-0 flex-wrap items-center gap-1").children(
+    ...(ask.labels ?? []).map((label) =>
+      h.button
+        .key(label)
+        .class(
+          "ask-label cursor-pointer border border-faint px-1 font-mono text-11 text-muted whitespace-nowrap hover:border-accent hover:text-accent",
+        )
+        .attr("type", "button")
+        .attr("title", `Show only asks labelled ${label}`)
+        .on("click", AppMessage.FilteredInbox({ label, asker: null }))
+        .on("keydown", stay)
+        .children(label),
+    ),
+  )
 
 /**
  * A bot whose outage was alerted: what is wrong with it, since when, and a

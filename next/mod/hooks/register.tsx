@@ -43,6 +43,16 @@ import {
   topModel,
 } from "./route"
 import { checkReply, freshReplyCheck, noteApplies, withNote } from "./skillsnote"
+import {
+  ASK_TOOLS,
+  answerText,
+  askId,
+  dialogAsks,
+  dialogResult,
+  type DialogQuestion,
+  permissionQuestion,
+  withAsksNote,
+} from "./asks"
 
 const PANE = "lasso"
 const COMMAND = "lasso"
@@ -410,7 +420,209 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
     })
     .catch(() => {})
   await $.tool.register(OPEN_FILE).catch(() => {})
+  asksOn = true
   return next(e)
+}
+
+// ---- asks (asks.ts): the agent's own, and Claude Code's dialogs mirrored into lasso's Inbox
+
+/** Whether the ask tools are this session's (lasso answered at its start): the note names them. */
+let asksOn = false
+/** Whether this session may have an ask a hook filed still open. */
+let hookedOpen = false
+
+async function lassoUrl($: EngineInterface): Promise<string> {
+  const own = ((await $.env.get("LASSO_URL").catch(() => "")) || "").trim().replace(/\/+$/, "")
+  return /^https?:\/\/[^/\s]+$/.test(own)
+    ? own
+    : (lassoBase() ?? DEFAULT_GATEWAY.replace(/\/llm\/?$/, ""))
+}
+
+/** Who asks: this session's terminal and session id, and outside herdr-core a title. */
+async function askHeaders($: EngineInterface): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { "content-type": "application/json" }
+  const terminal = await ownTerminal($)
+  if (terminal) headers["x-lasso-terminal"] = terminal
+  const session = await $.session.id().catch(() => "")
+  if (session) headers["x-lasso-session"] = session
+  if (!terminal) {
+    const cwd = await $.session.cwd().catch(() => "")
+    const folder = cwd.split("/").filter(Boolean).pop() ?? ""
+    headers["x-lasso-title"] = folder ? `Claude Code in ${folder}` : "A Claude Code session"
+  }
+  return headers
+}
+
+async function askCall(
+  $: EngineInterface,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<{ status: number; text: string; json: any }> {
+  const r = await $.http.fetch(`${await lassoUrl($)}${path}`, {
+    method,
+    headers: await askHeaders($),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  let json: any = null
+  try {
+    json = JSON.parse(r.text)
+  } catch {}
+  return { status: r.status, text: r.text, json }
+}
+
+const refusal = (r: { status: number; text: string; json: any }) =>
+  `lasso refused: ${r.json?.error ?? (r.text || `status ${r.status}`)}`
+
+const ASK_FIELDS = [
+  "question",
+  "why",
+  "options",
+  "allow_other",
+  "blocking",
+  "labels",
+  "dedupe_key",
+  "expires_in_minutes",
+  "quiet",
+] as const
+
+async function onAskTool($: EngineInterface, e: any) {
+  const tool = String(e.tool ?? "")
+  try {
+    if (tool === "ask_user") {
+      const fields: Record<string, unknown> = {}
+      for (const key of ASK_FIELDS) if (e[key] !== undefined) fields[key] = e[key]
+      const r = await askCall($, "POST", "/api/agent-asks/mine", fields)
+      if (r.status < 200 || r.status > 299) return { deny: refusal(r) }
+      return {
+        result: `${JSON.stringify(r.json, null, 2)}\n\nArm the Monitor tool on: ${r.json.wait_command}\nIt prints one line when they answer or dismiss, then exits. Go on with other work meanwhile.`,
+      }
+    }
+    if (tool === "list_my_asks") {
+      const query = new URLSearchParams()
+      if (typeof e.label === "string") query.set("label", e.label)
+      if (typeof e.state === "string") query.set("state", e.state)
+      const search = query.toString()
+      const r = await askCall($, "GET", `/api/agent-asks/mine${search ? `?${search}` : ""}`)
+      return r.status === 200 ? { result: JSON.stringify(r.json, null, 2) } : { deny: refusal(r) }
+    }
+    const id = askId(e.ask_id)
+    if (!id) return { deny: "ask_id is the id ask_user returned (aask_…)" }
+    const r =
+      tool === "withdraw_ask"
+        ? await askCall($, "POST", `/api/agent-asks/mine/${id}/withdraw`, {})
+        : await askCall($, "GET", `/api/agent-asks/mine/${id}`)
+    return r.status === 200 ? { result: JSON.stringify(r.json, null, 2) } : { deny: refusal(r) }
+  } catch (err) {
+    return { deny: `lasso did not answer: ${message(err)}` }
+  }
+}
+
+/** Withdraws the asks hooks filed for this session (their dialog is answered, or gone). */
+async function withdrawHooked($: EngineInterface) {
+  hookedOpen = false
+  await askCall($, "POST", "/api/agent-asks/mine/hooked/withdraw", {}).catch(() => undefined)
+}
+
+/** Waits until every ask is answered in lasso (their texts), or one is settled otherwise (null). */
+async function answeredInLasso(
+  $: EngineInterface,
+  ids: ReadonlyArray<string>,
+  stopped: () => boolean,
+): Promise<string[] | null> {
+  const texts: string[] = []
+  for (const id of ids) {
+    for (;;) {
+      if (stopped()) return null
+      const waited = await askCall($, "GET", `/api/agent-asks/${id}/wait?timeout=20`).catch(
+        () => null,
+      )
+      if (stopped()) return null
+      if (waited === null || (waited.status !== 200 && waited.status !== 204)) {
+        await $.clock.sleep(3000).catch(() => undefined)
+        continue
+      }
+      if (waited.status === 204) continue
+      const status = await askCall($, "GET", `/api/agent-asks/mine/${id}`).catch(() => null)
+      const text = status && status.status === 200 ? answerText(status.json) : null
+      if (text === null) return null
+      texts.push(text)
+      break
+    }
+  }
+  return texts
+}
+
+/**
+ * AskUserQuestion: each question an ask in lasso while the dialog is up. The
+ * first to answer wins: lasso's answers close the dialog and are the tool's
+ * result; the terminal's withdraw the asks.
+ */
+async function onAskUserQuestion($: EngineInterface, e: any, next: any) {
+  if (!active || !asksOn || e.agentId !== undefined) return next(e)
+  const asks = dialogAsks(e.questions)
+  if (!asks) return next(e)
+  const ids: string[] = []
+  try {
+    for (const one of asks) {
+      const r = await askCall($, "POST", "/api/agent-asks/mine", one)
+      const id = askId(r.json?.ask_id)
+      if (r.status < 200 || r.status > 299 || !id) throw new Error(refusal(r))
+      ids.push(id)
+    }
+  } catch (err) {
+    $.ui.log(`lasso asks: ${message(err)}`)
+    if (ids.length > 0) void withdrawHooked($)
+    return next(e)
+  }
+  hookedOpen = true
+  let done = false
+  const dialog = Promise.resolve(next(e)).then(
+    (value) => ({ kind: "dialog" as const, value }),
+    (error) => ({ kind: "error" as const, error }),
+  )
+  const lasso = answeredInLasso($, ids, () => done).then((texts) => ({
+    kind: "lasso" as const,
+    texts,
+  }))
+  let first: Awaited<typeof dialog> | Awaited<typeof lasso> = await Promise.race([dialog, lasso])
+  // Dismissed or gone in lasso: the terminal's dialog is still the way to answer.
+  if (first.kind === "lasso" && first.texts === null) first = await dialog
+  done = true
+  if (first.kind === "lasso" && first.texts !== null) {
+    hookedOpen = false
+    return { result: dialogResult(e.questions as DialogQuestion[], first.texts) }
+  }
+  void withdrawHooked($)
+  if (first.kind === "error") throw first.error
+  return first.kind === "dialog" ? first.value : next(e)
+}
+
+/**
+ * A permission prompt, in a session outside herdr-core's terminals: an ask
+ * lasso shows and the terminal answers (lasso cannot type there). In a
+ * herdr-core terminal lasso shows the prompt from its status already.
+ */
+async function onToolCheck($: EngineInterface, e: any, next: any) {
+  const verdict = await next(e)
+  try {
+    if (!active || !asksOn || verdict?.decision !== "ask" || !e.tool_use_id) return verdict
+    if (e.tool === "AskUserQuestion" || e.tool === "ExitPlanMode") return verdict
+    if (await ownTerminal($)) return verdict
+    hookedOpen = true
+    void askCall($, "POST", "/api/agent-asks/mine", {
+      question: permissionQuestion(String(e.tool), e.input),
+      why: "Claude Code is asking to run this. Answer it in that session's terminal.",
+      options: [],
+      allow_other: false,
+      labels: ["permission"],
+      source: "hook",
+      terminal_only: true,
+    }).catch(() => undefined)
+  } catch {
+    // The verdict stands whatever became of the ask.
+  }
+  return verdict
 }
 
 // close_self: the agent ends itself, as lasso's close_agent ends any agent. It
@@ -432,8 +644,11 @@ async function ownTerminal($: EngineInterface): Promise<string | null> {
 async function onToolList($: EngineInterface, e: any, next: any) {
   const listed = await next(e)
   if (!active || listed?.value === undefined) return listed
-  if (listed.value.some((one: { name: string }) => one.name === CLOSE_SELF.name)) return listed
-  return { value: [...listed.value, { ...CLOSE_SELF, mcp: false }] }
+  const names = new Set(listed.value.map((one: { name: string }) => one.name))
+  // The session's own tools: close_self, and the asks' while lasso answered at its start.
+  const own = [CLOSE_SELF, ...(asksOn ? ASK_TOOLS : [])].filter((one) => !names.has(one.name))
+  if (own.length === 0) return listed
+  return { value: [...listed.value, ...own.map((one) => ({ ...one, mcp: false }))] }
 }
 
 async function onCloseSelf($: EngineInterface) {
@@ -568,12 +783,18 @@ async function onPromptCompose($: EngineInterface, e: any, next: any) {
   const composed = await next(e)
   return {
     ...composed,
-    sections: withNote(composed.sections, noteApplies(String(e.model), mainModel, isGatewayModel)),
+    // The skills note stays last.
+    sections: withNote(
+      withAsksNote(composed.sections, asksOn),
+      noteApplies(String(e.model), mainModel, isGatewayModel),
+    ),
   }
 }
 
 async function onTurnStart($: EngineInterface, e: any, next: any) {
   if (!active) return next(e)
+  // A dialog a hook mirrored is behind this session now.
+  if (hookedOpen && e.agentId === undefined) void withdrawHooked($)
   try {
     if (e.agentId === undefined) {
       await loadConfig($)
@@ -603,6 +824,8 @@ async function onToolCall($: EngineInterface, e: any, next: any) {
 /** The main loop's model this turn, for the skills note and the first-reply check. */
 async function* onTurnStep($: EngineInterface, e: any, next: any): AsyncGenerator<any, any> {
   if (active && e.agentId === undefined) mainModel = e.model
+  // The model's next step: a permission prompt before it was answered in the terminal.
+  if (active && hookedOpen && e.agentId === undefined) void withdrawHooked($)
   return yield* next(e)
 }
 
@@ -894,4 +1117,8 @@ export const register: Register = (on) => {
   on("tool.run", { tool: "mcp__lasso__open_file" }, onOpenFile)
   on("tool.list", onToolList)
   on("tool.run", { tool: "close_self" }, onCloseSelf)
+  on("tool.run", { tool: /^(ask_user|get_ask|withdraw_ask|list_my_asks)$/ }, onAskTool)
+  // A guard that fails is skipped and the dialog goes on in the terminal alone.
+  on("tool.call", { tool: "AskUserQuestion" }, onAskUserQuestion)
+  on("tool.check", onToolCheck)
 }

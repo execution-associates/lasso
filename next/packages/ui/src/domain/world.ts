@@ -129,6 +129,15 @@ export const World = Schema.Struct({
    * until herdr-core moves on (set by the screen, never by the server).
    */
   answering: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The Inbox's filter, set on the world the screen draws (shownWorld), never stored. */
+  filter: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        label: Schema.optionalKey(Schema.String),
+        asker: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  ),
 })
 export type World = typeof World.Type
 

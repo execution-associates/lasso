@@ -19,7 +19,7 @@ import {
   Terminal,
   trustMessage,
 } from "@lasso/protocol"
-import { type Ask, openAsks } from "./chat.ts"
+import { type Ask, askerOf, type InboxFilter, matchesFilter, openAsks } from "./chat.ts"
 import type { AskQuestion } from "./world.ts"
 
 export { agentPrograms, attention, Fleet, isBot, isTerminal, parentOf, Terminal, trustMessage }
@@ -38,6 +38,8 @@ export const answeredHere = (world: Fleetish, terminal: Terminal): boolean =>
 export interface Asking extends Fleetish {
   readonly asks: ReadonlyArray<Ask>
   readonly bots?: ReadonlyArray<Bot>
+  /** What the Inbox shows of it, when the person filtered it. */
+  readonly filter?: InboxFilter | null | undefined
 }
 
 /** The machine a terminal is on, from its address (`laptop/t7`), or null for this one. */
@@ -216,7 +218,36 @@ export type Waiting = InboxItem<Ask, Bot>
  * the rule the server's notifications obey too.
  */
 export const waiting = (world: Asking): ReadonlyArray<Waiting> =>
-  inboxItems(world).filter((item) => item.kind !== "agent" || !answeredHere(world, item.terminal))
+  inboxItems(world)
+    .filter((item) => item.kind !== "agent" || !answeredHere(world, item.terminal))
+    .filter((item) => passes(world.filter ?? null, item))
+
+/**
+ * Whether an item shows under the Inbox's filter: a label keeps the asks
+ * carrying it; an asker keeps that bot's or agent's asks and that agent's
+ * own dialog.
+ */
+const passes = (filter: InboxFilter | null, item: Waiting): boolean =>
+  filter === null ||
+  (item.kind === "ask"
+    ? matchesFilter(item.ask, filter)
+    : item.kind === "agent" &&
+      filter.label === undefined &&
+      filter.asker !== undefined &&
+      titleOf(item.terminal) === filter.asker)
+
+/** The askers and labels the Inbox can filter by: what its asks carry now. */
+export const inboxFacets = (
+  world: Asking,
+): { readonly labels: ReadonlyArray<string>; readonly askers: ReadonlyArray<string> } => {
+  const asks = waiting({ ...world, filter: null }).flatMap((one) =>
+    one.kind === "ask" ? [one.ask] : [],
+  )
+  return {
+    labels: [...new Set(asks.flatMap((ask) => ask.labels ?? []))].toSorted(),
+    askers: [...new Set(asks.filter((ask) => ask.agent).map(askerOf))].toSorted(),
+  }
+}
 
 /** How many things need the person: open dialogs and open asks. */
 export const needsCount = (world: Asking): number => waiting(world).length

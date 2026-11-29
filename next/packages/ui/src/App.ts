@@ -101,7 +101,7 @@ import {
   reachOf,
 } from "./domain/fleet.ts"
 import { ago } from "./domain/time.ts"
-import { openAsks, withAsk, withOpenAsks } from "./domain/chat.ts"
+import { askerOf, openAsks, withAsk, withOpenAsks } from "./domain/chat.ts"
 import { chatEvents } from "./chat/stream.ts"
 import {
   builtInThemes,
@@ -364,8 +364,8 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       items.push({
         id: `ask:${one.ask.id}`,
         label: one.ask.question,
-        hint: `${one.ask.bot} asks`,
-        meta: one.ask.bot,
+        hint: `${askerOf(one.ask)} asks`,
+        meta: askerOf(one.ask),
         mark: "needs-you",
         group: "Needs you",
       })
@@ -686,6 +686,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   },
   lastKind: null,
   focusCard: 0,
+  inboxFilter: null,
   expanded: {},
   // Beside the chat by default; a phone starts with the sheet shut (ChangedNarrow).
   threadsOpen: true,
@@ -925,7 +926,7 @@ export const App = Html.component({
             answeredAsks: { ...model.answeredAsks, [askId]: true },
             drafts: { ...model.drafts, [`ask:${askId}`]: "" },
           },
-          `Answered ${ask.bot}: ${label}`,
+          `Answered ${askerOf(ask)}: ${label}`,
         ),
       ).run(AnswerAsk.make({ id: askId, choice, other }))
     }
@@ -940,7 +941,7 @@ export const App = Html.component({
       return $.set(
         notice(
           { ...model, answeredAsks: { ...model.answeredAsks, [askId]: true } },
-          `Dismissed ${ask.bot}'s question.`,
+          `Dismissed ${askerOf(ask)}'s question.`,
           // A relayed approval has nothing to undo: chat tells nobody of it.
           ask.category === "permission" ? {} : { reopen: askId },
         ),
@@ -1615,6 +1616,30 @@ export const App = Html.component({
       }
       case "ClosedInbox":
         return $.set({ ...model, inbox: false })
+      // A label or an asker picked twice shows everything again; picking one opens the Inbox on it.
+      case "FilteredInbox": {
+        const before = model.inboxFilter
+        const same =
+          before !== null &&
+          (before.label ?? null) === message.label &&
+          (before.asker ?? null) === message.asker
+        const filter =
+          same || (message.label === null && message.asker === null)
+            ? null
+            : {
+                ...(message.label === null ? {} : { label: message.label }),
+                ...(message.asker === null ? {} : { asker: message.asker }),
+              }
+        return $.set({
+          ...model,
+          inboxFilter: filter,
+          inbox: filter === null ? model.inbox : true,
+          focusCard: 0,
+          help: false,
+          palette: false,
+          menu: null,
+        })
+      }
       case "MovedInbox":
       case "WentInbox": {
         const count = waiting(shownWorld(model)).length
