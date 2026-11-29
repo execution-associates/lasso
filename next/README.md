@@ -114,7 +114,10 @@ a door on lasso's server so its token never reaches a browser.
 - `mod`: the lasso mod for Claude Code: subagents on other models through
   lasso's model gateway, other mods' panes in the Chat, and the chat's channel
   tools kept in front. It does nothing outside lasso (a session lasso started
-  carries `LASSO_SESSION=1`; elsewhere it asks lasso's loopback once).
+  carries `LASSO_SESSION=1`; elsewhere it asks lasso's loopback once). In a
+  session lasso started it also gives the agent `open_file`
+  (`mcp__lasso__open_file`), which asks the lasso at `LASSO_URL` (set on agents
+  on lasso's machine) to show a file in the right sidebar's Files.
   `mod/README.md` describes it. It is published to the Execution Associates
   marketplace (`execution-associates/claude-plugins`, as `plugins/lasso`) by
   `scripts/publish-mod.sh [--minor|--major] [--dry-run]`, which syncs it into a
@@ -256,6 +259,21 @@ All from the environment.
 | `LASSO_CHROME`                           | the Chromium lasso launches for its browsers (default: the first of chromium, chromium-browser, google-chrome-stable, google-chrome, chrome on `PATH`) |
 | `LASSO_BROWSER_CPU`, `LASSO_BROWSER_MEM` | the CPUQuota and MemoryHigh of the systemd user scope each launched browser runs in (default `200%`, `2G`; both empty: no scope)                       |
 | `LASSO_UI_DIR`                           | serve the UI from a folder; a release binary carries it inside                                                                                         |
+
+### The right sidebar
+
+Beside an agent (or a terminal) and a bot: Files, the folder of the agent or of
+its focused split terminal, on its machine through herdr-core (`list_files`,
+`read_file`, `write_file`, all behind `/api`'s door), and a bot's Threads as a
+tab of it. A save goes over the version the file was read at and is refused
+(409) when the copy on disk changed meanwhile, or when the file or its folder
+is reached through a symlink. `open_file` shows a file in the Files of every
+open page that shows that agent (`/api/files/opened` streams the requests); a
+page showing something else offers it in a notice, and unsaved edits are never
+replaced (the person is asked first). Its width (260–960px), whether it is open
+and each kind's last tab are kept in the UI state (`sidebar`); ⌘\\ shows or
+hides it; on a tablet it lies over the work, on a phone it is a sheet shown only
+when asked for.
 
 ### Themes
 

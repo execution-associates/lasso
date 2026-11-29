@@ -1482,8 +1482,6 @@ export const App = Html.component({
           ...model,
           expanded: { ...model.expanded, [message.key]: !model.expanded[message.key] },
         })
-      case "ToggledThreads":
-        return $.set({ ...model, threadsOpen: !model.threadsOpen })
       case "ToggledRailSection": {
         const folded = !model.folded[message.section]
         return $.set({
@@ -1872,10 +1870,9 @@ export const App = Html.component({
         return keepView(idOf(terminal), viewOf(model, terminal) === "chat" ? "terminal" : "chat")
       }
       // The right sidebar: shown or not, its width, its tab; each change kept by lasso.
+      // A bot's Threads toggle is its right sidebar's, the same as an agent's.
+      case "ToggledThreads":
       case "ToggledSidebar": {
-        // A bot's sidebar is its Threads drawer, open or not as the page has it.
-        if (placeOf(model.route).kind === "bot")
-          return $.set({ ...model, threadsOpen: !model.threadsOpen })
         // A phone's sheet comes and goes with the page; a desktop's open state is kept.
         if (model.narrow) return $.set({ ...model, sidebarPhone: !model.sidebarPhone })
         const sidebar = { ...model.sidebar, open: !model.sidebar.open }
@@ -2856,7 +2853,8 @@ export const App = Html.component({
                 const terminal = terminalOfBot(world.terminals, bot.name)
                 return terminal ? (model.remote[terminal.address] ?? null) : null
               })(),
-              threadsOpen: model.threadsOpen,
+              // Its sidebar (Threads, Files): a phone's sheet while asked for, a desktop's as kept.
+              threadsOpen: model.narrow ? model.sidebarPhone : model.sidebar.open,
               sidebarWidth: model.sidebar.width,
               sidebarDrag: model.sidebarDrag,
               sidebarTab: model.sidebar.botTab,
