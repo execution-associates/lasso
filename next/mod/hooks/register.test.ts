@@ -42,6 +42,8 @@ function world(
     /** What the terminal's own dialog answers, once the person has. */
     dialog?: Promise<unknown>
     verdict?: string
+    /** How long the connector takes to file an ask. */
+    slowMs?: number
   } = {},
 ) {
   const sent: Sent[] = []
@@ -132,7 +134,10 @@ function world(
     const text = (value: unknown) => ({
       value: { content: [{ type: "text", text: JSON.stringify(value) }], isError: false },
     })
-    if (e.tool === "ask_user") return text({ ask_id: `aask_m${++filed}`, state: "open" })
+    if (e.tool === "ask_user") {
+      if (o.slowMs) await new Promise((resolve) => setTimeout(() => resolve(undefined), o.slowMs ?? 0))
+      return text({ ask_id: `aask_m${++filed}`, state: "open" })
+    }
     if (e.tool === "get_ask") {
       if (settled().state === "open") {
         await new Promise((resolve) => setTimeout(() => resolve(undefined), 5))
@@ -367,6 +372,16 @@ describe("a permission prompt", () => {
     await nextTurn($)
     await settle()
     expect(w.called.at(-1)).toMatchObject({ tool: "withdraw_ask", args: { ask_id: "aask_m1" } })
+  })
+
+  test("a prompt settled before its ask reached lasso: the withdrawal waits for it, so nothing is left open", async ($, on) => {
+    const w = world(on, { lasso: false, connector: true, slowMs: 40 })
+    await start($)
+    await check($)
+    // The model's next turn starts at once (a prompt refused with nobody to ask).
+    await nextTurn($)
+    await new Promise((resolve) => setTimeout(() => resolve(undefined), 120))
+    expect(w.called.map((one) => one.tool)).toEqual(["ask_user", "withdraw_ask"])
   })
 
   test("a call the engine allows, a question's own check, and one of lasso's terminals file nothing", async ($, on) => {
