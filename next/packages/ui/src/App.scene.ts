@@ -111,8 +111,8 @@ describe("the app on screen", () => {
         )
         s.expect(Locator.text("One")).toExist()
         s.expect(HtmlLocator.role("heading", { name: "Tea or coffee?" })).toExist()
-        s.expect(HtmlLocator.role("region", { name: "Done since you looked" })).toExist()
-        s.expect(button("Park all done")).toExist()
+        s.expect(HtmlLocator.role("region", { name: "Finished since you looked" })).toExist()
+        s.expect(button("Mark all done")).toExist()
         s.click(button(/Coffee/)).expectHas(AnswerQuestion)
         assert.deepStrictEqual(
           s.pending.find((run) => run.command.name === AnswerQuestion.name)?.command.args,

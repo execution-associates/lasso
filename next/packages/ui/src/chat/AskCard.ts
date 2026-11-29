@@ -3,7 +3,7 @@ import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { Mark } from "../bot/parts.ts"
-import { Ask, AskAnswer, askerOf, askPath, timeOf, undoable } from "../domain/chat.ts"
+import { Ask, AskAnswer, askerOf, askPath, closedWords, timeOf, undoable } from "../domain/chat.ts"
 import { AppRoute, askRoute, href, threadRoute } from "../routes.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Button } from "../ui/Button.ts"
@@ -124,6 +124,11 @@ const AskCardProps = Schema.Struct({
    * small options, and its own words behind Answer….
    */
   compact: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Where the ask stays as a record once settled (its thread): a dimmed,
+   * compact card that says how it ended, never nothing.
+   */
+  closed: Schema.optionalKey(Schema.Boolean),
 })
 
 const AskCardModel = Schema.Struct({
@@ -233,8 +238,38 @@ export const AskCard = Html.component({
     const { ask, keyed, linked } = h.props
     const asker = askerOf(ask)
     if (ask.state !== "open") {
-      // Nothing once the drop is final: the bot has been told.
-      if (!undoable(ask, model.now)) return h.div.attr("hidden", "")
+      // Once the drop is final the card goes, unless it stays as the thread's record.
+      if (!undoable(ask, model.now)) {
+        if (h.props.closed !== true) return h.div.attr("hidden", "")
+        return h.article
+          .class(
+            "card ask-closed flex min-w-0 flex-col gap-1 border border-faint bg-plate-deep px-3 py-2 opacity-70",
+          )
+          .attr("aria-label", `${kindLabel[ask.category]} from ${asker}, closed: ${ask.question}`)
+          .children(
+            h.header
+              .class("card-head flex h-6 min-w-0 items-center gap-2")
+              .children(
+                Mark(h, "quiet"),
+                Tag(h, kindLabel[ask.category], { hook: "tag tag-kind" }),
+                h.span
+                  .class("card-who min-w-0 flex-1 truncate-1 text-13 text-muted")
+                  .children(asker),
+                h.span
+                  .class("card-age font-mono text-11 text-muted whitespace-nowrap")
+                  .attr("title", "Asked at")
+                  .children(timeOf(ask.created_at)),
+              ),
+            h.p
+              .class("ask-question line-clamp-2 text-13 font-medium text-ink")
+              .attr("title", ask.question)
+              .children(ask.question),
+            h.p
+              .class("ask-closed-how wrap-anywhere text-13 text-muted")
+              .attr("role", "status")
+              .children(Linked(h, closedWords(ask))),
+          )
+      }
       return h.p
         .class("ask-dropped flex min-w-0 flex-wrap items-baseline gap-2 text-13 text-muted")
         .attr("role", "status")

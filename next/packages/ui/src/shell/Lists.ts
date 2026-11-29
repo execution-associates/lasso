@@ -2,11 +2,12 @@ import { panelClass } from "../ui/Panel.ts"
 import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { runningAgents, shells } from "../domain/fleet.ts"
+import { doneItems } from "../domain/done.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import type { Place } from "../routes.ts"
 import { Bar, NewAgentButton } from "../ui.ts"
-import { AgentGroups, AgentOrderToggle, BotRows, ParkedRows } from "./Rail.ts"
+import { AgentGroups, AgentOrderToggle, BotRows, DoneRows } from "./Rail.ts"
 
 // The Agents and Bots tabs: on the ground under the header, each section
 // (Agents, Terminals, Parked) is one plate with a strong head; inside it the
@@ -67,7 +68,7 @@ export const AgentsList = (h: Html.H<AppMessage>, model: AppModel, place: Place)
       meta: [
         `${running} ${running === 1 ? "agent" : "agents"}`,
         `${plain} ${plain === 1 ? "terminal" : "terminals"}`,
-        `${model.world.parked.length} parked`,
+        `${doneItems(model.world).length} done`,
       ],
       controls: [NewAgentButton(h, model.tip, "agents")],
     }),
@@ -85,11 +86,11 @@ export const AgentsList = (h: Html.H<AppMessage>, model: AppModel, place: Place)
             { label: "Terminals", count: plain },
             ...AgentGroups(h, model, place, "page", "terminals"),
           ),
-        model.world.parked.length > 0 &&
+        doneItems(model.world).length > 0 &&
           Section(
             h,
-            { label: "Parked", count: model.world.parked.length },
-            ParkedRows(h, model, "page", place),
+            { label: "Done", count: doneItems(model.world).length },
+            DoneRows(h, model, "page", place),
           ),
       ),
   )

@@ -124,6 +124,9 @@ export interface AgentAskView {
   readonly deadline?: string
   readonly reopen_until?: string
   readonly created_at: string
+  readonly updated_at: string
+  /** When it was settled: answered, dismissed, withdrawn or expired. */
+  readonly closed_at?: string
   readonly agent: {
     readonly address: string
     readonly title: string
@@ -264,6 +267,8 @@ export class AgentAsks {
         ? { reopen_until: iso(row.tell_ms) as string }
         : {}),
       created_at: iso(row.created_ms) as string,
+      updated_at: iso(row.updated_ms) as string,
+      ...(row.closed_ms !== null ? { closed_at: iso(row.closed_ms) as string } : {}),
       agent: {
         address: row.terminal,
         title: row.title,
@@ -368,6 +373,22 @@ export class AgentAsks {
         "SELECT * FROM agent_asks WHERE state = 'open' OR (state = 'dropped' AND tell_ms IS NOT NULL) ORDER BY created_ms, id",
       )
       .all()
+      .map((row) => this.view(row))
+  }
+
+  /**
+   * What the person has settled or the agents took back lately, newest first:
+   * the asks closed in the last `days`, for Done. A dismissal still inside its
+   * undo is one of them, as it is of the open list.
+   */
+  listClosed(days = 7, limit = 100): AgentAskView[] {
+    this.sweep()
+    const sinceMs = this.now() - days * 86_400_000
+    return this.db
+      .query<Row, [number, number]>(
+        "SELECT * FROM agent_asks WHERE state <> 'open' AND closed_ms IS NOT NULL AND closed_ms >= ? ORDER BY closed_ms DESC, id LIMIT ?",
+      )
+      .all(sinceMs, Math.min(Math.max(Math.trunc(limit), 1), 500))
       .map((row) => this.view(row))
   }
 

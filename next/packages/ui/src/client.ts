@@ -163,14 +163,31 @@ export const loadChanges = (address: string) =>
   read(Schema.decodeUnknownSync(Changes))("GET", `/api/changes?t=${encodeURIComponent(address)}`)
 
 const asksOf = Schema.decodeUnknownSync(AsksAnswer)
-/** Chat's open asks (the bots'), and lasso's own (the agents'). */
-export const loadAsks = async (): Promise<Read<ReadonlyArray<Ask>>> => {
-  const [bots, agents] = await Promise.all([
-    read((body) => asksOf(body).asks)("GET", "/api/chat/asks"),
-    read((body) => asksOf(body).asks)("GET", "/api/agent-asks"),
+/**
+ * Chat's asks (the bots') and lasso's own (the agents'): the open ones, and
+ * those settled lately for Done, when chat answers for them.
+ */
+export const loadAsks = async (): Promise<
+  Read<{ readonly open: ReadonlyArray<Ask>; readonly closed?: ReadonlyArray<Ask> }>
+> => {
+  const asks = read((body) => asksOf(body).asks)
+  const [bots, agents, botsClosed, agentsClosed] = await Promise.all([
+    asks("GET", "/api/chat/asks"),
+    asks("GET", "/api/agent-asks"),
+    asks("GET", "/api/chat/asks?state=closed&limit=100"),
+    asks("GET", "/api/agent-asks?state=closed&days=7&limit=100"),
   ])
   if (!bots.ok) return bots
-  return { ok: true, value: [...bots.value, ...(agents.ok ? agents.value : [])] }
+  const open = [...bots.value, ...(agents.ok ? agents.value : [])]
+  return botsClosed.ok
+    ? {
+        ok: true,
+        value: {
+          open,
+          closed: [...botsClosed.value, ...(agentsClosed.ok ? agentsClosed.value : [])],
+        },
+      }
+    : { ok: true, value: { open } }
 }
 
 const threadsOf = Schema.decodeUnknownSync(ThreadsAnswer)

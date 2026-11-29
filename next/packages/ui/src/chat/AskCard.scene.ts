@@ -21,6 +21,10 @@ const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 const scene = (shown: Ask, keyed = false, linked = true) =>
   HtmlScene.make(AskCard, { ask: shown, first: true, keyed, linked })
 
+/** The card as its thread keeps it once settled. */
+const record = (shown: Ask) =>
+  HtmlScene.make(AskCard, { ask: shown, first: false, keyed: false, linked: false, closed: true })
+
 describe("AskCard", () => {
   it.effect("an option answers with its id, and the card reports what chat said", () =>
     Effect.gen(function* () {
@@ -211,6 +215,42 @@ describe("AskCard", () => {
         s.resolve(DropAsk, AskCardMessage.SucceededDropAsk({ ask: dropped })).emitted(
           AskCardEvents.Settled({ ask: dropped }),
         )
+      }),
+  )
+
+  it.effect(
+    "in its thread a settled ask stays as a dimmed card saying how it ended; elsewhere it goes",
+    () =>
+      Effect.gen(function* () {
+        const withdrawn = yield* record(
+          ask("a1", 1, {
+            bot: "jessica",
+            state: "withdrawn",
+            resolution: "Superseded: you asked for the fuller draft.",
+          }),
+        )
+        withdrawn
+          .expect(HtmlLocator.role("article", { name: /closed: Question a1\?/ }))
+          .toHaveText(
+            /jessica.*Question a1\?.*Withdrawn by jessica · Superseded: you asked for the fuller draft\./s,
+          )
+          .expect(button("Yes"))
+          .toBeAbsent()
+          .expect(button(/Dismiss/))
+          .toBeAbsent()
+        const answered = yield* record(
+          ask("a2", 1, { state: "answered", answer: { choice: "no", label: "No" } }),
+        )
+        answered.expect(HtmlLocator.role("status")).toHaveText("Answered · No")
+        const own = yield* record(ask("a3", 1, { state: "answered", answer: { other: "Friday" } }))
+        own.expect(HtmlLocator.role("status")).toHaveText("Answered · Friday")
+        const dismissed = yield* record(ask("a4", 1, { state: "dropped" }))
+        dismissed.expect(HtmlLocator.role("status")).toHaveText("Dismissed")
+        const expired = yield* record(ask("a5", 1, { state: "expired" }))
+        expired.expect(HtmlLocator.role("status")).toHaveText("Expired")
+        // Outside its thread (the Inbox, a carousel) a settled ask leaves nothing.
+        const gone = yield* scene(ask("a6", 1, { state: "withdrawn" }))
+        gone.expect(HtmlLocator.role("article")).toBeAbsent()
       }),
   )
 })

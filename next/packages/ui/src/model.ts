@@ -169,6 +169,8 @@ export const AppModel = Schema.Struct({
   /** The ask last dropped here, until when ⌘Z can bring it back (epoch ms). */
   lastDrop: Schema.NullOr(Schema.Struct({ ask: Schema.String, until: Schema.Number })),
   quietOpen: Schema.Boolean,
+  /** Done shows everything it holds, not only the last week's few. */
+  doneAll: Schema.Boolean,
   notice: Schema.NullOr(Notice),
   /** Actions held for their Undo, by id. */
   held: Schema.Record(Schema.String, Held),

@@ -1,5 +1,5 @@
-// A parked agent's page: its conversation, read from the session lasso kept
-// when it parked, without starting it again. Writing to it resumes it with the
+// A done agent's page (parked, in the code): its conversation, read from the
+// session lasso kept when it was marked done, without starting it again. Writing to it resumes it with the
 // message as its first turn; Resume brings it back as it was.
 import type { Html } from "@effect/ui/html"
 import type { Parked, Terminal } from "@lasso/protocol"
@@ -37,7 +37,7 @@ export const ParkedView = (h: Html.H<AppMessage>, model: AppModel, parked: Parke
     Bar(h, {
       title: parked.title,
       meta: [
-        `parked ${ago(model.now, parked.parkedMs)}`,
+        `done ${ago(model.now, parked.parkedMs)}`,
         ...(parked.machine ? [parked.machine] : []),
       ],
       back: { href: href(agentsRoute), label: "Agents" },
@@ -56,6 +56,6 @@ export const ParkedView = (h: Html.H<AppMessage>, model: AppModel, parked: Parke
       : h.p
           .class("empty max-w-prose p-6 text-13 text-muted")
           .children(
-            "This agent was parked before lasso kept its session, so its conversation cannot be shown here. Resume brings it back.",
+            "This agent was marked done before lasso kept its session, so its conversation cannot be shown here. Resume brings it back.",
           ),
   )

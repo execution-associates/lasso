@@ -111,6 +111,8 @@ export const World = Schema.Struct({
   unread: Schema.Record(Schema.String, Schema.Number),
   /** The bots' asks chat holds for the person: open, or dropped a moment ago. */
   asks: Schema.Array(Ask),
+  /** Asks settled lately, bots' and agents', newest first: Done's, and a thread's closed cards. */
+  closedAsks: Schema.Array(Ask),
   chat: Availability,
   parked: Schema.Array(Parked),
   models: Schema.NullOr(ModelSettings),
@@ -151,6 +153,7 @@ export const emptyWorld: World = {
   threads: [],
   unread: {},
   asks: [],
+  closedAsks: [],
   chat: "unknown",
   parked: [],
   models: null,
