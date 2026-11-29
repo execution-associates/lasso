@@ -1494,12 +1494,12 @@ export const App = Html.component({
         // The plain terminal on screen is gone from the fleet: its shell was left
         // (exit, ctrl+d) and it removed itself. The page goes where Close takes it.
         const shown = agentOnScreen(model)
-        const left =
+        const exited =
           shown !== undefined &&
           fleet.connected &&
           shown.labels["lasso.kind"] === "terminal" &&
           !fleet.terminals.some((one) => one.address === shown.address)
-        if (left) {
+        if (exited) {
           return $.set(notice(settled, `Closed ${titleOf(shown)}.`)).run(go(nowRoute))
         }
         const step = arrived ? $.set(settled).run(go(agentRoute(idOf(arrived)))) : $.set(settled)
