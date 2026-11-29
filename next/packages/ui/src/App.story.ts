@@ -590,6 +590,7 @@ describe("the app", () => {
         harness: "claude",
         model: "",
         effort: "",
+        preset: "",
         planMode: false,
         autoTitle: null,
         named: false,

@@ -28,6 +28,8 @@ import {
   ompEffortLevels,
   ompHarness,
   ompPlanOverlay,
+  ompOverlayText,
+  ompPresetOverlay,
 } from "./harness.ts"
 import { browserActions, type BrowserDeps } from "./api-browsers.ts"
 import { BrowserTokens } from "./browsers.ts"
@@ -133,11 +135,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return { code: ran.code ?? 1, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
   }
 
-  /** Writes an omp config overlay on this machine and answers its path. */
-  const writeOmpOverlay = async (body: string): Promise<string> => {
+  /** Writes an omp config overlay on the agent's machine and answers its path there. */
+  const writeOmpOverlay = async (body: string, machine: string | null = null): Promise<string> => {
     const name = crypto.randomUUID()
     const made = await shellOn(
-      null,
+      machine,
       [
         "sh",
         "-c",
@@ -148,7 +150,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       body,
     )
     if (made.code !== 0 || !isAbsolute(made.stdout.trim())) {
-      throw new ActionError("could not write omp's plan-mode overlay")
+      throw new ActionError("could not write omp's config overlay")
     }
     return made.stdout.trim()
   }
@@ -431,11 +433,16 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ),
         planMode: optional(
           S.Boolean.annotate({
-            description:
-              "Start in plan mode: claude's --permission-mode plan; omp's plan overlay (this machine only).",
+            description: "Start in plan mode: claude's --permission-mode plan; omp's plan overlay.",
           }),
         ),
         advisor: optional(S.Boolean.annotate({ description: "omp only: run with --advisor." })),
+        preset: optional(
+          S.String.annotate({
+            description:
+              "omp only: one of that machine's omp model presets (list_harnesses: presets), a whole role setup plus its thinking level, applied for this agent's run only through a config overlay (the person's omp config is never written). A model and effort given here still win for the main session. Absent: omp's own role assignments.",
+          }),
+        ),
         autoTitle: optional(
           S.Boolean.annotate({
             description:
@@ -467,6 +474,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const omp = harness === "omp"
         const sdk = harness === "claude-sdk"
         if (!omp && args.advisor) throw new ActionError("advisor is omp's")
+        const preset = (args.preset ?? "").trim()
+        if (!omp && preset !== "") throw new ActionError("a model preset is omp's")
+        if (preset !== "" && !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/.test(preset)) {
+          throw new ActionError("no such omp model preset")
+        }
         if (sdk && args.planMode) throw new ActionError("planMode is claude's and omp's")
         let extra: ReadonlyArray<string> = []
         try {
@@ -601,11 +613,37 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             claude.push("--append-system-prompt", browserNote)
           labels["lasso.browser"] = handed.fallback
         }
-        // omp's plan mode rides on a config overlay merged for this run alone.
-        if (omp && args.planMode && machine !== null) {
-          throw new ActionError("omp's plan mode is set up on this machine only")
+        if (preset !== "") labels["lasso.preset"] = preset
+        /**
+         * omp's plan mode and model preset ride one config overlay merged for this
+         * run alone, written on the agent's machine. The preset resolves in its
+         * folder as omp's own would: the project's .omp/config.yml first.
+         */
+        const ompOverlay = async (cwd: string): Promise<string | undefined> => {
+          if (!omp) return undefined
+          if (preset === "")
+            return args.planMode ? writeOmpOverlay(ompPlanOverlay, machine) : undefined
+          const read = (path: string) =>
+            shellOn(machine, ["sh", "-c", 'cat -- "$1"', "sh", path])
+              .then((one) => (one.code === 0 ? one.stdout : undefined))
+              .catch(() => undefined)
+          const global = await shellOn(machine, ["sh", "-c", 'cat "$HOME/.omp/agent/config.yml"'])
+            .then((one) => (one.code === 0 ? one.stdout : undefined))
+            .catch(() => undefined)
+          let keys: Record<string, unknown>
+          try {
+            keys = ompPresetOverlay(preset, global, await read(`${cwd}/.omp/config.yml`))
+          } catch (error) {
+            throw new ActionError(
+              error instanceof Error ? error.message : "no such omp model preset",
+            )
+          }
+          if (args.planMode) keys = { ...keys, plan: { enabled: true, defaultOnStartup: true } }
+          return writeOmpOverlay(
+            ompOverlayText(keys, `model preset ${preset}${args.planMode ? ", plan mode" : ""}`),
+            machine,
+          )
         }
-        const overlay = omp && args.planMode ? await writeOmpOverlay(ompPlanOverlay) : undefined
         // The files it was handed, named after the prompt as today's lasso does.
         const told =
           attachments.length === 0
@@ -613,7 +651,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             : [prompt, `Attachments (absolute paths): ${attachments.join(", ")}`]
                 .filter((one) => one !== "")
                 .join("\n\n")
-        const argvFor = (): ReadonlyArray<string> =>
+        const argvFor = (overlay: string | undefined): ReadonlyArray<string> =>
           omp
             ? ompArgv({
                 prompt: told,
@@ -641,7 +679,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                   sdkKey,
                 ),
               ]
-            : argvFor()
+            : argvFor(await ompOverlay(cwd))
           const ran = await deps.runProgram({
             argv,
             cwd,
@@ -777,7 +815,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_harnesses",
       description:
-        "What an agent can run, for create_agent's harness: Claude Code, and Oh My Pi (omp) with its thinking levels and the models that machine's omp is configured to use (its role aliases such as @slow first, then provider/id selectors; any id may be typed).",
+        "What an agent can run, for create_agent's harness: Claude Code, and Oh My Pi (omp) with its thinking levels, the models that machine's omp is configured to use (its role aliases such as @slow first, then provider/id selectors; any id may be typed), and its model presets (create_agent's preset).",
       method: "GET",
       path: "harnesses",
       input: S.Struct({
@@ -806,7 +844,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "set_agent_defaults",
       description:
-        "Change what the new-agent dialog starts on (the kind, project, machine, harness, omp's model and thinking level, and Claude Code's model and effort); what is not given stays, and null clears a field. With for_project (a name from list_projects, or a repository path), base and prefix set that project's own defaults: base is what its worktrees start from, such as origin/main (fetched first when it names a remote branch), prefix goes before each new branch's name, such as alice. Returns every default.",
+        "Change what the new-agent dialog starts on (the kind, project, machine, harness, omp's model, thinking level and model preset, and Claude Code's model and effort); what is not given stays, and null clears a field. With for_project (a name from list_projects, or a repository path), base and prefix set that project's own defaults: base is what its worktrees start from, such as origin/main (fetched first when it names a remote branch), prefix goes before each new branch's name, such as alice. Returns every default.",
       method: "POST",
       path: "agents/defaults",
       input: S.Struct({
@@ -826,6 +864,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         harness: optional(S.NullOr(S.Literals(["claude", "omp", "claude-sdk"]))),
         ompModel: optional(S.NullOr(S.String)),
         ompEffort: optional(S.NullOr(S.String)),
+        ompPreset: optional(
+          S.NullOr(
+            S.String.annotate({
+              description: "omp's model preset picked last (list_harnesses: presets).",
+            }),
+          ),
+        ),
         claudeModel: optional(S.NullOr(S.String)),
         claudeEffort: optional(S.NullOr(S.String)),
         extraArgs: optional(S.NullOr(S.String)),
@@ -841,6 +886,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         harness,
         ompModel,
         ompEffort,
+        ompPreset,
         claudeModel,
         claudeEffort,
         extraArgs,
@@ -891,6 +937,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...(harness === undefined ? {} : { harness }),
           ...(ompModel === undefined ? {} : { ompModel }),
           ...(ompEffort === undefined ? {} : { ompEffort }),
+          ...(ompPreset === undefined ? {} : { ompPreset }),
           ...(claudeModel === undefined ? {} : { claudeModel }),
           ...(claudeEffort === undefined ? {} : { claudeEffort }),
           ...(extraArgs === undefined ? {} : { extraArgs }),

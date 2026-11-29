@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -81,6 +81,8 @@ function world(extra: Partial<ApiDeps> = {}) {
       if (method === "machine.exec") {
         const child = Bun.spawn(params.argv as Array<string>, {
           cwd: params.cwd as string,
+          // The environment as it is now: a test's own HOME, never the real one.
+          env: { ...process.env },
           stdin: params.input ? Buffer.from(params.input as string, "base64") : "ignore",
           stdout: "pipe",
           stderr: "pipe",
@@ -340,6 +342,63 @@ test("no /api route is served by hand: each is an action, chat's, or named in no
 })
 
 // ---- the same action, as a route and as a tool --------------------------------
+
+test("an omp agent takes one of its machine's model presets through its run's overlay, never the config", async () => {
+  const { tool, runs } = world()
+  const home = mkdtempSync(join(tmpdir(), "lasso-omp-home-"))
+  const was = process.env.HOME
+  process.env.HOME = home
+  try {
+    mkdirSync(join(home, ".omp", "agent"), { recursive: true })
+    const config = `modelRoles:
+  default: a/one
+  vision: b/eyes
+modelPresets:
+  cyber:
+    modelRoles:
+      default: "c/abl:high"
+      slow: "@task"
+    defaultThinkingLevel: high
+`
+    writeFileSync(join(home, ".omp", "agent", "config.yml"), config)
+    const made = await tool("create_agent", {
+      project: "lasso",
+      prompt: "go",
+      checkout: "none",
+      harness: "omp",
+      preset: "cyber",
+      planMode: true,
+    })
+    expect(made.error).toBeFalsy()
+    const argv = runs[0]?.argv as Array<string>
+    expect(argv.slice(0, 3)).toEqual(["omp", "--yolo", "--config"])
+    expect(Bun.YAML.parse(readFileSync(argv[3]!, "utf8"))).toEqual({
+      modelRoles: { default: "c/abl:high", slow: "@task", vision: null },
+      defaultThinkingLevel: "high",
+      plan: { enabled: true, defaultOnStartup: true },
+    })
+    expect(runs[0]).toMatchObject({ labels: { "lasso.preset": "cyber" } })
+    // The person's own config is never written.
+    expect(readFileSync(join(home, ".omp", "agent", "config.yml"), "utf8")).toBe(config)
+    const missing = await tool("create_agent", {
+      project: "lasso",
+      prompt: "go",
+      checkout: "none",
+      harness: "omp",
+      preset: "nope",
+    })
+    expect(missing.text).toContain("defined there: cyber")
+    const harnesses = await tool("list_harnesses", {})
+    const omp = JSON.parse(harnesses.text).harnesses.find((one: { id: string }) => one.id === "omp")
+    expect(omp.presets).toEqual(["cyber"])
+  } finally {
+    process.env.HOME = was
+    rmSync(home, { recursive: true, force: true })
+  }
+  expect(
+    (await tool("create_agent", { project: "lasso", prompt: "x", preset: "cyber" })).text,
+  ).toContain("a model preset is omp's")
+})
 
 test("an omp agent runs omp as the current lasso does, labelled, with its plan-mode overlay", async () => {
   const { tool, runs } = world()

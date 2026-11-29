@@ -426,6 +426,8 @@ export const StartAgent = Command.make(
       harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
       model: Schema.String,
       effort: Schema.String,
+      /** omp's model preset; empty for none. */
+      preset: Schema.String,
       planMode: Schema.Boolean,
       autoTitle: Schema.NullOr(Schema.Boolean),
       /** Whether title names it on the server; else it is only shown here and the server names it. */
@@ -436,7 +438,18 @@ export const StartAgent = Command.make(
       attachments: Schema.Array(Schema.String),
     },
   },
-  ({ harness, model, effort, planMode, autoTitle, named, extraArgs, attachments, ...args }) =>
+  ({
+    harness,
+    model,
+    effort,
+    preset,
+    planMode,
+    autoTitle,
+    named,
+    extraArgs,
+    attachments,
+    ...args
+  }) =>
     Effect.promise(async () => {
       // A title sent is a name: the server then never names it from its prompt.
       const { title, ...rest } = args
@@ -449,6 +462,7 @@ export const StartAgent = Command.make(
         ...(harness !== "claude" ? { harness } : {}),
         ...(model.trim() === "" ? {} : { model: model.trim() }),
         ...(effort === "" ? {} : { effort }),
+        ...(preset === "" ? {} : { preset }),
         ...(planMode ? { planMode } : {}),
         ...(autoTitle === null ? {} : { autoTitle }),
         ...(extraArgs === "" ? {} : { extraArgs }),

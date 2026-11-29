@@ -4,6 +4,9 @@ import {
   ompFallbackModels,
   ompHarness,
   ompModelSelector,
+  ompOverlayText,
+  ompPresetNames,
+  ompPresetOverlay,
   ompRoleModels,
   splitArgs,
 } from "../src/harness.ts"
@@ -80,4 +83,62 @@ test("extra CLI args split as a shell would, with nothing expanded", () => {
   expect(splitArgs(`--x ""`)).toEqual(["--x", ""])
   expect(() => splitArgs(`--x "open`)).toThrow("not closed")
   expect(() => splitArgs("--x\n--y")).toThrow("one line")
+})
+
+const presetsConfig = `
+modelRoles:
+  default: refuseless/deepseek-fast:high
+  slow: anthropic/claude-fable:medium
+  vision: google/gemini-pro
+modelPresets:
+  cyber:
+    modelRoles:
+      default: "refuseless/deepseek-abl:high,refuseless/glm-flash:high"
+      slow: "@task"
+    defaultThinkingLevel: high
+  hidden: null
+  plain:
+    modelRoles:
+      default: openai-codex/gpt-5.6-sol
+`
+
+test("omp lists a machine's model presets in config order, a null entry not one", () => {
+  expect(ompPresetNames(presetsConfig)).toEqual(["cyber", "plain"])
+  expect(ompPresetNames("not: [yaml")).toEqual([])
+  expect(ompPresetNames(undefined)).toEqual([])
+  expect(ompHarness(presetsConfig).presets).toEqual(["cyber", "plain"])
+  expect(ompHarness(undefined).presets).toEqual([])
+})
+
+test("a preset becomes an overlay: its roles, a null for each role it leaves out, its thinking", () => {
+  expect(ompPresetOverlay("cyber", presetsConfig)).toEqual({
+    modelRoles: {
+      default: "refuseless/deepseek-abl:high,refuseless/glm-flash:high",
+      slow: "@task",
+      vision: null,
+    },
+    defaultThinkingLevel: "high",
+  })
+  // The project's own preset wins whole; roles the project assigns are cleared too.
+  const project = `
+modelRoles:
+  task: local/qwen
+modelPresets:
+  plain:
+    modelRoles:
+      default: local/llama
+`
+  expect(ompPresetOverlay("plain", presetsConfig, project)).toEqual({
+    modelRoles: { default: "local/llama", slow: null, vision: null, task: null },
+  })
+  expect(() => ompPresetOverlay("nope", presetsConfig)).toThrow(/defined there: cyber, plain/)
+  expect(() => ompPresetOverlay("hidden", presetsConfig)).toThrow(/not found/)
+  expect(() => ompPresetOverlay("cyber", undefined)).toThrow(/defines no presets/)
+})
+
+test("the overlay text reads back as the same keys, a selector like @task kept a string", () => {
+  const keys = ompPresetOverlay("cyber", presetsConfig)
+  const text = ompOverlayText({ ...keys, plan: { enabled: true, defaultOnStartup: true } }, "test")
+  expect(text.startsWith("# lasso's omp overlay")).toBe(true)
+  expect(Bun.YAML.parse(text)).toEqual({ ...keys, plan: { enabled: true, defaultOnStartup: true } })
 })

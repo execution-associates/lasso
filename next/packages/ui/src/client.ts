@@ -84,6 +84,8 @@ export const AgentDefaults = Schema.Struct({
   harness: Schema.optionalKey(Schema.Literals(["claude", "omp", "claude-sdk"])),
   ompModel: Schema.optionalKey(Schema.String),
   ompEffort: Schema.optionalKey(Schema.String),
+  /** omp's model preset picked last. */
+  ompPreset: Schema.optionalKey(Schema.String),
   /** Claude Code's model and thinking effort picked last. */
   claudeModel: Schema.optionalKey(Schema.String),
   claudeEffort: Schema.optionalKey(Schema.String),
@@ -110,6 +112,7 @@ export const AgentDefaultsChange = Schema.Struct({
   harness: Schema.optionalKey(Schema.NullOr(Schema.Literals(["claude", "omp", "claude-sdk"]))),
   ompModel: Schema.optionalKey(Schema.NullOr(Schema.String)),
   ompEffort: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  ompPreset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   claudeModel: Schema.optionalKey(Schema.NullOr(Schema.String)),
   claudeEffort: Schema.optionalKey(Schema.NullOr(Schema.String)),
   extraArgs: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -131,6 +134,8 @@ export const Harness = Schema.Struct({
   effortLevels: Schema.Array(Schema.String),
   models: Schema.Array(Schema.String),
   aliases: Schema.Record(Schema.String, Schema.String),
+  /** omp's model presets on that machine; none for another harness. */
+  presets: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type Harness = typeof Harness.Type
 const harnessesOf = Schema.decodeUnknownSync(Schema.Struct({ harnesses: Schema.Array(Harness) }))
@@ -239,6 +244,7 @@ export const startAgent = (body: {
   readonly harness?: "claude" | "omp" | "claude-sdk"
   readonly model?: string
   readonly effort?: string
+  readonly preset?: string
   /** Advanced: plan mode, auto-titling when it differs from Settings', extra flags, attachments. */
   readonly planMode?: boolean
   readonly autoTitle?: boolean

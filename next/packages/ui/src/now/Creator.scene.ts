@@ -90,6 +90,7 @@ const settled = <
           machine,
           models: ["@slow", "openai-codex/gpt-5.6-sol"],
           efforts: ["off", "low", "high", "auto"],
+          presets: ["cyber", "plain"],
         }),
       )
     } else {
@@ -126,6 +127,9 @@ describe("the new-agent dialog", () => {
       // No model profile for omp: it brings its own providers.
       s.expect(HtmlLocator.role("combobox", { name: "Model profile" })).toBeAbsent()
       s.change(HtmlLocator.role("combobox", { name: "Thinking effort" }), "auto")
+      // omp's presets on that machine, none picked until one is chosen.
+      s.expect(HtmlLocator.role("combobox", { name: "Model preset" })).toHaveValue("")
+      s.change(HtmlLocator.role("combobox", { name: "Model preset" }), "cyber")
       s.type(field("Prompt (optional)"), "Say hi")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(
@@ -147,6 +151,7 @@ describe("the new-agent dialog", () => {
           harness: "omp",
           model: "@slow",
           effort: "auto",
+          preset: "cyber",
           planMode: false,
           autoTitle: null,
           named: false,
@@ -170,6 +175,8 @@ describe("the new-agent dialog", () => {
       )
       s.expect(HtmlLocator.role("combobox", { name: "AI agent" })).toHaveValue("claude")
       s.expect(HtmlLocator.role("combobox", { name: "Model" })).toHaveValue("opus")
+      // Presets are omp's: Claude Code has none to offer.
+      s.expect(HtmlLocator.role("combobox", { name: "Model preset" })).toBeAbsent()
       s.change(HtmlLocator.role("combobox", { name: "Thinking effort" }), "xhigh")
       s.type(field("Prompt (optional)"), "Say hi")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
@@ -192,6 +199,7 @@ describe("the new-agent dialog", () => {
           harness: "claude",
           model: "opus",
           effort: "xhigh",
+          preset: "",
           planMode: false,
           autoTitle: null,
           named: false,
@@ -232,6 +240,7 @@ describe("the new-agent dialog", () => {
           harness: "claude",
           model: "claude-opus-5-5",
           effort: "",
+          preset: "",
           planMode: false,
           autoTitle: null,
           named: false,
@@ -267,6 +276,7 @@ describe("the new-agent dialog", () => {
           harness: "claude",
           model: "",
           effort: "",
+          preset: "",
           planMode: false,
           autoTitle: null,
           named: false,
@@ -322,6 +332,7 @@ describe("the new-agent dialog", () => {
           harness: "claude",
           model: "",
           effort: "",
+          preset: "",
           planMode: false,
           autoTitle: null,
           named: false,
@@ -373,6 +384,7 @@ describe("the new-agent dialog", () => {
             harness: "claude",
             model: "",
             effort: "",
+            preset: "",
             planMode: true,
             autoTitle: false,
             named: true,

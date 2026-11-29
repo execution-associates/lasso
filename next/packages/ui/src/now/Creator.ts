@@ -118,6 +118,7 @@ export const LoadHarnesses = Command.make(
             machine,
             models: [...omp.models],
             efforts: [...omp.effortLevels],
+            presets: [...(omp.presets ?? [])],
           })
         : Component.noop
     }),
@@ -197,6 +198,10 @@ const CreatorModel = Schema.Struct({
   /** omp's models on the picked machine (its role aliases first) and its thinking levels. */
   ompModels: Schema.Array(Schema.String),
   ompEfforts: Schema.Array(Schema.String),
+  /** omp's model preset ("" for none: omp's own roles), that machine's presets, and the one picked last. */
+  ompPreset: Schema.String,
+  ompPresets: Schema.Array(Schema.String),
+  presetDefault: Schema.String,
   advanced: Schema.Boolean,
   prefix: Schema.String,
   branch: Schema.String,
@@ -262,10 +267,12 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   /** The Model select: a listed model, "" for default, or Other… for a typed id. */
   PickedModel: { value: Schema.String, other: Schema.Boolean },
   PickedOmpEffort: { value: Schema.String },
+  PickedOmpPreset: { value: Schema.String },
   LoadedHarnesses: {
     machine: Schema.String,
     models: Schema.Array(Schema.String),
     efforts: Schema.Array(Schema.String),
+    presets: Schema.Array(Schema.String),
   },
   ToggledAdvanced: {},
   UpdatedPrefix: { value: Schema.String },
@@ -320,6 +327,8 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
     model: Schema.String,
     effort: Schema.String,
+    /** omp's model preset; empty for none, and for every other harness. */
+    preset: Schema.String,
     planMode: Schema.Boolean,
     /** Set only when it differs from Settings'. */
     autoTitle: Schema.NullOr(Schema.Boolean),
@@ -524,6 +533,9 @@ export const Creator = Html.component({
       attachments: [],
       ompModels: [],
       ompEfforts: [],
+      ompPreset: "",
+      ompPresets: [],
+      presetDefault: "",
       advanced: false,
       prefix: "",
       branch: "",
@@ -606,6 +618,10 @@ export const Creator = Html.component({
         !model.touched.includes("ompEffort") && remembered.effort !== undefined
           ? remembered.effort
           : model.ompEffort
+      // omp's preset picked last; LoadedHarnesses drops it when that machine has no such preset.
+      const presetDefault = defaults.ompPreset ?? ""
+      const ompPreset =
+        !model.touched.includes("ompPreset") && harness === "omp" ? presetDefault : model.ompPreset
       const placed = project === "" ? {} : withProject(seeded, project)
       const typing = model.filter !== "" || model.prompt !== ""
       const next = $.set({
@@ -616,6 +632,8 @@ export const Creator = Html.component({
         harness,
         ompModel,
         ompEffort,
+        ompPreset,
+        presetDefault,
         extraArgs:
           !model.touched.includes("extraArgs") && defaults.extraArgs !== undefined
             ? defaults.extraArgs
@@ -739,8 +757,13 @@ export const Creator = Html.component({
         ompModel: "",
         otherModel: false,
         ompEffort: "",
+        // Presets are omp's: switching to it lands on the one picked last.
+        ompPreset:
+          value === "omp" && $.model.ompPresets.includes($.model.presetDefault)
+            ? $.model.presetDefault
+            : "",
         extraArgs: "",
-        touched: touch($.model, "harness", "ompModel", "ompEffort", "extraArgs"),
+        touched: touch($.model, "harness", "ompModel", "ompEffort", "ompPreset", "extraArgs"),
       }),
     UpdatedOmpModel: ($, { value }) =>
       $.evolve({ ompModel: value, touched: touch($.model, "ompModel") }),
@@ -752,11 +775,19 @@ export const Creator = Html.component({
       }),
     PickedOmpEffort: ($, { value }) =>
       $.evolve({ ompEffort: value, touched: touch($.model, "ompEffort") }),
-    LoadedHarnesses: ($, { machine, models, efforts }) => {
+    PickedOmpPreset: ($, { value }) =>
+      $.evolve({ ompPreset: value, touched: touch($.model, "ompPreset") }),
+    LoadedHarnesses: ($, { machine, models, efforts, presets }) => {
       const asked = $.model.machine === ($.props.machines[0]?.name ?? "") ? "" : $.model.machine
       return machine !== asked
         ? $.model
-        : $.evolve({ ompModels: [...models], ompEfforts: [...efforts] })
+        : $.evolve({
+            ompModels: [...models],
+            ompEfforts: [...efforts],
+            ompPresets: [...presets],
+            // Only a preset this machine defines; else omp's own roles.
+            ompPreset: presets.includes($.model.ompPreset) ? $.model.ompPreset : "",
+          })
     },
     ToggledAdvanced: ($) => $.evolve({ advanced: (open) => !open }),
     ToggledPlanMode: ($) => $.evolve({ planMode: (on) => !on }),
@@ -811,6 +842,7 @@ export const Creator = Html.component({
             harness: "claude",
             model: "",
             effort: "",
+            preset: "",
             planMode: false,
             autoTitle: null,
             named: true,
@@ -852,6 +884,10 @@ export const Creator = Html.component({
           harness: model.harness,
           model: model.ompModel.trim(),
           effort: model.ompEffort,
+          preset:
+            model.harness === "omp" && model.ompPresets.includes(model.ompPreset)
+              ? model.ompPreset
+              : "",
           planMode: model.harness !== "claude-sdk" && model.planMode,
           autoTitle: model.autoTitle === model.autoTitleSetting ? null : model.autoTitle,
           named: !model.autoTitle,
@@ -1127,6 +1163,42 @@ export const Creator = Html.component({
           ),
         ),
     )
+    // omp's model presets on the picked machine: a whole role setup (default,
+    // slow, task, …) plus its thinking level, for this agent's run only. Shown
+    // for omp alone, and only where that machine's omp defines some.
+    const presetRow =
+      model.harness === "omp" &&
+      model.ompPresets.length > 0 &&
+      row(
+        "ompPreset",
+        "Model preset",
+        h.select
+          .id(h.id("ompPreset"))
+          .class(fieldClass())
+          .value(model.ompPreset)
+          .on("change", ({ value }) => CreatorMessage.PickedOmpPreset({ value }))
+          .children(
+            h.option
+              .key("")
+              .attr("value", "")
+              .selected(model.ompPreset === "")
+              .children("None (omp default)"),
+            model.ompPresets.map((one) =>
+              h.option
+                .key(one)
+                .attr("value", one)
+                .selected(model.ompPreset === one)
+                .children(one),
+            ),
+          ),
+        model.ompPreset !== "" &&
+          (model.ompModel.trim() !== "" || model.ompEffort !== "") &&
+          h.p
+            .class("creator-hint mt-1 text-12 text-muted")
+            .children(
+              "The model and effort above still win for the main session; every other role follows the preset.",
+            ),
+      )
     const repositoryRow = row(
       "project",
       "Repository",
@@ -1367,6 +1439,10 @@ export const Creator = Html.component({
           h.div
             .class("creator-agent-row grid grid-cols-3 gap-x-4 gap-y-3 max-md:grid-cols-1")
             .children(harnessRow, ompModelRow, ompEffortRow),
+          presetRow &&
+            h.div
+              .class("creator-preset-row grid grid-cols-3 gap-x-4 max-md:grid-cols-1")
+              .children(presetRow),
           advanced,
         ]
     const segment = (selected: boolean) =>
