@@ -98,17 +98,19 @@ const Strip = (
           h.span.class("sep mx-1").attr("aria-hidden", "true").children("·"),
           `running ${ago(model.now, child.createdMs)}`,
         ),
-      // Beside or below the agent: the icon shows where it goes on a click.
+      // Another terminal, on the pane's long axis' opposite: beside the agent the
+      // panes stack (a tall pane splits top and bottom), below it they sit side
+      // by side. Right-click chooses where the terminals sit.
       !expanded &&
         h.button
-          .class("pane-flip", stripButtonClass, "max-md:hidden")
+          .class("pane-split", stripButtonClass, "max-md:hidden")
           .attr("type", "button")
-          .attr("aria-label", horizontal ? "Put the terminals below" : "Put the terminals beside")
-          .attr("title", horizontal ? "Put below the agent" : "Put beside the agent")
-          .on(
-            "click",
-            AppMessage.FlippedSplit({ id, orientation: horizontal ? "below" : "beside" }),
-          )
+          .attr("aria-label", "Split: another terminal")
+          .attr("title", "Split: another terminal · right-click for more")
+          .on("click", AppMessage.ClickedSplit({ id }))
+          .on("contextmenu", ({ x, y }) => AppMessage.OpenedMenu({ target: `split:${id}`, x, y }), {
+            preventDefault: true,
+          })
           .children(Icon(h, horizontal ? "below" : "beside")),
       h.button
         .class("pane-close pane-expand", stripButtonClass, "max-md:hidden")
@@ -179,9 +181,10 @@ export const AgentWork = (
   const kids = childrenOf(model.world, terminal.address)
   const wide = mainIsWide(model)
   const chosen = model.splits[id]?.orientation
-  // Where the person put them; else to the right where the main area is at
-  // least 1200px wide. With Changes open they always go below.
-  const horizontal = side === false && (chosen === undefined ? wide : chosen === "beside")
+  // Where the person put them; else beside the agent, below it on a tablet or
+  // narrower. With Changes open they always go below.
+  const horizontal =
+    side === false && (chosen === undefined ? model.atLeast1024 : chosen === "beside")
   // Below, the agent keeps a little more, so its dialog fits.
   const arrangement = model.splits[id] ?? {
     size: horizontal ? splitDefault : splitDefaultBelow,

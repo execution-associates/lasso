@@ -178,7 +178,7 @@ export const AgentView = (
   const wide = mainIsWide(model)
   // Where a split's terminals go, as AgentWork places them: the icon draws that.
   const chosen = model.splits[id]?.orientation
-  const beside = !changes && (chosen === undefined ? wide : chosen === "beside")
+  const beside = !changes && (chosen === undefined ? model.atLeast1024 : chosen === "beside")
   // What of the header's group folds into its ⋯ at this width.
   const folded = agentOverflow(model, terminal)
   return h.div.class("view view-work view-agent ground flex h-full min-h-0 flex-col").children(
