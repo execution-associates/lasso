@@ -56,6 +56,8 @@ test("health: each state from its signals", () => {
   expect(evalHealth(signals({ channel: false, channelAge: -1 })).state).toBe("ok")
   // A fresh launch is not judged deaf for a channel that has not polled yet.
   expect(evalHealth(signals({ starting: true, channelAge: -1 })).state).toBe("starting")
+  // Reporting and hearing inside the grace is up, so a recovery is not held back.
+  expect(evalHealth(signals({ starting: true })).state).toBe("ok")
 })
 
 /** Steps a state through (health, held, at) and collects the events. */
