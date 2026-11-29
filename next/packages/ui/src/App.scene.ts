@@ -34,6 +34,7 @@ import {
   SaveUiState,
   RenderTexture,
   SaveBotOrder,
+  SavePin,
   DeleteBot,
 } from "./commands.ts"
 import {
@@ -383,6 +384,72 @@ describe("the app on screen", () => {
         s.expect(flat).toBeAbsent()
         s.expect(button("Agents by project; list them by priority")).toExist()
       }),
+  )
+})
+
+describe("pinned agents", () => {
+  const flat = HtmlLocator.role("region", { name: "By priority" })
+  const idle = Locator.inside(flat, Locator.attr("title", "Idle one"))
+  const fleet = () =>
+    AppMessage.ChangedFleet({
+      fleet: fleetOf(
+        terminal("idle", { title: "Idle one", labels: lassos, cwd: "/work/api" }),
+        { ...working("busy"), title: "Busy one", labels: lassos },
+        { ...blocked("asks", 5), title: "Asking one", labels: lassos },
+      ),
+    })
+
+  it.effect(
+    "a row's right click pins it to the top, marked, kept by lasso; Unpin puts it back in its place",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene()
+        s.subscription('fleet:"live"', fleet())
+        s.expect(flat).toHaveText(/Asking one.*Busy one.*Idle one/s)
+        s.fire(idle, "contextmenu", { clientX: 40, clientY: 80 })
+        s.expect(Locator.text("Pin to top")).toExist()
+        s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "pin" })).expectExact(SavePin)
+        assert.deepStrictEqual(s.pending[0]!.command.args, {
+          terminal: "idle",
+          pinned: true,
+          rev: 1,
+        })
+        // On screen at once, before lasso answers.
+        s.expect(flat).toHaveText(/Idle one.*Asking one.*Busy one/s)
+        s.expect(Locator.inside(flat, HtmlLocator.role("img", { name: "pinned" }))).toExist()
+        s.resolve(SavePin, AppMessage.SavedPins({ rev: 1, pins: ["idle"] }))
+        s.expect(flat).toHaveText(/Idle one.*Asking one.*Busy one/s)
+
+        s.fire(idle, "contextmenu", { clientX: 40, clientY: 80 })
+        s.expect(Locator.text("Pin to top")).toBeAbsent()
+        s.childEmit(Menu, "menu-2", MenuEvents.Picked({ value: "unpin" })).expectExact(SavePin)
+        assert.deepStrictEqual(s.pending[0]!.command.args, {
+          terminal: "idle",
+          pinned: false,
+          rev: 2,
+        })
+        s.resolve(SavePin, AppMessage.SavedPins({ rev: 2, pins: [] }))
+        s.expect(flat).toHaveText(/Asking one.*Busy one.*Idle one/s)
+        s.expect(Locator.inside(flat, HtmlLocator.role("img", { name: "pinned" }))).toBeAbsent()
+      }),
+  )
+
+  it.effect("grouped, the pinned ones are a list of their own above the projects", () =>
+    Effect.gen(function* () {
+      const s = yield* scene()
+      s.subscription('fleet:"live"', fleet())
+      s.fire(idle, "contextmenu", { clientX: 40, clientY: 80 })
+      s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "pin" })).expectExact(SavePin)
+      s.resolve(SavePin, AppMessage.SavedPins({ rev: 1, pins: ["idle"] }))
+      s.click(button("Agents by priority; list them by project")).expectHas(SaveUiState)
+      s.resolve(SaveUiState, Component.noop)
+      s.expect(
+        Locator.inside(
+          HtmlLocator.role("region", { name: "Pinned" }),
+          Locator.attr("title", "Idle one"),
+        ),
+      ).toExist()
+    }),
   )
 })
 

@@ -67,6 +67,12 @@ export const loadSeen = () => read((body) => seenOf(body).seen)("GET", "/api/see
 export const markSeen = (terminal: string, turn: number) =>
   read((body) => seenOf(body).seen)("POST", "/api/seen", { terminal, turn })
 
+const pinsOf = Schema.decodeUnknownSync(Schema.Struct({ pins: Schema.Array(Schema.String) }))
+/** The terminals pinned to the top of the sidebar, by address, in the order they were pinned. */
+export const loadPins = () => read((body) => pinsOf(body).pins)("GET", "/api/pins")
+export const pinTerminal = (terminal: string, pinned: boolean) =>
+  read((body) => pinsOf(body).pins)("POST", "/api/pins", { terminal, pinned })
+
 const botsOf = Schema.decodeUnknownSync(Schema.Struct({ bots: Schema.Array(Bot) }))
 export const loadBots = () => read((body) => botsOf(body).bots)("GET", "/api/bots")
 /** Stores the bots' order for every device (reorder_bots); answers the bots in it. */

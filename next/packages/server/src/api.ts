@@ -63,6 +63,7 @@ import {
 import { ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
 import { Namer, namingActions } from "./naming.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
+import { Pins } from "./pins.ts"
 import { ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { resolveRef } from "./secrets.ts"
 import { newSdkId, prepareSdkAgent } from "./sdk/agents.ts"
@@ -141,6 +142,7 @@ export const trustMessage = "trust this folder"
 
 export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const { bots, call, fleet } = deps
+  const pins = new Pins(deps.store)
   const terminal = (address: string) => fleet().terminals.find((one) => one.address === address)
   /** The terminal a person's words name (agents-find.ts), on a machine when one is given. */
   const find = (agent: string, machine?: string | null) =>
@@ -1251,6 +1253,38 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (!Number.isInteger(turn)) throw new ActionError("expected {terminal, turn}")
         const live = new Set(fleet().terminals.map((one) => one.address))
         return { seen: deps.seen.mark(address, turn, live) }
+      },
+    }),
+    action({
+      name: "list_pins",
+      description:
+        "The agents and terminals pinned to the top of the sidebar, as addresses, in the order they were pinned. Shared by every device.",
+      method: "GET",
+      path: "pins",
+      run: () => ({ pins: pins.all() }),
+    }),
+    action({
+      name: "pin_agent",
+      description:
+        "Pin an agent or terminal to the top of the sidebar (pinned: true), or unpin it (false). A pin goes when its terminal does.",
+      method: "POST",
+      path: "pins",
+      input: S.Struct({
+        terminal: S.String.annotate({ description: "Its address: t7, or minime/t2." }),
+        pinned: S.Boolean,
+      }),
+      run: ({ terminal: address, pinned }) => {
+        const now = fleet()
+        if (pinned && !now.terminals.some((one) => one.live && one.address === address)) {
+          throw new ActionError("no such terminal", 404)
+        }
+        const machine = (one: string) => one.slice(0, Math.max(0, one.lastIndexOf("/")))
+        // Only a machine lasso sees now says a terminal is gone; one out of reach keeps its pins.
+        const seenMachines = new Set(now.terminals.map((one) => machine(one.address)))
+        const live = new Set(now.terminals.filter((one) => one.live).map((one) => one.address))
+        const gone = (one: string) =>
+          now.connected && seenMachines.has(machine(one)) && !live.has(one)
+        return { pins: pins.set(address, pinned, gone) }
       },
     }),
 

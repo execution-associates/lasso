@@ -15,6 +15,7 @@ import {
   byProject,
   idOf,
   needsCount,
+  pinnedApart,
   statusLine,
   rowTitleOf,
   byMachine,
@@ -110,16 +111,25 @@ export const AgentRow = (
   const asks = kind === "needs-you"
   const end = isTerminal(terminal) ? "" : timeOf(model, terminal)
   const project = withProject ? projectOf(terminal) : ""
+  // Pinned to the top of its section: a small pin after its title.
+  const pinned = model.pins.includes(terminal.address)
   const row = Row(h, {
     key: terminal.address,
     href: href(agentRoute(id)),
     mark: Mark(h, kind),
     title:
-      (kids.length > 0 && !open) || project !== ""
+      (kids.length > 0 && !open) || project !== "" || pinned
         ? h.span
             .class("flex min-w-0 items-baseline gap-2")
             .children(
               h.span.class("min-w-0 truncate-1").children(title),
+              pinned &&
+                h.span
+                  .class("row-pin flex-none self-center text-muted [&_svg]:size-3")
+                  .attr("role", "img")
+                  .attr("title", "Pinned to the top")
+                  .attr("aria-label", "pinned")
+                  .children(Icon(h, "pin")),
               kids.length > 0 &&
                 !open &&
                 Badge(h, String(kids.length), "outline", "row-kids").attr(
@@ -253,7 +263,11 @@ export const AgentGroups = (
   which: "agents" | "terminals" = "agents",
 ) => {
   const asks = (t: Terminal) => attention(t) === "needs-you"
-  const listed = which === "agents" ? runningAgents(model.world) : shells(model.world)
+  // What the person pinned sits on top, in the order pinned; the rest keep their order.
+  const { pinned, rest: listed } = pinnedApart(
+    which === "agents" ? runningAgents(model.world) : shells(model.world),
+    model.pins,
+  )
   // Most urgent first, flat: what a person switching between a few live sessions wants.
   if (which === "agents" && model.agentOrder === "priority")
     return [
@@ -265,60 +279,83 @@ export const AgentGroups = (
           List(
             h,
             { hook: "rows" },
-            ...byPriority(listed, model.seen).flatMap((terminal) =>
+            ...[...pinned, ...byPriority(listed, model.seen)].flatMap((terminal) =>
               AgentRow(h, model, terminal, place, inset, true),
             ),
           ),
         ),
     ]
+  // Grouped, the pinned ones are a list of their own above the groups, each naming its project.
+  const top =
+    pinned.length === 0
+      ? []
+      : [
+          h.section
+            .key(`pinned:${which}`)
+            .class("group group-pinned", inset === "page" && "pb-1")
+            .attr("aria-label", "Pinned")
+            .children(
+              List(
+                h,
+                { hook: "rows" },
+                ...pinned.flatMap((terminal) => AgentRow(h, model, terminal, place, inset, true)),
+              ),
+            ),
+        ]
   // This machine's groups first, named by its hostname; what asks first within each machine.
   const groups = byMachine(
     needsFirst(byProject(listed, model.world.core), (group) => group.terminals.some(asks)),
   )
-  return groups.map((group) => {
-    const project = model.world.projects.find((one) => one.name === group.name.split(" · ")[0])
-    const foldKey = `group:${which}:${group.name}`
-    const open = model.folded[foldKey] !== true
-    return h.section
-      .key(group.name)
-      .class("group group/grp", inset === "page" && "pb-1 not-first:border-t not-first:border-line")
-      .attr("aria-label", group.name)
-      .children(
-        GroupHead(
-          h,
-          group.name,
-          inset,
-          { key: foldKey, open },
-          project &&
-            h.button
-              .class(
-                "group-new",
-                buttonClass("quiet"),
-                "opacity-0 group-hover/grp:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100",
-              )
-              .attr("type", "button")
-              .attr("aria-label", `New agent in ${group.name}`)
-              .on("click", AppMessage.ClickedNewAgent({ path: project.path }))
-              .children("New"),
-          // Plain terminals close in a batch from their group; agents stay one at a time,
-          // since closing one can lose its uncommitted work and asks first.
-          which === "terminals"
-            ? groupMenuTarget(
-                group.name,
-                group.terminals.map((terminal) => idOf(terminal)),
-              )
-            : undefined,
-        ),
-        open &&
-          List(
+  return [
+    ...top,
+    ...groups.map((group) => {
+      const project = model.world.projects.find((one) => one.name === group.name.split(" · ")[0])
+      const foldKey = `group:${which}:${group.name}`
+      const open = model.folded[foldKey] !== true
+      return h.section
+        .key(group.name)
+        .class(
+          "group group/grp",
+          inset === "page" && "pb-1 not-first:border-t not-first:border-line",
+        )
+        .attr("aria-label", group.name)
+        .children(
+          GroupHead(
             h,
-            { hook: "rows" },
-            ...needsFirst(group.terminals, asks).flatMap((terminal) =>
-              AgentRow(h, model, terminal, place, inset),
-            ),
+            group.name,
+            inset,
+            { key: foldKey, open },
+            project &&
+              h.button
+                .class(
+                  "group-new",
+                  buttonClass("quiet"),
+                  "opacity-0 group-hover/grp:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100",
+                )
+                .attr("type", "button")
+                .attr("aria-label", `New agent in ${group.name}`)
+                .on("click", AppMessage.ClickedNewAgent({ path: project.path }))
+                .children("New"),
+            // Plain terminals close in a batch from their group; agents stay one at a time,
+            // since closing one can lose its uncommitted work and asks first.
+            which === "terminals"
+              ? groupMenuTarget(
+                  group.name,
+                  group.terminals.map((terminal) => idOf(terminal)),
+                )
+              : undefined,
           ),
-      )
-  })
+          open &&
+            List(
+              h,
+              { hook: "rows" },
+              ...needsFirst(group.terminals, asks).flatMap((terminal) =>
+                AgentRow(h, model, terminal, place, inset),
+              ),
+            ),
+        )
+    }),
+  ]
 }
 
 /**

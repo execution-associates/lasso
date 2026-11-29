@@ -61,7 +61,17 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedFleet: { fleet: Fleet },
   LostFleet: {},
   TickedReads: {},
-  LoadedSeen: { marks: Schema.Number, seen: SeenMarks },
+  /** `pins`: the terminals pinned to the top of the sidebar, when they were read too. */
+  LoadedSeen: {
+    marks: Schema.Number,
+    seen: SeenMarks,
+    pins: Schema.optionalKey(Schema.Array(Schema.String)),
+    /** The page's pin changes when the read began: pins read before a later change are stale. */
+    pinRev: Schema.optionalKey(Schema.Number),
+  },
+  /** The server's pins after the save at `rev`. */
+  SavedPins: { rev: Schema.Number, pins: Schema.Array(Schema.String) },
+  FailedPin: { rev: Schema.Number, reason: Schema.String },
   MarkedSeen: { terminal: Schema.String, turn: Schema.Number, seen: SeenMarks },
   FailedMarkSeen: { terminal: Schema.String, turn: Schema.Number },
   LoadedBots: { bots: Schema.Array(Bot) },
