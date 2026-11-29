@@ -1,0 +1,591 @@
+// lasso: Claude Code's dialogs in lasso's Inbox, and a lasso agent's own tools.
+//
+// The mod is installed for every session (the Execution Associates marketplace,
+// or claude.ai's plugins), so it finds its lasso by itself, with nothing set:
+//
+// - A lasso on this machine: the address lasso gave the session it started
+//   (LASSO_URL), else lasso's loopback, asked once at session start. Such a
+//   session has the asks' tools, close_self, open_file and the pane mirror.
+// - Anywhere else: the person's lasso connector (`claude.ai lasso`), called with
+//   the engine's own connection when a dialog comes up, and never before. Such
+//   a session's dialogs are asks in lasso's Inbox; its tools are the connector's.
+//
+// With neither, the mod sends nothing and changes nothing.
+import { paneKey, paneQueue, QUIET, queuePane, takePane, type PaneMirror } from "./panes"
+import type { EngineInterface, Register } from "claude-code"
+import {
+  ASK_TOOLS,
+  CONNECTOR,
+  answerText,
+  askId,
+  dialogAsks,
+  dialogResult,
+  type DialogQuestion,
+  permissionQuestion,
+  resultJson,
+  sessionTitle,
+  withAsksNote,
+} from "./asks"
+
+/** Lasso's own loopback, where it answers on the machine it runs on. */
+const LOOPBACK = "http://127.0.0.1:8390"
+
+// ---- what the module holds between hooks (a reload starts these over, and
+// session.start brings them back)
+
+/** A lasso this session reaches over HTTP: its address, or null when there is none. */
+let local: string | null = null
+/** When the connector last did not answer; it is not tried again for a while. */
+let connectorDownAt = 0
+/** The asks this session's hooks filed through the connector that may still be open. */
+const hooked = new Set<string>()
+/** Whether this session may have an ask a hook filed still open. */
+let hookedOpen = false
+/** What an ask filed through the connector calls this session. */
+let title = ""
+
+const message = (e: unknown) => (e as Error)?.message ?? String(e)
+/** An environment variable's value, trimmed; "" when it is not set or cannot be read. */
+const trimmed = (read: Promise<string | undefined>): Promise<string> =>
+  read.then(
+    (value) => (value || "").trim(),
+    () => "",
+  )
+
+/** The address of the terminal this session runs in, from herdr-core's environment. */
+async function ownTerminal($: EngineInterface): Promise<string | null> {
+  const id = await trimmed($.env.get("HC_TERMINAL_ID"))
+  return /^t[0-9a-z]+$/.test(id) ? id : null
+}
+
+/** Who asks: this session's terminal and session id, and outside herdr-core a title. */
+async function askHeaders($: EngineInterface): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { "content-type": "application/json" }
+  const terminal = await ownTerminal($)
+  if (terminal) headers["x-lasso-terminal"] = terminal
+  const session = await $.session.id().catch(() => "")
+  if (session) headers["x-lasso-session"] = session
+  if (!terminal) headers["x-lasso-title"] = await ownTitle($)
+  return headers
+}
+
+/** What a card calls a session outside herdr-core's terminals: its folder and its machine. */
+async function ownTitle($: EngineInterface): Promise<string> {
+  if (title) return title
+  const cwd = await $.session.cwd().catch(() => "")
+  const host = await $.process
+    .run(["hostname"])
+    .then((r) => (r.exitCode === 0 ? r.stdout : ""))
+    .catch(() => "")
+  title = sessionTitle(cwd, host)
+  return title
+}
+
+/**
+ * The lasso on this machine, or null: the address lasso gave the session, else
+ * its loopback when lasso answers there. One request at most, at session start.
+ */
+async function localLasso($: EngineInterface): Promise<string | null> {
+  const own = (await trimmed($.env.get("LASSO_URL"))).replace(/\/+$/, "")
+  if (/^https?:\/\/[^/\s]+$/.test(own)) return own
+  try {
+    const r = await $.http.fetch(`${LOOPBACK}/api/agent-asks/mine`, {
+      method: "GET",
+      headers: await askHeaders($),
+    })
+    return r.status === 200 && Array.isArray(JSON.parse(r.text)?.asks) ? LOOPBACK : null
+  } catch {
+    return null
+  }
+}
+
+// ---- asks (asks.ts), over a lasso on this machine
+
+type Answered = { status: number; text: string; json: any }
+
+/** LASSO_ASKS_QUIET=1: every ask this session files goes without a push (tests, a session the person watches). */
+const quiet = async ($: EngineInterface) => (await trimmed($.env.get("LASSO_ASKS_QUIET"))) === "1"
+
+async function askCall(
+  $: EngineInterface,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<Answered> {
+  const sent =
+    method === "POST" &&
+    path === "/api/agent-asks/mine" &&
+    body &&
+    typeof body === "object" &&
+    (await quiet($))
+      ? { ...(body as Record<string, unknown>), quiet: true }
+      : body
+  const r = await $.http.fetch(`${local}${path}`, {
+    method,
+    headers: await askHeaders($),
+    ...(sent === undefined ? {} : { body: JSON.stringify(sent) }),
+  })
+  let json: any = null
+  try {
+    json = JSON.parse(r.text)
+  } catch {}
+  return { status: r.status, text: r.text, json }
+}
+
+const refusal = (r: Answered) =>
+  `lasso refused: ${r.json?.error ?? (r.text || `status ${r.status}`)}`
+
+const ASK_FIELDS = [
+  "question",
+  "why",
+  "options",
+  "allow_other",
+  "blocking",
+  "labels",
+  "dedupe_key",
+  "expires_in_minutes",
+  "quiet",
+] as const
+
+async function onAskTool($: EngineInterface, e: any) {
+  if (!local) return { deny: "no lasso answers on this machine" }
+  const tool = String(e.tool ?? "")
+  try {
+    if (tool === "ask_user") {
+      const fields: Record<string, unknown> = {}
+      for (const key of ASK_FIELDS) if (e[key] !== undefined) fields[key] = e[key]
+      const r = await askCall($, "POST", "/api/agent-asks/mine", fields)
+      if (r.status < 200 || r.status > 299) return { deny: refusal(r) }
+      return {
+        result: `${JSON.stringify(r.json, null, 2)}\n\nArm the Monitor tool on: ${r.json.wait_command}\nIt prints one line when they answer or dismiss, then exits. Go on with other work meanwhile.`,
+      }
+    }
+    if (tool === "list_my_asks") {
+      const query = new URLSearchParams()
+      if (typeof e.label === "string") query.set("label", e.label)
+      if (typeof e.state === "string") query.set("state", e.state)
+      const search = query.toString()
+      const r = await askCall($, "GET", `/api/agent-asks/mine${search ? `?${search}` : ""}`)
+      return r.status === 200 ? { result: JSON.stringify(r.json, null, 2) } : { deny: refusal(r) }
+    }
+    const id = askId(e.ask_id)
+    if (!id) return { deny: "ask_id is the id ask_user returned (aask_…)" }
+    const r =
+      tool === "withdraw_ask"
+        ? await askCall($, "POST", `/api/agent-asks/mine/${id}/withdraw`, {})
+        : await askCall($, "GET", `/api/agent-asks/mine/${id}`)
+    return r.status === 200 ? { result: JSON.stringify(r.json, null, 2) } : { deny: refusal(r) }
+  } catch (err) {
+    return { deny: `lasso did not answer: ${message(err)}` }
+  }
+}
+
+// ---- Claude Code's dialogs as asks: one door, a lasso here or the connector
+
+/** How a hook's asks reach lasso. */
+interface Door {
+  /** Files one ask; its id. Throws when lasso refuses or does not answer. */
+  file(ask: Record<string, unknown>, dialog: "question" | "permission"): Promise<string>
+  /** The ask's answer once the person gave one in lasso, null once it is settled any other way, undefined while it is open. */
+  settled(id: string): Promise<string | null | undefined>
+  /** Takes back every ask this session's hooks filed. */
+  withdraw(): Promise<void>
+}
+
+const here = ($: EngineInterface): Door => ({
+  async file(ask, dialog) {
+    const r = await askCall($, "POST", "/api/agent-asks/mine", {
+      ...ask,
+      source: "hook",
+      ...(dialog === "permission" ? { terminal_only: true } : {}),
+    })
+    const id = askId(r.json?.ask_id)
+    if (r.status < 200 || r.status > 299 || !id) throw new Error(refusal(r))
+    return id
+  },
+  async settled(id) {
+    const waited = await askCall($, "GET", `/api/agent-asks/${id}/wait?timeout=20`)
+    if (waited.status === 204) return undefined
+    if (waited.status !== 200) throw new Error(refusal(waited))
+    const status = await askCall($, "GET", `/api/agent-asks/mine/${id}`)
+    return status.status === 200 ? answerText(status.json) : null
+  },
+  async withdraw() {
+    await askCall($, "POST", "/api/agent-asks/mine/hooked/withdraw", {})
+  },
+})
+
+/** One call of the connector's, as this session; its JSON. Throws on a refusal. */
+async function connectorCall(
+  $: EngineInterface,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<any> {
+  const session = { id: await $.session.id(), title: await ownTitle($) }
+  const got = await $.mcp.call(CONNECTOR, tool, { ...args, session })
+  const json = resultJson(got)
+  if (got.isError || json === null) {
+    const said = got.content.find((one) => typeof one.text === "string")?.text
+    throw new Error(`lasso refused: ${said ?? "no answer"}`)
+  }
+  return json
+}
+
+const connector = ($: EngineInterface): Door => ({
+  async file(ask, dialog) {
+    const id = askId(
+      (
+        await connectorCall($, "ask_user", {
+          ...ask,
+          dialog,
+          ...((await quiet($)) ? { quiet: true } : {}),
+        })
+      ).ask_id,
+    )
+    if (!id) throw new Error("lasso gave no ask id")
+    hooked.add(id)
+    return id
+  },
+  async settled(id) {
+    const status = await connectorCall($, "get_ask", { ask_id: id, wait_seconds: 20 })
+    if (status.state === "open") return undefined
+    hooked.delete(id)
+    return answerText(status)
+  },
+  async withdraw() {
+    const ids = Array.from(hooked)
+    hooked.clear()
+    for (const id of ids) {
+      await connectorCall($, "withdraw_ask", { ask_id: id }).catch(() => undefined)
+    }
+  },
+})
+
+/**
+ * The door a hook's asks take, or null when there is none: a lasso here, else
+ * the person's lasso connector where the session has it. A session in one of
+ * lasso's terminals on another machine has neither: lasso shows that terminal's
+ * dialogs itself. A connector that did not answer is left alone for five minutes.
+ */
+async function door($: EngineInterface): Promise<Door | null> {
+  if (local) return here($)
+  if (await ownTerminal($)) return null
+  if (Date.now() - connectorDownAt < 300_000) return null
+  const found = await $.mcp.connect(CONNECTOR).catch(() => null)
+  if (found?.isConnected) return connector($)
+  connectorDownAt = Date.now()
+  return null
+}
+
+/** Withdraws the asks hooks filed for this session (their dialog is answered, or gone). */
+async function withdrawHooked($: EngineInterface) {
+  hookedOpen = false
+  const through = local ? here($) : connector($)
+  await through.withdraw().catch(() => undefined)
+}
+
+/** Waits until every ask is answered in lasso (their texts), or one is settled otherwise (null). */
+async function answeredInLasso(
+  $: EngineInterface,
+  through: Door,
+  ids: ReadonlyArray<string>,
+  stopped: () => boolean,
+): Promise<string[] | null> {
+  const texts: string[] = []
+  for (const id of ids) {
+    for (;;) {
+      if (stopped()) return null
+      let text: string | null | undefined
+      try {
+        text = await through.settled(id)
+      } catch {
+        if (stopped()) return null
+        await $.clock.sleep(3000).catch(() => undefined)
+        continue
+      }
+      if (stopped()) return null
+      if (text === undefined) continue
+      if (text === null) return null
+      texts.push(text)
+      break
+    }
+  }
+  return texts
+}
+
+/**
+ * AskUserQuestion: each question an ask in lasso while the dialog is up. The
+ * first to answer wins: lasso's answers close the dialog and are the tool's
+ * result; the terminal's withdraw the asks.
+ */
+async function onAskUserQuestion($: EngineInterface, e: any, next: any) {
+  if (e.agentId !== undefined) return next(e)
+  const asks = dialogAsks(e.questions)
+  if (!asks) return next(e)
+  const through = await door($).catch(() => null)
+  if (!through) return next(e)
+  const ids: string[] = []
+  hookedOpen = true
+  try {
+    for (const one of asks) ids.push(await through.file(one, "question"))
+  } catch (err) {
+    $.ui.log(`lasso asks: ${message(err)}`)
+    void withdrawHooked($)
+    return next(e)
+  }
+  let done = false
+  const dialog = Promise.resolve(next(e)).then(
+    (value) => ({ kind: "dialog" as const, value }),
+    (error) => ({ kind: "error" as const, error }),
+  )
+  const lasso = answeredInLasso($, through, ids, () => done).then((texts) => ({
+    kind: "lasso" as const,
+    texts,
+  }))
+  let first: Awaited<typeof dialog> | Awaited<typeof lasso> = await Promise.race([dialog, lasso])
+  // Dismissed or gone in lasso: the terminal's dialog is still the way to answer.
+  if (first.kind === "lasso" && first.texts === null) first = await dialog
+  done = true
+  if (first.kind === "lasso" && first.texts !== null) {
+    hookedOpen = false
+    return { result: dialogResult(e.questions as DialogQuestion[], first.texts) }
+  }
+  void withdrawHooked($)
+  if (first.kind === "error") throw first.error
+  return first.kind === "dialog" ? first.value : next(e)
+}
+
+/**
+ * A permission prompt, in a session outside lasso's terminals: an ask lasso
+ * shows and the terminal answers (lasso cannot type there). In one of lasso's
+ * terminals lasso shows the prompt from the terminal's status already. The
+ * verdict is the engine's and is never changed.
+ */
+async function onToolCheck($: EngineInterface, e: any, next: any) {
+  const verdict = await next(e)
+  try {
+    if (verdict?.decision !== "ask" || !e.tool_use_id) return verdict
+    if (e.tool === "AskUserQuestion" || e.tool === "ExitPlanMode") return verdict
+    if (await ownTerminal($)) return verdict
+    const ask = {
+      question: permissionQuestion(String(e.tool), e.input),
+      why: "Claude Code is asking to run this. Answer it in that session's terminal.",
+      options: [],
+      allow_other: false,
+      labels: ["permission"],
+    }
+    void door($)
+      .then((through) => {
+        if (!through) return
+        hookedOpen = true
+        return through.file(ask, "permission")
+      })
+      .catch(() => undefined)
+  } catch {
+    // The verdict stands whatever became of the ask.
+  }
+  return verdict
+}
+
+async function onTurnStart($: EngineInterface, e: any, next: any) {
+  // A dialog a hook mirrored is behind this session now.
+  if (hookedOpen && e.agentId === undefined) void withdrawHooked($)
+  return next(e)
+}
+
+async function* onTurnStep($: EngineInterface, e: any, next: any): AsyncGenerator<any, any> {
+  // The model's next step: a permission prompt before it was answered in the terminal.
+  if (hookedOpen && e.agentId === undefined) void withdrawHooked($)
+  return yield* next(e)
+}
+
+// ---- a lasso agent's own tools (a lasso on this machine)
+
+// close_self: the agent ends itself, as lasso's close_agent ends any agent. It
+// is added to the session's own tools (tool.list), not as mcp__lasso__close_self:
+// a person's MCP server named lasso hides a plugin's mcp__lasso__ tools.
+const CLOSE_SELF = {
+  name: "close_self",
+  description:
+    'Close yourself when your work is done and you were asked to: lasso ends your session and removes your terminal, as close_agent does (your worktree is removed only when it holds nothing unmerged). Nothing after this call runs. Without lasso, `hc run --bg --no-parent --rm sh -c \'hc kill "$1"; hc rm "$1"\' sh "$HC_TERMINAL_ID"` in a shell does the same, from a terminal of its own (killing yours ends the shell that runs it).',
+  inputSchema: { type: "object", properties: {} },
+}
+
+const BY_HAND = `In a shell: hc run --bg --no-parent --rm sh -c 'hc kill "$1"; hc rm "$1"' sh "$HC_TERMINAL_ID"`
+
+async function onToolList(_$: EngineInterface, e: any, next: any) {
+  const listed = await next(e)
+  if (!local || listed?.value === undefined) return listed
+  const names = new Set(listed.value.map((one: { name: string }) => one.name))
+  const own = [CLOSE_SELF, ...ASK_TOOLS].filter((one) => !names.has(one.name))
+  if (own.length === 0) return listed
+  return { value: [...listed.value, ...own.map((one) => ({ ...one, mcp: false }))] }
+}
+
+async function onCloseSelf($: EngineInterface) {
+  const terminal = await ownTerminal($)
+  if (!terminal) {
+    return { deny: "no $HC_TERMINAL_ID here: this session is not in a herdr-core terminal" }
+  }
+  if (!local) return { deny: `no lasso answers on this machine. ${BY_HAND}` }
+  try {
+    const r = await $.http.fetch(`${local}/api/terminals/close`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ agent: terminal }),
+    })
+    if (r.status < 200 || r.status > 299) {
+      return {
+        deny: `lasso did not close ${terminal}: ${r.text || `status ${r.status}`}. ${BY_HAND}`,
+      }
+    }
+    return { result: r.text || `Closed ${terminal}.` }
+  } catch (err) {
+    return { deny: `lasso did not answer (${message(err)}). ${BY_HAND}` }
+  }
+}
+
+// open_file: show the person a file in lasso's Files sidebar, as today's lasso's tool does.
+const OPEN_FILE = {
+  name: "open_file",
+  description:
+    "Show the person a file in lasso's Files sidebar (the panel beside your agent in lasso's web UI), opened at a line when you give one. Use it when they should look at something: a report or plan you wrote, a file you changed, a screenshot or picture. A relative path is from your working folder. It never replaces edits they have not saved (they are asked first). It answers how many lasso pages took it; 0 means nobody is looking, so give them the path in your reply instead.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      path: {
+        type: "string",
+        description: "The file: absolute, or relative to your working folder.",
+      },
+      line: { type: "integer", minimum: 1, description: "The line to show, from 1." },
+    },
+    required: ["path"],
+  },
+}
+
+async function onOpenFile($: EngineInterface, e: any) {
+  if (!local) return { deny: "no lasso answers on this machine" }
+  const session = await $.session.id().catch(() => "")
+  const body = JSON.stringify({
+    path: String(e.path ?? ""),
+    ...(typeof e.line === "number" ? { line: e.line } : {}),
+    ...(session ? { session } : {}),
+  })
+  let status = 0
+  let text = ""
+  try {
+    const r = await $.http.fetch(`${local}/api/open-file`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    })
+    status = r.status
+    text = r.text
+  } catch (err) {
+    return { deny: `lasso did not answer: ${message(err)}` }
+  }
+  if (status < 200 || status > 299) {
+    return { deny: `lasso did not open it: ${text || `status ${status}`}` }
+  }
+  try {
+    const got = JSON.parse(text) as { path: string; shown: number }
+    return {
+      result:
+        got.shown > 0
+          ? `Opened ${got.path} in lasso's Files sidebar.`
+          : `Nobody has lasso open right now, so nothing was shown. Give them the path: ${got.path}`,
+    }
+  } catch {
+    return { result: text }
+  }
+}
+
+/** A deferred channel tool is not called: lasso's (`mcp__lasso-chat__*`) stay in the prompt's own list. */
+async function onToolDescribe(_$: EngineInterface, e: any, next: any) {
+  const described = await next(e)
+  return typeof e.tool === "string" && e.tool.startsWith("mcp__lasso-chat__")
+    ? { ...described, isDeferred: false }
+    : described
+}
+
+/** Where the asks' tools are the session's, its system prompt says how to ask. */
+async function onPromptCompose(_$: EngineInterface, e: any, next: any) {
+  const composed = await next(e)
+  if (!local) return composed
+  return { ...composed, sections: withAsksNote(composed.sections, true) }
+}
+
+// ---- other mods' panes, mirrored to lasso's Chat (panes.ts)
+
+const paneSends = paneQueue()
+/** The plugin each open pane belongs to, by its id: `ui.close` names the id alone. */
+const paneOwners = new Map<string, string>()
+
+/** Sends a pane once it has been quiet: its latest tree, unless it is unchanged. */
+async function sendPaneLater($: EngineInterface, pane: PaneMirror) {
+  if (!queuePane(paneSends, pane)) return
+  await $.clock.sleep(QUIET).catch(() => undefined)
+  const body = takePane(paneSends, paneKey(pane), await $.session.id())
+  if (!body || !local) return
+  await $.http
+    .fetch(`${local}/api/mod-panes`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    })
+    .catch(() => undefined)
+}
+
+async function onAnyPane($: EngineInterface, e: any, next: any) {
+  if (!local) return next(e)
+  const tree = await next(e)
+  if (typeof e.plugin === "string" && e.plugin !== "lasso") {
+    paneOwners.set(e.requestId, e.plugin)
+    const pane = {
+      plugin: e.plugin,
+      requestId: e.requestId,
+      title: String(e.props?.title ?? e.requestId),
+      tree,
+    }
+    void sendPaneLater($, pane).catch(() => undefined)
+  }
+  return tree
+}
+
+async function onPaneClose($: EngineInterface, e: any, next: any) {
+  if (!local) return next(e)
+  const closed = await next(e)
+  const plugin = paneOwners.get(e.id)
+  if (plugin) {
+    paneOwners.delete(e.id)
+    void sendPaneLater($, { plugin, requestId: e.id, title: e.id, tree: null }).catch(
+      () => undefined,
+    )
+  }
+  return closed
+}
+
+async function onSessionStart($: EngineInterface, e: any, next: any) {
+  title = ""
+  connectorDownAt = 0
+  local = await localLasso($).catch(() => null)
+  if (local) await $.tool.register(OPEN_FILE).catch(() => {})
+  return next(e)
+}
+
+export const register: Register = (on) => {
+  on("session.start", onSessionStart)
+  on("tool.describe", { tool: /^mcp__lasso-chat__/ }, onToolDescribe)
+  on("prompt.compose", onPromptCompose)
+  on("turn.start", onTurnStart)
+  on("turn.step", onTurnStep)
+  on("ui.render", { component: "Pane", plugin: "*" }, onAnyPane)
+  on("ui.close", onPaneClose)
+  on("tool.run", { tool: "mcp__lasso__open_file" }, onOpenFile)
+  on("tool.list", onToolList)
+  on("tool.run", { tool: /^close_self$/ }, onCloseSelf)
+  on("tool.run", { tool: /^(ask_user|get_ask|withdraw_ask|list_my_asks)$/ }, onAskTool)
+  // A guard that fails is skipped and the dialog goes on in the terminal alone.
+  on("tool.call", { tool: "AskUserQuestion" }, onAskUserQuestion)
+  on("tool.check", onToolCheck)
+}

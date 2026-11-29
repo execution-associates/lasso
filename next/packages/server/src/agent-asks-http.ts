@@ -250,6 +250,32 @@ export async function serveAgentAsks(
 
 // ---- the same, as tools on lasso's /mcp (claude.ai and other MCP clients)
 
+/** The Claude Code session a mod's hook asks for, on a machine whose lasso is not on its loopback. */
+const sessionSchema = {
+  type: "object",
+  description:
+    "Set by lasso's Claude Code mod, from its hooks: the Claude Code session that asks, by its id, and what the card calls it. Leave it out when you ask for yourself.",
+  properties: { id: { type: "string" }, title: { type: "string" } },
+  required: ["id"],
+}
+
+/**
+ * Who a tool call asks as: the session the mod names (the asker a session
+ * outside herdr-core's terminals has over HTTP too), else the MCP caller.
+ */
+export function mcpAsker(args: Record<string, unknown>, caller: Asker): Asker {
+  const named = args.session
+  if (named === undefined || named === null) return caller
+  if (typeof named !== "object" || Array.isArray(named)) {
+    throw new AskError("session is {id, title}")
+  }
+  const { id, title } = named as { id?: unknown; title?: unknown }
+  const session = typeof id === "string" ? id.trim() : ""
+  if (!/^[A-Za-z0-9-]{8,100}$/.test(session)) throw new AskError("session.id is a session id")
+  const given = typeof title === "string" ? title.trim().slice(0, 200) : ""
+  return { address: `session:${session}`, title: given || "A Claude Code session", session }
+}
+
 const optionsSchema = {
   type: "array",
   maxItems: 9,
@@ -300,12 +326,23 @@ export const askUserSchema = {
       description: "Optional: the ask expires unanswered after this long.",
     },
     quiet: { type: "boolean", description: "File it without a push notification to their phone." },
+    session: sessionSchema,
+    dialog: {
+      type: "string",
+      enum: ["question", "permission"],
+      description:
+        "Set by lasso's Claude Code mod when the ask mirrors a dialog the session shows: a question (answered here or there, whichever is first) or a permission prompt (shown here, answered in that session's terminal). Leave it out otherwise.",
+    },
   },
   required: ["question"],
   additionalProperties: false,
 }
 
-/** ask_user and the rest on /mcp, where the asker is the MCP caller (no terminal of its own). */
+/**
+ * ask_user and the rest on /mcp, where the asker is the MCP caller (no terminal
+ * of its own), or the session the lasso mod names when its hooks ask through
+ * the person's lasso connector from a machine with no lasso of its own.
+ */
 export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): ReadonlyArray<Tool> {
   const text = (out: unknown) => JSON.stringify(out, null, 2)
   return [
@@ -315,7 +352,16 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
         "Ask the person something that needs their judgement: it appears in lasso's Inbox (and on Now), with your options, and pushes to their phone unless quiet. Returns ask_id at once; get_ask (with wait_seconds) reads the answer. Withdraw it with withdraw_ask when you no longer need it.",
       inputSchema: askUserSchema,
       run: async (args) => {
-        const made = deps.asks.create(caller(), newAskOf(args))
+        const dialog = args.dialog
+        if (dialog !== undefined && dialog !== "question" && dialog !== "permission") {
+          throw new AskError("dialog is question or permission")
+        }
+        const made = deps.asks.create(mcpAsker(args, caller()), {
+          ...newAskOf(args),
+          ...(dialog === undefined
+            ? {}
+            : { source: "hook" as const, terminal_only: dialog === "permission" }),
+        })
         if (made.created) deps.filed?.(made.ask.id)
         return text({ ask_id: made.ask.id, state: made.status.state })
       },
@@ -326,13 +372,17 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
         "One of your asks: state (open, answered, dismissed, expired, withdrawn), choice (the option's id), text (its label, or the person's own words) and answered_at. wait_seconds (at most 50) waits that long for it to be settled.",
       inputSchema: {
         type: "object",
-        properties: { ask_id: { type: "string" }, wait_seconds: { type: "number" } },
+        properties: {
+          ask_id: { type: "string" },
+          wait_seconds: { type: "number" },
+          session: sessionSchema,
+        },
         required: ["ask_id"],
         additionalProperties: false,
       },
       run: async (args) => {
         const id = String(args.ask_id ?? "")
-        const asker = caller()
+        const asker = mcpAsker(args, caller())
         const wait = seconds(String(args.wait_seconds ?? 0), 0)
         if (wait > 0) await deps.asks.waitOne(id, wait * 1000)
         return text(deps.asks.statusOf(asker, id))
@@ -343,23 +393,28 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
       description: "Take back one of your asks: it leaves the Inbox.",
       inputSchema: {
         type: "object",
-        properties: { ask_id: { type: "string" } },
+        properties: { ask_id: { type: "string" }, session: sessionSchema },
         required: ["ask_id"],
         additionalProperties: false,
       },
-      run: async (args) => text(deps.asks.withdraw(caller(), String(args.ask_id ?? ""))),
+      run: async (args) =>
+        text(deps.asks.withdraw(mcpAsker(args, caller()), String(args.ask_id ?? ""))),
     },
     {
       name: "list_my_asks",
       description: "Your asks, newest first; label and state filter them.",
       inputSchema: {
         type: "object",
-        properties: { label: { type: "string" }, state: { type: "string" } },
+        properties: {
+          label: { type: "string" },
+          state: { type: "string" },
+          session: sessionSchema,
+        },
         additionalProperties: false,
       },
       run: async (args) =>
         text({
-          asks: deps.asks.listMine(caller(), {
+          asks: deps.asks.listMine(mcpAsker(args, caller()), {
             label: args.label === undefined ? undefined : String(args.label),
             state: args.state === undefined ? undefined : String(args.state),
           }),

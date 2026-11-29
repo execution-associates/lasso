@@ -294,6 +294,57 @@ test("ask_user and get_ask on /mcp ask as the MCP caller", async () => {
   expect(lineOf(deps.asks.statusOf({ address: "", title: "" }, id))).toBe(`${id} answered y Yes`)
 })
 
+test("the mod's hooks ask on /mcp as the session they name, and a dialog's ask is a hook's", async () => {
+  const { deps } = setup()
+  const tools = agentAskTools(deps, () => ({ address: "", title: "claude.ai" }))
+  let rpc = 0
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const got = (await handleRpc(
+      { jsonrpc: "2.0", id: ++rpc, method: "tools/call", params: { name, arguments: args } },
+      tools,
+    )) as { result: { content: Array<{ text: string }>; isError?: boolean } }
+    return got.result
+  }
+  const session = {
+    id: "0b1c2d3e-aaaa-bbbb-cccc-000000000001",
+    title: "Claude Code in site on box",
+  }
+  const asked = await run("ask_user", {
+    question: "Which one?",
+    options: [{ id: "o1", label: "A" }],
+    session,
+    dialog: "question",
+  })
+  const id = JSON.parse(asked.content[0]!.text).ask_id as string
+  expect(deps.asks.get(id).agent).toMatchObject({
+    address: `session:${session.id}`,
+    title: session.title,
+    source: "hook",
+  })
+  // Another session does not read it; the connector's own caller, the person's, reads any.
+  expect(JSON.parse((await run("get_ask", { ask_id: id })).content[0]!.text).state).toBe("open")
+  const other = { id: "0b1c2d3e-aaaa-bbbb-cccc-000000000002" }
+  expect((await run("get_ask", { ask_id: id, session: other })).isError).toBe(true)
+  expect(
+    JSON.parse((await run("get_ask", { ask_id: id, session })).content[0]!.text),
+  ).toMatchObject({ state: "open" })
+  // A permission prompt: no options, shown only.
+  const prompt = await run("ask_user", {
+    question: "Allow Bash: ls?",
+    options: [],
+    allow_other: false,
+    session,
+    dialog: "permission",
+  })
+  const promptId = JSON.parse(prompt.content[0]!.text).ask_id as string
+  expect(deps.asks.get(promptId).agent).toMatchObject({ source: "hook", terminal_only: true })
+  expect(
+    JSON.parse((await run("withdraw_ask", { ask_id: promptId, session })).content[0]!.text),
+  ).toMatchObject({ state: "withdrawn" })
+  expect((await run("ask_user", { question: "x?", session: { id: "no" } })).isError).toBe(true)
+  expect((await run("ask_user", { question: "x?", dialog: "other" })).isError).toBe(true)
+})
+
 test("closed asks for Done: settled ones newest first, with when, within the days asked for", async () => {
   const { call, agent, now } = setup()
   const file = async (question: string) =>

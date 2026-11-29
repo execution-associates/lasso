@@ -9,6 +9,8 @@ import {
   dialogAsks,
   dialogResult,
   permissionQuestion,
+  resultJson,
+  sessionTitle,
   withAsksNote,
 } from "./asks"
 
@@ -55,7 +57,6 @@ test("a dialog's questions become asks labelled question, and lasso's answers it
     ],
     allow_other: true,
     labels: ["question", "q1-of-2"],
-    source: "hook",
   })
   expect(asks[1]?.options).toEqual([])
   expect(dialogResult(questions, ["Postgres", "lasso-next"])).toEqual({
@@ -75,4 +76,15 @@ test("ids, answers and permission prompts as the person reads them", () => {
   expect(answerText({ state: "dismissed", text: null })).toBeNull()
   expect(permissionQuestion("Bash", { command: "rm -rf  build" })).toBe("Allow Bash: rm -rf build?")
   expect(permissionQuestion("WebFetch", {})).toBe("Allow WebFetch?")
+})
+
+test("a session outside lasso's terminals is called by its folder and machine; a connector's answer is its JSON", () => {
+  expect(sessionTitle("/home/t/src/site", "box.example.test\n")).toBe("Claude Code in site on box")
+  expect(sessionTitle("/", "")).toBe("A Claude Code session")
+  expect(sessionTitle("/srv/app", "bad!name")).toBe("Claude Code in app")
+  expect(resultJson({ content: [{ type: "text", text: '{"ask_id":"aask_x"}' }] })).toEqual({
+    ask_id: "aask_x",
+  })
+  expect(resultJson({ content: [{ type: "text", text: "refused" }] })).toBeNull()
+  expect(resultJson({ content: [] })).toBeNull()
 })
