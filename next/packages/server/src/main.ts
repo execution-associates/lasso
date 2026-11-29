@@ -37,7 +37,7 @@ import { openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
 import { embedded } from "./ui.generated.ts"
 import { chromeColours, withChrome } from "./chrome.ts"
-import { Usage } from "./usage.ts"
+import { Usage, type UsageProvider } from "./usage.ts"
 import type { HcClient } from "./hc.ts"
 import type { ServerWebSocket } from "bun"
 
@@ -353,7 +353,31 @@ const deps: ApiDeps = {
     transcripts,
     annotate: (address, msg, questions) => fleet.annotate(address, msg, questions),
   },
-  settings: { usage: new Usage(), projectList, push: adminPush, access: frontDoor },
+  settings: {
+    usage: new Usage({
+      kept: {
+        load: () => {
+          const row = store
+            .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
+            .get("usage_last_good")
+          try {
+            return row ? (JSON.parse(row.value) as UsageProvider) : undefined
+          } catch {
+            return undefined
+          }
+        },
+        save: (provider) =>
+          store
+            .query(
+              "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            )
+            .run("usage_last_good", JSON.stringify(provider)),
+      },
+    }),
+    projectList,
+    push: adminPush,
+    access: frontDoor,
+  },
   // New agents and terminals named from their prompt or command.
   naming: new Namer({ store, log: (line) => console.log(line) }),
   browsers: { ...cdpDeps, localBase: () => `http://127.0.0.1:${server.port}` },
