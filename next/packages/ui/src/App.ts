@@ -46,6 +46,7 @@ import {
   ResumeAgent,
   ResumeParked,
   SaveAppearance,
+  DeleteThemeFile,
   StartAgent,
   StartTerminal,
   TrustFolder,
@@ -610,6 +611,8 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   appearanceStored: "unknown",
   systemDark: true,
   customThemes: [],
+  themesDir: "~/.config/lasso/themes",
+  themeProblems: [],
   fx: { key: "", glow: "", grain: "" },
   themeCard: "execution-associates",
   editingTheme: null,
@@ -1358,6 +1361,8 @@ export const App = Html.component({
           customThemes: message.themes.filter(
             (theme) => !builtInThemes.some((one) => one.id === theme.id),
           ),
+          themesDir: message.themesDir,
+          themeProblems: message.themeProblems,
           appearanceStored: "present",
         }
         const draw = retexture(next)
@@ -2266,7 +2271,9 @@ export const App = Html.component({
         // A built-in cannot go; a scheme that used the deleted one falls back to its default.
         if (builtInThemes.some((theme) => theme.id === message.id)) return model
         const a = model.appearance
-        return restyle({
+        // Its file goes as the appearance saves; a save never deletes one.
+        const deleted = model.customThemes.some((theme) => theme.id === message.id)
+        const step = restyle({
           ...model,
           customThemes: model.customThemes.filter((theme) => theme.id !== message.id),
           appearance: {
@@ -2290,6 +2297,7 @@ export const App = Html.component({
           fx: { key: message.key, glow: message.glow, grain: message.grain },
         }
         const draw = retexture(next)
+        return deleted ? step.run(DeleteThemeFile.make({ id: message.id })) : step
         return draw ? $.set(next).run(draw) : $.set(next)
       }
       case "SelectedThemeCard":

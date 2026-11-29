@@ -7,7 +7,7 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "./api.ts"
 import * as client from "./client.ts"
 import { drawGlow, drawGrain } from "./domain/character.ts"
-import { ThemeDef } from "./domain/themes.ts"
+import { fileTheme, ThemeDef } from "./domain/themes.ts"
 import { AppMessage } from "./messages.ts"
 import { Appearance } from "./model.ts"
 
@@ -116,7 +116,12 @@ export const LoadThreads = Command.make("app/LoadThreads", {}, () =>
 
 const AppearanceAnswer = Schema.Struct({
   appearance: Appearance,
-  themes: Schema.optional(Schema.Array(ThemeDef)),
+  /** Theme files (ThemeFile and the file each is in); read one by one, so one bad file costs only itself. */
+  themes: Schema.optional(Schema.Array(Schema.Unknown)),
+  themesDir: Schema.optional(Schema.String),
+  themeProblems: Schema.optional(
+    Schema.Array(Schema.Struct({ file: Schema.String, problems: Schema.Array(Schema.String) })),
+  ),
 })
 const decodeAppearance = Schema.decodeUnknownSync(AppearanceAnswer)
 
@@ -131,14 +136,33 @@ export const LoadAppearance = Command.make("app/LoadAppearance", {}, () =>
     if (!answer.ok) return AppMessage.LostAppearance({ absent: answer.status === 404 })
     try {
       const read = decodeAppearance(answer.body)
-      return AppMessage.LoadedAppearance({ appearance: read.appearance, themes: read.themes ?? [] })
+      return AppMessage.LoadedAppearance({
+        appearance: read.appearance,
+        themes: (read.themes ?? []).flatMap((raw) => {
+          const theme = fileTheme(raw)
+          return theme ? [theme] : []
+        }),
+        themesDir: read.themesDir ?? "~/.config/lasso/themes",
+        themeProblems: read.themeProblems ?? [],
+      })
     } catch {
       return AppMessage.LostAppearance({ absent: false })
     }
   }),
 )
 
-/** OWED: `PUT /api/appearance {appearance, themes}`. Sent only once the server answered a read. */
+/** Deletes a person's own theme: its file in the themes folder goes. */
+export const DeleteThemeFile = Command.make(
+  "app/DeleteThemeFile",
+  { args: { id: Schema.String } },
+  ({ id }) =>
+    Effect.promise(async () => {
+      const answer = await client.request("DELETE", `/api/themes/${encodeURIComponent(id)}`)
+      return answer.ok ? Component.noop : message(`Theme not deleted: ${answer.reason}`, true)
+    }),
+)
+
+/** `PUT /api/appearance {appearance, themes}`: each theme the page changed is written to its file. */
 export const SaveAppearance = Command.make(
   "app/SaveAppearance",
   { args: { appearance: Appearance, themes: Schema.Array(ThemeDef) } },

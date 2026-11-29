@@ -195,7 +195,7 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
         title: "Themes",
         description:
           model.appearanceStored === "present"
-            ? "Kept on the server, the same in every browser."
+            ? `Lasso's two are built in; your own are files in ${model.themesDir}, one JSON file each (Copy theme schema for their shape). A file added there shows up here.`
             : "Not saved yet: the server cannot store the appearance, so it lasts until this page reloads.",
       },
       h.div.class("theme-cards grid grid-cols-3 gap-3 @max-dialog/panel:grid-cols-2").children(
@@ -227,12 +227,28 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
                     .children(
                       theme.scheme === "light" ? "Light" : "Dark",
                       used.length > 0 ? ` · used for ${used.join(" and ")}` : "",
-                      theme.builtIn ? "" : " · custom",
+                      theme.builtIn ? " · built in" : ` · ${theme.file ?? "file"}`,
                     ),
                 ),
             )
         }),
       ),
+      // A file in the folder that is not a theme: named, with every problem, never dropped silently.
+      model.themeProblems.length > 0 &&
+        h.ul
+          .class("theme-problems mt-3 flex flex-col gap-1 text-12 text-bad")
+          .attr("role", "alert")
+          .children(
+            model.themeProblems.map((one) =>
+              h.li
+                .key(one.file)
+                .children(
+                  one.file === "" ? "" : h.span.class("font-mono").children(one.file),
+                  one.file === "" ? "" : ": ",
+                  one.problems.join(" "),
+                ),
+            ),
+          ),
     ),
     Panel(
       h,

@@ -79,7 +79,16 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedChatStream: {},
   ChangedAsk: { ask: Ask, now: Schema.Number },
   ChangedThread: { thread: Thread },
-  LoadedAppearance: { appearance: Appearance, themes: Schema.Array(ThemeDef) },
+  LoadedAppearance: {
+    appearance: Appearance,
+    themes: Schema.Array(ThemeDef),
+    /** Where the person's own themes live, as a person would write it. */
+    themesDir: Schema.String,
+    /** Files in that folder that are not themes, and what is wrong with each. */
+    themeProblems: Schema.Array(
+      Schema.Struct({ file: Schema.String, problems: Schema.Array(Schema.String) }),
+    ),
+  },
   LostAppearance: { absent: Schema.Boolean },
   /** The server's word after an action: a line, and whether it was a refusal. */
   Answered: { text: Schema.String, error: Schema.Boolean },

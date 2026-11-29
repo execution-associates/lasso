@@ -5,7 +5,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Fleet, Terminal } from "@lasso/protocol"
+import { exampleTheme, type Fleet, type Terminal } from "@lasso/protocol"
 import { serveAction } from "../src/actions.ts"
 import { type ApiDeps, lassoActions } from "../src/api.ts"
 import { Bots, type Core } from "../src/bots.ts"
@@ -15,6 +15,7 @@ import { localFolder } from "../src/folder.ts"
 import { Projects } from "../src/projects.ts"
 import { frontmatter, listSkills } from "../src/skills.ts"
 import { openStore } from "../src/store.ts"
+import { ThemeStore } from "../src/themes.ts"
 import { Transcripts } from "../src/transcript.ts"
 import { claudeLimits, Usage } from "../src/usage.ts"
 
@@ -109,6 +110,8 @@ function world(
         { token: undefined, account: undefined, hostname: "", envAdmins: [] },
         () => [],
       ),
+      // Never the person's own ~/.config/lasso/themes.
+      themes: new ThemeStore(join(temp(), "themes")),
     },
   }
   const actions = lassoActions(deps)
@@ -401,6 +404,8 @@ test("the appearance is kept for every browser, and checked", async () => {
   expect((await w.http("GET", "appearance")).json).toEqual({
     appearance: { mode: "system", light: "ocai", dark: "execution-associates", prefs: {} },
     themes: [],
+    themesDir: expect.any(String),
+    themeProblems: [],
   })
   const appearance = {
     mode: "dark",
@@ -408,9 +413,14 @@ test("the appearance is kept for every browser, and checked", async () => {
     dark: "mine",
     prefs: { mine: { texture: "grain", backdrop: "none", dim: 0.2 } },
   }
-  const themes = [{ id: "mine", name: "Mine", scheme: "dark", ui: {} }]
+  // A theme of the person's own goes to its file; the read serves it from there.
+  const themes = [{ ...exampleTheme, id: "mine", name: "Mine" }]
   expect((await w.http("PUT", "appearance", { appearance, themes })).status).toBe(200)
-  expect((await w.http("GET", "appearance")).json).toEqual({ appearance, themes })
+  const read = (await w.http("GET", "appearance")).json
+  expect(read.appearance).toEqual(appearance)
+  // Lasso's default grain is left out of the file, as every default is.
+  const { texture: _grain, ...written } = themes[0]!
+  expect(read.themes).toEqual([{ ...written, file: "mine.json" }])
   expect(
     (await w.http("PUT", "appearance", { appearance: { ...appearance, mode: "loud" }, themes }))
       .status,
@@ -419,7 +429,12 @@ test("the appearance is kept for every browser, and checked", async () => {
     (await w.http("PUT", "appearance", { appearance, themes: [{ id: "a b", name: "x" }] })).status,
   ).toBe(400)
   expect(
-    (await w.http("PUT", "appearance", { appearance, themes: [themes[0], themes[0]] })).status,
+    (
+      await w.http("PUT", "appearance", {
+        appearance,
+        themes: [{ id: "bad", name: "Bad", ui: {} }],
+      })
+    ).status,
   ).toBe(400)
 })
 
