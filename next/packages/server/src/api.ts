@@ -47,7 +47,13 @@ import {
 } from "./checkouts.ts"
 import { FallbackError, FallbackState, writeFallbacks } from "./llm/fallbacks.ts"
 import { listedProviders } from "./llm/gateway.ts"
-import { saveProviders, setModelAvailable } from "./llm/providers.ts"
+import { fetchModels, ModelListError, probeKey, refreshProvider } from "./llm/model-list.ts"
+import {
+  listProviders,
+  saveProviders,
+  setModelAvailable,
+  validateProviders,
+} from "./llm/providers.ts"
 import { ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
 import { Namer, namingActions } from "./naming.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
@@ -1541,6 +1547,47 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
     action({
+      name: "refresh_provider_models",
+      description:
+        "Read a saved provider's models from its own endpoint (GET <base>/models, Anthropic's /v1/models) and merge them in: new ones are added and on, kept ones keep what lasso knew of them, ones the endpoint stopped offering stay marked gone (served by no one) so nothing naming them breaks silently. lasso also does this by itself when a list is over an hour old. Returns the provider; a failure leaves the list as it was.",
+      method: "POST",
+      path: "providers/:name/refresh",
+      input: S.Struct({ name: S.String }),
+      run: async ({ name }) => {
+        try {
+          return { provider: await refreshProvider(deps.store, name) }
+        } catch (error) {
+          throw new ActionError(error instanceof Error ? error.message : "could not refresh")
+        }
+      },
+    }),
+    action({
+      name: "probe_provider_models",
+      description:
+        "Ask an endpoint which models it serves before saving it as a provider: its base URL, api (openai-chat or anthropic), key reference (op://… or env:NAME, never the key) and optional headers. Saves nothing; returns the model ids found.",
+      method: "POST",
+      path: "providers/probe",
+      input: S.Struct({
+        baseUrl: S.String,
+        api: S.Literals(["openai-chat", "anthropic"]),
+        key: S.String,
+        headers: optional(S.Record(S.String, S.String)),
+      }),
+      run: async ({ baseUrl, api, key, headers }) => {
+        try {
+          // The same checks a save makes, on a throwaway name, before any request goes out.
+          const [checked] = validateProviders([
+            { name: "probe", baseUrl, api, key, ...(headers ? { headers } : {}), models: [] },
+          ])
+          return { models: await fetchModels(checked!, { key: probeKey }) }
+        } catch (error) {
+          if (error instanceof ModelListError || error instanceof Error)
+            throw new ActionError(error.message)
+          throw error
+        }
+      },
+    }),
+    action({
       name: "get_fallbacks",
       description:
         "Each model's fallbacks and the policy they follow: which failures walk a chain (rateLimit, usageLimit, overloaded, stalled, authRefused, refusal), how often the same model is tried first (retries), whether a session returns to its model once it has rested or stays on the fallback (afterwards), and how long a failed model rests (restMinutes). Also the models resting now and the recent times a model was left.",
@@ -1639,13 +1686,21 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "update_providers",
       description:
-        "Replace the model gateway's providers whole. A key is a reference (op://… or env:NAME).",
+        "Replace the model gateway's providers whole. A key is a reference (op://… or env:NAME). Models need not be listed by hand: a new provider, or one whose endpoint or key changed, has its model list read from the endpoint right after (refresh_provider_models; probe_provider_models reads one before saving).",
       method: "PUT",
       path: "providers",
       input: S.Struct({ providers: S.Array(Provider) }),
       run: ({ providers }) => {
         try {
-          return { providers: saveProviders(deps.store, providers) }
+          const before = new Map(listProviders(deps.store).map((one) => [one.name, one]))
+          const saved = saveProviders(deps.store, providers)
+          // A new provider, or one whose endpoint or key changed, has its list read again.
+          for (const one of saved) {
+            const was = before.get(one.name)
+            if (!was || was.baseUrl !== one.baseUrl || was.key !== one.key || was.api !== one.api)
+              refreshProvider(deps.store, one.name).catch(() => undefined)
+          }
+          return { providers: saved }
         } catch (error) {
           throw new ActionError(error instanceof Error ? error.message : "could not save")
         }

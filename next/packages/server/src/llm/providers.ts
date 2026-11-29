@@ -59,12 +59,18 @@ const validateModel = (input: unknown, provider: string): ProviderModel => {
     }
     efforts = [...new Set(model.reasoningEfforts as Array<string>)]
   }
+  const addedAt =
+    typeof model.addedAt === "string" && !Number.isNaN(Date.parse(model.addedAt))
+      ? new Date(model.addedAt).toISOString()
+      : undefined
   return {
     id,
     ...(contextWindow === undefined ? {} : { contextWindow }),
     ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
     ...(typeof model.reasoning === "boolean" ? { reasoning: model.reasoning } : {}),
     ...(efforts === undefined ? {} : { reasoningEfforts: efforts }),
+    ...(addedAt === undefined ? {} : { addedAt }),
+    ...(model.gone === true ? { gone: true } : {}),
   }
 }
 
