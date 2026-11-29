@@ -647,7 +647,7 @@ export const agentOrderKey = "lasso.agent-order"
 const SidebarPatch = Schema.Struct({
   open: Schema.optionalKey(Schema.Boolean),
   width: Schema.optionalKey(Schema.Number),
-  agentTab: Schema.optionalKey(Schema.Literals(["files"])),
+  agentTab: Schema.optionalKey(Schema.Literals(["files", "changes"])),
   botTab: Schema.optionalKey(Schema.Literals(["threads", "files"])),
 })
 

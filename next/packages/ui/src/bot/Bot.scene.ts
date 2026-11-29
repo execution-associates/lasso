@@ -111,11 +111,9 @@ describe("BotPage", () => {
         .emitted(BotPageEvents.SettledAsk({ ask: answered }))
         .childEmit(ThreadsFace, "stub", ThreadsFaceEvents.ToggledThreads())
         .emitted(BotPageEvents.ToggledThreads())
-        // Asks are pinned in the session, never counted as threads on the toggle: an icon, no count.
+        // On a desktop the sidebar's toggle is the footer's, not the header's.
         .expect(button(/Threads/))
-        .toHaveText("")
-        .click(button(/Threads/))
-        .emitted(BotPageEvents.ToggledThreads())
+        .toBeAbsent()
       // The views are one dropdown, Chat, Terminal and Settings: a pick goes to that page.
       s.childEmit(ModeMenu, "mode", ModeMenuEvents.Chose({ value: "terminal" })).expectExact(
         Router.Push,
@@ -129,8 +127,6 @@ describe("BotPage", () => {
           BotSettingsEvents.Noticed({ text: "Added job brief." }),
         )
         .emitted(BotPageEvents.Noticed({ text: "Added job brief." }))
-        .expect(button(/Threads/))
-        .toBeAbsent()
       assert.throws(() => s.childEmit(ThreadsFace, "stub", ThreadsFaceEvents.ToggledThreads()))
       s.props(props({ tab: "terminal", state: "stopped", terminal: null }))
         .expect(Locator.text("stub is stopped. Start it to see its terminal."))

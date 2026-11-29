@@ -5,6 +5,29 @@ import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { Tip } from "../ui/Tip.ts"
 import { InboxButton } from "./Inbox.ts"
+import { placeOf } from "../routes.ts"
+import { Button } from "../ui/Button.ts"
+
+/**
+ * The right sidebar's toggle, at the footer's far right as in today's lasso:
+ * one for the app, acting on the page's sidebar (an agent's or terminal's
+ * Files and Changes, a bot's Threads and Files); none where a page has none.
+ */
+export const SidebarToggle = (h: Html.H<AppMessage>, model: AppModel) => {
+  const kind = placeOf(model.route).kind
+  if (kind !== "agent" && kind !== "bot") return false
+  const open = model.narrow ? model.sidebarPhone : model.sidebar.open
+  return Button(h, {
+    kind: "icon",
+    icon: "threads",
+    hook: "toggle sidebar-toggle",
+    ariaLabel: open ? "Hide the sidebar" : "Show the sidebar",
+    pressed: open,
+  })
+    .attr("aria-keyshortcuts", "Meta+Backslash Control+Backslash")
+    .attr("title", `${open ? "Hide" : "Show"} the sidebar (⌘\\)`)
+    .on("click", AppMessage.ToggledSidebar())
+}
 
 // The usage line along the foot of the main view, ported from the current
 // app's components/UsageFooter.tsx: per provider, each quota window as
@@ -273,5 +296,6 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
               .attr("role", "status")
               .children("herdr-core is not connected"),
           InboxButton(h, needsCount(model.world)),
+          SidebarToggle(h, model),
         ),
     )

@@ -31,6 +31,7 @@ import {
   TrustFolder,
   SaveAgentDefaults,
   SaveUiState,
+  SaveSidebar,
   SaveAgentView,
   LoadSdkStream,
   LoadRemote,
@@ -281,6 +282,70 @@ describe("the app", () => {
         folded: { "group:terminals:lasso · box": true },
       })
       s.resolve(SaveUiState, Component.noop)
+    }),
+  )
+
+  it.effect(
+    "the sidebar is read once at load; another tab's change never moves it here, and a gesture here saves",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story()
+        // The first read applied lasso's (none here: the default, open at 380px).
+        assert.strictEqual(s.model.sidebar.open, true)
+        // Another tab closed it and widened it: a later read changes nothing on this page.
+        s.send(
+          AppMessage.LoadedUiState({
+            folded: {},
+            agentOrder: null,
+            sidebar: { open: false, width: 900, agentTab: "changes" },
+          }),
+        )
+        assert.deepStrictEqual(
+          {
+            open: s.model.sidebar.open,
+            width: s.model.sidebar.width,
+            tab: s.model.sidebar.agentTab,
+          },
+          { open: true, width: 380, tab: "files" },
+        )
+        // This page's own toggle wins and is kept.
+        s.send(AppMessage.ToggledSidebar())
+        assert.strictEqual(s.model.sidebar.open, false)
+        const save = s.pending.find((run) => run.command.name === SaveSidebar.name)!
+        assert.deepStrictEqual(save.command.args, { sidebar: { open: false } })
+        s.resolve(SaveSidebar, AppMessage.SavedSidebar({ ok: true }))
+      }),
+  )
+
+  it.effect("a page loading reads the sidebar lasso kept", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(App, { route: nowRoute, now: 0 })
+      s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen: {} }))
+        .resolve(LoadAsks, AppMessage.LostAsks({ absent: true }))
+        .resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
+        .resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
+        .resolve(LoadProjects, AppMessage.LoadedProjects({ projects: [] }))
+        .resolve(
+          LoadUiState,
+          AppMessage.LoadedUiState({
+            folded: {},
+            agentOrder: null,
+            sidebar: { open: false, width: 520, agentTab: "changes", botTab: "files" },
+          }),
+        )
+        .resolve(LoadModels, Component.noop)
+        .resolve(LoadProviders, Component.noop)
+        .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
+        .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
+        .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
+      if (s.pending.some((run) => run.command.name === RenderTexture.name))
+        s.resolve(RenderTexture, Component.noop)
+      assert.deepStrictEqual(s.model.sidebar, {
+        open: false,
+        width: 520,
+        agentTab: "changes",
+        botTab: "files",
+      })
     }),
   )
 

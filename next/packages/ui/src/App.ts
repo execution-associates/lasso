@@ -459,18 +459,7 @@ const menuItemsOf = (
                   ? [{ id: "park", label: "Park", danger: false, apart: true }]
                   : one === "close"
                     ? [{ id: "close", label: "Close", danger: true }]
-                    : one === "changes"
-                      ? [
-                          {
-                            id: "changes",
-                            label:
-                              here.kind === "agent" && here.tab === "changes"
-                                ? "Hide changes"
-                                : "Changes",
-                            danger: false,
-                          },
-                        ]
-                      : [{ id: "split", label: "Split", danger: false }],
+                    : [{ id: "split", label: "Split", danger: false }],
             )
           : []),
         // A row's right click renames, parks and closes; the header has these as
@@ -643,7 +632,18 @@ export const App = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    const initial = initialModel($.props.route, $.props.now)
+    // An old link to an agent's Changes view: the agent, its sidebar on Changes.
+    const first = placeOf($.props.route)
+    const fromChanges = first.kind === "agent" && first.tab === "changes"
+    const plain = initialModel($.props.route, $.props.now)
+    const initial = fromChanges
+      ? {
+          ...plain,
+          sidebar: { ...plain.sidebar, open: true, agentTab: "changes" as const },
+          sidebarPhone: true,
+          sidebarSaving: true,
+        }
+      : plain
     const start = $.set(initial)
       .run(LoadSeen.make({ marks: 0 }))
       .run(LoadAsks.make())
@@ -659,6 +659,11 @@ export const App = Html.component({
     const draw = retexture(initial)
     const drawn = draw ? start.run(draw) : start
     const tag = $.props.route._tag
+    if (fromChanges) {
+      return drawn
+        .run(SaveSidebar.make({ sidebar: { open: true, agentTab: "changes" } }))
+        .run(replace(agentRoute(first.id)))
+    }
     return tag === "Home" || tag === "NotFound" ? drawn.run(replace(nowRoute)) : drawn
   },
   update: ($, message) => {
@@ -963,6 +968,17 @@ export const App = Html.component({
           help: false,
           inbox: false,
         }
+        // The Changes view moved into the right sidebar: an old link opens it there.
+        if (place.kind === "agent" && place.tab === "changes") {
+          return $.set({
+            ...model,
+            sidebar: { ...model.sidebar, open: true, agentTab: "changes" },
+            sidebarPhone: model.narrow,
+            sidebarSaving: true,
+          })
+            .run(SaveSidebar.make({ sidebar: { open: true, agentTab: "changes" } }))
+            .run(replace(agentRoute(place.id)))
+        }
         if (place.kind === "agent") {
           const terminal = agentById(world, place.id)
           if (terminal) {
@@ -1114,18 +1130,6 @@ export const App = Html.component({
                 go(agentRoute(id)),
               )
             }
-            case "changes":
-              return $.set(model).run(
-                go(
-                  agentRoute(
-                    id,
-                    here(model).kind === "agent" &&
-                      (here(model) as { tab?: string }).tab === "changes"
-                      ? "terminal"
-                      : "changes",
-                  ),
-                ),
-              )
             default:
               return close(id, false)
           }
@@ -1575,12 +1579,17 @@ export const App = Html.component({
           agentView: { ...(message.agentView ?? {}), ...saving },
           // lasso's sidebar, unless this page is changing it right now.
           sidebar:
-            model.sidebarDrag || model.sidebarSaving || message.sidebar === undefined
+            // Read once, when the page loads: after that only this tab's own
+            // gestures move it, so another tab or device never shifts it live.
+            model.uiStateRead ||
+            model.sidebarDrag ||
+            model.sidebarSaving ||
+            message.sidebar === undefined
               ? model.sidebar
               : {
                   open: message.sidebar.open ?? model.sidebar.open,
                   width: message.sidebar.width ?? model.sidebar.width,
-                  agentTab: "files",
+                  agentTab: message.sidebar.agentTab ?? model.sidebar.agentTab,
                   botTab: message.sidebar.botTab ?? model.sidebar.botTab,
                 },
         })
@@ -1881,15 +1890,34 @@ export const App = Html.component({
         )
       }
       case "PickedSidebarTab": {
-        const sidebar =
+        const tab = message.tab
+        const kept =
           message.kind === "bot"
-            ? { ...model.sidebar, open: true, botTab: message.tab }
-            : { ...model.sidebar, open: true, agentTab: "files" as const }
-        return $.set({ ...model, sidebar, sidebarSaving: true }).run(
-          SaveSidebar.make({
-            sidebar: { open: true, ...(message.kind === "bot" ? { botTab: message.tab } : {}) },
-          }),
-        )
+            ? { botTab: tab === "threads" ? ("threads" as const) : ("files" as const) }
+            : { agentTab: tab === "changes" ? ("changes" as const) : ("files" as const) }
+        const sidebar = { ...model.sidebar, open: true, ...kept }
+        return $.set({
+          ...model,
+          sidebar,
+          sidebarPhone: model.narrow ? true : model.sidebarPhone,
+          sidebarSaving: true,
+        }).run(SaveSidebar.make({ sidebar: { open: true, ...kept } }))
+      }
+      // A changed file's diff's "Open in Files": the file itself, in Files beside it.
+      case "OpenedChangeInFiles": {
+        const sidebar = { ...model.sidebar, open: true, agentTab: "files" as const }
+        return $.set({
+          ...model,
+          sidebar,
+          sidebarSaving: true,
+          openAsk: {
+            seq: -Date.now(),
+            path: message.path,
+            host: null,
+            line: null,
+            terminal: null,
+          },
+        }).run(SaveSidebar.make({ sidebar: { open: true, agentTab: "files" } }))
       }
       case "StartedSidebarDrag":
         return $.set({ ...model, sidebarDrag: true })

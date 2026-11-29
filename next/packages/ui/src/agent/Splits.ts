@@ -167,24 +167,14 @@ export const mainIsWide = (model: AppModel): boolean =>
 
 /**
  * The agent's terminal and its children. Two children or fewer stack in the
- * second column; more become tabs. With Changes open, Changes takes the right
- * column and the children go under the terminal, which keeps at least half
- * the width.
+ * second column; more become tabs.
  */
-export const AgentWork = (
-  h: Html.H<AppMessage>,
-  model: AppModel,
-  terminal: Terminal,
-  side: Html.Element<AppMessage, never, any, any, any> | false,
-) => {
+export const AgentWork = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
   const id = idOf(terminal)
   const kids = childrenOf(model.world, terminal.address)
-  const wide = mainIsWide(model)
   const chosen = model.splits[id]?.orientation
-  // Where the person put them; else beside the agent, below it on a tablet or
-  // narrower. With Changes open they always go below.
-  const horizontal =
-    side === false && (chosen === undefined ? model.atLeast1024 : chosen === "beside")
+  // Where the person put them; else beside the agent, below it on a tablet or narrower.
+  const horizontal = chosen === undefined ? model.atLeast1024 : chosen === "beside"
   // Below, the agent keeps a little more, so its dialog fits.
   const arrangement = model.splits[id] ?? {
     size: horizontal ? splitDefault : splitDefaultBelow,
@@ -196,17 +186,11 @@ export const AgentWork = (
     viewOf(model, terminal) === "chat"
       ? ChatOrLoading(h, model, terminal)
       : Screen(h, model, terminal)
-  const stacked = side !== false
-  // With Changes open and the main area narrower than 1200px, Changes takes the terminal's place.
-  const sideOnly = stacked && !wide
-  const workClass = cx("work relative flex min-h-0 flex-1", stacked && "work-split")
+  const workClass = "work relative flex min-h-0 flex-1"
   if (kids.length === 0) {
     return h.div
       .class(workClass)
-      .children(
-        h.div.class("work-main flex min-h-0 min-w-0 flex-1", sideOnly && "hidden").children(main),
-        side,
-      )
+      .children(h.div.class("work-main flex min-h-0 min-w-0 flex-1").children(main))
   }
   // A phone shows one pane, and a switch between them.
   if (model.narrow) {
@@ -256,8 +240,6 @@ export const AgentWork = (
         horizontal ? "split-row flex-row" : "split-column flex-col",
         // Beside Changes the split keeps at least half the width.
         "flex-1",
-        stacked && "min-w-1/2",
-        sideOnly && "hidden",
         dragging && "split-dragging select-none",
         expanded !== null && "split-expanded",
         parentExpanded && "split-parent-expanded",
@@ -393,6 +375,5 @@ export const AgentWork = (
                 ],
           ),
       ),
-    side,
   )
 }

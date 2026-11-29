@@ -627,4 +627,6 @@ test("the right sidebar is kept: open, its width within range, the last tab per 
   expect(after.json.sidebar).toEqual({ open: true, width: 960, botTab: "files" })
   expect((await w.http("PATCH", "ui-state", { sidebar: { botTab: "sideways" } })).status).toBe(400)
   expect((await w.http("GET", "ui-state")).json.sidebar.width).toBe(960)
+  const tab = await w.http("PATCH", "ui-state", { sidebar: { agentTab: "changes" } })
+  expect(tab.json.sidebar.agentTab).toBe("changes")
 })
