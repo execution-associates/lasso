@@ -5,9 +5,11 @@ import { chatVars, terminalTextOf } from "./text.ts"
 const theme = builtInThemes[0]!
 
 describe("text settings", () => {
-  it("the defaults are heavier than the faces' regular, for text over a backdrop", () => {
+  it("the terminal defaults are today's lasso's; chat stays heavier for a backdrop", () => {
     const painting = JSON.parse(xtermTheme(theme)) as Record<string, unknown>
-    expect(painting).toMatchObject({ weight: 500, boldWeight: 700, size: 14, lineHeight: 1.15 })
+    // JetBrainsMono Nerd Font at 14px, regular, bold 700, line height 1.
+    expect(painting).toMatchObject({ weight: 400, boldWeight: 700, size: 14, lineHeight: 1 })
+    expect(String(painting.font).startsWith('"JetBrainsMono Nerd Font", ')).toBe(true)
     expect(chatVars(undefined, theme.fonts.sans)["--chat-weight"]).toBe("480")
   })
 
@@ -18,11 +20,14 @@ describe("text settings", () => {
       }),
     ) as Record<string, unknown>
     expect(painting).toMatchObject({ size: 16, weight: 600, boldWeight: 700, letterSpacing: 1 })
-    expect(String(painting.font)).toContain("Space Mono")
+    // A chosen face keeps the Nerd Font right behind it, for the icon glyphs.
+    expect(String(painting.font)).toMatch(/^"Space Mono", "JetBrainsMono Nerd Font", /)
   })
 
-  it("the theme's own face is the default font, and chat values become CSS properties", () => {
-    expect(terminalTextOf(undefined, "Theme Mono").family).toBe("Theme Mono")
+  it("the Nerd Font then the theme's mono is the terminal's default, and chat values become CSS properties", () => {
+    expect(terminalTextOf(undefined, "Theme Mono").family).toBe(
+      '"JetBrainsMono Nerd Font", Theme Mono',
+    )
     const vars = chatVars({ chat: { size: 16, lineHeight: 1.7, width: 80 } }, "Theme Sans")
     expect(vars).toMatchObject({
       "--chat-font": "Theme Sans",

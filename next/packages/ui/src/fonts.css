@@ -1,0 +1,32 @@
+/* The terminal's face, as today's lasso has it: JetBrainsMono Nerd Font Mono
+   3.5.1, vendored under public/fonts. It carries the icon glyphs TUIs draw with
+   (Mattermost U+E927, Gmail U+F02AB …); without it xterm draws boxes. The
+   ?v= busts a cached copy when the vendored font changes. */
+@font-face {
+  font-family: "JetBrainsMono Nerd Font";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/JetBrainsMonoNerdFontMono-Regular.woff2?v=3.5.1") format("woff2");
+}
+@font-face {
+  font-family: "JetBrainsMono Nerd Font";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/JetBrainsMonoNerdFontMono-Bold.woff2?v=3.5.1") format("woff2");
+}
+@font-face {
+  font-family: "JetBrainsMono Nerd Font";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/JetBrainsMonoNerdFontMono-Italic.woff2?v=3.5.1") format("woff2");
+}
+@font-face {
+  font-family: "JetBrainsMono Nerd Font";
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/JetBrainsMonoNerdFontMono-BoldItalic.woff2?v=3.5.1") format("woff2");
+}

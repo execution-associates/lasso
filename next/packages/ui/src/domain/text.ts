@@ -42,14 +42,21 @@ export const chatDefaults = {
   width: 72,
 } as const
 
+/**
+ * As today's lasso draws its terminals: JetBrainsMono Nerd Font at 14px,
+ * regular weight, bold at 700, line height 1, no extra tracking.
+ */
 export const terminalDefaults = {
   font: "theme",
   size: 14,
-  weight: 500,
+  weight: 400,
   boldWeight: 700,
-  lineHeight: 1.15,
+  lineHeight: 1,
   letterSpacing: 0,
 } as const
+
+/** The terminal's own face (fonts.css): JetBrains Mono with the Nerd Font icons. */
+export const nerdFont = `"JetBrainsMono Nerd Font"`
 
 /** Each control's range and step, the server's ranges (text.ts). */
 export const chatSpec = {
@@ -96,10 +103,17 @@ export const chatTextOf = (text: TextSettings | undefined, themeSans: string) =>
   return { ...t, family: sansStack(t.font) ?? themeSans }
 }
 
-/** Terminal text resolved against its defaults and the theme's own mono. */
+/**
+ * Terminal text resolved against its defaults. The default face is the Nerd
+ * Font, as today's lasso has it, then the theme's mono; a face the person picks
+ * keeps the Nerd Font right behind it, so a TUI's icons never turn into boxes.
+ */
 export const terminalTextOf = (text: TextSettings | undefined, themeMono: string) => {
   const t = { ...terminalDefaults, ...text?.terminal }
-  return { ...t, family: monoStack(t.font) ?? themeMono }
+  const chosen = monoStack(t.font)
+  if (chosen === undefined) return { ...t, family: `${nerdFont}, ${themeMono}` }
+  const [first, ...rest] = chosen.split(", ")
+  return { ...t, family: [first, nerdFont, ...rest].join(", ") }
 }
 
 /** The custom properties `.app` carries for the chat's text (app.css reads them). */

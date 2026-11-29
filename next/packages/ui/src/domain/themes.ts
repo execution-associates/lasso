@@ -5,6 +5,7 @@
 // component names a colour.
 import { type TextSettings, terminalTextOf } from "./text.ts"
 import { Schema } from "effect"
+import { ThemeAnsi, themeFileProblems, ThemeUi } from "@lasso/protocol"
 import { thumbs } from "./thumbs.ts"
 
 const Hex = Schema.String
@@ -331,14 +332,16 @@ export const themeVars = (theme: ThemeDef): Record<string, string> => {
   }
 }
 
-const uiKeys = Object.keys(executionAssociates.ui).filter(
+// The roles come from the theme file's own schema (@lasso/protocol), the one
+// the published JSON Schema is made from.
+const uiKeys = Object.keys(ThemeUi.fields).filter(
   (key) => key !== "diffAdded" && key !== "diffRemoved",
 )
-const ansiKeys = Object.keys(executionAssociates.ansi)
+const ansiKeys = Object.keys(ThemeAnsi.fields)
 
 /**
- * Reads an imported theme: the same JSON shape as the built-ins. Says what is
- * wrong in plain words, every problem at once, rather than one at a time.
+ * Reads an imported theme: a ThemeFile, the shape /api/theme/schema.json
+ * publishes. Says what is wrong in plain words, every problem at once.
  */
 export const parseTheme = (
   text: string,
@@ -355,36 +358,11 @@ export const parseTheme = (
       problems: [`This is not JSON: ${error instanceof Error ? error.message : String(error)}`],
     }
   }
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
-    return { ok: false, problems: ["A theme is one JSON object."] }
-  const o = raw as Record<string, unknown>
-  const problems: Array<string> = []
+  const problems = [...themeFileProblems(raw)]
+  const o = (problems.length === 0 ? raw : {}) as Record<string, unknown>
   const id = typeof o.id === "string" ? o.id : ""
-  if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(id))
-    problems.push('"id" is lowercase letters, digits and dashes, such as "harbor-night".')
-  else if (taken.includes(id)) problems.push(`A theme with the id "${id}" is already here.`)
-  if (typeof o.name !== "string" || o.name.trim() === "") problems.push('"name" is missing.')
-  if (o.scheme !== "light" && o.scheme !== "dark") problems.push('"scheme" is "light" or "dark".')
-  const roles = (key: string, keys: ReadonlyArray<string>) => {
-    const group = o[key]
-    if (typeof group !== "object" || group === null) {
-      problems.push(`"${key}" is missing: an object of ${keys.length} colours.`)
-      return
-    }
-    const g = group as Record<string, unknown>
-    const bad = keys.filter((k) => typeof g[k] !== "string" || !hexRe.test(g[k] as string))
-    if (bad.length > 0) problems.push(`"${key}" needs #rrggbb colours for ${bad.join(", ")}.`)
-  }
-  roles("ui", uiKeys)
-  roles("ansi", ansiKeys)
-  if (
-    o.texture !== undefined &&
-    o.texture !== "off" &&
-    o.texture !== "subtle" &&
-    o.texture !== "full"
-  ) {
-    problems.push('"texture" is "off", "subtle" or "full".')
-  }
+  if (problems.length === 0 && (o.name as string).trim() === "") problems.push("name: it is blank.")
+  if (taken.includes(id)) problems.push(`A theme with the id "${id}" is already here.`)
   if (problems.length > 0) return { ok: false, problems }
   const ui = o.ui as Record<string, string>
   const ansi = o.ansi as Record<string, string>
@@ -419,10 +397,14 @@ export const parseTheme = (
   }
 }
 
-/** A theme as JSON to share or import again: the shape `parseTheme` reads, without the inlined thumbs. */
-export const exportTheme = (theme: ThemeDef): string =>
+/**
+ * A theme as JSON to share or import again: a ThemeFile, the shape `parseTheme`
+ * reads, without the inlined thumbs; `$schema` names the JSON Schema it meets.
+ */
+export const exportTheme = (theme: ThemeDef, schemaUrl?: string): string =>
   JSON.stringify(
     {
+      ...(schemaUrl ? { $schema: schemaUrl } : {}),
       id: theme.id,
       name: theme.name,
       scheme: theme.scheme,
