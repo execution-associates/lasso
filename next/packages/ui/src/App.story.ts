@@ -457,6 +457,7 @@ describe("the app", () => {
         effort: "",
         planMode: false,
         autoTitle: null,
+        named: false,
         extraArgs: "",
         attachments: [],
       })
@@ -473,6 +474,9 @@ describe("the app", () => {
         branch: "you/fix-login-ab12",
         base: "origin/main",
         scratch: false,
+        // Auto-titled (Settings' default): the title is only shown here, never sent,
+        // so the server names it from its prompt.
+        named: false,
       })
       s.resolve(StartAgent, AppMessage.FailedStart({ reason: "the prompt is empty" }))
       assert.strictEqual(s.model.creator.problem, "the prompt is empty")

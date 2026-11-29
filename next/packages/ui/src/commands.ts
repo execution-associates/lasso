@@ -367,14 +367,19 @@ export const StartAgent = Command.make(
       effort: Schema.String,
       planMode: Schema.Boolean,
       autoTitle: Schema.NullOr(Schema.Boolean),
+      /** Whether title names it on the server; else it is only shown here and the server names it. */
+      named: Schema.Boolean,
       extraArgs: Schema.String,
       attachments: Schema.Array(Schema.String),
     },
   },
-  ({ harness, model, effort, planMode, autoTitle, extraArgs, attachments, ...args }) =>
+  ({ harness, model, effort, planMode, autoTitle, named, extraArgs, attachments, ...args }) =>
     Effect.promise(async () => {
+      // A title sent is a name: the server then never names it from its prompt.
+      const { title, ...rest } = args
       const read = await client.startAgent({
-        ...args,
+        ...rest,
+        ...(named && title !== "" ? { title } : {}),
         checkout: args.worktree ? "worktree" : "none",
         // Every harness takes its model and thinking effort; empty is its own default.
         ...(harness !== "claude" ? { harness } : {}),

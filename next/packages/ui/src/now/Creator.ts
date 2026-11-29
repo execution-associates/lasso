@@ -312,6 +312,11 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     planMode: Schema.Boolean,
     /** Set only when it differs from Settings'. */
     autoTitle: Schema.NullOr(Schema.Boolean),
+    /**
+     * Whether `title` names it on the server: only when it is not auto-titled.
+     * Otherwise the title is the dialog's own placeholder and the server names it.
+     */
+    named: Schema.Boolean,
     extraArgs: Schema.String,
     attachments: Schema.Array(Schema.String),
   },
@@ -795,6 +800,7 @@ export const Creator = Html.component({
             effort: "",
             planMode: false,
             autoTitle: null,
+            named: true,
             extraArgs: "",
             attachments: [],
           }),
@@ -835,6 +841,7 @@ export const Creator = Html.component({
           effort: model.ompEffort,
           planMode: model.harness !== "claude-sdk" && model.planMode,
           autoTitle: model.autoTitle === model.autoTitleSetting ? null : model.autoTitle,
+          named: !model.autoTitle,
           extraArgs: model.harness === "claude-sdk" ? "" : model.extraArgs.trim(),
           attachments: [...model.attachments],
         }),
