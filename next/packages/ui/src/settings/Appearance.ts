@@ -1,4 +1,5 @@
 import type { Html } from "@effect/ui/html"
+import { themeJsonSchema, themeSchemaPath } from "@lasso/protocol"
 import {
   contrast,
   editableRoles,
@@ -18,6 +19,10 @@ import { Form, FormRow, Hint } from "../ui/FormRow.ts"
 import { Intro, Panel, PanelStack } from "../ui/Panel.ts"
 import { TextPanel } from "./TextPanel.ts"
 import { Segmented } from "../ui/Segmented.ts"
+
+// The schema as the box shows it, made once: it never changes in a session.
+let schemaJson: string | undefined
+const schemaText = () => (schemaJson ??= JSON.stringify(themeJsonSchema(), null, 2))
 
 const modes = [
   { id: "system", label: "System" },
@@ -444,14 +449,44 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
             .attr("rows", "10")
             .attr("readonly", "")
             .attr("aria-label", `${card.name} as JSON`)
-            .value(exportTheme(card)),
+            .value(exportTheme(card, themeSchemaPath)),
         ),
+      // For an agent: this theme as JSON (it names its schema), to adapt.
+      h.div.class("theme-copy flex flex-wrap gap-2").children(
+        Button(h, { label: "Copy theme JSON", hook: "copy-theme" })
+          .attr("title", `${card.name} as JSON, with the schema it meets named in "$schema"`)
+          .on("click", AppMessage.CopiedTheme({ what: "theme", id: card.id })),
+      ),
     ),
     TextPanel(h, model),
     Panel(
       h,
       { title: "Import a theme" },
       Intro(h, "Paste a theme's JSON, the shape Theme JSON above shows, or pick a file."),
+      // For an agent: the JSON Schema a theme meets, every field described.
+      h.div.class("theme-schema flex max-w-dialog flex-col gap-2").children(
+        h.div.class("flex flex-wrap items-center gap-2").children(
+          Button(h, { label: "Copy theme schema", hook: "copy-theme-schema" })
+            .attr("title", "The JSON Schema a lasso theme meets, to hand an agent")
+            .on("click", AppMessage.CopiedTheme({ what: "schema", id: null })),
+          h.span
+            .class("text-12 text-muted")
+            .children("Hand it to an agent to write a theme, then paste the result here."),
+        ),
+        h.details
+          .class("theme-schema-json")
+          .children(
+            h.summary
+              .class("cursor-pointer text-12 text-muted hover:text-strong")
+              .children("Theme schema"),
+            h.textarea
+              .class(areaClass("mt-2 font-mono text-12"))
+              .attr("rows", "10")
+              .attr("readonly", "")
+              .attr("aria-label", "The theme JSON Schema")
+              .value(schemaText()),
+          ),
+      ),
       h.form
         .class("theme-import flex max-w-dialog flex-col gap-2")
         .on("submit", AppMessage.ImportedTheme(), { preventDefault: true })

@@ -1,0 +1,78 @@
+import { Component } from "@effect/ui"
+import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
+import { Locator } from "@effect/ui/testing"
+import { assert, describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { App } from "../App.ts"
+import {
+  CopyText,
+  LoadAppearance,
+  LoadAsks,
+  LoadBots,
+  LoadMachines,
+  LoadModels,
+  LoadParked,
+  LoadProjects,
+  LoadProviders,
+  LoadSeen,
+  LoadUiState,
+  LoadUsage,
+  RenderTexture,
+} from "../commands.ts"
+import { AppMessage } from "../messages.ts"
+import { settingsRoute } from "../routes.ts"
+import { PaintChrome } from "../shell/chrome.ts"
+
+const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
+
+const appearance = Effect.gen(function* () {
+  const s = yield* HtmlScene.make(App, { route: settingsRoute("appearance"), now: 0 })
+  s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen: {} }))
+    .resolve(LoadAsks, AppMessage.LostAsks({ absent: true }))
+    .resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
+    .resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
+    .resolve(LoadProjects, AppMessage.LoadedProjects({ projects: [] }))
+    .resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null }))
+    .resolve(LoadModels, Component.noop)
+    .resolve(LoadProviders, Component.noop)
+    .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
+    .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
+    .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
+  if (s.pending.some((run) => run.command.name === RenderTexture.name))
+    s.resolve(RenderTexture, Component.noop)
+  s.expectMount(PaintChrome({ color: "#1b0a2c", scheme: "dark" }))
+  return s
+})
+
+describe("Settings › Appearance: a theme for an agent", () => {
+  it.effect("copies the theme JSON Schema, then says so", () =>
+    Effect.gen(function* () {
+      const s = yield* appearance
+      s.click(button("Copy theme schema")).expectExact(CopyText)
+      const args = s.pending.find((run) => run.command.name === CopyText.name)?.command.args as {
+        text: string
+      }
+      const schema = JSON.parse(args.text) as Record<string, unknown>
+      assert.strictEqual(schema.$schema, "https://json-schema.org/draft/2020-12/schema")
+      assert.strictEqual(schema.title, "Lasso theme")
+      s.resolve(CopyText, AppMessage.Answered({ text: "Copied the theme schema.", error: false }))
+      s.expect(Locator.text("Copied the theme schema.")).toExist()
+      // The box beside it holds the same schema, to copy by hand without a clipboard.
+      s.expect(HtmlLocator.role("textbox", { name: "The theme JSON Schema" })).toExist()
+    }),
+  )
+
+  it.effect("copies a theme as JSON naming the schema it meets", () =>
+    Effect.gen(function* () {
+      const s = yield* appearance
+      s.click(button("Copy theme JSON")).expectExact(CopyText)
+      const args = s.pending.find((run) => run.command.name === CopyText.name)?.command.args as {
+        text: string
+      }
+      const theme = JSON.parse(args.text) as Record<string, unknown>
+      assert.ok(String(theme.$schema).endsWith("/api/theme/schema.json"))
+      assert.strictEqual(theme.id, "execution-associates")
+      s.resolve(CopyText, AppMessage.Answered({ text: "Copied.", error: false }))
+    }),
+  )
+})

@@ -59,6 +59,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   get_access: "admin",
   get_agent_defaults: "admin",
   get_appearance: "admin",
+  get_theme_schema: "admin",
   get_changes: "admin",
   get_fleet: "admin",
   get_models: "admin",

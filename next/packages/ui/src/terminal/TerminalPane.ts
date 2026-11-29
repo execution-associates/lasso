@@ -32,7 +32,7 @@ export interface Painting {
 }
 
 const fallbackPainting: Painting = {
-  font: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+  font: '"JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
   background: "#1b0a2c",
   foreground: "#ede4eb",
   cursor: "#febe75",
@@ -116,9 +116,9 @@ export const AttachTerminal = Mount.makeStream(
               // Terminals keep 14px text, whatever the chrome's scale, until the
               // person sets theirs (Settings › Appearance › Text, applied in paint).
               fontSize: 14,
-              fontWeight: 500,
+              fontWeight: 400,
               fontWeightBold: 700,
-              lineHeight: 1.15,
+              lineHeight: 1,
               cursorBlink: true,
               scrollback: 5000,
               allowProposedApi: true,
@@ -300,9 +300,9 @@ export const AttachTerminal = Mount.makeStream(
               const text = {
                 fontFamily: painting.font,
                 fontSize: painting.size ?? 14,
-                fontWeight: painting.weight ?? 500,
+                fontWeight: painting.weight ?? 400,
                 fontWeightBold: painting.boldWeight ?? 700,
-                lineHeight: painting.lineHeight ?? 1.15,
+                lineHeight: painting.lineHeight ?? 1,
                 letterSpacing: painting.letterSpacing ?? 0,
               } as const
               let resized = false

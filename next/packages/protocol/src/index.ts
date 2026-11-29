@@ -453,3 +453,5 @@ export const Browser = Schema.Struct({
   reachable: Schema.optionalKey(Schema.Boolean),
 })
 export type Browser = typeof Browser.Type
+
+export * from "./theme.ts"
