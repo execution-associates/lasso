@@ -3,8 +3,7 @@
 A single-user cockpit for coding agents and bots, over
 [herdr-core](https://github.com/herdrdev/herdr-core): every terminal on every
 machine herdr-core reaches, the agents in them, the bots that run for you, and
-one Inbox for everything that needs you. `TASKS.md` says what is done and what
-is left.
+one Inbox for everything that needs you.
 
 ## Install
 

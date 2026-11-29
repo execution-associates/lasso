@@ -1,7 +1,7 @@
 // Shows what moving each bot from the current lasso to this one would change,
 // and changes nothing. It reads the current lasso's API and each bot's folder:
 // names only, never a secret's value. The runbook it serves is the migration
-// plan (TASKS.md links it); fitty was moved by hand along these lines.
+// plan; fitty was moved by hand along these lines.
 //
 //   bun scripts/migrate-bots.ts            # every bot
 //   bun scripts/migrate-bots.ts ragnar     # one

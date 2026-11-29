@@ -2,7 +2,7 @@
 // its answer at the boundary. Every request is same-origin (the server's
 // guard refuses cross-site ones). Functions marked OWED call an endpoint the
 // server does not have yet; they answer `absent` (a 404) until it does, and
-// the screen that asked says "not available yet". TASKS.md lists them.
+// the screen that asked says "not available yet".
 import {
   Bot,
   Changes,

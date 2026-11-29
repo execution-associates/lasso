@@ -5,3 +5,4 @@ dist
 /releases/
 /infra/.alchemy/
 /deploy.env
+/TASKS.md
