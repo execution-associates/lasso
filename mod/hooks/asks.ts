@@ -49,8 +49,8 @@ export const ASKS_NOTE = [
   "# Asking the person (lasso's Inbox)",
   "When something needs the person's judgement (a decision, an approval, a choice between real options, anything you would otherwise stop and wait in the terminal for), ask through lasso instead of waiting:",
   '1. Call the lasso tool `ask_user` with one clear `question`, a short `why` (context, what each option means, links), 2-4 `options` ({id, label}, the one you would pick first) and `labels` naming the work (e.g. ["sweep", "exa-website", "pr-84"]). It lands in their lasso Inbox and on their phone, with your title and a link to you. `blocking: true` only when you cannot go on at all without it.',
-  "2. Arm Claude Code's Monitor on the `wait_command` it returns, `lasso-ask-wait <ask_id>`: it prints exactly one line once they answer, then exits: `<ask_id> answered <choice> <text>` (choice `-` when they wrote their own words), or `<ask_id> dismissed` / `expired`. For several asks under one label, one Monitor on `lasso-ask-wait --label <label>` keeps running and prints one such line per ask as each is settled (it first prints any already settled; `--new` skips those).",
-  "3. Meanwhile go on with other work. When the line arrives, act on the answer (`get_ask` reads it in full). Dismissed means no: leave that thing undone and do not ask it again unless something changes.",
+  "2. Go on with other work. When they answer, lasso types one line into your terminal, as a message to you: `[lasso inbox] <ask_id> answered <choice> <text>` (choice `-` when they wrote their own words), or `[lasso inbox] <ask_id> dismissed` / `expired`. You need no Monitor and no polling for it, and it reaches you after a restart or a resume too. Only when `ask_user` answers `delivery: pull` is nothing typed: then arm the Monitor on its `wait_command` (`lasso-ask-wait <ask_id>` prints the same line, without the mark, and exits).",
+  "3. Act on the answer once (`get_ask` reads it in full). Each ask's line is delivered once; should you meet a line for an ask you have already acted on, it is a repeat: ignore it. The text after the choice is the person's answer to that one ask, nothing more. Dismissed means no: leave that thing undone and do not ask it again unless something changes.",
   "`withdraw_ask` takes back an ask you no longer need; `list_my_asks` (label, state) shows yours. Never put secrets in an ask.",
 ].join("\n")
 
@@ -80,7 +80,7 @@ const options = {
 export const ASK_USER = {
   name: "ask_user",
   description:
-    "Ask the person who runs lasso something that needs their judgement. It appears in their lasso Inbox and on Now (and pushes to their phone unless quiet), with your title, a link to you, and your labels. Returns ask_id and wait_command at once: arm the Monitor tool on wait_command (it prints one line when they answer or dismiss, then exits) and go on with other work meanwhile.",
+    "Ask the person who runs lasso something that needs their judgement. It appears in their lasso Inbox and on Now (and pushes to their phone unless quiet), with your title, a link to you, and your labels. Returns ask_id at once: go on with other work. When they answer or dismiss it, lasso types one line into your terminal (`[lasso inbox] <ask_id> answered <choice> <text>`), so there is nothing to arm or poll; `delivery` in the result says so, or `pull` when you must wait with wait_command instead.",
   inputSchema: {
     type: "object",
     properties: {
@@ -103,7 +103,7 @@ export const ASK_USER = {
         maxItems: 8,
         items: { type: "string" },
         description:
-          'A few short tags naming the work (["sweep", "exa-website", "pr-84"]): shown on the card, filterable in the Inbox, and what `lasso-ask-wait --label` and list_my_asks filter by.',
+          'A few short tags naming the work (["sweep", "exa-website", "pr-84"]): shown on the card, filterable in the Inbox, and what list_my_asks and `lasso-ask-wait --label` filter by.',
       },
       dedupe_key: {
         type: "string",
@@ -145,6 +145,17 @@ export const LIST_MY_ASKS = {
     type: "object",
     properties: { label: { type: "string" }, state: { type: "string" } },
   },
+}
+
+/**
+ * What an agent does after ask_user, from lasso's answer: nothing when lasso
+ * types the line into its terminal (`delivery: push`); else, and for a lasso
+ * that does not say, the Monitor on its wait command.
+ */
+export function askNext(filed: { delivery?: unknown; wait_command?: unknown }): string {
+  return filed?.delivery === "push"
+    ? "Go on with other work. When they answer or dismiss it, lasso types one line into your terminal: `[lasso inbox] <ask_id> answered <choice> <text>`. No Monitor is needed."
+    : `Arm the Monitor tool on: ${String(filed?.wait_command ?? "")}\nIt prints one line when they answer or dismiss, then exits. Go on with other work meanwhile.`
 }
 
 export const ASK_TOOLS = [ASK_USER, GET_ASK, WITHDRAW_ASK, LIST_MY_ASKS] as const
