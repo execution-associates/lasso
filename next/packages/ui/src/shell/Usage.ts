@@ -277,16 +277,21 @@ export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
 export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
   h.footer
     .class(
-      "usage flex h-footer flex-none items-center gap-6 border-t border-line bg-plate-deep px-page",
+      // Three columns, the two outer ones equal: the usage sits in the true middle
+      // however wide the end's buttons are.
+      "usage usage-grid grid h-footer flex-none items-center gap-6 border-t border-line bg-plate-deep px-page",
       "font-mono text-11 uppercase tracking-label whitespace-nowrap text-muted max-md:hidden",
     )
     .attr("aria-label", "Usage")
     .children(
-      h.div.class("usage-metrics flex min-w-0 flex-1 items-center gap-6 max-lg:gap-4").children(
-        // Claude Code's quotas, then the API's credits; a server that cannot read them shows a dash.
-        ...providers(model).map((one) => Provider(h, one, model.now, model.tip)),
-      ),
-      h.div.class("usage-end flex flex-none items-center gap-4").children(
+      h.span.attr("aria-hidden", "true"),
+      h.div
+        .class("usage-metrics flex min-w-0 items-center justify-center gap-6 max-lg:gap-4")
+        .children(
+          // Claude Code's quotas, then the API's credits; a server that cannot read them shows a dash.
+          ...providers(model).map((one) => Provider(h, one, model.now, model.tip)),
+        ),
+      h.div.class("usage-end flex items-center justify-end gap-4").children(
         model.world.fleetLoaded &&
           !model.world.connected &&
           h.span

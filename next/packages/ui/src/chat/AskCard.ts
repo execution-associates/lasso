@@ -238,7 +238,7 @@ export const AskCard = Html.component({
         .class("ask-dropped flex min-w-0 flex-wrap items-baseline gap-2 text-13 text-muted")
         .attr("role", "status")
         .children(
-          "Dropped.",
+          "Dismissed.",
           Button(h, { kind: "link", label: "Undo", hook: "ask-undo" })
             .disabled(model.busy)
             .on("click", AskCardMessage.ClickedUndo()),
@@ -362,9 +362,9 @@ export const AskCard = Html.component({
               ),
           Button(h, {
             kind: "link",
-            label: "Drop",
+            label: "Dismiss",
             hook: "ask-drop ml-auto",
-            ariaLabel: `Drop ${ask.bot}'s question`,
+            ariaLabel: `Dismiss ${ask.bot}'s question`,
           })
             .disabled(model.busy)
             .on("click", AskCardMessage.ClickedDrop()),

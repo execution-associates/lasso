@@ -446,6 +446,11 @@ select.field {
 }
 
 @layer components {
+  /* The footer's three columns, the outer two equal, so the usage is centred. */
+  .usage-grid {
+    grid-template-columns: 1fr auto 1fr;
+  }
+
   /* A status mark: an 8px square, its colour and motion from data-kind. */
   .mark {
     position: relative;

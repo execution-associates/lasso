@@ -872,7 +872,7 @@ export const App = Html.component({
       return $.set(
         notice(
           { ...model, answeredAsks: { ...model.answeredAsks, [askId]: true } },
-          `Dropped ${ask.bot}'s question.`,
+          `Dismissed ${ask.bot}'s question.`,
           // A relayed approval has nothing to undo: chat tells nobody of it.
           ask.category === "permission" ? {} : { reopen: askId },
         ),
