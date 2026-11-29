@@ -348,3 +348,43 @@ export const ompArgv = (launch: OmpLaunch): ReadonlyArray<string> => {
   if (launch.prompt !== "") argv.push("--", launch.prompt)
   return argv
 }
+
+/** One model omp can run on a machine, as the new-agent dialog lists it. */
+export interface OmpCatalogModel {
+  /** What `omp --model` takes. */
+  readonly selector: string
+  readonly name: string
+  readonly provider: string
+  /** Tokens; 0 when omp does not say. */
+  readonly contextWindow: number
+}
+
+/**
+ * `omp models --json` ({"models": […]}) as the dialog's rows: the chat models
+ * that have a selector, in omp's own order (grouped by provider). Throws when
+ * what omp printed is not that.
+ */
+export const parseOmpCatalog = (text: string): ReadonlyArray<OmpCatalogModel> => {
+  let doc: unknown
+  try {
+    doc = JSON.parse(text)
+  } catch {
+    throw new Error("omp models --json did not print JSON (is this omp too old for --json?)")
+  }
+  const models = (doc as { readonly models?: unknown } | null)?.models
+  if (!Array.isArray(models)) throw new Error("omp models --json listed no models")
+  const textOf = (value: unknown) => (typeof value === "string" ? value : "")
+  return models.flatMap((one: Record<string, unknown> | null) => {
+    const selector = textOf(one?.selector)
+    const kind = textOf(one?.kind)
+    if (selector === "" || (kind !== "" && kind !== "chat")) return []
+    return [
+      {
+        selector,
+        name: textOf(one?.name),
+        provider: textOf(one?.provider),
+        contextWindow: typeof one?.contextWindow === "number" ? one.contextWindow : 0,
+      },
+    ]
+  })
+}

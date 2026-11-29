@@ -154,6 +154,29 @@ export const loadHarnesses = (machine: string) =>
     machine === "" ? "/api/harnesses" : `/api/harnesses?machine=${encodeURIComponent(machine)}`,
   )
 
+const ompModelsOf = Schema.decodeUnknownSync(
+  Schema.Struct({
+    models: Schema.Array(
+      Schema.Struct({
+        selector: Schema.String,
+        name: Schema.String,
+        provider: Schema.String,
+        contextWindow: Schema.Number,
+      }),
+    ),
+    /** Why omp's list could not be read; models is then empty. */
+    error: Schema.optionalKey(Schema.String),
+  }),
+)
+/** Every model a machine's omp can run ("" is this machine); `refresh` reads it again there. */
+export const loadOmpModels = (machine: string, refresh: boolean) => {
+  const query = new URLSearchParams({
+    ...(machine === "" ? {} : { machine }),
+    ...(refresh ? { refresh: "true" } : {}),
+  }).toString()
+  return read(ompModelsOf)("GET", query === "" ? "/api/omp-models" : `/api/omp-models?${query}`)
+}
+
 export const loadProjects = () => read((body) => projectsOf(body).projects)("GET", "/api/projects")
 
 export const loadModels = () => read(Schema.decodeUnknownSync(ModelSettings))("GET", "/api/models")
