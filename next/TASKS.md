@@ -11,7 +11,8 @@ The work lives in one repository:
 
 Everything the owner has asked for that is not finished, with where it stands. A request goes here the moment it is made, and moves to its section below once it is done and verified live.
 
-- [ ] The new-agent form follows the current lasso's (NewDialog.tsx) as the spec: AI agent | Model | Thinking effort in one row for every harness (Claude Code included: --model and --effort), Machine beside Advanced at the foot, and Model profile under Advanced
+- [x] The new-agent form follows the current lasso's (NewDialog.tsx) as the spec: AI agent | Model | Thinking effort in one row for every harness (Claude Code included: --model and --effort), Machine beside Advanced at the foot, and Model profile under Advanced
+- [ ] The new-agent form's Advanced still lacks what today's lasso has there: Start in plan mode (Claude Code), auto-title on/off, extra CLI args, attachments
 - [x] Phone: the usage bar under a chat's header fits the width (it cut off at API credits): short labels, narrow bars, spread evenly; seen at 375 and 390
 - [x] A bot's Threads panel ends with a swipeable carousel of that bot's open asks (as the inbox's), answerable there
 - [~] omp agents have a Chat: lasso finds the omp process's session (`~/.omp/agent/sessions/<bucket>/<stamp>_<id>.jsonl`, the file it holds open, else its folder's newest since it started, as orca does) and reads its records as Claude Code's (`omp-transcript.ts`), so the chat renders turns, thinking and tool calls unchanged; messages and Esc go through the terminal. Seen live: a real omp agent's session read through lasso as its prompt, a Bash call with its output and the reply, and the UI's chat parser turned those into the same events a Claude agent's give; the page itself not yet seen past "Reading the session…" in a screenshot
