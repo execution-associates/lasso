@@ -43,6 +43,19 @@ export const LoadBots = Command.make("app/LoadBots", {}, () =>
   }),
 )
 
+/** Keeps the order the person put the bots in, on the server, so every device lists them so. */
+export const SaveBotOrder = Command.make(
+  "app/SaveBotOrder",
+  { args: { names: Schema.Array(Schema.String) } },
+  ({ names }) =>
+    Effect.promise(async () => {
+      const read = await client.reorderBots(names)
+      return read.ok
+        ? AppMessage.SavedBotOrder({ bots: read.value })
+        : AppMessage.FailedBotOrder({ reason: read.reason })
+    }),
+)
+
 export const LoadParked = Command.make("app/LoadParked", {}, () =>
   Effect.promise(async () => {
     const read = await client.loadParked()

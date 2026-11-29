@@ -48,6 +48,8 @@ export function openStore(path?: string): Database {
     "profile TEXT",
     "channels TEXT NOT NULL DEFAULT '[]'",
     "shell_hosts TEXT NOT NULL DEFAULT '[]'",
+    // Where the person put it in the list (reorder_bots); null for one never placed, listed after.
+    "position INTEGER",
   ]) {
     try {
       db.exec(`ALTER TABLE bots ADD COLUMN ${column}`)

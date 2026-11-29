@@ -886,6 +886,44 @@ test("bots, their environment and their MCP servers, the same over /api and MCP"
   expect((await http("GET", "bots/jess")).status).toBe(404)
 })
 
+test("bots are listed in the order reorder_bots stored, the same over /api and MCP", async () => {
+  const { http, tool } = world()
+  const folder = mkdtempSync(join(tmpdir(), "lasso-actions-order-"))
+  dirs.push(folder)
+  for (const name of ["ada", "bea", "cy", "dee"]) {
+    await tool("create_bot", { name, folder, autostart: false })
+  }
+  const names = async () =>
+    ((await http("GET", "bots")).json.bots as Array<{ name: string }>).map((bot) => bot.name)
+  // Never placed: by name.
+  expect(await names()).toEqual(["ada", "bea", "cy", "dee"])
+  // The names given first, in that order; the ones left out after, as they were.
+  const moved = await http("PUT", "bot-order", { names: ["cy", "ada"] })
+  expect(moved.status).toBe(200)
+  expect((moved.json.bots as Array<{ name: string }>).map((bot) => bot.name)).toEqual([
+    "cy",
+    "ada",
+    "bea",
+    "dee",
+  ])
+  expect(await names()).toEqual(["cy", "ada", "bea", "dee"])
+  // The tool is the same action.
+  expect((await tool("reorder_bots", { names: ["dee", "cy", "bea", "ada"] })).error).toBe(false)
+  expect(await names()).toEqual(["dee", "cy", "bea", "ada"])
+  // One made since goes after the ones placed.
+  await tool("create_bot", { name: "abe", folder, autostart: false })
+  expect(await names()).toEqual(["dee", "cy", "bea", "ada", "abe"])
+  // A name that is no bot is refused, and nothing moves.
+  const refused = await http("PUT", "bot-order", { names: ["ada", "ghost"] })
+  expect(refused.status).toBe(404)
+  expect(refused.json.error).toContain("ghost")
+  expect((await tool("reorder_bots", { names: ["ghost"] })).error).toBe(true)
+  expect(await names()).toEqual(["dee", "cy", "bea", "ada", "abe"])
+  // Saving a bot's settings keeps its place.
+  await http("PATCH", "bots/ada", { model: "opus" })
+  expect(await names()).toEqual(["dee", "cy", "bea", "ada", "abe"])
+})
+
 test("a bot elsewhere has its store and .mcp.json driven there, through herdr-core", async () => {
   const { tool, calls } = world()
   const folder = mkdtempSync(join(tmpdir(), "lasso-actions-far-"))

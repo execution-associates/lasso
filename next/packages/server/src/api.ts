@@ -1324,6 +1324,19 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: () => ({ bots: bots.list() }),
     }),
     action({
+      name: "reorder_bots",
+      description:
+        "Set the order lasso lists bots in (the sidebar, the Bots page, every device): the names given first, in that order, then every bot left out, in the order it had. A name that is no bot is refused and nothing changes. Returns the bots in their new order.",
+      method: "PUT",
+      path: "bot-order",
+      input: S.Struct({ names: S.Array(S.String) }),
+      run: ({ names }) => {
+        if (names.length > 500) throw new ActionError("at most 500 names")
+        bots.reorder(names)
+        return { bots: bots.list() }
+      },
+    }),
+    action({
       name: "get_bot",
       description:
         "One bot, as list_bots shows it: its settings, including `channels`, every server its launch passes to Claude Code as a channel (servers that push messages into its session: lasso-chat, WhatsApp, mail…), while every other server of its .mcp.json only offers tools. list_bot_connections sorts its servers into channels and tool servers, with whether each runs now.",
