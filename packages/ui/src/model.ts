@@ -5,6 +5,7 @@ import { builtInThemes, Texture, ThemeDef } from "./domain/themes.ts"
 import { World } from "./domain/world.ts"
 import { AppRoute } from "./routes.ts"
 import { MenuAt } from "./shell/Menu.ts"
+import { DraftFile } from "./now/answerFiles.ts"
 import { AgentDefaultsChange } from "./client.ts"
 
 /**
@@ -124,6 +125,8 @@ export const AppModel = Schema.Struct({
   pinRev: Schema.Number,
   /** Unsent text, by field: `answer:<id>:<q>`, `ask:<id>`. */
   drafts: Schema.Record(Schema.String, Schema.String),
+  /** Files pasted into a draft, by the same key: what its "[Image 1]" stands for. */
+  draftFiles: Schema.Record(Schema.String, Schema.Array(DraftFile)),
   /** Chat or Terminal, per agent: what its page shows. */
   agentView: Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
   /** Open disclosures in a chat (thinking, tool calls, runs, tasks, the todo dock), by `<agent>:<event>`. */
@@ -311,6 +314,10 @@ export const AppModel = Schema.Struct({
 export type AppModel = typeof AppModel.Type
 
 export const draftOf = (model: AppModel, key: string): string => model.drafts[key] ?? ""
+
+/** The files pasted into a draft. */
+export const draftFilesOf = (model: AppModel, key: string): ReadonlyArray<DraftFile> =>
+  model.draftFiles[key] ?? []
 
 export const allThemes = (model: AppModel): ReadonlyArray<ThemeDef> => [
   ...builtInThemes,

@@ -1,4 +1,5 @@
 import { Component } from "@effect/ui"
+import { AnswerPastes } from "./answerFiles.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
@@ -89,6 +90,7 @@ const scene = () =>
       if (s.pending.some((run) => run.command.name === command.name))
         s.resolve(command, Component.noop)
     s.expectMount(PaintChrome({ color: "#1b0a2c", scheme: "dark" }))
+    s.expectMount(AnswerPastes({}))
     return s
   })
 

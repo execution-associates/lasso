@@ -1,4 +1,5 @@
 import { Component } from "@effect/ui"
+import { AnswerPastes } from "../now/answerFiles.ts"
 import { PaintChrome } from "./chrome.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
@@ -71,6 +72,7 @@ const scene = (asks = examples, route = nowRoute) =>
         s.resolve(command, Component.noop)
     // The page root painted in the theme (the iOS status bar strip).
     s.expectMount(PaintChrome({ color: "#1b0a2c", scheme: "dark" }))
+    s.expectMount(AnswerPastes({}))
     return s
   })
 

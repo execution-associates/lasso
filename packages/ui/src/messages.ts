@@ -15,6 +15,7 @@ import { ThemeDef } from "./domain/themes.ts"
 import { UsageProvider } from "./domain/world.ts"
 import { Appearance, ChatFile } from "./model.ts"
 import { AppRoute } from "./routes.ts"
+import { AnswerFileEvent } from "./now/answerFiles.ts"
 
 const SeenMarks = Schema.Record(Schema.String, Schema.Number)
 const Kind = Schema.Literals(["git", "scratch", "terminal"])
@@ -316,6 +317,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   FocusedPane: { address: Schema.String },
   PressedExpand: {},
   UpdatedDraft: { key: Schema.String, value: Schema.String },
+  /** A file pasted or dropped into a draft: starting to go, landed, or refused. */
+  PastedAnswerFile: { key: Schema.String, event: AnswerFileEvent },
   PickedFile: { id: Schema.String, path: Schema.String },
   ToggledQuiet: {},
   ToggledDoneAll: {},

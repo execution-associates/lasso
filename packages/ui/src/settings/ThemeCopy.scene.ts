@@ -1,4 +1,5 @@
 import { Component } from "@effect/ui"
+import { AnswerPastes } from "../now/answerFiles.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
@@ -41,6 +42,7 @@ const appearance = Effect.gen(function* () {
   if (s.pending.some((run) => run.command.name === RenderTexture.name))
     s.resolve(RenderTexture, Component.noop)
   s.expectMount(PaintChrome({ color: "#1b0a2c", scheme: "dark" }))
+  s.expectMount(AnswerPastes({}))
   return s
 })
 

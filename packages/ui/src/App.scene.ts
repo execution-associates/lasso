@@ -1,4 +1,5 @@
 import { AwayFromLatest, ChatAttach, NearTop } from "./agent/Chat.ts"
+import { AnswerPastes } from "./now/answerFiles.ts"
 import { FocusAndSelect } from "./ui/HeaderBar.ts"
 import { Component, Router } from "@effect/ui"
 import { Dialog, Menu, MenuEvents } from "@effect/ui-kit"
@@ -74,6 +75,7 @@ const scene = (route = nowRoute, bots: ReadonlyArray<Bot> = []) =>
       s.resolve(RenderTexture, Component.noop)
     // The page root painted in the theme (the iOS status bar strip).
     s.expectMount(PaintChrome({ color: "#1b0a2c", scheme: "dark" }))
+    s.expectMount(AnswerPastes({}))
     return s
   })
 

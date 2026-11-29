@@ -35,7 +35,7 @@ mkdir -p "$HOME/.local/bin"
 ln -sf "$dest/lasso-ask-wait" "$HOME/.local/bin/lasso-ask-wait"
 # The mod lasso hands a session it starts (--plugin-dir) where the person has not
 # installed it as a plugin. LASSO_MOD_DIR in the unit's environment names it.
-rsync -a --delete --exclude .claude-plugin/types --exclude .claude-plugin/marketplace.json mod/ "$dest/mod/"
+rsync -a --delete --exclude .claude-plugin/types mod/ "$dest/mod/"
 sudo systemctl restart lasso-next
 sleep 1
 systemctl is-active lasso-next
