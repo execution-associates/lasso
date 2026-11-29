@@ -28,6 +28,7 @@ const Figure = (h: Html.H<AppMessage>, n: number) =>
   h.b.class("font-mono font-bold tabular text-strong").children(String(n))
 import { panelClass } from "../ui/Panel.ts"
 import { Kicker } from "../ui/Kicker.ts"
+import { BotGrid } from "./BotGrid.ts"
 import { AgentCard, AskCard, BotDownCard } from "./Cards.ts"
 
 /**
@@ -216,6 +217,8 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
                   : AskCard(h, model, one.ask, true, index === focus, index),
             ),
           ),
+      // The bots, under what needs the person and above the lists.
+      BotGrid(h, model),
       done.length > 0 &&
         ListPanel(h, {
           label: "Done since you looked",
