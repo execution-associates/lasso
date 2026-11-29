@@ -129,7 +129,12 @@ export const saveKinds = (id: string, kinds: Readonly<Record<string, boolean>>) 
 export const removeDevice = (id: string) => ignored("DELETE", `/api/push/devices/${segment(id)}`)
 
 /** OWED: `POST /api/push/devices/:id/test`, no body: a test notification to that device. Answers anything. */
-export const testDevice = (id: string) => ignored("POST", `/api/push/devices/${segment(id)}/test`)
+/** Sends one device a test; how many push services took it (0 or 1). */
+export const testDevice = (id: string) =>
+  send((body) => Schema.decodeUnknownSync(Schema.Struct({ sent: Schema.Number }))(body).sent)(
+    "POST",
+    `/api/push/devices/${segment(id)}/test`,
+  )
 
 // ------------------------------------------------------------------ naming
 

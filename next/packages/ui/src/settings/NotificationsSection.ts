@@ -72,7 +72,14 @@ export const TestDevice = Command.make(
   ({ id, name }) =>
     Effect.promise(async () => {
       const answer = await testDevice(id)
-      return M.CompletedTest({ name, reason: answer.ok ? null : answer.reason })
+      return M.CompletedTest({
+        name,
+        reason: !answer.ok
+          ? answer.reason
+          : answer.value === 0
+            ? "the push service did not take it; turn notifications off and on again on that device"
+            : null,
+      })
     }),
 )
 
@@ -250,7 +257,12 @@ export const NotificationsSection = Html.component({
     },
     CompletedTest: ($, { name, reason }) =>
       reason === null
-        ? $.emit(SettingsSectionEvents.Noticed({ text: `Sent a test notification to ${name}.` }))
+        ? $.emit(
+            SettingsSectionEvents.Noticed({
+              // Taken by the push service is not shown: the system can still hide it.
+              text: `Sent a test notification to ${name}. If nothing appears, check your system's notification settings for that browser (and Focus or Do Not Disturb).`,
+            }),
+          )
         : $.evolve({ error: reason }),
     ClickedTurnOn: ($) => {
       const key = $.model.push?.public_key
