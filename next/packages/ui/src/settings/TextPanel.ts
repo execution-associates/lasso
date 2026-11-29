@@ -85,7 +85,7 @@ export const TextPanel = (h: Html.H<AppMessage>, model: AppModel) => {
   const theme = activeTheme(model)
   const text = model.appearance.text
   const chat = chatTextOf(text, theme.fonts.sans)
-  const terminal = terminalTextOf(text, theme.fonts.mono)
+  const terminal = terminalTextOf(text, theme.fonts.mono, theme.terminal)
   return Panel(
     h,
     {

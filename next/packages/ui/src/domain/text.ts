@@ -108,9 +108,24 @@ export const chatTextOf = (text: TextSettings | undefined, themeSans: string) =>
  * Font, as today's lasso has it, then the theme's mono; a face the person picks
  * keeps the Nerd Font right behind it, so a TUI's icons never turn into boxes.
  */
-export const terminalTextOf = (text: TextSettings | undefined, themeMono: string) => {
-  const t = { ...terminalDefaults, ...text?.terminal }
+export const terminalTextOf = (
+  text: TextSettings | undefined,
+  themeMono: string,
+  /** What the theme sets for its terminals; the person's own settings win over it. */
+  theme?: {
+    readonly font?: string
+    readonly size?: number
+    readonly weight?: number
+    readonly boldWeight?: number
+    readonly lineHeight?: number
+    readonly letterSpacing?: number
+  },
+) => {
+  const { font: themeFont, ...themeMetrics } = theme ?? {}
+  const t = { ...terminalDefaults, ...themeMetrics, ...text?.terminal }
   const chosen = monoStack(t.font)
+  // A theme's own face is used exactly as it gives it, unless the person picked one.
+  if (chosen === undefined && themeFont !== undefined) return { ...t, family: themeFont }
   if (chosen === undefined) return { ...t, family: `${nerdFont}, ${themeMono}` }
   const [first, ...rest] = chosen.split(", ")
   return { ...t, family: [first, nerdFont, ...rest].join(", ") }

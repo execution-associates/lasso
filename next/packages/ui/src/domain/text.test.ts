@@ -37,3 +37,14 @@ describe("text settings", () => {
     })
   })
 })
+
+describe("a theme's own terminal text", () => {
+  it("sets the terminals as the legacy theme was, and the person's settings still win", () => {
+    const legacy = builtInThemes.find((one) => one.id === "execution-associates-legacy")!
+    const t = terminalTextOf(undefined, legacy.fonts.mono, legacy.terminal)
+    expect(t.family).toBe('"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace')
+    expect([t.weight, t.lineHeight]).toEqual([500, 1.15])
+    const mine = terminalTextOf({ terminal: { weight: 600 } }, legacy.fonts.mono, legacy.terminal)
+    expect([mine.weight, mine.lineHeight]).toEqual([600, 1.15])
+  })
+})
