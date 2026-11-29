@@ -344,6 +344,15 @@ export const urgencyOf = (terminal: Terminal, seen: Seen): number => {
   return 3
 }
 
+/**
+ * The mark a row shows, matching where the priority order puts it: a finished
+ * turn the person has looked at reads as idle, as it ranks.
+ */
+export const markOf = (terminal: Terminal, seen: Seen): ReturnType<typeof attention> => {
+  const kind = attention(terminal)
+  return kind === "done" && seen[terminal.address] === terminal.turn ? "quiet" : kind
+}
+
 /** The agents flat, by urgency, then the most recent activity first. */
 export const byPriority = (
   terminals: ReadonlyArray<Terminal>,
