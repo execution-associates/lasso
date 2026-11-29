@@ -6,7 +6,9 @@
 #   /etc/systemd/system/lasso-next-release.path    watches <drop>/current
 #   /etc/systemd/system/lasso-next-release.service runs the installer
 #
-#   sudo deploy/host/install-host.sh [--drop DIR] [--user NAME] [--no-enable]
+#   /etc/systemd/system/lasso-next.service         lasso itself, with --service only
+#
+#   sudo deploy/host/install-host.sh [--drop DIR] [--user NAME] [--no-enable] [--service]
 #   sudo deploy/host/install-host.sh --uninstall
 #
 # The drop folder defaults to ~/.local/share/lasso-next-drop of the release
@@ -24,6 +26,7 @@ drop=
 user=${SUDO_USER:-}
 enable=1
 uninstall=0
+service=0
 while [ $# -gt 0 ]; do
   case $1 in
     --drop)
@@ -35,6 +38,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     --no-enable) enable=0 ;;
+    --service) service=1 ;;
     --uninstall) uninstall=1 ;;
     *)
       echo "unknown argument: $1" >&2
@@ -89,7 +93,17 @@ mv /etc/lasso-next-release.conf.new /etc/lasso-next-release.conf
 sed "s|@DROP@|$drop|g" "$here/lasso-next-release.path.in" >"$units/lasso-next-release.path"
 install -o root -g root -m 644 "$here/lasso-next-release.service" "$units/lasso-next-release.service"
 chmod 644 "$units/lasso-next-release.path"
-systemd-analyze verify "$units/lasso-next-release.path" "$units/lasso-next-release.service"
+verify=("$units/lasso-next-release.path" "$units/lasso-next-release.service")
+if [ "$service" = 1 ]; then
+  # lasso itself. Its settings stay in /etc/lasso-next.env, which this never writes.
+  uid=$(id -u "$user")
+  sed -e "s|@USER@|$user|g" -e "s|@HOME@|$home|g" -e "s|@UID@|$uid|g" \
+    "$here/lasso-next.service.in" >"$units/lasso-next.service.new"
+  chmod 644 "$units/lasso-next.service.new"
+  mv "$units/lasso-next.service.new" "$units/lasso-next.service"
+  verify+=("$units/lasso-next.service")
+fi
+systemd-analyze verify "${verify[@]}"
 systemctl daemon-reload
 if [ "$enable" = 1 ]; then
   systemctl enable --now lasso-next-release.path
