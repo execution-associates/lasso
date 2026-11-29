@@ -459,10 +459,20 @@ async function askCall(
   path: string,
   body?: unknown,
 ): Promise<{ status: number; text: string; json: any }> {
+  // LASSO_ASKS_QUIET=1: every ask this session files goes without a push (tests, a session the person watches).
+  const quiet = ((await $.env.get("LASSO_ASKS_QUIET").catch(() => "")) || "").trim() === "1"
+  const sent =
+    quiet &&
+    method === "POST" &&
+    path === "/api/agent-asks/mine" &&
+    body &&
+    typeof body === "object"
+      ? { ...(body as Record<string, unknown>), quiet: true }
+      : body
   const r = await $.http.fetch(`${await lassoUrl($)}${path}`, {
     method,
     headers: await askHeaders($),
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(sent === undefined ? {} : { body: JSON.stringify(sent) }),
   })
   let json: any = null
   try {

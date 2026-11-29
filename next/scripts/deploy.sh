@@ -34,7 +34,19 @@ install -m 755 scripts/lasso-ask-wait "$dest/lasso-ask-wait"
 mkdir -p "$HOME/.local/bin"
 ln -sf "$dest/lasso-ask-wait" "$HOME/.local/bin/lasso-ask-wait"
 # The mod bots are launched with. LASSO_MOD_DIR in the unit's environment names it.
-rsync -a --delete --exclude .claude-plugin/types mod/ "$dest/mod/"
+rsync -a --delete --exclude .claude-plugin/types --exclude .claude-plugin/marketplace.json mod/ "$dest/mod/"
+# The same folder as a marketplace of one plugin, `lasso@lasso-next`, which Claude Code
+# reads in place: installed at user scope (claude plugin marketplace add "$dest/mod";
+# claude plugin install lasso@lasso-next), every session on this machine has the mod,
+# this deploy's copy, and lasso stops handing it --plugin-dir.
+cat >"$dest/mod/.claude-plugin/marketplace.json" <<'JSON'
+{
+  "name": "lasso-next",
+  "owner": { "name": "Execution Associates" },
+  "description": "lasso's mod, as this machine's lasso-next deployed it",
+  "plugins": [{ "name": "lasso", "source": "./" }]
+}
+JSON
 sudo systemctl restart lasso-next
 sleep 1
 systemctl is-active lasso-next
