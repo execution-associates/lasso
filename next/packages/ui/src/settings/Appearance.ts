@@ -200,7 +200,7 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
       },
       h.div.class("theme-cards grid grid-cols-3 gap-3 @max-dialog/panel:grid-cols-2").children(
         themes.map((theme) => {
-          const on = theme.id === card.id
+          const shown = theme.id === card.id
           const used = [
             a.light === theme.id ? "light" : "",
             a.dark === theme.id ? "dark" : "",
@@ -209,10 +209,16 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
             .key(theme.id)
             .class(
               "theme-card flex min-w-0 flex-col gap-2 border p-2 text-left cursor-pointer",
-              on ? "theme-card-on border-accent" : "border-faint hover:border-outline",
+              // In use: the accent border. The one shown below, if another: a stronger edge.
+              used.length > 0
+                ? "theme-card-on border-accent"
+                : shown
+                  ? "border-outline"
+                  : "border-faint hover:border-outline",
             )
             .attr("type", "button")
-            .attr("aria-pressed", on ? "true" : "false")
+            .attr("aria-pressed", used.length > 0 ? "true" : "false")
+            .attr("title", `Use ${theme.name} for ${theme.scheme}`)
             .on("click", AppMessage.SelectedThemeCard({ id: theme.id }))
             .children(
               Preview(h, model, theme),
@@ -220,8 +226,16 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
                 .class("flex min-w-0 flex-col")
                 .children(
                   h.span
-                    .class("theme-card-name truncate-1 text-13 font-medium text-strong")
-                    .children(theme.name),
+                    .class("flex min-w-0 items-center gap-2")
+                    .children(
+                      h.span
+                        .class("theme-card-name truncate-1 text-13 font-medium text-strong")
+                        .children(theme.name),
+                      used.length > 0 &&
+                        h.span
+                          .class("theme-card-use flex-none text-11 font-medium text-accent")
+                          .children("In use"),
+                    ),
                   h.span
                     .class("theme-card-meta text-12 text-muted")
                     .children(
@@ -256,10 +270,6 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
         title: card.name,
         hook: "setup-section theme-detail",
         actions: [
-          Button(h, { kind: "link", label: `Use for ${card.scheme}` }).on(
-            "click",
-            AppMessage.PickedSchemeTheme({ scheme: card.scheme, id: card.id }),
-          ),
           Button(h, { kind: "link", label: "Duplicate and edit" }).on(
             "click",
             AppMessage.DuplicatedTheme({ id: card.id }),

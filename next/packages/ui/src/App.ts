@@ -2313,8 +2313,27 @@ export const App = Html.component({
         const draw = retexture(next)
         return draw ? $.set(next).run(draw) : $.set(next)
       }
-      case "SelectedThemeCard":
-        return $.set({ ...model, themeCard: message.id })
+      // A card's click puts that theme in use for its scheme. A mode fixed to the
+      // other scheme follows it, so the click changes the screen; System stays
+      // System, and the notice says when the theme shows.
+      case "SelectedThemeCard": {
+        const theme = themeById(model, message.id)
+        const scheme = theme.scheme
+        const a = model.appearance
+        const mode = a.mode !== "system" && a.mode !== scheme ? scheme : a.mode
+        const appearance =
+          scheme === "light" ? { ...a, light: theme.id, mode } : { ...a, dark: theme.id, mode }
+        const shown = mode === "system" ? (model.systemDark ? "dark" : "light") : mode
+        const next = { ...model, themeCard: theme.id, appearance }
+        return restyle(
+          notice(
+            next,
+            shown === scheme
+              ? `${theme.name} is in use.`
+              : `${theme.name} is in use whenever this device is ${scheme}.`,
+          ),
+        )
+      }
       case "DuplicatedTheme": {
         const source = themeById(model, message.id)
         const taken = allThemes(model).map((theme) => theme.id)
