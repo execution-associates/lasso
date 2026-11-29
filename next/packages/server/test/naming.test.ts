@@ -85,7 +85,13 @@ const kept = () => ({
 
 const namer = (more: Partial<NamerDeps> = {}) => {
   const store = openStore(":memory:")
-  return new Namer({ store, askClaude: claudeAsker(fakeClaude, 5_000, "haiku"), ...more })
+  // Only claude, faked: a test never runs a real CLI on this machine.
+  return new Namer({
+    store,
+    askClaude: claudeAsker(fakeClaude, 5_000, "haiku"),
+    chain: ["claude"],
+    ...more,
+  })
 }
 
 // ---- pure parts --------------------------------------------------------------------------
@@ -123,21 +129,35 @@ test("the endpoint names first, as an OpenAI-compatible chat completion", async 
   expect(asked[0]?.text).toContain("Do NOT attempt the task")
 })
 
-test("a pool model is asked through the gateway first, ahead of an endpoint, and refused when it is no model id", async () => {
+test("after the endpoint, the CLIs are asked in today's lasso's order until one answers", async () => {
   const asked: Array<string> = []
   const n = namer({
-    askPool: async (model) => {
-      asked.push(model)
-      return "Name from the pool"
+    chain: ["claude", "codex", "opencode", "omp", "pi"],
+    askClaude: async () => {
+      asked.push("claude")
+      throw new Error("not logged in")
+    },
+    askCli: async (cli) => {
+      asked.push(cli)
+      if (cli === "codex") throw new Error("not installed")
+      return "Name from opencode"
     },
   })
-  n.save({ ...defaultNaming, model: "refuseless/glm-5.3", llm: kept() })
-  expect(await n.name("name this", 60)).toMatchObject({
-    title: "Name from the pool",
-    source: "model",
+  expect(await n.nameAgent("name this")).toMatchObject({
+    title: "Name from opencode",
+    source: "opencode",
   })
-  expect(asked).toEqual(["refuseless/glm-5.3"])
-  expect(() => n.save({ ...defaultNaming, model: "no slash" })).toThrow()
+  expect(asked).toEqual(["claude", "codex", "opencode"])
+})
+
+test("an endpoint with no model yet is kept as a draft and skipped; an empty key sends none", async () => {
+  const n = namer()
+  const saved = n.save({ ...defaultNaming, llm: { ...kept(), model: "", key: "" } })
+  expect(saved.llm).toEqual({ baseUrl: kept().baseUrl, model: "", key: "" })
+  expect(await n.nameAgent("make deploy fail when alchemy wants approval")).toMatchObject({
+    source: "claude",
+  })
+  expect(() => n.save({ ...defaultNaming, llm: { ...kept(), key: "sk-literal key" } })).toThrow()
 })
 
 test("claude is asked when there is no model, with no tools, no MCP and the instruction on stdin", async () => {
