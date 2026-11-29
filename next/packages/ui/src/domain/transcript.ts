@@ -64,6 +64,8 @@ export type ChatEvent = typeof ChatEvent.Type
 export const TranscriptPage = Schema.Struct({
   records: Schema.Array(Schema.Unknown),
   cursor: Schema.String,
+  /** For a tail or a backward read: where the page before it ends; null at the first record. */
+  older: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
 export type TranscriptPage = typeof TranscriptPage.Type
 

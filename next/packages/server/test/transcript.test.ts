@@ -218,3 +218,39 @@ test("a bot's claude under a wrapper (fnox) is found through its claude child", 
   expect(asked).toEqual([["pgrep", "-P", "42", "-x", "claude"]])
   expect(session?.id).toBe("s-bot")
 })
+
+test("a chat opens on the newest page at once and reads back page by page to the first record", async () => {
+  const lines = Array.from({ length: 450 }, (_, at) =>
+    JSON.stringify({ type: "user", n: at + 1, message: { content: `m${at + 1}` } }),
+  )
+  // The last line is still being written: no line end yet.
+  const text = `${lines.join("\n")}\n{"type":"assist`
+  const files = new Map([
+    ["/home/u/.claude/sessions/42.json", JSON.stringify({ sessionId: "s-1", cwd: "/w/x" })],
+    ["/home/u/.claude/projects/-w-x/s-1.jsonl", text],
+  ])
+  const t = new Transcripts(core(files).call, home)
+  const session = (await t.session("t1"))!
+  const numbers = (page: { records: ReadonlyArray<unknown> }) =>
+    page.records.map((one) => (one as { n: number }).n)
+
+  // The last 200 lines, less the one still being written (following picks it up).
+  const tail = await t.tail(session)
+  expect(numbers(tail)).toEqual(Array.from({ length: 199 }, (_, at) => 252 + at))
+  expect(tail.cursor).toBe("s-1:451")
+  expect(tail.older).toBe("s-1:252")
+
+  const back = await t.before(session, tail.older!)
+  expect(numbers(back)).toEqual(Array.from({ length: 200 }, (_, at) => 52 + at))
+  expect(back.older).toBe("s-1:52")
+  const first = await t.before(session, back.older!)
+  expect(numbers(first)).toEqual(Array.from({ length: 51 }, (_, at) => 1 + at))
+  expect(first.older).toBeNull()
+
+  // The forward page from the tail's cursor is the line once it is whole.
+  files.set("/home/u/.claude/projects/-w-x/s-1.jsonl", `${text}"}\n`)
+  const next = await t.page(session, tail.cursor)
+  expect(next.records).toEqual([{ type: "assist" }])
+  // Another session's cursor reads nothing back.
+  expect((await t.before(session, "other:12")).records).toEqual([])
+})

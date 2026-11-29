@@ -193,8 +193,8 @@ export const AgentView = (
               label: "Show",
               current: viewOf(model, terminal),
               items: [
-                { value: "chat", label: "Chat", keys: "⌘⇧J" },
-                { value: "terminal", label: "Terminal", keys: "⌘⇧J" },
+                { value: "chat", label: "Chat" },
+                { value: "terminal", label: "Terminal" },
               ],
             },
             onEmit: {

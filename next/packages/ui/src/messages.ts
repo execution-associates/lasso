@@ -201,8 +201,19 @@ export const AppMessage = UiSchema.TaggedEnum({
     records: Schema.Array(Schema.Unknown),
     cursor: Schema.String,
     from: Schema.String,
+    /** A first read is the newest page: where the records before it end. */
+    older: Schema.optionalKey(Schema.NullOr(Schema.String)),
   },
   LostTranscript: { address: Schema.String, absent: Schema.Boolean },
+  /** A chat scrolled to its top: read the page before what it shows. */
+  ReachedChatTop: { address: Schema.String },
+  LoadedOlderTranscript: {
+    address: Schema.String,
+    before: Schema.String,
+    records: Schema.Array(Schema.Unknown),
+    older: Schema.NullOr(Schema.String),
+    failed: Schema.Boolean,
+  },
 
   // Splits: an agent's child terminals beside it.
   ClickedSplit: { id: Schema.String },

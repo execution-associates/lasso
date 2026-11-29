@@ -21,6 +21,7 @@ import {
   LoadUiState,
   LoadSeen,
   LoadThreads,
+  LoadOlderTranscript,
   LoadTranscript,
   LoadUsage,
   MarkSeen,
@@ -371,6 +372,47 @@ describe("the app", () => {
       assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "terminal")
       s.resolve(MarkSeen, AppMessage.MarkedSeen({ terminal: "t1", turn: 1, seen: { t1: 1 } }))
       s.resolve(LoadChanges, Component.noop)
+      s.expectNone()
+    }),
+  )
+
+  it.effect("a chat opens on its newest page and reads back from its top, keeping the newest", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(working("t1")) }))
+      s.send(
+        AppMessage.LoadedTranscript({
+          address: "t1",
+          records: [{ type: "assistant", message: { content: [{ type: "text", text: "Done." }] } }],
+          cursor: "s:451",
+          from: "",
+          older: "s:252",
+        }),
+      )
+      assert.strictEqual(s.model.world.transcripts.t1?.older, "s:252")
+      s.send(AppMessage.ReachedChatTop({ address: "t1" })).expectExact(LoadOlderTranscript)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { address: "t1", before: "s:252" })
+      // While that page is on its way the chat says so, and asks for nothing more.
+      assert.strictEqual(s.model.world.transcripts.t1?.loadingOlder, true)
+      s.resolve(
+        LoadOlderTranscript,
+        AppMessage.LoadedOlderTranscript({
+          address: "t1",
+          before: "s:252",
+          records: [{ type: "user", message: { role: "user", content: "Fix it" } }],
+          older: null,
+          failed: false,
+        }),
+      )
+      const held = s.model.world.transcripts.t1!
+      assert.strictEqual(held.records.length, 2)
+      assert.deepStrictEqual(held.records[0], {
+        type: "user",
+        message: { role: "user", content: "Fix it" },
+      })
+      assert.strictEqual(held.older, null)
+      assert.strictEqual(held.cursor, "s:451")
+      s.send(AppMessage.ReachedChatTop({ address: "t1" }))
       s.expectNone()
     }),
   )
