@@ -87,6 +87,9 @@ export const AgentDefaults = Schema.Struct({
   /** Claude Code's model and thinking effort picked last. */
   claudeModel: Schema.optionalKey(Schema.String),
   claudeEffort: Schema.optionalKey(Schema.String),
+  /** The extra CLI flags typed last, and whether Settings names new agents from their prompt. */
+  extraArgs: Schema.optionalKey(Schema.String),
+  autoTitle: Schema.optionalKey(Schema.Boolean),
   /** Each project's own: what its worktrees start from, what its branches are prefixed with. */
   projects: Schema.Record(
     Schema.String,
@@ -109,6 +112,7 @@ export const AgentDefaultsChange = Schema.Struct({
   ompEffort: Schema.optionalKey(Schema.NullOr(Schema.String)),
   claudeModel: Schema.optionalKey(Schema.NullOr(Schema.String)),
   claudeEffort: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  extraArgs: Schema.optionalKey(Schema.NullOr(Schema.String)),
   for_project: Schema.optionalKey(Schema.String),
   base: Schema.optionalKey(Schema.NullOr(Schema.String)),
   prefix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -216,6 +220,11 @@ export const startAgent = (body: {
   readonly harness?: "claude" | "omp" | "claude-sdk"
   readonly model?: string
   readonly effort?: string
+  /** Advanced: plan mode, auto-titling when it differs from Settings', extra flags, attachments. */
+  readonly planMode?: boolean
+  readonly autoTitle?: boolean
+  readonly extraArgs?: string
+  readonly attachments?: ReadonlyArray<string>
 }) =>
   read(
     Schema.decodeUnknownSync(

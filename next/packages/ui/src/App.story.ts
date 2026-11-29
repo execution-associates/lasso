@@ -455,6 +455,10 @@ describe("the app", () => {
         harness: "claude",
         model: "",
         effort: "",
+        planMode: false,
+        autoTitle: null,
+        extraArgs: "",
+        attachments: [],
       })
       s.send(created)
       assert.strictEqual(s.model.creator.busy, true)
@@ -488,6 +492,7 @@ describe("the app", () => {
             machine: null,
             profile: null,
             harness: "claude",
+            extraArgs: null,
             claudeModel: null,
             claudeEffort: null,
             project: "/w/app",

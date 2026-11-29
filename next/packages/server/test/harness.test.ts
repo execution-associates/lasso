@@ -5,6 +5,7 @@ import {
   ompHarness,
   ompModelSelector,
   ompRoleModels,
+  splitArgs,
 } from "../src/harness.ts"
 
 test("omp's argv is the current lasso's: --yolo, the overlay first, model, thinking, advisor, the prompt after --", () => {
@@ -64,4 +65,19 @@ retry:
   // No file, or one that does not parse: the fallback list.
   expect(ompHarness(undefined).models).toEqual(ompFallbackModels)
   expect(ompHarness(": : not yaml [").models).toEqual(ompFallbackModels)
+})
+
+test("extra CLI args split as a shell would, with nothing expanded", () => {
+  expect(splitArgs(`--add-dir "/srv/a b" --name 'it''s' a\\ b $HOME`)).toEqual([
+    "--add-dir",
+    "/srv/a b",
+    "--name",
+    "its",
+    "a b",
+    "$HOME",
+  ])
+  expect(splitArgs("   ")).toEqual([])
+  expect(splitArgs(`--x ""`)).toEqual(["--x", ""])
+  expect(() => splitArgs(`--x "open`)).toThrow("not closed")
+  expect(() => splitArgs("--x\n--y")).toThrow("one line")
 })

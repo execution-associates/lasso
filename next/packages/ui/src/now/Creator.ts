@@ -213,6 +213,16 @@ const CreatorModel = Schema.Struct({
   touched: Schema.Array(Schema.String),
   /** A pasted file on its way, or why the last one could not go. */
   pasteNote: Schema.NullOr(Schema.String),
+  /** Advanced, as today's lasso: start in plan mode (claude, omp), one agent only. */
+  planMode: Schema.Boolean,
+  /** Name it from its prompt with lasso's titling model; starts at Settings' value. */
+  autoTitle: Schema.Boolean,
+  /** Settings' value, so only a change is sent. */
+  autoTitleSetting: Schema.Boolean,
+  /** Extra CLI flags, one line; remembered as the next dialog's. */
+  extraArgs: Schema.String,
+  /** Files uploaded to the agent's machine for it, by path; named to it after the prompt. */
+  attachments: Schema.Array(Schema.String),
 })
 type CreatorModel = typeof CreatorModel.Type
 
@@ -258,6 +268,12 @@ export const CreatorMessage = UiSchema.TaggedEnum({
     ),
   },
   PickedBrowser: { value: Schema.String },
+  ToggledPlanMode: {},
+  ToggledAutoTitle: {},
+  UpdatedExtraArgs: { value: Schema.String },
+  /** Files from the Attachments picker: on their way, landed (their paths), or refused. */
+  Attached: { state: Schema.Literals(["sending", "landed", "failed"]), text: Schema.String },
+  RemovedAttachment: { path: Schema.String },
   LoadedBranches: {
     project: Schema.String,
     current: Schema.String,
@@ -293,6 +309,11 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
     model: Schema.String,
     effort: Schema.String,
+    planMode: Schema.Boolean,
+    /** Set only when it differs from Settings'. */
+    autoTitle: Schema.NullOr(Schema.Boolean),
+    extraArgs: Schema.String,
+    attachments: Schema.Array(Schema.String),
   },
 })
 
@@ -305,6 +326,42 @@ const sdkModels: ReadonlyArray<string> = ["opus", "sonnet", "haiku"]
 const sdkEfforts: ReadonlyArray<string> = ["low", "medium", "high", "max"]
 
 const Prompt = Html.ref("Creator.prompt", "textarea")
+
+/**
+ * Advanced's Attachments: the files chosen go to the agent's machine as a
+ * pasted one does (/api/paste-file), and their paths come back to be listed
+ * under the prompt and named to the agent after it.
+ */
+export const AttachPicker = Mount.makeStream(
+  "CreatorAttachPicker",
+  { args: { machine: Schema.String } },
+  (node: HTMLInputElement, { machine }) =>
+    Stream.callback<{ readonly state: "sending" | "landed" | "failed"; readonly text: string }>(
+      Effect.fnUntraced(function* (queue) {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const chose = () => {
+              const files = [...(node.files ?? [])]
+              node.value = ""
+              if (files.length === 0) return
+              Queue.offerUnsafe(queue, { state: "sending", text: "" })
+              void Promise.all(files.map((file) => uploadPaste(file, machine))).then(
+                (paths) => Queue.offerUnsafe(queue, { state: "landed", text: paths.join("\n") }),
+                (error: unknown) =>
+                  Queue.offerUnsafe(queue, {
+                    state: "failed",
+                    text: error instanceof Error ? error.message : "it did not upload",
+                  }),
+              )
+            }
+            node.addEventListener("change", chose)
+            return () => node.removeEventListener("change", chose)
+          }),
+          (stop) => Effect.sync(stop),
+        )
+      }),
+    ),
+)
 
 /**
  * The prompt takes a pasted or dropped file as today's lasso does: it goes to
@@ -443,6 +500,11 @@ export const Creator = Html.component({
       harness: "claude",
       ompModel: "",
       ompEffort: "",
+      planMode: false,
+      autoTitle: true,
+      autoTitleSetting: true,
+      extraArgs: "",
+      attachments: [],
       ompModels: [],
       ompEfforts: [],
       advanced: false,
@@ -543,6 +605,15 @@ export const Creator = Html.component({
         harness,
         ompModel,
         ompEffort,
+        extraArgs:
+          !model.touched.includes("extraArgs") && defaults.extraArgs !== undefined
+            ? defaults.extraArgs
+            : model.extraArgs,
+        // Settings decides whether agents are named from their prompt; the switch starts there.
+        autoTitleSetting: defaults.autoTitle ?? true,
+        autoTitle: model.touched.includes("autoTitle")
+          ? model.autoTitle
+          : (defaults.autoTitle ?? true),
         ...(project !== model.project && !typing ? { picking: false } : {}),
       })
       const follow =
@@ -656,7 +727,8 @@ export const Creator = Html.component({
         harness: value === "omp" || value === "claude-sdk" ? value : "claude",
         ompModel: "",
         ompEffort: "",
-        touched: touch($.model, "harness", "ompModel", "ompEffort"),
+        extraArgs: "",
+        touched: touch($.model, "harness", "ompModel", "ompEffort", "extraArgs"),
       }),
     UpdatedOmpModel: ($, { value }) =>
       $.evolve({ ompModel: value, touched: touch($.model, "ompModel") }),
@@ -669,6 +741,27 @@ export const Creator = Html.component({
         : $.evolve({ ompModels: [...models], ompEfforts: [...efforts] })
     },
     ToggledAdvanced: ($) => $.evolve({ advanced: (open) => !open }),
+    ToggledPlanMode: ($) => $.evolve({ planMode: (on) => !on }),
+    ToggledAutoTitle: ($) =>
+      $.evolve({ autoTitle: (on) => !on, touched: touch($.model, "autoTitle") }),
+    UpdatedExtraArgs: ($, { value }) =>
+      $.evolve({ extraArgs: value, touched: touch($.model, "extraArgs") }),
+    Attached: ($, { state, text }) =>
+      state === "sending"
+        ? $.evolve({ pasteNote: "Sending the file…" })
+        : state === "failed"
+          ? $.evolve({ pasteNote: `The file did not go: ${text}` })
+          : $.evolve({
+              pasteNote: null,
+              attachments: [
+                ...$.model.attachments,
+                ...text
+                  .split("\n")
+                  .filter((one) => one !== "" && !$.model.attachments.includes(one)),
+              ],
+            }),
+    RemovedAttachment: ($, { path }) =>
+      $.evolve({ attachments: $.model.attachments.filter((one) => one !== path) }),
     UpdatedPrefix: ($, { value }) => $.evolve({ prefix: value }),
     UpdatedBranch: ($, { value }) => $.evolve({ branch: value.replace(/\s+/g, "-") }),
     UpdatedCommand: ($, { value }) => $.evolve({ command: value }),
@@ -700,6 +793,10 @@ export const Creator = Html.component({
             harness: "claude",
             model: "",
             effort: "",
+            planMode: false,
+            autoTitle: null,
+            extraArgs: "",
+            attachments: [],
           }),
         )
       }
@@ -736,6 +833,10 @@ export const Creator = Html.component({
           harness: model.harness,
           model: model.ompModel.trim(),
           effort: model.ompEffort,
+          planMode: model.harness !== "claude-sdk" && model.planMode,
+          autoTitle: model.autoTitle === model.autoTitleSetting ? null : model.autoTitle,
+          extraArgs: model.harness === "claude-sdk" ? "" : model.extraArgs.trim(),
+          attachments: [...model.attachments],
         }),
       )
     },
@@ -1022,6 +1123,54 @@ export const Creator = Html.component({
       model.advanced &&
       h.div.class("creator-advanced grid grid-cols-2 gap-3 max-md:grid-cols-1").children(
         claude && h.div.class("col-span-2 max-md:col-span-1").children(profileRow),
+        // Plan mode: claude's --permission-mode plan, omp's plan overlay.
+        !sdk &&
+          h.div.class("col-span-2 max-md:col-span-1").children(
+            Switch(h, {
+              on: model.planMode,
+              label: "Start in plan mode",
+              message: CreatorMessage.ToggledPlanMode(),
+            }),
+          ),
+        // Off keeps the prompt with the agent's own models: no titling model reads it.
+        h.div.class("col-span-2 max-md:col-span-1").children(
+          Switch(h, {
+            on: model.autoTitle,
+            label: "Name it from its prompt (lasso's titling model reads it)",
+            message: CreatorMessage.ToggledAutoTitle(),
+          }),
+        ),
+        !sdk &&
+          h.div.class("col-span-2 max-md:col-span-1").children(
+            row(
+              "extraArgs",
+              "Extra CLI args",
+              h.input
+                .id(h.id("extraArgs"))
+                .class(fieldClass("mono font-mono"))
+                .attr("spellcheck", "false")
+                .attr("autocomplete", "off")
+                .attr("placeholder", claude ? "--add-dir ../shared --verbose" : "--no-skills")
+                .value(model.extraArgs)
+                .on("input", ({ value }) => CreatorMessage.UpdatedExtraArgs({ value })),
+            ),
+          ),
+        h.div.class("col-span-2 max-md:col-span-1").children(
+          row(
+            "attach",
+            "Attachments",
+            h.input
+              .id(h.id("attach"))
+              .class(fieldClass("cursor-pointer py-1 text-muted"))
+              .attr("type", "file")
+              .attr("multiple", "")
+              .onMount(
+                AttachPicker({
+                  machine: model.machine === (h.props.machines[0]?.name ?? "") ? "" : model.machine,
+                }).pipe(Mount.map((done) => CreatorMessage.Attached(done))),
+              ),
+          ),
+        ),
         git &&
           h.div.class("col-span-2 max-md:col-span-1").children(
             Switch(h, {
@@ -1145,6 +1294,31 @@ export const Creator = Html.component({
               .class("creator-paste text-12 text-muted")
               .attr("role", "status")
               .children(model.pasteNote),
+          // The files it is handed, each removable; named to it after the prompt.
+          model.attachments.length > 0 &&
+            h.ul
+              .class("creator-attachments flex flex-wrap gap-2")
+              .attr("aria-label", "Attachments")
+              .children(
+                model.attachments.map((path) =>
+                  h.li
+                    .key(path)
+                    .class(
+                      "inline-flex min-w-0 max-w-full items-center gap-1 border border-line px-2 font-mono text-12 text-ink",
+                    )
+                    .children(
+                      h.span
+                        .class("min-w-0 truncate-1")
+                        .attr("title", path)
+                        .children(path.split("/").at(-1) ?? path),
+                      Button(h, {
+                        kind: "icon",
+                        icon: "close",
+                        ariaLabel: `Remove ${path.split("/").at(-1) ?? path}`,
+                      }).on("click", CreatorMessage.RemovedAttachment({ path })),
+                    ),
+                ),
+              ),
           git ? grid(repositoryRow, baseRow) : false,
           !git &&
             model.problem !== null &&

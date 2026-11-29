@@ -12,6 +12,7 @@ import {
   LoadBranches,
   LoadBrowsers,
   LoadHarnesses,
+  AttachPicker,
   PromptPaste,
 } from "./Creator.ts"
 
@@ -145,6 +146,10 @@ describe("the new-agent dialog", () => {
           harness: "omp",
           model: "@slow",
           effort: "auto",
+          planMode: false,
+          autoTitle: null,
+          extraArgs: "",
+          attachments: [],
         }),
       )
     }),
@@ -185,6 +190,10 @@ describe("the new-agent dialog", () => {
           harness: "claude",
           model: "opus",
           effort: "xhigh",
+          planMode: false,
+          autoTitle: null,
+          extraArgs: "",
+          attachments: [],
         }),
       )
     }),
@@ -215,6 +224,10 @@ describe("the new-agent dialog", () => {
           harness: "claude",
           model: "",
           effort: "",
+          planMode: false,
+          autoTitle: null,
+          extraArgs: "",
+          attachments: [],
         }),
       )
     }),
@@ -239,7 +252,9 @@ describe("the new-agent dialog", () => {
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
       s.childEmit(PickerField, "repository", PickerEvents.Chose({ value: "/w/api" }))
       settled(s)
-      s.click(HtmlLocator.role("button", { name: "Advanced" }))
+      s.click(HtmlLocator.role("button", { name: "Advanced" })).expectMount(
+        AttachPicker({ machine: "laptop" }),
+      )
       s.expect(field("Branch prefix")).toHaveValue("api")
       s.childEmit(PickerField, "base", PickerEvents.Chose({ value: "origin/release-2" }))
       s.type(field("Prompt (optional)"), "Fix login")
@@ -263,9 +278,63 @@ describe("the new-agent dialog", () => {
           harness: "claude",
           model: "",
           effort: "",
+          planMode: false,
+          autoTitle: null,
+          extraArgs: "",
+          attachments: [],
         }),
       )
     }),
+  )
+
+  it.effect(
+    "Advanced as today's lasso: plan mode, auto-title, extra flags and attachments ride the Create",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open()
+        settled(
+          s.resolve(
+            LoadAgentDefaults,
+            CreatorMessage.LoadedDefaults({ defaults: { ...defaults, extraArgs: "--verbose" } }),
+          ),
+        )
+        s.click(HtmlLocator.role("button", { name: /Advanced/ })).expectMount(
+          AttachPicker({ machine: "laptop" }),
+        )
+        s.expect(field("Extra CLI args")).toHaveValue("--verbose")
+        s.click(HtmlLocator.role("switch", { name: "Start in plan mode" }))
+        s.click(HtmlLocator.role("switch", { name: /Name it from its prompt/ }))
+        s.mounted(AttachPicker, { state: "landed", text: "/u/a.png\n/u/b.txt" })
+        s.expect(HtmlLocator.role("list", { name: "Attachments" })).toHaveText(/a\.png.*b\.txt/s)
+        s.click(HtmlLocator.role("button", { name: "Remove b.txt" }))
+        s.type(field("Prompt (optional)"), "Look")
+        s.click(HtmlLocator.role("button", { name: "Create agent" }))
+        s.emitted(
+          CreatorEvents.Created({
+            kind: "git",
+            title: "Look",
+            prompt: "Look",
+            project: "lasso",
+            cwd: "/w/lasso",
+            branch: "you/look-0001",
+            base: "origin/main",
+            worktree: true,
+            machine: "laptop",
+            profile: "cyber",
+            command: "",
+            prefix: "you",
+            pickedProfile: "cyber",
+            browser: "",
+            harness: "claude",
+            model: "",
+            effort: "",
+            planMode: true,
+            autoTitle: false,
+            extraArgs: "--verbose",
+            attachments: ["/u/a.png"],
+          }),
+        )
+      }),
   )
 
   it.effect("the model profile is None unless one was picked: the person's own Claude Code", () =>
@@ -276,7 +345,9 @@ describe("the new-agent dialog", () => {
       // The profile is under Advanced, as today's lasso has it; the row holds the model and effort.
       s.expect(HtmlLocator.role("combobox", { name: "Model profile" })).toBeAbsent()
       s.expect(HtmlLocator.role("combobox", { name: "Thinking effort" })).toExist()
-      s.click(HtmlLocator.role("button", { name: /Advanced/ }))
+      s.click(HtmlLocator.role("button", { name: /Advanced/ })).expectMount(
+        AttachPicker({ machine: "laptop" }),
+      )
       s.expect(HtmlLocator.role("option", { name: "None" })).toExist()
       s.expect(Locator.text("Runs on your Claude Code subscription.")).toExist()
     }),

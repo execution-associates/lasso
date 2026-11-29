@@ -21,6 +21,7 @@ import {
   claudeHarness,
   claudeEffortLevels,
   ompArgv,
+  splitArgs,
   ompEffortLevel,
   ompEffortLevels,
   ompHarness,
@@ -353,17 +354,53 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           }),
         ),
         planMode: optional(
-          S.Boolean.annotate({ description: "omp only: start in plan mode (this machine only)." }),
+          S.Boolean.annotate({
+            description:
+              "Start in plan mode: claude's --permission-mode plan; omp's plan overlay (this machine only).",
+          }),
         ),
         advisor: optional(S.Boolean.annotate({ description: "omp only: run with --advisor." })),
+        autoTitle: optional(
+          S.Boolean.annotate({
+            description:
+              "false: never send the prompt to lasso's titling model for a name (it stays with the agent's own models). Absent follows Settings.",
+          }),
+        ),
+        extraArgs: optional(
+          S.String.annotate({
+            description:
+              "Extra CLI flags for claude or omp, one line, split as a shell would (quotes keep spaces; nothing is expanded), before the prompt.",
+          }),
+        ),
+        attachments: optional(
+          S.Array(S.String).annotate({
+            description:
+              "Absolute paths of files on the agent's machine (uploaded with paste-file), named to it after the prompt.",
+          }),
+        ),
       }),
       run: async (args) => {
         const prompt = args.prompt.trim()
         const harness = args.harness ?? "claude"
         const omp = harness === "omp"
         const sdk = harness === "claude-sdk"
-        if (!omp && !sdk && (args.planMode || args.advisor)) {
-          throw new ActionError("planMode and advisor are omp's")
+        if (!omp && args.advisor) throw new ActionError("advisor is omp's")
+        if (sdk && args.planMode) throw new ActionError("planMode is claude's and omp's")
+        let extra: ReadonlyArray<string> = []
+        try {
+          extra = splitArgs(args.extraArgs ?? "")
+        } catch (error) {
+          throw new ActionError(error instanceof Error ? error.message : "extra CLI args")
+        }
+        if (sdk && extra.length > 0) {
+          throw new ActionError("an API-credits agent takes no CLI flags")
+        }
+        const attachments = (args.attachments ?? []).map((one) => one.trim()).filter(Boolean)
+        if (
+          attachments.length > 20 ||
+          attachments.some((one) => !isAbsolute(one) || /[\r\n\0]/.test(one) || one.length > 1024)
+        ) {
+          throw new ActionError("attachments: at most 20 absolute paths")
         }
         // Claude Code's --model (an alias or any id) and --effort, as today's lasso passes them.
         const claudeModel = !omp && !sdk ? (args.model ?? "").trim() : ""
@@ -471,6 +508,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           "claude",
           ...(claudeModel !== "" ? ["--model", claudeModel] : []),
           ...(claudeEffort !== "" ? ["--effort", claudeEffort] : []),
+          ...(!omp && !sdk && args.planMode ? ["--permission-mode", "plan"] : []),
         ]
         // Kept on the terminal, so a resume runs with the same model and effort.
         if (claudeModel !== "") labels["lasso.model"] = claudeModel
@@ -487,18 +525,26 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           throw new ActionError("omp's plan mode is set up on this machine only")
         }
         const overlay = omp && args.planMode ? await writeOmpOverlay(ompPlanOverlay) : undefined
+        // The files it was handed, named after the prompt as today's lasso does.
+        const told =
+          attachments.length === 0
+            ? prompt
+            : [prompt, `Attachments (absolute paths): ${attachments.join(", ")}`]
+                .filter((one) => one !== "")
+                .join("\n\n")
         const argvFor = (): ReadonlyArray<string> =>
           omp
             ? ompArgv({
-                prompt,
+                prompt: told,
                 model: args.model,
                 effort: args.effort,
                 advisor: args.advisor,
                 overlay,
+                extra,
               })
-            : prompt === ""
-              ? claude
-              : [...claude, prompt]
+            : told === ""
+              ? [...claude, ...extra]
+              : [...claude, ...extra, told]
         const launch = async (cwd: string) => {
           const argv = sdk
             ? [
@@ -507,7 +553,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                   sdkId,
                   {
                     cwd,
-                    prompt,
+                    prompt: told,
                     ...(args.model ? { model: args.model } : {}),
                     ...(args.effort ? { effort: args.effort } : {}),
                   },
@@ -526,7 +572,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           })
           const address = ran.address ?? null
           // Named from its prompt in the background; the start never waits.
-          if (address && title === "" && prompt !== "" && naming.settings().agents) {
+          const titling = args.autoTitle ?? naming.settings().agents
+          if (address && title === "" && prompt !== "" && titling) {
             void naming.later(`agent ${address}`, () => naming.nameAgent(prompt), nameAs(address))
           }
           return address
@@ -669,10 +716,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "get_agent_defaults",
       description:
-        "What the new-agent dialog starts on: the kind (git, scratch or terminal), the project, machine and model profile picked last, and each project's own defaults (the base its worktrees start from, the prefix of its branches), keyed by repository path. create_agent uses a project's base and prefix when it is not given them.",
+        "What the new-agent dialog starts on: the kind (git, scratch or terminal), the project, machine and model profile picked last, whether Settings names new agents from their prompt (autoTitle), and each project's own defaults (the base its worktrees start from, the prefix of its branches), keyed by repository path. create_agent uses a project's base and prefix when it is not given them.",
       method: "GET",
       path: "agents/defaults",
-      run: () => agentDefaults.read(),
+      // With Settings' auto-titling, which the dialog's switch starts at.
+      run: () => ({ ...agentDefaults.read(), autoTitle: naming.settings().agents }),
     }),
     action({
       name: "set_agent_defaults",
@@ -692,6 +740,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ompEffort: optional(S.NullOr(S.String)),
         claudeModel: optional(S.NullOr(S.String)),
         claudeEffort: optional(S.NullOr(S.String)),
+        extraArgs: optional(S.NullOr(S.String)),
         for_project: optional(S.String),
         base: optional(S.NullOr(S.String)),
         prefix: optional(S.NullOr(S.String)),
@@ -706,10 +755,18 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ompEffort,
         claudeModel,
         claudeEffort,
+        extraArgs,
         for_project,
         base,
         prefix,
       }) => {
+        if (typeof extraArgs === "string") {
+          try {
+            splitArgs(extraArgs)
+          } catch (error) {
+            throw new ActionError(error instanceof Error ? error.message : "extra CLI args")
+          }
+        }
         if (
           typeof claudeEffort === "string" &&
           claudeEffort.trim() !== "" &&
@@ -749,6 +806,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...(ompEffort === undefined ? {} : { ompEffort }),
           ...(claudeModel === undefined ? {} : { claudeModel }),
           ...(claudeEffort === undefined ? {} : { claudeEffort }),
+          ...(extraArgs === undefined ? {} : { extraArgs }),
         }
         const forProject =
           for_project === undefined
