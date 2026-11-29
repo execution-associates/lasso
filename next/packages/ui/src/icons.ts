@@ -36,6 +36,7 @@ import {
   Moon,
   PanelRight,
   Phone,
+  Pin,
   Plug,
   Radio,
   Rows2,
@@ -85,6 +86,7 @@ const icons = {
   stop: Square,
   restart: RotateCcw,
   park: Archive,
+  pin: Pin,
   "close-agent": Power,
   // A chat's code block copy button, and the mark claude.ai puts on an artifact link.
   copy: Copy,

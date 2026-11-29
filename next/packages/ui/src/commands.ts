@@ -15,11 +15,31 @@ const message = (text: string, error = false) => AppMessage.Answered({ text, err
 
 export const LoadSeen = Command.make(
   "app/LoadSeen",
-  { args: { marks: Schema.Number } },
-  ({ marks }) =>
+  { args: { marks: Schema.Number, pinRev: Schema.optionalKey(Schema.Number) } },
+  ({ marks, pinRev = 0 }) =>
     Effect.promise(async () => {
-      const read = await client.loadSeen()
-      return read.ok ? AppMessage.LoadedSeen({ marks, seen: read.value }) : Component.noop
+      // The pins are the person's other marks on terminals, read with these.
+      const [read, pins] = await Promise.all([client.loadSeen(), client.loadPins()])
+      return read.ok
+        ? AppMessage.LoadedSeen({
+            marks,
+            seen: read.value,
+            ...(pins.ok ? { pins: pins.value, pinRev } : {}),
+          })
+        : Component.noop
+    }),
+)
+
+/** Pins a terminal to the top of the sidebar, or unpins it, for every device. */
+export const SavePin = Command.make(
+  "app/SavePin",
+  { args: { terminal: Schema.String, pinned: Schema.Boolean, rev: Schema.Number } },
+  ({ terminal, pinned, rev }) =>
+    Effect.promise(async () => {
+      const read = await client.pinTerminal(terminal, pinned)
+      return read.ok
+        ? AppMessage.SavedPins({ rev, pins: read.value })
+        : AppMessage.FailedPin({ rev, reason: read.reason })
     }),
 )
 

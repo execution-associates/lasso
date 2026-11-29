@@ -118,6 +118,10 @@ export const AppModel = Schema.Struct({
   marking: Schema.Record(Schema.String, Schema.Number),
   /** How many marks this page has made, to tell an older answer from a newer one. */
   marks: Schema.Number,
+  /** The terminals pinned to the top of the sidebar, by address, in the order pinned: lasso's, shared by every device. */
+  pins: Schema.Array(Schema.String),
+  /** How many pin changes this page has made, so a read from before the last one does not undo it. */
+  pinRev: Schema.Number,
   /** Unsent text, by field: `answer:<id>:<q>`, `ask:<id>`. */
   drafts: Schema.Record(Schema.String, Schema.String),
   /** Chat or Terminal, per agent: what its page shows. */

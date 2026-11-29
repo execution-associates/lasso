@@ -356,6 +356,18 @@ export const byPriority = (
   )
 
 /**
+ * The terminals the person pinned, in the order pinned, apart from the rest,
+ * which keep their order. A pin of a terminal not among them shows nothing.
+ */
+export const pinnedApart = (
+  terminals: ReadonlyArray<Terminal>,
+  pins: ReadonlyArray<string>,
+): { readonly pinned: ReadonlyArray<Terminal>; readonly rest: ReadonlyArray<Terminal> } => ({
+  pinned: pins.flatMap((address) => terminals.filter((one) => one.address === address)),
+  rest: terminals.filter((one) => !pins.includes(one.address)),
+})
+
+/**
  * Agents by project, in the order their projects first appear, home shells
  * last; this machine's groups first, then each other machine's, by name.
  * Every group names its machine, this one as `core` (its hostname).

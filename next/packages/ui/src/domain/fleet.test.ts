@@ -15,6 +15,7 @@ import {
   endedById,
   parkable,
   permissionOf,
+  pinnedApart,
   projectOf,
   questionOf,
   questionsOf,
@@ -194,6 +195,15 @@ describe("names and groups", () => {
     expect(endedById(world(ended), "t3")?.address).toBe("t3")
     expect(endedById(world(terminal("t3")), "t3")).toBeUndefined()
     expect(agentById(world(ended), "t3")).toBeUndefined()
+  })
+})
+
+describe("pins", () => {
+  it("puts the pinned ones apart in the order pinned; the rest keep theirs, and a pin of nothing shows nothing", () => {
+    const list = [terminal("t1"), terminal("t2"), terminal("t3"), terminal("t4")]
+    const { pinned, rest } = pinnedApart(list, ["t3", "gone", "t1"])
+    expect(pinned.map((one) => one.address)).toEqual(["t3", "t1"])
+    expect(rest.map((one) => one.address)).toEqual(["t2", "t4"])
   })
 })
 

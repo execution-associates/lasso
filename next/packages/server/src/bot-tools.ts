@@ -121,6 +121,8 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   delete_subagent: "admin",
   list_seen: "admin",
   mark_seen: "admin",
+  list_pins: "admin",
+  pin_agent: "admin",
   park_agent: "admin",
   resume_agent: "admin",
   read_parked_transcript: "admin",

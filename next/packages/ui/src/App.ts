@@ -29,6 +29,7 @@ import {
   LoadAsks,
   LoadBots,
   SaveBotOrder,
+  SavePin,
   LoadChanges,
   LoadMachines,
   LoadModels,
@@ -549,6 +550,12 @@ const menuItemsOf = (
         // A row's menu opens it; the header's holds the buttons its group could not fit
         // (never its views: those are the dropdown's), then what ends it.
         ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
+        // A row's menu pins it to the top of its section; a child goes with its parent.
+        ...(onPage || parentOf(terminal) !== undefined
+          ? []
+          : model.pins.includes(terminal.address)
+            ? [{ id: "unpin", label: "Unpin", danger: false }]
+            : [{ id: "pin", label: "Pin to top", danger: false }]),
         ...(onPage
           ? agentOverflow(model, terminal).flatMap((one) =>
               one === "remote"
@@ -660,6 +667,8 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   seen: {},
   marking: {},
   marks: 0,
+  pins: [],
+  pinRev: 0,
   drafts: {},
   agentView: {},
   chatOpen: {},
@@ -813,6 +822,19 @@ export const App = Html.component({
       asks: withAsk(world.asks, ask, now),
       closedAsks: withClosedAsk(world.closedAsks, ask),
     })
+
+    /** A terminal pinned to the top of the sidebar, or unpinned: on screen at once, kept by lasso for every device. */
+    const pin = (address: string, pinned: boolean) => {
+      const rev = model.pinRev + 1
+      const pins = pinned
+        ? model.pins.includes(address)
+          ? model.pins
+          : [...model.pins, address]
+        : model.pins.filter((one) => one !== address)
+      return $.set({ ...model, menu: null, pins, pinRev: rev }).run(
+        SavePin.make({ terminal: address, pinned, rev }),
+      )
+    }
 
     /** The bots in the person's new order, on screen at once and saved for every device. */
     const reorderBots = (next: AppModel, order: ReadonlyArray<string>) =>
@@ -1171,7 +1193,7 @@ export const App = Html.component({
       case "ChangedVisibility": {
         if (!message.visible || model.visible) return $.set({ ...model, visible: message.visible })
         const back = $.set({ ...model, visible: true })
-          .run(LoadSeen.make({ marks: model.marks }))
+          .run(LoadSeen.make({ marks: model.marks, pinRev: model.pinRev }))
           .run(LoadBots.make())
           .run(LoadParked.make())
         return world.chat === "absent" ? back : back.run(LoadAsks.make())
@@ -1271,6 +1293,11 @@ export const App = Html.component({
             }
             case "split":
               return split(id)
+            case "pin":
+            case "unpin": {
+              const terminal = agentById(world, id)
+              return terminal ? pin(terminal.address, message.id === "pin") : $.set(model)
+            }
             // A link item: its anchor opened the page; the menu only closes.
             case "remote":
               return $.set(model)
@@ -1454,15 +1481,38 @@ export const App = Html.component({
         return $.set(withWorld({ connected: false }))
       case "TickedReads": {
         const reads = $.set(model)
-          .run(LoadSeen.make({ marks: model.marks }))
+          .run(LoadSeen.make({ marks: model.marks, pinRev: model.pinRev }))
           .run(LoadBots.make())
           .run(LoadParked.make())
         const asks = world.chat === "absent" ? reads : reads.run(LoadAsks.make())
         return world.usageAvailable === "absent" ? asks : asks.run(LoadUsage.make())
       }
       // An answer asked for before a mark landed may not hold it; the next one will.
-      case "LoadedSeen":
-        return message.marks === model.marks ? $.set({ ...model, seen: message.seen }) : model
+      case "LoadedSeen": {
+        // Pins read before this page's last pin change would undo it; the next read has it.
+        const pins =
+          message.pins !== undefined && message.pinRev === model.pinRev ? message.pins : model.pins
+        return message.marks === model.marks
+          ? $.set({ ...model, seen: message.seen, pins })
+          : pins === model.pins
+            ? model
+            : $.set({ ...model, pins })
+      }
+      case "SavedPins":
+        return message.rev === model.pinRev ? $.set({ ...model, pins: message.pins }) : model
+      // The pin never landed: the next read puts back what lasso holds.
+      case "FailedPin":
+        return message.rev === model.pinRev
+          ? $.set(
+              notice(
+                { ...model, pinRev: model.pinRev + 1 },
+                `Could not keep the pin: ${message.reason}`,
+                {
+                  error: true,
+                },
+              ),
+            )
+          : model
       case "MarkedSeen":
         return $.set({
           ...model,
