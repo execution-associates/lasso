@@ -44,6 +44,10 @@ function world(
     verdict?: string
     /** How long the connector takes to file an ask. */
     slowMs?: number
+    /** What the judge of a turn's last message replies. */
+    judge?: string
+    /** The session's open asks, as lasso lists them. */
+    open?: unknown[]
   } = {},
 ) {
   const sent: Sent[] = []
@@ -55,6 +59,18 @@ function world(
   let filed = 0
   const env = new Map<string, string>(Object.entries({ HOME: "/home/t", ...o.env }))
   const read: string[] = []
+  const judged: string[] = []
+  on("model.complete", async (_$: any, e: any) => {
+    judged.push(String(e.prompt))
+    return {
+      value: {
+        isAnswered: true,
+        text: o.judge ?? "NO",
+        usage: { inputTokens: 1, outputTokens: 1, costUsd: 0 },
+      },
+    }
+  })
+  on("classic.Stop", async () => ({}))
   on("env.get", async (_$: any, e: any) => {
     read.push(e.name)
     return { value: env.get(e.name) }
@@ -108,6 +124,7 @@ function world(
     })
     const path = e.url.replace(/^https?:\/\/[^/]+/, "")
     if (path === "/api/agent-asks/mine" && method === "GET") return answer({ asks: [] })
+    if (path === "/api/agent-asks/mine?state=open") return answer({ asks: o.open ?? [] })
     if (path === "/api/agent-asks/mine" && method === "POST") {
       return answer({ ask_id: `aask_h${++filed}`, state: "open", wait_command: "w" }, 201)
     }
@@ -147,7 +164,7 @@ function world(
     }
     return text({ state: "withdrawn" })
   })
-  return { sent, called, connects, logs, registered, env, read }
+  return { sent, called, connects, logs, registered, env, read, judged }
 }
 
 const start = ($: any) => $.session.start({ cwd: "/", surface: "terminal", isInteractive: true })
@@ -412,6 +429,51 @@ describe("a permission prompt", () => {
     await check($, "AskUserQuestion", {})
     await settle()
     expect(w.sent.filter((one) => one.method === "POST")).toEqual([])
+  })
+})
+
+describe("a turn that ends leaving something with the person", () => {
+  const AGENT = { env: { HC_TERMINAL_ID: "t7" } }
+  const stop = ($: any, said = "Done. Say publish and I will merge it.", active = false) =>
+    $.classic.Stop({ stop_hook_active: active, last_assistant_message: said })
+
+  test("a lasso agent with no open ask is sent back to file one", async ($, on) => {
+    const w = world(on, { ...AGENT, judge: "YES" })
+    await start($)
+    const stopped = await stop($)
+    expect(stopped.block).toContain("ask_user")
+    expect(w.judged).toEqual(["Done. Say publish and I will merge it."])
+  })
+
+  test("a report that waits on nobody ends the turn", async ($, on) => {
+    world(on, { ...AGENT, judge: "NO" })
+    await start($)
+    expect((await stop($, "Merged and deployed.")).block).toBeUndefined()
+  })
+
+  test("an open ask, a turn already sent back, and LASSO_ASKS_GUARD=0 end the turn unjudged", async ($, on) => {
+    const asked = world(on, { ...AGENT, judge: "YES", open: [{ ask_id: "aask_1" }] })
+    await start($)
+    expect((await stop($)).block).toBeUndefined()
+    expect((await stop($, "Say publish.", true)).block).toBeUndefined()
+    expect(asked.judged).toEqual([])
+    asked.env.set("LASSO_ASKS_GUARD", "0")
+    expect((await stop($)).block).toBeUndefined()
+  })
+
+  test("a session outside lasso's terminals is left alone: its person is at it", async ($, on) => {
+    const outside = world(on, { judge: "YES" })
+    await start($)
+    expect((await stop($)).block).toBeUndefined()
+    expect(outside.judged).toEqual([])
+  })
+
+  test("a bot's person is in its chat: its turn ends unjudged", async ($, on) => {
+    const bot = world(on, { ...AGENT, judge: "YES" })
+    await start($)
+    await $.tool.describe({ tool: "mcp__lasso-chat__reply", description: "d", isDeferred: true })
+    expect((await stop($)).block).toBeUndefined()
+    expect(bot.judged).toEqual([])
   })
 })
 
