@@ -401,3 +401,32 @@ test("the browser tools are chrome-devtools-mcp's, each with browser, one child 
   tools.stopAll()
   expect(log.filter((line) => line === "kill").length).toBe(2)
 })
+
+test("with no browser yet there are no browser tools, and once there is one there are", async () => {
+  const store = new BrowserStore(openStore(":memory:"))
+  const log: Array<string> = []
+  const tools = new BrowserTools({
+    store,
+    tokens: new BrowserTokens(join(mkdtempSync(join(tmpdir(), "lasso-btools-")), "key")),
+    localBase: () => "http://127.0.0.1:8390",
+    devtools: () => "/bin/chrome-devtools-mcp",
+    spawn: fakeDevtools(log),
+  })
+  expect(await tools.asTools()).toEqual([])
+  expect(tools.reason).toContain("no browser")
+  store.create({
+    id: "local",
+    name: "local",
+    kind: "remote",
+    cdpUrl: "http://127.0.0.1:9222",
+    proxy: null,
+    proxyBypass: null,
+    headless: true,
+    extraArgs: [],
+    idleStopMinutes: 30,
+    grants: ["agents"],
+    defaultForAgents: true,
+  })
+  expect((await tools.asTools()).length).toBe(2)
+  tools.stopAll()
+})
