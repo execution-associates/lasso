@@ -418,6 +418,23 @@
    texture and backdrop layers.
    =================================================================== */
 
+/* A select's own caret, inset from its edge: the browser's sits flush against
+   the border whatever the padding. Drawn from the theme's muted ink, so every
+   theme colours it. Unlayered, so the px-* utility on .field cannot undo the room
+   it keeps for the caret. */
+select.field {
+  appearance: none;
+  padding-right: 1.75rem;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 0.95rem) 55%,
+    calc(100% - 0.65rem) 55%;
+  background-size: 0.3rem 0.3rem;
+  background-repeat: no-repeat;
+}
+
 @layer components {
   /* A status mark: an 8px square, its colour and motion from data-kind. */
   .mark {
