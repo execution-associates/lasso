@@ -119,11 +119,11 @@ describe("ThreadsFace", () => {
     }),
   )
 
-  it.effect("the drawer's Close and scrim ask the shell to toggle it", () =>
+  it.effect("the panel's Close asks the shell to toggle it", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true })
       s.resolve(ListThreads, listed)
-        .click(button("Back to chat"))
+        .click(button("Close threads"))
         .emitted(ThreadsFaceEvents.ToggledThreads())
     }),
   )
