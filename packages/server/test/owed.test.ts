@@ -150,6 +150,8 @@ test("a plain terminal: a login shell or a command, labelled as lasso's", async 
     labels: { "lasso.kind": "terminal", "lasso.by": "you", "lasso.title": "Shell" },
     cwd: "/p/lasso",
     argv: ["bash", "-l"],
+    // Leaving the shell removes the terminal.
+    rm: true,
   })
   await w.http("POST", "terminals", {
     cwd: "/r",
@@ -161,6 +163,9 @@ test("a plain terminal: a login shell or a command, labelled as lasso's", async 
   expect(w.runs[1]).toMatchObject({
     on: "box",
     argv: ["sh", "-c", "htop"],
+    // The shell stays when the command ends.
+    stay: true,
+    rm: true,
     labels: { "lasso.command": "htop" },
   })
   expect((await w.http("POST", "terminals", { cwd: "relative" })).status).toBe(400)
