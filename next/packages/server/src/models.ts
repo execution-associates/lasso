@@ -1,5 +1,5 @@
 // The subagent types the lasso mod offers, in the file it reads at each turn
-// start (`~/.config/lasso/models.json`, described by `mod/models.schema.json`).
+// start (`~/.config/lasso/models.json`).
 // The mod writes it too, so every write here re-reads first, keeps the keys
 // it does not own, and replaces the file whole so the mod never sees half.
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises"

@@ -38,8 +38,10 @@ a door on lasso's server so its token never reaches a browser.
     for Claude Code's Monitor. `ask_user`, `get_ask`, `withdraw_ask` and
     `list_my_asks` are the mod's session tools and, asked as claude.ai, `/mcp`
     tools too. A dismissal reads open to the agent until its undo has run out.
-    Only agents on this machine have the mod; another machine's do not reach
-    lasso's loopback.
+    A session on another machine does not reach lasso's loopback: its mod
+    files its dialogs' asks through the person's lasso connector, on `/mcp`,
+    naming the session (`session: {id, title}`) and the dialog (`dialog:
+    question | permission`), and the asker is that session.
   - `bots.ts`, `folder.ts`: bots and the supervisor that keeps them running;
     a bot's folder on whichever machine it runs (here, or another machine
     herdr-core reaches over ssh, through its `machine.exec`).
@@ -131,21 +133,22 @@ a door on lasso's server so its token never reaches a browser.
   `bunx vitest run src/terminal/kittyHooks.test.ts` in `packages/ui`: it
   attaches both to a real Terminal and ImageAddon and fails when they would
   switch off.
-- `mod`: the lasso mod for Claude Code: subagents on other models through
-  lasso's model gateway, other mods' panes in the Chat, and the chat's channel
-  tools kept in front. It does nothing outside lasso (a session lasso started
-  carries `LASSO_SESSION=1`; elsewhere it asks lasso's loopback once). In a
-  session lasso started it also gives the agent `open_file`
-  (`mcp__lasso__open_file`), which asks the lasso at `LASSO_URL` (set on agents
-  on lasso's machine) to show a file in the right sidebar's Files.
+- `mod`: the lasso mod for Claude Code: Claude Code's questions and
+  permission prompts as asks in the Inbox, other mods' panes in the Chat, the
+  chat's channel tools kept in front, and an agent's own `ask_user`,
+  `close_self` and `open_file` (`mcp__lasso__open_file`). It needs nothing set:
+  it reaches the lasso on its machine (`LASSO_URL`, set on agents on lasso's
+  machine, else the loopback, asked once), and from any other machine files a
+  dialog's asks through the person's lasso connector.
   `mod/README.md` describes it. It is published to the Execution Associates
   marketplace (`execution-associates/claude-plugins`, as `plugins/lasso`) by
   `scripts/publish-mod.sh [--minor|--major] [--dry-run]`, which syncs it into a
   clone outside this tree (`MARKETPLACE_DIR`, default `~/projects/claude-plugins`),
   bumps the version, validates, and commits to that repo's main, which publishes
   it. Lasso gives a local Claude Code agent or bot `--plugin-dir <mod>` unless
-  the person has the `lasso` plugin installed and enabled at user scope
-  (`~/.claude/plugins/installed_plugins.json`, read once a minute).
+  the person has the `lasso` plugin enabled, installed at user scope
+  (`~/.claude/plugins/installed_plugins.json`) or synced from their claude.ai
+  account (`~/.claude/plugins/synced/*/manifest.json`), read once a minute.
 - `infra`: the deployment, an [Alchemy](https://alchemy.run) stack run only in the
   sandbox (`alchemy.run.ts`; `src/Release.ts` is the release resource).
 - `deploy/host`: the host's half of a deploy, a systemd path unit and the installer it runs.

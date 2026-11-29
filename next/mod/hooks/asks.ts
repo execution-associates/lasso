@@ -1,19 +1,47 @@
 // Asks: the person's judgement, through lasso's Inbox. Pure (no `$`): the tools'
-// definitions, the note every session in lasso is given, and the conversions
-// between Claude Code's own dialogs and lasso's asks. register.tsx does the I/O.
+// definitions, the note a session with them is given, and the conversions
+// between Claude Code's own dialogs and lasso's asks. register.ts does the I/O.
 //
-// - ask_user, get_ask, withdraw_ask, list_my_asks: the agent's own asks. The asker
-//   is this session's terminal ($HC_TERMINAL_ID) and session id, sent as headers,
-//   never an argument the model fills.
+// - ask_user, get_ask, withdraw_ask, list_my_asks: the agent's own asks, where a
+//   lasso is on the session's machine. The asker is this session's terminal
+//   ($HC_TERMINAL_ID) and session id, sent as headers, never an argument the
+//   model fills.
 // - AskUserQuestion: each question becomes an ask (labelled `question`) while the
 //   dialog is up; whichever answers first wins. Answered in lasso, the dialog
 //   is closed and the answers are the tool's result; answered in the terminal,
 //   the asks are withdrawn. A multi-select or a number question stays in the
 //   terminal alone.
-// - A permission prompt in a session outside herdr-core's terminals becomes an
-//   ask lasso only shows (`permission`, answered in the terminal), withdrawn once
-//   the session moves on. In a herdr-core terminal lasso already shows the
+// - A permission prompt in a session outside lasso's terminals becomes an ask
+//   lasso only shows (`permission`, answered in the terminal), withdrawn once
+//   the session moves on. In one of lasso's terminals lasso already shows the
 //   prompt from the terminal's status and answers it there, so nothing is filed.
+//
+// A dialog's asks go to the lasso on the session's machine, else through the
+// person's lasso connector, where the asker is the session the mod names.
+
+/** The person's lasso connector, as /mcp lists it. */
+export const CONNECTOR = "claude.ai lasso"
+
+/** What a card calls a session outside lasso's terminals: its folder, and its machine when known. */
+export function sessionTitle(cwd: string, host: string): string {
+  const folder = cwd.split("/").filter(Boolean).pop() ?? ""
+  const machine = (host.trim().split(/\s+/)[0] ?? "").split(".")[0] ?? ""
+  const where = /^[A-Za-z0-9_-]{1,64}$/.test(machine) ? ` on ${machine}` : ""
+  return `${folder ? `Claude Code in ${folder}` : "A Claude Code session"}${where}`.slice(0, 200)
+}
+
+/** The JSON a connector's tool answered with (its first text block), or null. */
+export function resultJson(result: {
+  content?: ReadonlyArray<{ type?: string; text?: string }>
+}): any {
+  const text = (result.content ?? []).find((one) => typeof one.text === "string")?.text
+  if (text === undefined) return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
 
 export const ASKS_NOTE_ID = "lasso:asks"
 
@@ -157,7 +185,6 @@ export function dialogAsks(questions: unknown): ReadonlyArray<Record<string, unk
       options: listed.map((one, at) => ({ id: `o${at + 1}`, label: one.label })),
       allow_other: true,
       labels: ["question", ...(all.length > 1 ? [`q${index + 1}-of-${all.length}`] : [])],
-      source: "hook",
     }
   })
 }

@@ -39,6 +39,23 @@ test("one turned off in settings does not count", async () => {
   await rm(off, { recursive: true })
 })
 
+test("one synced from the person's claude.ai plugins counts, unless turned off", async () => {
+  const synced = async (settings?: unknown) => {
+    const dir = await claudeDir(undefined, settings)
+    await mkdir(join(dir, "plugins", "synced", "acct_1"), { recursive: true })
+    await writeFile(
+      join(dir, "plugins", "synced", "acct_1", "manifest.json"),
+      JSON.stringify({ plugins: [{ name: "subagent-models" }, { name: "lasso" }] }),
+    )
+    return dir
+  }
+  const yes = await synced()
+  const off = await synced({ enabledPlugins: { "lasso@synced": false } })
+  expect(await modPluginInstalled(yes)).toBe(true)
+  expect(await modPluginInstalled(off)).toBe(false)
+  for (const dir of [yes, off]) await rm(dir, { recursive: true })
+})
+
 test("the answer is kept for a minute", async () => {
   const dir = await claudeDir(undefined)
   let now = 0
