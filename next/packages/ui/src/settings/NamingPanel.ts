@@ -2,6 +2,7 @@ import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { Button } from "../ui/Button.ts"
+import { Picker } from "../ui/Picker.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
 import { Panel } from "../ui/Panel.ts"
@@ -18,6 +19,7 @@ export const NamingPanelMessage = UiSchema.TaggedEnum({
   EditedEndpoint: { field: EndpointField, value: Schema.String },
   /** A field lost focus: saved when it changed, as today's lasso does. */
   LeftEndpoint: { field: EndpointField },
+  PickedModel: { value: Schema.String },
   ClickedListModels: {},
   SucceededListModels: { models: Schema.Array(Schema.String) },
   FailedListModels: { reason: Schema.String },
@@ -191,6 +193,18 @@ export const NamingPanel = Html.component({
             .run(ListNamingModels.make({ baseUrl: next.baseUrl, key: next.key }))
         : saved
     },
+    // The model picker: every model the endpoint lists, or an id typed in. Saved at once.
+    PickedModel: ($, { value }) => {
+      const naming = $.model.naming
+      const model = value.trim()
+      if (naming === null) return $.model
+      const picked = $.evolve({ endpoint: (endpoint) => ({ ...endpoint, model }) })
+      if (model === naming.model) return picked
+      const next = { ...naming, model }
+      return picked
+        .evolve({ naming: next, test: null, error: null, saves: (n) => n + 1 })
+        .run(SaveNaming.make({ naming: next }))
+    },
     ClickedListModels: ($) => {
       const naming = $.model.naming
       if (naming === null || naming.baseUrl === "" || $.model.listing) return $.model
@@ -266,7 +280,7 @@ export const NamingPanel = Html.component({
     }
     const test = model.test
     const endpoint = model.endpoint
-    const field = (which: "baseUrl" | "model" | "key", placeholder: string, list?: string) =>
+    const field = (which: "baseUrl" | "key", placeholder: string) =>
       h.input
         .id(h.id(`naming-${which}`))
         .class(fieldClass("naming-field font-mono"))
@@ -274,7 +288,6 @@ export const NamingPanel = Html.component({
         .attr("spellcheck", "false")
         .attr("autocomplete", "off")
         .attr("placeholder", placeholder)
-        .attr("list", list)
         .value(endpoint[which])
         .on("input", ({ value }) => M.EditedEndpoint({ field: which, value }))
         .on("blur", M.LeftEndpoint({ field: which }))
@@ -316,10 +329,21 @@ export const NamingPanel = Html.component({
         FormRow(
           h,
           { label: "Model", for: h.id("naming-model") },
-          field("model", "Choose or type a model id", h.id("naming-models")),
-          h.datalist
-            .id(h.id("naming-models"))
-            .children(model.models.map((id) => h.option.key(id).attr("value", id))),
+          // A picker, not a datalist: a browser filters a datalist by the field's own
+          // text, so with a model set it offered only the ids that contain it.
+          Picker(h, {
+            key: "naming-model",
+            props: {
+              label: "Model",
+              id: h.id("naming-model"),
+              value: endpoint.model,
+              placeholder: "Choose or type a model id",
+              items: model.models.map((id) => ({ value: id, label: id })),
+              custom: true,
+              disabled: false,
+            },
+            onEmit: { Chose: ({ value }) => M.PickedModel({ value }) },
+          }),
           hint("Chosen from the endpoint's models, or typed in when it hides one."),
           model.modelsError !== null &&
             h.p.class("hint text-12 text-bad").attr("role", "alert").children(model.modelsError),

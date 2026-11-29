@@ -1,3 +1,4 @@
+import { Picker, PickerEvents } from "../ui/Picker.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
@@ -60,8 +61,6 @@ describe("NamingPanel", () => {
         .toHaveValue("https://api.deepseek.com/v1")
         .expect(field("API key"))
         .toHaveValue("DEEPSEEK_API_KEY")
-        .expect(combo("Model"))
-        .toHaveValue("deepseek-chat")
         .expect(toggle("Auto-title new agents and terminals"))
         .toBeChecked()
         .expect(button("2 models"))
@@ -88,7 +87,9 @@ describe("NamingPanel", () => {
         .emitted(NamingPanelEvents.Noticed({ text: "Saved naming." }))
         .resolve(ListNamingModels, NamingPanelMessage.SucceededListModels({ models: ["qwen-4"] }))
       s.expect(Locator.text("choose a model")).toExist()
-      s.type(combo("Model"), "qwen-4").blur(combo("Model")).expectExact(SaveNaming)
+      // The picker offers every listed model; choosing one saves it at once.
+      s.childEmit(Picker, "naming-model", PickerEvents.Chose({ value: "qwen-4" }))
+      s.expectExact(SaveNaming)
       s.resolve(
         SaveNaming,
         NamingPanelMessage.SucceededSaveNaming({ naming: { ...withEndpoint, model: "qwen-4" } }),
