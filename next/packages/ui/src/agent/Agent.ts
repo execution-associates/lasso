@@ -183,6 +183,8 @@ export const AgentView = (
   // Where a split's terminals go, as AgentWork places them: the icon draws that.
   const chosen = model.splits[id]?.orientation
   const beside = !changes && (chosen === undefined ? model.atLeast1024 : chosen === "beside")
+  // The sidebar on screen: a phone's only while asked for, a desktop's as kept.
+  const shownSidebar = model.narrow ? model.sidebarPhone : model.sidebar.open
   // What of the header's group folds into its ⋯ at this width.
   const folded = agentOverflow(model, terminal)
   return h.div.class("view view-work view-agent ground flex h-full min-h-0 flex-col").children(
@@ -262,11 +264,11 @@ export const AgentView = (
             kind: "icon",
             icon: "threads",
             hook: "toggle sidebar-toggle",
-            ariaLabel: model.sidebar.open ? "Hide the sidebar" : "Show the sidebar",
-            pressed: model.sidebar.open,
+            ariaLabel: shownSidebar ? "Hide the sidebar" : "Show the sidebar",
+            pressed: shownSidebar,
           })
             .attr("aria-keyshortcuts", "Meta+Backslash Control+Backslash")
-            .attr("title", `${model.sidebar.open ? "Hide" : "Show"} the files (⌘\\)`)
+            .attr("title", `${shownSidebar ? "Hide" : "Show"} the files (⌘\\)`)
             .on("click", AppMessage.ToggledSidebar()),
         // Remote control on: the session's own page on claude.ai.
         typeof model.remote[terminal.address] === "string" &&
@@ -313,7 +315,7 @@ export const AgentView = (
             .attr("aria-label", "Changes")
             .children(Changes(h, model, terminal)),
       ),
-      model.sidebar.open && AgentSidebar(h, model, terminal),
+      (model.narrow ? model.sidebarPhone : model.sidebar.open) && AgentSidebar(h, model, terminal),
     ),
   )
 }
