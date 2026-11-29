@@ -92,7 +92,7 @@ export const PushDevice = Schema.Struct({
   name: Schema.String,
   /** When it was added, in epoch milliseconds. */
   added_at: Schema.Number,
-  /** Per kind (domain/notify.ts: agent_question, agent_permission, bot_ask, bot_down, bot_recovered), whether it pushes. */
+  /** Per kind (domain/notify.ts: agent_question, agent_permission, bot_ask, bot_down, bot_recovered, agent_notify), whether it pushes. */
   kinds: Schema.Record(Schema.String, Schema.Boolean),
 })
 export type PushDevice = typeof PushDevice.Type

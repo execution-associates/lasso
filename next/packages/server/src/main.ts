@@ -1,14 +1,18 @@
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
 import { existsSync } from "node:fs"
+import { hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
 import { stat } from "node:fs/promises"
 import { dirname } from "node:path"
 import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { inboxItems, lassoAnswersTrust } from "@lasso/protocol"
 import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
-import { actionTools, chatTools, serveAction } from "./actions.ts"
+import { actionTools, chatTools, type LassoAction, serveAction } from "./actions.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
+import { BrowserTools } from "./browser-tools.ts"
+import { ReplyInbox } from "./replies.ts"
+import { voiceActions } from "./voice.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
 import { Access, publicHostname } from "./cloudflare.ts"
@@ -28,7 +32,7 @@ import { Alerts } from "./alerts.ts"
 import { alertActions } from "./api-alerts.ts"
 import { Namer } from "./naming.ts"
 import { ThreadNamer, threadNamingActions } from "./thread-naming.ts"
-import { mcpAdmitted, serveMcp } from "./mcp.ts"
+import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { Chat } from "./chat.ts"
 import { Projects } from "./projects.ts"
@@ -417,7 +421,17 @@ const frontDoor = new Access(
   () => bots.list().map((one) => one.name),
 )
 
+// Agents' answers to send_agent's messages, read from their machines through herdr-core.
+const replies = new ReplyInbox(store, async (machine, argv) => {
+  const ran = await call<{ code: number | null; stdout?: string }>("machine.exec", {
+    argv,
+    timeout: 15,
+    ...(machine === null ? {} : { on: machine }),
+  })
+  return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
+})
 const deps: ApiDeps = {
+  replies,
   fleet: () => fleet.snapshot(),
   call,
   runProgram,
@@ -493,7 +507,7 @@ const placeOf = (address: string) => {
     ? { address: found.address, machine: machineOf(found.address) ?? null, cwd: found.cwd ?? null }
     : undefined
 }
-const actions = [
+const actions: ReadonlyArray<LassoAction> = [
   ...lassoActions(deps),
   ...alertActions(alerts),
   ...fileActions({
@@ -510,6 +524,16 @@ const actions = [
     },
   }),
   ...threadNamingActions(threadNamer, () => chat.adminPersonId()),
+  // What claude.ai's voice workflow uses, by today's lasso's names (voice.ts).
+  ...voiceActions({
+    fleet: () => fleet.snapshot(),
+    call,
+    replies,
+    push: (kind, notice) => adminPush.send(kind, notice),
+    chat: (request, rest) => chat.serveAdmin(request, rest),
+    actions: () => actions,
+    hostname: machineName().split(".")[0] ?? "this machine",
+  }),
 ]
 // A bot's own tools at /bot-mcp: botAccess over the same actions.
 const botToolTokens = new BotToolTokens(store)
@@ -524,10 +548,21 @@ const botBase = (name: string): string | undefined => {
 }
 const botToolsFor = (name: string) =>
   botTools(actions, name, { store: browserStore, tokens: browserTokens, baseFor: botBase })
-// One tool per action: lasso's, then chat's, served through /api/chat.
-const mcpTools = [
+// lasso's browsers as browser_* tools, through a chrome-devtools-mcp per browser used.
+const browserTools: BrowserTools = new BrowserTools({
+  store: browserStore,
+  tokens: browserTokens,
+  localBase: (): string => `http://127.0.0.1:${server.port}`,
+  devtools: () => Bun.which("chrome-devtools-mcp"),
+})
+// One tool per action: lasso's, then chat's, served through /api/chat, then the browsers'.
+const fixedTools = [
   ...actionTools(actions),
   ...chatTools((request, rest) => chat.serveAdmin(request, rest)),
+]
+const mcpTools = async (): Promise<ReadonlyArray<Tool>> => [
+  ...fixedTools,
+  ...(await browserTools.asTools()),
 ]
 
 // A question dialog's questions, read from the session's transcript once

@@ -33,6 +33,20 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   list_projects: "open",
   list_branches: "open",
   list_harnesses: "open",
+  get_agent: "open",
+  list_hosts: "open",
+  list_repos: "open",
+  // Answering a message lasso typed into it: the token is the authority.
+  reply_message: "open",
+  // The voice workflow's: every message's replies, the person's devices, settings, bots' chats.
+  whoami: "admin",
+  get_replies: "admin",
+  notify: "admin",
+  get_settings: "admin",
+  update_settings: "admin",
+  send_bot: "admin",
+  read_bot_chat: "admin",
+  answer_bot: "admin",
   // Itself, read only: changing a bot is the admin's.
   get_bot: "self",
   list_bot_env: "self",
