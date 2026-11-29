@@ -54,7 +54,7 @@ export interface AskDeliveryDeps {
   readonly sendMs?: number
   /** How long after its settlement an ask is still pushed. */
   readonly maxAgeMs?: number
-  /** How long a terminal's session is taken as read when looking for one. */
+  /** How long another session read in a terminal is believed, when looking for the one that asked. */
   readonly sessionMs?: number
 }
 
@@ -64,16 +64,25 @@ type Outcome = "sent" | "held" | "blocked" | "no-terminal" | "failed"
 const retryAfter: Record<Exclude<Outcome, "sent" | "held">, number> = {
   // A dialog clears with a fleet change, which starts a pass; this is the backstop.
   blocked: 30_000,
-  // A resumed agent's terminal is a fleet change too.
-  "no-terminal": 60_000,
+  // A resumed agent's terminal is a fleet change too, which starts over. Between
+  // those it is looked for less and less often: a new claude names its session a
+  // moment after its terminal appears, and an agent closed for days costs little.
+  "no-terminal": 20_000,
   failed: 15_000,
 }
+/** The longest an ask whose session runs nowhere waits before it is looked for again. */
+const lookMax = 600_000
+/** How long "no session there" is believed: a claude that just started has not named its yet. */
+const startingMs = 15_000
+
+/** One terminal's life at an address: a later terminal there is another. */
+const place = (terminal: Terminal): string => `${terminal.address}@${terminal.createdMs}`
 
 /** The live terminals and which are blocked: when this changes, held asks are tried again. */
 export const fleetMark = (terminals: ReadonlyArray<Terminal>): string =>
   terminals
     .filter((one) => one.live)
-    .map((one) => `${one.address}@${one.createdMs}${one.status?.state === "blocked" ? "!" : ""}`)
+    .map((one) => `${place(one)}${one.status?.state === "blocked" ? "!" : ""}`)
     .sort()
     .join(" ")
 
@@ -85,6 +94,8 @@ export class AskDelivery {
   private readonly sessionMs: number
   /** Asks not pushed last time, and when each is tried again. */
   private readonly waiting = new Map<string, number>()
+  /** How many times in a row each ask's session was found in no terminal. */
+  private readonly looks = new Map<string, number>()
   private readonly sessions = new Map<string, { at: number; id: string | undefined }>()
   private timer: ReturnType<typeof setTimeout> | undefined
   private running: Promise<void> | undefined
@@ -96,7 +107,7 @@ export class AskDelivery {
     this.delayMs = deps.delayMs ?? 1500
     this.sendMs = deps.sendMs ?? 120_000
     this.maxAgeMs = deps.maxAgeMs ?? 7 * 86_400_000
-    this.sessionMs = deps.sessionMs ?? 30_000
+    this.sessionMs = deps.sessionMs ?? 300_000
   }
 
   /** Something settled, or may have: a pass soon. */
@@ -113,9 +124,11 @@ export class AskDelivery {
     const mark = fleetMark(terminals)
     if (mark === this.mark) return
     this.mark = mark
+    const live = new Set(terminals.filter((one) => one.live).map(place))
+    for (const known of this.sessions.keys()) if (!live.has(known)) this.sessions.delete(known)
     if (this.waiting.size === 0) return
     this.waiting.clear()
-    this.sessions.clear()
+    this.looks.clear()
     this.kick()
   }
 
@@ -145,11 +158,19 @@ export class AskDelivery {
     }
     const ids = new Set(owed.map((one) => one.ask_id))
     for (const id of this.waiting.keys()) if (!ids.has(id)) this.waiting.delete(id)
+    for (const id of this.looks.keys()) if (!ids.has(id)) this.looks.delete(id)
     for (const ask of owed) {
       if ((this.waiting.get(ask.ask_id) ?? 0) > this.now()) continue
       const outcome = await this.push(ask).catch((): Outcome => "failed")
-      if (outcome === "sent" || outcome === "held") this.waiting.delete(ask.ask_id)
-      else this.waiting.set(ask.ask_id, this.now() + retryAfter[outcome])
+      if (outcome !== "no-terminal") this.looks.delete(ask.ask_id)
+      if (outcome === "sent" || outcome === "held") {
+        this.waiting.delete(ask.ask_id)
+        continue
+      }
+      const looks = outcome === "no-terminal" ? (this.looks.get(ask.ask_id) ?? 0) : 0
+      if (outcome === "no-terminal") this.looks.set(ask.ask_id, looks + 1)
+      const wait = Math.min(retryAfter[outcome] * 2 ** Math.min(looks, 10), lookMax)
+      this.waiting.set(ask.ask_id, this.now() + wait)
     }
   }
 
@@ -178,21 +199,24 @@ export class AskDelivery {
   private async find(ask: PushableAsk): Promise<Terminal | undefined> {
     const live = this.deps.terminals().filter((one) => one.live)
     const filed = live.find((one) => one.address === ask.terminal)
-    if (filed && (await this.runs(filed.address, ask.session, true))) return filed
+    if (filed && (await this.runs(filed, ask.session, true))) return filed
     for (const one of live) {
       if (one === filed || one.program !== "claude") continue
-      if (await this.runs(one.address, ask.session, false)) return one
+      if (await this.runs(one, ask.session, false)) return one
     }
     return undefined
   }
 
   /** Whether a terminal runs that Claude Code session now. `fresh`: read it, whatever was read lately. */
-  private async runs(address: string, session: string, fresh: boolean): Promise<boolean> {
-    const known = this.sessions.get(address)
-    if (!fresh && known && this.now() - known.at < this.sessionMs) return known.id === session
-    const found = await this.deps.session(address).catch(() => undefined)
+  private async runs(terminal: Terminal, session: string, fresh: boolean): Promise<boolean> {
+    const key = place(terminal)
+    const known = this.sessions.get(key)
+    const believed = known?.id === undefined ? startingMs : this.sessionMs
+    // A terminal found running the session is read again before it is typed into.
+    if (!fresh && known && known.id !== session && this.now() - known.at < believed) return false
+    const found = await this.deps.session(terminal.address).catch(() => undefined)
     const id = found && found.kind !== "omp" ? found.id : undefined
-    this.sessions.set(address, { at: this.now(), id })
+    this.sessions.set(key, { at: this.now(), id })
     return id === session
   }
 }
