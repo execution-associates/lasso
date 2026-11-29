@@ -20,3 +20,17 @@ export function fromLoginShell(
     ? ["bash", "-lic", '"$@"; exec bash -li', "lasso", ...argv]
     : ["bash", "-lic", 'exec "$@"', "lasso", ...argv]
 }
+
+/**
+ * The environment every program lasso starts gets, under the caller's own
+ * (which wins). herdr-core tells a program it runs in Ghostty
+ * (`TERM_PROGRAM=ghostty`), so omp draws its pictures with kitty's Unicode
+ * placeholders, which lasso's terminal (xterm.js and its image addon) cannot
+ * show: each cell is a box with marks on it. Without them omp places its
+ * pictures directly, as it does under herdr, and the addon draws those.
+ */
+export function programEnv(
+  env: Readonly<Record<string, string>> | undefined,
+): Record<string, string> {
+  return { PI_NO_KITTY_PLACEHOLDERS: "1", ...env }
+}

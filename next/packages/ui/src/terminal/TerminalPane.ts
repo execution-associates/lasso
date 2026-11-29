@@ -2,6 +2,7 @@ import { Mount, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import type { TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { FitAddon } from "@xterm/addon-fit"
+import { ImageAddon } from "@xterm/addon-image"
 import { Terminal as Xterm } from "@xterm/xterm"
 import { Effect, Queue, Schema, Stream } from "effect"
 import {
@@ -11,6 +12,7 @@ import {
   uploadPaste,
   writeClipboard,
 } from "./clipboard.ts"
+import { installKittyPlacementTracking } from "./kittyPlacements.ts"
 
 /**
  * How a terminal is painted: the theme's colours and type, as JSON so a
@@ -128,6 +130,20 @@ export const AttachTerminal = Mount.makeStream(
             const fit = new FitAddon()
             term.loadAddon(fit)
             term.open(node)
+            // Pictures a program draws with the kitty graphics protocol (omp's
+            // images), as today's lasso has them. The addon reads the renderer's
+            // cell size, so it goes in after open(), and before the first byte
+            // so it answers a program's kitty support query. It paints on its
+            // own canvas over the DOM renderer's rows, so the see-through
+            // background stays. herdr-core passes a program's graphics through
+            // live but leaves them out of an attach's first paint.
+            const images = new ImageAddon({ kittySupport: true })
+            term.loadAddon(images)
+            // One image drawn as many placements (a row each) needs an identity
+            // per placement that the addon does not keep (kittyPlacements.ts).
+            if (!installKittyPlacementTracking(images, term)) {
+              console.warn("kitty placement tracking is off: the image addon has changed shape")
+            }
             term.attachCustomKeyEventHandler((event) => !isLassoKey(event))
             // The clipboard as today's lasso has it: a program's OSC 52 write
             // (Claude Code copying its own selection) and xterm's own selection

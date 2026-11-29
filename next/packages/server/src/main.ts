@@ -18,7 +18,7 @@ import { writeBotBrowsers } from "./handoff.ts"
 import { FleetWatch } from "./fleet.ts"
 import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
 import { refuse } from "./guard.ts"
-import { fromLoginShell } from "./launch.ts"
+import { fromLoginShell, programEnv } from "./launch.ts"
 import { ModPlugin } from "./modplugin.ts"
 import { serveLlm } from "./llm/gateway.ts"
 import { Lease } from "./lease.ts"
@@ -166,6 +166,7 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
   const { stay, ...rest } = params
   return call<{ address?: string }>("terminal.run", {
     ...rest,
+    env: programEnv(rest.env as Record<string, string> | undefined),
     argv: fromLoginShell(rest.argv as ReadonlyArray<string>, { stay: stay === true }),
   })
 }
