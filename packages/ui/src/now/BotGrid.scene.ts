@@ -1,5 +1,4 @@
 import { Component } from "@effect/ui"
-import { NowReel } from "./NowView.ts"
 import { AnswerPastes } from "./answerFiles.ts"
 import { Menu, MenuEvents } from "@effect/ui-kit"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
@@ -30,6 +29,7 @@ import type { Ask } from "../domain/chat.ts"
 import { AppMessage } from "../messages.ts"
 import { nowRoute } from "../routes.ts"
 import { PaintChrome } from "../shell/chrome.ts"
+import { NowCarousel } from "../shell/Inbox.ts"
 
 const spec = (name: string, fields: Partial<Bot> = {}): Bot => ({
   name,
@@ -94,7 +94,8 @@ const scene = (loaded: ReadonlyArray<Bot> | null, asks: ReadonlyArray<Ask> = [])
         s.resolve(command, Component.noop)
     s.expectMount(PaintChrome({ color: "#1b0a2c", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
-    if (loaded !== null) s.expectMount(NowReel({}))
+    // A stopped bot's card is on Now, on its carousel.
+    if (loaded !== null) s.expectMount(NowCarousel({ index: 0 }))
     s.subscription('fleet:"live"', AppMessage.ChangedFleet({ fleet }))
     return s
   })

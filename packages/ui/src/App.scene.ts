@@ -1,11 +1,11 @@
 import { AwayFromLatest, ChatAttach, NearTop } from "./agent/Chat.ts"
-import { NowReel } from "./now/NowView.ts"
 import { AnswerPastes } from "./now/answerFiles.ts"
 import { FocusAndSelect } from "./ui/HeaderBar.ts"
 import { Component, Router } from "@effect/ui"
 import { Dialog, Menu, MenuEvents } from "@effect/ui-kit"
 import { ModPanes } from "./agent/ModPanes.ts"
 import { PaintChrome } from "./shell/chrome.ts"
+import { NowCarousel } from "./shell/Inbox.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
@@ -113,11 +113,11 @@ describe("the app on screen", () => {
             ),
           }),
         )
+        s.expectMount(NowCarousel({ index: 0 }))
         s.expect(Locator.text("One")).toExist()
         s.expect(HtmlLocator.role("heading", { name: "Tea or coffee?" })).toExist()
         s.expect(HtmlLocator.role("region", { name: "Finished since you looked" })).toExist()
         s.expect(button("Mark all done")).toExist()
-        s.expectMount(NowReel({}))
         s.click(button(/Coffee/)).expectHas(AnswerQuestion)
         assert.deepStrictEqual(
           s.pending.find((run) => run.command.name === AnswerQuestion.name)?.command.args,
@@ -376,10 +376,10 @@ describe("the app on screen", () => {
             ),
           }),
         )
+        s.expectMount(NowCarousel({ index: 0 }))
         const flat = HtmlLocator.role("region", { name: "By priority" })
         s.expect(flat).toHaveText(/Asking one.*Busy one.*Idle one/s)
         s.expect(flat).toHaveText(/api/)
-        s.expectMount(NowReel({}))
         s.click(button("Agents by priority; list them by project")).expectHas(SaveUiState)
         assert.deepStrictEqual(
           s.pending.find((run) => run.command.name === SaveUiState.name)?.command.args,
@@ -453,9 +453,9 @@ describe("pinned", () => {
       Effect.gen(function* () {
         const s = yield* scene()
         s.subscription('fleet:"live"', fleet())
+        s.expectMount(NowCarousel({ index: 0 }))
         s.expect(flat).toHaveText(/Asking one.*Busy one.*Idle one/s)
         s.expect(pinnedList).toBeAbsent()
-        s.expectMount(NowReel({}))
         s.fire(idle, "contextmenu", { clientX: 40, clientY: 80 })
         s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "pin" })).expectExact(SavePin)
         assert.deepStrictEqual(s.pending[0]!.command.args, { key: "idle", pinned: true, rev: 1 })
@@ -556,9 +556,9 @@ describe("pinned", () => {
     Effect.gen(function* () {
       const s = yield* scene(nowRoute, bots, ["bot:ada", "idle"])
       s.subscription('fleet:"live"', fleet())
+      s.expectMount(NowCarousel({ index: 0 }))
       const link = (name: string) => Locator.inside(pinnedList, Locator.attr("title", name))
       assert.deepStrictEqual(names(s, pinnedList), ["ada", "Idle one"])
-      s.expectMount(NowReel({}))
       s.keydown(link("Idle one"), "ArrowUp", { alt: true }).expectHas(SavePinOrder)
       assert.deepStrictEqual(
         s.pending.find((run) => run.command.name === SavePinOrder.name)?.command.args,
@@ -590,7 +590,7 @@ describe("pinned", () => {
     Effect.gen(function* () {
       const s = yield* scene(nowRoute, bots, ["bot:cy", "busy"])
       s.subscription('fleet:"live"', fleet())
-      s.expectMount(NowReel({}))
+      s.expectMount(NowCarousel({ index: 0 }))
       s.click(button("Hide the sidebar"))
       s.expect(HtmlLocator.role("link", { name: "cy" })).toExist()
       s.expect(HtmlLocator.role("link", { name: "Busy one" })).toExist()

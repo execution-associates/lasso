@@ -1,5 +1,4 @@
 import { Component } from "@effect/ui"
-import { NowReel } from "../now/NowView.ts"
 import { AnswerPastes } from "../now/answerFiles.ts"
 import { PaintChrome } from "./chrome.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
@@ -28,7 +27,7 @@ import { ask } from "../domain/chat.fixtures.ts"
 import { AppMessage } from "../messages.ts"
 import { agentsRoute, nowRoute } from "../routes.ts"
 import { Dialog } from "@effect/ui-kit"
-import { InboxCarousel } from "./Inbox.ts"
+import { InboxCarousel, NowCarousel } from "./Inbox.ts"
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 
@@ -74,6 +73,8 @@ const scene = (asks = examples, route = nowRoute) =>
     // The page root painted in the theme (the iOS status bar strip).
     s.expectMount(PaintChrome({ color: "#1b0a2c", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
+    // Now's cards stand on their own carousel (one column).
+    if (asks.length > 0 && route === nowRoute) s.expectMount(NowCarousel({ index: 0 }))
     return s
   })
 
@@ -83,7 +84,6 @@ describe("the Inbox", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* scene()
-        s.expectMount(NowReel({}))
         s.subscription(
           'fleet:"live"',
           AppMessage.ChangedFleet({
@@ -123,6 +123,29 @@ describe("the Inbox", () => {
         // A press outside it, as Escape and its close button do, asks the dialog to close.
         s.childEmit(Dialog, "inbox", { _tag: "RequestedClose", reason: "outside-press" })
         s.expect(Locator.text("1 of 2")).toBeAbsent()
+      }),
+  )
+
+  it.effect(
+    "on Now, in one column, the cards are a carousel: back from the first is the last, and a swipe it settles is the model's",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene()
+        s.subscription(
+          'fleet:"live"',
+          AppMessage.ChangedFleet({ fleet: { core: "devbox", connected: true, terminals: [] } }),
+        )
+        const dot = (n: number) => button(`Card ${n}`)
+        s.expect(dot(1)).toHaveAttribute("aria-current", "true")
+        s.click(button("Previous card"))
+        s.expectMount(NowCarousel({ index: 1 }))
+        s.expect(dot(2)).toHaveAttribute("aria-current", "true")
+        s.click(button("Next card"))
+        s.expectMount(NowCarousel({ index: 0 }))
+        s.expect(dot(1)).toHaveAttribute("aria-current", "true")
+        s.mounted(NowCarousel, 1)
+        s.expect(dot(2)).toHaveAttribute("aria-current", "true")
+        s.expectMount(NowCarousel({ index: 1 }))
       }),
   )
 
@@ -237,15 +260,12 @@ describe("the Inbox", () => {
             ],
           }),
         ])
-        s.expectMount(NowReel({}))
         s.subscription(
           'fleet:"live"',
           AppMessage.ChangedFleet({ fleet: { core: "devbox", connected: true, terminals: [] } }),
         )
-        // The grid's tracks shrink to the page; each card and its choices may shrink inside them.
-        s.expect(HtmlLocator.role("region", { name: "Needs you" }))
-          .toHaveAttribute("class", /\bgrid-cols-1\b/)
-          .expect(HtmlLocator.role("article", { name: /from sweep/ }))
+        // Each card and its choices may shrink inside the page.
+        s.expect(HtmlLocator.role("article", { name: /from sweep/ }))
           .toHaveAttribute("class", /\bmin-w-0\b/)
           .expect(button(/Merge with lending/))
           .toHaveAttribute("class", /\bwrap-anywhere\b/)
