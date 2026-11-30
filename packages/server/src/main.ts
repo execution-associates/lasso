@@ -19,7 +19,7 @@ import { voiceActions } from "./voice.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
 import { Access, publicHostname } from "./cloudflare.ts"
-import { Bots } from "./bots.ts"
+import { botLabel, Bots } from "./bots.ts"
 import { BrowserManager, BrowserStore, BrowserTokens } from "./browsers.ts"
 import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } from "./cdp.ts"
 import { writeBotBrowsers } from "./handoff.ts"
@@ -287,6 +287,15 @@ const agentAskDeps: AgentAskDeps = {
   },
   session: async (address) => (await transcripts.session(address))?.id,
   pushes: () => askPush,
+  botAsks: (address) => {
+    const bot = fleet.snapshot().terminals.find((one) => one.address === address)?.labels[botLabel]
+    if (!bot) return []
+    try {
+      return chat.store.listAsks(chat.admin().personId, "open", 500).filter((a) => a.bot === bot)
+    } catch {
+      return []
+    }
+  },
 }
 // A dismissal the agent may now hear of, an ask past its deadline, and what
 // is settled (here or by another lasso on this database) and still owed its agent.

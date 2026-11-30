@@ -9,6 +9,8 @@
 // `scripts/lasso-ask` is the same side as a command, for an agent or bot on a
 // harness with no mod (omp, Codex): it names its terminal, posts a form, and
 // lasso reads which session that terminal runs.
+// `/api/agent-asks/mine/open` is what the mod's `/asks` pane lists: the asker's
+// open asks with their options, and its bot's when its terminal runs one.
 // `/api/agent-asks` and `…/:id/answer|drop|reopen` are the person's (the UI).
 // None of this is an action: the asker comes from the request, which an
 // action never reads (actions.ts `notActions`).
@@ -31,6 +33,11 @@ export interface AgentAskDeps {
   readonly session?: (address: string) => Promise<string | undefined>
   /** Whether lasso types settled asks into their askers' terminals (ask-delivery.ts). */
   readonly pushes?: () => boolean
+  /**
+   * The open asks of the bot a terminal runs, as chat holds them (a bot's ask
+   * is chat's), and none for any other terminal: `/asks` in a bot's session.
+   */
+  readonly botAsks?: (address: string) => ReadonlyArray<unknown>
 }
 
 /** The shape of a terminal's address: `t7`, `machine/t7`. */
@@ -318,6 +325,12 @@ export async function serveAgentAsks(
           label: url.searchParams.get("label") ?? undefined,
           state: url.searchParams.get("state") ?? undefined,
         }),
+      })
+    }
+    // What the person can answer from the asker's own session (the mod's `/asks`).
+    if (parts.length === 2 && parts[1] === "open" && method === "GET") {
+      return json({
+        asks: [...asks.openOf(asker), ...(deps.botAsks?.(asker.address) ?? [])],
       })
     }
     if (

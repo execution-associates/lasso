@@ -67,6 +67,10 @@ a door on lasso's server so its token never reaches a browser.
     after 15 s, so a wait that is stopped and started loses nothing. `ask_user`, `get_ask`, `withdraw_ask` and
     `list_my_asks` are the mod's session tools and, asked as claude.ai, `/mcp`
     tools too. A dismissal reads open to the agent until its undo has run out.
+    `GET /api/agent-asks/mine/open` lists what the person can answer from the
+    asker's own session, with each ask's options: its open asks, and for a
+    terminal that runs a bot that bot's open chat asks too. The mod's `/asks`
+    draws them in a pane and answers through the person's routes.
     A session on another machine does not reach lasso's loopback: its mod
     files its dialogs' asks through the person's lasso connector, on `/mcp`,
     naming the session (`session: {id, title}`) and the dialog (`dialog:
@@ -194,8 +198,9 @@ a door on lasso's server so its token never reaches a browser.
   switch off.
 - `mod`: the lasso mod for Claude Code: Claude Code's questions and
   permission prompts as asks in the Inbox, other mods' panes in the Chat, the
-  chat's channel tools kept in front, and an agent's own `ask_user`,
-  `close_self` and `open_file` (`mcp__lasso__open_file`). It needs nothing set:
+  chat's channel tools kept in front, `/asks` (a session's open asks in a pane,
+  answered there), and an agent's own `ask_user`, `close_self` and `open_file`
+  (`mcp__lasso__open_file`). It needs nothing set:
   it reaches the lasso on its machine (`LASSO_URL`, set on agents on lasso's
   machine, else the loopback, asked once), and from any other machine files a
   dialog's asks through the person's lasso connector.
