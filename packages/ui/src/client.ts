@@ -68,16 +68,18 @@ export const markSeen = (terminal: string, turn: number) =>
   read((body) => seenOf(body).seen)("POST", "/api/seen", { terminal, turn })
 
 const pinsOf = Schema.decodeUnknownSync(Schema.Struct({ pins: Schema.Array(Schema.String) }))
-/** The terminals pinned to the top of the sidebar, by address, in the order they were pinned. */
+/** What is pinned to the sidebar, in the person's order: terminals by address, bots as bot:<name>. */
 export const loadPins = () => read((body) => pinsOf(body).pins)("GET", "/api/pins")
 export const pinTerminal = (terminal: string, pinned: boolean) =>
   read((body) => pinsOf(body).pins)("POST", "/api/pins", { terminal, pinned })
+export const pinBot = (name: string, pinned: boolean) =>
+  read((body) => pinsOf(body).pins)("POST", "/api/pins/bot", { name, pinned })
+/** Stores the pins' order for every device (reorder_pins); answers the pins in it. */
+export const reorderPins = (pins: ReadonlyArray<string>) =>
+  read((body) => pinsOf(body).pins)("PUT", "/api/pins", { pins })
 
 const botsOf = Schema.decodeUnknownSync(Schema.Struct({ bots: Schema.Array(Bot) }))
 export const loadBots = () => read((body) => botsOf(body).bots)("GET", "/api/bots")
-/** Stores the bots' order for every device (reorder_bots); answers the bots in it. */
-export const reorderBots = (names: ReadonlyArray<string>) =>
-  read((body) => botsOf(body).bots)("PUT", "/api/bot-order", { names })
 
 const parkedOf = Schema.decodeUnknownSync(Schema.Struct({ parked: Schema.Array(Parked) }))
 export const loadParked = () => read((body) => parkedOf(body).parked)("GET", "/api/parked")

@@ -34,7 +34,7 @@ import {
   MarkSeen,
   SaveUiState,
   RenderTexture,
-  SaveBotOrder,
+  SavePinOrder,
   SavePin,
   DeleteBot,
 } from "./commands.ts"
@@ -48,7 +48,7 @@ import {
 } from "./domain/fleet.fixtures.ts"
 import type { Fleet } from "./domain/fleet.ts"
 import { AppMessage } from "./messages.ts"
-import { agentRoute, botRoute, botsRoute, nowRoute, settingsRoute } from "./routes.ts"
+import { agentRoute, agentsRoute, botRoute, botsRoute, nowRoute, settingsRoute } from "./routes.ts"
 
 const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
   core: "devbox",
@@ -57,10 +57,10 @@ const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
 })
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 
-const scene = (route = nowRoute, bots: ReadonlyArray<Bot> = []) =>
+const scene = (route = nowRoute, bots: ReadonlyArray<Bot> = [], pins: ReadonlyArray<string> = []) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, { route, now: 0 })
-    s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen: {} }))
+    s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen: {}, pins, pinRev: 0 }))
       .resolve(LoadAsks, AppMessage.LostAsks({ absent: true }))
       .resolve(LoadBots, AppMessage.LoadedBots({ bots }))
       .resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
@@ -389,8 +389,9 @@ describe("the app on screen", () => {
   )
 })
 
-describe("pinned agents", () => {
+describe("pinned", () => {
   const flat = HtmlLocator.role("region", { name: "By priority" })
+  const pinnedList = HtmlLocator.role("list", { name: "Pinned" })
   const idle = Locator.inside(flat, Locator.attr("title", "Idle one"))
   const fleet = () =>
     AppMessage.ChangedFleet({
@@ -400,62 +401,6 @@ describe("pinned agents", () => {
         { ...blocked("asks", 5), title: "Asking one", labels: lassos },
       ),
     })
-
-  it.effect(
-    "a row's right click pins it to the top, marked, kept by lasso; Unpin puts it back in its place",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* scene()
-        s.subscription('fleet:"live"', fleet())
-        s.expect(flat).toHaveText(/Asking one.*Busy one.*Idle one/s)
-        s.fire(idle, "contextmenu", { clientX: 40, clientY: 80 })
-        s.expect(Locator.text("Pin to top")).toExist()
-        s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "pin" })).expectExact(SavePin)
-        assert.deepStrictEqual(s.pending[0]!.command.args, {
-          terminal: "idle",
-          pinned: true,
-          rev: 1,
-        })
-        // On screen at once, before lasso answers.
-        s.expect(flat).toHaveText(/Idle one.*Asking one.*Busy one/s)
-        s.expect(Locator.inside(flat, HtmlLocator.role("img", { name: "pinned" }))).toExist()
-        s.resolve(SavePin, AppMessage.SavedPins({ rev: 1, pins: ["idle"] }))
-        s.expect(flat).toHaveText(/Idle one.*Asking one.*Busy one/s)
-
-        s.fire(idle, "contextmenu", { clientX: 40, clientY: 80 })
-        s.expect(Locator.text("Pin to top")).toBeAbsent()
-        s.childEmit(Menu, "menu-2", MenuEvents.Picked({ value: "unpin" })).expectExact(SavePin)
-        assert.deepStrictEqual(s.pending[0]!.command.args, {
-          terminal: "idle",
-          pinned: false,
-          rev: 2,
-        })
-        s.resolve(SavePin, AppMessage.SavedPins({ rev: 2, pins: [] }))
-        s.expect(flat).toHaveText(/Asking one.*Busy one.*Idle one/s)
-        s.expect(Locator.inside(flat, HtmlLocator.role("img", { name: "pinned" }))).toBeAbsent()
-      }),
-  )
-
-  it.effect("grouped, the pinned ones are a list of their own above the projects", () =>
-    Effect.gen(function* () {
-      const s = yield* scene()
-      s.subscription('fleet:"live"', fleet())
-      s.fire(idle, "contextmenu", { clientX: 40, clientY: 80 })
-      s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "pin" })).expectExact(SavePin)
-      s.resolve(SavePin, AppMessage.SavedPins({ rev: 1, pins: ["idle"] }))
-      s.click(button("Agents by priority; list them by project")).expectHas(SaveUiState)
-      s.resolve(SaveUiState, Component.noop)
-      s.expect(
-        Locator.inside(
-          HtmlLocator.role("region", { name: "Pinned" }),
-          Locator.attr("title", "Idle one"),
-        ),
-      ).toExist()
-    }),
-  )
-})
-
-describe("the bots' order", () => {
   const bot = (name: string): Bot => ({
     name,
     folder: `/home/you/bots/${name}`,
@@ -472,16 +417,21 @@ describe("the bots' order", () => {
     status: null,
   })
   const bots = ["ada", "bea", "cy"].map(bot)
-  const list = HtmlLocator.role("list", { name: "Bots" })
-  const link = (name: string) => Locator.inside(list, Locator.attr("title", name))
-  /** The bot rows' names, top to bottom. */
-  const shown = (s: { all: (l: Locator.Locator) => ReadonlyArray<Locator.Node> }) =>
-    s.all(Locator.inside(list, HtmlLocator.role("link"))).map((one) => one.attrs?.title)
+  const botList = HtmlLocator.role("list", { name: "Bots" })
   const hooked = (hook: string): Locator.Locator => ({
     description: hook,
     all: (root) =>
       Locator.elements(root).filter((one) => (one.attrs?.class ?? "").split(" ").includes(hook)),
   })
+  /** A list's rows' names, top to bottom. */
+  const names = (
+    s: { all: (l: Locator.Locator) => ReadonlyArray<Locator.Node> },
+    list: Locator.Locator,
+  ) =>
+    s
+      .all(Locator.inside(list, HtmlLocator.role("link")))
+      .map((one) => one.attrs?.title)
+      .filter((one) => one !== undefined)
   const rect = (top: number) =>
     Option.some({
       x: 0,
@@ -493,77 +443,162 @@ describe("the bots' order", () => {
       bottom: top + 30,
       height: 30,
     })
-  const withBots = scene(nowRoute, bots)
-  /** A list read arriving, as the polls bring it. */
-  const listed = (listedBots: ReadonlyArray<Bot>) => AppMessage.LoadedBots({ bots: listedBots })
 
   it.effect(
-    "a drag on a row shows where it lands, and the drop keeps the order on the server",
+    "a row's right click pins an agent into Pinned, above Bots, kept by lasso; Unpin puts it back",
     () =>
       Effect.gen(function* () {
-        const s = yield* withBots
-        assert.deepStrictEqual(shown(s), ["ada", "bea", "cy"])
-        // A press measures the rows; nothing moves until it has gone a few pixels.
+        const s = yield* scene()
+        s.subscription('fleet:"live"', fleet())
+        s.expect(flat).toHaveText(/Asking one.*Busy one.*Idle one/s)
+        s.expect(pinnedList).toBeAbsent()
+        s.fire(idle, "contextmenu", { clientX: 40, clientY: 80 })
+        s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "pin" })).expectExact(SavePin)
+        assert.deepStrictEqual(s.pending[0]!.command.args, { key: "idle", pinned: true, rev: 1 })
+        // On screen at once, before lasso answers: out of Agents, into Pinned, with its project.
+        s.expect(idle).toBeAbsent()
+        s.expect(Locator.inside(pinnedList, Locator.attr("title", "Idle one"))).toExist()
+        s.expect(pinnedList).toHaveText(/api/)
+        s.resolve(SavePin, AppMessage.SavedPins({ rev: 1, pins: ["idle"] }))
+        // Pinned sits above Bots.
+        const sections = s
+          .all(HtmlLocator.role("region"))
+          .map((one) => one.attrs?.["aria-label"])
+          .filter((one) => one === "Pinned" || one === "Bots")
+        assert.deepStrictEqual(sections, ["Pinned", "Bots"])
+
+        const pinnedIdle = Locator.inside(pinnedList, Locator.attr("title", "Idle one"))
+        s.fire(pinnedIdle, "contextmenu", { clientX: 40, clientY: 80 })
+        s.childEmit(Menu, "menu-2", MenuEvents.Picked({ value: "unpin" })).expectExact(SavePin)
+        assert.deepStrictEqual(s.pending[0]!.command.args, { key: "idle", pinned: false, rev: 2 })
+        s.resolve(SavePin, AppMessage.SavedPins({ rev: 2, pins: [] }))
+        s.expect(flat).toHaveText(/Asking one.*Busy one.*Idle one/s)
+        s.expect(pinnedList).toBeAbsent()
+      }),
+  )
+
+  it.effect("on the Agents page, a pinned agent sits on top, marked", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(agentsRoute, [], ["idle"])
+      s.subscription('fleet:"live"', fleet())
+      s.expect(HtmlLocator.role("img", { name: "pinned" })).toExist()
+    }),
+  )
+
+  it.effect("a bot's row menu pins it: it leaves Bots for Pinned", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, bots)
+      assert.deepStrictEqual(names(s, botList), ["ada", "bea", "cy"])
+      s.fire(Locator.inside(botList, Locator.attr("title", "bea")), "contextmenu", {
+        clientX: 40,
+        clientY: 80,
+      })
+      s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "pin" })).expectExact(SavePin)
+      assert.deepStrictEqual(s.pending[0]!.command.args, { key: "bot:bea", pinned: true, rev: 1 })
+      assert.deepStrictEqual(names(s, botList), ["ada", "cy"])
+      assert.deepStrictEqual(names(s, pinnedList), ["bea"])
+      s.expect(Locator.inside(botList, hooked("row-grip"))).toBeAbsent()
+      s.resolve(SavePin, AppMessage.SavedPins({ rev: 1, pins: ["bot:bea"] }))
+    }),
+  )
+
+  it.effect(
+    "a drag on a pinned row shows where it lands, and the drop keeps the order on the server",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene(nowRoute, bots, ["bot:ada", "bot:bea", "bot:cy"])
+        const link = (name: string) => Locator.inside(pinnedList, Locator.attr("title", name))
+        assert.deepStrictEqual(names(s, pinnedList), ["ada", "bea", "cy"])
         s.fire(link("ada"), "pointerdown", { button: 0, y: 15, pointerType: "mouse" })
         s.resolve(HtmlCommand.Measure, rect(0))
           .resolve(HtmlCommand.Measure, rect(30))
           .resolve(HtmlCommand.Measure, rect(60))
-        s.fire(list, "pointermove", { y: 17 })
+        s.fire(pinnedList, "pointermove", { y: 17 })
         s.expect(hooked("row-lifted")).toBeAbsent()
-        // Past the last row's middle: the line shows under cy, ada lifted.
-        s.fire(list, "pointermove", { y: 80 })
+        s.fire(pinnedList, "pointermove", { y: 80 })
         s.expect(hooked("row-lifted")).toExist()
         s.expect(Locator.inside(hooked("row-drop-after"), Locator.attr("title", "cy"))).toExist()
-        s.fireDocument("pointerup", { y: 80 }).expectHas(SaveBotOrder)
+        s.fireDocument("pointerup", { y: 80 }).expectHas(SavePinOrder)
         assert.deepStrictEqual(
-          s.pending.find((run) => run.command.name === SaveBotOrder.name)?.command.args,
-          { names: ["bea", "cy", "ada"] },
+          s.pending.find((run) => run.command.name === SavePinOrder.name)?.command.args,
+          { pins: ["bot:bea", "bot:cy", "bot:ada"], rev: 1 },
         )
-        // On screen at once; a list read before the save answered keeps the new order.
-        assert.deepStrictEqual(shown(s), ["bea", "cy", "ada"])
-        s.keepPending(SaveBotOrder).subscription('clock:"1 second"', listed(bots))
-        assert.deepStrictEqual(shown(s), ["bea", "cy", "ada"])
-        s.resolve(SaveBotOrder, AppMessage.SavedBotOrder({ bots: [bots[1]!, bots[2]!, bots[0]!] }))
-        assert.deepStrictEqual(shown(s), ["bea", "cy", "ada"])
+        assert.deepStrictEqual(names(s, pinnedList), ["bea", "cy", "ada"])
+        s.resolve(
+          SavePinOrder,
+          AppMessage.SavedPins({ rev: 1, pins: ["bot:bea", "bot:cy", "bot:ada"] }),
+        )
+        assert.deepStrictEqual(names(s, pinnedList), ["bea", "cy", "ada"])
         s.expect(hooked("row-drop-after")).toBeAbsent()
       }),
   )
 
   it.effect("a press that barely moves is a click: nothing is saved", () =>
     Effect.gen(function* () {
-      const s = yield* withBots
-      s.fire(link("bea"), "pointerdown", { button: 0, y: 45, pointerType: "mouse" })
+      const s = yield* scene(nowRoute, bots, ["bot:ada", "bot:bea", "bot:cy"])
+      const link = Locator.inside(pinnedList, Locator.attr("title", "bea"))
+      s.fire(link, "pointerdown", { button: 0, y: 45, pointerType: "mouse" })
       s.resolve(HtmlCommand.Measure, rect(0))
         .resolve(HtmlCommand.Measure, rect(30))
         .resolve(HtmlCommand.Measure, rect(60))
-      s.fire(list, "pointermove", { y: 47 })
+      s.fire(pinnedList, "pointermove", { y: 47 })
       s.fireDocument("pointerup", { y: 47 })
-      assert.isUndefined(s.pending.find((run) => run.command.name === SaveBotOrder.name))
-      assert.deepStrictEqual(shown(s), ["ada", "bea", "cy"])
+      assert.isUndefined(s.pending.find((run) => run.command.name === SavePinOrder.name))
+      assert.deepStrictEqual(names(s, pinnedList), ["ada", "bea", "cy"])
     }),
   )
 
-  it.effect("Alt+arrows move the focused row one place and keep the order on the server", () =>
+  it.effect("Alt+arrows move a pinned row one place, agents and bots alike", () =>
     Effect.gen(function* () {
-      const s = yield* withBots
-      s.keydown(link("cy"), "ArrowUp", { alt: true }).expectHas(SaveBotOrder)
+      const s = yield* scene(nowRoute, bots, ["bot:ada", "idle"])
+      s.subscription('fleet:"live"', fleet())
+      const link = (name: string) => Locator.inside(pinnedList, Locator.attr("title", name))
+      assert.deepStrictEqual(names(s, pinnedList), ["ada", "Idle one"])
+      s.keydown(link("Idle one"), "ArrowUp", { alt: true }).expectHas(SavePinOrder)
       assert.deepStrictEqual(
-        s.pending.find((run) => run.command.name === SaveBotOrder.name)?.command.args,
-        { names: ["ada", "cy", "bea"] },
+        s.pending.find((run) => run.command.name === SavePinOrder.name)?.command.args,
+        { pins: ["idle", "bot:ada"], rev: 1 },
       )
-      assert.deepStrictEqual(shown(s), ["ada", "cy", "bea"])
+      assert.deepStrictEqual(names(s, pinnedList), ["Idle one", "ada"])
       s.resolve(HtmlCommand.Focus, { found: true })
-      s.resolve(SaveBotOrder, AppMessage.SavedBotOrder({ bots: [bots[0]!, bots[2]!, bots[1]!] }))
+      s.resolve(SavePinOrder, AppMessage.SavedPins({ rev: 1, pins: ["idle", "bot:ada"] }))
       // At the top already: nothing to do.
-      s.keydown(link("ada"), "ArrowUp", { alt: true })
-      assert.isUndefined(s.pending.find((run) => run.command.name === SaveBotOrder.name))
+      s.keydown(link("Idle one"), "ArrowUp", { alt: true })
+      assert.isUndefined(s.pending.find((run) => run.command.name === SavePinOrder.name))
       // A plain arrow is not a move.
-      s.keydown(link("cy"), "ArrowDown").expectIgnored()
-      assert.isUndefined(s.pending.find((run) => run.command.name === SaveBotOrder.name))
+      s.keydown(link("ada"), "ArrowUp").expectIgnored()
     }),
   )
 
-  it.effect("a bot that asks is marked but keeps its place in the person's order", () =>
+  it.effect("the bots are not moved by hand: no grip, no Alt+arrows", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, bots)
+      s.expect(Locator.inside(botList, hooked("row-grip"))).toBeAbsent()
+      s.expect(
+        Locator.inside(botList, Locator.attr("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown")),
+      ).toBeAbsent()
+      assert.deepStrictEqual(names(s, botList), ["ada", "bea", "cy"])
+    }),
+  )
+
+  it.effect("with the sidebar folded, each pinned one is an icon in the strip", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, bots, ["bot:cy", "busy"])
+      s.subscription('fleet:"live"', fleet())
+      s.click(button("Hide the sidebar"))
+      s.expect(HtmlLocator.role("link", { name: "cy" })).toExist()
+      s.expect(HtmlLocator.role("link", { name: "Busy one" })).toExist()
+      // The working one says so at its corner.
+      s.expect(
+        Locator.inside(
+          HtmlLocator.role("link", { name: "Busy one" }),
+          Locator.attr("data-kind", "working"),
+        ),
+      ).toExist()
+    }),
+  )
+
+  it.effect("a bot that asks is marked but keeps its place", () =>
     Effect.gen(function* () {
       const s = yield* scene(nowRoute, [
         bots[0]!,
@@ -579,7 +614,7 @@ describe("the bots' order", () => {
       s.expect(
         Locator.inside(Locator.attr("title", "cy"), Locator.attr("data-kind", "needs-you")),
       ).toExist()
-      assert.deepStrictEqual(shown(s), ["ada", "bea", "cy"])
+      assert.deepStrictEqual(names(s, botList), ["ada", "bea", "cy"])
     }),
   )
 })

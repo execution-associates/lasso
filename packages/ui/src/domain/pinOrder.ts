@@ -1,21 +1,9 @@
-// The order of the bots' list, as the person sets it: dragging a row or
-// Alt+↑/↓ on it. The server keeps the order (reorder_bots), so every device
-// lists them so; these are the pure steps the view and the update share.
+// The order of what is pinned to the sidebar, as the person sets it: dragging
+// a row or Alt+↑/↓ on it. The server keeps the order (reorder_pins), so every
+// device lists them so; these are the pure steps the view and the update share.
 
 /** How far a press moves before it is a drag, in CSS pixels; less is a click. */
 export const dragThreshold = 4
-
-/** Things with names, in `order`; any it leaves out after, as they were. */
-export const inOrder = <A extends { readonly name: string }>(
-  items: ReadonlyArray<A>,
-  order: ReadonlyArray<string>,
-): ReadonlyArray<A> => {
-  const rank = new Map(order.map((name, at) => [name, at]))
-  return items
-    .map((item, at) => ({ item, at, rank: rank.get(item.name) ?? order.length + at }))
-    .toSorted((a, b) => a.rank - b.rank)
-    .map(({ item }) => item)
-}
 
 /** `names` with `name` moved `by` places, held at the ends. */
 export const movedBy = (
