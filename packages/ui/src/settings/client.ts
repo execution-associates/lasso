@@ -227,9 +227,10 @@ const decodeClaudeApi = Schema.decodeUnknownSync(ClaudeApi)
 /** `GET /api/claude-api` (get_claude_api). */
 export const loadClaudeApi = () => send(decodeClaudeApi)("GET", "/api/claude-api")
 
-/** `PUT /api/claude-api` (set_claude_api): the API key's reference, the grant and its renewal day. */
+/** `PUT /api/claude-api` (set_claude_api): the API and Admin keys' references, the grant and its renewal day. */
 export const saveClaudeApi = (change: {
   readonly key: string
+  readonly adminKey: string
   readonly grantUsd: number
   readonly cycleDay: number
 }) => send(decodeClaudeApi)("PUT", "/api/claude-api", change)
