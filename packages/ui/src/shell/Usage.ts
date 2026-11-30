@@ -299,7 +299,7 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
             .attr("role", "status")
             .children("herdr-core is not connected"),
         // The Inbox lives in the rail's foot; a phone has no rail, so it stays here there.
-        model.narrow && InboxButton(h, needsCount(model.world)),
+        model.narrow && InboxButton(h, needsCount(model.world), model.tip, "footer"),
         SidebarToggle(h, model),
       ),
     )

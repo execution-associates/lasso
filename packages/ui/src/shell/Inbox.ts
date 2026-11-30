@@ -23,6 +23,7 @@ import { buttonClass } from "../ui/Button.ts"
 import { Kicker } from "../ui/Kicker.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Modal } from "../ui/Modal.ts"
+import { Tip } from "../ui/Tip.ts"
 
 /**
  * The carousel on the slide strip: says which card is selected each time a
@@ -65,21 +66,40 @@ const keyOf = (one: Waiting) =>
       : `ask:${one.ask.id}`
 
 /** The footer's tray: the Inbox's door, with how many things wait. */
-export const InboxButton = (h: Html.H<AppMessage>, count: number) =>
-  h.button
-    .class(
-      "inbox-button relative gap-1 normal-case tracking-normal",
-      buttonClass("quiet"),
-      count > 0 ? "text-strong" : "text-muted",
-    )
-    .attr("type", "button")
-    .attr("aria-label", count === 0 ? "Inbox: nothing waiting" : `Inbox: ${count} waiting`)
-    .attr("title", "Inbox")
-    .on("click", AppMessage.OpenedInbox())
-    .children(
-      Icon(h, "inbox"),
-      count > 0 ? Badge(h, String(count), "accent", "inbox-count") : false,
-    )
+/** The tray's Inbox button; hovering it says ⌥J opens the Inbox too. */
+export const InboxButton = (
+  h: Html.H<AppMessage>,
+  count: number,
+  tip: string | null,
+  place: string,
+) =>
+  Tip(h, {
+    id: `inbox:${place}`,
+    shown: tip,
+    onOpen: AppMessage.OpenedTip({ id: `inbox:${place}` }),
+    onClose: AppMessage.ClosedTip({ id: `inbox:${place}` }),
+    trigger: (tooltip) =>
+      tooltip
+        .trigger(
+          h.button.class(
+            "inbox-button relative gap-1 normal-case tracking-normal",
+            buttonClass("quiet"),
+            count > 0 ? "text-strong" : "text-muted",
+          ),
+        )
+        .attr("type", "button")
+        .attr(
+          "aria-label",
+          `${count === 0 ? "Inbox: nothing waiting" : `Inbox: ${count} waiting`} · ⌥J`,
+        )
+        .attr("aria-keyshortcuts", "Alt+J")
+        .on("click", AppMessage.OpenedInbox())
+        .children(
+          Icon(h, "inbox"),
+          count > 0 ? Badge(h, String(count), "accent", "inbox-count") : false,
+        ),
+    content: ["Inbox · ", h.kbd.children("⌥J")],
+  })
 
 export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
   const all = waiting(model.world)
