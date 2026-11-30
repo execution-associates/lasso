@@ -608,7 +608,7 @@ const menuItemsOf = (
         // A row's menu opens it; the header's holds the buttons its group could not fit
         // (never its views: those are the dropdown's), then what ends it.
         ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
-        // A row's menu pins it to the sidebar, above Bots; a child goes with its parent.
+        // A row's menu pins it to the sidebar, above Agents; a child goes with its parent.
         ...(onPage || parentOf(terminal) !== undefined
           ? []
           : model.pins.includes(terminal.address)
