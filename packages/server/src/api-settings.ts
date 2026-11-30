@@ -109,10 +109,7 @@ export interface UiState {
    * reload or a return to it opens it the same way. Oldest first, at most 500.
    */
   readonly agentView?: Readonly<Record<string, "chat" | "terminal">>
-  /**
-   * The right sidebar: its width, and whether a page with nothing of its own
-   * kept starts with it open.
-   */
+  /** The right sidebar's width, the same on every page. */
   readonly sidebar?: Sidebar
   /**
    * Each page's own right sidebar, by an agent's stable id or `bot:<name>`:
@@ -129,7 +126,6 @@ export interface PageSidebar {
 }
 
 export interface Sidebar {
-  readonly open?: boolean
   /** Its width in px. */
   readonly width?: number
 }
@@ -140,12 +136,10 @@ export const sidebarWidth = { min: 260, max: 960 } as const
 const keptSidebar = (raw: unknown): Sidebar | undefined => {
   if (typeof raw !== "object" || raw === null) return undefined
   const o = raw as Record<string, unknown>
-  const kept: Sidebar = {
-    ...(typeof o.open === "boolean" ? { open: o.open } : {}),
-    ...(typeof o.width === "number" && Number.isFinite(o.width)
+  const kept: Sidebar =
+    typeof o.width === "number" && Number.isFinite(o.width)
       ? { width: Math.round(Math.min(sidebarWidth.max, Math.max(sidebarWidth.min, o.width))) }
-      : {}),
-  }
+      : {}
   return Object.keys(kept).length > 0 ? kept : undefined
 }
 
@@ -517,7 +511,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_ui_state",
       description:
-        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section), how the agents are listed (agentOrder: priority or grouped), whether each agent shows its Chat or its Terminal (agentView, by agent id), the right sidebar's width and whether a page that kept nothing of its own starts with it open (sidebar: width, open), and each page's own right sidebar (sidebars, by agent id or bot:<name>: open, tab, the file its Files show).",
+        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section), how the agents are listed (agentOrder: priority or grouped), whether each agent shows its Chat or its Terminal (agentView, by agent id), the right sidebar's width (sidebar: width), and each page's own right sidebar (sidebars, by agent id or bot:<name>: open, tab, the file its Files show; an agent that kept nothing starts closed on Files, a bot open on Threads).",
       method: "GET",
       path: "ui-state",
       run: () => readUiState(store),
@@ -525,7 +519,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "update_ui_state",
       description:
-        "Change the UI's kept state: each folded entry replaces that section's (false unfolds it), agentOrder replaces the order, each agentView entry sets that agent's view (chat or terminal; null forgets it; the 500 most recently set are kept), sidebar's fields set the right sidebar's width (px, 260-960) and whether a page with nothing kept starts with it open, each sidebars entry sets fields of one page's own sidebar (by agent id or bot:<name>: open, tab, file as {path, line}; a null file closes it, a null entry forgets the page; the 500 most recently set are kept); what is not given stays. Returns the whole state.",
+        "Change the UI's kept state: each folded entry replaces that section's (false unfolds it), agentOrder replaces the order, each agentView entry sets that agent's view (chat or terminal; null forgets it; the 500 most recently set are kept), sidebar's width sets the right sidebar's (px, 260-960), each sidebars entry sets fields of one page's own sidebar (by agent id or bot:<name>: open, tab, file as {path, line}; a null file closes it, a null entry forgets the page; the 500 most recently set are kept); what is not given stays. Returns the whole state.",
       method: "PATCH",
       path: "ui-state",
       input: S.Struct({
@@ -534,7 +528,6 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
         agentView: optional(S.Record(S.String, S.NullOr(S.Literals(["chat", "terminal"])))),
         sidebar: optional(
           S.Struct({
-            open: optional(S.Boolean),
             width: optional(S.Number),
           }),
         ),

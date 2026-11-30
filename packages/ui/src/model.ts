@@ -137,12 +137,8 @@ export const AppModel = Schema.Struct({
   chatFiles: Schema.Record(Schema.String, Schema.Array(ChatFile)),
   /** Agents whose view was just switched here and is still on its way to lasso: a poll leaves them be. */
   agentViewSaving: Schema.Record(Schema.String, Schema.Boolean),
-  /**
-   * The right sidebar beside an agent or a bot: its width, and whether a page
-   * that kept nothing of its own starts with it open.
-   */
+  /** The right sidebar beside an agent or a bot: its width, the same on every page. */
   sidebar: Schema.Struct({
-    open: Schema.Boolean,
     width: Schema.Number,
   }),
   /**

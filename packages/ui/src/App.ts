@@ -1960,7 +1960,6 @@ export const App = Html.component({
             message.sidebar === undefined
               ? model.sidebar
               : {
-                  open: message.sidebar.open ?? model.sidebar.open,
                   width: message.sidebar.width ?? model.sidebar.width,
                 },
           // Each page's own, read once as well; one changed here before the read stays as changed.
