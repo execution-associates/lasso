@@ -32,9 +32,48 @@ export const lassoThemeName = "lasso"
 /** Claude Code's name for lasso's theme file in ~/.claude/themes. */
 export const lassoThemeSetting = `custom:${lassoThemeName}`
 
-/** Lasso's theme on one scheme: the ANSI base, the prompt's border as harness.ts draws it. */
-export const lassoTheme = (scheme: Scheme): string =>
-  JSON.stringify({ name: "Lasso", base: `${scheme}-ansi`, overrides: promptBorders[scheme] })
+/**
+ * Claude Code's colours that are a fill behind text. A theme made for one
+ * scheme has fills for that ground, and a terminal lifts text's contrast but
+ * never a fill's: a light theme's prompt band stays a pale block on a dark
+ * ground. Lasso's theme leaves these to the ANSI base, which paints them from
+ * the lasso theme's own palette.
+ */
+export const fillColours: ReadonlySet<string> = new Set([
+  "background",
+  "userMessageBackground",
+  "userMessageBackgroundHover",
+  "bashMessageBackgroundColor",
+  "memoryBackgroundColor",
+  "composerSidebarBackground",
+  "selectionBg",
+  "inverseText",
+  "diffAdded",
+  "diffAddedDimmed",
+  "diffAddedWord",
+  "diffRemoved",
+  "diffRemovedDimmed",
+  "diffRemovedWord",
+])
+
+/**
+ * Lasso's theme on one scheme: the ANSI base, the prompt's border as
+ * harness.ts draws it, and the person's own theme's colours (`own`, its
+ * overrides) over both, all but its fills.
+ */
+export const lassoTheme = (scheme: Scheme, own: Readonly<Record<string, unknown>> = {}): string =>
+  JSON.stringify({
+    name: "Lasso",
+    base: `${scheme}-ansi`,
+    overrides: {
+      ...promptBorders[scheme],
+      ...Object.fromEntries(
+        Object.entries(own).filter(
+          ([key, value]) => !fillColours.has(key) && typeof value === "string",
+        ),
+      ),
+    },
+  })
 
 /** The --settings a session started in follow mode gets: lasso's theme, whatever the global one. */
 export const followArgs: ReadonlyArray<string> = [
@@ -119,7 +158,7 @@ export class ClaudeTheme {
       if (this.choice() === "follow") {
         this.writeLocal()
         this.setGlobal(true)
-        const body = lassoTheme(this.scheme())
+        const body = this.body()
         await Promise.all(
           [...this.machines].map((machine) =>
             this.deps.writeOn(machine, body).catch(() => this.machines.delete(machine)),
@@ -145,7 +184,7 @@ export class ClaudeTheme {
     try {
       if (machine === null) this.writeLocal()
       else {
-        await this.deps.writeOn(machine, lassoTheme(this.scheme()))
+        await this.deps.writeOn(machine, this.body())
         this.machines.add(machine)
       }
       return followArgs
@@ -167,11 +206,45 @@ export class ClaudeTheme {
     }
   }
 
+  /**
+   * The person's own theme's overrides: the global theme lasso replaced (or
+   * the one set now, in launch mode), when it is one of their files in
+   * ~/.claude/themes. A plugin's theme or a built-in one has none to keep.
+   */
+  private own(): Record<string, unknown> {
+    let name: string | undefined
+    try {
+      const settings = JSON.parse(
+        readFileSync(realpathSync(join(this.deps.home, "settings.json")), "utf8"),
+      ) as { theme?: unknown }
+      name = typeof settings.theme === "string" ? settings.theme : undefined
+    } catch {
+      name = undefined
+    }
+    if (name === lassoThemeSetting) name = this.kv(beforeKey)
+    const file = name?.match(/^custom:([A-Za-z0-9_.-]+)$/)?.[1]
+    if (!file || file === lassoThemeName) return {}
+    try {
+      const theme = JSON.parse(readFileSync(join(this.deps.home, "themes", `${file}.json`), "utf8"))
+      const overrides = (theme as { overrides?: unknown }).overrides
+      return typeof overrides === "object" && overrides !== null && !Array.isArray(overrides)
+        ? (overrides as Record<string, unknown>)
+        : {}
+    } catch {
+      return {}
+    }
+  }
+
+  /** Lasso's theme file as it stands: the scheme's, with the person's own colours. */
+  body(): string {
+    return lassoTheme(this.scheme(), this.own())
+  }
+
   private writeLocal(): void {
     const dir = join(this.deps.home, "themes")
     mkdirSync(dir, { recursive: true })
     const file = join(dir, `${lassoThemeName}.json`)
-    const body = lassoTheme(this.scheme())
+    const body = this.body()
     if (existsSync(file) && readFileSync(file, "utf8") === body) return
     // Whole or not at all: a running session rereads it as it changes.
     writeFileSync(`${file}.${process.pid}`, body)

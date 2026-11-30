@@ -113,3 +113,33 @@ test("launch: no follow arguments, and a shell gets a claude function with the l
   )
   expect(theme.shellEnv([])).toEqual({})
 })
+
+test("follow keeps the person's own theme's colours, all but its fills, and keeps them after replacing it", async () => {
+  const { theme, home, themeNow } = setup({ mode: "system" }, { theme: "custom:herdr" })
+  const { mkdirSync } = await import("node:fs")
+  mkdirSync(join(home, "themes"), { recursive: true })
+  writeFileSync(
+    join(home, "themes", "herdr.json"),
+    JSON.stringify({
+      name: "herdr",
+      base: "light",
+      overrides: {
+        promptBorder: "#a23516",
+        thinking: "#50193c",
+        userMessageBackground: "#e2c08c",
+        diffAdded: "#d0bf9d",
+      },
+    }),
+  )
+  await theme.sync()
+  expect(themeNow()).toEqual({
+    name: "Lasso",
+    base: "dark-ansi",
+    overrides: { promptBorder: "#a23516", promptBorderShimmer: "#dc481f", thinking: "#50193c" },
+  })
+  // The global theme is lasso's now; its colours still come from the one it replaced.
+  await theme.report("light")
+  expect(themeNow().base).toBe("light-ansi")
+  expect(themeNow().overrides.thinking).toBe("#50193c")
+  expect(themeNow().overrides.userMessageBackground).toBeUndefined()
+})
