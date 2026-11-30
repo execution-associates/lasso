@@ -31,11 +31,6 @@ export class FleetWatch {
     return this.hc
   }
 
-  /** herdr-core's own records, for what a Terminal does not carry (a process id, how it ended). */
-  raw(): ReadonlyArray<Raw> {
-    return [...this.records.values()]
-  }
-
   snapshot(): Fleet {
     const terminals = [...this.records.values()]
       .map((raw) => toTerminal(raw, this.questions.get(String(raw.address)), this.git))

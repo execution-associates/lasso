@@ -23,7 +23,6 @@ import { botLabel, Bots } from "./bots.ts"
 import { BrowserManager, BrowserStore, BrowserTokens } from "./browsers.ts"
 import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } from "./cdp.ts"
 import { writeBotBrowsers } from "./handoff.ts"
-import { AgentExits } from "./exits.ts"
 import { FleetWatch } from "./fleet.ts"
 import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
 import { refuse } from "./guard.ts"
@@ -749,28 +748,6 @@ const agentNotices = new AgentNotices((kind, notice) => {
   if (runner.held()) pushGate?.offer(kind, notice)
 })
 fleet.watch((current) => agentNotices.observe(current))
-// An agent whose Claude Code the person closed (ctrl+c, /exit) is marked done
-// (exits.ts): it leaves the agents for Done, where Resume brings it back.
-const agentExits = new AgentExits((address) => transcripts.session(address))
-fleet.watch((current) => {
-  const exits = agentExits.observe(fleet.raw())
-  // One process marks it, or Done gets it twice.
-  if (!runner.held()) return
-  for (const exit of exits) {
-    const terminal = current.terminals.find((one) => one.address === exit.address)
-    const parked = terminal ? parkedAgents.park(terminal, exit.session) : undefined
-    if (!terminal || !parked) continue
-    void (async () => {
-      try {
-        if (terminal.live) await call("terminal.kill", { terminal: terminal.address })
-        await call("terminal.rm", { terminal: terminal.address }).catch(() => undefined)
-      } catch {
-        // Still there: it stays an agent, not both.
-        parkedAgents.forget(parked.id)
-      }
-    })()
-  }
-})
 // What left the Inbox is closed on the devices: on a change of the fleet, at
 // most once a second, and on the supervisor's tick for asks and bots.
 let sweptAt = 0

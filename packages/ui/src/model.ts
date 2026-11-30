@@ -379,7 +379,7 @@ export const botViewOf = (model: AppModel, name: string): "threads" | "terminal"
   !model.narrow && model.agentView[botViewKey(name)] === "terminal" ? "terminal" : "threads"
 
 /** The programs whose conversation lasso reads as a chat: Claude Code, and omp (its session read as Claude Code's). */
-const chatPrograms: ReadonlySet<string> = new Set(["claude", "omp"])
+export const chatPrograms: ReadonlySet<string> = new Set(["claude", "omp"])
 
 /** An agent, not a plain terminal: claude or omp in it, or lasso started it as one (its shell after counts). */
 const agentLike = (terminal: {
