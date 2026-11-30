@@ -1,16 +1,21 @@
 # The dev sandbox for lasso. Only this directory is
 # mounted: installs, builds and tests run in here, never on the host.
+#
+# Each checkout has a sandbox of its own, named by scripts/lib/sandbox.sh.
+# The mise tasks and the scripts set its name; a bare isb command is
+# `scripts/isb.sh …`.
 name: lasso
 
 services:
   dev:
-    container_name: lasso-eagw
+    container_name: "${LASSO_SANDBOX:?not set. Use the mise tasks, or scripts/isb.sh in place of isb}"
     image: dev-base
     cpus: 8
     mem_limit: 8g
     idmap: auto
     labels:
       owner: lasso
+      lasso.checkout: "${LASSO_CHECKOUT:?not set. Use the mise tasks, or scripts/isb.sh in place of isb}"
     volumes:
       - ".:/home/dev/lasso"
     user: dev
