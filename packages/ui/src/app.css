@@ -854,6 +854,10 @@ select.field {
   bottom: 0;
   margin-top: auto;
   background-color: var(--ink-deep);
+  /* Its own layer: iOS WebKit can stop painting a sticky element in a
+     reversed scroller as the content above it grows with the keyboard up,
+     leaving only the caret where the composer was. */
+  transform: translateZ(0);
 }
 
 /* The rail is one surface: its bands are not surfaces over it again. */

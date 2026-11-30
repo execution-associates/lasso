@@ -18,6 +18,7 @@ export const Limits = {
   question: 200,
   why: 400,
   optionLabel: 60,
+  optionUrl: 4096,
   options: 4,
   other: 4000,
   note: 2000,
@@ -104,6 +105,11 @@ export type Message = typeof Message.Type
 export const AskOption = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,31}$/)),
   label: text(Limits.optionLabel),
+  /**
+   * A link pressing the option opens as it answers: sms:, tel:, mailto: or
+   * https: (wa.me is https). The server refuses any other scheme.
+   */
+  url: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(Limits.optionUrl))),
 })
 export type AskOption = typeof AskOption.Type
 
@@ -127,6 +133,7 @@ export const AskPermission = Schema.Struct({
 export const AskAnswer = Schema.Struct({
   choice: Schema.optionalKey(Schema.String),
   label: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String),
   other: Schema.optionalKey(Schema.String),
   at: Schema.String,
 })
@@ -571,7 +578,10 @@ export const AskRequest = Schema.Struct({
   }),
   options: Schema.optionalKey(
     Schema.Array(AskOption).check(Schema.isMaxLength(Limits.options)),
-  ).annotate({ description: "Up to four choices, each {id, label}." }),
+  ).annotate({
+    description:
+      "Up to four choices, each {id, label, url?}. With url (sms:, tel:, mailto: or https:, e.g. sms:+15551234567&body=On%20my%20way), pressing the option opens that link and answers the ask with it: a tap-to-send text, a call, a mail, a page.",
+  }),
   allow_other: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Whether the person may answer in their own words (default true).",
   }),

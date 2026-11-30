@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite"
 import { timingSafeEqual } from "node:crypto"
 import { dirname, join } from "node:path"
+import { askUrlOf } from "@lasso/protocol"
 import {
   type AdminOverview,
   type Ask,
@@ -1767,10 +1768,13 @@ export class Store {
     const out = this.tx(() => {
       const to = this.askAddressee(botId, req)
       const threadId = this.ensureMainThread(to.id, botId)
-      const cleaned = options.map((o) => ({
-        id: o.id,
-        label: oneLine(o.label),
-      }))
+      const cleaned = options.map((o, index) => {
+        const label = oneLine(o.label)
+        if (o.url === undefined || o.url === "") return { id: o.id, label }
+        const url = askUrlOf(o.url)
+        if (!url.ok) throw invalid(`Option ${index + 1}: ${url.reason}.`)
+        return { id: o.id, label, url: url.url }
+      })
       const now = this.iso()
       if (req.dedupe_key !== undefined) {
         const updated = this.db
@@ -2133,7 +2137,12 @@ export class Store {
       }
       const now = this.iso()
       const answer: NonNullable<Ask["answer"]> = picked
-        ? { choice: picked.id, label: picked.label, at: now }
+        ? {
+            choice: picked.id,
+            label: picked.label,
+            ...(picked.url ? { url: picked.url } : {}),
+            at: now,
+          }
         : { other: req.other as string, at: now }
       // Every close of an ask is this one conditional update; the loser of a
       // race reads what won.

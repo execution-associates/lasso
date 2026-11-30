@@ -39,8 +39,8 @@ const refused = (answer: Answer & { ok: false }) => ({
 
 const read =
   <A>(decode: (body: unknown) => A) =>
-  async (method: string, path: string, body?: unknown): Promise<Read<A>> => {
-    const answer = await request(method, path, body)
+  async (method: string, path: string, body?: unknown, keepalive = false): Promise<Read<A>> => {
+    const answer = await request(method, path, body, keepalive)
     if (!answer.ok) return refused(answer)
     try {
       return { ok: true, value: decode(answer.body) }
@@ -415,8 +415,10 @@ export const stopBot = (name: string) => done("POST", `/api/bots/${path(name)}/s
 export const deleteBot = (name: string) => done("DELETE", `/api/bots/${path(name)}`)
 
 const askOf = Schema.decodeUnknownSync(Schema.Struct({ ask: Ask }))
+// keepalive: an option that opens a link (Messages, Mail) may take the page
+// away as the answer is sent, and the answer must still arrive.
 export const answerAsk = (id: string, answer: { choice: string } | { other: string }) =>
-  read((body) => askOf(body).ask)("POST", `${askPath(id)}/answer`, answer)
+  read((body) => askOf(body).ask)("POST", `${askPath(id)}/answer`, answer, true)
 export const dropAsk = (id: string) =>
   read((body) => askOf(body).ask)("POST", `${askPath(id)}/drop`)
 export const reopenAsk = (id: string) =>

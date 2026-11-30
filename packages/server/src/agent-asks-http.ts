@@ -114,7 +114,19 @@ export function formAsk(text: string): Record<string, unknown> {
     const value = form.get(name)
     if (value !== null) out[name] = value
   }
-  if (form.has("option")) out.options = form.getAll("option")
+  // `option` is a label; `option_url` is `<label>=<link>`, an option that opens
+  // a link. Together they keep the order they were given in.
+  if (form.has("option") || form.has("option_url")) {
+    out.options = [...form.entries()].flatMap(
+      ([name, value]): Array<string | { label: string; url: string }> => {
+        if (name === "option") return [value]
+        if (name !== "option_url") return []
+        const at = value.indexOf("=")
+        if (at <= 0) throw new AskError("option_url is <label>=<link>")
+        return [{ label: value.slice(0, at), url: value.slice(at + 1) }]
+      },
+    )
+  }
   if (form.has("label")) out.labels = form.getAll("label")
   for (const name of ["allow_other", "blocking", "quiet"]) {
     const value = form.get(name)
@@ -177,10 +189,14 @@ export function newAskOf(raw: Record<string, unknown>): NewAsk {
     options: ((options as unknown[] | undefined) ?? []).map((one) => {
       if (typeof one === "string") return { label: one }
       if (typeof one !== "object" || one === null) throw new AskError("an option is {id, label}")
-      const { id, label } = one as { id?: unknown; label?: unknown }
+      const { id, label, url } = one as { id?: unknown; label?: unknown; url?: unknown }
+      if (url !== undefined && url !== null && typeof url !== "string") {
+        throw new AskError("an option's url is text")
+      }
       return {
         ...(id === undefined || id === null ? {} : { id: String(id) }),
         label: String(label ?? ""),
+        ...(typeof url === "string" && url !== "" ? { url } : {}),
       }
     }),
     allow_other: bool(raw.allow_other, "allow_other"),
@@ -388,10 +404,18 @@ const optionsSchema = {
   type: "array",
   maxItems: 9,
   description:
-    "The likely answers, the one you would pick first. Each {id, label}: id is what get_ask returns as choice.",
+    "The likely answers, the one you would pick first. Each {id, label, url?}: id is what get_ask returns as choice. With url (sms:, tel:, mailto: or https:, at most 4096 characters), the option opens that link as it answers: a tap-to-send text, a call, a mail, a page (wa.me links are https).",
   items: {
     type: "object",
-    properties: { id: { type: "string" }, label: { type: "string" } },
+    properties: {
+      id: { type: "string" },
+      label: { type: "string" },
+      url: {
+        type: "string",
+        description:
+          "Optional link the option opens when pressed, e.g. sms:+15551234567&body=On%20my%20way. Answers the ask with this option too.",
+      },
+    },
     required: ["label"],
   },
 }

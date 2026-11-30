@@ -1,6 +1,7 @@
 // Chat's people API as the UI reads it: the few wire shapes lasso shows,
 // decoded at the boundary, and the rules over them. Chat is reached only
 // through lasso's own door, `/api/chat`, as the bots' owner.
+import { safeAskUrl } from "@lasso/protocol"
 import { Schema } from "effect"
 
 export const Thread = Schema.Struct({
@@ -41,7 +42,43 @@ export const Message = Schema.Struct({
 })
 export type Message = typeof Message.Type
 
-export const AskOption = Schema.Struct({ id: Schema.String, label: Schema.String })
+export const AskOption = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  /** A link the option opens as it answers: sms:, tel:, mailto: or https:. */
+  url: Schema.optionalKey(Schema.String),
+})
+export type AskOption = typeof AskOption.Type
+
+/**
+ * An option's link as a card draws it, or undefined for a plain option (or a
+ * link the rule refuses, which is then drawn as a plain option). An app link
+ * (Messages, a call, Mail) opens in place, as iOS hands it to its app; a page
+ * opens in a new tab.
+ */
+export const optionLink = (
+  option: AskOption,
+): { readonly href: string; readonly kind: "sms" | "tel" | "mailto" | "web" } | undefined => {
+  const href = safeAskUrl(option.url)
+  if (href === undefined) return undefined
+  const scheme = href.slice(0, href.indexOf(":")).toLowerCase()
+  return {
+    href,
+    kind: scheme === "sms" || scheme === "tel" || scheme === "mailto" ? scheme : "web",
+  }
+}
+
+/**
+ * Opens an option's link from a key press, where no `<a>` was pressed: a
+ * page in a new tab, an app link in place. A tap or click follows the
+ * card's own `<a>` instead, which iOS lets through where it blocks this.
+ */
+export const openOptionLink = (option: AskOption): void => {
+  const link = optionLink(option)
+  if (link === undefined || typeof window === "undefined") return
+  if (link.kind === "web") window.open(link.href, "_blank", "noopener,noreferrer")
+  else window.location.href = link.href
+}
 
 export const Ask = Schema.Struct({
   id: Schema.String,

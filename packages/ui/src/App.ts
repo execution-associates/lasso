@@ -13,7 +13,13 @@ import {
 } from "./shell/RightSidebar.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
-import { inboxTag, type Terminal, themeJsonSchema, themeSchemaPath } from "@lasso/protocol"
+import {
+  inboxTag,
+  onlyBackgroundShells,
+  type Terminal,
+  themeJsonSchema,
+  themeSchemaPath,
+} from "@lasso/protocol"
 import { Effect, Schedule, Schema, Stream } from "effect"
 import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
@@ -22,6 +28,7 @@ import { clampSplit, splitBox, splitDefault, splitDefaultBelow } from "./agent/S
 import { BotPage } from "./bot/Bot.ts"
 import {
   AnswerAsk,
+  OpenOptionLink,
   DropAskNow,
   ReopenAskNow,
   AnswerPermission,
@@ -264,6 +271,7 @@ const busyBotThreadOnScreen = (model: AppModel): Terminal | undefined => {
   if (place.kind !== "bot" || place.tab !== "threads" || place.thread === null) return undefined
   const terminal = terminalOfBot(model.world.terminals, place.name)
   const state = terminal?.status?.state
+  if (terminal === undefined || onlyBackgroundShells(terminal)) return undefined
   return state === "working" || state === "blocked" ? terminal : undefined
 }
 
@@ -1815,7 +1823,10 @@ export const App = Html.component({
                   : 1
                 : -1
           const option = ask.options[index]
-          return option ? answerAsk(ask.id, option.id, null) : model
+          if (!option) return model
+          // A link option's key opens its link as well: a tap follows the card's own <a>.
+          const answered = answerAsk(ask.id, option.id, null)
+          return option.url ? answered.run(OpenOptionLink.make({ url: option.url })) : answered
         }
         const t = one.terminal
         const id = idOf(t)

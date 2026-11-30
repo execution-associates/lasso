@@ -6,14 +6,11 @@
 // when it last wrote anything, which is how a stall is told from a long run.
 // Pure: the App feeds it what it holds, the thread draws what it returns.
 import type { Terminal } from "@lasso/protocol"
-import { parseQuestion } from "@lasso/protocol"
+import { onlyBackgroundShells, parseQuestion } from "@lasso/protocol"
 import { type ChatEvent, chatOfRecords } from "./transcript.ts"
 
 /** How long a working bot may write nothing before the thread says it may be stuck. */
 export const stallMs = 3 * 60 * 1000
-
-/** herdr-core's word while only a backgrounded shell keeps Claude Code working. */
-const backgroundShells = /^\d+ shells? still running$/
 
 /** What started the bot's current turn. */
 export interface TurnStart {
@@ -149,6 +146,8 @@ export const threadActivity = (input: {
   const { terminal, records, thread, now } = input
   const state = terminal?.live ? terminal.status?.state : undefined
   if (state !== "working" && state !== "blocked") return null
+  // Its turn is over; only a shell it backgrounded still runs.
+  if (onlyBackgroundShells(terminal!)) return null
   const start = turnStartOf(records)
   const attrs = start?.channel?.source === "lasso-chat" ? start.channel.attrs : undefined
   const here = attrs !== undefined && attrs.thread_id === thread
@@ -178,11 +177,8 @@ export const threadActivity = (input: {
     (event) => event.kind === "tool" || event.kind === "task" || event.kind === "text",
   )
   const message = terminal?.status?.msg ?? null
-  // Claude Code reports working while a shell it backgrounded runs, its turn
-  // over and nothing to write meanwhile: quiet then is waiting, not a stall.
-  const background = backgroundShells.test(message ?? "")
   return {
-    state: !background && now - quietSince > stallMs ? "stalled" : "working",
+    state: now - quietSince > stallMs ? "stalled" : "working",
     since,
     quietSince,
     work,
