@@ -716,7 +716,6 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
 export const agentOrderKey = "lasso.agent-order"
 
 const SidebarPatch = Schema.Struct({
-  open: Schema.optionalKey(Schema.Boolean),
   width: Schema.optionalKey(Schema.Number),
 })
 
@@ -800,7 +799,7 @@ export const SavePageSidebar = Command.make(
     }),
 )
 
-/** The shared sidebar: its width, and what a page that kept nothing starts from. */
+/** The sidebar's width, the same on every page. */
 export const SaveSidebar = Command.make(
   "app/SaveSidebar",
   { args: { sidebar: SidebarPatch } },

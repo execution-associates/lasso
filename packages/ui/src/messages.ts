@@ -128,7 +128,6 @@ export const AppMessage = UiSchema.TaggedEnum({
     ),
     sidebar: Schema.optionalKey(
       Schema.Struct({
-        open: Schema.optionalKey(Schema.Boolean),
         width: Schema.optionalKey(Schema.Number),
       }),
     ),

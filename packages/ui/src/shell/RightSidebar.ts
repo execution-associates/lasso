@@ -16,12 +16,10 @@ export const clampWidth = (width: number) =>
   Math.round(Math.min(sidebarWidth.max, Math.max(sidebarWidth.min, width)))
 
 export interface SidebarState {
-  readonly open: boolean
   readonly width: number
 }
 
 export const initialSidebar: SidebarState = {
-  open: true,
   width: sidebarWidth.fallback,
 }
 
@@ -45,9 +43,12 @@ interface Sidebars {
 /** A bot's key among the pages' sidebars; an agent's is its id. */
 export const botPage = (name: string) => `bot:${name}`
 
-/** A page's sidebar is its own; one that kept nothing starts from the shared one. */
+/**
+ * A page's sidebar is its own. One that kept nothing starts closed beside an
+ * agent, and open beside a bot, whose threads it lists.
+ */
 export const pageOpen = (model: Sidebars, page: string): boolean =>
-  model.sidebars[page]?.open ?? model.sidebar.open
+  model.sidebars[page]?.open ?? page.startsWith("bot:")
 
 /** An agent's tab: the one it kept, else Files. */
 export const agentTabOf = (model: Sidebars, page: string): "files" | "changes" | "asks" => {

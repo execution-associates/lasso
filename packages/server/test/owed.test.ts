@@ -625,15 +625,14 @@ test("each agent's Chat or Terminal is kept by its id, merged per agent, null fo
   expect((await w.http("GET", "ui-state")).json.folded).toEqual({})
 })
 
-test("the right sidebar is kept: its width within range and what a page starts from, merged field by field", async () => {
+test("the right sidebar's width is kept, within its range", async () => {
   const w = world()
-  await w.http("PATCH", "ui-state", { sidebar: { open: true, width: 420 } })
+  await w.http("PATCH", "ui-state", { sidebar: { width: 420 } })
+  expect((await w.http("GET", "ui-state")).json.sidebar).toEqual({ width: 420 })
   const after = await w.http("PATCH", "ui-state", { sidebar: { width: 5000 } })
-  expect(after.json.sidebar).toEqual({ open: true, width: 960 })
+  expect(after.json.sidebar).toEqual({ width: 960 })
   expect((await w.http("PATCH", "ui-state", { sidebar: { width: "wide" } })).status).toBe(400)
   expect((await w.http("GET", "ui-state")).json.sidebar.width).toBe(960)
-  const closed = await w.http("PATCH", "ui-state", { sidebar: { open: false } })
-  expect(closed.json.sidebar).toEqual({ open: false, width: 960 })
 })
 
 test("each page's right sidebar is its own: open, tab and file merged per page, a null file closes it, null forgets", async () => {
