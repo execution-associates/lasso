@@ -489,7 +489,7 @@ export const ThreadsFace = Html.component({
       .class(
         terminalView
           ? "work bot-terminal relative flex min-h-0 min-w-0 flex-1 bg-plate"
-          : "work chat relative flex min-h-0 flex-1 bg-plate",
+          : "work chat relative flex min-h-0 min-w-0 flex-1 bg-plate",
       )
       .children(
         // The Terminal view: the bot's terminal beside the same sidebar. A thread

@@ -13,7 +13,7 @@ export type DialogParts = Parameters<Parameters<typeof Dialog>[1]["view"]>[0]
 
 /** The panel itself: a plate over the page, as wide as a dialog. */
 export const modalPopupClass =
-  "w-dialog max-w-full border border-faint bg-surface-deep text-ink shadow-float"
+  "w-dialog max-w-full min-w-0 border border-faint bg-surface-deep text-ink shadow-float"
 
 export interface ModalOptions<Msg> {
   /** Distinguishes two modals drawn by one parent. */
