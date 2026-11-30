@@ -1,4 +1,5 @@
 import { Component } from "@effect/ui"
+import { NowReel } from "../now/NowView.ts"
 import { AnswerPastes } from "../now/answerFiles.ts"
 import { PaintChrome } from "./chrome.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
@@ -82,6 +83,7 @@ describe("the Inbox", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* scene()
+        s.expectMount(NowReel({}))
         s.subscription(
           'fleet:"live"',
           AppMessage.ChangedFleet({
@@ -233,6 +235,7 @@ describe("the Inbox", () => {
             ],
           }),
         ])
+        s.expectMount(NowReel({}))
         s.subscription(
           'fleet:"live"',
           AppMessage.ChangedFleet({ fleet: { core: "devbox", connected: true, terminals: [] } }),
