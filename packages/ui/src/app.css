@@ -286,39 +286,6 @@
   padding-inline: var(--pad);
 }
 
-/* Now's cards on a phone (NowReel, NowView.ts): the section is Embla's
-   viewport, edge to edge past the page's padding, and the card list its strip,
-   one row with a card at a time in the middle and its neighbours peeking in
-   at both edges. A card is no taller than about half the screen: its body
-   scrolls, its head and answers stay. */
-@utility now-reel {
-  margin-inline: calc(-1 * var(--pad));
-  overflow: hidden;
-  & > .cards {
-    display: flex;
-    align-items: stretch;
-    gap: 0;
-    touch-action: pan-y pinch-zoom;
-  }
-  & > .cards > .card {
-    flex: none;
-    width: 86%;
-    margin-inline: 6px;
-    max-height: 55dvh;
-    overflow: hidden;
-  }
-  & > .cards > .card:only-child {
-    width: calc(100% - 2 * var(--pad));
-    margin-inline: var(--pad);
-  }
-  & .card-body {
-    flex: 0 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-  }
-}
-
 @utility truncate-1 {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -819,6 +786,51 @@ select.field {
   padding-block: 0.125rem;
   padding-inline: 0.5rem;
   font-size: 12px;
+}
+
+/* Now's cards fill their slide: in one column each is as tall as the
+   tallest, so the page below the carousel never moves as it turns. The room
+   a short card is given goes above its choices, so the options, the
+   own-words answer and Dismiss sit at the card's foot on every card. */
+.cards-slide > * {
+  flex: 1;
+  min-width: 0;
+}
+.cards-slide :is(.card-body, .questions) {
+  flex: 1 1 auto;
+}
+.cards-slide .card-choices {
+  margin-top: auto;
+}
+
+/* On a phone the carousel runs edge to edge past the page's padding, a card
+   at a time in the middle with its neighbours peeking in at both edges. A
+   card is no taller than about half the screen: its body scrolls, its head
+   and answers stay. */
+@media (width < 860px) {
+  .cards-viewport {
+    margin-inline: calc(-1 * var(--pad));
+  }
+  .cards-strip {
+    margin-left: 0;
+  }
+  .cards-slide {
+    flex-basis: 86%;
+    padding-inline: 6px;
+  }
+  .cards-slide:only-child {
+    flex-basis: 100%;
+    padding-inline: var(--pad);
+  }
+  .cards-slide > * {
+    max-height: 55dvh;
+    overflow: hidden;
+  }
+  .cards-slide .card-body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
 }
 
 /* In the threads' narrow asks carousel an ask's own-words answer takes a
