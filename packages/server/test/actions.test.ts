@@ -1134,6 +1134,26 @@ test("agents are found as a person names them, by today's lasso's argument names
   expect((await tool("close_agent", { to: "nothing like this" })).error).toBe(true)
 })
 
+test("closing a shell herdr-core removes as it dies is a close, not a 502", async () => {
+  let refusal = { kind: "not_found", message: "t2 was removed" }
+  const killed: Array<string> = []
+  const w = world({
+    call: (async (method: string, params: Record<string, unknown>) => {
+      if (method === "terminal.kill") {
+        killed.push(params.terminal as string)
+        throw Object.assign(new Error(refusal.message), { kind: refusal.kind })
+      }
+      return {}
+    }) as ApiDeps["call"],
+  })
+  w.terminals.push(terminal("t2", { title: "shell" }))
+  expect((await w.http("POST", "terminals/close", { terminal: "t2" })).status).toBe(200)
+  expect(killed).toEqual(["t2"])
+  // Any other refusal is still one.
+  refusal = { kind: "io", message: "the socket broke" }
+  expect((await w.http("POST", "terminals/close", { terminal: "t2" })).status).toBe(502)
+})
+
 test("an agent marks itself done mid-turn; another agent at work waits until it stops", async () => {
   const transcripts = { session: async () => undefined }
   const { http, calls, terminals, deps } = world({ terminals: { transcripts } as any })

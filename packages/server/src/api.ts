@@ -352,7 +352,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const close = async (address: string) => {
     const found = terminal(address)
     if (!found) throw new ActionError("no such terminal", 404)
-    if (found.live) await call("terminal.kill", { terminal: found.address })
+    // The fleet can lag a shell that just exited: herdr-core has already
+    // removed it, and a kill finds no terminal. That is the close done.
+    if (found.live) {
+      await call("terminal.kill", { terminal: found.address }).catch((error: unknown) => {
+        if ((error as { kind?: string }).kind !== "not_found") throw error
+      })
+    }
     await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
     // Its worktree goes with it only when nothing would be lost; otherwise it
     // stays and the answer says what it still holds.
