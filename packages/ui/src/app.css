@@ -248,6 +248,11 @@
   height: 36px;
 }
 
+/* The rail's Done list: eight 30px rows, then it scrolls. */
+@utility max-h-done {
+  max-height: 240px;
+}
+
 /* Chat input/output blocks and diff cards scroll past this. */
 @utility max-h-pre {
   max-height: 260px;
@@ -504,6 +509,11 @@ select.field {
   .mark[data-kind="error"] {
     background: var(--coral);
     box-shadow: none;
+  }
+
+  /* Done: an agent keeps the hollow square, a settled ask is a hollow circle. */
+  .mark[data-kind="ask"] {
+    border-radius: 50%;
   }
 
   .mark[data-kind="terminal"] {
@@ -779,18 +789,48 @@ select.field {
 }
 
 /* Now's cards fill their slide: in one column each is as tall as the
-   tallest, so the page below the carousel never moves as it turns. */
+   tallest, so the page below the carousel never moves as it turns. The room
+   a short card is given goes above its choices, so the options, the
+   own-words answer and Dismiss sit at the card's foot on every card. */
 .cards-slide > * {
   flex: 1;
   min-width: 0;
 }
-/* The room a short card is given goes above its choices, so the options,
-   the own-words answer and Dismiss sit at the card's foot on every card. */
-.cards-slide .questions {
-  flex: 1;
+.cards-slide :is(.card-body, .questions) {
+  flex: 1 1 auto;
 }
 .cards-slide .card-choices {
   margin-top: auto;
+}
+
+/* On a phone the carousel runs edge to edge past the page's padding, a card
+   at a time in the middle with its neighbours peeking in at both edges. A
+   card is no taller than about half the screen: its body scrolls, its head
+   and answers stay. */
+@media (width < 860px) {
+  .cards-viewport {
+    margin-inline: calc(-1 * var(--pad));
+  }
+  .cards-strip {
+    margin-left: 0;
+  }
+  .cards-slide {
+    flex-basis: 86%;
+    padding-inline: 6px;
+  }
+  .cards-slide:only-child {
+    flex-basis: 100%;
+    padding-inline: var(--pad);
+  }
+  .cards-slide > * {
+    max-height: 55dvh;
+    overflow: hidden;
+  }
+  .cards-slide .card-body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
 }
 
 /* In the threads' narrow asks carousel an ask's own-words answer takes a

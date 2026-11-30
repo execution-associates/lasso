@@ -192,7 +192,7 @@ import { ParkedView, parkedAddress, parkedTerminal } from "./agent/Parked.ts"
 import { AgentsList, BotsList } from "./shell/Lists.ts"
 import { RowMenu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
-import { pinLink, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
+import { pinLink, doneSection, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
 import { dragThreshold, dropOf, movedBy } from "./domain/pinOrder.ts"
 import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
@@ -608,7 +608,7 @@ const menuItemsOf = (
         // A row's menu opens it; the header's holds the buttons its group could not fit
         // (never its views: those are the dropdown's), then what ends it.
         ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
-        // A row's menu pins it to the sidebar, above Bots; a child goes with its parent.
+        // A row's menu pins it to the sidebar, above Agents; a child goes with its parent.
         ...(onPage || parentOf(terminal) !== undefined
           ? []
           : model.pins.includes(terminal.address)
@@ -1939,10 +1939,20 @@ export const App = Html.component({
         })
       case "ToggledRailSection": {
         const folded = !model.folded[message.section]
-        return $.set({
+        const next = $.set({
           ...model,
           folded: { ...model.folded, [message.section]: folded },
         }).run(SaveUiState.make({ folded: { [message.section]: folded } }))
+        // Done sits at the rail's foot: opened below a long list it would stay
+        // out of sight, so the rail scrolls up to show it.
+        return message.section === "done" && !folded
+          ? next.run(
+              HtmlCommand.scrollIntoView(doneSection, () => Component.noop, {
+                block: "nearest",
+                behavior: "smooth",
+              }),
+            )
+          : next
       }
       case "TickedUiState":
         return $.run(LoadUiState.make())
