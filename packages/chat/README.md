@@ -105,7 +105,8 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
   (it is an ask's resolution note) or `job_id` (it reports a job's run).
 - An **ask** (`ask_…`) is a bot's question in one person's inbox, filed on
   their main thread: `open`, then `answered`, `dropped`, `expired` or
-  `withdrawn`. It has options (`id`, `label`), `allow_other`, `why`, a
+  `withdrawn`. It has options (`id`, `label`, and an optional `url`: sms:, tel:,
+  mailto: or https:, which the option opens as it answers), `allow_other`, `why`, a
   `category` (`money`, `people`, `other`, and Chat's own `permission`), an
   optional deadline, and a resolution the bot records.
 - A **job** (`j_…`) is a bot's: a name, a prompt, a cron expression, an IANA

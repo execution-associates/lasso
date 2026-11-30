@@ -5,10 +5,17 @@ export type Answer =
   | { readonly ok: true; readonly body: unknown }
   | { readonly ok: false; readonly reason: string; readonly status: number }
 
-export const request = async (method: string, path: string, body?: unknown): Promise<Answer> => {
+export const request = async (
+  method: string,
+  path: string,
+  body?: unknown,
+  /** Let the request finish when the page goes (a link opened another app). */
+  keepalive = false,
+): Promise<Answer> => {
   try {
     const response = await fetch(path, {
       method,
+      ...(keepalive ? { keepalive: true } : {}),
       ...(body === undefined
         ? {}
         : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),

@@ -47,7 +47,7 @@ export function openStore(path?: string): Database {
   `)
   // Columns added since the table was first made. Adding one twice fails, which
   // is how an existing database says it already has it. `shell_sandbox`,
-  // `shell_hosts`, `sandbox` and `forwards` are read by nothing; the schema only grows.
+  // `shell_hosts`, `sandbox`, `forwards` and `position` are read by nothing; the schema only grows.
   for (const column of [
     "sandbox INTEGER NOT NULL DEFAULT 0",
     "forwards TEXT NOT NULL DEFAULT '[]'",
@@ -57,7 +57,6 @@ export function openStore(path?: string): Database {
     "profile TEXT",
     "channels TEXT NOT NULL DEFAULT '[]'",
     "shell_hosts TEXT NOT NULL DEFAULT '[]'",
-    // Where the person put it in the list (reorder_bots); null for one never placed, listed after.
     "position INTEGER",
   ]) {
     try {

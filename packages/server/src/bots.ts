@@ -147,9 +147,6 @@ interface Attempt {
   goneAt?: number
 }
 
-/** The list's order: where the person put each bot, then the ones never placed, by name. */
-const listOrder = "position IS NULL, position, name"
-
 export class Bots {
   private readonly attempts = new Map<string, Attempt>()
   /** Why each bot's last launch failed, until one takes. */
@@ -169,9 +166,17 @@ export class Bots {
     private readonly settle = 8000,
   ) {}
 
-  /** Every bot, in the person's order (reorder), then any never placed by name. */
+  /** Every bot's name, by name. */
+  names(): ReadonlyArray<string> {
+    return this.db
+      .query<{ name: string }, []>("SELECT name FROM bots ORDER BY name")
+      .all()
+      .map((row) => row.name)
+  }
+
+  /** Every bot, by name. */
   list(): ReadonlyArray<Bot> {
-    const rows = this.db.query<Row, []>(`SELECT * FROM bots ORDER BY ${listOrder}`).all()
+    const rows = this.db.query<Row, []>("SELECT * FROM bots ORDER BY name").all()
     const fleet = this.core.fleet()
     return rows.map((row) => {
       const terminal = this.terminalOf(row.name, row.machine, fleet)
@@ -296,24 +301,6 @@ export class Bots {
         now: this.now(),
       })
     return specOf(this.row(name))
-  }
-
-  /**
-   * Sets the order bots are listed in, for every device: `names` first, in
-   * that order, then every bot they leave out (one made meanwhile) in the
-   * order it had. A name that is no bot is refused, and nothing changes.
-   */
-  reorder(names: ReadonlyArray<string>): void {
-    const known = this.db
-      .query<{ name: string }, []>(`SELECT name FROM bots ORDER BY ${listOrder}`)
-      .all()
-      .map((row) => row.name)
-    const unknown = names.find((name) => !known.includes(name))
-    if (unknown !== undefined) throw new BotError(`no such bot: ${unknown}`, 404)
-    const given = [...new Set(names)]
-    const order = [...given, ...known.filter((name) => !given.includes(name))]
-    const place = this.db.query("UPDATE bots SET position = ? WHERE name = ?")
-    this.db.transaction(() => order.forEach((name, at) => place.run(at, name)))()
   }
 
   async remove(name: string): Promise<void> {

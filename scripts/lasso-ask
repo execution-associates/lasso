@@ -4,10 +4,14 @@
 # this terminal ($HC_TERMINAL_ID, which herdr-core sets); lasso is $LASSO_URL,
 # else this machine's.
 #
-#   lasso-ask "<question>" [--why <context>] [--option <label>]... [--label <tag>]...
+#   lasso-ask "<question>" [--why <context>] [--option <label>]...
+#             [--option-url "<label>=<link>"]... [--label <tag>]...
 #             [--blocking] [--quiet] [--no-other] [--key <dedupe key>] [--expires <minutes>]
 #       files the ask and prints it (ask_id, delivery). Give the options you
 #       would pick first to last; --no-other takes away "in their own words".
+#       --option-url is an option that opens a link as it answers: sms:, tel:,
+#       mailto: or https: (wa.me is https), up to 4096 characters, e.g.
+#       --option-url "Send to Curtis=sms:+15551234567&body=Running%2010%20late"
 #       --blocking only when you cannot go on at all without the answer.
 #   lasso-ask get <ask_id>         the ask as it stands: state, choice, text
 #   lasso-ask withdraw <ask_id>    takes it back: it leaves the Inbox
@@ -42,7 +46,7 @@ call() {
 
 case ${1:-} in
 "" | -h | --help)
-  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
   ;;
 get)
@@ -78,6 +82,7 @@ list)
     case $1 in
     --why) set -- "$@" --data-urlencode "why=${2:?--why needs its text}" ;;
     --option) set -- "$@" --data-urlencode "option=${2:?--option needs a label}" ;;
+    --option-url) set -- "$@" --data-urlencode "option_url=${2:?--option-url needs <label>=<link>}" ;;
     --label) set -- "$@" --data-urlencode "label=${2:?--label needs a tag}" ;;
     --key) set -- "$@" --data-urlencode "dedupe_key=${2:?--key needs a key}" ;;
     --expires) set -- "$@" --data-urlencode "expires_in_minutes=${2:?--expires needs minutes}" ;;

@@ -7,6 +7,7 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "./api.ts"
 import * as client from "./client.ts"
 import { drawGlow, drawGrain } from "./domain/character.ts"
+import { openOptionLink } from "./domain/chat.ts"
 import { fileTheme, ThemeDef } from "./domain/themes.ts"
 import { AppMessage } from "./messages.ts"
 import { Appearance } from "./model.ts"
@@ -30,13 +31,15 @@ export const LoadSeen = Command.make(
     }),
 )
 
-/** Pins a terminal to the top of the sidebar, or unpins it, for every device. */
+/** Pins a terminal or a bot (its key, bot:<name>) to the sidebar, or unpins it, for every device. */
 export const SavePin = Command.make(
   "app/SavePin",
-  { args: { terminal: Schema.String, pinned: Schema.Boolean, rev: Schema.Number } },
-  ({ terminal, pinned, rev }) =>
+  { args: { key: Schema.String, pinned: Schema.Boolean, rev: Schema.Number } },
+  ({ key, pinned, rev }) =>
     Effect.promise(async () => {
-      const read = await client.pinTerminal(terminal, pinned)
+      const read = key.startsWith("bot:")
+        ? await client.pinBot(key.slice(4), pinned)
+        : await client.pinTerminal(key, pinned)
       return read.ok
         ? AppMessage.SavedPins({ rev, pins: read.value })
         : AppMessage.FailedPin({ rev, reason: read.reason })
@@ -63,16 +66,16 @@ export const LoadBots = Command.make("app/LoadBots", {}, () =>
   }),
 )
 
-/** Keeps the order the person put the bots in, on the server, so every device lists them so. */
-export const SaveBotOrder = Command.make(
-  "app/SaveBotOrder",
-  { args: { names: Schema.Array(Schema.String) } },
-  ({ names }) =>
+/** Keeps the order the person put the pins in, on the server, so every device lists them so. */
+export const SavePinOrder = Command.make(
+  "app/SavePinOrder",
+  { args: { pins: Schema.Array(Schema.String), rev: Schema.Number } },
+  ({ pins, rev }) =>
     Effect.promise(async () => {
-      const read = await client.reorderBots(names)
+      const read = await client.reorderPins(pins)
       return read.ok
-        ? AppMessage.SavedBotOrder({ bots: read.value })
-        : AppMessage.FailedBotOrder({ reason: read.reason })
+        ? AppMessage.SavedPins({ rev, pins: read.value })
+        : AppMessage.FailedPin({ rev, reason: read.reason })
     }),
 )
 
@@ -582,6 +585,17 @@ export const DeleteBot = Command.make(
     Effect.promise(async () => {
       const done = await client.deleteBot(name)
       return AppMessage.DeletedBot({ name, reason: done.ok ? null : done.reason })
+    }),
+)
+
+/** An ask option's link, opened from a key press (a tap follows the card's own link). */
+export const OpenOptionLink = Command.make(
+  "app/OpenOptionLink",
+  { args: { url: Schema.String } },
+  ({ url }) =>
+    Effect.sync(() => {
+      openOptionLink({ id: "", label: "", url })
+      return Component.noop
     }),
 )
 

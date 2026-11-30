@@ -8,6 +8,7 @@ import type { Database } from "bun:sqlite"
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
 import {
+  attention,
   type Bot,
   type BotSpec,
   type Fleet,
@@ -68,7 +69,7 @@ import {
 import { ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
 import { Namer, namingActions } from "./naming.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
-import { Pins } from "./pins.ts"
+import { botOfPin, botPin, Pins } from "./pins.ts"
 import { ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { resolveRef } from "./secrets.ts"
 import { newSdkId, prepareSdkAgent } from "./sdk/agents.ts"
@@ -153,6 +154,22 @@ export const trustMessage = "trust this folder"
 export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const { bots, call, fleet } = deps
   const pins = new Pins(deps.store)
+  /**
+   * Which pins are of things gone: a bot deleted, or a terminal no longer
+   * live on a machine lasso sees now (one out of reach keeps its pins).
+   */
+  const unpinnable = (): ((key: string) => boolean) => {
+    const now = fleet()
+    const names = new Set(bots.names())
+    const machine = (one: string) => one.slice(0, Math.max(0, one.lastIndexOf("/")))
+    const seenMachines = new Set(now.terminals.map((one) => machine(one.address)))
+    const live = new Set(now.terminals.filter((one) => one.live).map((one) => one.address))
+    return (key) => {
+      const bot = botOfPin(key)
+      if (bot !== undefined) return !names.has(bot)
+      return now.connected && seenMachines.has(machine(key)) && !live.has(key)
+    }
+  }
   const terminal = (address: string) => fleet().terminals.find((one) => one.address === address)
   /** The terminal a person's words name (agents-find.ts), on a machine when one is given. */
   const find = (agent: string, machine?: string | null) =>
@@ -1391,7 +1408,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_pins",
       description:
-        "The agents and terminals pinned to the top of the sidebar, as addresses, in the order they were pinned. Shared by every device.",
+        "What is pinned to the sidebar, above Bots, in the person's order: agents and terminals by address, bots as bot:<name>. Shared by every device.",
       method: "GET",
       path: "pins",
       run: () => ({ pins: pins.all() }),
@@ -1399,7 +1416,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "pin_agent",
       description:
-        "Pin an agent or terminal to the top of the sidebar (pinned: true), or unpin it (false). A pin goes when its terminal does.",
+        "Pin an agent or terminal to the sidebar (pinned: true), at the end of what is pinned, or unpin it (false). A pin goes when its terminal does.",
       method: "POST",
       path: "pins",
       input: S.Struct({
@@ -1407,17 +1424,37 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         pinned: S.Boolean,
       }),
       run: ({ terminal: address, pinned }) => {
-        const now = fleet()
-        if (pinned && !now.terminals.some((one) => one.live && one.address === address)) {
+        if (botOfPin(address) !== undefined) throw new ActionError("no such terminal", 404)
+        if (pinned && !fleet().terminals.some((one) => one.live && one.address === address)) {
           throw new ActionError("no such terminal", 404)
         }
-        const machine = (one: string) => one.slice(0, Math.max(0, one.lastIndexOf("/")))
-        // Only a machine lasso sees now says a terminal is gone; one out of reach keeps its pins.
-        const seenMachines = new Set(now.terminals.map((one) => machine(one.address)))
-        const live = new Set(now.terminals.filter((one) => one.live).map((one) => one.address))
-        const gone = (one: string) =>
-          now.connected && seenMachines.has(machine(one)) && !live.has(one)
-        return { pins: pins.set(address, pinned, gone) }
+        return { pins: pins.set(address, pinned, unpinnable()) }
+      },
+    }),
+    action({
+      name: "pin_bot",
+      description:
+        "Pin a bot to the sidebar (pinned: true), at the end of what is pinned, or unpin it (false). Its pin is bot:<name>, and goes when the bot is deleted.",
+      method: "POST",
+      path: "pins/bot",
+      input: S.Struct({ name: S.String, pinned: S.Boolean }),
+      run: ({ name, pinned }) => {
+        if (pinned && !bots.names().includes(name)) throw new ActionError("no such bot", 404)
+        return { pins: pins.set(botPin(name), pinned, unpinnable()) }
+      },
+    }),
+    action({
+      name: "reorder_pins",
+      description:
+        "Set the order of what is pinned to the sidebar (every device): the pins given first, in that order, then every pin left out, in the order it had. A key that is not pinned is passed over. Returns the pins in their new order.",
+      method: "PUT",
+      path: "pins",
+      input: S.Struct({
+        pins: S.Array(S.String).annotate({ description: "Pin keys, as list_pins gives them." }),
+      }),
+      run: ({ pins: keys }) => {
+        if (keys.length > 500) throw new ActionError("at most 500 pins")
+        return { pins: pins.reorder(keys, unpinnable()) }
       },
     }),
 
@@ -1441,7 +1478,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async ({ agent, self }) => {
         const found = terminal(agent)
         if (!found?.live) throw new ActionError("no such terminal", 404)
-        if (found.status?.state === "working" && self !== true) {
+        if (attention(found) === "working" && self !== true) {
           throw new ActionError("it is working; park it when it stops", 409)
         }
         const session = await deps.terminals.transcripts
@@ -1624,19 +1661,6 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "GET",
       path: "bots",
       run: () => ({ bots: bots.list() }),
-    }),
-    action({
-      name: "reorder_bots",
-      description:
-        "Set the order lasso lists bots in (the sidebar, the Bots page, every device): the names given first, in that order, then every bot left out, in the order it had. A name that is no bot is refused and nothing changes. Returns the bots in their new order.",
-      method: "PUT",
-      path: "bot-order",
-      input: S.Struct({ names: S.Array(S.String) }),
-      run: ({ names }) => {
-        if (names.length > 500) throw new ActionError("at most 500 names")
-        bots.reorder(names)
-        return { bots: bots.list() }
-      },
     }),
     action({
       name: "get_bot",

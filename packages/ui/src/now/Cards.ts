@@ -1,6 +1,7 @@
 import { Html } from "@effect/ui/html"
+import type { View } from "@effect/ui"
 import type { Bot, Terminal } from "@lasso/protocol"
-import { askerOf, type Ask } from "../domain/chat.ts"
+import { askerOf, optionLink, type Ask } from "../domain/chat.ts"
 import { asksTrust, idOf, permissionOf, projectOf, questionsOf, titleOf } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
@@ -30,6 +31,14 @@ export const cardRefs = Array.from({ length: 12 }, (_, index) =>
 
 /** Keeps a key inside the control it was pressed on: Enter on a chip presses the chip, not the card. */
 const stay = () => undefined
+
+/**
+ * What a card says, between its head and its answers. In Now's carousel on a
+ * phone the card has a height cap and this part scrolls inside it, so
+ * the answers stay in reach however long the question is.
+ */
+const Body = (h: Html.H<AppMessage>, ...kids: View.Children<AppMessage, never>) =>
+  h.div.class("card-body flex min-w-0 flex-col gap-2").children(kids)
 
 /** The card element: focusable, so j/k and Enter work on it. */
 const CardShell = (h: Html.H<AppMessage>, index: number | null, open: AppMessage | null) => {
@@ -132,7 +141,18 @@ const OwnAnswer = (
         .disabled(options.value.trim() === ""),
     )
 
-/** A choice on a card; on the focused card its key is shown. */
+const linkIcon = {
+  sms: "link-sms",
+  tel: "link-tel",
+  mailto: "link-mailto",
+  web: "external",
+} as const
+
+/**
+ * A choice on a card; on the focused card its key is shown. With a link it is
+ * a real `<a>`: the press answers with it and the browser follows the link
+ * itself, so iOS hands an sms: or tel: link to Messages or Phone.
+ */
 const Chip = (
   h: Html.H<AppMessage>,
   options: {
@@ -141,11 +161,22 @@ const Chip = (
     key?: string
     primary?: boolean
     pressed?: boolean
+    link?: ReturnType<typeof optionLink>
   },
 ) =>
-  h.button
-    .class(chipClass(options.primary === true, options.pressed === true))
-    .attr("type", "button")
+  (options.link
+    ? h.a
+        .attr("href", options.link.href)
+        .attr("target", options.link.kind === "web" ? "_blank" : undefined)
+        .attr("rel", options.link.kind === "web" ? "noopener noreferrer" : undefined)
+        .attr("title", `Opens ${options.link.href.slice(0, 120)}`)
+        .attr("data-option-link", options.link.kind)
+    : h.button.attr("type", "button")
+  )
+    .class(
+      chipClass(options.primary === true, options.pressed === true),
+      options.link && "no-underline",
+    )
     .attr(
       "aria-pressed",
       options.pressed === undefined ? undefined : options.pressed ? "true" : "false",
@@ -155,6 +186,7 @@ const Chip = (
     .on("keydown", stay)
     .children(
       options.pressed ? Icon(h, "check") : false,
+      options.link ? Icon(h, linkIcon[options.link.kind]) : false,
       // The key takes the chip's own colour, so it reads on a primary chip too; a phone has no keys.
       options.key
         ? h.kbd
@@ -271,11 +303,14 @@ export const AgentCard = (
           : {}),
       }),
       questions.length > 0
-        ? Questions(h, model, terminal, focused)
+        ? Body(h, Questions(h, model, terminal, focused))
         : trust
           ? [
-              CardTitle(h, "Trust this folder?"),
-              Code(h, model, `card:${id}`, terminal.cwd ?? ""),
+              Body(
+                h,
+                CardTitle(h, "Trust this folder?"),
+                Code(h, model, `card:${id}`, terminal.cwd ?? ""),
+              ),
               CardActions(
                 h,
                 Chip(h, {
@@ -292,8 +327,11 @@ export const AgentCard = (
               ),
             ]
           : [
-              CardTitle(h, "Allow this command?"),
-              Code(h, model, `card:${id}`, (permission ?? "").replace(/^Bash\((.*)\)$/s, "$1")),
+              Body(
+                h,
+                CardTitle(h, "Allow this command?"),
+                Code(h, model, `card:${id}`, (permission ?? "").replace(/^Bash\((.*)\)$/s, "$1")),
+              ),
               CardActions(
                 h,
                 Chip(h, {
@@ -381,33 +419,38 @@ export const AskCard = (
         age: elapsed(model.now - Date.parse(ask.created_at)),
       }),
       AskLabels(h, ask),
-      // The question is the way to whoever asked it, as the name above it is: on Now and in the Inbox.
-      CardTitle(
+      Body(
         h,
-        linked && link !== null
-          ? h.a
-              .class("card-title-link text-inherit no-underline hover:text-accent")
-              .attr("href", link)
-              .attr("title", `Open ${who}`)
-              .children(ask.question)
-          : ask.question,
-      ),
-      ask.why ? CardProse(h, ask.why) : false,
-      ask.permission ? Code(h, model, `ask:${ask.id}`, ask.permission.input_preview) : false,
-      terminalOnly &&
-        CardDetail(
+        // The question is the way to whoever asked it, as the name above it is: on Now and in the Inbox.
+        CardTitle(
           h,
-          "Answer it in the agent's own terminal: this session is not one lasso can type into.",
+          linked && link !== null
+            ? h.a
+                .class("card-title-link text-inherit no-underline hover:text-accent")
+                .attr("href", link)
+                .attr("title", `Open ${who}`)
+                .children(ask.question)
+            : ask.question,
         ),
+        ask.why ? CardProse(h, ask.why) : false,
+        ask.permission ? Code(h, model, `ask:${ask.id}`, ask.permission.input_preview) : false,
+        terminalOnly &&
+          CardDetail(
+            h,
+            "Answer it in the agent's own terminal: this session is not one lasso can type into.",
+          ),
+      ),
       CardActions(
         h,
         ...(terminalOnly ? [] : ask.options).map((option, index) => {
           const key = keys(index)
+          const link = optionLink(option)
           return Chip(h, {
             label: option.label,
             message: AppMessage.AnsweredAsk({ ask: ask.id, option: option.id }),
             primary: index === 0,
             ...(key ? { key } : {}),
+            ...(link ? { link } : {}),
           })
         }),
         ask.allow_other &&

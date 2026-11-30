@@ -286,6 +286,39 @@
   padding-inline: var(--pad);
 }
 
+/* Now's cards on a phone (NowReel, NowView.ts): the section is Embla's
+   viewport, edge to edge past the page's padding, and the card list its strip,
+   one row with a card at a time in the middle and its neighbours peeking in
+   at both edges. A card is no taller than about half the screen: its body
+   scrolls, its head and answers stay. */
+@utility now-reel {
+  margin-inline: calc(-1 * var(--pad));
+  overflow: hidden;
+  & > .cards {
+    display: flex;
+    align-items: stretch;
+    gap: 0;
+    touch-action: pan-y pinch-zoom;
+  }
+  & > .cards > .card {
+    flex: none;
+    width: 86%;
+    margin-inline: 6px;
+    max-height: 55dvh;
+    overflow: hidden;
+  }
+  & > .cards > .card:only-child {
+    width: calc(100% - 2 * var(--pad));
+    margin-inline: var(--pad);
+  }
+  & .card-body {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+}
+
 @utility truncate-1 {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -831,6 +864,10 @@ select.field {
   bottom: 0;
   margin-top: auto;
   background-color: var(--ink-deep);
+  /* Its own layer: iOS WebKit can stop painting a sticky element in a
+     reversed scroller as the content above it grows with the keyboard up,
+     leaving only the caret where the composer was. */
+  transform: translateZ(0);
 }
 
 /* The rail is one surface: its bands are not surfaces over it again. */
@@ -1212,5 +1249,75 @@ select.field {
 @media (pointer: coarse) {
   html :is(input, textarea, select, [contenteditable]) {
     font-size: 16px;
+  }
+}
+
+/* The on-screen keyboard is up (ui/keyboard.ts). iOS leaves the page its full
+   height under the keyboard, so the app, and a full-screen sheet, take only
+   the part still visible (--vvh), following it as iOS pans (--vv-top): the
+   composer then sits right above the keyboard. The tab bar steps aside so
+   nothing covers what is being typed. Unlayered, over the h-dvh utilities. */
+html.keyboard-up .app {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--vv-top, 0px);
+  height: var(--vvh, 100dvh);
+}
+html.keyboard-up .tabbar {
+  display: none;
+}
+@media (width < 860px) {
+  html.keyboard-up .modal-viewport[data-place="sheet"] {
+    top: var(--vv-top, 0px);
+    bottom: auto;
+    height: var(--vvh, 100dvh);
+  }
+  html.keyboard-up .modal-viewport[data-place="sheet"] .modal-popup {
+    height: var(--vvh, 100dvh);
+    max-height: var(--vvh, 100dvh);
+  }
+}
+
+/* A composer on a phone is a card: the text across its whole width on top,
+   growing as it is typed (ui/keyboard.ts), and its actions in a row beneath,
+   attach at the left and Send at the right. */
+@media (width < 860px) {
+  .compose-box {
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
+  }
+  .compose-box > .compose-field {
+    order: -1;
+    flex-basis: 100%;
+    padding-inline: 0.5rem;
+  }
+  .compose-box > .compose-send {
+    margin-left: auto;
+  }
+}
+
+/* A new ask's toast: a column at the corner, wide enough for two lines of a question. */
+.toasts {
+  width: 22rem;
+  max-width: calc(100% - 2rem);
+}
+@media (max-width: 859.98px) {
+  .toasts {
+    width: auto;
+    max-width: none;
+  }
+}
+.toast {
+  animation: toast-in 180ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
   }
 }

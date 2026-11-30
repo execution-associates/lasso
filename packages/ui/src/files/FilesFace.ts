@@ -615,6 +615,8 @@ const Viewer = (
                         ),
                       )
                       .attr("spellcheck", "false")
+                      // Fills the pane; it never grows with its text (ui/keyboard.ts).
+                      .attr("data-fixed-height", "")
                       .attr("aria-label", `Editing ${shown(model.root, open.path)}`)
                       .value(model.draft ?? "")
                       .on("input", ({ value }) => M.TypedDraft({ value }))

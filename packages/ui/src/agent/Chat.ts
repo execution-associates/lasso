@@ -17,7 +17,8 @@ import type { ChatEvent, Todo } from "../domain/transcript.ts"
 import { runLine, type ToolKind, toolLabel, type Turn, turnsOf, workLine } from "../domain/turns.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, type ChatFile, draftOf } from "../model.ts"
-import { AgentCard } from "../now/Cards.ts"
+import { AgentCard, AskCard } from "../now/Cards.ts"
+import { agentAsks } from "../domain/agentAsks.ts"
 import { type AppRoute, agentRoute, href } from "../routes.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { Plus } from "../ui.ts"
@@ -1201,6 +1202,17 @@ export const ChatView = (
                     .class("chat-card mt-2 max-w-dialog")
                     .children(AgentCard(h, model, terminal, false))
                 : false,
+              // What it asked with ask_user, answerable here as in the Inbox. A
+              // mirrored dialog is not repeated: the card above is that dialog.
+              ...agentAsks(model.world, terminal)
+                .open.filter((ask) => ask.agent?.source !== "hook")
+                .map((ask) =>
+                  h.div
+                    .key(`ask-${ask.id}`)
+                    .class("chat-card chat-ask mt-2 max-w-dialog")
+                    .attr("data-ask", ask.id)
+                    .children(AskCard(h, model, ask, false)),
+                ),
               kind === "working"
                 ? h.p
                     .class("chat-working mt-2 flex flex-wrap items-center gap-3 text-13 text-ink")
@@ -1322,7 +1334,7 @@ export const ChatView = (
                 .class(
                   "compose-field min-h-child min-w-0 flex-1 resize-none border-0 bg-transparent py-1 text-14 text-strong placeholder:text-muted focus:outline-none",
                 )
-                .attr("rows", String(Math.min(8, Math.max(1, draft.split("\n").length))))
+                .attr("rows", "1")
                 .attr("aria-label", `Message ${terminal.title}`)
                 .attr(
                   "placeholder",

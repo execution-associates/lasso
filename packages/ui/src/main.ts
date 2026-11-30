@@ -6,6 +6,8 @@ import { BrowserHost, BrowserRouter } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import { App } from "./App.ts"
 import { AppRoute } from "./routes.ts"
+import { followDeploys } from "./shell/fresh.ts"
+import { followKeyboard } from "./ui/keyboard.ts"
 import { focusUnderOutsidePress } from "./ui/pressThrough.ts"
 
 const props = Router.currentRoute(AppRoute).pipe(
@@ -17,4 +19,6 @@ const Main = BrowserHost.mount(App, props, document.getElementById("app")!).pipe
 )
 
 focusUnderOutsidePress()
+followKeyboard()
+followDeploys()
 Layer.launch(Main).pipe(Effect.runFork)

@@ -16,6 +16,9 @@ import {
   idOf,
   needsCount,
   pinnedApart,
+  pinnedOf,
+  botPin,
+  type Pinned,
   statusLine,
   markOf,
   rowTitleOf,
@@ -26,7 +29,7 @@ import {
   shells,
   unreadOf,
 } from "../domain/fleet.ts"
-import { dropOf } from "../domain/botOrder.ts"
+import { dropOf } from "../domain/pinOrder.ts"
 import { ago, elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
@@ -51,7 +54,7 @@ import { Tip } from "../ui/Tip.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
-import { List, Row, rowFoldClass } from "../ui/Row.ts"
+import { List, type Movable, Row, rowFoldClass } from "../ui/Row.ts"
 
 /** Where a list of rows sits: the rail's 8px inset, or a page's padding. */
 export type Inset = "rail" | "page"
@@ -100,6 +103,8 @@ export const AgentRow = (
   inset: Inset = "rail",
   /** In the flat list there are no project subheads: the row names its project. */
   withProject = false,
+  /** In Pinned: how the row moves there. */
+  pin?: PinRow,
 ) => {
   const kind = isTerminal(terminal) ? "terminal" : attention(terminal)
   const kids = childrenOf(model.world, terminal.address)
@@ -112,8 +117,8 @@ export const AgentRow = (
   const asks = kind === "needs-you"
   const end = isTerminal(terminal) ? "" : timeOf(model, terminal)
   const project = withProject ? projectOf(terminal) : ""
-  // Pinned to the top of its section: a small pin after its title.
-  const pinned = model.pins.includes(terminal.address)
+  // On a page, where it stays among its kind, a pinned one has a small pin after its title.
+  const pinned = inset === "page" && model.pins.includes(terminal.address)
   const row = Row(h, {
     key: terminal.address,
     href: href(agentRoute(id)),
@@ -128,7 +133,7 @@ export const AgentRow = (
               h.span
                 .class("row-pin flex-none self-center text-muted [&_svg]:size-3")
                 .attr("role", "img")
-                .attr("title", "Pinned to the top")
+                .attr("title", "Pinned")
                 .attr("aria-label", "pinned")
                 .children(Icon(h, "pin")),
             kids.length > 0 &&
@@ -160,7 +165,9 @@ export const AgentRow = (
               .on("click", AppMessage.ToggledRailSection({ section }))
               .children(Icon(h, "chevron")),
           }
-        : true,
+        : pin
+          ? { fold: pin.grip }
+          : true,
     here,
     inset,
     hook: cx(
@@ -168,12 +175,15 @@ export const AgentRow = (
       asks && "row-asks",
       kind === "terminal" && "row-terminal",
       kids.length > 0 && "row-parent",
+      pin && "row-pinned",
     ),
     context: contextOf(target),
+    ...(pin ? { movable: pin.movable } : {}),
   })
-  if (kids.length === 0 || !open) return [row]
+  const pressed = pin ? row.on("pointerdown", pin.press) : row
+  if (kids.length === 0 || !open) return [pressed]
   return [
-    row,
+    pressed,
     ...kids.map((child) => {
       const childTitle = rowTitleOf(child)
       const childTarget = `agent:${idOf(child)}`
@@ -264,11 +274,13 @@ export const AgentGroups = (
   which: "agents" | "terminals" = "agents",
 ) => {
   const asks = (t: Terminal) => attention(t) === "needs-you"
-  // What the person pinned sits on top, in the order pinned; the rest keep their order.
-  const { pinned, rest: listed } = pinnedApart(
+  // What the person pinned: in the rail it sits in Pinned, above Bots; on a
+  // page it sits on top, in their order. The rest keep their order.
+  const { pinned: kept, rest: listed } = pinnedApart(
     which === "agents" ? runningAgents(model.world) : shells(model.world),
     model.pins,
   )
+  const pinned = inset === "rail" ? [] : kept
   // Most urgent first, flat: what a person switching between a few live sessions wants.
   if (which === "agents" && model.agentOrder === "priority")
     return [
@@ -382,12 +394,26 @@ export const AgentOrderToggle = (h: Html.H<AppMessage>, model: AppModel) =>
 /** The rail's Done section: opening it scrolls the rail until all of it shows. */
 export const doneSection = Html.ref("Rail.doneSection", "section")
 
-/** A bot row's link, one per list and bot: focus follows it as it moves, and a drag measures it. */
-export const botLink = Html.ref("Rail.botLink", "a")
-export const botLinkAt = (inset: string, name: string) => botLink.at(`${inset}:${name}`)
+/** A pinned row's link, by its pin key: focus follows it as it moves, and a drag measures it. */
+export const pinLink = Html.ref("Rail.pinLink", "a")
 
-/** The grip in a bot row's gutter: what a touch drags (the rest of the row scrolls the list). */
-const Grip = (h: Html.H<AppMessage>, name: string, inset: Inset) =>
+/** What a row in Pinned carries to move there: its grip, its keys and how a drag shows it. */
+interface PinRow {
+  readonly grip: View.Input<AppMessage, never>
+  readonly movable: Movable<AppMessage>
+  readonly press: (event: {
+    readonly button: number
+    readonly pointerType: string
+    readonly y: number
+    readonly alt: boolean
+    readonly ctrl: boolean
+    readonly meta: boolean
+    readonly shift: boolean
+  }) => AppMessage | undefined
+}
+
+/** The grip in a pinned row's gutter: what a touch drags (the rest of the row scrolls the list). */
+const Grip = (h: Html.H<AppMessage>, key: string) =>
   h.span
     .class(
       "row-grip grid h-control w-gutter cursor-grab touch-none place-items-center text-muted",
@@ -396,15 +422,70 @@ const Grip = (h: Html.H<AppMessage>, name: string, inset: Inset) =>
     .attr("aria-hidden", "true")
     .attr("title", "Drag to reorder · Alt+↑/↓")
     .on("pointerdown", ({ button, y }) =>
-      button === 0 ? AppMessage.PressedBotRow({ name, inset, y }) : undefined,
+      button === 0 ? AppMessage.PressedPinRow({ key, y }) : undefined,
     )
     .children(h.span.class("row-grip-dots font-mono text-11 leading-none").children("⋮⋮"))
 
+/** A bot's row: name, state, unread count; one that asks shows its ask beneath and its mark. */
+const BotRow = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  bot: Bot,
+  place: Place,
+  inset: Inset,
+  pin?: PinRow,
+) => {
+  const state = botState(model.world, bot)
+  // A stopped bot reads as off: its name and picture dimmed, "stopped" beside it.
+  const off = state === "stopped"
+  const unread = unreadOf(model.world, bot.name)
+  const ask = botAsk(model, bot)
+  const here = place.kind === "bot" && place.name === bot.name
+  const target = `bot:${bot.name}`
+  // On a page, where it stays among the bots, a pinned one has a small pin after its name.
+  const pinned = inset === "page" && model.pins.includes(botPin(bot.name))
+  const row = Row(h, {
+    key: bot.name,
+    href: href(botRoute(bot.name)),
+    mark: Mark(h, state),
+    title: h.span
+      .class("flex min-w-0 items-center gap-2")
+      .children(
+        h.span
+          .class(off && "opacity-50 grayscale")
+          .children(BotPicture(h, bot.name, { rev: model.pictureRev[bot.name] ?? 0 })),
+        h.span.class("min-w-0 truncate-1").children(bot.name),
+        pinned &&
+          h.span
+            .class("row-pin flex-none text-muted [&_svg]:size-3")
+            .attr("role", "img")
+            .attr("title", "Pinned")
+            .attr("aria-label", "pinned")
+            .children(Icon(h, "pin")),
+      ),
+    titleText: bot.name,
+    titleTone: off ? "muted" : ask !== undefined ? "strong" : "ink",
+    second: ask === undefined ? undefined : `Asks: ${ask}`,
+    meta:
+      unread > 0
+        ? Badge(h, String(unread), "accent", "row-count")
+        : off
+          ? h.span.class("row-time").children("stopped")
+          : undefined,
+    actions: [More(h, bot.name, target)],
+    gutter: pin ? { fold: pin.grip } : true,
+    here,
+    inset,
+    hook: cx(here && "row-here", ask !== undefined && "row-asks", pin && "row-pinned"),
+    context: contextOf(target),
+    ...(pin ? { movable: pin.movable } : {}),
+  })
+  return pin ? row.on("pointerdown", pin.press) : row
+}
+
 /**
- * The bots, in the order the person put them in (dragged, or Alt+↑/↓ on a
- * row), kept by lasso for every device: name, state, unread count; one that
- * asks shows its ask beneath and its mark, but keeps its place, since a list
- * that reorders itself would undo the person's own order.
+ * The bots, by name: in the rail, those not pinned (Pinned holds the rest);
+ * on the Bots page, every bot, the pinned ones first in the person's order.
  */
 export const BotRows = (
   h: Html.H<AppMessage>,
@@ -412,66 +493,60 @@ export const BotRows = (
   place: Place,
   inset: Inset = "rail",
 ) => {
-  const drag = model.botDrag !== null && model.botDrag.inset === inset ? model.botDrag : null
-  const drop =
-    drag?.active === true
-      ? dropOf(
-          model.world.bots.map((bot) => bot.name),
-          drag,
-        )
-      : null
+  const isPinned = (bot: Bot) => model.pins.includes(botPin(bot.name))
+  const pinned = model.pins.flatMap((key) =>
+    model.world.bots.filter((bot) => botPin(bot.name) === key),
+  )
+  const rest = model.world.bots.filter((bot) => !isPinned(bot))
   return List(
     h,
     { hook: "rows", label: "Bots" },
-    ...model.world.bots.map((bot) => {
-      const state = botState(model.world, bot)
-      // A stopped bot reads as off: its name and picture dimmed, "stopped" beside it.
-      const off = state === "stopped"
-      const unread = unreadOf(model.world, bot.name)
-      const ask = botAsk(model, bot)
-      const here = place.kind === "bot" && place.name === bot.name
-      const target = `bot:${bot.name}`
-      return Row(h, {
-        key: bot.name,
-        href: href(botRoute(bot.name)),
-        mark: Mark(h, state),
-        title: h.span
-          .class("flex min-w-0 items-center gap-2")
-          .children(
-            h.span
-              .class(off && "opacity-50 grayscale")
-              .children(BotPicture(h, bot.name, { rev: model.pictureRev[bot.name] ?? 0 })),
-            h.span.class("min-w-0 truncate-1").children(bot.name),
-          ),
-        titleText: bot.name,
-        titleTone: off ? "muted" : ask !== undefined ? "strong" : "ink",
-        second: ask === undefined ? undefined : `Asks: ${ask}`,
-        meta:
-          unread > 0
-            ? Badge(h, String(unread), "accent", "row-count")
-            : off
-              ? h.span.class("row-time").children("stopped")
-              : undefined,
-        actions: [More(h, bot.name, target)],
-        gutter: { fold: Grip(h, bot.name, inset) },
-        here,
-        inset,
-        hook: cx(here && "row-here", ask !== undefined && "row-asks"),
-        context: contextOf(target),
-        movable: {
-          ref: botLinkAt(inset, bot.name),
-          move: (by) => AppMessage.MovedBot({ name: bot.name, inset, by }),
-          lifted: drag?.active === true && drag.name === bot.name,
-          drop: drop?.at === bot.name ? drop.side : undefined,
-        },
-      }).on("pointerdown", ({ button, pointerType, y, alt, ctrl, meta, shift }) =>
-        // A mouse or pen drags the whole row; a touch only the grip, so the list still scrolls.
-        button === 0 && pointerType !== "touch" && !alt && !ctrl && !meta && !shift
-          ? AppMessage.PressedBotRow({ name: bot.name, inset, y })
-          : undefined,
-      )
-    }),
-  ).on("pointermove", ({ y }) => (drag !== null ? AppMessage.MovedBotDrag({ y }) : undefined))
+    ...(inset === "rail" ? rest : [...pinned, ...rest]).map((bot) =>
+      BotRow(h, model, bot, place, inset),
+    ),
+  )
+}
+
+/**
+ * Pinned, in the rail between Now and Bots: the bots, agents and terminals
+ * the person pinned, in the order they put them in (dragged, or Alt+↑/↓ on a
+ * row), kept by lasso for every device. Each keeps its own row; an agent names
+ * its project, as it has no group here. A row that asks keeps its place, since
+ * a list that reorders itself would undo the person's own order.
+ */
+export const PinnedRows = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
+  const items = pinnedOf(model.world, model.pins)
+  const drag = model.pinDrag
+  const drop =
+    drag?.active === true
+      ? dropOf(
+          items.map((one) => one.key),
+          drag,
+        )
+      : null
+  const pinOf = (key: string): PinRow => ({
+    grip: Grip(h, key),
+    movable: {
+      ref: pinLink.at(key),
+      move: (by) => AppMessage.MovedPin({ key, by }),
+      lifted: drag?.active === true && drag.name === key,
+      drop: drop?.at === key ? drop.side : undefined,
+    },
+    // A mouse or pen drags the whole row; a touch only the grip, so the list still scrolls.
+    press: ({ button, pointerType, y, alt, ctrl, meta, shift }) =>
+      button === 0 && pointerType !== "touch" && !alt && !ctrl && !meta && !shift
+        ? AppMessage.PressedPinRow({ key, y })
+        : undefined,
+  })
+  return List(
+    h,
+    { hook: "rows", label: "Pinned" },
+    ...items.flatMap((one: Pinned) =>
+      one.kind === "bot"
+        ? [BotRow(h, model, one.bot, place, "rail", pinOf(one.key))]
+        : AgentRow(h, model, one.terminal, place, "rail", true, pinOf(one.key)),
+    ),
+  ).on("pointermove", ({ y }) => (drag !== null ? AppMessage.MovedPinDrag({ y }) : undefined))
 }
 
 /** Where a settled ask is taken up again: its thread (its own, once it has one), or the agent that asked. */
@@ -633,12 +708,19 @@ const RailToggle = (h: Html.H<AppMessage>, open: boolean) =>
     )
 
 /**
- * The left rail: the wordmark and the jump field, Now, the bots, the agents
- * by project, what is done, and Settings at the foot. The rail is a ground;
+ * The left rail: the wordmark and the jump field, Now, what is pinned, the
+ * bots, the agents by project, what is done, and Settings at the foot. The rail is a ground;
  * each of its bands is a plate.
  */
 export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
+  const pinned = pinnedOf(model.world, model.pins)
+  // Each section counts what it lists: what is pinned has left it for Pinned.
+  const unpinned = <A>(items: ReadonlyArray<A>, key: (a: A) => string) =>
+    items.filter((one) => !model.pins.includes(key(one)))
+  const bots = unpinned(model.world.bots, (bot) => botPin(bot.name))
+  const running = unpinned(runningAgents(model.world), (one) => one.address)
+  const plain = unpinned(shells(model.world), (one) => one.address)
   const section = (
     name: string,
     head: View.Input<AppMessage, never>,
@@ -712,15 +794,15 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
               }),
             ),
           ),
+          pinned.length > 0 &&
+            section(
+              "Pinned",
+              SectionHead(h, model, "pinned", "Pinned", pinned.length),
+              PinnedRows(h, model, place),
+            ),
           section(
             "Bots",
-            SectionHead(
-              h,
-              model,
-              "bots",
-              "Bots",
-              model.world.botsLoaded ? model.world.bots.length : undefined,
-            ),
+            SectionHead(h, model, "bots", "Bots", model.world.botsLoaded ? bots.length : undefined),
             BotRows(h, model, place),
           ),
           section(
@@ -730,13 +812,13 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
               model,
               "agents",
               "Agents",
-              model.world.fleetLoaded ? runningAgents(model.world).length : undefined,
+              model.world.fleetLoaded ? running.length : undefined,
               // New agent is the rail foot's +; the heading keeps only the order.
               [AgentOrderToggle(h, model)],
             ),
             h.div.class("flex flex-col gap-1").children(AgentGroups(h, model, place)),
           ),
-          shells(model.world).length > 0 &&
+          plain.length > 0 &&
             section(
               "Terminals",
               SectionHead(
@@ -744,7 +826,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
                 model,
                 "terminals",
                 "Terminals",
-                model.world.fleetLoaded ? shells(model.world).length : undefined,
+                model.world.fleetLoaded ? plain.length : undefined,
               ),
               h.div
                 .class("flex flex-col gap-1")
@@ -847,9 +929,75 @@ export const AppearanceToggle = (h: Html.H<AppMessage>, model: AppModel) => {
   })
 }
 
-/** The rail folded to a strip: its toggle, Now's count and the jump field. */
-export const RailStrip = (h: Html.H<AppMessage>, model: AppModel) => {
+/** What a pinned one's mark says in the strip: only what wants a look, so a calm strip stays calm. */
+const loudMarks: ReadonlyArray<string> = ["needs-you", "working", "starting", "error"]
+
+/**
+ * A pinned one in the strip: its face in a 32px square, a bot's picture or an
+ * agent's initial on a tile (a terminal's prompt glyph), with its mark at the
+ * corner while it works, asks or fails. Its name is the tip.
+ */
+const StripPin = (h: Html.H<AppMessage>, model: AppModel, one: Pinned, place: Place) => {
+  const label = one.kind === "bot" ? one.bot.name : rowTitleOf(one.terminal)
+  const kind =
+    one.kind === "bot"
+      ? botState(model.world, one.bot)
+      : isTerminal(one.terminal)
+        ? "terminal"
+        : markOf(one.terminal, model.seen)
+  const here =
+    one.kind === "bot"
+      ? place.kind === "bot" && place.name === one.bot.name
+      : place.kind === "agent" && place.id === idOf(one.terminal)
+  const face =
+    one.kind === "bot"
+      ? h.span
+          .class("grid place-items-center", kind === "stopped" && "opacity-50 grayscale")
+          .children(
+            BotPicture(h, one.bot.name, {
+              rev: model.pictureRev[one.bot.name] ?? 0,
+              size: "head",
+            }),
+          )
+      : h.span
+          .class(
+            "grid size-6 place-items-center border border-line bg-fill font-label text-11 font-bold uppercase text-strong",
+          )
+          .attr("aria-hidden", "true")
+          .children(isTerminal(one.terminal) ? Icon(h, "prompt") : label.slice(0, 1))
+  return Tip(h, {
+    id: `pin:${one.key}`,
+    shown: model.tip,
+    onOpen: AppMessage.OpenedTip({ id: `pin:${one.key}` }),
+    onClose: AppMessage.ClosedTip({ id: `pin:${one.key}` }),
+    align: "start",
+    trigger: (tooltip) =>
+      tooltip
+        .trigger(
+          h.a.class(
+            "strip-pin relative grid size-8 flex-none place-items-center no-underline",
+            here ? "row-here bg-here" : "hover:bg-hover",
+          ),
+        )
+        .attr(
+          "href",
+          href(one.kind === "bot" ? botRoute(one.bot.name) : agentRoute(idOf(one.terminal))),
+        )
+        .attr("aria-label", label)
+        .attr("aria-current", here ? "page" : undefined)
+        .children(
+          face,
+          loudMarks.includes(kind) &&
+            h.span.class("strip-pin-mark absolute right-0 top-0 grid").children(Mark(h, kind)),
+        ),
+    content: label,
+  })
+}
+
+/** The rail folded to a strip: its toggle, Now's count, the jump field and what is pinned. */
+export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
+  const pinned = pinnedOf(model.world, model.pins)
   return h.nav
     .class(
       "rail-strip ground flex h-full flex-none flex-col items-center gap-2 border-r border-line bg-plate-deep p-2 max-md:hidden",
@@ -875,6 +1023,13 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel) => {
         .attr("aria-label", "Jump to")
         .on("click", AppMessage.OpenedPalette())
         .children("⌘K"),
+      pinned.length > 0 &&
+        h.div
+          .class(
+            "strip-pins flex min-h-0 flex-col items-center gap-1 overflow-y-auto overflow-x-hidden border-t border-line pt-2",
+          )
+          .attr("aria-label", "Pinned")
+          .children(...pinned.map((one) => StripPin(h, model, one, place))),
       h.span.class("strip-fill flex-1"),
       InboxButton(h, needs, model.tip, "strip"),
       NewAgentButton(h, model.tip, "strip"),
