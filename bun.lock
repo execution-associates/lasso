@@ -41,6 +41,7 @@
       "version": "0.1.0",
       "dependencies": {
         "@lasso/chat-protocol": "workspace:*",
+        "@lasso/protocol": "workspace:*",
         "effect": "^4.1.7",
       },
     },

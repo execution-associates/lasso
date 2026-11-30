@@ -7,6 +7,7 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "./api.ts"
 import * as client from "./client.ts"
 import { drawGlow, drawGrain } from "./domain/character.ts"
+import { openOptionLink } from "./domain/chat.ts"
 import { fileTheme, ThemeDef } from "./domain/themes.ts"
 import { AppMessage } from "./messages.ts"
 import { Appearance } from "./model.ts"
@@ -584,6 +585,17 @@ export const DeleteBot = Command.make(
     Effect.promise(async () => {
       const done = await client.deleteBot(name)
       return AppMessage.DeletedBot({ name, reason: done.ok ? null : done.reason })
+    }),
+)
+
+/** An ask option's link, opened from a key press (a tap follows the card's own link). */
+export const OpenOptionLink = Command.make(
+  "app/OpenOptionLink",
+  { args: { url: Schema.String } },
+  ({ url }) =>
+    Effect.sync(() => {
+      openOptionLink({ id: "", label: "", url })
+      return Component.noop
     }),
 )
 

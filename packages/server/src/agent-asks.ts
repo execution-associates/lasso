@@ -28,10 +28,13 @@
 // agent reads its ask as open until the window has run out, then dismissed.
 import type { Database } from "bun:sqlite"
 import { randomBytes } from "node:crypto"
+import { askUrlOf } from "@lasso/protocol"
 
 export interface AskOption {
   readonly id: string
   readonly label: string
+  /** A link pressing the option opens (sms:, tel:, mailto:, https:), as it answers the ask. */
+  readonly url?: string
 }
 
 /** Who asked: an agent's terminal (`t7`), or an MCP caller (no address). */
@@ -49,7 +52,9 @@ export interface Asker {
 export interface NewAsk {
   readonly question: string
   readonly why?: string | undefined
-  readonly options?: ReadonlyArray<{ readonly id?: string; readonly label: string }> | undefined
+  readonly options?:
+    | ReadonlyArray<{ readonly id?: string; readonly label: string; readonly url?: string }>
+    | undefined
   readonly allow_other?: boolean | undefined
   readonly blocking?: boolean | undefined
   readonly dedupe_key?: string | undefined
@@ -116,6 +121,7 @@ export interface PushableAsk {
 interface Answer {
   readonly choice?: string
   readonly label?: string
+  readonly url?: string
   readonly text?: string
   readonly at: number
 }
@@ -130,6 +136,8 @@ export interface AgentAskStatus {
   readonly choice: string | null
   /** The option's label, or the person's own words. */
   readonly text: string | null
+  /** The picked option's link, when it has one: the person opened it as they answered. */
+  readonly url?: string
   readonly answered_at: string | null
   readonly created_at: string
 }
@@ -349,6 +357,7 @@ export class AgentAsks {
       labels: JSON.parse(row.labels) as string[],
       choice: state === "answered" ? (answer?.choice ?? null) : null,
       text: state === "answered" ? (answer?.label ?? answer?.text ?? null) : null,
+      ...(state === "answered" && answer?.url ? { url: answer.url } : {}),
       answered_at: state === "answered" ? iso(answer?.at) : null,
       created_at: iso(row.created_ms) as string,
     }
@@ -554,7 +563,10 @@ export class AgentAsks {
       const asked = one.id === undefined ? "" : clean(String(one.id), 64)
       const id = asked !== "" && !taken.has(asked) ? asked : optionId(label, index, taken)
       taken.add(id)
-      return { id, label }
+      if (one.url === undefined || one.url === "") return { id, label }
+      const url = askUrlOf(String(one.url))
+      if (!url.ok) throw new AskError(`option ${index + 1}: ${url.reason}`)
+      return { id, label, url: url.url }
     })
     const allowOther = input.allow_other ?? true
     if (options.length === 0 && !allowOther && input.terminal_only !== true) {
@@ -723,7 +735,12 @@ export class AgentAsks {
     }
     const now = this.now()
     const answer: Answer = picked
-      ? { choice: picked.id, label: picked.label, at: now }
+      ? {
+          choice: picked.id,
+          label: picked.label,
+          ...(picked.url ? { url: picked.url } : {}),
+          at: now,
+        }
       : { text, at: now }
     const changed = this.db
       .query(

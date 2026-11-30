@@ -32,6 +32,19 @@ const KEYBOARD_MIN = 120
 
 const visibleHeight = (): number => window.visualViewport?.height ?? window.innerHeight
 
+/**
+ * The page's full height at its current width: the tallest it has been. In
+ * Safari the keyboard leaves innerHeight alone, but a home-screen app's web
+ * view can shrink with it, and then innerHeight says nothing of the keyboard.
+ */
+let tallest = { width: 0, height: 0 }
+const fullHeight = (): number => {
+  const width = window.innerWidth
+  if (width !== tallest.width) tallest = { width, height: 0 }
+  tallest.height = Math.max(tallest.height, window.innerHeight)
+  return tallest.height
+}
+
 /** Fits a field to its text, up to the cap; past it the field scrolls with the caret in view. */
 export const fit = (field: HTMLTextAreaElement): void => {
   // A field resized by hand (resize-y) keeps the height it was given.
@@ -82,7 +95,7 @@ const follow = (): void => {
   root.style.setProperty("--vvh", `${Math.round(vv.height)}px`)
   // iOS pans the page up under its keyboard; the app follows the visible part.
   root.style.setProperty("--vv-top", `${Math.max(0, Math.round(vv.offsetTop))}px`)
-  const up = window.innerHeight - vv.height > KEYBOARD_MIN && typing(document.activeElement)
+  const up = fullHeight() - vv.height > KEYBOARD_MIN && typing(document.activeElement)
   root.classList.toggle("keyboard-up", up)
   fitAll()
   if (up) keepFocusedInView()
@@ -99,6 +112,7 @@ const keepFocusedInView = (): void => {
 export const followKeyboard = (): void => {
   const vv = window.visualViewport
   if (vv !== null && vv !== undefined) {
+    fullHeight()
     vv.addEventListener("resize", follow)
     vv.addEventListener("scroll", follow)
     follow()
