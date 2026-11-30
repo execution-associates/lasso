@@ -1167,3 +1167,13 @@ select.field {
   max-height: 76px;
   overflow-y: auto;
 }
+
+/* On a phone or tablet every field's text is 16px. iOS zooms the whole page in
+   to a focused field with smaller text and stays zoomed after: the chat and
+   the new-agent sheet then run off the right edge, and nothing pans them back.
+   Unlayered and over one class, so no text-* utility or chat size undoes it. */
+@media (pointer: coarse) {
+  html :is(input, textarea, select, [contenteditable]) {
+    font-size: 16px;
+  }
+}
