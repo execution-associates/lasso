@@ -162,6 +162,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   trust_folder: "admin",
   update_access: "admin",
   update_appearance: "admin",
+  report_scheme: "admin",
   save_theme: "admin",
   delete_theme: "admin",
   update_ui_state: "admin",

@@ -2,6 +2,7 @@
 // list, the admin's Web Push devices, Access (the Cloudflare connection,
 // admins, session length, each bot's application) and a bot's people. Each
 // is an `/api` route and an MCP tool of the same name (`actions.ts`).
+import type { ClaudeTheme } from "./claude-theme.ts"
 import { textProblem } from "./text.ts"
 import { shownDir, ThemeStore } from "./themes.ts"
 import { themeJsonSchema } from "@lasso/protocol"
@@ -26,6 +27,8 @@ export interface SettingsDeps {
   readonly access: Access
   /** The person's own themes, as files; ~/.config/lasso/themes unless given. */
   readonly themes?: ThemeStore
+  /** Claude Code's theme, kept in line with the appearance (claude-theme.ts). */
+  readonly claudeTheme?: ClaudeTheme | undefined
 }
 
 const S = Schema
@@ -57,6 +60,11 @@ const Appearance = S.Struct({
   whole: S.optional(S.Boolean),
   /** Chat and terminal text (text.ts): fonts, sizes, weights, spacing; checked in the run. */
   text: S.optional(S.Unknown),
+  /**
+   * Claude Code's theme (claude-theme.ts): follow (absent) keeps every session
+   * on lasso's scheme as it changes; launch sets it as each session starts.
+   */
+  claude: S.optional(S.Literals(["follow", "launch"])),
 })
 
 /** A theme of the person's own: the UI's ThemeDef, kept as the UI sent it. */
@@ -292,8 +300,21 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
           )
           .run(appearanceKey, value)
         const refused = themeStore.saveFromPage(themes)
+        void deps.claudeTheme?.sync()
         if (refused.length > 0) throw new ActionError(`not saved: ${refused.join(" · ")}`)
         return { appearance, themes: themeStore.list().themes }
+      },
+    }),
+    action({
+      name: "report_scheme",
+      description:
+        "Tell lasso which scheme (light or dark) a screen shows now. In Settings › Appearance's follow mode, Claude Code's theme (~/.claude/themes/lasso.json) follows the last one reported, repainting every running session.",
+      method: "POST",
+      path: "appearance/scheme",
+      input: S.Struct({ scheme: S.Literals(["light", "dark"]) }),
+      run: async ({ scheme }) => {
+        await deps.claudeTheme?.report(scheme)
+        return { scheme: deps.claudeTheme?.scheme() ?? scheme }
       },
     }),
     action({

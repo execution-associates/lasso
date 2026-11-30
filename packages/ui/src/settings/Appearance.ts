@@ -187,6 +187,31 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
         ),
         pick("light"),
         pick("dark"),
+        FormRow(
+          h,
+          { label: "Claude Code", hook: "claude-theme-row" },
+          Segmented(h, {
+            label: "Claude Code's theme",
+            items: [
+              {
+                label: "Follow lasso",
+                on: a.claude !== "launch",
+                message: AppMessage.PickedClaudeTheme({ choice: "follow" }),
+              },
+              {
+                label: "Set at launch",
+                on: a.claude === "launch",
+                message: AppMessage.PickedClaudeTheme({ choice: "launch" }),
+              },
+            ],
+          }),
+          Hint(
+            h,
+            a.claude === "launch"
+              ? "Each session takes the scheme on screen as it starts: agents lasso starts, and claude typed in a terminal lasso opened. Your own Claude Code theme stays as it is everywhere else."
+              : "Every Claude Code session on this machine repaints when the scheme changes, however it was started. Lasso sets your Claude Code theme to its own (~/.claude/themes/lasso.json); Set at launch puts yours back.",
+          ),
+        ),
       ),
     ),
     Panel(

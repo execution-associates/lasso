@@ -42,6 +42,7 @@ import { BrowserTokens } from "./browsers.ts"
 import { cdpAddress } from "./cdp.ts"
 import { agentBrowserConfig, agentBrowsersNote, browserNote } from "./handoff.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
+import { ClaudeTheme, lassoThemeName } from "./claude-theme.ts"
 import { type TerminalDeps, terminalActions } from "./api-terminals.ts"
 import { classify, probe, sourcesOf } from "./botchannels.ts"
 import { listServers, referencesIn, removeServer, setServer } from "./botmcp.ts"
@@ -87,6 +88,11 @@ export interface ApiDeps {
    * the agent's Chat (mod/hooks/panes.ts). Null or absent: agents start without it.
    */
   readonly agentMod?: () => Promise<string | null>
+  /**
+   * ~/.claude on this machine. Given, Claude Code's theme follows lasso's
+   * (claude-theme.ts); absent, sessions get their theme only as they start.
+   */
+  readonly claudeHome?: string
   readonly bots: Bots
   readonly parked: ParkedAgents
   readonly seen: Seen
@@ -200,10 +206,50 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return made.stdout.trim()
   }
 
+  /** Claude Code's theme, following lasso's (claude-theme.ts); absent in tests that give no home. */
+  const claudeTheme =
+    deps.claudeHome === undefined
+      ? undefined
+      : new ClaudeTheme({
+          store: deps.store,
+          home: deps.claudeHome,
+          writeOn: async (machine, body) => {
+            const made = await shellOn(
+              machine,
+              [
+                "sh",
+                "-c",
+                'mkdir -p "$HOME/.claude/themes" && cat > "$HOME/.claude/themes/$1.$$" && mv -f "$HOME/.claude/themes/$1.$$" "$HOME/.claude/themes/$1"',
+                "sh",
+                `${lassoThemeName}.json`,
+              ],
+              body,
+            )
+            if (made.code !== 0) throw new Error(`could not write lasso's theme on ${machine}`)
+          },
+          log: (line) => console.warn(line),
+        })
+  void claudeTheme?.sync()
+
+  /**
+   * Claude Code's theme for a session on `machine`: lasso's own theme file in
+   * follow mode; in launch mode the ANSI theme for the scheme it is shown in,
+   * none when that is not known.
+   */
+  const themeArgs = async (
+    scheme: "light" | "dark" | undefined,
+    machine: string | null,
+  ): Promise<ReadonlyArray<string>> => {
+    const followed = await claudeTheme?.argsFor(machine)
+    if (followed) return followed
+    if (scheme === undefined) return []
+    return claudeSchemeArgs(scheme, await writeClaudeLook(machine))
+  }
+
   /**
    * Writes lasso's Claude Code look (harness.ts) on the agent's machine and
    * answers its folder there; undefined when it could not be written, and the
-   * session then runs on plain light-ansi.
+   * session then runs on plain light-ansi or dark-ansi.
    */
   const writeClaudeLook = async (machine: string | null): Promise<string | undefined> => {
     const files = Object.entries(claudeLook.files)
@@ -306,7 +352,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const close = async (address: string) => {
     const found = terminal(address)
     if (!found) throw new ActionError("no such terminal", 404)
-    if (found.live) await call("terminal.kill", { terminal: found.address })
+    // The fleet can lag a shell that just exited: herdr-core has already
+    // removed it, and a kill finds no terminal. That is the close done.
+    if (found.live) {
+      await call("terminal.kill", { terminal: found.address }).catch((error: unknown) => {
+        if ((error as { kind?: string }).kind !== "not_found") throw error
+      })
+    }
     await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
     // Its worktree goes with it only when nothing would be lost; otherwise it
     // stays and the answer says what it still holds.
@@ -383,6 +435,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       fleet,
       call,
       runProgram: deps.runProgram,
+      shellEnv: async (machine) =>
+        claudeTheme?.choice() === "launch"
+          ? claudeTheme.shellEnv(await themeArgs(claudeTheme.scheme(), machine))
+          : {},
       naming: {
         settings: () => naming.settings(),
         later: (address: string, command: string, cwd: string) =>
@@ -393,7 +449,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ),
       },
     }),
-    ...settingsActions({ ...deps.settings, store: deps.store }),
+    ...settingsActions({ ...deps.settings, store: deps.store, claudeTheme }),
     ...(deps.browsers ? browserActions(deps.browsers) : []),
     ...namingActions(naming),
     // ---- agents and terminals ------------------------------------------------
@@ -699,18 +755,17 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         }
         const handed = handBrowsers(machine, asked)
         const mod = !omp && !sdk && machine === null ? await deps.agentMod?.() : null
+        if (!omp && !sdk && args.scheme) await claudeTheme?.report(args.scheme)
+        const themed = !omp && !sdk ? await themeArgs(args.scheme, machine) : []
+        // In launch mode, a `claude` typed in its shell later starts on the same theme.
+        Object.assign(env, claudeTheme?.shellEnv(themed) ?? {})
         const claude = [
           "claude",
           ...(mod ? ["--plugin-dir", mod] : []),
           ...(claudeModel !== "" ? ["--model", claudeModel] : []),
           ...(claudeEffort !== "" ? ["--effort", claudeEffort] : []),
           ...(!omp && !sdk && args.planMode ? ["--permission-mode", "plan"] : []),
-          ...(!omp && !sdk && args.scheme
-            ? claudeSchemeArgs(
-                args.scheme,
-                args.scheme === "light" ? await writeClaudeLook(machine) : undefined,
-              )
-            : []),
+          ...themed,
         ]
         if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
         // Kept on the terminal, so a resume runs with the same model and effort.
@@ -1451,16 +1506,18 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (handed.fallback !== null) labels["lasso.browser"] = handed.fallback
         else delete labels["lasso.browser"]
         if (named && !profile) delete labels["lasso.profile"]
+        const scheme = labels["lasso.scheme"]
+        const themed = await themeArgs(
+          scheme === "light" || scheme === "dark" ? scheme : undefined,
+          machine,
+        )
+        Object.assign(env, claudeTheme?.shellEnv(themed) ?? {})
         const ran = await deps.runProgram({
           argv: [
             "claude",
             ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
             ...(labels["lasso.effort"] ? ["--effort", labels["lasso.effort"]] : []),
-            ...(labels["lasso.scheme"] === "light"
-              ? claudeSchemeArgs("light", await writeClaudeLook(machine))
-              : labels["lasso.scheme"] === "dark"
-                ? claudeSchemeArgs("dark")
-                : []),
+            ...themed,
             ...(session ? ["--resume", session.id] : ["--continue"]),
             ...handed.claude,
           ],

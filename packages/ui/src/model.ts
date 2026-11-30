@@ -50,6 +50,8 @@ export const Appearance = Schema.Struct({
   whole: Schema.optionalKey(Schema.Boolean),
   /** Chat and terminal text (domain/text.ts): absent fields are the defaults. */
   text: Schema.optionalKey(TextSettings),
+  /** Claude Code's theme: follow (absent) repaints every session as lasso's scheme changes; launch sets it as each starts. */
+  claude: Schema.optionalKey(Schema.Literals(["follow", "launch"])),
 })
 export type Appearance = typeof Appearance.Type
 

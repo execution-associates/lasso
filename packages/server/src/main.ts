@@ -1,7 +1,7 @@
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
 import { existsSync } from "node:fs"
-import { hostname as machineName } from "node:os"
+import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
 import { stat } from "node:fs/promises"
 import { dirname } from "node:path"
@@ -543,6 +543,8 @@ const deps: ApiDeps = {
   fleet: () => fleet.snapshot(),
   call,
   runProgram,
+  // Claude Code's own folder here: its theme follows lasso's (claude-theme.ts).
+  claudeHome: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
   agentMod: async () => {
     // Installed as a plugin, Claude Code loads it itself: no second copy.
     if (await modPlugin.installed()) return null

@@ -5,6 +5,7 @@
 // `.app`, which the root cannot read, so this mirrors them up.
 import { Mount } from "@effect/ui"
 import { Effect, Schema, Stream } from "effect"
+import { request } from "../client.ts"
 
 const paint = (color: string, scheme: string) => {
   const root = document.documentElement
@@ -26,6 +27,21 @@ const paint = (color: string, scheme: string) => {
   }
 }
 
+/**
+ * Tells lasso the scheme this screen shows, when it changes and when the
+ * screen comes back to the front: Claude Code's theme follows the last one
+ * reported (server claude-theme.ts). Best effort; a missed one is sent again.
+ */
+let shown: string | undefined
+const report = (scheme: string) => {
+  if (scheme !== "light" && scheme !== "dark") return
+  shown = scheme
+  void request("POST", "/api/appearance/scheme", { scheme }).catch(() => undefined)
+}
+const again = () => {
+  if (document.visibilityState === "visible" && shown !== undefined) report(shown)
+}
+
 export const PaintChrome = Mount.makeStream(
   "PaintChrome",
   { args: { color: Schema.String, scheme: Schema.String } },
@@ -34,8 +50,22 @@ export const PaintChrome = Mount.makeStream(
       Effect.fnUntraced(function* () {
         // `changes` starts with the current args, then each new theme.
         yield* Stream.runForEach(changes, ({ color, scheme }) =>
-          Effect.sync(() => paint(color, scheme)),
+          Effect.sync(() => {
+            paint(color, scheme)
+            if (scheme !== shown) report(scheme)
+          }),
         ).pipe(Effect.forkScoped)
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            window.addEventListener("focus", again)
+            document.addEventListener("visibilitychange", again)
+          }),
+          () =>
+            Effect.sync(() => {
+              window.removeEventListener("focus", again)
+              document.removeEventListener("visibilitychange", again)
+            }),
+        )
       }),
     ),
 )
