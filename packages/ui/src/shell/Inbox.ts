@@ -16,7 +16,7 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { idOf, inboxFacets, waiting, type Waiting } from "../domain/fleet.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
-import type { AppModel } from "../model.ts"
+import { type AppModel, inboxFilterOf } from "../model.ts"
 import { AgentCard, AskCard, BotDownCard } from "../now/Cards.ts"
 import { Badge } from "../ui/Badge.ts"
 import { buttonClass } from "../ui/Button.ts"
@@ -155,7 +155,7 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
                   .class("flex items-center gap-2 text-16 text-strong")
                   .children(
                     Icon(h, "check"),
-                    model.inboxFilter === null
+                    inboxFilterOf(model) === null
                       ? "Nothing is waiting on you."
                       : "Nothing waiting under this filter.",
                   ),
@@ -248,7 +248,7 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
  */
 const InboxFilters = (h: Html.H<AppMessage>, model: AppModel) => {
   const facets = inboxFacets({ ...model.world, filter: null })
-  const filter = model.inboxFilter
+  const filter = inboxFilterOf(model)
   if (facets.labels.length === 0 && facets.askers.length < 2 && filter === null) return false
   const chip = (text: string, on: boolean, message: AppMessage, hook: string, title: string) =>
     h.button

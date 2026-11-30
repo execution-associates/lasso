@@ -154,6 +154,7 @@ import {
   type Held,
   prefsOf,
   seenOf,
+  inboxFilterOf,
   shownWorld,
   statusKey,
   hasClaudeSession,
@@ -910,11 +911,12 @@ export const App = Html.component({
     })
     /**
      * The model once `fresh` asks arrived: each on its asker's page when that
-     * is on screen (inline in its chat, or its card in the page's sidebar),
+     * is on screen (inline in its chat, or a bot's in its Threads sidebar),
      * else a toast. A sidebar opened for one is kept by lasso, as a pick is.
      */
     const arrive = (next: AppModel, fresh: ReadonlyArray<Ask>) => {
-      let out = next
+      // A filter lifted before these came stays lifted: a new ask from that asker does not bring it back.
+      let out: AppModel = { ...next, inboxFilter: inboxFilterOf(model) }
       const saves: Array<ReturnType<typeof savePageSidebar>> = []
       for (const ask of fresh) {
         const where = arrivalOf(out, ask)
@@ -929,10 +931,7 @@ export const App = Html.component({
         out = { ...out, surfaced: ask.id }
         const page = sidebarPage(out)
         if (where !== "sidebar" || page === undefined) continue
-        const change = {
-          open: true,
-          tab: placeOf(out.route).kind === "bot" ? ("threads" as const) : ("asks" as const),
-        }
+        const change = { open: true, tab: "threads" as const }
         out = withPageSidebar(out, page, change)
         saves.push(savePageSidebar(page, change))
       }
@@ -1567,14 +1566,23 @@ export const App = Html.component({
       case "TickedToast":
       case "ClosedToast":
         return $.set({ ...model, toasts: model.toasts.filter((one) => one.n !== message.n) })
-      // A toast's Open: the ask in the Inbox's carousel, past a filter that would hide it.
+      // A toast's Open: the ask in the Inbox's carousel. An agent's opens on that agent's
+      // asks alone (the filter lifts once they are answered); a bot's past a filter hiding it.
       case "OpenedToast": {
         const toasts = model.toasts.filter((one) => one.n !== message.n)
+        const shown = shownWorld(model)
+        const ask = shown.asks.find((one) => one.id === message.ask)
         const at = (filter: AppModel["inboxFilter"]) =>
-          waiting({ ...shownWorld(model), filter }).findIndex(
+          waiting({ ...shown, filter }).findIndex(
             (one) => one.kind === "ask" && one.ask.id === message.ask,
           )
-        const filter = at(model.inboxFilter) >= 0 ? model.inboxFilter : null
+        const mine = ask?.agent === undefined ? null : { asker: askerOf(ask) }
+        const filter =
+          mine !== null && at(mine) >= 0
+            ? mine
+            : at(model.inboxFilter) >= 0
+              ? model.inboxFilter
+              : null
         return $.set({
           ...model,
           toasts,
@@ -1910,7 +1918,7 @@ export const App = Html.component({
         })
       }
       case "ClosedInbox":
-        return $.set({ ...model, inbox: false })
+        return $.set({ ...model, inbox: false, inboxFilter: inboxFilterOf(model) })
       // A label or an asker picked twice shows everything again; picking one opens the Inbox on it.
       case "FilteredInbox": {
         const before = model.inboxFilter
@@ -2425,7 +2433,7 @@ export const App = Html.component({
               ? tab === "threads"
                 ? ("threads" as const)
                 : ("files" as const)
-              : tab === "changes" || tab === "asks"
+              : tab === "changes"
                 ? tab
                 : ("files" as const),
         }

@@ -6,6 +6,7 @@ import {
   finished,
   idOf,
   parkable,
+  pinnedOf,
   projectOf,
   quiet,
   statusLine,
@@ -31,7 +32,7 @@ import { type DoneItem, doneItems, doneKey, shownDone } from "../domain/done.ts"
 import { projectOfParked } from "../domain/parked.ts"
 import { agentRoute, href, parkedRoute, threadRoute } from "../routes.ts"
 import { NowCarousel } from "../shell/Inbox.ts"
-import { doneAskRoute } from "../shell/Rail.ts"
+import { doneAskRoute, StripPin } from "../shell/Rail.ts"
 import { Icon } from "../icons.ts"
 import { countWord, Mark, MoreButton, NewAgentButton } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
@@ -372,10 +373,16 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const loading = !world.fleetLoaded
   const focus = Math.min(model.focusCard, Math.max(0, count - 1))
   return h.div.class("view view-now ground flex min-h-full min-w-0 flex-col").children(
-    // On a phone Now gets an app bar, for its "+".
+    // On a phone Now gets an app bar, for its "+" and what is pinned: each a tap away when the app opens.
     HeaderBar(h, {
       title: "Now",
       hook: "now-bar md:hidden",
+      strip: {
+        label: "Pinned",
+        items: pinnedOf(world, model.pins).map((one) =>
+          StripPin(h, model, one, { kind: "now" }, "now"),
+        ),
+      },
       controls: [NewAgentButton(h, model.tip, "now")],
     }),
     // One row: the sentence and its meta on one baseline, Keys at the right. On a phone the meta sits under the sentence.

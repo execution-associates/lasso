@@ -3,6 +3,7 @@ import { TextSettings } from "./domain/text.ts"
 import { SdkLive } from "./domain/sdk.ts"
 import { builtInThemes, Texture, ThemeDef } from "./domain/themes.ts"
 import { World } from "./domain/world.ts"
+import { waiting } from "./domain/fleet.ts"
 import { AppRoute } from "./routes.ts"
 import { MenuAt } from "./shell/Menu.ts"
 import { DraftFile } from "./now/answerFiles.ts"
@@ -153,7 +154,7 @@ export const AppModel = Schema.Struct({
     Schema.String,
     Schema.Struct({
       open: Schema.optionalKey(Schema.Boolean),
-      tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes", "asks"])),
+      tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes"])),
       file: Schema.optionalKey(
         Schema.NullOr(
           Schema.Struct({
@@ -445,14 +446,27 @@ export const shownWorld = (model: AppModel): World => {
       )
     })
     .map((terminal) => terminal.address)
-  return {
+  const shown: World = {
     ...world,
     terminals,
     ...(answering.length > 0 ? { answering } : {}),
     asks: world.asks.filter((ask) => model.answeredAsks[ask.id] !== true),
-    ...(model.inboxFilter ? { filter: model.inboxFilter } : {}),
   }
+  const filter = liveFilter(shown, model.inboxFilter)
+  return filter === null ? shown : { ...shown, filter }
 }
+
+/**
+ * The Inbox's filter as it applies: one asker's lifts once nothing of theirs
+ * waits, so answering an agent's last ask goes on to everything else. A
+ * label's stays, saying nothing waits under it.
+ */
+const liveFilter = (world: World, filter: AppModel["inboxFilter"]): AppModel["inboxFilter"] =>
+  filter?.asker === undefined || waiting({ ...world, filter }).length > 0 ? filter : null
+
+/** The Inbox's filter as it applies now (see `liveFilter`). */
+export const inboxFilterOf = (model: AppModel): AppModel["inboxFilter"] =>
+  shownWorld(model).filter ?? null
 
 /** What a blocked terminal's dialog is, to tell when it has moved on. */
 export const statusKey = (terminal: {
