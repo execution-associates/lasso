@@ -169,7 +169,7 @@ a door on lasso's server so its token never reaches a browser.
 - `mod`: the lasso mod for Claude Code: Claude Code's questions and
   permission prompts as asks in the Inbox, other mods' panes in the Chat, the
   chat's channel tools kept in front, `/asks` (a session's open asks in a pane,
-  answered there), and an agent's own `ask_user`, `close_self` and `open_file`
+  answered there), and an agent's own `ask_user`, `mark_done`, `close_self` and `open_file`
   (`mcp__lasso__open_file`). It needs nothing set:
   it reaches the lasso on its machine (`LASSO_URL`, set on agents on lasso's
   machine, else the loopback, asked once), and from any other machine files a

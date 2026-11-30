@@ -1092,6 +1092,23 @@ test("agents are found as a person names them, by today's lasso's argument names
   expect((await tool("close_agent", { to: "nothing like this" })).error).toBe(true)
 })
 
+test("an agent marks itself done mid-turn; another agent at work waits until it stops", async () => {
+  const transcripts = { session: async () => undefined }
+  const { http, calls, terminals, deps } = world({ terminals: { transcripts } as any })
+  terminals.push(
+    terminal("t2", { title: "Stalwart upgrade", status: { state: "working", msg: null } as any }),
+  )
+  // The person's Mark done on an agent still at work is refused, as before.
+  expect((await http("POST", "terminals/park", { terminal: "t2" })).status).toBe(409)
+  expect(deps.parked.list()).toEqual([])
+  // The agent itself is always mid-turn when it asks: it goes to Done.
+  const done = await http("POST", "terminals/park", { agent: "t2", self: true })
+  expect(done.status).toBe(200)
+  expect(done.json.parked).toMatchObject({ title: "Stalwart upgrade", cwd: "/p/exa/lasso" })
+  expect(deps.parked.list().map((one) => one.title)).toEqual(["Stalwart upgrade"])
+  expect(calls).toContain('terminal.kill {"terminal":"t2"}')
+})
+
 test("create_agent takes host, repo and type scratch, and names a scratch folder itself", async () => {
   const { tool, runs } = world()
   const was = process.env.HOME
