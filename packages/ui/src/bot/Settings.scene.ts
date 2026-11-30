@@ -62,9 +62,9 @@ describe("a bot's settings", () => {
         /General.*Connections.*Jobs.*People.*Skills.*Environment.*Launch/s,
       )
       s.expect(tab("General")).toHaveAttribute("aria-selected", "true")
-      s.expect(HtmlLocator.role("link", { name: "Back to the conversation" })).toHaveAttribute(
+      s.expect(HtmlLocator.role("link", { name: "Back to eba" })).toHaveAttribute(
         "href",
-        "/bot/eba/threads",
+        "/bot/eba",
       )
     }),
   )

@@ -514,11 +514,12 @@ export const BotPage = Html.component({
 
     return h.div.class("view view-work view-bot flex h-full min-h-0 flex-col").children(
       HeaderBar(h, {
-        // The bot itself, picture and name, opens its session from anywhere on its page.
+        // The bot itself, picture and name, opens the view last picked for it (Chat or
+        // Terminal) from anywhere on its page. It never names Chat: that would overwrite the pick.
         title: h.a
           .class("bot-home flex min-w-0 items-center gap-2 no-underline hover:text-accent")
-          .attr("href", href(botRoute(name, "threads")))
-          .attr("title", `${name}'s session`)
+          .attr("href", href(botRoute(name)))
+          .attr("title", name)
           .children(
             h.span
               .class(state === "stopped" && "opacity-50 grayscale")

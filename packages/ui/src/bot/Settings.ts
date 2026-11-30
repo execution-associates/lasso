@@ -649,10 +649,11 @@ export const BotSettings = Html.component({
           h.span
             .class("ml-auto flex items-center gap-2 text-12 text-ink")
             .children(Mark(h, stateMark[state]), stateWords[state]),
-          ButtonLink(h, href(botRoute(name, "threads")), {
+          // Closing goes back to the view last picked for the bot, Chat or Terminal.
+          ButtonLink(h, href(botRoute(name)), {
             kind: "icon",
             icon: "close",
-            ariaLabel: "Back to the conversation",
+            ariaLabel: `Back to ${name}`,
           }),
         ),
       // The tabs, in today's order.

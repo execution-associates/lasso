@@ -102,6 +102,14 @@ describe("BotPage", () => {
       }),
   )
 
+  it.effect("its picture and name open the view last picked, never Chat by name", () =>
+    Effect.gen(function* () {
+      const s = yield* page({ tab: "terminal" })
+      // The bare /bot/<name> resolves to the kept Chat or Terminal pick; /threads would overwrite it.
+      s.expect(HtmlLocator.role("link", { name: "stub" })).toHaveAttribute("href", "/bot/stub")
+    }),
+  )
+
   it.effect("the tab is the shell's prop: chat, jobs, terminal and setup in turn", () =>
     Effect.gen(function* () {
       const s = yield* page({ asks: [ask("a1", 1)] })
