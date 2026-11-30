@@ -149,9 +149,17 @@ export const promptTitle = (text: string): string =>
     .map((line) => line.trim())
     .find((line) => line !== "") ?? ""
 
-/** A branch or folder name from a title: its first four words, and a short suffix that keeps it unique. */
+/**
+ * A branch or folder name from a title: its first four words, and a short suffix that keeps it unique.
+ * Paths (a dropped image's) are skipped and the slug is capped, since the server takes a scratch
+ * folder name of at most 64 characters.
+ */
 export const generateName = (title: string, suffix: string): string => {
-  const slug = slugify(title.trim().split(/\s+/).slice(0, 4).join(" "))
+  const words = title
+    .trim()
+    .split(/\s+/)
+    .filter((word) => !word.includes("/"))
+  const slug = slugify(words.slice(0, 4).join(" ")).slice(0, 40).replace(/-+$/, "")
   return slug ? `${slug}-${suffix}` : ""
 }
 

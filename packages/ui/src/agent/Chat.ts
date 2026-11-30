@@ -131,10 +131,18 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
           // Asked early, within a screen and a half of the top, so the page is
           // usually here before the reader is; the app ignores an ask while one
           // is on its way or none is left.
+          // Also asked whenever the Load earlier row itself is that close to
+          // the view, measured on screen: that holds in every browser, however
+          // it counts a bottom-up scroller's scrollTop.
           const check = () => {
+            const reach = scroller.clientHeight * 1.5
             const left =
               scroller.scrollHeight - scroller.clientHeight - Math.abs(scroller.scrollTop)
-            if (left < scroller.clientHeight * 1.5) Queue.offerUnsafe(near, true)
+            const row = stream.querySelector(".chat-earlier")
+            const rowNear =
+              row !== null &&
+              row.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top - reach
+            if (left < reach || rowNear) Queue.offerUnsafe(near, true)
           }
           // What the reader is looking at: the row at the view's top and where it
           // sits. Content added above it (an earlier page, the loading row) moves
@@ -159,6 +167,10 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
           })
           changed.observe(node, { childList: true, subtree: true, characterData: true })
           mark()
+          // A chat can open on a newest page shorter than that reach, or too
+          // short to scroll at all (a phone): nothing would ever scroll it to
+          // ask, so it is looked at once as it opens.
+          frame = requestAnimationFrame(check)
           return () => {
             scroller.removeEventListener("scroll", scrolled)
             changed.disconnect()
