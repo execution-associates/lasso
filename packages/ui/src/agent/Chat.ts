@@ -1334,7 +1334,7 @@ export const ChatView = (
                 .class(
                   "compose-field min-h-child min-w-0 flex-1 resize-none border-0 bg-transparent py-1 text-14 text-strong placeholder:text-muted focus:outline-none",
                 )
-                .attr("rows", String(Math.min(8, Math.max(1, draft.split("\n").length))))
+                .attr("rows", "1")
                 .attr("aria-label", `Message ${terminal.title}`)
                 .attr(
                   "placeholder",
