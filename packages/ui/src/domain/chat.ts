@@ -342,10 +342,12 @@ export const threadsShown = 5
 
 /**
  * Every bot's open threads for Now, newest first: never a bot's main
- * conversation or an archived thread. `shown` is the first few unless all are asked for.
+ * conversation, an archived thread, or a thread with a bot lasso no longer
+ * has (it would open on "gone"). `shown` is the first few unless all are asked for.
  */
 export const nowThreads = (
   threads: ReadonlyArray<Thread>,
+  bots: ReadonlyArray<string>,
   all: boolean,
   limit = threadsShown,
 ): {
@@ -354,7 +356,7 @@ export const nowThreads = (
   readonly more: number
 } => {
   const open = threads
-    .filter((thread) => !thread.archived && thread.kind !== "main")
+    .filter((thread) => !thread.archived && thread.kind !== "main" && bots.includes(thread.bot))
     .toSorted((a, b) => ms(b.created_at) - ms(a.created_at) || a.id.localeCompare(b.id))
   const shown = all ? open : open.slice(0, limit)
   return { threads: open, shown, more: open.length - shown.length }

@@ -362,7 +362,11 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const idle = quiet(world, model.seen)
   const history = doneItems(world)
   const { shown, more } = shownDone(history, model.now, model.doneAll)
-  const threads = nowThreads(world.threads, model.threadsAll)
+  const threads = nowThreads(
+    world.threads,
+    world.bots.map((bot) => bot.name),
+    model.threadsAll,
+  )
   const count = blocked.length
   // Until the fleet has answered once, nothing is known to need the person: no count, no "No agents yet".
   const loading = !world.fleetLoaded
