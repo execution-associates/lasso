@@ -33,14 +33,14 @@ describe("a new ask", () => {
     expect(arrivalOf(model({ inbox: true }), agentAsk("a", "t7"))).toBe("shown")
   })
 
-  it("shows inline in its agent's chat, and opens the sidebar on its terminal", () => {
+  it("shows inline in its agent's chat, and raises a toast over its terminal", () => {
     const on = agentRoute("t7")
     expect(arrivalOf(model({ route: on, agentView: { t7: "chat" } }), agentAsk("a", "t7"))).toBe(
       "shown",
     )
     expect(
       arrivalOf(model({ route: on, agentView: { t7: "terminal" } }), agentAsk("a", "t7")),
-    ).toBe("sidebar")
+    ).toBe("toast")
     // A mirrored dialog is on the page already, in either view.
     expect(
       arrivalOf(model({ route: on, agentView: { t7: "terminal" } }), agentAsk("h", "t7", "hook")),

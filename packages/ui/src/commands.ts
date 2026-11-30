@@ -733,6 +733,7 @@ const SidebarPatch = Schema.Struct({
   width: Schema.optionalKey(Schema.Number),
 })
 
+// A page may have kept "asks", a tab no page has: read, so the rest of its state decodes, then dropped.
 const PageSidebarKept = Schema.Struct({
   open: Schema.optionalKey(Schema.Boolean),
   tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes", "asks"])),
@@ -752,6 +753,15 @@ const UiState = Schema.Struct({
 })
 const decodeUiState = Schema.decodeUnknownSync(UiState)
 
+/** The pages' kept sidebars, a tab no page has any more read as none (its page's default). */
+const keptSidebars = (sidebars: Readonly<Record<string, typeof PageSidebarKept.Type>>) =>
+  Object.fromEntries(
+    Object.entries(sidebars).map(([page, { tab, ...rest }]) => [
+      page,
+      tab === undefined || tab === "asks" ? rest : { ...rest, tab },
+    ]),
+  )
+
 /** The UI's state lasso keeps: the folded sidebar sections and how the agents are listed. */
 export const LoadUiState = Command.make("app/LoadUiState", {}, () =>
   Effect.promise(async () => {
@@ -764,7 +774,7 @@ export const LoadUiState = Command.make("app/LoadUiState", {}, () =>
         agentOrder: state.agentOrder ?? null,
         agentView: state.agentView ?? {},
         ...(state.sidebar ? { sidebar: state.sidebar } : {}),
-        ...(state.sidebars ? { sidebars: state.sidebars } : {}),
+        ...(state.sidebars ? { sidebars: keptSidebars(state.sidebars) } : {}),
       })
     } catch {
       return Component.noop
@@ -798,7 +808,7 @@ export const SavePageSidebar = Command.make(
       page: Schema.String,
       change: Schema.Struct({
         open: Schema.optionalKey(Schema.Boolean),
-        tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes", "asks"])),
+        tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes"])),
         /** The file its Files show; null when they are back on the tree. */
         file: Schema.optionalKey(
           Schema.NullOr(Schema.Struct({ path: Schema.String, line: Schema.NullOr(Schema.Number) })),

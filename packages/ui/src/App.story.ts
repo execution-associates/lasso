@@ -43,7 +43,7 @@ import { blocked, bot, done, lassos, terminal, working } from "./domain/fleet.fi
 import { type Fleet, waiting } from "./domain/fleet.ts"
 import { ask } from "./domain/chat.fixtures.ts"
 import { AppMessage } from "./messages.ts"
-import { hasClaudeSession, shownWorld, viewOf } from "./model.ts"
+import { hasClaudeSession, inboxFilterOf, shownWorld, viewOf } from "./model.ts"
 import { groupMenuTarget } from "./shell/Rail.ts"
 import { agentTabOf, botPage, botTabOf, pageOpen } from "./shell/RightSidebar.ts"
 import {
@@ -148,6 +148,38 @@ describe("the app", () => {
       s.resolve(LoadThreads, Component.noop)
       s.expectNone()
     }),
+  )
+
+  it.effect(
+    "a toast for an agent's ask opens the Inbox on that agent's asks, and the filter lifts once they are answered",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story()
+        const of = (id: string, title: string, state: "open" | "answered" = "open") =>
+          ask(id, 0, {
+            bot: "",
+            state,
+            revision: state === "open" ? 1 : 2,
+            agent: { address: title, title, source: "tool" },
+          })
+        s.send(AppMessage.LoadedAsks({ asks: [ask("b1", 0), of("t1a", "t1")], now: 0 }))
+        s.resolve(LoadThreads, Component.noop)
+        s.send(AppMessage.ChangedAsk({ ask: of("t1b", "t1"), now: 0 }))
+        const toast = s.model.toasts.at(-1)!
+        s.send(AppMessage.OpenedToast({ n: toast.n, ask: "t1b" }))
+        assert.deepStrictEqual(s.model.inboxFilter, { asker: "t1" })
+        assert.deepStrictEqual(
+          waiting(shownWorld(s.model)).map((one) => (one.kind === "ask" ? one.ask.id : "")),
+          ["t1a", "t1b"],
+        )
+        // Both answered: everything else shows, and a later ask of t1's does not bring the filter back.
+        s.send(AppMessage.ChangedAsk({ ask: of("t1a", "t1", "answered"), now: 0 }))
+        s.send(AppMessage.ChangedAsk({ ask: of("t1b", "t1", "answered"), now: 0 }))
+        assert.strictEqual(inboxFilterOf(s.model), null)
+        s.send(AppMessage.ChangedAsk({ ask: of("t1c", "t1"), now: 0 }))
+        assert.strictEqual(s.model.inboxFilter, null)
+        assert.strictEqual(waiting(shownWorld(s.model)).length, 2)
+      }),
   )
 
   it.effect("x drops the focused ask; the notice's Undo, or ⌘Z, brings it back", () =>
@@ -427,7 +459,7 @@ describe("the app", () => {
             folded: {},
             agentOrder: null,
             sidebar: { width: 900 },
-            sidebars: { t1: { open: true, tab: "asks" } },
+            sidebars: { t1: { open: true, tab: "changes" } },
           }),
         )
         assert.deepStrictEqual(
