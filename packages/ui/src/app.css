@@ -1204,3 +1204,47 @@ select.field {
     font-size: 16px;
   }
 }
+
+/* The on-screen keyboard is up (ui/keyboard.ts). iOS leaves the page its full
+   height under the keyboard, so the app, and a full-screen sheet, take only
+   the part still visible (--vvh), following it as iOS pans (--vv-top): the
+   composer then sits right above the keyboard. The tab bar steps aside so
+   nothing covers what is being typed. Unlayered, over the h-dvh utilities. */
+html.keyboard-up .app {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--vv-top, 0px);
+  height: var(--vvh, 100dvh);
+}
+html.keyboard-up .tabbar {
+  display: none;
+}
+@media (width < 860px) {
+  html.keyboard-up .modal-viewport[data-place="sheet"] {
+    top: var(--vv-top, 0px);
+    bottom: auto;
+    height: var(--vvh, 100dvh);
+  }
+  html.keyboard-up .modal-viewport[data-place="sheet"] .modal-popup {
+    height: var(--vvh, 100dvh);
+    max-height: var(--vvh, 100dvh);
+  }
+}
+
+/* A composer on a phone is a card: the text across its whole width on top,
+   growing as it is typed (ui/keyboard.ts), and its actions in a row beneath,
+   attach at the left and Send at the right. */
+@media (width < 860px) {
+  .compose-box {
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
+  }
+  .compose-box > .compose-field {
+    order: -1;
+    flex-basis: 100%;
+    padding-inline: 0.5rem;
+  }
+  .compose-box > .compose-send {
+    margin-left: auto;
+  }
+}
