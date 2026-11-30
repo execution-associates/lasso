@@ -364,6 +364,33 @@ export const byPriority = (
       (b.statusMs ?? b.createdMs) - (a.statusMs ?? a.createdMs),
   )
 
+/** A bot's pin key; a terminal's is its address, which never holds a colon. */
+export const botPin = (name: string): string => `bot:${name}`
+
+/** One thing pinned to the sidebar: a bot, or an agent or plain terminal. */
+export type Pinned =
+  | { readonly key: string; readonly kind: "bot"; readonly bot: Bot }
+  | { readonly key: string; readonly kind: "terminal"; readonly terminal: Terminal }
+
+/**
+ * What the person pinned, in their order: each pin as the bot or top-level
+ * terminal it names. A pin of one that is not there (yet, or any more) shows nothing.
+ */
+export const pinnedOf = (
+  world: Fleetish & { readonly bots: ReadonlyArray<Bot> },
+  pins: ReadonlyArray<string>,
+): ReadonlyArray<Pinned> => {
+  const top = agents(world)
+  return pins.flatMap((key): ReadonlyArray<Pinned> => {
+    if (key.startsWith("bot:")) {
+      const bot = world.bots.find((one) => one.name === key.slice(4))
+      return bot ? [{ key, kind: "bot", bot }] : []
+    }
+    const terminal = top.find((one) => one.address === key)
+    return terminal ? [{ key, kind: "terminal", terminal }] : []
+  })
+}
+
 /**
  * The terminals the person pinned, in the order pinned, apart from the rest,
  * which keep their order. A pin of a terminal not among them shows nothing.

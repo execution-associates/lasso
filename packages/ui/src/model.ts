@@ -32,6 +32,10 @@ export const Notice = Schema.Struct({
 })
 export type Notice = typeof Notice.Type
 
+/** A toast for a new ask (shell/toasts.ts); `n` tells this showing from any other. */
+export const Toast = Schema.Struct({ ask: Schema.String, n: Schema.Number })
+export type Toast = typeof Toast.Type
+
 export const Appearance = Schema.Struct({
   mode: Schema.Literals(["system", "light", "dark"]),
   light: Schema.String,
@@ -121,7 +125,7 @@ export const AppModel = Schema.Struct({
   marking: Schema.Record(Schema.String, Schema.Number),
   /** How many marks this page has made, to tell an older answer from a newer one. */
   marks: Schema.Number,
-  /** The terminals pinned to the top of the sidebar, by address, in the order pinned: lasso's, shared by every device. */
+  /** What is pinned to the sidebar, in the person's order: terminals by address, bots as bot:<name>. Lasso's, shared by every device. */
   pins: Schema.Array(Schema.String),
   /** How many pin changes this page has made, so a read from before the last one does not undo it. */
   pinRev: Schema.Number,
@@ -188,6 +192,10 @@ export const AppModel = Schema.Struct({
   /** Done shows everything it holds, not only the last week's few. */
   doneAll: Schema.Boolean,
   notice: Schema.NullOr(Notice),
+  /** New asks raised at the corner of the screen, oldest first. */
+  toasts: Schema.Array(Toast),
+  /** The ask that arrived last on its asker's page: the card that page's sidebar turns to. */
+  surfaced: Schema.NullOr(Schema.String),
   /** Actions held for their Undo, by id. */
   held: Schema.Record(Schema.String, Held),
   /** A terminal lasso just started or resumed, to open once the fleet lists it. */
@@ -265,15 +273,13 @@ export const AppModel = Schema.Struct({
   /** The pane of an agent's page that last held focus, by terminal address: what ⌘⇧Enter expands. */
   focusedPane: Schema.NullOr(Schema.String),
   /**
-   * A bot row pressed for a drag: which list (rail or page), where the press
-   * began and the pointer is now, whether it has moved far enough to be a
-   * drag (a press that never does is a click), and the rows' boxes, measured
-   * as it began.
+   * A pinned row pressed for a drag: where the press began and the pointer is
+   * now, whether it has moved far enough to be a drag (a press that never does
+   * is a click), and the rows' boxes, measured as it began.
    */
-  botDrag: Schema.NullOr(
+  pinDrag: Schema.NullOr(
     Schema.Struct({
       name: Schema.String,
-      inset: Schema.String,
       startY: Schema.Number,
       y: Schema.Number,
       active: Schema.Boolean,
@@ -282,8 +288,6 @@ export const AppModel = Schema.Struct({
       ),
     }),
   ),
-  /** The bots' order as the person just set it, while the server has not answered its save. */
-  botOrder: Schema.NullOr(Schema.Array(Schema.String)),
   /** A divider being dragged, and the box it divides, measured when the drag began. */
   drag: Schema.NullOr(
     Schema.Struct({

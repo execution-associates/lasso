@@ -50,6 +50,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** A parked agent took its new title: read the list again. */
   RenamedParked: {},
   TickedNotice: { n: Schema.Number },
+  /** A new ask's toast: its time up, dismissed, or opened in the Inbox's carousel. */
+  TickedToast: { n: Schema.Number },
+  ClosedToast: { n: Schema.Number },
+  OpenedToast: { n: Schema.Number, ask: Schema.String },
   ClickedUndo: {},
   /** A line for the notice from a part of the screen that keeps its own state. */
   Noticed: { text: Schema.String },
@@ -62,7 +66,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedFleet: { fleet: Fleet },
   LostFleet: {},
   TickedReads: {},
-  /** `pins`: the terminals pinned to the top of the sidebar, when they were read too. */
+  /** `pins`: what is pinned to the sidebar, when it was read too. */
   LoadedSeen: {
     marks: Schema.Number,
     seen: SeenMarks,
@@ -360,17 +364,15 @@ export const AppMessage = UiSchema.TaggedEnum({
   ConfirmedDeleteBot: { name: Schema.String },
   CancelledDeleteBot: {},
   DeletedBot: { name: Schema.String, reason: Schema.NullOr(Schema.String) },
-  /** A press on a bot's row (a mouse's anywhere on it, a touch's on its grip): a drag may start. */
-  PressedBotRow: { name: Schema.String, inset: Schema.String, y: Schema.Number },
-  /** A bot row's box, measured as a drag began. */
-  MeasuredBotRow: { name: Schema.String, top: Schema.Number, height: Schema.Number },
-  MovedBotDrag: { y: Schema.Number },
-  ReleasedBotDrag: {},
-  CancelledBotDrag: {},
-  /** Alt+↑/↓ on a bot's row: one place up or down. */
-  MovedBot: { name: Schema.String, inset: Schema.String, by: Schema.Number },
-  SavedBotOrder: { bots: Schema.Array(Bot) },
-  FailedBotOrder: { reason: Schema.String },
+  /** A press on a pinned row (a mouse's anywhere on it, a touch's on its grip): a drag may start. */
+  PressedPinRow: { key: Schema.String, y: Schema.Number },
+  /** A pinned row's box, measured as a drag began. */
+  MeasuredPinRow: { key: Schema.String, top: Schema.Number, height: Schema.Number },
+  MovedPinDrag: { y: Schema.Number },
+  ReleasedPinDrag: {},
+  CancelledPinDrag: {},
+  /** Alt+↑/↓ on a pinned row: one place up or down. */
+  MovedPin: { key: Schema.String, by: Schema.Number },
 
   // Appearance and themes.
   PickedMode: { mode: Schema.Literals(["system", "light", "dark"]) },
