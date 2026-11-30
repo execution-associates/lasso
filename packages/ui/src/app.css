@@ -937,6 +937,16 @@ select.field {
   font-size: inherit;
 }
 
+/* On a phone the chat reads 2px larger than the person's chat size (16px at
+   the default 14): a phone is held further from the eye than its type size
+   allows for, and 14px there is hard for many readers. */
+@media (width < 860px) {
+  :is(.chat-text, .chat-user, .msg-body),
+  .chat-column {
+    font-size: calc(var(--chat-size, 14px) + 2px);
+  }
+}
+
 /* Markdown (ui/Prose.ts) laid out like claude.ai's chat: blocks a line apart,
    lists marked and indented, code on a fill, links that look like links.
    Everything is in em, so it follows the person's chat size. */
