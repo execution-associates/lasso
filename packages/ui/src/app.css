@@ -248,6 +248,11 @@
   height: 36px;
 }
 
+/* The rail's Done list: eight 30px rows, then it scrolls. */
+@utility max-h-done {
+  max-height: 240px;
+}
+
 /* Chat input/output blocks and diff cards scroll past this. */
 @utility max-h-pre {
   max-height: 260px;
@@ -537,6 +542,11 @@ select.field {
   .mark[data-kind="error"] {
     background: var(--coral);
     box-shadow: none;
+  }
+
+  /* Done: an agent keeps the hollow square, a settled ask is a hollow circle. */
+  .mark[data-kind="ask"] {
+    border-radius: 50%;
   }
 
   .mark[data-kind="terminal"] {
