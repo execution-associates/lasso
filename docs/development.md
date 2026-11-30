@@ -392,6 +392,17 @@ files, as do the `save_theme` and `delete_theme` tools. The rest of the
 appearance (mode, which theme each scheme uses, texture, backdrop, text) is
 kept in `lasso.db`.
 
+Claude Code paints with the terminal's colours on lasso's scheme
+(`claude-theme.ts`), chosen under Settings › Appearance › Claude Code. Follow,
+the default, keeps `~/.claude/themes/lasso.json` on `light-ansi` or `dark-ansi`
+as the scheme on screen changes (each screen reports it, `report_scheme`; a
+fixed mode wins) and sets the global Claude Code theme to `custom:lasso`, so
+every running session repaints, however it was started. Agents on other
+machines get the file written there and `--settings` pointing at it. Set at
+launch puts the person's own global theme back and gives each session its theme
+as it starts: agents through `--settings`, and `claude` typed in a terminal
+lasso started through a bash function in that shell's environment.
+
 A secret reference, for lasso's own secrets, is `op://vault/item/field` or
 `env:NAME`. A bot's environment is its folder's fnox store, set with
 `set_bot_env` (or `PUT /api/bots/<name>/env/<key>`); lasso keeps each bot's

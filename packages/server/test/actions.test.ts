@@ -506,7 +506,19 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
       "lasso-look",
     )
     await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "dark" })
-    expect(runs.at(-1)?.argv).toEqual(["claude", "--settings", '{"theme":"dark-ansi"}', "y"])
+    expect(runs.at(-1)?.argv).toEqual([
+      "claude",
+      "--plugin-dir",
+      look,
+      "--settings",
+      '{"theme":"custom:lasso-look:dark"}',
+      "y",
+    ])
+    expect(JSON.parse(readFileSync(join(look, "themes/dark.json"), "utf8"))).toEqual({
+      name: "Lasso dark",
+      base: "dark-ansi",
+      overrides: { promptBorder: "#a23516", promptBorderShimmer: "#dc481f" },
+    })
   } finally {
     process.env.HOME = was
   }
@@ -593,6 +605,36 @@ test("a Claude Code agent here starts with the lasso mod first; omp and other ma
   expect(runs.at(-1)?.argv).toEqual(["claude", "--plugin-dir", "/opt/lasso-mod", "x"])
   await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none", harness: "omp" })
   expect(runs.at(-1)?.argv).not.toContain("--plugin-dir")
+})
+
+test("with Claude Code's home given, its theme follows lasso's: agents, the reported scheme, and launch mode", async () => {
+  const claudeHome = mkdtempSync(join(tmpdir(), "lasso-claude-home-"))
+  writeFileSync(join(claudeHome, "settings.json"), JSON.stringify({ theme: "custom:mine" }))
+  const { tool, runs } = world({ claudeHome })
+  const themeFile = () =>
+    JSON.parse(readFileSync(join(claudeHome, "themes", "lasso.json"), "utf8")) as { base: string }
+  const globalTheme = () =>
+    (JSON.parse(readFileSync(join(claudeHome, "settings.json"), "utf8")) as { theme?: string })
+      .theme
+  // Follow, the default: lasso's theme, whatever the scheme it is created in.
+  await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "light" })
+  expect(runs.at(-1)?.argv).toEqual(["claude", "--settings", '{"theme":"custom:lasso"}', "y"])
+  expect(themeFile().base).toBe("light-ansi")
+  expect(globalTheme()).toBe("custom:lasso")
+  expect((await tool("report_scheme", { scheme: "dark" })).json()).toEqual({ scheme: "dark" })
+  expect(themeFile().base).toBe("dark-ansi")
+  // Launch: the ANSI theme for the scheme, a claude function in its shell, the person's theme back.
+  const appearance = { mode: "dark", light: "ocai", dark: "x", prefs: {}, claude: "launch" }
+  expect((await tool("update_appearance", { appearance, themes: [] })).error).toBe(false)
+  expect(globalTheme()).toBe("custom:mine")
+  await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "dark" })
+  const run = runs.at(-1) as { argv: Array<string>; env?: Record<string, string> }
+  expect(run.argv.slice(-2)).toEqual(['{"theme":"custom:lasso-look:dark"}', "y"])
+  expect(run.env?.["BASH_FUNC_claude%%"]).toContain(`'{"theme":"custom:lasso-look:dark"}'`)
+  await tool("start_terminal", {})
+  expect((runs.at(-1) as { env?: Record<string, string> }).env?.["BASH_FUNC_claude%%"]).toContain(
+    "custom:lasso-look:dark",
+  )
 })
 
 test("the new-agent defaults are one record, set field by field and per project", async () => {
@@ -1090,6 +1132,26 @@ test("agents are found as a person names them, by today's lasso's argument names
   })
   expect(calls).toContain('terminal.kill {"terminal":"t4"}')
   expect((await tool("close_agent", { to: "nothing like this" })).error).toBe(true)
+})
+
+test("closing a shell herdr-core removes as it dies is a close, not a 502", async () => {
+  let refusal = { kind: "not_found", message: "t2 was removed" }
+  const killed: Array<string> = []
+  const w = world({
+    call: (async (method: string, params: Record<string, unknown>) => {
+      if (method === "terminal.kill") {
+        killed.push(params.terminal as string)
+        throw Object.assign(new Error(refusal.message), { kind: refusal.kind })
+      }
+      return {}
+    }) as ApiDeps["call"],
+  })
+  w.terminals.push(terminal("t2", { title: "shell" }))
+  expect((await w.http("POST", "terminals/close", { terminal: "t2" })).status).toBe(200)
+  expect(killed).toEqual(["t2"])
+  // Any other refusal is still one.
+  refusal = { kind: "io", message: "the socket broke" }
+  expect((await w.http("POST", "terminals/close", { terminal: "t2" })).status).toBe(502)
 })
 
 test("an agent marks itself done mid-turn; another agent at work waits until it stops", async () => {

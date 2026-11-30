@@ -2979,6 +2979,13 @@ export const App = Html.component({
           ...model,
           appearance: { ...model.appearance, whole: model.appearance.whole === false },
         })
+      case "PickedClaudeTheme": {
+        const { claude: _was, ...rest } = model.appearance
+        return restyle({
+          ...model,
+          appearance: message.choice === "launch" ? { ...rest, claude: "launch" } : rest,
+        })
+      }
       case "PickedTexture":
       case "PickedBackdrop":
       case "ChangedSurface":
