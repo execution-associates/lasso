@@ -125,7 +125,9 @@ import {
   type Ask,
   askerOf,
   closedMs,
+  nowThreads,
   openAsks,
+  titleOfThread,
   withAsk,
   withClosedAsk,
   withOpenAsks,
@@ -438,6 +440,33 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       })
     }
   }
+  // The open threads with the bots, newest first; then the bots, then the agents.
+  const asked = new Set(
+    openAsks(world.asks).flatMap((ask) => [ask.thread_id, ask.discussion_thread_id ?? ""]),
+  )
+  for (const thread of nowThreads(
+    world.threads,
+    world.bots.map((bot) => bot.name),
+    true,
+  ).threads) {
+    items.push({
+      id: `thread:${thread.id}`,
+      label: titleOfThread(thread),
+      hint: `Thread with ${thread.bot}`,
+      meta: thread.bot,
+      ...(asked.has(thread.id) ? { mark: "needs-you" } : {}),
+      group: "Threads",
+    })
+  }
+  for (const bot of world.bots) {
+    items.push({
+      id: `bot:${bot.name}`,
+      label: bot.name,
+      hint: whereOf(bot, world.core),
+      mark: botState(world, bot),
+      group: "Bots",
+    })
+  }
   const asking = new Set(
     waiting(world).flatMap((one) => (one.kind === "agent" ? [one.terminal.address] : [])),
   )
@@ -460,15 +489,6 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       meta: projectOf(terminal),
       mark: "terminal",
       group: "Terminals",
-    })
-  }
-  for (const bot of world.bots) {
-    items.push({
-      id: `bot:${bot.name}`,
-      label: bot.name,
-      hint: whereOf(bot, world.core),
-      mark: botState(world, bot),
-      group: "Bots",
     })
   }
   for (const parked of world.parked) {
@@ -751,6 +771,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   lastDrop: null,
   quietOpen: true,
   doneAll: false,
+  threadsAll: false,
   notice: null,
   toasts: [],
   surfaced: null,
@@ -1346,6 +1367,12 @@ export const App = Html.component({
           case "ask": {
             const ask = world.asks.find((one) => one.id === rest)
             return ask ? $.set(closed).run(go(askRoute(ask))) : $.set(closed)
+          }
+          case "thread": {
+            const thread = world.threads.find((one) => one.id === rest)
+            return thread
+              ? $.set(closed).run(go(threadRoute(thread.bot, thread.id)))
+              : $.set(closed)
           }
           case "new":
             return openCreator(closed, "git", rest)
@@ -2836,6 +2863,8 @@ export const App = Html.component({
         return $.set({ ...model, quietOpen: !model.quietOpen })
       case "ToggledDoneAll":
         return $.set({ ...model, doneAll: !model.doneAll })
+      case "ToggledThreadsAll":
+        return $.set({ ...model, threadsAll: !model.threadsAll })
       case "ClickedReopenAsk":
         return reopenAsk(model, message.id)
 

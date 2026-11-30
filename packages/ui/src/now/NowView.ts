@@ -18,10 +18,19 @@ import {
 import { ago, elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
-import { askerOf, closedWords, undoable } from "../domain/chat.ts"
+import {
+  askerOf,
+  closedWords,
+  nowThreads,
+  openAsks,
+  openedAt,
+  type Thread,
+  titleOfThread,
+  undoable,
+} from "../domain/chat.ts"
 import { type DoneItem, doneItems, doneKey, shownDone } from "../domain/done.ts"
 import { projectOfParked } from "../domain/parked.ts"
-import { agentRoute, href, parkedRoute } from "../routes.ts"
+import { agentRoute, href, parkedRoute, threadRoute } from "../routes.ts"
 import { NowCarousel } from "../shell/Inbox.ts"
 import { doneAskRoute, StripPin } from "../shell/Rail.ts"
 import { Icon } from "../icons.ts"
@@ -224,6 +233,29 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
   })
 }
 
+/** One thread as a row: its title and its bot; marked while a question waits in it. */
+const ThreadLine = (h: Html.H<AppMessage>, model: AppModel, thread: Thread) => {
+  const title = titleOfThread(thread)
+  const asking = openAsks(model.world.asks).some(
+    (ask) => ask.thread_id === thread.id || ask.discussion_thread_id === thread.id,
+  )
+  const time = ago(model.now, openedAt(thread))
+  return Row(h, {
+    key: thread.id,
+    hook: "line line-thread",
+    href: href(threadRoute(thread.bot, thread.id)),
+    titleText: `${title} · ${thread.bot}`,
+    mark: Mark(h, asking ? "needs-you" : "quiet"),
+    titleTone: asking ? "strong" : "ink",
+    title: [
+      h.span.class("line-title font-medium").children(title),
+      h.span.class("line-project ml-3 font-mono text-11 text-accent").children(thread.bot),
+    ],
+    meta: [h.span.class("line-time").children(time)],
+    inset: "page",
+  })
+}
+
 const keyOf = (one: Waiting) =>
   one.kind === "agent"
     ? `agent:${idOf(one.terminal)}`
@@ -317,7 +349,8 @@ const Cards = (
 
 /**
  * Home: one sentence that counts what needs the person, the cards
- * themselves (oldest first), then what is working, the bots, what finished a
+ * themselves (oldest first), then the open threads with the bots, what is
+ * working, the bots, what finished a
  * turn since they looked, what is quiet, and what is done: agents marked done
  * and asks settled lately, each with the way to bring it back. j/k move between cards, the digits and y/n
  * answer the focused one.
@@ -330,6 +363,11 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const idle = quiet(world, model.seen)
   const history = doneItems(world)
   const { shown, more } = shownDone(history, model.now, model.doneAll)
+  const threads = nowThreads(
+    world.threads,
+    world.bots.map((bot) => bot.name),
+    model.threadsAll,
+  )
   const count = blocked.length
   // Until the fleet has answered once, nothing is known to need the person: no count, no "No agents yet".
   const loading = !world.fleetLoaded
@@ -402,6 +440,22 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
       loading &&
         Skeleton(h, { label: "Loading the agents…", rows: 4, row: "card", key: "loading" }),
       count > 0 && Cards(h, model, blocked, focus),
+      // The person's open threads with the bots, newest first: the first thing after the cards.
+      threads.threads.length > 0 &&
+        ListPanel(h, {
+          label: "Threads",
+          count: threads.threads.length,
+          actions: [
+            (threads.more > 0 || model.threadsAll) &&
+              Button(h, {
+                kind: "quiet",
+                label: model.threadsAll ? "Show fewer" : `Show ${threads.more} more`,
+              })
+                .attr("aria-expanded", model.threadsAll ? "true" : "false")
+                .on("click", AppMessage.ToggledThreadsAll()),
+          ],
+          rows: threads.shown.map((thread) => ThreadLine(h, model, thread)),
+        }),
       // What is working now, then the bots, then what is done and quiet.
       busy.length > 0 &&
         ListPanel(h, {
