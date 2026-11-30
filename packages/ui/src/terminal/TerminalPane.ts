@@ -15,6 +15,7 @@ import {
 } from "./clipboard.ts"
 import { installKittyPlaceholders } from "./kittyPlaceholders.ts"
 import { installKittyPlacementTracking } from "./kittyPlacements.ts"
+import { openLink } from "./links.ts"
 
 /**
  * How a terminal is painted: the theme's colours and type, as JSON so a
@@ -148,6 +149,10 @@ export const AttachTerminal = Mount.makeStream(
               // Shift+Enter arrive as themselves, not as a plain Enter.
               vtExtensions: { kittyKeyboard: true },
               allowTransparency: true,
+              // A clicked hyperlink opens straight away: xterm's own handler
+              // asks with confirm() first, which a browser can be told to
+              // stop showing, and then no link opens at all.
+              linkHandler: { activate: (_event, uri) => openLink(uri) },
               minimumContrastRatio: minimumContrast,
               theme: xtermColours(first),
             })
