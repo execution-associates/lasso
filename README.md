@@ -5,7 +5,7 @@
 **Run coding agents, bots and terminals on every machine you own.
 See what needs you in one place. Answer it with a tap.**
 
-[Watch the walkthrough](#a-four-minute-walkthrough) · [Install](#install) · [What you get](#what-you-get) · [Developing](docs/development.md)
+[Watch the walkthrough](#a-three-minute-walkthrough) · [Install](#install) · [What you get](#what-you-get) · [Developing](docs/development.md)
 
 </div>
 
@@ -17,11 +17,11 @@ But it is less an agent manager than a system for managing work. It surfaces
 what matters, gets a decision out of you, and keeps the context where you left
 it.
 
-## A four-minute walkthrough
+## A three-minute walkthrough
 
 <a href="docs/assets/readme/walkthrough.mp4"><img src="docs/assets/readme/walkthrough-poster.jpg" alt="The walkthrough video's first screen: lasso's Now page, with a question from an agent and one from a bot at the top, one agent working, two bots and four finished agents" width="100%"></a>
 
-<p align="center"><sub><a href="docs/assets/readme/walkthrough.mp4">Play the video</a> (3 min 37 s, narrated, with captions). Every screen in it is a real lasso running real Claude Code sessions in a throwaway sandbox.</sub></p>
+<p align="center"><sub><a href="docs/assets/readme/walkthrough.mp4">Play the video</a> (3 min, narrated, with captions). Every screen in it is a real lasso running real Claude Code sessions in a throwaway sandbox.</sub></p>
 
 ## What you get
 
