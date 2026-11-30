@@ -1,4 +1,5 @@
 import type { Html } from "@effect/ui/html"
+import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { Modal } from "../ui/Modal.ts"
@@ -16,11 +17,12 @@ const groups: ReadonlyArray<{
       ["⌘I", "New terminal"],
       ["⌘D", "Split: a shell beside the agent on screen"],
       ["⌘⇧Enter", "Expand the focused split over the others, or restore"],
-      ["⌘⇧J", "An agent: Chat or Terminal"],
+      ["⌘⇧J", "An agent or a bot: Chat or Terminal"],
       ["Esc", "In an agent's chat while it works: interrupt"],
       ["/", "In an agent's chat: Claude Code's commands"],
       ["Alt J", "The inbox: what needs you, one at a time"],
       ["⌘B", "Hide or show the sidebar"],
+      ["⌘\\", "Hide or show the right sidebar"],
       ["⌘⇧L", "Appearance: System, Light, Dark"],
       ["?  ·  ⌘?", "These keys"],
       ["Esc", "Close a menu, the palette or this"],
@@ -46,9 +48,42 @@ const groups: ReadonlyArray<{
   },
 ]
 
-/** The keyboard shortcuts, opened with ? or the footer's keys button. */
-export const Help = (h: Html.H<AppMessage>, open: boolean) =>
-  Modal(h, {
+/** A shortcut's words to search: its keys spelled out too, so "cmd j" finds ⌘J. */
+const searchText = (group: string, key: string, what: string) =>
+  [
+    group,
+    what,
+    key,
+    key
+      .replaceAll("⌘", " cmd command ")
+      .replaceAll("⇧", " shift ")
+      .replaceAll("Alt", " alt option ")
+      .replaceAll("Esc", " escape "),
+  ]
+    .join(" ")
+    .toLowerCase()
+
+/** The groups with only the shortcuts every word of the query is found in. */
+export const helpMatches = (query: string) => {
+  const words = query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((word) => word !== "")
+  return groups
+    .map((group) => ({
+      ...group,
+      keys: group.keys.filter(([key, what]) => {
+        const text = searchText(group.title, key, what)
+        return words.every((word) => text.includes(word))
+      }),
+    }))
+    .filter((group) => group.keys.length > 0)
+}
+
+/** The keyboard shortcuts, opened with ? or the footer's keys button; the field filters them as it is typed in. */
+export const Help = (h: Html.H<AppMessage>, open: boolean, query: string) => {
+  const shown = helpMatches(query)
+  return Modal(h, {
     key: "help",
     open,
     onClose: AppMessage.ClosedHelp(),
@@ -66,8 +101,29 @@ export const Help = (h: Html.H<AppMessage>, open: boolean) =>
             .close(h.button.class("button button-small button-quiet", buttonClass("quiet")))
             .children("Close"),
         ),
+      h.div
+        .class("help-field flex flex-none items-center gap-3 border-b border-line px-4")
+        .children(
+          h.span.class("flex-none text-muted").children(Icon(h, "search")),
+          // The field takes focus as the dialog opens, so typing filters at once.
+          dialog
+            .initialFocus(h.input)
+            .class(
+              "help-input min-w-0 flex-1 bg-transparent py-3 text-14 text-strong placeholder:text-muted focus:outline-none",
+            )
+            .attr("type", "search")
+            .attr("aria-label", "Search shortcuts")
+            .attr("autocomplete", "off")
+            .attr("spellcheck", "false")
+            .attr("placeholder", "Search shortcuts…")
+            .value(query)
+            .on("input", ({ value }) => AppMessage.ChangedHelpQuery({ value })),
+        ),
       h.div.class("help-groups grid min-h-0 gap-4 overflow-y-auto px-4 pb-4 pt-2").children(
-        groups.map((group) =>
+        shown.length === 0
+          ? h.p.class("help-empty py-4 text-13 text-muted").children("No shortcut matches.")
+          : false,
+        shown.map((group) =>
           h.section
             .key(group.title)
             .class("help-group")
@@ -91,3 +147,4 @@ export const Help = (h: Html.H<AppMessage>, open: boolean) =>
       ),
     ],
   })
+}
