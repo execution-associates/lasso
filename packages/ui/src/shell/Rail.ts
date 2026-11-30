@@ -274,7 +274,7 @@ export const AgentGroups = (
   which: "agents" | "terminals" = "agents",
 ) => {
   const asks = (t: Terminal) => attention(t) === "needs-you"
-  // What the person pinned: in the rail it sits in Pinned, above Bots; on a
+  // What the person pinned: in the rail it sits in Pinned, above Agents; on a
   // page it sits on top, in their order. The rest keep their order.
   const { pinned: kept, rest: listed } = pinnedApart(
     which === "agents" ? runningAgents(model.world) : shells(model.world),
@@ -508,7 +508,7 @@ export const BotRows = (
 }
 
 /**
- * Pinned, in the rail between Now and Bots: the bots, agents and terminals
+ * Pinned, in the rail between Now and Agents: the bots, agents and terminals
  * the person pinned, in the order they put them in (dragged, or Alt+↑/↓ on a
  * row), kept by lasso for every device. Each keeps its own row; an agent names
  * its project, as it has no group here. A row that asks keeps its place, since
@@ -801,11 +801,6 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
               PinnedRows(h, model, place),
             ),
           section(
-            "Bots",
-            SectionHead(h, model, "bots", "Bots", model.world.botsLoaded ? bots.length : undefined),
-            BotRows(h, model, place),
-          ),
-          section(
             "Agents",
             SectionHead(
               h,
@@ -817,6 +812,11 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
               [AgentOrderToggle(h, model)],
             ),
             h.div.class("flex flex-col gap-1").children(AgentGroups(h, model, place)),
+          ),
+          section(
+            "Bots",
+            SectionHead(h, model, "bots", "Bots", model.world.botsLoaded ? bots.length : undefined),
+            BotRows(h, model, place),
           ),
           plain.length > 0 &&
             section(

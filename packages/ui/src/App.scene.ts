@@ -448,7 +448,7 @@ describe("pinned", () => {
     })
 
   it.effect(
-    "a row's right click pins an agent into Pinned, above Bots, kept by lasso; Unpin puts it back",
+    "a row's right click pins an agent into Pinned, above Agents, kept by lasso; Unpin puts it back",
     () =>
       Effect.gen(function* () {
         const s = yield* scene()
@@ -464,12 +464,12 @@ describe("pinned", () => {
         s.expect(Locator.inside(pinnedList, Locator.attr("title", "Idle one"))).toExist()
         s.expect(pinnedList).toHaveText(/api/)
         s.resolve(SavePin, AppMessage.SavedPins({ rev: 1, pins: ["idle"] }))
-        // Pinned sits above Bots.
+        // Pinned sits above Agents, and Agents above Bots.
         const sections = s
           .all(HtmlLocator.role("region"))
           .map((one) => one.attrs?.["aria-label"])
-          .filter((one) => one === "Pinned" || one === "Bots")
-        assert.deepStrictEqual(sections, ["Pinned", "Bots"])
+          .filter((one) => one === "Pinned" || one === "Agents" || one === "Bots")
+        assert.deepStrictEqual(sections, ["Pinned", "Agents", "Bots"])
 
         const pinnedIdle = Locator.inside(pinnedList, Locator.attr("title", "Idle one"))
         s.fire(pinnedIdle, "contextmenu", { clientX: 40, clientY: 80 })

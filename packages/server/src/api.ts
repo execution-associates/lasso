@@ -1408,7 +1408,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_pins",
       description:
-        "What is pinned to the sidebar, above Bots, in the person's order: agents and terminals by address, bots as bot:<name>. Shared by every device.",
+        "What is pinned to the sidebar, above Agents, in the person's order: agents and terminals by address, bots as bot:<name>. Shared by every device.",
       method: "GET",
       path: "pins",
       run: () => ({ pins: pins.all() }),
