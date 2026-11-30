@@ -4,7 +4,7 @@ import { Icon, modeIcon } from "../icons.ts"
 import { Html } from "@effect/ui/html"
 import type { Bot, Terminal } from "@lasso/protocol"
 import { type Ask, askerOf, closedWords, openAsks, undoable } from "../domain/chat.ts"
-import { doneItems, doneKey, shownDone } from "../domain/done.ts"
+import { doneItems, doneKey } from "../domain/done.ts"
 import {
   agents,
   attention,
@@ -379,6 +379,9 @@ export const AgentOrderToggle = (h: Html.H<AppMessage>, model: AppModel) =>
     .on("click", AppMessage.ToggledAgentOrder())
     .children(model.agentOrder)
 
+/** The rail's Done section: opening it scrolls the rail until all of it shows. */
+export const doneSection = Html.ref("Rail.doneSection", "section")
+
 /** A bot row's link, one per list and bot: focus follows it as it moves, and a drag measures it. */
 export const botLink = Html.ref("Rail.botLink", "a")
 export const botLinkAt = (inset: string, name: string) => botLink.at(`${inset}:${name}`)
@@ -500,7 +503,8 @@ const DoneMeta = (h: Html.H<AppMessage>, time: string, action: View.Input<AppMes
 /**
  * Done: the agents marked done, each with its Resume, and the asks settled
  * lately, each saying how it ended (Undo while a dismissal can be taken
- * back), newest first. The last week's few, then "Show more".
+ * back), newest first, all of them: the rail keeps it to eight rows and
+ * scrolls the rest.
  */
 export const DoneRows = (
   h: Html.H<AppMessage>,
@@ -508,7 +512,7 @@ export const DoneRows = (
   inset: Inset = "rail",
   place?: Place,
 ) => {
-  const { shown, more } = shownDone(doneItems(model.world), model.now, model.doneAll)
+  const shown = doneItems(model.world)
   const rowAction = (label: string, aria: string, message: AppMessage) =>
     h.button
       .class("row-action", buttonClass("secondary"))
@@ -516,72 +520,69 @@ export const DoneRows = (
       .attr("aria-label", aria)
       .on("click", message)
       .children(label)
-  return h.div.class("flex flex-col").children(
-    List(
-      h,
-      { hook: "rows" },
-      ...shown.map((item) => {
-        if (item.kind === "agent") {
-          const parked = item.parked
+  // The rail keeps Done to eight rows and scrolls the rest; a page shows it whole.
+  return h.div
+    .class(
+      "done-list flex flex-col",
+      inset === "rail" && "max-h-done overflow-y-auto overflow-x-hidden overscroll-contain",
+    )
+    .children(
+      List(
+        h,
+        { hook: "rows" },
+        ...shown.map((item) => {
+          if (item.kind === "agent") {
+            const parked = item.parked
+            return Row(h, {
+              key: doneKey(item),
+              // Its page shows its conversation without resuming it.
+              href: href(parkedRoute(parked.id)),
+              here: place?.kind === "parked" && place.id === parked.id,
+              mark: Mark(h, "parked"),
+              title: parked.title,
+              titleText: `${parked.title}: ${parked.summary ?? "done"}`,
+              meta: DoneMeta(
+                h,
+                ago(model.now, parked.parkedMs),
+                rowAction(
+                  "Resume",
+                  `Resume ${parked.title}`,
+                  AppMessage.ClickedResume({ id: parked.id }),
+                ),
+              ),
+              actions: [More(h, parked.title, `parked:${parked.id}`)],
+              gutter: true,
+              inset,
+              hook: "row-parked row-done",
+              context: contextOf(`parked:${parked.id}`),
+            })
+          }
+          const ask = item.ask
+          const how = closedWords(ask)
           return Row(h, {
             key: doneKey(item),
-            // Its page shows its conversation without resuming it.
-            href: href(parkedRoute(parked.id)),
-            here: place?.kind === "parked" && place.id === parked.id,
-            mark: Mark(h, "quiet"),
-            title: parked.title,
-            titleText: `${parked.title}: ${parked.summary ?? "done"}`,
+            href: href(doneAskRoute(ask)),
+            mark: Mark(h, "ask"),
+            title: ask.question,
+            titleText: `${askerOf(ask)}: ${ask.question} · ${how}`,
+            titleTone: "muted",
             meta: DoneMeta(
               h,
-              ago(model.now, parked.parkedMs),
-              rowAction(
-                "Resume",
-                `Resume ${parked.title}`,
-                AppMessage.ClickedResume({ id: parked.id }),
-              ),
+              ago(model.now, item.ms),
+              undoable(ask, model.now) &&
+                rowAction(
+                  "Undo",
+                  `Undo dismissing ${askerOf(ask)}'s question`,
+                  AppMessage.ClickedReopenAsk({ id: ask.id }),
+                ),
             ),
-            actions: [More(h, parked.title, `parked:${parked.id}`)],
             gutter: true,
             inset,
-            hook: "row-parked row-done",
-            context: contextOf(`parked:${parked.id}`),
+            hook: "row-ask-done row-done",
           })
-        }
-        const ask = item.ask
-        const how = closedWords(ask)
-        return Row(h, {
-          key: doneKey(item),
-          href: href(doneAskRoute(ask)),
-          mark: Mark(h, "quiet"),
-          title: ask.question,
-          titleText: `${askerOf(ask)}: ${ask.question} · ${how}`,
-          titleTone: "muted",
-          meta: DoneMeta(
-            h,
-            ago(model.now, item.ms),
-            undoable(ask, model.now) &&
-              rowAction(
-                "Undo",
-                `Undo dismissing ${askerOf(ask)}'s question`,
-                AppMessage.ClickedReopenAsk({ id: ask.id }),
-              ),
-          ),
-          gutter: true,
-          inset,
-          hook: "row-ask-done row-done",
-        })
-      }),
-    ),
-    (more > 0 || model.doneAll) &&
-      h.div.class(inset === "rail" ? "pl-6" : "px-page").children(
-        h.button
-          .class("done-more cursor-pointer px-2 text-12 text-muted hover:text-strong")
-          .attr("type", "button")
-          .attr("aria-expanded", model.doneAll ? "true" : "false")
-          .on("click", AppMessage.ToggledDoneAll())
-          .children(model.doneAll ? "Show fewer" : `Show ${more} more`),
+        }),
       ),
-  )
+    )
 }
 
 /** A rail section's head: a fold (its chevron in the rows' gutter), its name and count, and an action. */
@@ -646,7 +647,8 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     atFoot = false,
   ) => {
     const folded = model.folded[name.toLowerCase()] === true
-    return h.section
+    const plate = atFoot ? h.section.ref(doneSection) : h.section
+    return plate
       .class(
         "rail-section border-t border-line bg-plate-deep pt-1",
         folded && atFoot ? "pb-0" : "pb-2",

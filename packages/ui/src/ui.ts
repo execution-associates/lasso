@@ -10,7 +10,7 @@ import { HeaderBar } from "./ui/HeaderBar.ts"
 import { Segmented } from "./ui/Segmented.ts"
 
 /** What a mark can say: an agent's attention, a bot's state, or a plain terminal. */
-export type MarkKind = Attention | BotState | "terminal"
+export type MarkKind = Attention | BotState | "terminal" | "parked" | "ask"
 
 const markWords: Record<MarkKind, string> = {
   "needs-you": "needs you",
@@ -22,6 +22,8 @@ const markWords: Record<MarkKind, string> = {
   stopped: "stopped",
   starting: "starting",
   terminal: "terminal",
+  parked: "agent",
+  ask: "ask",
 }
 
 /**
