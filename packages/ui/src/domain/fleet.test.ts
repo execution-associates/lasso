@@ -234,6 +234,29 @@ describe("child terminals", () => {
   })
 })
 
+describe("an agent whose turn ended with a shell left running", () => {
+  const serving = terminal("t1", {
+    labels: lassos,
+    status: { state: "working", kind: null, msg: "1 shell still running" },
+    statusMs: 1,
+  })
+
+  it("reads as finished, not working, and can be parked", () => {
+    const world = { terminals: [serving] }
+    expect(working(world)).toEqual([])
+    expect(finished(world, {})).toEqual([serving])
+    expect(statusLine(serving)).toBe("1 shell still running")
+    expect(parkable(serving)).toBe(true)
+  })
+
+  it("still works while herdr-core says anything else", () => {
+    const running = terminal("t1", {
+      status: { state: "working", kind: null, msg: "Running 2 shells still running" },
+    })
+    expect(working({ terminals: [running] })).toEqual([running])
+  })
+})
+
 describe("parking and closing", () => {
   it("parks only lasso's own agents between turns", () => {
     expect(parkable(terminal("t1", { labels: lassos }))).toBe(true)

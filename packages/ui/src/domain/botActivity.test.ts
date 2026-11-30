@@ -95,7 +95,7 @@ describe("a bot's activity on a thread", () => {
     expect(seen?.state).toBe("stalled")
   })
 
-  it("never calls a bot stuck while only its backgrounded shell runs", () => {
+  it("shows nothing while only its backgrounded shell runs: its turn is over", () => {
     const seen = threadActivity({
       terminal: jessica("working", t0 + 1_000, {
         status: { state: "working", kind: null, msg: "1 shell still running" },
@@ -104,7 +104,7 @@ describe("a bot's activity on a thread", () => {
       thread: "t_here",
       now: t0 + 12_000 + stallMs + 1,
     })
-    expect(seen?.state).toBe("working")
+    expect(seen).toBeNull()
   })
 
   it("waits for the person on a dialog, with the dialog's question", () => {

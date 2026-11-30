@@ -13,7 +13,13 @@ import {
 } from "./shell/RightSidebar.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
-import { inboxTag, type Terminal, themeJsonSchema, themeSchemaPath } from "@lasso/protocol"
+import {
+  inboxTag,
+  onlyBackgroundShells,
+  type Terminal,
+  themeJsonSchema,
+  themeSchemaPath,
+} from "@lasso/protocol"
 import { Effect, Schedule, Schema, Stream } from "effect"
 import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
@@ -265,6 +271,7 @@ const busyBotThreadOnScreen = (model: AppModel): Terminal | undefined => {
   if (place.kind !== "bot" || place.tab !== "threads" || place.thread === null) return undefined
   const terminal = terminalOfBot(model.world.terminals, place.name)
   const state = terminal?.status?.state
+  if (terminal === undefined || onlyBackgroundShells(terminal)) return undefined
   return state === "working" || state === "blocked" ? terminal : undefined
 }
 

@@ -6,12 +6,23 @@ import { kindLabel, type Terminal } from "./index.ts"
 /** What the mark beside a terminal says. */
 export type Attention = "needs-you" | "working" | "done" | "error" | "quiet"
 
+/**
+ * herdr-core's word while Claude Code's turn is over and only shells it
+ * backgrounded (a dev server, a watcher) keep it reporting working.
+ */
+export const backgroundShells = /^\d+ shells? still running$/
+
+/** Whether herdr-core says the terminal works only because a backgrounded shell runs. */
+export const onlyBackgroundShells = (terminal: Terminal): boolean =>
+  terminal.status?.state === "working" && backgroundShells.test(terminal.status.msg ?? "")
+
 export const attention = (terminal: Terminal): Attention => {
   switch (terminal.status?.state) {
     case "blocked":
       return "needs-you"
     case "working":
-      return "working"
+      // The turn has ended; a dev server left running is not work in progress.
+      return onlyBackgroundShells(terminal) ? "done" : "working"
     case "done":
       return "done"
     case "error":
