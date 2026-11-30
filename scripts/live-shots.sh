@@ -11,5 +11,5 @@ source scripts/lib/deploy-env.sh
 need LASSO_DOMAIN LASSO_VERIFY_CLIENT_ID LASSO_VERIFY_CLIENT_SECRET
 export CF_ACCESS_CLIENT_ID=$LASSO_VERIFY_CLIENT_ID CF_ACCESS_CLIENT_SECRET=$LASSO_VERIFY_CLIENT_SECRET
 isb up -d >/dev/null
-$(secrets_prefix) isb exec -e CF_ACCESS_CLIENT_ID -e CF_ACCESS_CLIENT_SECRET -w /home/dev/next/packages/ui dev -- \
+$(secrets_prefix) isb exec -e CF_ACCESS_CLIENT_ID -e CF_ACCESS_CLIENT_SECRET -w /home/dev/lasso/packages/ui dev -- \
   bun scripts/shots.ts --base "${LASSO_LIVE_URL:-https://$LASSO_DOMAIN}" --out shots/live "${@:-now:/now}"

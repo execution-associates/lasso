@@ -38,7 +38,7 @@ description = "Alchemy plan in the sandbox: what a deploy would change (the rele
 run = "scripts/alchemy.sh plan"
 
 [tasks.deploy]
-description = "Alchemy deploy in the sandbox: build a release into the drop folder (LASSO_RELEASE_DROP), which lasso-next-release.path installs. Fails when Alchemy stops for approval nobody can give"
+description = "Alchemy deploy in the sandbox: build a release into the drop folder (LASSO_RELEASE_DROP), which lasso-release.path installs. Fails when Alchemy stops for approval nobody can give"
 run = "scripts/alchemy.sh deploy"
 
 [tasks."deploy:yes"]
@@ -46,9 +46,9 @@ description = "Alchemy deploy with the plan approved up front (--yes), for a run
 run = "scripts/alchemy.sh deploy --yes"
 
 [tasks."deploy:rollback"]
-description = "Put the previous release back on this host and restart lasso-next.service"
-run = "sudo /usr/local/lib/lasso-next/install-release.sh --rollback"
+description = "Put the previous release back on this host and restart lasso.service"
+run = "sudo /usr/local/lib/lasso/install-release.sh --rollback"
 
 [tasks."deploy:script"]
-description = "The fallback: build in the sandbox, install and restart lasso-next.service directly"
+description = "The fallback: build in the sandbox, install and restart lasso.service directly"
 run = "scripts/deploy.sh"

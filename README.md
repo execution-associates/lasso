@@ -121,9 +121,9 @@ lasso                        # then open http://127.0.0.1:8290
 ```
 
 It installs the newest release for Linux (x64, arm64) or macOS (Apple
-silicon): `lasso`, `lasso-chat-relay`, `lasso-ask-wait` and the Claude Code mod
-in `~/.local/share/lasso`, with `lasso` and `lasso-ask-wait` linked into
-`~/.local/bin`. `lasso --version` says which release runs.
+silicon): `lasso`, `lasso-chat-relay`, `lasso-ask`, `lasso-ask-wait` and the
+Claude Code mod in `~/.local/share/lasso`, with `lasso`, `lasso-ask` and
+`lasso-ask-wait` linked into `~/.local/bin`. `lasso --version` says which release runs.
 
 Lasso needs [herdr-core](https://github.com/herdrdev/herdr-core) (`hc`) on the
 same machine: it is what keeps every terminal alive and reports what each agent

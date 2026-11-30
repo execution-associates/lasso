@@ -2,7 +2,7 @@
 // its answer at the boundary. Every request is same-origin (the server's
 // guard refuses cross-site ones). Functions marked OWED call an endpoint the
 // server does not have yet; they answer `absent` (a 404) until it does, and
-// the screen that asked says "not available yet". TASKS.md lists them.
+// the screen that asked says "not available yet".
 import {
   Bot,
   Changes,
@@ -154,6 +154,29 @@ export const loadHarnesses = (machine: string) =>
     machine === "" ? "/api/harnesses" : `/api/harnesses?machine=${encodeURIComponent(machine)}`,
   )
 
+const ompModelsOf = Schema.decodeUnknownSync(
+  Schema.Struct({
+    models: Schema.Array(
+      Schema.Struct({
+        selector: Schema.String,
+        name: Schema.String,
+        provider: Schema.String,
+        contextWindow: Schema.Number,
+      }),
+    ),
+    /** Why omp's list could not be read; models is then empty. */
+    error: Schema.optionalKey(Schema.String),
+  }),
+)
+/** Every model a machine's omp can run ("" is this machine); `refresh` reads it again there. */
+export const loadOmpModels = (machine: string, refresh: boolean) => {
+  const query = new URLSearchParams({
+    ...(machine === "" ? {} : { machine }),
+    ...(refresh ? { refresh: "true" } : {}),
+  }).toString()
+  return read(ompModelsOf)("GET", query === "" ? "/api/omp-models" : `/api/omp-models?${query}`)
+}
+
 export const loadProjects = () => read((body) => projectsOf(body).projects)("GET", "/api/projects")
 
 export const loadModels = () => read(Schema.decodeUnknownSync(ModelSettings))("GET", "/api/models")
@@ -200,8 +223,7 @@ const threadsOf = Schema.decodeUnknownSync(ThreadsAnswer)
 export const loadThreads = () => read((body) => threadsOf(body).threads)("GET", "/api/chat/threads")
 
 /**
- * OWED: `GET /api/usage` answers `{providers: UsageProvider[]}`, as the
- * current lasso's src/usage.go does. The footer shows Claude Code's windows
+ * OWED: `GET /api/usage` answers `{providers: UsageProvider[]}`. The footer shows Claude Code's windows
  * only (`name: "Claude Code"`: the 5-hour block and the weekly limits), so
  * that is all the server needs to report.
  */

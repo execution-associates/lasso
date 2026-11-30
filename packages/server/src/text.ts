@@ -1,7 +1,6 @@
 // Chat and terminal text the person tunes, kept with the appearance
 // (`appearance.text`): each field optional, absent meaning the default. The
-// ranges are the current lasso's (chattext.go), checked here so a stored value
-// is always one the UI can draw. Fonts are names from a short list, never CSS.
+// ranges are checked here so a stored value is always one the UI can draw. Fonts are names from a short list, never CSS.
 
 export const chatFonts = ["theme", "space-grotesk", "jetbrains-mono", "system"] as const
 export const terminalFonts = ["theme", "jetbrains-mono", "space-mono", "system"] as const

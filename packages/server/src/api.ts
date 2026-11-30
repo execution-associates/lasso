@@ -25,11 +25,14 @@ import {
   claudeEffortLevels,
   claudeLook,
   claudeSchemeArgs,
+  askCommandNote,
   ompArgv,
   splitArgs,
   ompEffortLevel,
   ompEffortLevels,
   ompHarness,
+  type OmpCatalogModel,
+  parseOmpCatalog,
   ompPlanOverlay,
   ompOverlayText,
   ompPresetOverlay,
@@ -112,7 +115,7 @@ const optional = Schema.optionalKey
 const agentArg = {
   agent: S.String.annotate({
     description:
-      "The agent: its address (t7, or minime/t2 on another machine), its name, or a few words of its title.",
+      "The agent: its address (t7, or macmini/t2 on another machine), its name, or a few words of its title.",
   }),
 }
 /** A scratch folder's name from a title or prompt: its first words, and a few letters to keep it new. */
@@ -158,6 +161,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const profiles = new Profiles(deps.store)
   const agentDefaults = new AgentDefaultsStore(deps.store)
 
+  /** Each machine's omp catalog as last read ("" is this machine): the read takes a second or more. */
+  const ompCatalogs = new Map<string, { at: number; models: ReadonlyArray<OmpCatalogModel> }>()
+  const ompCatalogTtl = 5 * 60_000
+
   /** Runs a shell line on a machine (this one when null), its output as text; exit status kept. */
   const shellOn = async (
     machine: string | null,
@@ -181,7 +188,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       [
         "sh",
         "-c",
-        'umask 077 && mkdir -p "$HOME/.lasso/next/omp" && cat > "$HOME/.lasso/next/omp/$1.yml" && printf %s "$HOME/.lasso/next/omp/$1.yml"',
+        'umask 077 && mkdir -p "$HOME/.lasso/omp" && cat > "$HOME/.lasso/omp/$1.yml" && printf %s "$HOME/.lasso/omp/$1.yml"',
         "sh",
         name,
       ],
@@ -204,7 +211,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       "sh",
       "-c",
       // Each file lands whole (written beside itself, then moved): another agent may be starting from it.
-      'umask 077 && d="$HOME/.lasso/next/claude-look" && mkdir -p "$d/.claude-plugin" "$d/themes" && while [ $# -gt 1 ]; do printf %s "$2" > "$d/$1.$$" && mv -f "$d/$1.$$" "$d/$1" || exit 1; shift 2; done && printf %s "$d"',
+      'umask 077 && d="$HOME/.lasso/claude-look" && mkdir -p "$d/.claude-plugin" "$d/themes" && while [ $# -gt 1 ]; do printf %s "$2" > "$d/$1.$$" && mv -f "$d/$1.$$" "$d/$1" || exit 1; shift 2; done && printf %s "$d"',
       "sh",
       ...files.flat(),
     ]).catch(() => undefined)
@@ -491,7 +498,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           S.NullOr(
             S.String.annotate({
               description:
-                'Rarely needed: every browser granted to agents is handed to it (a browser-<name> MCP server each, so it can be told "use minime" in plain words). This picks which one is its default (LASSO_BROWSER_URL, and the one it uses when none is named); null hands it none. Absent: the browser marked for new agents.',
+                'Rarely needed: every browser granted to agents is handed to it (a browser-<name> MCP server each, so it can be told "use macmini" in plain words). This picks which one is its default (LASSO_BROWSER_URL, and the one it uses when none is named); null hands it none. Absent: the browser marked for new agents.',
             }),
           ),
         ),
@@ -764,6 +771,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                 effort: args.effort,
                 advisor: args.advisor,
                 overlay,
+                // Where this lasso is reached (the agent's own machine), how to ask the person.
+                note: machine === null && deps.gatewayUrl ? askCommandNote : undefined,
                 extra,
               })
             : told === ""
@@ -938,6 +947,50 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
     action({
+      name: "list_omp_models",
+      description:
+        "Every chat model a machine's omp can run (omp models --json): each one's selector (create_agent's model), name, provider and context window, in omp's order. Read on that machine in its login shell, and kept for five minutes; refresh reads it again. When omp cannot be read, models is empty and error says why.",
+      method: "GET",
+      path: "omp-models",
+      input: S.Struct({
+        machine: optional(S.String.annotate({ description: "Another machine; absent: this one." })),
+        refresh: optional(
+          S.Union([S.Boolean, S.String]).annotate({
+            description: "true reads omp's list again instead of the kept one.",
+          }),
+        ),
+      }),
+      run: async ({ machine, refresh }) => {
+        const on = machine?.trim() || null
+        if (on !== null && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(on)) {
+          throw new ActionError("no such machine")
+        }
+        const key = on ?? ""
+        const kept = ompCatalogs.get(key)
+        const again = refresh === true || refresh === "true" || refresh === "1"
+        if (!again && kept !== undefined && Date.now() - kept.at < ompCatalogTtl) {
+          return { models: kept.models }
+        }
+        try {
+          const read = await shellOn(on, [
+            "sh",
+            "-c",
+            'exec "${SHELL:-sh}" -lc "omp models --json"',
+          ])
+          if (read.code !== 0) throw new Error("omp models --json failed (is omp installed there?)")
+          const models = parseOmpCatalog(read.stdout)
+          ompCatalogs.set(key, { at: Date.now(), models })
+          return { models }
+        } catch (error) {
+          // Not kept: the next read tries again. The dialog still takes a typed selector.
+          return {
+            models: [],
+            error: error instanceof Error ? error.message : "omp did not answer",
+          }
+        }
+      },
+    }),
+    action({
       name: "get_agent_defaults",
       description:
         "What the new-agent dialog starts on: the kind (git, scratch or terminal), the project and machine picked last (never a model profile: it always opens with none), whether Settings names new agents from their prompt (autoTitle), and each project's own defaults (the base its worktrees start from, the prefix of its branches), keyed by repository path. create_agent uses a project's base and prefix when it is not given them.",
@@ -1081,7 +1134,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ),
         ),
         from: optional(
-          S.String.annotate({ description: 'Who it is from, such as "Stephan via claude.ai".' }),
+          S.String.annotate({ description: 'Who it is from, such as "Sam via claude.ai".' }),
         ),
       }),
       aliases: { ...agentAliases, text: "message" },
@@ -1295,7 +1348,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "POST",
       path: "pins",
       input: S.Struct({
-        terminal: S.String.annotate({ description: "Its address: t7, or minime/t2." }),
+        terminal: S.String.annotate({ description: "Its address: t7, or macmini/t2." }),
         pinned: S.Boolean,
       }),
       run: ({ terminal: address, pinned }) => {

@@ -11,14 +11,15 @@ import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
 import { gateAccess, Health, serveHealth } from "./healthz.ts"
 import { actionTools, chatTools, type LassoAction, serveAction } from "./actions.ts"
 import { AgentAsks } from "./agent-asks.ts"
-import { agentAskTools, type AgentAskDeps, serveAgentAsks } from "./agent-asks-http.ts"
+import { AskDelivery } from "./ask-delivery.ts"
+import { agentAskTools, type AgentAskDeps, askerOf, serveAgentAsks } from "./agent-asks-http.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { ReplyInbox } from "./replies.ts"
 import { voiceActions } from "./voice.ts"
 import { lassoActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
 import { Access, publicHostname } from "./cloudflare.ts"
-import { Bots } from "./bots.ts"
+import { botLabel, Bots } from "./bots.ts"
 import { BrowserManager, BrowserStore, BrowserTokens } from "./browsers.ts"
 import { cdpAddress, cdpClose, cdpMessage, cdpOpen, type CdpSocket, serveCdp } from "./cdp.ts"
 import { writeBotBrowsers } from "./handoff.ts"
@@ -257,8 +258,13 @@ const chat: Chat = new Chat({
 const adminPush: AdminPush = new AdminPush(chat)
 // Agents' asks (agent-asks.ts): lasso's own, in the Inbox beside the bots'.
 // A change reaches the UI on chat's stream as an `ask` event, as a bot's does.
+// Set once the transcripts it reads sessions from exist; until then nothing is pushed.
+let askDelivery: AskDelivery | undefined
+/** LASSO_ASK_PUSH=0: answers are never typed into a terminal; agents pull them (lasso-ask-wait, get_ask). */
+const askPush = process.env.LASSO_ASK_PUSH !== "0"
 const agentAsks = new AgentAsks(store, {
   changed: (ask) => {
+    askDelivery?.kick()
     try {
       chat.store.emit(chat.adminPersonId(), "", "ask", { ask })
     } catch {
@@ -279,11 +285,24 @@ const agentAskDeps: AgentAskDeps = {
       url: ask.agent.page ?? "/",
     })
   },
+  session: async (address) => (await transcripts.session(address))?.id,
+  pushes: () => askPush,
+  botAsks: (address) => {
+    const bot = fleet.snapshot().terminals.find((one) => one.address === address)?.labels[botLabel]
+    if (!bot) return []
+    try {
+      return chat.store.listAsks(chat.admin().personId, "open", 500).filter((a) => a.bot === bot)
+    } catch {
+      return []
+    }
+  },
 }
-// A dismissal the agent may now hear of, an ask past its deadline.
+// A dismissal the agent may now hear of, an ask past its deadline, and what
+// is settled (here or by another lasso on this database) and still owed its agent.
 setInterval(() => {
   try {
     agentAsks.sweep()
+    askDelivery?.kick()
   } catch {
     // The next tick tries again.
   }
@@ -479,6 +498,21 @@ async function provisionSettings(): Promise<ProvisionSettings> {
 }
 
 const transcripts = new Transcripts(call)
+// Settled asks typed into the terminals of the sessions that asked (ask-delivery.ts),
+// by the runner lease's holder alone, so two lassos on one database type a line once.
+if (askPush) {
+  askDelivery = new AskDelivery({
+    asks: agentAsks,
+    terminals: () => fleet.snapshot().terminals,
+    session: (address) => transcripts.session(address),
+    send: (address, text) => call("terminal.send", { terminal: address, text }),
+    active: () => runner.held() && fleet.client() !== undefined,
+    log: (line) => console.log(line),
+  })
+  const delivery = askDelivery
+  fleet.watch((current) => delivery.fleetChanged(current.terminals))
+  delivery.kick()
+}
 const projectList = new Projects(store)
 const envAdmins = (process.env.LASSO_ACCESS_EMAILS ?? "")
   .split(",")
@@ -629,15 +663,25 @@ const fixedTools = [
   ...actionTools(actions),
   ...chatTools((request, rest) => chat.serveAdmin(request, rest)),
 ]
-/** ask_user and the rest, asked as the MCP caller: claude.ai behind Access, else a local client. */
-const askToolsFor = (role: Role) =>
-  agentAskTools(agentAskDeps, () => ({
-    address: "",
-    title: role === "access" ? "claude.ai" : "An MCP client",
-  }))
-const mcpTools = (role: Role) => async (): Promise<ReadonlyArray<Tool>> => [
+/**
+ * ask_user and the rest, asked as the MCP caller: claude.ai behind Access, else
+ * a local client. A local client in one of herdr-core's terminals that names
+ * it (`X-Lasso-Terminal: $HC_TERMINAL_ID`, as the mod does over HTTP) asks as
+ * that terminal, so an agent on any harness that speaks MCP has its answer
+ * typed into it.
+ */
+const askToolsFor = (role: Role, request?: Request) =>
+  agentAskTools(
+    agentAskDeps,
+    () =>
+      (role === "local" && request ? askerOf(request, fleet.snapshot().terminals) : undefined) ?? {
+        address: "",
+        title: role === "access" ? "claude.ai" : "An MCP client",
+      },
+  )
+const mcpTools = (role: Role, request?: Request) => async (): Promise<ReadonlyArray<Tool>> => [
   ...fixedTools,
-  ...askToolsFor(role),
+  ...askToolsFor(role, request),
 ]
 
 // A question dialog's questions, read from the session's transcript once
@@ -923,7 +967,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       // behind Access to the people LASSO_ACCESS_EMAILS names, verified. A
       // bot reaches its own tools at /bot-mcp, never with its token here.
       if (url.pathname === "/mcp") {
-        if (role === "local") return serveMcp(request, mcpTools(role))
+        if (role === "local") return serveMcp(request, mcpTools(role, request))
         // The admins: the people `/mcp` is served to on the Access listener.
         return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
           ? serveMcp(request, mcpTools(role))

@@ -213,6 +213,12 @@ export const chatOfRecords = (
                 .map((block) => (block.type === "text" ? (str(block.text) ?? "") : ""))
                 .join("")
             : ""
+      // Claude Code's own summary of a compacted conversation, written as a
+      // user turn: one quiet line, never the person's message.
+      if (record.isCompactSummary === true) {
+        push({ kind: "note", text: "Earlier conversation summarized to free context" })
+        continue
+      }
       const task = taskNote(record, whole)
       if (task !== undefined) {
         push({ kind: "note", text: task })

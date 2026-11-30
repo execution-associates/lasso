@@ -15,7 +15,8 @@ It puts what Claude Code asks the person into [lasso](https://github.com/executi
 
 Where a lasso is on the session's machine, the session also has:
 
-- **Asking the person.** `ask_user`, `get_ask`, `withdraw_ask` and `list_my_asks` are the session's own tools: an ask lands in lasso's Inbox with the session's title, a link to it and its `labels`, and pushes to the person's phone unless `quiet`. The asker is the session's `$HC_TERMINAL_ID` and session id, sent as headers, never an argument. The answer is waited for with Claude Code's Monitor on `lasso-ask-wait <ask_id>` or `lasso-ask-wait --label <label> [--new]`. The system prompt gets one section on this, `lasso:asks`.
+- **Asking the person.** `ask_user`, `get_ask`, `withdraw_ask` and `list_my_asks` are the session's own tools: an ask lands in lasso's Inbox with the session's title, a link to it and its `labels`, and pushes to the person's phone unless `quiet`. The asker is the session's `$HC_TERMINAL_ID` and session id, sent as headers, never an argument. The answer comes to the session by itself: lasso types one line into its terminal, `[lasso inbox] <ask_id> answered <choice> <text>` (or `dismissed`, `expired`), so nothing is armed or polled. `ask_user` answers `delivery: push` when it will, and `pull` for a session lasso cannot type into, which waits with Claude Code's Monitor on `lasso-ask-wait <ask_id>` or `lasso-ask-wait --label <label>`; that prints the same line and each ask's line reaches the session once. The system prompt gets one section on this, `lasso:asks`.
+- **Answering in the session.** `/asks` opens the session's open asks in a pane: an agent's own, and in a bot's session the bot's too. Each ask shows its question, its why, a button per option (the first ask's also on the digits), a field for the person's own words where the ask takes them, and Dismiss. An answer there is the person's, as one in the Inbox is, and reaches the asker the same way. The pane closes with the last ask; with nothing open the command says so and opens none. A dialog's mirror (`question`, `permission`) is not listed: that dialog is up in the session itself.
 - **Closing itself.** `close_self` ends the session's own agent through lasso, as `close_agent` does. With no lasso to answer, `hc run --bg --no-parent --rm sh -c 'hc kill "$1"; hc rm "$1"' sh "$HC_TERMINAL_ID"` in a shell does the same, from a terminal of its own.
 - **Showing a file.** `open_file` opens a file in lasso's Files sidebar, beside the agent.
 - **Other mods' panes in lasso's Chat.** Each plugin's pane is mirrored to lasso, which draws it read only above the conversation.
@@ -51,14 +52,15 @@ Lasso also loads this folder into the agents it starts (`--plugin-dir`) when the
 ## Developing
 
 ```sh
-claude plugin validate next/mod    # the manifest, the hooks module, its types
-claude plugin test next/mod        # hooks/*.test.ts
-claude --plugin-dir "$PWD/next/mod"  # a session with the mod loaded from this folder
+claude plugin validate mod    # the manifest, the hooks module, its types
+claude plugin test mod        # hooks/*.test.ts
+claude --plugin-dir "$PWD/mod"  # a session with the mod loaded from this folder
 ```
 
-The mod has no dependencies and nothing to build. `hooks/register.ts` holds the hooks; `hooks/asks.ts` (the asks' tools and the dialogs' conversions) and `hooks/panes.ts` (the pane mirror) are pure and tested directly.
+The mod has no dependencies and nothing to build. `hooks/register.ts` holds the hooks; `hooks/asks.ts` (the asks' tools and the dialogs' conversions), `hooks/asks-pane.ts` (what `/asks` lists and draws) and `hooks/panes.ts` (the pane mirror) are pure and tested directly.
 
 ## Limits
 
+- `/asks` is there only where a lasso is on the session's machine, and needs a lasso that serves `GET /api/agent-asks/mine/open`; an older one is named in the command's answer.
 - An ask filed through the connector is withdrawn by the session that filed it. A session that ends, or reloads its mods, while its dialog is up leaves the ask in the Inbox until the person dismisses it.
 - A permission prompt's ask is shown, not answered, in lasso: only the session's own terminal answers it.

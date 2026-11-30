@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import {
+  askCommandNote,
   ompArgv,
   ompFallbackModels,
   ompHarness,
@@ -8,10 +9,28 @@ import {
   ompPresetNames,
   ompPresetOverlay,
   ompRoleModels,
+  parseOmpCatalog,
   splitArgs,
 } from "../src/harness.ts"
 
-test("omp's argv is the current lasso's: --yolo, the overlay first, model, thinking, advisor, the prompt after --", () => {
+test("an omp agent is told how to ask the person: lasso's note, appended to its system prompt before the prompt", () => {
+  const argv = ompArgv({ prompt: "fix it", note: askCommandNote, extra: ["--smol", "x"] })
+  expect(argv).toEqual([
+    "omp",
+    "--yolo",
+    "--append-system-prompt",
+    askCommandNote,
+    "--smol",
+    "x",
+    "--",
+    "fix it",
+  ])
+  expect(askCommandNote).toContain('lasso-ask "<one clear question>"')
+  expect(askCommandNote).toContain("[lasso inbox] <ask_id> answered <choice> <text>")
+  expect(ompArgv({ prompt: "fix it" })).not.toContain("--append-system-prompt")
+})
+
+test("omp's argv: --yolo, the overlay first, model, thinking, advisor, the prompt after --", () => {
   expect(ompArgv({ prompt: "" })).toEqual(["omp", "--yolo"])
   expect(
     ompArgv({
@@ -19,13 +38,13 @@ test("omp's argv is the current lasso's: --yolo, the overlay first, model, think
       model: " openai-codex/gpt-5.6-sol ",
       effort: "high",
       advisor: true,
-      overlay: "/h/.lasso/next/omp/x.yml",
+      overlay: "/h/.lasso/omp/x.yml",
     }),
   ).toEqual([
     "omp",
     "--yolo",
     "--config",
-    "/h/.lasso/next/omp/x.yml",
+    "/h/.lasso/omp/x.yml",
     "--model",
     "openai-codex/gpt-5.6-sol",
     "--thinking",
@@ -141,4 +160,32 @@ test("the overlay text reads back as the same keys, a selector like @task kept a
   const text = ompOverlayText({ ...keys, plan: { enabled: true, defaultOnStartup: true } }, "test")
   expect(text.startsWith("# lasso's omp overlay")).toBe(true)
   expect(Bun.YAML.parse(text)).toEqual({ ...keys, plan: { enabled: true, defaultOnStartup: true } })
+})
+
+test("omp's catalog keeps the chat models that have a selector, in omp's order", () => {
+  const printed = JSON.stringify({
+    models: [
+      {
+        provider: "anthropic",
+        kind: "chat",
+        selector: "anthropic/claude-opus-5-5",
+        name: "Claude Opus 5.5",
+        contextWindow: 1_000_000,
+      },
+      { provider: "openai", kind: "embedding", selector: "openai/text-embedding-4" },
+      { provider: "local", selector: "local/mine" },
+      { provider: "broken", kind: "chat", name: "No selector" },
+    ],
+  })
+  expect(parseOmpCatalog(printed)).toEqual([
+    {
+      selector: "anthropic/claude-opus-5-5",
+      name: "Claude Opus 5.5",
+      provider: "anthropic",
+      contextWindow: 1_000_000,
+    },
+    { selector: "local/mine", name: "", provider: "local", contextWindow: 0 },
+  ])
+  expect(() => parseOmpCatalog("omp: unknown flag --json")).toThrow("did not print JSON")
+  expect(() => parseOmpCatalog("{}")).toThrow("listed no models")
 })

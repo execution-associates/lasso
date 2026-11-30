@@ -54,8 +54,11 @@ export const agentRoute = (id: string, tab: AgentTab = "terminal"): AppRoute =>
 /** A parked agent's page: its conversation, read while it is parked. */
 export const parkedRoute = (id: number): AppRoute => AppRoute.Parked({ params: { id: String(id) } })
 
-export const botRoute = (name: string, tab: BotTab = "threads"): AppRoute =>
-  AppRoute.BotTab({ params: { name, tab } })
+/** A bot's page on that tab; with no tab, the bot in the view last picked (Chat or Terminal). */
+export const botRoute = (name: string, tab?: BotTab): AppRoute =>
+  tab === undefined
+    ? AppRoute.Bot({ params: { name } })
+    : AppRoute.BotTab({ params: { name, tab } })
 
 export const threadRoute = (name: string, thread: string): AppRoute =>
   AppRoute.BotThread({ params: { name, thread } })
@@ -74,7 +77,7 @@ export const askRoute = (ask: {
     const id = page?.startsWith("/agent/") ? decodeURIComponent(page.slice("/agent/".length)) : ""
     return id === "" ? AppRoute.Agents() : agentRoute(id)
   }
-  return botRoute(ask.bot)
+  return botRoute(ask.bot, "threads")
 }
 
 export const settingsRoute = (section: SettingsSection = "models"): AppRoute =>

@@ -21,7 +21,7 @@ import {
   codeClass,
   codeTextClass,
 } from "../ui/Card.ts"
-import { fieldClass } from "../ui/Field.ts"
+import { areaClass } from "../ui/Field.ts"
 
 /** One ref per card place, so j/k can move focus onto a card. */
 export const cardRefs = Array.from({ length: 12 }, (_, index) =>
@@ -106,11 +106,13 @@ const OwnAnswer = (
   },
 ) =>
   h.form
-    .class("own flex min-w-wrap flex-1 items-end gap-2")
+    // A line of its own under the choices, as wide as the card: beside the last
+    // choice it was too narrow for its placeholder.
+    .class("own flex min-w-0 basis-full items-end gap-2")
     .on("submit", options.send, { preventDefault: true })
     .children(
       h.textarea
-        .class(fieldClass("own-field min-h-8 flex-1 resize-none field-sizing-content"))
+        .class(areaClass("own-field min-h-control flex-1 resize-none field-sizing-content"))
         .attr("rows", "1")
         .attr("aria-label", options.label)
         .attr("aria-keyshortcuts", "Enter Meta+Enter Control+Enter")
@@ -379,7 +381,17 @@ export const AskCard = (
         age: elapsed(model.now - Date.parse(ask.created_at)),
       }),
       AskLabels(h, ask),
-      CardTitle(h, ask.question),
+      // The question is the way to whoever asked it, as the name above it is: on Now and in the Inbox.
+      CardTitle(
+        h,
+        linked && link !== null
+          ? h.a
+              .class("card-title-link text-inherit no-underline hover:text-accent")
+              .attr("href", link)
+              .attr("title", `Open ${who}`)
+              .children(ask.question)
+          : ask.question,
+      ),
       ask.why ? CardProse(h, ask.why) : false,
       ask.permission ? Code(h, model, `ask:${ask.id}`, ask.permission.input_preview) : false,
       terminalOnly &&

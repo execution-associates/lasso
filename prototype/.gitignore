@@ -1,7 +1,0 @@
-node_modules
-build
-!dist/
-dist/*
-!dist/lasso-prototype.html
-!dist/wallpapers/
-build-*

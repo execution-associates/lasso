@@ -437,10 +437,10 @@ export const BotPage = Html.component({
           : model.chat === "unknown"
             ? // Not known yet whether it has an inbox: its session, or the chat's shape waiting.
               h.div
-                .class("work chat relative flex min-h-0 flex-1 bg-plate")
+                .class("work chat relative flex min-h-0 min-w-0 flex-1 bg-plate")
                 .children(h.slots.session)
             : h.div
-                .class("work chat relative flex min-h-0 flex-1 bg-plate px-page py-6")
+                .class("work chat relative flex min-h-0 min-w-0 flex-1 bg-plate px-page py-6")
                 .children(NoInbox("chat"))
         : tab === "jobs" || tab === "setup"
           ? settings()
@@ -517,7 +517,7 @@ export const BotPage = Html.component({
         // The bot itself, picture and name, opens its session from anywhere on its page.
         title: h.a
           .class("bot-home flex min-w-0 items-center gap-2 no-underline hover:text-accent")
-          .attr("href", href(botRoute(name)))
+          .attr("href", href(botRoute(name, "threads")))
           .attr("title", `${name}'s session`)
           .children(
             h.span

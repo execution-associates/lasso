@@ -156,7 +156,7 @@ test("own words, a dismissal that reads open until its undo has run out, and the
       agent,
     )
   ).body.ask_id as string
-  await call("POST", `/api/agent-asks/${a}/answer`, { other: "call it  lasso-next" })
+  await call("POST", `/api/agent-asks/${a}/answer`, { other: "call it  lasso-two" })
   await call("POST", `/api/agent-asks/${c}/answer`, { choice: "ok" })
   const dropped = await call("POST", `/api/agent-asks/${b}/drop`)
   expect(dropped.body.ask.state).toBe("dropped")
@@ -166,7 +166,7 @@ test("own words, a dismissal that reads open until its undo has run out, and the
   expect((await call("POST", `/api/agent-asks/${b}/reopen`)).body.ask.state).toBe("open")
   await call("POST", `/api/agent-asks/${b}/drop`)
   const first = await call("GET", "/api/agent-asks/wait?terminal=t7&label=sweep&timeout=0")
-  expect(first.body).toBe(`${a} answered - call it lasso-next\n# cursor 2\n`)
+  expect(first.body).toBe(`${a} answered - call it lasso-two\n# cursor 2\n`)
   now.ms += 61_000
   const later = await call("GET", "/api/agent-asks/wait?terminal=t7&label=sweep&after=2&timeout=0")
   expect(later.body).toBe(`${b} dismissed\n# cursor 3\n`)
@@ -372,4 +372,57 @@ test("closed asks for Done: settled ones newest first, with when, within the day
   const longer = await call("GET", "/api/agent-asks?state=closed&days=30")
   expect(longer.body.asks.map((one: any) => one.id)).toEqual([withdrawn, answered, old])
   expect((await call("GET", "/api/agent-asks?state=closed&days=0")).status).toBe(400)
+})
+
+test("the mod's /asks lists what the person can answer from the asker's session: its open asks with their options, and its bot's", async () => {
+  const { call, agent, deps } = setup()
+  const made = await call(
+    "POST",
+    "/api/agent-asks/mine",
+    { question: "Ship it?", why: "CI is green.", options: [{ id: "yes", label: "Ship" }, "Wait"] },
+    agent,
+  )
+  // A dialog's mirror is up in the session itself, and another agent's ask is not this one's.
+  await call(
+    "POST",
+    "/api/agent-asks/mine",
+    { question: "Pick one", options: ["A", "B"], source: "hook" },
+    agent,
+  )
+  await call(
+    "POST",
+    "/api/agent-asks/mine",
+    { question: "Theirs?", options: ["A"] },
+    { "x-lasso-terminal": "t9", "x-lasso-session": "99999999-0000" },
+  )
+  const open = await call("GET", "/api/agent-asks/mine/open", undefined, agent)
+  expect(open.status).toBe(200)
+  expect(open.body.asks.map((one: any) => one.question)).toEqual(["Ship it?"])
+  expect(open.body.asks[0]).toMatchObject({
+    id: made.body.ask_id,
+    why: "CI is green.",
+    options: [{ id: "yes", label: "Ship" }, { label: "Wait" }],
+    allow_other: true,
+  })
+  // A resumed session's new terminal still lists what its session asked.
+  const resumed = await call("GET", "/api/agent-asks/mine/open", undefined, {
+    "x-lasso-terminal": "t8",
+    "x-lasso-session": agent["x-lasso-session"],
+  })
+  expect(resumed.body.asks.map((one: any) => one.id)).toEqual([made.body.ask_id])
+  // A bot's asks are chat's: lasso adds them for the terminal that runs the bot.
+  const withBot: AgentAskDeps = {
+    ...deps,
+    botAsks: (address) =>
+      address === "t7" ? [{ id: "ask_1", bot: "exa", question: "Send?" }] : [],
+  }
+  const request = new Request("http://lasso.test/api/agent-asks/mine/open", { headers: agent })
+  const both = (await (
+    (await serveAgentAsks(request, new URL(request.url), withBot)) as Response
+  ).json()) as { asks: Array<{ id: string }> }
+  expect(both.asks.map((one) => one.id)).toEqual([made.body.ask_id, "ask_1"])
+  // Answered, it is gone from the list.
+  await call("POST", `/api/agent-asks/${made.body.ask_id}/answer`, { choice: "yes" })
+  const after = await call("GET", "/api/agent-asks/mine/open", undefined, agent)
+  expect(after.body.asks).toEqual([])
 })

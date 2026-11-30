@@ -1,13 +1,13 @@
 ---
 name: wrap
-description: 'Wrap up a finished feature in a lasso checkout: take the wrap lock, merge main into the branch and verify, bump the version, merge to main, tag, wait for the GitHub Release, deploy it on titan, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
+description: 'Wrap up a finished feature in a lasso checkout: take the wrap lock, merge main into the branch and verify, bump the version, merge to main, tag, wait for the GitHub Release, deploy it on this host, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
 ---
 
 # wrap: land a finished feature, release it, deploy it, close out
 
 Run this from inside a lasso agent whose checkout's branch holds a finished feature. `$ARGUMENTS` may name the bump (`major`, `minor`, `patch`; default `patch`).
 
-**Merging into main publishes it.** Titan's global `post-commit`/`post-merge` hook pushes `main` to origin the moment it moves. Everything is therefore verified on the feature branch with main already merged into it, where a break costs nothing.
+**Merging into main publishes it.** A `post-commit`/`post-merge` hook on the host may push `main` to origin the moment it moves. Everything is therefore verified on the feature branch with main already merged into it, where a break costs nothing.
 
 ## 0. Preconditions and the lock
 
@@ -56,9 +56,9 @@ gh release view "v<version>" --repo execution-associates/lasso --json assets -q 
 
 A failed run means fixing forward: a fix on main, a new patch version and tag. Never move a published tag.
 
-## 5. Deploy on titan
+## 5. Deploy
 
-From this checkout, now equal to main: `scripts/deploy.sh`. Confirm `systemctl show lasso-next -p ActiveEnterTimestamp` moved and `curl -s https://lasso.knowsuchagency.ai/healthz` answers `ok`.
+From this checkout, now equal to main: `scripts/deploy.sh`. Confirm `systemctl show lasso -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` from `/etc/lasso.env`) answers `ok`.
 
 ## 6. Release the lock and close
 

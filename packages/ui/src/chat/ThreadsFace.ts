@@ -367,7 +367,9 @@ export const ThreadsFace = Html.component({
     // An archived thread leaves the list, and the chat goes back to the bot's session.
     SucceededArchiveThread: ($, { thread }) => {
       const archived = $.evolve({ busy: false, threads: (threads) => upsert(threads, thread) })
-      return thread.id === $.props.thread ? archived.run(go(botRoute($.props.bot))) : archived
+      return thread.id === $.props.thread
+        ? archived.run(go(botRoute($.props.bot, "threads")))
+        : archived
     },
     FailedArchiveThread: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     ChangedThread: ($, { thread }) => $.evolve({ threads: (threads) => upsert(threads, thread) }),
@@ -449,7 +451,7 @@ export const ThreadsFace = Html.component({
           .class(
             "thread-back flex-none text-13 text-muted no-underline hover:text-accent md:hidden",
           )
-          .attr("href", href(botRoute(bot)))
+          .attr("href", href(botRoute(bot, "threads")))
           .children("‹ Session"),
         h.h2
           .class("chat-title min-w-0 truncate-1 text-13 font-medium text-ink")
@@ -489,7 +491,7 @@ export const ThreadsFace = Html.component({
       .class(
         terminalView
           ? "work bot-terminal relative flex min-h-0 min-w-0 flex-1 bg-plate"
-          : "work chat relative flex min-h-0 flex-1 bg-plate",
+          : "work chat relative flex min-h-0 min-w-0 flex-1 bg-plate",
       )
       .children(
         // The Terminal view: the bot's terminal beside the same sidebar. A thread
@@ -570,7 +572,7 @@ export const ThreadsFace = Html.component({
                         "That thread is not here: archived, or another bot's. ",
                         h.a
                           .class("underline decoration-faint underline-offset-4 hover:text-accent")
-                          .attr("href", href(botRoute(bot)))
+                          .attr("href", href(botRoute(bot, "threads")))
                           .children(`Back to ${bot}'s session`),
                       ]),
                 ),

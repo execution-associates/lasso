@@ -13,7 +13,7 @@ import {
 } from "node:fs"
 import { join, relative, sep } from "node:path"
 
-/** What a release is built from, relative to the `next/` directory. */
+/** What a release is built from, relative to the repository root. */
 export const SOURCE_ROOTS = [
   "package.json",
   "bun.lock",

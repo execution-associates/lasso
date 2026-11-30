@@ -264,7 +264,7 @@ export const personActions: readonly Action<PersonContext>[] = [
   person({
     name: "job_webhook_import",
     description:
-      "Move a webhook from the current lasso: the job answers its old address (/hooks/bots/<bot>/<job>) with the key its callers already send, so they change nothing.",
+      "Move a webhook from lasso 8: the job answers its old address (/hooks/bots/<bot>/<job>) with the key its callers already send, so they change nothing.",
     method: "PUT",
     path: "jobs/:job/webhook/import",
     input: ImportWebhookRequest,

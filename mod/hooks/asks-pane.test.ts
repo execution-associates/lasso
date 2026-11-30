@@ -1,0 +1,214 @@
+// Run with: claude plugin test next/mod
+// /asks: the command, the pane it opens and what a press sends. The test's own
+// hooks stand for the engine and for lasso.
+import { describe, expect, test } from "claude-code/testing"
+import { askRoute, asksLine, paneAsks } from "./asks-pane"
+
+const PANE = {
+  plugin: "lasso",
+  component: "Pane",
+  requestId: "lasso-asks",
+  surface: "terminal",
+  props: {
+    title: "Asks",
+    isFocused: true,
+    bodyColumns: 60,
+    placement: "dock",
+    scroll: { offset: 0, bodyRows: 20 },
+    view: {},
+  },
+} as const
+
+const AGENT_ASK = {
+  id: "aask_one",
+  question: "Ship it?",
+  why: "CI is green.",
+  options: [
+    { id: "yes", label: "Ship" },
+    { id: "no", label: "Wait" },
+  ],
+  allow_other: true,
+  blocking: true,
+}
+const BOT_ASK = {
+  id: "ask_7",
+  bot: "exa",
+  question: "Send the invoice?",
+  options: [{ id: "send", label: "Send" }],
+  allow_other: false,
+}
+
+/** The engine and a lasso holding `open` asks; an answered or dismissed ask leaves them. */
+function world(on: any, open: any[], o: { status?: number; refuse?: string } = {}) {
+  const sent: Array<{ method: string; path: string; body: any }> = []
+  const opened: any[] = []
+  const closed: string[] = []
+  const toasts: string[] = []
+  const commands: any[] = []
+  on("env.get", async () => ({ value: undefined }))
+  on("session.start", async (_$: any, e: any) => ({ cwd: e.cwd }))
+  on("session.id", async () => ({ value: "0b1c2d3e-aaaa-bbbb-cccc-000000000001" }))
+  on("session.cwd", async () => ({ value: "/home/t/src/site" }))
+  on("process.run", async () => ({
+    value: {
+      exitCode: 0,
+      stdout: "box\n",
+      stderr: "",
+      isStdoutTruncated: false,
+      isStderrTruncated: false,
+    },
+  }))
+  on("tool.register", async (_$: any, e: any) => ({ value: { tool: `mcp__lasso__${e.name}` } }))
+  on("command.register", async (_$: any, e: any) => {
+    commands.push(e)
+    return { value: { command: e.name } }
+  })
+  on("ui.open", async (_$: any, e: any) => {
+    opened.push(e)
+    return { value: { isPlaced: true } }
+  })
+  on("ui.close", async (_$: any, e: any) => {
+    closed.push(e.id)
+    return { value: undefined }
+  })
+  on("ui.toast", async (_$: any, e: any) => {
+    toasts.push(String(e?.text ?? e))
+    return { value: undefined }
+  })
+  on("ui.invalidate", async () => ({ value: undefined }))
+  on("http.fetch", async (_$: any, e: any) => {
+    const method = e.init?.method ?? "GET"
+    const path = e.url.replace(/^https?:\/\/[^/]+/, "")
+    let body: any = null
+    try {
+      body = JSON.parse(e.init?.body ?? "null")
+    } catch {}
+    sent.push({ method, path, body })
+    const answer = (value: unknown, status = 200) => ({
+      value: { status, ok: status < 300, headers: {}, text: JSON.stringify(value) },
+    })
+    if (path === "/api/agent-asks/mine/open") {
+      return o.status ? answer({ error: "not found" }, o.status) : answer({ asks: open })
+    }
+    if (method === "POST" && /\/(answer|drop)$/.test(path)) {
+      if (o.refuse) return answer({ error: o.refuse }, 409)
+      const id = path.split("/").at(-2)
+      const at = open.findIndex((one) => one.id === id)
+      if (at >= 0) open.splice(at, 1)
+      return answer({ ask: {} })
+    }
+    return answer({ asks: [] })
+  })
+  return { sent, opened, closed, toasts, commands }
+}
+
+const start = ($: any) => $.session.start({ cwd: "/", surface: "terminal", isInteractive: true })
+const run = ($: any) => $.command.run({ command: "asks", args: "" })
+const posts = (sent: Array<{ method: string; path: string; body: any }>) =>
+  sent.filter((one) => one.method === "POST").map((one) => [one.path, one.body])
+
+describe("/asks", () => {
+  test("a session with a lasso has the command, and with nothing open it says so and opens no pane", async ($, on) => {
+    const w = world(on, [])
+    await start($)
+    expect(w.commands.map((one) => one.name)).toEqual(["asks"])
+    const ran = await run($)
+    expect(ran.text).toBe("No open asks from this session.")
+    expect(ran.isTextDisplayOnly).toBe(true)
+    expect(w.opened).toEqual([])
+  })
+
+  test("the pane draws each ask, and an option's press answers it as the person", async ($, on) => {
+    const w = world(on, [{ ...AGENT_ASK }, { ...BOT_ASK }])
+    await start($)
+    const ran = await run($)
+    expect(ran.text).toBe("2 open asks, in the Asks pane.")
+    expect(w.opened[0]).toMatchObject({ id: "lasso-asks", focus: true, closeOnEscape: true })
+    let ui = await $.ui.mount(PANE)
+    expect((await ui.find({ type: "Text", text: /Ship it/ }))?.text).toBe("(blocking) Ship it?")
+    expect(await ui.find({ type: "Text", text: /CI is green/ })).toBeDefined()
+    // The bot's ask takes its option alone: no field for other words.
+    expect((await ui.findAll({ type: "Input" })).map((one: any) => one.key)).toEqual([
+      "aask_one:say",
+    ])
+    await ui.press({ key: "aask_one:choose:yes" })
+    expect(posts(w.sent)).toEqual([["/api/agent-asks/aask_one/answer", { choice: "yes" }]])
+    await ui.unmount()
+    // One is left: the pane stays, and the bot's ask goes to chat.
+    expect(w.closed).toEqual([])
+    ui = await $.ui.mount(PANE)
+    expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeUndefined()
+    await ui.press({ key: "ask_7:choose:send" })
+    expect(posts(w.sent).at(-1)).toEqual(["/api/chat/v1/asks/ask_7/answer", { choice: "send" }])
+    expect(w.closed).toEqual(["lasso-asks"])
+    expect(w.toasts).toEqual(["Answered. No asks left."])
+    await ui.unmount()
+  })
+
+  test("the person's own words and a dismissal", async ($, on) => {
+    const w = world(on, [{ ...AGENT_ASK }, { ...AGENT_ASK, id: "aask_two" }])
+    await start($)
+    await run($)
+    let ui = await $.ui.mount(PANE)
+    await $.ui.input({ plugin: "lasso", key: "aask_one:say", text: "  " })
+    expect(posts(w.sent)).toEqual([])
+    await $.ui.input({ plugin: "lasso", key: "aask_one:say", text: " after lunch " })
+    expect(posts(w.sent)).toEqual([["/api/agent-asks/aask_one/answer", { other: "after lunch" }]])
+    await ui.unmount()
+    ui = await $.ui.mount(PANE)
+    await ui.press({ key: "aask_two:dismiss" })
+    expect(posts(w.sent).at(-1)).toEqual(["/api/agent-asks/aask_two/drop", {}])
+    expect(w.toasts).toEqual(["Dismissed. No asks left."])
+    await ui.unmount()
+  })
+
+  test("a refusal stays in the pane, and an older lasso is named", async ($, on) => {
+    const w = world(on, [{ ...AGENT_ASK }], { refuse: "that ask is withdrawn" })
+    await start($)
+    await run($)
+    let ui = await $.ui.mount(PANE)
+    await ui.press({ key: "aask_one:choose:no" })
+    await ui.unmount()
+    ui = await $.ui.mount(PANE)
+    expect((await ui.find({ type: "Text", text: /refused/ }))?.text).toBe(
+      "lasso refused: that ask is withdrawn",
+    )
+    expect(w.closed).toEqual([])
+    await ui.unmount()
+  })
+
+  test("a lasso without the listing says to update", async ($, on) => {
+    world(on, [], { status: 404 })
+    await start($)
+    expect((await run($)).text).toBe("This lasso is older than /asks: update lasso to use it.")
+  })
+})
+
+describe("the pane's pure parts", () => {
+  test("what is not an ask is left out, and an ask's route follows whose it is", () => {
+    expect(
+      paneAsks([AGENT_ASK, null, { id: "../x", question: "?" }, { id: "ok" }, BOT_ASK]),
+    ).toEqual([
+      {
+        id: "aask_one",
+        question: "Ship it?",
+        why: "CI is green.",
+        options: AGENT_ASK.options,
+        allowOther: true,
+        blocking: true,
+      },
+      {
+        id: "ask_7",
+        question: "Send the invoice?",
+        options: BOT_ASK.options,
+        allowOther: false,
+        blocking: false,
+      },
+    ])
+    expect(paneAsks("no")).toEqual([])
+    expect(askRoute("aask_one", "drop")).toBe("/api/agent-asks/aask_one/drop")
+    expect(askRoute("ask_7", "answer")).toBe("/api/chat/v1/asks/ask_7/answer")
+    expect(asksLine(1, true)).toBe("1 open ask, in the Asks pane.")
+    expect(asksLine(2, false)).toContain("no room")
+  })
+})

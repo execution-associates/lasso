@@ -11,13 +11,13 @@ Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`pa
 - A bot is Claude Code with one instructions file, CLAUDE.md.
 - Notifications go out only for what is in the Inbox (`PushGate`, push.ts).
 
-## Deploying on titan
+## Deploying
 
-`scripts/deploy.sh` (`mise run deploy:script`) builds in the sandbox, installs into `~/.local/share/lasso-next` and restarts `lasso-next.service`. Check it with `systemctl show lasso-next -p ActiveEnterTimestamp` and `curl -s https://lasso.knowsuchagency.ai/healthz`. Its state is `~/.lasso/next/lasso.db`.
+`scripts/deploy.sh` (`mise run deploy:script`) builds in the sandbox, installs into `~/.local/share/lasso` and restarts `lasso.service`. Check it with `systemctl show lasso -p ActiveEnterTimestamp` and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` is in `/etc/lasso.env`), which answers `ok`. Its state is `~/.lasso/state/lasso.db`.
 
 ## Releasing
 
-A `v<version>` tag whose version equals `package.json`'s publishes a GitHub Release (`.github/workflows/release.yml`). Each platform gets an archive with lasso, lasso-chat-relay, lasso-ask-wait and the mod, and `install.sh` installs the newest. Notes come from `docs/releases/<tag>.md` when that file exists, else GitHub generates them. The `wrap` skill (`.claude/skills/wrap`) runs a release. Committing or merging to `main` pushes it, so verify on the branch with main merged in first.
+A `v<version>` tag whose version equals `package.json`'s publishes a GitHub Release (`.github/workflows/release.yml`). Each platform gets an archive with lasso, lasso-chat-relay, lasso-ask, lasso-ask-wait and the mod, and `install.sh` installs the newest. Notes come from `docs/releases/<tag>.md` when that file exists, else GitHub generates them. The `wrap` skill (`.claude/skills/wrap`) runs a release. Committing or merging to `main` pushes it, so verify on the branch with main merged in first.
 
 ## Security
 

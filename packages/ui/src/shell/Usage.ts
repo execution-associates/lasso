@@ -148,7 +148,7 @@ const Metric = (
             .attr("aria-hidden", "true")
             .children(
               h.span
-                // The theme's blue into its accent, as the current lasso draws it.
+                // The theme's blue into its accent.
                 .class(
                   "pace-fill absolute inset-y-0 left-0 bg-linear-to-r from-ansi-blue to-accent",
                 )

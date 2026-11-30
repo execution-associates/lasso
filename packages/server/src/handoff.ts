@@ -14,7 +14,7 @@ export const browserNote =
 
 /**
  * What a Claude Code agent is told of lasso's browsers: each is its own MCP
- * server, `browser-<id>`, so the person can say "use minime" in plain words.
+ * server, `browser-<id>`, so the person can say "use macmini" in plain words.
  */
 export const agentBrowsersNote = (ids: ReadonlyArray<string>, fallback: string): string =>
   `Lasso's browsers are yours to drive: ${ids.join(", ")}. Each is an MCP server named browser-<name> with chrome-devtools tools (mcp__browser-${fallback}__navigate_page, take_snapshot, click, take_screenshot, …). When told to use a browser by name, use that server's tools; when none is named, use browser-${fallback} (also at $LASSO_BROWSER_URL, a DevTools address; its socket is $LASSO_BROWSER_URL/devtools/browser). Others may use the same browsers: open a page of your own and close it when done. A browser's address is a credential: keep it out of what you write.`

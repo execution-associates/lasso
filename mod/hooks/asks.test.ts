@@ -1,4 +1,4 @@
-// Run with: claude plugin test next/mod
+// Run with: claude plugin test mod
 import { expect, test } from "claude-code/testing"
 import {
   ASKS_NOTE,
@@ -6,6 +6,7 @@ import {
   ASK_TOOLS,
   answerText,
   askId,
+  askNext,
   dialogAsks,
   dialogResult,
   permissionQuestion,
@@ -29,9 +30,25 @@ test("the ask tools, and the note naming them only where they are", () => {
   expect(withAsksNote(sections, false)).toEqual(sections)
   const noted = withAsksNote(withAsksNote(sections, true), true)
   expect(noted.filter((one) => one.id === ASKS_NOTE_ID).length).toBe(1)
+  // The answer is typed into the session's terminal; the Monitor is only for a pull.
+  expect(ASKS_NOTE).toContain("[lasso inbox] <ask_id> answered <choice> <text>")
+  expect(ASKS_NOTE).toContain("You need no Monitor")
   expect(ASKS_NOTE).toContain("lasso-ask-wait <ask_id>")
-  expect(ASKS_NOTE).toContain("lasso-ask-wait --label <label>")
   expect(ASKS_NOTE).toContain("labels")
+})
+
+test("after ask_user: nothing to arm when lasso types the answer, the Monitor when it does not", () => {
+  const pushed = askNext({ delivery: "push", wait_command: "lasso-ask-wait aask_1" })
+  expect(pushed).toContain("[lasso inbox] <ask_id> answered <choice> <text>")
+  expect(pushed).toContain("No Monitor is needed")
+  expect(pushed).not.toContain("Arm the Monitor")
+  // A pull, and a lasso from before it said which: the wait command, as it always was.
+  for (const filed of [
+    { delivery: "pull", wait_command: "lasso-ask-wait aask_1" },
+    { wait_command: "lasso-ask-wait aask_1" },
+  ]) {
+    expect(askNext(filed)).toContain("Arm the Monitor tool on: lasso-ask-wait aask_1")
+  }
 })
 
 test("a dialog's questions become asks labelled question, and lasso's answers its result", () => {
@@ -59,9 +76,9 @@ test("a dialog's questions become asks labelled question, and lasso's answers it
     labels: ["question", "q1-of-2"],
   })
   expect(asks[1]?.options).toEqual([])
-  expect(dialogResult(questions, ["Postgres", "lasso-next"])).toEqual({
+  expect(dialogResult(questions, ["Postgres", "lasso-two"])).toEqual({
     questions,
-    answers: { "Which db?": "Postgres", "Name?": "lasso-next" },
+    answers: { "Which db?": "Postgres", "Name?": "lasso-two" },
   })
   // A multi-select or a number stays in the terminal alone.
   expect(dialogAsks([{ ...questions[0], multiSelect: true }])).toBeNull()

@@ -70,7 +70,7 @@ export const CardTitle = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
   h.h2.class("card-title min-w-0 wrap-anywhere text-16 font-medium text-strong").children(text)
 
 export const CardDetail = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
-  h.p.class("card-detail min-w-0 wrap-anywhere text-13 text-muted").children(text)
+  h.p.class("card-detail min-w-0 wrap-anywhere text-13 font-medium text-muted").children(text)
 
 /**
  * The detail as the chat draws a message (ui/Prose.ts): an ask's `why` is
@@ -78,7 +78,7 @@ export const CardDetail = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
  * `code` a chip, while plain text reads exactly as written.
  */
 export const CardProse = <M>(h: Html.H<M>, text: string) =>
-  h.div.class("card-detail min-w-0 text-13 text-muted").children(Prose(h, text))
+  h.div.class("card-detail min-w-0 text-13 font-medium text-muted").children(Prose(h, text))
 
 // A bare https link in plain text, up to whitespace; closing punctuation stays text.
 const linkRe = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'”’]/g

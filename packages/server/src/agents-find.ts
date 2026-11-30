@@ -1,5 +1,5 @@
 // Finding an agent the way a person names one: by its address (`t7`,
-// `minime/t2`), its herdr-core name, its bot, or a few words of its title
+// `macmini/t2`), its herdr-core name, its bot, or a few words of its title
 // ("the hello agent"), as a voice assistant passes them on. And the one row
 // every agent tool answers with, so list_agents, get_agent and whoami agree.
 import { hostname } from "node:os"
@@ -88,8 +88,8 @@ const describe = (terminal: Terminal): string => {
 /**
  * The one terminal a query names, or a refusal that says why: none, or which
  * several it could be. A machine narrows the search to that machine's
- * terminals; a bare address there is that machine's (`t2` on minime is
- * `minime/t2`). Live terminals win over ended ones, agents over shells.
+ * terminals; a bare address there is that machine's (`t2` on macmini is
+ * `macmini/t2`). Live terminals win over ended ones, agents over shells.
  */
 export function findAgent(
   terminals: ReadonlyArray<Terminal>,

@@ -8,12 +8,21 @@
 // every call, and lasso's `/mcp` names its caller itself. The card links back
 // to that agent.
 //
-// Nothing is pushed into the agent. It learns the answer by asking (`get_ask`)
-// or by waiting: `GET /api/agent-asks/<id>/wait` answers one line once the ask
-// is settled for the agent (answered, dismissed, expired or withdrawn), and
-// `GET /api/agent-asks/wait?terminal=&label=` one line per ask of that agent
-// settled after a cursor. `lasso-ask-wait` (scripts/lasso-ask-wait) wraps
-// both for Claude Code's Monitor tool.
+// Lasso records, per ask, whether its settlement (answered, dismissed, expired)
+// has been handed to the agent that asked: `delivered_ms` and how
+// (`delivered_via`). Three things hand it over, and whichever is first counts:
+// - push: lasso types one line into the asking session's terminal
+//   (ask-delivery.ts), for an ask a Claude Code or omp session filed itself;
+// - pull: `GET /api/agent-asks/wait?terminal=&label=&undelivered=1` answers one
+//   line per ask of that agent settled and not yet delivered, and
+//   `GET /api/agent-asks/<id>/wait` one line once that ask is settled.
+//   `lasso-ask-wait` (scripts/lasso-ask-wait) wraps both and acknowledges each
+//   line it printed (`POST /api/agent-asks/<id>/ack`);
+// - read: the agent reads its settled ask itself (`get_ask`, `list_my_asks`).
+// A line handed to a pull that says it will acknowledge is held for it a short
+// while (`held_until_ms`); unacknowledged, it is handed out again, so a client
+// that dies between the answer and its next request loses nothing. The same
+// hold keeps a push in flight from being pulled as well.
 //
 // A dismissal can be undone for a while (the same window as a bot's ask): the
 // agent reads its ask as open until the window has run out, then dismissed.
@@ -85,6 +94,22 @@ interface Row {
   deadline_ms: number | null
   tell_ms: number | null
   settle_seq: number | null
+  delivered_ms: number | null
+  delivered_via: string | null
+  held_until_ms: number | null
+}
+
+/** How a settlement reached its agent. `self`: the agent's own withdrawal. `before`: settled before lasso kept this. */
+export type DeliveredVia = "push" | "pull" | "read" | "self" | "before"
+
+/** A settled ask lasso may type into its asker's terminal. */
+export interface PushableAsk {
+  readonly ask_id: string
+  /** The terminal it was filed from, which a resumed session has left. */
+  readonly terminal: string
+  /** The Claude Code session that asked: the line goes to the terminal running it. */
+  readonly session: string
+  readonly status: AgentAskStatus
 }
 
 /** The answer as stored: an option, or the person's own words. */
@@ -184,11 +209,14 @@ export interface AgentAsksOptions {
   readonly undoMs?: number
   /** Called after any change to an ask, with its view (the UI's stream). */
   readonly changed?: (ask: AgentAskView) => void
+  /** How long a line handed to a pull waits for its acknowledgement. */
+  readonly ackMs?: number
 }
 
 export class AgentAsks {
   private readonly now: () => number
   private readonly undoMs: number
+  private readonly ackMs: number
   private readonly waiters = new Set<() => void>()
 
   constructor(
@@ -197,6 +225,7 @@ export class AgentAsks {
   ) {
     this.now = options.now ?? Date.now
     this.undoMs = options.undoMs ?? 60_000
+    this.ackMs = options.ackMs ?? 15_000
     db.exec(`
       CREATE TABLE IF NOT EXISTS agent_asks (
         id            TEXT PRIMARY KEY,
@@ -231,6 +260,18 @@ export class AgentAsks {
       CREATE UNIQUE INDEX IF NOT EXISTS agent_asks_dedupe ON agent_asks(terminal, dedupe_key)
         WHERE state = 'open' AND dedupe_key IS NOT NULL;
     `)
+    const columns = db.query<{ name: string }, []>("PRAGMA table_info(agent_asks)").all()
+    if (!columns.some((one) => one.name === "delivered_ms")) {
+      // What was settled before lasso kept this has reached its agent, or never
+      // will: none of it is typed into a terminal now.
+      db.exec(`
+        ALTER TABLE agent_asks ADD COLUMN delivered_ms INTEGER;
+        ALTER TABLE agent_asks ADD COLUMN delivered_via TEXT;
+        ALTER TABLE agent_asks ADD COLUMN held_until_ms INTEGER;
+        UPDATE agent_asks SET delivered_ms = updated_ms, delivered_via = 'before'
+          WHERE settle_seq IS NOT NULL;
+      `)
+    }
   }
 
   // ---- reading
@@ -399,12 +440,101 @@ export class AgentAsks {
 
   // ---- the agent's side
 
+  /** Whether the ask is this asker's: filed from its terminal, or by its session (a resumed one has a new terminal). */
+  private owns(asker: Asker, row: Row): boolean {
+    return (
+      row.terminal === asker.address ||
+      (asker.session !== undefined && asker.session !== "" && row.session === asker.session)
+    )
+  }
+
   private mine(asker: Asker, id: string): Row {
     const row = this.row(id)
-    if (!row || (asker.address !== "" && row.terminal !== asker.address)) {
+    if (!row || (asker.address !== "" && !this.owns(asker, row))) {
       throw new AskError("you have no ask with that id", 404)
     }
     return row
+  }
+
+  // ---- delivery
+
+  /** Whether the ask is settled for its agent: what a delivery hands over. */
+  private settled(row: Row): boolean {
+    return row.settle_seq !== null && this.status(row).state !== "open"
+  }
+
+  /** Records that the ask's settlement reached its agent; false when it already had, or is not settled. */
+  delivered(id: string, via: DeliveredVia): boolean {
+    return (
+      this.db
+        .query(
+          "UPDATE agent_asks SET delivered_ms = ?, delivered_via = ?, held_until_ms = NULL WHERE id = ? AND delivered_ms IS NULL AND settle_seq IS NOT NULL",
+        )
+        .run(this.now(), via, id).changes > 0
+    )
+  }
+
+  /** The session an ask was filed by, when lasso knows it. */
+  sessionOf(id: string): string | undefined {
+    return this.row(id)?.session ?? undefined
+  }
+
+  /** How one ask's settlement reached its agent, and when; null while it has not. */
+  deliveryOf(id: string): { via: DeliveredVia; at: string } | null {
+    const row = this.row(id)
+    return row && row.delivered_ms !== null
+      ? { via: (row.delivered_via ?? "pull") as DeliveredVia, at: iso(row.delivered_ms) as string }
+      : null
+  }
+
+  /**
+   * Holds an undelivered, settled ask for one deliverer for `ms`: a pull that
+   * will acknowledge, or a push in flight. False when another holds it or it
+   * is delivered.
+   */
+  hold(id: string, ms: number): boolean {
+    const now = this.now()
+    return (
+      this.db
+        .query(
+          "UPDATE agent_asks SET held_until_ms = ? WHERE id = ? AND delivered_ms IS NULL AND settle_seq IS NOT NULL AND (held_until_ms IS NULL OR held_until_ms <= ?)",
+        )
+        .run(now + ms, id, now).changes > 0
+    )
+  }
+
+  /** Lets go of a hold whose delivery did not happen. */
+  release(id: string): void {
+    this.db
+      .query("UPDATE agent_asks SET held_until_ms = NULL WHERE id = ? AND delivered_ms IS NULL")
+      .run(id)
+  }
+
+  /**
+   * The settled asks lasso may type into a terminal now: filed with ask_user
+   * (never a hook's mirror of a dialog, never one answered in the terminal) by
+   * a session it can follow, undelivered, held by nobody, settled within
+   * `maxAgeMs`. Oldest settlement first.
+   */
+  pushable(maxAgeMs: number): PushableAsk[] {
+    this.sweep()
+    const now = this.now()
+    return this.db
+      .query<Row, [number, number]>(
+        `SELECT * FROM agent_asks
+         WHERE settle_seq IS NOT NULL AND delivered_ms IS NULL AND state <> 'withdrawn'
+           AND source = 'tool' AND terminal_only = 0 AND session IS NOT NULL AND session <> ''
+           AND (held_until_ms IS NULL OR held_until_ms <= ?) AND updated_ms >= ?
+         ORDER BY settle_seq`,
+      )
+      .all(now, now - maxAgeMs)
+      .filter((row) => this.settled(row))
+      .map((row) => ({
+        ask_id: row.id,
+        terminal: row.terminal,
+        session: row.session as string,
+        status: this.status(row),
+      }))
   }
 
   /** Files an ask. Under a `dedupe_key` still open for this agent, that ask is answered instead. */
@@ -486,9 +616,12 @@ export class AgentAsks {
     return this.row(id)?.quiet === 1
   }
 
+  /** The agent reads its ask; a settled one has then reached it. */
   statusOf(asker: Asker, id: string): AgentAskStatus {
     this.sweep()
-    return this.status(this.mine(asker, id))
+    const row = this.mine(asker, id)
+    if (this.owns(asker, row) && this.settled(row)) this.delivered(row.id, "read")
+    return this.status(row)
   }
 
   /** The agent's own asks, newest first; `label` keeps those that carry it, `state` those in it. */
@@ -502,14 +635,32 @@ export class AgentAsks {
   ): AgentAskStatus[] {
     this.sweep()
     const label = filter.label === undefined ? null : labelOf(filter.label)
-    return this.db
-      .query<Row, [string, number]>(
-        "SELECT * FROM agent_asks WHERE terminal = ? ORDER BY created_ms DESC, id LIMIT ?",
+    const shown = this.db
+      .query<Row, [string, string, number]>(
+        "SELECT * FROM agent_asks WHERE terminal = ? OR (session IS NOT NULL AND session = ?) ORDER BY created_ms DESC, id LIMIT ?",
       )
-      .all(asker.address, Math.min(Math.max(filter.limit ?? 50, 1), 200))
-      .map((row) => this.status(row))
-      .filter((one) => label === null || one.labels.includes(label))
-      .filter((one) => filter.state === undefined || one.state === filter.state)
+      .all(asker.address, asker.session ?? "", Math.min(Math.max(filter.limit ?? 50, 1), 200))
+      .map((row) => ({ row, status: this.status(row) }))
+      .filter((one) => label === null || one.status.labels.includes(label))
+      .filter((one) => filter.state === undefined || one.status.state === filter.state)
+    // What the agent is shown settled has reached it.
+    for (const one of shown) if (this.settled(one.row)) this.delivered(one.row.id, "read")
+    return shown.map((one) => one.status)
+  }
+
+  /**
+   * The agent's asks the person can answer now, oldest first, as the UI reads
+   * them (with their options): what the mod's `/asks` pane draws. A hook's
+   * mirror of a dialog is left out: that dialog is up in the session itself.
+   */
+  openOf(asker: Asker): AgentAskView[] {
+    this.sweep()
+    return this.db
+      .query<Row, [string, string]>(
+        "SELECT * FROM agent_asks WHERE (terminal = ? OR (session IS NOT NULL AND session = ?)) AND state = 'open' AND source = 'tool' ORDER BY created_ms, id",
+      )
+      .all(asker.address, asker.session ?? "")
+      .map((row) => this.view(row))
   }
 
   /** The agent takes its ask back: it no longer needs the answer. */
@@ -520,9 +671,9 @@ export class AgentAsks {
       const now = this.now()
       this.db
         .query(
-          "UPDATE agent_asks SET state = 'withdrawn', tell_ms = NULL, closed_ms = ?, updated_ms = ?, revision = revision + 1, settle_seq = ? WHERE id = ?",
+          "UPDATE agent_asks SET state = 'withdrawn', tell_ms = NULL, closed_ms = ?, updated_ms = ?, revision = revision + 1, settle_seq = ?, delivered_ms = ?, delivered_via = 'self' WHERE id = ?",
         )
-        .run(now, now, this.nextSeq(), id)
+        .run(now, now, this.nextSeq(), now, id)
       this.announce(id)
     }
     return this.status(this.row(id) as Row)
@@ -643,14 +794,25 @@ export class AgentAsks {
    * on the same database settles asks too, so the row is read again every
    * second whatever this one hears.
    */
-  async waitOne(id: string, ms: number, signal?: AbortSignal): Promise<AgentAskStatus | undefined> {
+  async waitOne(
+    id: string,
+    ms: number,
+    signal?: AbortSignal,
+    /** `acks`: the caller acknowledges the line (`delivered`), so it is only held for it. */
+    options: { acks?: boolean } = {},
+  ): Promise<AgentAskStatus | undefined> {
     const until = this.now() + ms
     for (;;) {
       this.sweep()
       const row = this.row(id)
       if (!row) throw new AskError("no ask has that id", 404)
       const status = this.status(row)
-      if (status.state !== "open") return status
+      if (status.state !== "open") {
+        // Asked for by its id, it is answered whoever else was handed it.
+        if (options.acks) this.hold(id, this.ackMs)
+        else this.delivered(id, "pull")
+        return status
+      }
       const left = until - this.now()
       if (left <= 0 || signal?.aborted) return undefined
       await this.changeOrTimeout(Math.min(left, 1000), signal)
@@ -683,8 +845,51 @@ export class AgentAsks {
         .filter((one) => one.state !== "withdrawn" && one.state !== "open")
         .filter((one) => label === null || one.labels.includes(label))
       const left = until - this.now()
-      if (asks.length > 0 || left <= 0 || signal?.aborted) return { cursor, asks }
+      if (asks.length > 0 || left <= 0 || signal?.aborted) {
+        // A cursor's caller acknowledges nothing: what it is handed has reached it.
+        for (const one of asks) this.delivered(one.ask_id, "pull")
+        return { cursor, asks }
+      }
       filter = { ...filter, after: cursor }
+      await this.changeOrTimeout(Math.min(left, 1000), signal)
+    }
+  }
+
+  /**
+   * The agent's asks that are settled and not yet delivered, carrying `label`
+   * when one is given, waiting up to `ms` for the first. No cursor: lasso
+   * holds what was handed over, so a caller that starts again misses nothing.
+   * Each ask returned is held for the caller until it acknowledges it
+   * (`delivered`), and handed out again when it does not. The agent is its
+   * terminal, and its session when the caller knows it (a resumed one's asks
+   * were filed from another terminal).
+   */
+  async waitUndelivered(
+    who: { terminal: string; session?: string | undefined },
+    filter: { label?: string | undefined },
+    ms: number,
+    signal?: AbortSignal,
+  ): Promise<AgentAskStatus[]> {
+    const label = filter.label === undefined ? null : labelOf(filter.label)
+    const until = this.now() + ms
+    for (;;) {
+      this.sweep()
+      const now = this.now()
+      const asks = this.db
+        .query<Row, [string, string, number]>(
+          `SELECT * FROM agent_asks
+           WHERE (terminal = ? OR (session IS NOT NULL AND session = ?))
+             AND settle_seq IS NOT NULL AND delivered_ms IS NULL AND state <> 'withdrawn'
+             AND (held_until_ms IS NULL OR held_until_ms <= ?)
+           ORDER BY settle_seq`,
+        )
+        .all(who.terminal, who.session ?? "", now)
+        .filter((row) => this.settled(row))
+        .map((row) => this.status(row))
+        .filter((one) => label === null || one.labels.includes(label))
+        .filter((one) => this.hold(one.ask_id, this.ackMs))
+      const left = until - this.now()
+      if (asks.length > 0 || left <= 0 || signal?.aborted) return asks
       await this.changeOrTimeout(Math.min(left, 1000), signal)
     }
   }
@@ -695,10 +900,30 @@ export class AgentAsks {
   }
 }
 
-/** One settled ask as one line, for a Monitor: `<ask_id> <state> <choice> <text>`. */
+/**
+ * One settled ask as one line: `<ask_id> <state> <choice> <text>`. It is what
+ * `lasso-ask-wait` prints and what lasso types into the asker's terminal, so
+ * an agent that meets both knows them for the same answer by the ask's id.
+ * Control characters go: the text is the person's, and it is typed.
+ */
 export const lineOf = (one: AgentAskStatus): string => {
-  const text = (one.text ?? "").replace(/\s+/g, " ").trim()
+  const text = (one.text ?? "")
+    // oxlint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
   return one.state === "answered"
     ? `${one.ask_id} answered ${one.choice ?? "-"} ${text}`.trimEnd()
     : `${one.ask_id} ${one.state}`
 }
+
+/** What marks a line lasso typed into a terminal as the Inbox's. */
+export const PUSH_PREFIX = "[lasso inbox]"
+
+/**
+ * The line lasso types into the asking session's terminal: its fixed mark,
+ * then the line `lasso-ask-wait` prints. It carries the ask's id, its state,
+ * and for an answer the option picked (its id and label) or the person's own
+ * words: never the question, the `why` or a label of the ask.
+ */
+export const pushLine = (one: AgentAskStatus): string => `${PUSH_PREFIX} ${lineOf(one)}`

@@ -79,7 +79,7 @@ export const turnStartOf = (records: ReadonlyArray<unknown>): TurnStart | undefi
     const channel = channelOf(text)
     if (channel) return { index: at, at: stampOf(record), channel }
     // Claude Code's own meta turns (a skill's text, a reminder) start nothing.
-    if (record.isMeta === true) continue
+    if (record.isMeta === true || record.isCompactSummary === true) continue
     if (text.trim() === "" || /^<(command-|local-command-)/.test(text.trim())) continue
     return { index: at, at: stampOf(record) }
   }

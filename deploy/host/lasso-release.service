@@ -1,0 +1,12 @@
+# Installs the release the drop folder's `current` names, verifying its
+# manifest first, then restarts lasso.service. Started by
+# lasso-release.path. The script is root's own copy, never the one in
+# the sandbox-writable tree.
+[Unit]
+Description=Install the lasso release the drop folder names
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/lasso/install-release.sh
+TimeoutStartSec=600

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { GitProjects, projectFromPath, repoName } from "../src/project-of.ts"
 
 test("worktrees group under their repository, scratch folders under scratch", () => {
-  expect(projectFromPath("/home/s/.lasso/worktrees/lasso/fix-thing-ab12/next")).toBe("lasso")
+  expect(projectFromPath("/home/s/.lasso/worktrees/lasso/fix-thing-ab12/packages")).toBe("lasso")
   expect(projectFromPath("/home/s/src/app/.claude/worktrees/try-x")).toBe("app")
   expect(projectFromPath("/home/s/src/app/.worktrees/feature")).toBe("app")
   expect(projectFromPath("/home/s/scratch/notes-1")).toBe("scratch")

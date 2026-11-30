@@ -387,7 +387,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
    * one 401. The body is handed to the bot as data, whatever it says.
    */
   async function hook(req: Request, url: URL, path: string[]): Promise<Response> {
-    // The current lasso's address of a job moved here with its key,
+    // Lasso 8's address of a job moved here with its key,
     // `/hooks/bots/<bot>/<job>`, keyed as it was: `?key=` or a bearer token.
     const legacy = path[0] === "bots" && path.length === 3
     const key = bearer(req) || (legacy ? (url.searchParams.get("key") ?? "") : "")

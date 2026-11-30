@@ -1,27 +1,37 @@
 #!/bin/sh
-# Waits for the person's answer to an agent's ask (lasso's ask_user), for
-# Claude Code's Monitor tool: it prints one line per settled ask and nothing
-# while it waits. Lasso holds each request up to 50 seconds; this asks again,
-# and rides out a lasso restart.
+# Waits for the person's answer to an agent's ask (lasso's ask_user): it prints
+# one line per settled ask and nothing while it waits. Lasso holds each request
+# up to 50 seconds; this asks again, and rides out a lasso restart.
+#
+# Lasso also types the same line into the asking agent's own terminal
+# ("[lasso inbox] <line>"), so an agent in a lasso terminal needs no wait at
+# all. Lasso records which asks have reached their agent, by either way: each
+# line is handed over once, and starting this again never loses or repeats one.
 #
 #   lasso-ask-wait <ask_id>
 #       one line once that ask is settled, then exits:
 #       <ask_id> answered <choice> <text>   (choice is "-" for their own words)
 #       <ask_id> dismissed | expired | withdrawn
-#   lasso-ask-wait --label <label> [--new]
-#   lasso-ask-wait --mine [--new]
+#   lasso-ask-wait --label <label>
+#   lasso-ask-wait --mine
 #       keeps running: one line as each of this agent's asks (with that label)
-#       is settled. It first prints those already settled, so nothing settled
-#       before it started is missed; --new skips them.
+#       is settled, starting with any settled before and not yet delivered.
+#       (--new is accepted and changes nothing: what was delivered is not
+#       printed again, and what was not is never skipped.)
 #
 # The asking agent is $HC_TERMINAL_ID; lasso is $LASSO_URL, else this machine's.
 set -u
 base=${LASSO_URL:-http://127.0.0.1:8390}
 base=${base%/}
 
+# Tells lasso a line was printed: that ask has reached its agent.
+ack() {
+  curl -sf -o /dev/null --max-time 10 --retry 2 -X POST "$base/api/agent-asks/$1/ack" || :
+}
+
 case ${1:-} in
 "" | -h | --help)
-  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
   ;;
 --label | --mine)
@@ -30,15 +40,18 @@ case ${1:-} in
     label=${2:?--label needs a label}
     shift
   fi
-  shift
-  after=0
-  [ "${1:-}" = --new ] && after=now
   terminal=${HC_TERMINAL_ID:?lasso-ask-wait --label runs in the asking agent own terminal}
+  # Only a lasso that does not keep deliveries reads the cursor.
+  after=0
   while :; do
     if out=$(curl -sf --max-time 70 -G "$base/api/agent-asks/wait" \
       --data-urlencode "terminal=$terminal" --data-urlencode "label=$label" \
-      --data-urlencode "after=$after" --data-urlencode "timeout=50"); then
-      printf '%s\n' "$out" | grep -v '^# cursor ' | grep -v '^$'
+      --data-urlencode "undelivered=1" --data-urlencode "after=$after" \
+      --data-urlencode "timeout=50"); then
+      printf '%s\n' "$out" | grep -v '^#' | grep -v '^$' | while IFS= read -r line; do
+        printf '%s\n' "$line"
+        ack "${line%% *}"
+      done
       next=$(printf '%s\n' "$out" | sed -n 's/^# cursor \([0-9][0-9]*\)$/\1/p' | tail -n 1)
       [ -n "$next" ] && after=$next
     else
@@ -49,11 +62,12 @@ case ${1:-} in
 *)
   id=$1
   while :; do
-    out=$(curl -s --max-time 70 -w '\n%{http_code}' "$base/api/agent-asks/$id/wait?timeout=50")
+    out=$(curl -s --max-time 70 -w '\n%{http_code}' "$base/api/agent-asks/$id/wait?timeout=50&ack=1")
     code=$(printf '%s' "$out" | tail -n 1)
     case $code in
     200)
       printf '%s\n' "$out" | sed '$d' | grep -v '^$'
+      ack "$id"
       exit 0
       ;;
     204) ;;

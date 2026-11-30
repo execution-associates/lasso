@@ -15,6 +15,7 @@ import {
   AttachPicker,
   PromptPaste,
 } from "./Creator.ts"
+import { OmpModelEvents, OmpModelPicker } from "./OmpModelPicker.ts"
 
 const projects = [
   { name: "lasso", path: "/w/lasso" },
@@ -89,6 +90,7 @@ const settled = <
         CreatorMessage.LoadedHarnesses({
           machine,
           models: ["@slow", "openai-codex/gpt-5.6-sol"],
+          aliases: { "@slow": "anthropic/claude-opus-5-5" },
           efforts: ["off", "low", "high", "auto"],
           presets: ["cyber", "plain"],
         }),
@@ -122,7 +124,9 @@ describe("the new-agent dialog", () => {
         ),
       )
       s.expect(HtmlLocator.role("combobox", { name: "AI agent" })).toHaveValue("omp")
-      s.expect(HtmlLocator.role("combobox", { name: "Model" })).toHaveValue("@slow")
+      // omp's Model is a dialog of its own over that machine's catalog (OmpModelPicker).
+      s.expect(HtmlLocator.role("combobox", { name: "Model" })).toBeAbsent()
+      s.childEmit(OmpModelPicker, "omp-model", OmpModelEvents.Chose({ value: "@slow" }))
       s.expect(HtmlLocator.role("combobox", { name: "Thinking effort" })).toHaveValue("high")
       // No model profile for omp: it brings its own providers.
       s.expect(HtmlLocator.role("combobox", { name: "Model profile" })).toBeAbsent()
@@ -434,6 +438,16 @@ describe("the prompt's paste", () => {
       s.mounted(PromptPaste, { state: "failed", text: "file too large", start: 0, end: 0 })
         .expect(HtmlLocator.role("status"))
         .toHaveText("Could not paste it: file too large")
+    }),
+  )
+})
+
+describe("a refused Create", () => {
+  it.effect("says why beside the button", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(Creator, { ...props, refused: "lasso did not answer" })
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      s.expect(Locator.text("Could not start it: lasso did not answer")).toExist()
     }),
   )
 })

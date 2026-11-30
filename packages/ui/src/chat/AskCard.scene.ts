@@ -81,6 +81,15 @@ describe("AskCard", () => {
           other: "Thursday instead",
         })
         s.resolve(AnswerAsk, AskCardMessage.FailedAnswerAsk({ reason: "refused" }))
+          // Cmd+Enter sends it as well as the form's Enter.
+          .fire(line, "keydown", { key: "Enter", metaKey: true })
+          .keepPending(AnswerAsk)
+        assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+          id: "a1",
+          choice: null,
+          other: "Thursday instead",
+        })
+        s.resolve(AnswerAsk, AskCardMessage.FailedAnswerAsk({ reason: "refused" }))
         const closed = yield* scene(ask("a2", 1, { allow_other: false }))
         closed.expect(line).toBeAbsent()
       }),

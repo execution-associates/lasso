@@ -1,6 +1,5 @@
-// The programs an agent can run: Claude Code, and Oh My Pi (omp), launched as
-// the current lasso launches them (its harness.go, ompmodels.go, ompplan.go).
-// Agents only: bots are Claude Code.
+// The programs an agent can run: Claude Code, and Oh My Pi (omp). Agents only:
+// bots are Claude Code.
 
 export type HarnessId = "claude" | "omp"
 
@@ -262,8 +261,23 @@ plan:
   defaultOnStartup: true
 `
 
+/**
+ * What an agent with no mod is told about asking the person: the command
+ * (`scripts/lasso-ask`, on its PATH where lasso is installed) and how the
+ * answer comes back (ask-delivery.ts). Claude Code has the mod's note instead.
+ */
+export const askCommandNote = [
+  "# Asking the person (lasso's Inbox)",
+  "When something needs the person's judgement (a decision, an approval, a choice between real options, anything you would otherwise stop and wait in the terminal for), ask through lasso instead of waiting. Run this in a shell:",
+  '  lasso-ask "<one clear question>" --why "<short context>" --option "<the answer you would pick>" --option "<another>" --label <tag>',
+  "It prints the ask's id and returns at once: go on with other work. When they answer, lasso types one line into this terminal, as a message to you: `[lasso inbox] <ask_id> answered <choice> <text>` (choice `-` when they wrote their own words), or `[lasso inbox] <ask_id> dismissed` / `expired`. Act on it once; a line for an ask you have already acted on is a repeat. Dismissed means no.",
+  "Before you end a turn that leaves a decision or a go-ahead with the person, file it as an ask. `lasso-ask withdraw <ask_id>` takes one back when they answered some other way; `lasso-ask --help` has the rest. Never put secrets in an ask.",
+].join("\n")
+
 export interface OmpLaunch {
   readonly prompt: string
+  /** Appended to omp's system prompt (--append-system-prompt): what lasso tells an agent it runs. */
+  readonly note?: string | undefined
   readonly model?: string | undefined
   readonly effort?: string | undefined
   readonly advisor?: boolean | undefined
@@ -274,9 +288,9 @@ export interface OmpLaunch {
 }
 
 /**
- * omp's argv for an agent, as the current lasso builds it: --yolo (omp's
+ * omp's argv for an agent: --yolo (omp's
  * skip-permissions; lasso's worktrees are isolated already), the overlay
- * first, then the model, thinking and advisor, and the prompt after "--" so
+ * first, then the model, thinking, advisor and lasso's note, and the prompt after "--" so
  * no value-taking flag swallows it.
  */
 /**
@@ -328,7 +342,48 @@ export const ompArgv = (launch: OmpLaunch): ReadonlyArray<string> => {
   const effort = launch.effort?.trim()
   if (effort) argv.push("--thinking", effort)
   if (launch.advisor) argv.push("--advisor")
+  if (launch.note) argv.push("--append-system-prompt", launch.note)
   if (launch.extra) argv.push(...launch.extra)
   if (launch.prompt !== "") argv.push("--", launch.prompt)
   return argv
+}
+
+/** One model omp can run on a machine, as the new-agent dialog lists it. */
+export interface OmpCatalogModel {
+  /** What `omp --model` takes. */
+  readonly selector: string
+  readonly name: string
+  readonly provider: string
+  /** Tokens; 0 when omp does not say. */
+  readonly contextWindow: number
+}
+
+/**
+ * `omp models --json` ({"models": […]}) as the dialog's rows: the chat models
+ * that have a selector, in omp's own order (grouped by provider). Throws when
+ * what omp printed is not that.
+ */
+export const parseOmpCatalog = (text: string): ReadonlyArray<OmpCatalogModel> => {
+  let doc: unknown
+  try {
+    doc = JSON.parse(text)
+  } catch {
+    throw new Error("omp models --json did not print JSON (is this omp too old for --json?)")
+  }
+  const models = (doc as { readonly models?: unknown } | null)?.models
+  if (!Array.isArray(models)) throw new Error("omp models --json listed no models")
+  const textOf = (value: unknown) => (typeof value === "string" ? value : "")
+  return models.flatMap((one: Record<string, unknown> | null) => {
+    const selector = textOf(one?.selector)
+    const kind = textOf(one?.kind)
+    if (selector === "" || (kind !== "" && kind !== "chat")) return []
+    return [
+      {
+        selector,
+        name: textOf(one?.name),
+        provider: textOf(one?.provider),
+        contextWindow: typeof one?.contextWindow === "number" ? one.contextWindow : 0,
+      },
+    ]
+  })
 }

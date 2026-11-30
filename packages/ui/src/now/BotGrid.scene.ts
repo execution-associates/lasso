@@ -120,7 +120,7 @@ describe("Now's bots", () => {
         s.all(tiles).map((one) => one.attrs?.title),
         ["jessica · asks 2", "eba · idle", "flaco · working", "ledger · down", "fitty · stopped"],
       )
-      s.expect(tile("jessica · asks 2")).toHaveAttribute("href", "/bot/jessica/threads")
+      s.expect(tile("jessica · asks 2")).toHaveAttribute("href", "/bot/jessica")
       s.expect(Locator.inside(tile("ledger · down"), Locator.attr("data-kind", "error"))).toExist()
       s.expect(
         Locator.inside(tile("flaco · working"), Locator.attr("data-kind", "working")),

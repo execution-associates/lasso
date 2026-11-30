@@ -3,8 +3,7 @@
 // family (28px, none taller than their header), controls in a row keep 8px
 // apart, a row's ⋯ keeps 8px from its time or badge, no text sits within
 // 12px of its panel's or card's edge, nothing scrolls sideways, and a
-// terminal never runs past the viewport. The prototype's smoke test
-// (prototype/scripts/smoke.ts) holds the same rules for the mock.
+// terminal never runs past the viewport.
 //
 //   bun scripts/layout.ts [--base http://127.0.0.1:8290] [--sizes 1440x900,1000x800,400x860] /path …
 // Exits 1 with the problems when there are any.

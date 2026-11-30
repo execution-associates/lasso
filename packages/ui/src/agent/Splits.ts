@@ -186,7 +186,7 @@ export const AgentWork = (h: Html.H<AppMessage>, model: AppModel, terminal: Term
     viewOf(model, terminal) === "chat"
       ? ChatOrLoading(h, model, terminal)
       : Screen(h, model, terminal)
-  const workClass = "work relative flex min-h-0 flex-1"
+  const workClass = "work relative flex min-h-0 min-w-0 flex-1"
   if (kids.length === 0) {
     return h.div
       .class(workClass)
@@ -195,7 +195,7 @@ export const AgentWork = (h: Html.H<AppMessage>, model: AppModel, terminal: Term
   // A phone shows one pane, and a switch between them.
   if (model.narrow) {
     const pane = Math.min(arrangement.pane, kids.length)
-    return h.div.class("work work-phone relative flex min-h-0 flex-1 flex-col").children(
+    return h.div.class("work work-phone relative flex min-h-0 min-w-0 flex-1 flex-col").children(
       h.nav
         .class("pane-switch flex flex-none overflow-x-auto border-b border-line bg-surface-deep")
         .attr("aria-label", "Terminals")
