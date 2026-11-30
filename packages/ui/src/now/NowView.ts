@@ -1,6 +1,9 @@
-import type { View } from "@effect/ui"
+import { Mount, type View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import type { Terminal } from "@lasso/protocol"
+import EmblaCarousel from "embla-carousel"
+import { WheelGesturesPlugin } from "embla-carousel-wheel-gestures"
+import { Effect, Stream } from "effect"
 import {
   attention,
   finished,
@@ -221,6 +224,35 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
 }
 
 /**
+ * Now's cards on a phone, on the Embla carousel the Inbox uses: a swipe moves
+ * one card and wraps at either end, so back from the oldest is the newest.
+ * Wider than a phone Embla stands down and the cards are a grid. It watches
+ * its slides, so a card answered away re-measures the strip, and a card j/k
+ * focuses is scrolled to.
+ */
+export const NowReel = Mount.makeStream("NowReel", {}, (node: HTMLElement) =>
+  Stream.callback<never>(
+    Effect.fnUntraced(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          EmblaCarousel(
+            node,
+            {
+              active: false,
+              breakpoints: { "(max-width: 859.98px)": { active: true } },
+              duration: 20,
+              loop: true,
+            },
+            [WheelGesturesPlugin()],
+          ),
+        ),
+        (one) => Effect.sync(() => one.destroy()),
+      )
+    }),
+  ),
+)
+
+/**
  * Home: one sentence that counts what needs the person, the cards
  * themselves (oldest first), then what is working, the bots, what finished a
  * turn since they looked, what is quiet, and what is done: agents marked done
@@ -300,18 +332,24 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
     h.div.class("now flex w-full max-w-page min-w-0 flex-col gap-4 px-page pt-4 pb-6").children(
       loading &&
         Skeleton(h, { label: "Loading the agents…", rows: 4, row: "card", key: "loading" }),
+      // On a phone the cards are a carousel (NowReel): one at a time, swiped sideways, wrapping at either end.
       count > 0 &&
-        h.section
-          .class("cards grid grid-cols-1 items-start gap-3 lg:grid-cols-2")
-          .attr("aria-label", "Needs you")
+        h.div
+          .class("max-md:now-reel")
+          .onMount(NowReel())
           .children(
-            blocked.map((one, index) =>
-              one.kind === "agent"
-                ? AgentCard(h, model, one.terminal, index === focus, index)
-                : one.kind === "bot"
-                  ? BotDownCard(h, model, one.bot, index === focus, index)
-                  : AskCard(h, model, one.ask, true, index === focus, index),
-            ),
+            h.section
+              .class("cards grid grid-cols-1 items-start gap-3 lg:grid-cols-2")
+              .attr("aria-label", "Needs you")
+              .children(
+                blocked.map((one, index) =>
+                  one.kind === "agent"
+                    ? AgentCard(h, model, one.terminal, index === focus, index)
+                    : one.kind === "bot"
+                      ? BotDownCard(h, model, one.bot, index === focus, index)
+                      : AskCard(h, model, one.ask, true, index === focus, index),
+                ),
+              ),
           ),
       // What is working now, then the bots, then what is done and quiet.
       busy.length > 0 &&

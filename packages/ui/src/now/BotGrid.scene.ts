@@ -1,4 +1,5 @@
 import { Component } from "@effect/ui"
+import { NowReel } from "./NowView.ts"
 import { AnswerPastes } from "./answerFiles.ts"
 import { Menu, MenuEvents } from "@effect/ui-kit"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
@@ -93,6 +94,7 @@ const scene = (loaded: ReadonlyArray<Bot> | null, asks: ReadonlyArray<Ask> = [])
         s.resolve(command, Component.noop)
     s.expectMount(PaintChrome({ color: "#1b0a2c", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
+    if (loaded !== null) s.expectMount(NowReel({}))
     s.subscription('fleet:"live"', AppMessage.ChangedFleet({ fleet }))
     return s
   })

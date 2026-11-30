@@ -1,4 +1,5 @@
 import { Html } from "@effect/ui/html"
+import type { View } from "@effect/ui"
 import type { Bot, Terminal } from "@lasso/protocol"
 import { askerOf, type Ask } from "../domain/chat.ts"
 import { asksTrust, idOf, permissionOf, projectOf, questionsOf, titleOf } from "../domain/fleet.ts"
@@ -30,6 +31,14 @@ export const cardRefs = Array.from({ length: 12 }, (_, index) =>
 
 /** Keeps a key inside the control it was pressed on: Enter on a chip presses the chip, not the card. */
 const stay = () => undefined
+
+/**
+ * What a card says, between its head and its answers. In Now's carousel on a
+ * phone the card has a height cap and this part scrolls inside it, so
+ * the answers stay in reach however long the question is.
+ */
+const Body = (h: Html.H<AppMessage>, ...kids: View.Children<AppMessage, never>) =>
+  h.div.class("card-body flex min-w-0 flex-col gap-2").children(kids)
 
 /** The card element: focusable, so j/k and Enter work on it. */
 const CardShell = (h: Html.H<AppMessage>, index: number | null, open: AppMessage | null) => {
@@ -271,11 +280,14 @@ export const AgentCard = (
           : {}),
       }),
       questions.length > 0
-        ? Questions(h, model, terminal, focused)
+        ? Body(h, Questions(h, model, terminal, focused))
         : trust
           ? [
-              CardTitle(h, "Trust this folder?"),
-              Code(h, model, `card:${id}`, terminal.cwd ?? ""),
+              Body(
+                h,
+                CardTitle(h, "Trust this folder?"),
+                Code(h, model, `card:${id}`, terminal.cwd ?? ""),
+              ),
               CardActions(
                 h,
                 Chip(h, {
@@ -292,8 +304,11 @@ export const AgentCard = (
               ),
             ]
           : [
-              CardTitle(h, "Allow this command?"),
-              Code(h, model, `card:${id}`, (permission ?? "").replace(/^Bash\((.*)\)$/s, "$1")),
+              Body(
+                h,
+                CardTitle(h, "Allow this command?"),
+                Code(h, model, `card:${id}`, (permission ?? "").replace(/^Bash\((.*)\)$/s, "$1")),
+              ),
               CardActions(
                 h,
                 Chip(h, {
@@ -381,24 +396,27 @@ export const AskCard = (
         age: elapsed(model.now - Date.parse(ask.created_at)),
       }),
       AskLabels(h, ask),
-      // The question is the way to whoever asked it, as the name above it is: on Now and in the Inbox.
-      CardTitle(
+      Body(
         h,
-        linked && link !== null
-          ? h.a
-              .class("card-title-link text-inherit no-underline hover:text-accent")
-              .attr("href", link)
-              .attr("title", `Open ${who}`)
-              .children(ask.question)
-          : ask.question,
-      ),
-      ask.why ? CardProse(h, ask.why) : false,
-      ask.permission ? Code(h, model, `ask:${ask.id}`, ask.permission.input_preview) : false,
-      terminalOnly &&
-        CardDetail(
+        // The question is the way to whoever asked it, as the name above it is: on Now and in the Inbox.
+        CardTitle(
           h,
-          "Answer it in the agent's own terminal: this session is not one lasso can type into.",
+          linked && link !== null
+            ? h.a
+                .class("card-title-link text-inherit no-underline hover:text-accent")
+                .attr("href", link)
+                .attr("title", `Open ${who}`)
+                .children(ask.question)
+            : ask.question,
         ),
+        ask.why ? CardProse(h, ask.why) : false,
+        ask.permission ? Code(h, model, `ask:${ask.id}`, ask.permission.input_preview) : false,
+        terminalOnly &&
+          CardDetail(
+            h,
+            "Answer it in the agent's own terminal: this session is not one lasso can type into.",
+          ),
+      ),
       CardActions(
         h,
         ...(terminalOnly ? [] : ask.options).map((option, index) => {
