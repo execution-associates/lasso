@@ -16,7 +16,7 @@ import { Counts, DiffTable } from "./Chat.ts"
 import { ModPanes } from "./ModPanes.ts"
 import { AgentWork } from "./Splits.ts"
 import { FilesFace } from "../files/FilesFace.ts"
-import { RightSidebar } from "../shell/RightSidebar.ts"
+import { agentTabOf, pageOpen, RightSidebar } from "../shell/RightSidebar.ts"
 import { agentAsks } from "../domain/agentAsks.ts"
 import { closedMs, closedWords, undoable } from "../domain/chat.ts"
 import { ago } from "../domain/time.ts"
@@ -223,12 +223,12 @@ export const AgentView = (
   const chosen = model.splits[id]?.orientation
   const beside = chosen === undefined ? model.atLeast1024 : chosen === "beside"
   // The sidebar on screen: a phone's only while asked for, a desktop's as kept.
-  const shownSidebar = model.narrow ? model.sidebarPhone : model.sidebar.open
+  const shownSidebar = model.narrow ? model.sidebarPhone : pageOpen(model, id)
   // What of the header's group folds into its ⋯ at this width.
   const folded = agentOverflow(model, terminal)
   // Its asks waiting on the person: the header's count, which opens them in the sidebar.
   const asking = agentAsks(shownWorld(model), terminal).open.length
-  const onAsks = shownSidebar && model.sidebar.agentTab === "asks"
+  const onAsks = shownSidebar && agentTabOf(model, id) === "asks"
   return h.div.class("view view-work view-agent ground flex h-full min-h-0 flex-col").children(
     Bar(h, {
       title: titleOf(terminal),
@@ -355,11 +355,7 @@ export const AgentView = (
     // The work, and the right sidebar beside it (over it on a tablet, the whole screen on a phone).
     h.div
       .class("agent-body relative flex min-h-0 flex-1")
-      .children(
-        AgentWork(h, model, terminal),
-        (model.narrow ? model.sidebarPhone : model.sidebar.open) &&
-          AgentSidebar(h, model, terminal),
-      ),
+      .children(AgentWork(h, model, terminal), shownSidebar && AgentSidebar(h, model, terminal)),
   )
 }
 
@@ -374,23 +370,20 @@ const AgentSidebar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal
       ? childrenOf(model.world, terminal.address).find((kid) => kid.address === focused)
       : undefined
   const at = pane ?? terminal
-  const ask = model.openAsk
+  const id = idOf(terminal)
+  // The file its Files show: one an agent asked to show (open_file) or the person opened.
+  const file = model.sidebars[id]?.file ?? null
+  const kept = agentTabOf(model, id)
   // Changes: the agent's folder's, its count on the tab; only where there is a repository.
   const changed = model.world.changes[terminal.address]
   const count = changed?.files.length ?? 0
   const asks = agentAsks(shownWorld(model), terminal)
   const tab =
-    model.sidebar.agentTab === "asks"
+    kept === "asks"
       ? "asks"
-      : model.sidebar.agentTab === "changes" && changed?.repository !== false
+      : kept === "changes" && changed?.repository !== false
         ? "changes"
         : "files"
-  // A file an agent asked to show is this page's when it came from this agent or its panes.
-  const mine =
-    ask !== null &&
-    (ask.terminal === null ||
-      ask.terminal === terminal.address ||
-      childrenOf(model.world, terminal.address).some((kid) => kid.address === ask.terminal))
   return RightSidebar(h, {
     label: `${titleOf(terminal)}'s sidebar`,
     tabs: [
@@ -436,10 +429,12 @@ const AgentSidebar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal
                 props: {
                   host: machineOf(at.address) ?? null,
                   root: at.cwd,
-                  request:
-                    mine && ask !== null ? { seq: ask.seq, path: ask.path, line: ask.line } : null,
+                  request: file,
                 },
-                onEmit: { OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }) },
+                onEmit: {
+                  OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }),
+                  Showed: ({ path }) => AppMessage.ShowedSidebarFile({ id, path }),
+                },
               }),
   })
 }

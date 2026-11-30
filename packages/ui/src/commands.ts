@@ -718,8 +718,14 @@ export const agentOrderKey = "lasso.agent-order"
 const SidebarPatch = Schema.Struct({
   open: Schema.optionalKey(Schema.Boolean),
   width: Schema.optionalKey(Schema.Number),
-  agentTab: Schema.optionalKey(Schema.Literals(["files", "changes", "asks"])),
-  botTab: Schema.optionalKey(Schema.Literals(["threads", "files"])),
+})
+
+const PageSidebarKept = Schema.Struct({
+  open: Schema.optionalKey(Schema.Boolean),
+  tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes", "asks"])),
+  file: Schema.optionalKey(
+    Schema.Struct({ path: Schema.String, line: Schema.optionalKey(Schema.Number) }),
+  ),
 })
 
 const UiState = Schema.Struct({
@@ -729,6 +735,7 @@ const UiState = Schema.Struct({
     Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
   ),
   sidebar: Schema.optionalKey(SidebarPatch),
+  sidebars: Schema.optionalKey(Schema.Record(Schema.String, PageSidebarKept)),
 })
 const decodeUiState = Schema.decodeUnknownSync(UiState)
 
@@ -744,6 +751,7 @@ export const LoadUiState = Command.make("app/LoadUiState", {}, () =>
         agentOrder: state.agentOrder ?? null,
         agentView: state.agentView ?? {},
         ...(state.sidebar ? { sidebar: state.sidebar } : {}),
+        ...(state.sidebars ? { sidebars: state.sidebars } : {}),
       })
     } catch {
       return Component.noop
@@ -769,7 +777,30 @@ export const SaveUiState = Command.make(
     }),
 )
 
-/** The right sidebar as it now is: open, its width, each kind's last tab. */
+/** One page's own sidebar (an agent's by its id, a bot's by `bot:<name>`): the fields that changed. */
+export const SavePageSidebar = Command.make(
+  "app/SavePageSidebar",
+  {
+    args: {
+      page: Schema.String,
+      change: Schema.Struct({
+        open: Schema.optionalKey(Schema.Boolean),
+        tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes", "asks"])),
+        /** The file its Files show; null when they are back on the tree. */
+        file: Schema.optionalKey(
+          Schema.NullOr(Schema.Struct({ path: Schema.String, line: Schema.NullOr(Schema.Number) })),
+        ),
+      }),
+    },
+  },
+  ({ page, change }) =>
+    Effect.promise(async () => {
+      const answer = await request("PATCH", "/api/ui-state", { sidebars: { [page]: change } })
+      return AppMessage.SavedSidebar({ ok: answer.ok })
+    }),
+)
+
+/** The shared sidebar: its width, and what a page that kept nothing starts from. */
 export const SaveSidebar = Command.make(
   "app/SaveSidebar",
   { args: { sidebar: SidebarPatch } },

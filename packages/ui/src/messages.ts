@@ -130,9 +130,20 @@ export const AppMessage = UiSchema.TaggedEnum({
       Schema.Struct({
         open: Schema.optionalKey(Schema.Boolean),
         width: Schema.optionalKey(Schema.Number),
-        agentTab: Schema.optionalKey(Schema.Literals(["files", "changes", "asks"])),
-        botTab: Schema.optionalKey(Schema.Literals(["threads", "files"])),
       }),
+    ),
+    /** Each page's own sidebar as lasso keeps it, by agent id or `bot:<name>`. */
+    sidebars: Schema.optionalKey(
+      Schema.Record(
+        Schema.String,
+        Schema.Struct({
+          open: Schema.optionalKey(Schema.Boolean),
+          tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes", "asks"])),
+          file: Schema.optionalKey(
+            Schema.Struct({ path: Schema.String, line: Schema.optionalKey(Schema.Number) }),
+          ),
+        }),
+      ),
     ),
   },
   TickedUiState: {},
@@ -152,6 +163,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ResetSidebarWidth: {},
   NudgedSidebar: { by: Schema.Number },
   SavedSidebar: { ok: Schema.Boolean },
+  /** The person opened a file in an agent's Files (or went back to its tree: null). */
+  ShowedSidebarFile: { id: Schema.String, path: Schema.NullOr(Schema.String) },
   /** An agent asked to show the person a file (open_file). */
   AskedOpenFile: {
     seq: Schema.Number,
