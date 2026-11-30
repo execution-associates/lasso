@@ -2,7 +2,15 @@ import { Command, Component, Mount, Router, Subscription } from "@effect/ui"
 import { addFiles, AnswerPastes, dropFile, resolveFiles } from "./now/answerFiles.ts"
 import { ChatFont, chatSpec, chatVars, TerminalFont, terminalSpec } from "./domain/text.ts"
 import { PaintChrome } from "./shell/chrome.ts"
-import { clampWidth, initialSidebar, sidebarWidth } from "./shell/RightSidebar.ts"
+import {
+  botPage,
+  botTabOf,
+  clampWidth,
+  initialSidebar,
+  pageOpen,
+  type PageSidebar,
+  sidebarWidth,
+} from "./shell/RightSidebar.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import { inboxTag, type Terminal, themeJsonSchema, themeSchemaPath } from "@lasso/protocol"
@@ -67,6 +75,7 @@ import {
   SaveAgentDefaults,
   SaveAgentView,
   SaveSidebar,
+  SavePageSidebar,
   openFileAsks,
   CopyText,
 } from "./commands.ts"
@@ -340,6 +349,40 @@ const agentOnScreen = (model: AppModel): Terminal | undefined => {
   const place = placeOf(model.route)
   return place.kind === "agent" ? agentById(model.world, place.id) : undefined
 }
+
+/** The page on screen that has a right sidebar of its own: an agent's id, a bot's `bot:<name>`. */
+const sidebarPage = (model: AppModel): string | undefined => {
+  const place = placeOf(model.route)
+  return place.kind === "agent" ? place.id : place.kind === "bot" ? botPage(place.name) : undefined
+}
+
+/** A page's own sidebar with a change made to it; no other page's moves. */
+const withPageSidebar = (model: AppModel, page: string, change: PageSidebar): AppModel => ({
+  ...model,
+  sidebars: { ...model.sidebars, [page]: { ...model.sidebars[page], ...change } },
+  sidebarSaving: true,
+})
+
+/** That change, kept by lasso for that page. */
+const savePageSidebar = (page: string, change: PageSidebar) => {
+  const { file, ...rest } = change
+  return SavePageSidebar.make({
+    page,
+    change: {
+      ...rest,
+      ...(file === undefined
+        ? {}
+        : { file: file === null ? null : { path: file.path, line: file.line } }),
+    },
+  })
+}
+
+/** A file for a page's Files to show: a sequence number newer than the page's last. */
+const fileFor = (model: AppModel, page: string, path: string, line: number | null) => ({
+  seq: Math.max(Date.now(), (model.sidebars[page]?.file?.seq ?? 0) + 1),
+  path,
+  line,
+})
 
 /** Where a waiting thing is answered: its agent, its bot's chat, or the bot that is down. */
 const waitingRoute = (one: Waiting): AppRoute =>
@@ -680,10 +723,10 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   chatFiles: {},
   agentViewSaving: {},
   sidebar: initialSidebar,
+  sidebars: {},
   sidebarDrag: false,
   sidebarPhone: false,
   sidebarSaving: false,
-  openAsk: null,
   chatAway: {},
   chatImage: null,
   files: {},
@@ -760,13 +803,9 @@ export const App = Html.component({
     const first = placeOf($.props.route)
     const fromChanges = first.kind === "agent" && first.tab === "changes"
     const plain = initialModel($.props.route, $.props.now)
+    const onChanges = { open: true, tab: "changes" as const }
     const initial = fromChanges
-      ? {
-          ...plain,
-          sidebar: { ...plain.sidebar, open: true, agentTab: "changes" as const },
-          sidebarPhone: true,
-          sidebarSaving: true,
-        }
+      ? { ...withPageSidebar(plain, first.id, onChanges), sidebarPhone: true }
       : plain
     const start = $.set(initial)
       .run(LoadSeen.make({ marks: 0 }))
@@ -784,9 +823,7 @@ export const App = Html.component({
     const drawn = draw ? start.run(draw) : start
     const tag = $.props.route._tag
     if (fromChanges) {
-      return drawn
-        .run(SaveSidebar.make({ sidebar: { open: true, agentTab: "changes" } }))
-        .run(replace(agentRoute(first.id)))
+      return drawn.run(savePageSidebar(first.id, onChanges)).run(replace(agentRoute(first.id)))
     }
     // A page opened on a done agent reads its kept session at once.
     if (first.kind === "parked") {
@@ -1164,13 +1201,12 @@ export const App = Html.component({
         }
         // The Changes view moved into the right sidebar: an old link opens it there.
         if (place.kind === "agent" && place.tab === "changes") {
+          const onChanges = { open: true, tab: "changes" as const }
           return $.set({
-            ...model,
-            sidebar: { ...model.sidebar, open: true, agentTab: "changes" },
+            ...withPageSidebar(model, place.id, onChanges),
             sidebarPhone: model.narrow,
-            sidebarSaving: true,
           })
-            .run(SaveSidebar.make({ sidebar: { open: true, agentTab: "changes" } }))
+            .run(savePageSidebar(place.id, onChanges))
             .run(replace(agentRoute(place.id)))
         }
         if (place.kind === "agent") {
@@ -1926,9 +1962,24 @@ export const App = Html.component({
               : {
                   open: message.sidebar.open ?? model.sidebar.open,
                   width: message.sidebar.width ?? model.sidebar.width,
-                  agentTab: message.sidebar.agentTab ?? model.sidebar.agentTab,
-                  botTab: message.sidebar.botTab ?? model.sidebar.botTab,
                 },
+          // Each page's own, read once as well; one changed here before the read stays as changed.
+          sidebars: model.uiStateRead
+            ? model.sidebars
+            : {
+                ...Object.fromEntries(
+                  Object.entries(message.sidebars ?? {}).map(([page, kept]) => {
+                    const { file, ...rest } = kept
+                    return [
+                      page,
+                      file === undefined
+                        ? rest
+                        : { ...rest, file: { seq: 1, path: file.path, line: file.line ?? null } },
+                    ] as const
+                  }),
+                ),
+                ...model.sidebars,
+              },
         }
         // A bot opened with no tab before the kept state came: now it moves to its kept view.
         return model.route._tag === "Bot"
@@ -2243,45 +2294,55 @@ export const App = Html.component({
       case "ToggledSidebar": {
         // A phone's sheet comes and goes with the page; a desktop's open state is kept.
         if (model.narrow) return $.set({ ...model, sidebarPhone: !model.sidebarPhone })
-        const sidebar = { ...model.sidebar, open: !model.sidebar.open }
-        return $.set({ ...model, sidebar, sidebarSaving: true }).run(
-          SaveSidebar.make({ sidebar: { open: sidebar.open } }),
-        )
+        // The page's own: another agent's, or a bot's, stays as it was left.
+        const page = sidebarPage(model)
+        if (page === undefined) return model
+        const change = { open: !pageOpen(model, page) }
+        return $.set(withPageSidebar(model, page, change)).run(savePageSidebar(page, change))
       }
       case "PickedSidebarTab": {
         const tab = message.tab
-        const kept =
-          message.kind === "bot"
-            ? { botTab: tab === "threads" ? ("threads" as const) : ("files" as const) }
-            : {
-                agentTab:
-                  tab === "changes" || tab === "asks"
-                    ? tab
-                    : ("files" as "files" | "changes" | "asks"),
-              }
-        const sidebar = { ...model.sidebar, open: true, ...kept }
+        const page = sidebarPage(model)
+        if (page === undefined) return model
+        const change = {
+          open: true,
+          tab:
+            message.kind === "bot"
+              ? tab === "threads"
+                ? ("threads" as const)
+                : ("files" as const)
+              : tab === "changes" || tab === "asks"
+                ? tab
+                : ("files" as const),
+        }
         return $.set({
-          ...model,
-          sidebar,
+          ...withPageSidebar(model, page, change),
           sidebarPhone: model.narrow ? true : model.sidebarPhone,
-          sidebarSaving: true,
-        }).run(SaveSidebar.make({ sidebar: { open: true, ...kept } }))
+        }).run(savePageSidebar(page, change))
       }
       // A changed file's diff's "Open in Files": the file itself, in Files beside it.
       case "OpenedChangeInFiles": {
-        const sidebar = { ...model.sidebar, open: true, agentTab: "files" as const }
-        return $.set({
-          ...model,
-          sidebar,
-          sidebarSaving: true,
-          openAsk: {
-            seq: -Date.now(),
-            path: message.path,
-            host: null,
-            line: null,
-            terminal: null,
-          },
-        }).run(SaveSidebar.make({ sidebar: { open: true, agentTab: "files" } }))
+        const page = sidebarPage(model)
+        if (page === undefined) return model
+        const change = {
+          open: true,
+          tab: "files" as const,
+          file: fileFor(model, page, message.path, null),
+        }
+        return $.set(withPageSidebar(model, page, change)).run(savePageSidebar(page, change))
+      }
+      // A file the person opened in an agent's Files, or its tree again: that agent's to keep.
+      case "ShowedSidebarFile": {
+        const had = model.sidebars[message.id]?.file ?? null
+        if ((had?.path ?? null) === message.path) return model
+        // The sequence number stays: the Files that told of it have it open already.
+        const change = {
+          file:
+            message.path === null ? null : { seq: had?.seq ?? 1, path: message.path, line: null },
+        }
+        return $.set(withPageSidebar(model, message.id, change)).run(
+          savePageSidebar(message.id, change),
+        )
       }
       case "StartedSidebarDrag":
         return $.set({ ...model, sidebarDrag: true })
@@ -2309,41 +2370,41 @@ export const App = Html.component({
       }
       case "SavedSidebar":
         return $.set({ ...model, sidebarSaving: false })
-      // An agent's open_file: its Files show it on the page showing that agent;
-      // anywhere else a notice offers to go there (the page is never taken away).
+      // An agent's open_file: that agent's own sidebar opens on Files with the file,
+      // whatever page is on screen; no other agent's sidebar moves. Away from its
+      // page a notice offers to go there (the page is never taken away).
       case "AskedOpenFile": {
-        const ask = {
-          seq: message.seq,
-          path: message.path,
-          host: message.host,
-          line: message.line,
-          terminal: message.terminal,
-        }
         const place = placeOf(model.route)
         const here = place.kind === "agent" ? agentById(world, place.id) : undefined
-        const shownHere =
-          here !== undefined &&
-          (message.terminal === null ||
-            message.terminal === here.address ||
-            parentOf(world.terminals.find((one) => one.address === message.terminal) ?? here) ===
-              here.address)
-        const opened = {
-          ...model,
-          openAsk: ask,
-          sidebar: { ...model.sidebar, open: true, agentTab: "files" as const },
-          sidebarPhone: model.narrow ? shownHere : model.sidebarPhone,
-        }
-        if (shownHere) return $.set(opened)
         const from =
           message.terminal === null
             ? undefined
             : world.terminals.find((one) => one.address === message.terminal)
+        // Its agent: the terminal itself, or the agent a split's pane belongs to.
+        const parent = from === undefined ? undefined : parentOf(from)
+        const owner =
+          message.terminal === null
+            ? here
+            : parent === undefined
+              ? from
+              : (world.terminals.find((one) => one.address === parent) ?? from)
         const name = message.path.slice(message.path.lastIndexOf("/") + 1)
-        return $.set(
-          notice(opened, from ? `${titleOf(from)} opened ${name}` : `An agent opened ${name}`, {
-            open: from ? idOf(from) : null,
-          }),
-        )
+        if (owner === undefined) {
+          return $.set(notice(model, `An agent opened ${name}`, { open: null }))
+        }
+        const page = idOf(owner)
+        const change = {
+          open: true,
+          tab: "files" as const,
+          file: fileFor(model, page, message.path, message.line),
+        }
+        const opened = withPageSidebar(model, page, change)
+        const save = savePageSidebar(page, change)
+        return here !== undefined && here.address === owner.address
+          ? $.set({ ...opened, sidebarPhone: model.narrow ? true : model.sidebarPhone }).run(save)
+          : $.set(notice(opened, `${titleOf(from ?? owner)} opened ${name}`, { open: page })).run(
+              save,
+            )
       }
       case "SavedAgentView": {
         const { [message.id]: _, ...rest } = model.agentViewSaving
@@ -3464,10 +3525,10 @@ export const App = Html.component({
                 return terminal ? (model.remote[terminal.address] ?? null) : null
               })(),
               // Its sidebar (Threads, Files): a phone's sheet while asked for, a desktop's as kept.
-              threadsOpen: model.narrow ? model.sidebarPhone : model.sidebar.open,
+              threadsOpen: model.narrow ? model.sidebarPhone : pageOpen(model, botPage(bot.name)),
               sidebarWidth: model.sidebar.width,
               sidebarDrag: model.sidebarDrag,
-              sidebarTab: model.sidebar.botTab,
+              sidebarTab: botTabOf(model, botPage(bot.name)),
               now: model.now,
               profiles: Object.keys(world.models?.profiles ?? {}),
               painting: xtermTheme(theme, model.appearance.text),

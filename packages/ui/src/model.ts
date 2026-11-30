@@ -135,29 +135,40 @@ export const AppModel = Schema.Struct({
   chatFiles: Schema.Record(Schema.String, Schema.Array(ChatFile)),
   /** Agents whose view was just switched here and is still on its way to lasso: a poll leaves them be. */
   agentViewSaving: Schema.Record(Schema.String, Schema.Boolean),
-  /** The right sidebar beside an agent or a bot: open, its width, each kind's last tab. */
+  /**
+   * The right sidebar beside an agent or a bot: its width, and whether a page
+   * that kept nothing of its own starts with it open.
+   */
   sidebar: Schema.Struct({
     open: Schema.Boolean,
     width: Schema.Number,
-    agentTab: Schema.Literals(["files", "changes", "asks"]),
-    botTab: Schema.Literals(["threads", "files"]),
   }),
+  /**
+   * Each page's own sidebar, by an agent's id or `bot:<name>`: open, its tab,
+   * the file its Files show. One page's never moves another's.
+   */
+  sidebars: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      open: Schema.optionalKey(Schema.Boolean),
+      tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes", "asks"])),
+      file: Schema.optionalKey(
+        Schema.NullOr(
+          Schema.Struct({
+            seq: Schema.Number,
+            path: Schema.String,
+            line: Schema.NullOr(Schema.Number),
+          }),
+        ),
+      ),
+    }),
+  ),
   /** On a phone the sidebar is a sheet over the page, shown only when asked for, and not kept. */
   sidebarPhone: Schema.Boolean,
   /** Its edge being dragged: the width is the page's until it is let go and kept. */
   sidebarDrag: Schema.Boolean,
   /** A change of it not yet kept by lasso: a read of lasso's state does not undo it. */
   sidebarSaving: Schema.Boolean,
-  /** The last file an agent asked to show (open_file), for the Files of the page showing it. */
-  openAsk: Schema.NullOr(
-    Schema.Struct({
-      seq: Schema.Number,
-      path: Schema.String,
-      host: Schema.NullOr(Schema.String),
-      line: Schema.NullOr(Schema.Number),
-      terminal: Schema.NullOr(Schema.String),
-    }),
-  ),
   /**
    * Chats scrolled up away from their newest message, by terminal address: how
    * many events they held when the reader left, so the way back can say what is new.

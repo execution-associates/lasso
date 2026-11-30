@@ -7,6 +7,7 @@ import { Tip } from "../ui/Tip.ts"
 import { InboxButton } from "./Inbox.ts"
 import { placeOf } from "../routes.ts"
 import { Button } from "../ui/Button.ts"
+import { botPage, pageOpen } from "./RightSidebar.ts"
 
 /**
  * The right sidebar's toggle, at the footer's far right as in today's lasso:
@@ -14,9 +15,10 @@ import { Button } from "../ui/Button.ts"
  * Files and Changes, a bot's Threads and Files); none where a page has none.
  */
 export const SidebarToggle = (h: Html.H<AppMessage>, model: AppModel) => {
-  const kind = placeOf(model.route).kind
-  if (kind !== "agent" && kind !== "bot") return false
-  const open = model.narrow ? model.sidebarPhone : model.sidebar.open
+  const place = placeOf(model.route)
+  if (place.kind !== "agent" && place.kind !== "bot") return false
+  const page = place.kind === "agent" ? place.id : botPage(place.name)
+  const open = model.narrow ? model.sidebarPhone : pageOpen(model, page)
   return Button(h, {
     kind: "icon",
     icon: "threads",

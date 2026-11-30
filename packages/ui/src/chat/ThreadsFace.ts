@@ -608,6 +608,8 @@ export const ThreadsFace = Html.component({
                   props: { host: h.props.machine, root: h.props.folder, request: null },
                   onEmit: {
                     OpenedImage: ({ src }) => ThreadsFaceMessage.ClickedFileImage({ src }),
+                    // A bot's Files keep no file: they open on its folder.
+                    Showed: () => undefined,
                   },
                 })
               : h.div.class("threads-tab flex min-h-0 flex-1 flex-col").children(

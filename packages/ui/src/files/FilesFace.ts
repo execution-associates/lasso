@@ -129,6 +129,8 @@ const M = FilesFaceMessage
 export const FilesFaceEvents = UiSchema.TaggedEnum({
   /** A picture to show full size. */
   OpenedImage: { src: Schema.String },
+  /** The person opened a file, or went back to the tree (null): what the page keeps. */
+  Showed: { path: Schema.NullOr(Schema.String) },
 })
 
 const decodeList = Schema.decodeUnknownSync(
@@ -264,9 +266,13 @@ export const FilesFace = Html.component({
     FailedListDir: ($, { path, reason }) =>
       $.evolve({ listings: (all) => ({ ...all, [path]: { state: "error" as const, reason } }) }),
     ClickedFile: ($, { path }) =>
-      $.evolve(opening(path, null)).run(ReadFileCmd.make({ host: $.props.host, path })),
+      $.evolve(opening(path, null))
+        .run(ReadFileCmd.make({ host: $.props.host, path }))
+        .emit(FilesFaceEvents.Showed({ path })),
     AskedOpen: ($, { seq, path, line }) => {
       if (seq <= $.model.seenSeq) return $.model
+      // The file already shown, with no line to go to: nothing to read again.
+      if ($.model.open?.path === path && line === null) return $.evolve({ seenSeq: seq })
       // Unsaved edits are never replaced: the person decides.
       if (unsaved($.model)) return $.evolve({ seenSeq: seq, waiting: { path, line } })
       return $.evolve({ seenSeq: seq, ...opening(path, line) }).run(
@@ -288,7 +294,9 @@ export const FilesFace = Html.component({
         : $.evolve({ open: { ...open, error: reason } })
     },
     ClickedBack: ($) =>
-      unsaved($.model) ? $.evolve({ waiting: { path: "", line: null } }) : $.evolve(closing),
+      unsaved($.model)
+        ? $.evolve({ waiting: { path: "", line: null } })
+        : $.evolve(closing).emit(FilesFaceEvents.Showed({ path: null })),
     ClickedEdit: ($) => {
       const text = shownText($.model)
       return text === null ? $.model : $.evolve({ draft: text, saveError: null, conflict: false })
@@ -313,10 +321,12 @@ export const FilesFace = Html.component({
       // Saved on the way to a file someone asked to open, or out of the file.
       const waiting = $.model.waiting
       if (waiting === null) return $.evolve(saved)
-      if (waiting.path === "") return $.evolve({ ...saved, ...closing })
-      return $.evolve({ ...saved, ...opening(waiting.path, waiting.line) }).run(
-        ReadFileCmd.make({ host: $.props.host, path: waiting.path }),
-      )
+      if (waiting.path === "") {
+        return $.evolve({ ...saved, ...closing }).emit(FilesFaceEvents.Showed({ path: null }))
+      }
+      return $.evolve({ ...saved, ...opening(waiting.path, waiting.line) })
+        .run(ReadFileCmd.make({ host: $.props.host, path: waiting.path }))
+        .emit(FilesFaceEvents.Showed({ path: waiting.path }))
     },
     FailedSave: ($, { reason, conflict }) =>
       $.evolve({ saving: false, saveError: reason, conflict, waiting: null }),
@@ -340,10 +350,10 @@ export const FilesFace = Html.component({
     ClickedDiscardThenOpen: ($) => {
       const waiting = $.model.waiting
       if (waiting === null) return $.evolve({ draft: null, saveError: null, conflict: false })
-      if (waiting.path === "") return $.evolve(closing)
-      return $.evolve(opening(waiting.path, waiting.line)).run(
-        ReadFileCmd.make({ host: $.props.host, path: waiting.path }),
-      )
+      if (waiting.path === "") return $.evolve(closing).emit(FilesFaceEvents.Showed({ path: null }))
+      return $.evolve(opening(waiting.path, waiting.line))
+        .run(ReadFileCmd.make({ host: $.props.host, path: waiting.path }))
+        .emit(FilesFaceEvents.Showed({ path: waiting.path }))
     },
     ClickedKeepEditing: ($) => $.evolve({ waiting: null }),
     ClickedImage: ($, { src }) => $.emit(FilesFaceEvents.OpenedImage({ src })),
