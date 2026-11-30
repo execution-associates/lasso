@@ -8,7 +8,7 @@ import { Icon, type IconName } from "../icons.ts"
 import { Button } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 
-export type SidebarTab = "files" | "threads" | "changes"
+export type SidebarTab = "files" | "threads" | "changes" | "asks"
 
 export const sidebarWidth = { min: 260, max: 960, fallback: 380 } as const
 
@@ -18,7 +18,7 @@ export const clampWidth = (width: number) =>
 export interface SidebarState {
   readonly open: boolean
   readonly width: number
-  readonly agentTab: "files" | "changes"
+  readonly agentTab: "files" | "changes" | "asks"
   readonly botTab: "threads" | "files"
 }
 

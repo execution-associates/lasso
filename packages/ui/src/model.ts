@@ -139,7 +139,7 @@ export const AppModel = Schema.Struct({
   sidebar: Schema.Struct({
     open: Schema.Boolean,
     width: Schema.Number,
-    agentTab: Schema.Literals(["files", "changes"]),
+    agentTab: Schema.Literals(["files", "changes", "asks"]),
     botTab: Schema.Literals(["threads", "files"]),
   }),
   /** On a phone the sidebar is a sheet over the page, shown only when asked for, and not kept. */

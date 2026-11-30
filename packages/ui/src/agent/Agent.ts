@@ -4,7 +4,7 @@ import { UsageStrip } from "../shell/Usage.ts"
 import { type DiffFile, parseDiff } from "../domain/diff.ts"
 import { childrenOf, idOf, machineOf, parkable, projectOf, titleOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel, hasClaudeSession, viewOf } from "../model.ts"
+import { type AppModel, hasClaudeSession, shownWorld, viewOf } from "../model.ts"
 import { agentsRoute, type AgentTab, href } from "../routes.ts"
 import { Bar, MoreButton } from "../ui.ts"
 import { Tag } from "../ui/Badge.ts"
@@ -17,6 +17,11 @@ import { ModPanes } from "./ModPanes.ts"
 import { AgentWork } from "./Splits.ts"
 import { FilesFace } from "../files/FilesFace.ts"
 import { RightSidebar } from "../shell/RightSidebar.ts"
+import { agentAsks } from "../domain/agentAsks.ts"
+import { closedMs, closedWords, undoable } from "../domain/chat.ts"
+import { ago } from "../domain/time.ts"
+import { AskCard } from "../now/Cards.ts"
+import { Kicker } from "../ui/Kicker.ts"
 
 const statusText = {
   modified: "M",
@@ -221,6 +226,9 @@ export const AgentView = (
   const shownSidebar = model.narrow ? model.sidebarPhone : model.sidebar.open
   // What of the header's group folds into its ⋯ at this width.
   const folded = agentOverflow(model, terminal)
+  // Its asks waiting on the person: the header's count, which opens them in the sidebar.
+  const asking = agentAsks(shownWorld(model), terminal).open.length
+  const onAsks = shownSidebar && model.sidebar.agentTab === "asks"
   return h.div.class("view view-work view-agent ground flex h-full min-h-0 flex-col").children(
     Bar(h, {
       title: titleOf(terminal),
@@ -281,6 +289,27 @@ export const AgentView = (
                 preventDefault: true,
               },
             ),
+        // Its asks: the count of those open, opening the sidebar's Asks tab (closing it when on it).
+        Button(h, {
+          kind: asking > 0 ? "secondary" : "icon",
+          icon: "asks",
+          hook: "toggle agent-asks-toggle",
+          ariaLabel: asking > 0 ? `Asks, ${asking} open` : "Asks",
+          pressed: onAsks,
+          ...(asking > 0 ? { label: String(asking) } : {}),
+        })
+          .attr(
+            "title",
+            asking === 0
+              ? "Its asks"
+              : `${asking} ${asking === 1 ? "ask waits" : "asks wait"} on you`,
+          )
+          .on(
+            "click",
+            onAsks
+              ? AppMessage.ToggledSidebar()
+              : AppMessage.PickedSidebarTab({ kind: "agent", tab: "asks" }),
+          ),
         // The sidebar's toggle is the footer's; a phone, with no footer toggle, keeps one here.
         model.narrow &&
           Button(h, {
@@ -349,8 +378,13 @@ const AgentSidebar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal
   // Changes: the agent's folder's, its count on the tab; only where there is a repository.
   const changed = model.world.changes[terminal.address]
   const count = changed?.files.length ?? 0
+  const asks = agentAsks(shownWorld(model), terminal)
   const tab =
-    model.sidebar.agentTab === "changes" && changed?.repository !== false ? "changes" : "files"
+    model.sidebar.agentTab === "asks"
+      ? "asks"
+      : model.sidebar.agentTab === "changes" && changed?.repository !== false
+        ? "changes"
+        : "files"
   // A file an agent asked to show is this page's when it came from this agent or its panes.
   const mine =
     ask !== null &&
@@ -371,6 +405,12 @@ const AgentSidebar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal
             },
           ]
         : []),
+      {
+        id: "asks",
+        label: "Asks",
+        icon: "asks",
+        ...(asks.open.length > 0 ? { count: asks.open.length } : {}),
+      },
     ],
     active: tab,
     width: model.sidebar.width,
@@ -383,21 +423,85 @@ const AgentSidebar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal
     reset: AppMessage.ResetSidebarWidth(),
     nudge: (by) => AppMessage.NudgedSidebar({ by }),
     content:
-      tab === "changes"
-        ? Changes(h, model, terminal)
-        : at.cwd === null || at.cwd === undefined || at.cwd === ""
-          ? h.p
-              .class("px-3 py-2 text-13 text-muted")
-              .children("Lasso does not know its folder yet.")
-          : FilesFace(h, {
-              key: `files-${terminal.address}`,
-              props: {
-                host: machineOf(at.address) ?? null,
-                root: at.cwd,
-                request:
-                  mine && ask !== null ? { seq: ask.seq, path: ask.path, line: ask.line } : null,
-              },
-              onEmit: { OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }) },
-            }),
+      tab === "asks"
+        ? AsksTab(h, model, asks)
+        : tab === "changes"
+          ? Changes(h, model, terminal)
+          : at.cwd === null || at.cwd === undefined || at.cwd === ""
+            ? h.p
+                .class("px-3 py-2 text-13 text-muted")
+                .children("Lasso does not know its folder yet.")
+            : FilesFace(h, {
+                key: `files-${terminal.address}`,
+                props: {
+                  host: machineOf(at.address) ?? null,
+                  root: at.cwd,
+                  request:
+                    mine && ask !== null ? { seq: ask.seq, path: ask.path, line: ask.line } : null,
+                },
+                onEmit: { OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }) },
+              }),
   })
+}
+
+/**
+ * The Asks tab: what the agent asked the person. The open ones are the
+ * Inbox's own cards, answered here as there; below them, those settled in
+ * the last week, each saying how it ended.
+ */
+const AsksTab = (h: Html.H<AppMessage>, model: AppModel, asks: ReturnType<typeof agentAsks>) => {
+  if (asks.open.length === 0 && asks.closed.length === 0)
+    return h.div
+      .class("agent-asks-empty px-page py-6")
+      .children(
+        h.p
+          .class("empty text-13 text-muted")
+          .children(
+            model.world.chat === "unknown"
+              ? "Loading its asks…"
+              : "It has not asked you anything. What it asks with ask_user lands here and in the Inbox.",
+          ),
+      )
+  return h.div.class("agent-asks min-h-0 flex-1 overflow-auto").children(
+    asks.open.length > 0 &&
+      h.section
+        .class("agent-asks-open flex flex-col gap-3 px-3 py-3")
+        .attr("aria-label", "Waiting on you")
+        .children(
+          h.h3.children(Kicker(h, "Waiting on you", asks.open.length)),
+          ...asks.open.map((ask) => AskCard(h, model, ask, false)),
+        ),
+    asks.closed.length > 0 &&
+      h.section
+        .class("agent-asks-closed flex flex-col", asks.open.length > 0 && "border-t border-line")
+        .attr("aria-label", "Settled")
+        .children(
+          h.h3.class("px-page pt-3 pb-2").children(Kicker(h, "Settled", asks.closed.length)),
+          h.ul.children(
+            ...asks.closed.map((ask) =>
+              h.li
+                .key(ask.id)
+                .class("agent-ask flex items-start gap-3 border-t border-line px-page py-2")
+                .children(
+                  h.div
+                    .class("min-w-0 flex-1")
+                    .children(
+                      h.p.class("text-13 text-ink wrap-anywhere").children(ask.question),
+                      h.p.class("text-12 text-muted wrap-anywhere").children(closedWords(ask)),
+                    ),
+                  undoable(ask, model.now)
+                    ? Button(h, {
+                        kind: "secondary",
+                        label: "Undo",
+                        hook: "agent-ask-reopen",
+                        ariaLabel: "Undo dismissing it",
+                      }).on("click", AppMessage.ClickedReopenAsk({ id: ask.id }))
+                    : h.span
+                        .class("flex-none font-mono text-11 text-muted")
+                        .children(ago(model.now, closedMs(ask))),
+                ),
+            ),
+          ),
+        ),
+  )
 }
