@@ -243,13 +243,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     const followed = await claudeTheme?.argsFor(machine)
     if (followed) return followed
     if (scheme === undefined) return []
-    return claudeSchemeArgs(scheme, scheme === "light" ? await writeClaudeLook(machine) : undefined)
+    return claudeSchemeArgs(scheme, await writeClaudeLook(machine))
   }
 
   /**
    * Writes lasso's Claude Code look (harness.ts) on the agent's machine and
    * answers its folder there; undefined when it could not be written, and the
-   * session then runs on plain light-ansi.
+   * session then runs on plain light-ansi or dark-ansi.
    */
   const writeClaudeLook = async (machine: string | null): Promise<string | undefined> => {
     const files = Object.entries(claudeLook.files)

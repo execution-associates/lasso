@@ -23,6 +23,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
+import { promptBorders } from "./harness.ts"
 
 export type Scheme = "light" | "dark"
 export type ClaudeThemeChoice = "follow" | "launch"
@@ -31,17 +32,9 @@ export const lassoThemeName = "lasso"
 /** Claude Code's name for lasso's theme file in ~/.claude/themes. */
 export const lassoThemeSetting = `custom:${lassoThemeName}`
 
-/**
- * Lasso's theme on one scheme. On light, the prompt's border is the
- * terminal's red: light-ansi draws it in white, which vanishes on a light ground.
- */
+/** Lasso's theme on one scheme: the ANSI base, the prompt's border as harness.ts draws it. */
 export const lassoTheme = (scheme: Scheme): string =>
-  JSON.stringify({
-    name: "Lasso",
-    base: `${scheme}-ansi`,
-    overrides:
-      scheme === "light" ? { promptBorder: "ansi:red", promptBorderShimmer: "ansi:redBright" } : {},
-  })
+  JSON.stringify({ name: "Lasso", base: `${scheme}-ansi`, overrides: promptBorders[scheme] })
 
 /** The --settings a session started in follow mode gets: lasso's theme, whatever the global one. */
 export const followArgs: ReadonlyArray<string> = [

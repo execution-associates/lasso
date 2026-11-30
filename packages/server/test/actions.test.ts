@@ -506,7 +506,19 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
       "lasso-look",
     )
     await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "dark" })
-    expect(runs.at(-1)?.argv).toEqual(["claude", "--settings", '{"theme":"dark-ansi"}', "y"])
+    expect(runs.at(-1)?.argv).toEqual([
+      "claude",
+      "--plugin-dir",
+      look,
+      "--settings",
+      '{"theme":"custom:lasso-look:dark"}',
+      "y",
+    ])
+    expect(JSON.parse(readFileSync(join(look, "themes/dark.json"), "utf8"))).toEqual({
+      name: "Lasso dark",
+      base: "dark-ansi",
+      overrides: { promptBorder: "#a23516", promptBorderShimmer: "#dc481f" },
+    })
   } finally {
     process.env.HOME = was
   }
@@ -617,11 +629,11 @@ test("with Claude Code's home given, its theme follows lasso's: agents, the repo
   expect(globalTheme()).toBe("custom:mine")
   await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "dark" })
   const run = runs.at(-1) as { argv: Array<string>; env?: Record<string, string> }
-  expect(run.argv).toEqual(["claude", "--settings", '{"theme":"dark-ansi"}', "y"])
-  expect(run.env?.["BASH_FUNC_claude%%"]).toContain(`'{"theme":"dark-ansi"}'`)
+  expect(run.argv.slice(-2)).toEqual(['{"theme":"custom:lasso-look:dark"}', "y"])
+  expect(run.env?.["BASH_FUNC_claude%%"]).toContain(`'{"theme":"custom:lasso-look:dark"}'`)
   await tool("start_terminal", {})
   expect((runs.at(-1) as { env?: Record<string, string> }).env?.["BASH_FUNC_claude%%"]).toContain(
-    "dark-ansi",
+    "custom:lasso-look:dark",
   )
 })
 
