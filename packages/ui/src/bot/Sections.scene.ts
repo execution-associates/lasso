@@ -123,7 +123,7 @@ describe("Setup sections", () => {
         .expect(HtmlLocator.role("list"))
         .toHaveText(/todoist.*http.*https:\/\/ai\.todoist\.net\/mcp.*Authorization.*the bot's own/s)
         .expect(HtmlLocator.role("link", { name: "Ask the bot to change it" }))
-        .toHaveAttribute("href", "/bot/stub/threads")
+        .toHaveAttribute("href", "/bot/stub")
     }),
   )
 

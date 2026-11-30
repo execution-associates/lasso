@@ -64,14 +64,18 @@ const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
 const parse = (url: string): AppRoute => Option.getOrThrow(AppRoute.parse(url))
 
 /** The app once the server has answered its first reads: no chat, no usage, no stored appearance. */
-const story = (route: AppRoute = nowRoute, seen: Record<string, number> = {}) =>
+const story = (
+  route: AppRoute = nowRoute,
+  seen: Record<string, number> = {},
+  agentView: Record<string, "chat" | "terminal"> = {},
+) =>
   Effect.map(Story.make(App, { route, now: 0 }), (s) => {
     s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen }))
       .resolve(LoadAsks, AppMessage.LostAsks({ absent: true }))
       .resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
       .resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
       .resolve(LoadProjects, AppMessage.LoadedProjects({ projects: [] }))
-      .resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null }))
+      .resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null, agentView }))
       .resolve(LoadModels, Component.noop)
       .resolve(LoadProviders, Component.noop)
       .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
@@ -107,7 +111,8 @@ describe("the app", () => {
         [nowRoute, "/now"],
         [agentRoute("fix-login"), "/agent/fix-login"],
         [agentRoute("laptop~t7", "changes"), "/agent/laptop~t7/changes"],
-        [botRoute("stub"), "/bot/stub/threads"],
+        [botRoute("stub"), "/bot/stub"],
+        [botRoute("stub", "threads"), "/bot/stub/threads"],
         [botRoute("stub", "jobs"), "/bot/stub/jobs"],
         [threadRoute("stub", "t_9"), "/bot/stub/threads/t_9"],
         [settingsRoute("appearance"), "/settings/appearance"],
@@ -734,6 +739,44 @@ describe("the app", () => {
       }),
   )
 
+  it.effect(
+    "a bot's Chat or Terminal is kept by lasso: a bare link opens the last pick, ⌘⇧J switches it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story()
+        s.send(AppMessage.ChangedRoute({ route: botRoute("jessica", "terminal") })).keepPending(
+          SaveAgentView,
+        )
+        assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+          id: "bot:jessica",
+          view: "terminal",
+        })
+        s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id: "bot:jessica", ok: true }))
+        // Back to the bot from the rail, Now or the palette: its Terminal again.
+        s.send(AppMessage.ChangedRoute({ route: botRoute("jessica") }))
+        assert.strictEqual(follow(s, Router.Replace), "/bot/jessica/terminal")
+        s.expectNone()
+        // ⌘⇧J on a bot's page goes to its Chat, and that is kept in turn.
+        s.send(AppMessage.PressedAgentView())
+        s.resolve(Router.Push, "navigated")
+        s.send(AppMessage.ChangedRoute({ route: botRoute("jessica", "threads") })).keepPending(
+          SaveAgentView,
+        )
+        assert.deepStrictEqual(s.pending.at(-1)?.command.args, { id: "bot:jessica", view: "chat" })
+        s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id: "bot:jessica", ok: true }))
+      }),
+  )
+
+  it.effect(
+    "a bot opened with no tab before lasso's kept views arrive moves to its kept view when they do",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story(botRoute("jessica"), {}, { "bot:jessica": "terminal" })
+        assert.strictEqual(follow(s, Router.Replace), "/bot/jessica/terminal")
+        s.expectNone()
+      }),
+  )
+
   it.effect("reads a session page by page into its chat", () =>
     Effect.gen(function* () {
       const s = yield* story()
@@ -880,7 +923,7 @@ describe("the app", () => {
     "a bot's Chat with no thread picked reads its own session, as an agent's Chat does",
     () =>
       Effect.gen(function* () {
-        const s = yield* story(botRoute("stub"))
+        const s = yield* story(botRoute("stub", "threads"))
         s.send(
           AppMessage.ChangedFleet({
             fleet: fleetOf(bot("stub", "t5", terminal("t5", { program: "claude" }))),
