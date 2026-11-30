@@ -8,6 +8,7 @@ import type { Database } from "bun:sqlite"
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
 import {
+  attention,
   type Bot,
   type BotSpec,
   type Fleet,
@@ -1477,7 +1478,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async ({ agent, self }) => {
         const found = terminal(agent)
         if (!found?.live) throw new ActionError("no such terminal", 404)
-        if (found.status?.state === "working" && self !== true) {
+        if (attention(found) === "working" && self !== true) {
           throw new ActionError("it is working; park it when it stops", 409)
         }
         const session = await deps.terminals.transcripts
