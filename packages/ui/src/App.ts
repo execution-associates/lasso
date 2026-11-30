@@ -2253,7 +2253,12 @@ export const App = Html.component({
         const kept =
           message.kind === "bot"
             ? { botTab: tab === "threads" ? ("threads" as const) : ("files" as const) }
-            : { agentTab: tab === "changes" ? ("changes" as const) : ("files" as const) }
+            : {
+                agentTab:
+                  tab === "changes" || tab === "asks"
+                    ? tab
+                    : ("files" as "files" | "changes" | "asks"),
+              }
         const sidebar = { ...model.sidebar, open: true, ...kept }
         return $.set({
           ...model,

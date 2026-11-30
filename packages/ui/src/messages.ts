@@ -130,7 +130,7 @@ export const AppMessage = UiSchema.TaggedEnum({
       Schema.Struct({
         open: Schema.optionalKey(Schema.Boolean),
         width: Schema.optionalKey(Schema.Number),
-        agentTab: Schema.optionalKey(Schema.Literals(["files", "changes"])),
+        agentTab: Schema.optionalKey(Schema.Literals(["files", "changes", "asks"])),
         botTab: Schema.optionalKey(Schema.Literals(["threads", "files"])),
       }),
     ),
@@ -142,7 +142,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledSidebar: {},
   PickedSidebarTab: {
     kind: Schema.Literals(["agent", "bot"]),
-    tab: Schema.Literals(["files", "threads", "changes"]),
+    tab: Schema.Literals(["files", "threads", "changes", "asks"]),
   },
   /** A changed file opened in Files, from its diff in Changes. */
   OpenedChangeInFiles: { path: Schema.String },
