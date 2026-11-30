@@ -1204,3 +1204,29 @@ select.field {
     font-size: 16px;
   }
 }
+
+/* A new ask's toast: a column at the corner, wide enough for two lines of a question. */
+.toasts {
+  width: 22rem;
+  max-width: calc(100% - 2rem);
+}
+@media (max-width: 859.98px) {
+  .toasts {
+    width: auto;
+    max-width: none;
+  }
+}
+.toast {
+  animation: toast-in 180ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}

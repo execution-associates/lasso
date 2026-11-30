@@ -187,6 +187,8 @@ const ThreadsFaceProps = Schema.Struct({
   machine: Schema.NullOr(Schema.String),
   /** What fills the work beside the sidebar: the chat, or the bot's terminal (the `terminal` slot). */
   view: Schema.optionalKey(Schema.Literals(["chat", "terminal"])),
+  /** An ask that just arrived: the carousel turns to it once, until moved by hand. */
+  focusAsk: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
 
 const ThreadsFaceModel = Schema.Struct({
@@ -214,6 +216,8 @@ const ThreadsFaceModel = Schema.Struct({
   busy: Schema.Boolean,
   /** Which of the bot's open asks the carousel under the threads shows. */
   askAt: Schema.Number,
+  /** The `focusAsk` the carousel was last moved under: it turns to a newer one. */
+  askFocused: Schema.NullOr(Schema.String),
 })
 
 const upsert = (threads: ReadonlyArray<Thread> | null, thread: Thread): ReadonlyArray<Thread> =>
@@ -268,6 +272,7 @@ export const ThreadsFace = Html.component({
       archiving: null,
       busy: false,
       askAt: 0,
+      askFocused: null,
     }).run(ListThreads.make()),
   update: {
     SucceededListThreads: ($, { threads }) => $.evolve({ threads, error: null }),
@@ -381,7 +386,7 @@ export const ThreadsFace = Html.component({
       $.emit(ThreadsFaceEvents.SidebarOp({ op: op.op, tab: op.tab, value: op.value })),
     ClickedFileImage: ($, { src }) => $.emit(ThreadsFaceEvents.OpenedImage({ src })),
     ClickedToggleThreads: ($) => $.emit(ThreadsFaceEvents.ToggledThreads()),
-    WentAsk: ($, { to }) => $.evolve({ askAt: to }),
+    WentAsk: ($, { to }) => $.evolve({ askAt: to, askFocused: $.props.focusAsk ?? null }),
   },
   subscriptions: () => [
     Subscription.make("chat", "live", () =>
@@ -408,7 +413,12 @@ export const ThreadsFace = Html.component({
     // The bot's open asks for the carousel under the threads, its place kept in range.
     // This bot's open asks only; the Inbox holds every bot's.
     const pending = h.props.asks.filter((ask) => ask.state === "open" && ask.bot === bot)
-    const askAt = Math.min(model.askAt, Math.max(0, pending.length - 1))
+    const focusAsk = h.props.focusAsk ?? null
+    const focusAt =
+      focusAsk !== null && focusAsk !== model.askFocused
+        ? pending.findIndex((ask) => ask.id === focusAsk)
+        : -1
+    const askAt = focusAt >= 0 ? focusAt : Math.min(model.askAt, Math.max(0, pending.length - 1))
     const asks = h.props.asks.filter((ask) => ask.bot === bot)
     const at = Object.fromEntries(Object.entries(model.activity).map(([id, seen]) => [id, seen.at]))
     const threads = model.threads === null ? [] : threadsOf(model.threads, bot, at)
