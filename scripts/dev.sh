@@ -43,9 +43,8 @@ for arg in "$@"; do
 done
 [ "$with_server" = 0 ] && with_server=""
 
-base=$(sed -n 's/^ *container_name: *//p' isb.yaml | head -1)
-[ -n "$base" ] || { echo "dev: no container_name in isb.yaml" >&2; exit 1; }
-export LASSO_DEV_CONTAINER="$base-web"
+source scripts/lib/sandbox.sh
+export LASSO_DEV_CONTAINER="$LASSO_SANDBOX-web"
 export LASSO_DEV_BACKEND="${LASSO_DEV_BACKEND:-8390}"
 
 # A loopback port nothing listens on and tailscale serve does not publish.

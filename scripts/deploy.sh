@@ -3,6 +3,8 @@
 # lasso.service. The host runs only the compiled binary and the built UI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/lib/sandbox.sh
+source scripts/lib/deploy-lock.sh
 
 dest="${LASSO_INSTALL_DIR:-$HOME/.local/share/lasso}"
 
@@ -22,6 +24,9 @@ isb exec dev -- bash -lc '
   cp dist/ui.generated.ts.dev packages/server/src/ui.generated.ts
   (cd relay && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/lasso-chat-relay .)
 '
+
+# One install at a time on this host. The build above is this checkout's own.
+deploy_lock
 
 # A host still under the names lasso 9.0 to 9.2 installed (lasso-next.service,
 # ~/.lasso/next) is moved to today's first; it puts everything back if that fails.

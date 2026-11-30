@@ -1,9 +1,11 @@
 # Installs, checks and builds run in this directory's isb sandbox (isb.yaml),
 # never on the host. The server itself runs on the host, where herdr-core is.
+# Every checkout has a sandbox of its own: scripts/isb.sh is isb with this
+# checkout's sandbox name set.
 
 [tasks.install]
 description = "Install dependencies in the sandbox"
-run = "isb up -d && isb exec dev -- bun install"
+run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bun install"
 
 [tasks.dev]
 description = "The UI with hot reload over HTTPS on the tailnet (tailscale serve), talking to the lasso on 127.0.0.1:8390 (LASSO_DEV_BACKEND=<port> for another); `-- --server` also runs this checkout's server with hot reload"
@@ -11,27 +13,27 @@ run = "scripts/dev.sh"
 
 [tasks.check]
 description = "Typecheck, lint and format check"
-run = "isb up -d && isb exec dev -- bash -lc '(cd packages/server && bunx tsc -p .) && (cd packages/ui && bunx tsc -p . && bun scripts/classes.ts) && (cd packages/chat && bunx tsc -p .) && bunx oxlint && bunx oxfmt --check && test -z \"$(gofmt -l relay)\" && (cd relay && go vet ./...)'"
+run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bash -lc '(cd packages/server && bunx tsc -p .) && (cd packages/ui && bunx tsc -p . && bun scripts/classes.ts) && (cd packages/chat && bunx tsc -p .) && bunx oxlint && bunx oxfmt --check && test -z \"$(gofmt -l relay)\" && (cd relay && go vet ./...)'"
 
 [tasks.test]
 description = "Run the tests: lasso's server, chat (its end-to-end suite builds and runs the relay), the relay's own, and the UI's"
-run = "isb up -d && isb exec dev -- bash -lc 'bun test packages/server && bun test packages/chat && (cd relay && go vet ./... && go test ./...) && cd packages/ui && bun run test'"
+run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bash -lc 'bun test packages/server && bun test packages/chat && (cd relay && go vet ./... && go test ./...) && cd packages/ui && bun run test'"
 
 [tasks.layout]
 description = "The layout check: a real lasso in the sandbox, every view at three widths (packages/ui/scripts/layout.sh)"
-run = "isb up -d && isb exec dev -- bash -lc 'packages/ui/scripts/layout.sh'"
+run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bash -lc 'packages/ui/scripts/layout.sh'"
 
 [tasks.format]
 description = "Apply formatting"
-run = "isb up -d && isb exec dev -- bunx oxfmt"
+run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bunx oxfmt"
 
 [tasks.build]
 description = "Build the UI and the single binary into dist/, and lasso-chat-relay for each platform"
-run = "isb up -d && isb exec dev -- bash -lc '(cd packages/ui && bunx vite build) && mkdir -p dist && bun build --compile --minify packages/server/src/main.ts --outfile dist/lasso && scripts/build-relay.sh'"
+run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bash -lc '(cd packages/ui && bunx vite build) && mkdir -p dist && bun build --compile --minify packages/server/src/main.ts --outfile dist/lasso && scripts/build-relay.sh'"
 
 [tasks."build:relay"]
 description = "Build lasso-chat-relay (Go, static) for linux/amd64, linux/arm64 and darwin/arm64 into dist/"
-run = "isb up -d && isb exec dev -- bash -lc 'scripts/build-relay.sh'"
+run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bash -lc 'scripts/build-relay.sh'"
 
 [tasks.plan]
 description = "Alchemy plan in the sandbox: what a deploy would change (the release, Cloudflare)"

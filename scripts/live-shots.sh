@@ -8,6 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/deploy-env.sh
+source scripts/lib/sandbox.sh
 need LASSO_DOMAIN LASSO_VERIFY_CLIENT_ID LASSO_VERIFY_CLIENT_SECRET
 export CF_ACCESS_CLIENT_ID=$LASSO_VERIFY_CLIENT_ID CF_ACCESS_CLIENT_SECRET=$LASSO_VERIFY_CLIENT_SECRET
 isb up -d >/dev/null

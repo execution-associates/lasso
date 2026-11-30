@@ -27,6 +27,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/deploy-env.sh
+source scripts/lib/sandbox.sh
+source scripts/lib/deploy-lock.sh
 need LASSO_DOMAIN CLOUDFLARE_ZONE_ID CLOUDFLARE_TUNNEL_ID CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
 export ALCHEMY_STAGE=${ALCHEMY_STAGE:-prod}
 export LASSO_RELEASE_DROP=${LASSO_RELEASE_DROP:-${XDG_DATA_HOME:-$HOME/.local/share}/lasso-drop}
@@ -58,6 +60,9 @@ for name in ALCHEMY_STAGE LASSO_INFRA_TOKEN LASSO_INFRA_READONLY LASSO_AWAIT_INS
     pass+=(-e "$name")
   fi
 done
+
+# One deploy at a time on this host: the drop folder is shared.
+if [[ ${1:-} == deploy ]]; then deploy_lock; fi
 
 isb up -f isb.yaml -f isb.release.yaml -d >/dev/null
 isb exec dev -- bash -lc 'cd infra && bun install --frozen-lockfile >/dev/null'
