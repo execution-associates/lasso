@@ -22,3 +22,14 @@ test("a pin of a terminal that is gone drops on the next write", () => {
   // t4 closed; macmini is out of reach, so its pin stays.
   expect(pins.set("t5", true, (one) => one === "t4")).toEqual(["t3", "macmini/t2", "t5"])
 })
+
+test("a reorder puts the keys given first, the rest after, and passes over what is not pinned", () => {
+  const pins = new Pins(openStore(":memory:"))
+  pins.set("t3", true)
+  pins.set("bot:ada", true)
+  pins.set("macmini/t2", true)
+  expect(pins.reorder(["macmini/t2", "t9", "t3"])).toEqual(["macmini/t2", "t3", "bot:ada"])
+  expect(pins.all()).toEqual(["macmini/t2", "t3", "bot:ada"])
+  // A gone pin drops as it reorders.
+  expect(pins.reorder(["bot:ada"], (one) => one === "t3")).toEqual(["bot:ada", "macmini/t2"])
+})

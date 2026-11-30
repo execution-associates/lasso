@@ -37,7 +37,7 @@ import {
   LoadAppearance,
   LoadAsks,
   LoadBots,
-  SaveBotOrder,
+  SavePinOrder,
   SavePin,
   LoadChanges,
   LoadMachines,
@@ -83,6 +83,8 @@ import { remembered } from "./storage.ts"
 import { PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
 import {
   agentById,
+  botPin,
+  pinnedOf,
   endedById,
   attention,
   rowTitleOf,
@@ -183,8 +185,8 @@ import { ParkedView, parkedAddress, parkedTerminal } from "./agent/Parked.ts"
 import { AgentsList, BotsList } from "./shell/Lists.ts"
 import { RowMenu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
-import { botLinkAt, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
-import { dragThreshold, dropOf, inOrder, movedBy } from "./domain/botOrder.ts"
+import { pinLink, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
+import { dragThreshold, dropOf, movedBy } from "./domain/pinOrder.ts"
 import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
 import { agentOverflow, botOverflow } from "./shell/header.ts"
@@ -597,12 +599,12 @@ const menuItemsOf = (
         // A row's menu opens it; the header's holds the buttons its group could not fit
         // (never its views: those are the dropdown's), then what ends it.
         ...(onPage ? [] : [{ id: "open", label: "Open", danger: false }]),
-        // A row's menu pins it to the top of its section; a child goes with its parent.
+        // A row's menu pins it to the sidebar, above Bots; a child goes with its parent.
         ...(onPage || parentOf(terminal) !== undefined
           ? []
           : model.pins.includes(terminal.address)
             ? [{ id: "unpin", label: "Unpin", danger: false }]
-            : [{ id: "pin", label: "Pin to top", danger: false }]),
+            : [{ id: "pin", label: "Pin", danger: false }]),
         ...(onPage
           ? agentOverflow(model, terminal).flatMap((one) =>
               one === "remote"
@@ -685,6 +687,9 @@ const menuItemsOf = (
         ]
       : [
           { id: "nav:threads", label: "Open", danger: false },
+          model.pins.includes(botPin(bot.name))
+            ? { id: "unpin", label: "Unpin", danger: false }
+            : { id: "pin", label: "Pin", danger: false },
           ...actions.map((one, at) => ({ ...one, apart: at === 0 })),
           // Set apart at the foot: it asks first, in the dialog Settings' Delete bot… opens.
           { id: "delete", label: "Delete…", danger: true, apart: true },
@@ -768,8 +773,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   inbox: false,
   splits: {},
   focusedPane: null,
-  botDrag: null,
-  botOrder: null,
+  pinDrag: null,
   drag: null,
   appearance: defaultAppearance,
   appearanceStored: "unknown",
@@ -873,26 +877,29 @@ export const App = Html.component({
       closedAsks: withClosedAsk(world.closedAsks, ask),
     })
 
-    /** A terminal pinned to the top of the sidebar, or unpinned: on screen at once, kept by lasso for every device. */
-    const pin = (address: string, pinned: boolean) => {
+    /**
+     * A terminal (its address) or a bot (bot:<name>) pinned to the sidebar, or
+     * unpinned: on screen at once, kept by lasso for every device.
+     */
+    const pin = (key: string, pinned: boolean) => {
       const rev = model.pinRev + 1
       const pins = pinned
-        ? model.pins.includes(address)
+        ? model.pins.includes(key)
           ? model.pins
-          : [...model.pins, address]
-        : model.pins.filter((one) => one !== address)
+          : [...model.pins, key]
+        : model.pins.filter((one) => one !== key)
       return $.set({ ...model, menu: null, pins, pinRev: rev }).run(
-        SavePin.make({ terminal: address, pinned, rev }),
+        SavePin.make({ key, pinned, rev }),
       )
     }
 
-    /** The bots in the person's new order, on screen at once and saved for every device. */
-    const reorderBots = (next: AppModel, order: ReadonlyArray<string>) =>
-      $.set({
-        ...next,
-        botOrder: order,
-        world: { ...next.world, bots: inOrder(next.world.bots, order) },
-      }).run(SaveBotOrder.make({ names: order }))
+    /** The pins in the person's new order, on screen at once and saved for every device. */
+    const reorderPins = (next: AppModel, order: ReadonlyArray<string>) => {
+      const rev = next.pinRev + 1
+      return $.set({ ...next, pins: order, pinRev: rev }).run(
+        SavePinOrder.make({ pins: order, rev }),
+      )
+    }
 
     const leaveIfOn = (ids: ReadonlyArray<string>) => {
       const place = placeOf(model.route)
@@ -1436,6 +1443,9 @@ export const App = Html.component({
         switch (message.id) {
           case "open":
             return $.set(model).run(go(botRoute(id)))
+          case "pin":
+          case "unpin":
+            return pin(botPin(id), message.id === "pin")
           case "start":
             return bot(id, "start")
           case "restart":
@@ -1636,8 +1646,7 @@ export const App = Html.component({
       case "LoadedBots":
         return $.set(
           withWorld({
-            // While the person's new order is being saved, a list read before it keeps it.
-            bots: model.botOrder === null ? message.bots : inOrder(message.bots, model.botOrder),
+            bots: message.bots,
             botsLoaded: true,
           }),
         )
@@ -2834,25 +2843,25 @@ export const App = Html.component({
         return leave ? next.run(go(botsRoute)) : next
       }
 
-      // The bots' order: a drag on a row, or Alt+↑/↓ on it.
-      case "PressedBotRow": {
-        if (!world.bots.some((one) => one.name === message.name)) return model
+      // The pins' order: a drag on a pinned row, or Alt+↑/↓ on it.
+      case "PressedPinRow": {
+        const shown = pinnedOf(world, model.pins).map((one) => one.key)
+        if (!shown.includes(message.key)) return model
         return $.set({
           ...model,
-          botDrag: {
-            name: message.name,
-            inset: message.inset,
+          pinDrag: {
+            name: message.key,
             startY: message.y,
             y: message.y,
             active: false,
             rows: [],
           },
         }).run(
-          ...world.bots.map((one) =>
-            HtmlCommand.measure(botLinkAt(message.inset, one.name), (rect) =>
+          ...shown.map((key) =>
+            HtmlCommand.measure(pinLink.at(key), (rect) =>
               rect._tag === "Some"
-                ? AppMessage.MeasuredBotRow({
-                    name: one.name,
+                ? AppMessage.MeasuredPinRow({
+                    key,
                     top: rect.value.top,
                     height: rect.value.height,
                   })
@@ -2861,56 +2870,45 @@ export const App = Html.component({
           ),
         )
       }
-      case "MeasuredBotRow": {
-        const drag = model.botDrag
+      case "MeasuredPinRow": {
+        const drag = model.pinDrag
         if (drag === null) return model
         const rows = [
-          ...drag.rows.filter((row) => row.name !== message.name),
-          { name: message.name, top: message.top, height: message.height },
+          ...drag.rows.filter((row) => row.name !== message.key),
+          { name: message.key, top: message.top, height: message.height },
         ]
-        return $.set({ ...model, botDrag: { ...drag, rows } })
+        return $.set({ ...model, pinDrag: { ...drag, rows } })
       }
-      case "MovedBotDrag": {
-        const drag = model.botDrag
+      case "MovedPinDrag": {
+        const drag = model.pinDrag
         if (drag === null) return model
         const active = drag.active || Math.abs(message.y - drag.startY) >= dragThreshold
-        return $.set({ ...model, botDrag: { ...drag, y: message.y, active } })
+        return $.set({ ...model, pinDrag: { ...drag, y: message.y, active } })
       }
-      case "ReleasedBotDrag": {
-        const drag = model.botDrag
+      case "ReleasedPinDrag": {
+        const drag = model.pinDrag
         if (drag === null) return model
-        const drop = drag.active
-          ? dropOf(
-              world.bots.map((one) => one.name),
-              drag,
-            )
-          : null
+        // The order of the pins on screen; any pin of something not there keeps its place after.
+        const shown = pinnedOf(world, model.pins).map((one) => one.key)
+        const drop = drag.active ? dropOf(shown, drag) : null
         return drop === null
-          ? $.set({ ...model, botDrag: null })
-          : reorderBots({ ...model, botDrag: null }, drop.order)
+          ? $.set({ ...model, pinDrag: null })
+          : reorderPins({ ...model, pinDrag: null }, [
+              ...drop.order,
+              ...model.pins.filter((one) => !shown.includes(one)),
+            ])
       }
-      case "CancelledBotDrag":
-        return model.botDrag === null ? model : $.set({ ...model, botDrag: null })
-      case "MovedBot": {
-        const names = world.bots.map((one) => one.name)
-        const order = movedBy(names, message.name, message.by)
-        if (order === names) return model
-        return reorderBots(model, order).run(
-          HtmlCommand.focus(botLinkAt(message.inset, message.name), () => Component.noop),
-        )
+      case "CancelledPinDrag":
+        return model.pinDrag === null ? model : $.set({ ...model, pinDrag: null })
+      case "MovedPin": {
+        const shown = pinnedOf(world, model.pins).map((one) => one.key)
+        const order = movedBy(shown, message.key, message.by)
+        if (order === shown) return model
+        return reorderPins(model, [
+          ...order,
+          ...model.pins.filter((one) => !shown.includes(one)),
+        ]).run(HtmlCommand.focus(pinLink.at(message.key), () => Component.noop))
       }
-      case "SavedBotOrder":
-        return $.set({ ...model, botOrder: null, world: { ...world, bots: message.bots } })
-      case "FailedBotOrder":
-        return $.set(
-          notice(
-            { ...model, botOrder: null },
-            `Could not keep the bots' order: ${message.reason}`,
-            {
-              error: true,
-            },
-          ),
-        ).run(LoadBots.make())
 
       // Appearance and themes.
       case "PickedMode":
@@ -3321,9 +3319,9 @@ export const App = Html.component({
         whileTyping: true,
         message: AppMessage.PressedAgentView(),
       },
-      // Escape lets go of a bot row being dragged, where it was.
-      ...(model.botDrag?.active === true
-        ? [{ key: "Escape", whileModal: true, message: AppMessage.CancelledBotDrag() }]
+      // Escape lets go of a pinned row being dragged, where it was.
+      ...(model.pinDrag?.active === true
+        ? [{ key: "Escape", whileModal: true, message: AppMessage.CancelledPinDrag() }]
         : []),
       // ⌘Z brings back the ask just dropped, while chat still lets it.
       ...(model.lastDrop !== null
@@ -3373,11 +3371,11 @@ export const App = Html.component({
           : undefined,
       { capture: true, preventDefault: true },
     ),
-    // A bot row pressed for a drag ends wherever the pointer is let go.
-    model.botDrag !== null &&
-      HtmlSubscription.onDocument("pointerup", () => AppMessage.ReleasedBotDrag()),
-    model.botDrag !== null &&
-      HtmlSubscription.onDocument("pointercancel", () => AppMessage.CancelledBotDrag()),
+    // A pinned row pressed for a drag ends wherever the pointer is let go.
+    model.pinDrag !== null &&
+      HtmlSubscription.onDocument("pointerup", () => AppMessage.ReleasedPinDrag()),
+    model.pinDrag !== null &&
+      HtmlSubscription.onDocument("pointercancel", () => AppMessage.CancelledPinDrag()),
     // The session on screen, read again every two seconds while its chat shows.
     // A bot's thread while the bot works, too: its activity row reads the same session.
     // A done agent's kept session as well, so a read that failed is tried again.
@@ -3626,7 +3624,7 @@ export const App = Html.component({
               Mount.map(({ field, event }) => AppMessage.PastedAnswerFile({ key: field, event })),
             ),
           ),
-        model.railOpen ? Rail(h, model, place) : RailStrip(h, model),
+        model.railOpen ? Rail(h, model, place) : RailStrip(h, model, place),
         h.main
           .class("main flex min-h-0 min-w-0 flex-1 flex-col")
           .attr("id", "main")
