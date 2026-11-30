@@ -404,8 +404,18 @@ export const AskCard = Html.component({
                   .attr("aria-label", `Answer ${asker} in your own words`)
                   .attr("placeholder", "Or answer in your own words")
                   .attr("autocomplete", "off")
+                  .attr("aria-keyshortcuts", "Enter Meta+Enter Control+Enter")
                   .value(model.other)
-                  .on("input", ({ value }) => AskCardMessage.UpdatedOther({ value })),
+                  .on("input", ({ value }) => AskCardMessage.UpdatedOther({ value }))
+                  // A form sends on a bare Enter only; Cmd or Ctrl+Enter sends here too.
+                  .on(
+                    "keydown",
+                    ({ key, shift, composing }) =>
+                      key === "Enter" && !shift && !composing
+                        ? AskCardMessage.SubmittedOther()
+                        : undefined,
+                    { preventDefault: true },
+                  ),
                 Button(h, {
                   type: "submit",
                   label: model.busy && model.other.trim() !== "" ? "Sending…" : "Send",
