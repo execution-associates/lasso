@@ -778,6 +778,21 @@ select.field {
   font-size: 12px;
 }
 
+/* Now's cards fill their slide: in one column each is as tall as the
+   tallest, so the page below the carousel never moves as it turns. */
+.cards-slide > * {
+  flex: 1;
+  min-width: 0;
+}
+/* The room a short card is given goes above its choices, so the options,
+   the own-words answer and Dismiss sit at the card's foot on every card. */
+.cards-slide .questions {
+  flex: 1;
+}
+.cards-slide .card-choices {
+  margin-top: auto;
+}
+
 /* In the threads' narrow asks carousel an ask's own-words answer takes a
    line of its own, as wide as the card, rather than the width it keeps elsewhere. */
 .threads-asks .own {

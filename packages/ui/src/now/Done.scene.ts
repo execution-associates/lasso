@@ -28,6 +28,7 @@ import type { Ask } from "../domain/chat.ts"
 import { AppMessage } from "../messages.ts"
 import { nowRoute } from "../routes.ts"
 import { PaintChrome } from "../shell/chrome.ts"
+import { NowCarousel } from "../shell/Inbox.ts"
 
 const now = epoch + 3600_000
 
@@ -146,6 +147,7 @@ describe("Done", () => {
           .toHaveText(/^(?!.*Rotate the key).*$/s)
           .expect(HtmlLocator.role("heading", { name: "Rotate the key tonight?" }))
           .toExist()
+        s.expectMount(NowCarousel({ index: 0 }))
       }),
   )
 })

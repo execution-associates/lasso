@@ -140,7 +140,9 @@ const linkIcon = {
 } as const
 
 /**
- * A choice on a card; on the focused card its key is shown. With a link it is
+ * A choice on a card; on the focused card (`live`) its key is shown and
+ * works. Elsewhere the key keeps its room unseen, so a card is the same size
+ * focused or not: chips that wrap differently would resize it as focus moves. With a link it is
  * a real `<a>`: the press answers with it and the browser follows the link
  * itself, so iOS hands an sms: or tel: link to Messages or Phone.
  */
@@ -150,6 +152,7 @@ const Chip = (
     label: string
     message: AppMessage
     key?: string
+    live?: boolean
     primary?: boolean
     pressed?: boolean
     link?: ReturnType<typeof optionLink>
@@ -172,7 +175,7 @@ const Chip = (
       "aria-pressed",
       options.pressed === undefined ? undefined : options.pressed ? "true" : "false",
     )
-    .attr("aria-keyshortcuts", options.key)
+    .attr("aria-keyshortcuts", options.live === true ? options.key : undefined)
     .on("click", options.message)
     .on("keydown", stay)
     .children(
@@ -181,7 +184,11 @@ const Chip = (
       // The key takes the chip's own colour, so it reads on a primary chip too; a phone has no keys.
       options.key
         ? h.kbd
-            .class("chip-key flex-none border-current text-current opacity-75 max-md:hidden")
+            .class(
+              "chip-key flex-none border-current text-current opacity-75 max-md:hidden",
+              options.live !== true && "invisible",
+            )
+            .attr("aria-hidden", options.live === true ? undefined : "true")
             .children(options.key)
         : false,
       options.label,
@@ -228,13 +235,15 @@ const Questions = (
           ? Chip(h, {
               label: option,
               message: AppMessage.AnsweredQuestion({ id, choice: index + 1 }),
-              ...(focused && index < 9 ? { key: String(index + 1) } : {}),
+              ...(index < 9 ? { key: String(index + 1) } : {}),
+              live: focused,
             })
           : Chip(h, {
               label: option,
               message: AppMessage.PickedOption({ id, q, option }),
               pressed: picked.includes(option),
-              ...(focused && index < 9 ? { key: String(index + 1) } : {}),
+              ...(index < 9 ? { key: String(index + 1) } : {}),
+              live: focused,
             }),
       ),
       ...picked
@@ -305,12 +314,14 @@ export const AgentCard = (
                   label: "Trust",
                   message: AppMessage.TrustedFolder({ id }),
                   primary: true,
-                  ...(focused ? { key: "y" } : {}),
+                  key: "y",
+                  live: focused,
                 }),
                 Chip(h, {
                   label: "Don't trust, close",
                   message: AppMessage.DeclinedTrust({ id }),
-                  ...(focused ? { key: "d" } : {}),
+                  key: "d",
+                  live: focused,
                 }),
               ),
             ]
@@ -323,12 +334,14 @@ export const AgentCard = (
                   label: "Allow once",
                   message: AppMessage.AllowedPermission({ id }),
                   primary: true,
-                  ...(focused ? { key: "y" } : {}),
+                  key: "y",
+                  live: focused,
                 }),
                 Chip(h, {
                   label: "Deny",
                   message: AppMessage.DeniedPermission({ id }),
-                  ...(focused ? { key: "d" } : {}),
+                  key: "d",
+                  live: focused,
                 }),
               ),
             ],
@@ -361,15 +374,7 @@ export const AskCard = (
   // A hook's ask for a dialog outside lasso's terminals: shown, answered there.
   const terminalOnly = agent?.terminal_only === true
   const keys = (index: number) =>
-    focused
-      ? ask.options.length === 2
-        ? index === 0
-          ? "y"
-          : "d"
-        : index < 9
-          ? String(index + 1)
-          : undefined
-      : undefined
+    ask.options.length === 2 ? (index === 0 ? "y" : "d") : index < 9 ? String(index + 1) : undefined
   const where = agent
     ? agent.source === "hook"
       ? "Dialog"
@@ -432,6 +437,7 @@ export const AskCard = (
             message: AppMessage.AnsweredAsk({ ask: ask.id, option: option.id }),
             primary: index === 0,
             ...(key ? { key } : {}),
+            live: focused,
             ...(link ? { link } : {}),
           })
         }),
@@ -524,7 +530,8 @@ export const BotDownCard = (
           label: "Restart",
           message: AppMessage.ClickedRestartBot({ name: bot.name }),
           primary: true,
-          ...(focused ? { key: "y" } : {}),
+          key: "y",
+          live: focused,
         }),
         Chip(h, {
           label: "Open bot",

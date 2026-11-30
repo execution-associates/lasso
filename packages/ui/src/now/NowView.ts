@@ -1,4 +1,4 @@
-import type { View } from "@effect/ui"
+import { Mount, type View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import type { Terminal } from "@lasso/protocol"
 import {
@@ -11,6 +11,7 @@ import {
   statusLine,
   rowTitleOf,
   waiting,
+  type Waiting,
   working,
 } from "../domain/fleet.ts"
 import { ago, elapsed } from "../domain/time.ts"
@@ -20,7 +21,9 @@ import { askerOf, closedWords, undoable } from "../domain/chat.ts"
 import { type DoneItem, doneItems, doneKey, shownDone } from "../domain/done.ts"
 import { projectOfParked } from "../domain/parked.ts"
 import { agentRoute, href, parkedRoute } from "../routes.ts"
+import { NowCarousel } from "../shell/Inbox.ts"
 import { doneAskRoute } from "../shell/Rail.ts"
+import { Icon } from "../icons.ts"
 import { countWord, Mark, MoreButton, NewAgentButton } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { HeaderBar, headerBandClass } from "../ui/HeaderBar.ts"
@@ -220,6 +223,97 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
   })
 }
 
+const keyOf = (one: Waiting) =>
+  one.kind === "agent"
+    ? `agent:${idOf(one.terminal)}`
+    : one.kind === "bot"
+      ? `bot:${one.bot.name}`
+      : `ask:${one.ask.id}`
+
+/**
+ * What needs the person. Two columns from lg up; in one column the cards sit
+ * on a looping carousel, as the Inbox's do, each as tall as the tallest so
+ * what follows stays put as they turn: a swipe, a trackpad's two-finger
+ * swipe or the arrows at the foot move one card, and back from the first is
+ * the last. The card on screen is the focused one, so the digits, y and n
+ * answer it.
+ */
+const Cards = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  blocked: ReadonlyArray<Waiting>,
+  focus: number,
+) => {
+  const count = blocked.length
+  return h.section
+    .class("cards")
+    .attr("aria-label", "Needs you")
+    .children(
+      h.div
+        .class("cards-viewport carousel overflow-hidden overscroll-x-none lg:overflow-visible")
+        .attr("aria-roledescription", "carousel")
+        .onMount(
+          NowCarousel({ index: focus }).pipe(Mount.map((to) => AppMessage.WentInbox({ to }))),
+        )
+        .children(
+          h.div
+            .class(
+              "cards-strip flex touch-pan-y max-lg:-ml-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-3",
+            )
+            .children(
+              blocked.map((one, index) =>
+                h.div
+                  .key(keyOf(one))
+                  .class("cards-slide flex min-w-0 flex-none basis-full max-lg:pl-3")
+                  .attr("aria-roledescription", "card")
+                  .attr("aria-label", `${index + 1} of ${count}`)
+                  .children(
+                    one.kind === "agent"
+                      ? AgentCard(h, model, one.terminal, index === focus, index)
+                      : one.kind === "bot"
+                        ? BotDownCard(h, model, one.bot, index === focus, index)
+                        : AskCard(h, model, one.ask, true, index === focus, index),
+                  ),
+              ),
+            ),
+        ),
+      // In one column: where the carousel stands, and the way back and on.
+      count > 1 &&
+        h.div.class("cards-foot flex items-center gap-2 pt-2 lg:hidden").children(
+          h.button
+            .class("cards-prev", buttonClass("icon"))
+            .attr("type", "button")
+            .attr("aria-label", "Previous card")
+            .on("click", AppMessage.MovedInbox({ by: -1 }))
+            .children(Icon(h, "left")),
+          h.div.class("cards-dots flex min-w-0 flex-1 items-center justify-center gap-1").children(
+            count <= 12
+              ? blocked.map((one, index) =>
+                  h.button
+                    .key(keyOf(one))
+                    .class(
+                      "cards-dot size-mark cursor-pointer",
+                      index === focus ? "bg-strong" : "bg-badge hover:bg-muted",
+                    )
+                    .attr("type", "button")
+                    .attr("aria-label", `Card ${index + 1}`)
+                    .attr("aria-current", index === focus ? "true" : undefined)
+                    .on("click", AppMessage.WentInbox({ to: index })),
+                )
+              : h.span
+                  .class("font-mono text-12 tabular text-muted")
+                  .children(`${focus + 1} of ${count}`),
+          ),
+          h.button
+            .class("cards-next", buttonClass("icon"))
+            .attr("type", "button")
+            .attr("aria-label", "Next card")
+            .on("click", AppMessage.MovedInbox({ by: 1 }))
+            .children(Icon(h, "chevron")),
+        ),
+    )
+}
+
 /**
  * Home: one sentence that counts what needs the person, the cards
  * themselves (oldest first), then what is working, the bots, what finished a
@@ -300,19 +394,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
     h.div.class("now flex w-full max-w-page min-w-0 flex-col gap-4 px-page pt-4 pb-6").children(
       loading &&
         Skeleton(h, { label: "Loading the agents…", rows: 4, row: "card", key: "loading" }),
-      count > 0 &&
-        h.section
-          .class("cards grid grid-cols-1 items-start gap-3 lg:grid-cols-2")
-          .attr("aria-label", "Needs you")
-          .children(
-            blocked.map((one, index) =>
-              one.kind === "agent"
-                ? AgentCard(h, model, one.terminal, index === focus, index)
-                : one.kind === "bot"
-                  ? BotDownCard(h, model, one.bot, index === focus, index)
-                  : AskCard(h, model, one.ask, true, index === focus, index),
-            ),
-          ),
+      count > 0 && Cards(h, model, blocked, focus),
       // What is working now, then the bots, then what is done and quiet.
       busy.length > 0 &&
         ListPanel(h, {
