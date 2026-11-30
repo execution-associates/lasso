@@ -22,6 +22,11 @@ export const HeaderBar = <M>(
     readonly meta?: ReadonlyArray<string>
     readonly back?: { readonly href: string; readonly label: string } | null
     readonly controls?: View.Children<M, never>
+    /**
+     * A row of small links between the title and the controls, in place of the
+     * meta: packed to the right, scrolling sideways when it outgrows its room.
+     */
+    readonly strip?: { readonly label: string; readonly items: View.Children<M, never> }
     readonly hook?: string
     /**
      * A title that can be renamed: a double click or a right click on it starts
@@ -97,7 +102,17 @@ export const HeaderBar = <M>(
             .children(
               h.span.class("bar-meta-text block truncate-1 @max-meta:invisible").children(meta),
             )
-        : h.span.class("flex-1"),
+        : options.strip && options.strip.items.length > 0
+          ? h.div
+              .class("bar-strip scrollbar-none flex min-w-0 flex-1 overflow-x-auto")
+              .attr("aria-label", options.strip.label)
+              .children(
+                // ml-auto packs it right while it fits; overflowing, it starts at the left edge and scrolls.
+                h.div
+                  .class("ml-auto flex flex-none items-center gap-1")
+                  .children(options.strip.items),
+              )
+          : h.span.class("flex-1"),
       options.controls && options.controls.length > 0
         ? h.div.class("bar-controls flex flex-none items-center gap-2").children(options.controls)
         : false,

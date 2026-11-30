@@ -604,6 +604,28 @@ describe("pinned", () => {
     }),
   )
 
+  it.effect("on a phone, Now's bar holds each pinned one, a tap away, in the person's order", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, bots, ["busy", "bot:cy"])
+      s.subscription('fleet:"live"', fleet())
+      s.expectMount(NowCarousel({ index: 0 }))
+      const strip = Locator.inside(hooked("now-bar"), Locator.attr("aria-label", "Pinned"))
+      s.expect(Locator.inside(strip, HtmlLocator.role("link", { name: "Busy one" })))
+        .toExist()
+        .expect(Locator.inside(strip, HtmlLocator.role("link", { name: "cy" })))
+        .toExist()
+        .expect(Locator.inside(strip, HtmlLocator.role("link", { name: "ada" })))
+        .toBeAbsent()
+    }),
+  )
+
+  it.effect("with nothing pinned, Now's bar has no strip", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, bots)
+      s.expect(Locator.inside(hooked("now-bar"), Locator.attr("aria-label", "Pinned"))).toBeAbsent()
+    }),
+  )
+
   it.effect("a bot that asks is marked but keeps its place", () =>
     Effect.gen(function* () {
       const s = yield* scene(nowRoute, [
