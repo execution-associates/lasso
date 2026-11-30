@@ -142,6 +142,7 @@ import {
   viewOf,
   botViewKey,
   botViewOf,
+  chatPrograms,
 } from "./model.ts"
 import { emptyLive, foldSdkEvents } from "./domain/sdk.ts"
 import { chatOfRecords } from "./domain/transcript.ts"
@@ -1527,15 +1528,27 @@ export const App = Html.component({
         if (exited) {
           return $.set(notice(settled, `Closed ${titleOf(shown)}.`)).run(go(nowRoute))
         }
-        const step = arrived ? $.set(settled).run(go(agentRoute(idOf(arrived)))) : $.set(settled)
-        // An agent that left may be in Done now (lasso marks one whose Claude Code exited).
-        const left = world.terminals.some(
-          (one) =>
-            one.labels["lasso.kind"] === "agent" &&
-            !fleet.terminals.some((other) => other.address === one.address),
-        )
-        const read = left ? step.run(LoadParked.make()) : step
-        return reread ? read.run(LoadChanges.make({ address: onScreen!.address })) : read
+        // The agent on screen left its program (ctrl+c, /exit) for the shell it was
+        // started from: its Chat has nothing to type to, so the page shows the prompt.
+        const left =
+          onScreen !== undefined &&
+          before !== undefined &&
+          onScreen.live &&
+          chatPrograms.has(before.program ?? "") &&
+          !chatPrograms.has(onScreen.program ?? "") &&
+          viewOf(settled, onScreen) === "chat"
+        const viewed = left
+          ? {
+              ...settled,
+              agentView: { ...settled.agentView, [idOf(onScreen)]: "terminal" as const },
+              agentViewSaving: { ...settled.agentViewSaving, [idOf(onScreen)]: true },
+            }
+          : settled
+        const set = left
+          ? $.set(viewed).run(SaveAgentView.make({ id: idOf(onScreen), view: "terminal" }))
+          : $.set(viewed)
+        const step = arrived ? set.run(go(agentRoute(idOf(arrived)))) : set
+        return reread ? step.run(LoadChanges.make({ address: onScreen!.address })) : step
       }
       // The terminals stay as they were last known; only the link is down.
       case "LostFleet":

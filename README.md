@@ -152,9 +152,6 @@ a door on lasso's server so its token never reaches a browser.
   - `parked.ts`, `changes.ts`, `projects.ts`, `models.ts`: parking and seen
     marks, a folder's changes, the project list, and the model settings the
     mod reads.
-  - `exits.ts`: an agent whose Claude Code the person closed (ctrl+c, /exit)
-    is marked done, read from herdr-core's records: the shell it was started
-    from is in front again, or its terminal ended by itself (not killed).
   - `api-terminals.ts`, `transcript.ts`, `dialogs.ts`: plain terminals and
     splits, an agent's session as its transcript (found from Claude Code's
     `~/.claude/sessions/<pid>.json`, read through herdr-core on its machine),

@@ -279,8 +279,6 @@ describe("the app", () => {
           statusMs: 1,
         })
         s.send(AppMessage.ChangedFleet({ fleet: fleetOf(trust) }))
-        // t1 left the fleet: it may be in Done now (lasso marks one whose Claude Code exited).
-        s.resolve(LoadParked, Component.noop)
         s.send(AppMessage.PressedYes())
         s.expectHas(TrustFolder)
         s.resolve(TrustFolder, Component.noop)
@@ -696,6 +694,34 @@ describe("the app", () => {
       assert.strictEqual(s.model.world.transcripts.t1?.loadingOlder, false)
       assert.strictEqual(s.model.world.transcripts.t1?.older, "s:300")
     }),
+  )
+
+  it.effect(
+    "an agent on its Chat whose Claude Code was closed (ctrl+c) shows the shell left in its terminal",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story()
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1", { program: "claude" })) }))
+        s.send(
+          AppMessage.LoadedUiState({
+            folded: {},
+            agentOrder: "priority",
+            agentView: { t1: "chat" },
+          }),
+        )
+        s.send(AppMessage.ChangedRoute({ route: agentRoute("t1") }))
+          .keepPending(MarkSeen)
+          .keepPending(LoadChanges)
+          .keepPending(LoadTranscript)
+        assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "chat")
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1", { program: "bash" })) }))
+        s.expectHas(SaveAgentView)
+        s.resolve(MarkSeen, AppMessage.MarkedSeen({ terminal: "t1", turn: 0, seen: { t1: 0 } }))
+        s.resolve(LoadChanges, Component.noop)
+        s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: true }))
+        s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id: "t1", ok: true }))
+        assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "terminal")
+      }),
   )
 
   it.effect(
