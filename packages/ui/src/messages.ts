@@ -340,6 +340,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedFile: { id: Schema.String, path: Schema.String },
   ToggledQuiet: {},
   ToggledDoneAll: {},
+  /** Now's Threads: every open thread, or the newest few again. */
+  ToggledThreadsAll: {},
   /** Done's Undo on a dismissed ask, while the dismissal can be taken back. */
   ClickedReopenAsk: { id: Schema.String },
 

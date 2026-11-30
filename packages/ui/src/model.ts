@@ -191,6 +191,8 @@ export const AppModel = Schema.Struct({
   quietOpen: Schema.Boolean,
   /** Done shows everything it holds, not only the last week's few. */
   doneAll: Schema.Boolean,
+  /** Now's Threads shows every open thread, not only the newest few. */
+  threadsAll: Schema.Boolean,
   notice: Schema.NullOr(Notice),
   /** New asks raised at the corner of the screen, oldest first. */
   toasts: Schema.Array(Toast),

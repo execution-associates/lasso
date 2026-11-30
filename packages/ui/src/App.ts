@@ -750,6 +750,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   lastDrop: null,
   quietOpen: true,
   doneAll: false,
+  threadsAll: false,
   notice: null,
   toasts: [],
   surfaced: null,
@@ -2828,6 +2829,8 @@ export const App = Html.component({
         return $.set({ ...model, quietOpen: !model.quietOpen })
       case "ToggledDoneAll":
         return $.set({ ...model, doneAll: !model.doneAll })
+      case "ToggledThreadsAll":
+        return $.set({ ...model, threadsAll: !model.threadsAll })
       case "ClickedReopenAsk":
         return reopenAsk(model, message.id)
 

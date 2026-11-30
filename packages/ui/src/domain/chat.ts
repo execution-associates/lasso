@@ -337,6 +337,32 @@ export const threadsOf = (
   )
 }
 
+/** How many threads Now lists before "Show more". */
+export const threadsShown = 5
+
+/**
+ * Every bot's open threads for Now, newest first: never a bot's main
+ * conversation or an archived thread. `shown` is the first few unless all are asked for.
+ */
+export const nowThreads = (
+  threads: ReadonlyArray<Thread>,
+  all: boolean,
+  limit = threadsShown,
+): {
+  readonly threads: ReadonlyArray<Thread>
+  readonly shown: ReadonlyArray<Thread>
+  readonly more: number
+} => {
+  const open = threads
+    .filter((thread) => !thread.archived && thread.kind !== "main")
+    .toSorted((a, b) => ms(b.created_at) - ms(a.created_at) || a.id.localeCompare(b.id))
+  const shown = all ? open : open.slice(0, limit)
+  return { threads: open, shown, more: open.length - shown.length }
+}
+
+/** When a thread was opened, in epoch ms. */
+export const openedAt = (thread: Thread): number => ms(thread.created_at)
+
 export const titleOfThread = (thread: Thread): string =>
   thread.title !== "" ? thread.title : "Untitled"
 
