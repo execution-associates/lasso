@@ -11,7 +11,10 @@ import { ClaudeApi, loadClaudeApi, saveClaudeApi } from "./client.ts"
 export const ClaudeApiPanelMessage = UiSchema.TaggedEnum({
   Loaded: { api: ClaudeApi },
   FailedLoad: { reason: Schema.String, absent: Schema.Boolean },
-  Edited: { field: Schema.Literals(["key", "grantUsd", "cycleDay"]), value: Schema.String },
+  Edited: {
+    field: Schema.Literals(["key", "adminKey", "grantUsd", "cycleDay"]),
+    value: Schema.String,
+  },
   Saved: {},
   SucceededSave: { api: ClaudeApi },
   FailedSave: { reason: Schema.String },
@@ -35,7 +38,12 @@ export const LoadClaudeApi = Command.make("settings/LoadClaudeApi", {}, () =>
 export const SaveClaudeApi = Command.make(
   "settings/SaveClaudeApi",
   {
-    args: { key: Schema.String, grantUsd: Schema.Number, cycleDay: Schema.Number },
+    args: {
+      key: Schema.String,
+      adminKey: Schema.String,
+      grantUsd: Schema.Number,
+      cycleDay: Schema.Number,
+    },
     mode: "queue",
   },
   (change) =>
@@ -49,11 +57,13 @@ export const SaveClaudeApi = Command.make(
 
 const Draft = Schema.Struct({
   key: Schema.String,
+  adminKey: Schema.String,
   grantUsd: Schema.String,
   cycleDay: Schema.String,
 })
 const draftOf = (api: ClaudeApi) => ({
   key: api.key,
+  adminKey: api.adminKey,
   grantUsd: String(api.grantUsd),
   cycleDay: String(api.cycleDay),
 })
@@ -61,7 +71,7 @@ const draftOf = (api: ClaudeApi) => ({
 /**
  * Settings › Models › Claude API: the key agents on the Agent SDK bill, from the
  * Console organization linked to the plan (its monthly API credits), and the
- * grant the footer counts down. A reference only: lasso resolves it at launch.
+ * grant the footer counts down, and the Admin key that reads the spend it counts. A reference only: lasso resolves it at launch.
  */
 export const ClaudeApiPanel = Html.component({
   name: "ClaudeApiPanel",
@@ -81,7 +91,7 @@ export const ClaudeApiPanel = Html.component({
   init: ($) =>
     $.set({
       api: null,
-      draft: { key: "", grantUsd: "200", cycleDay: "3" },
+      draft: { key: "", adminKey: "", grantUsd: "200", cycleDay: "3" },
       absent: false,
       error: null,
       saving: false,
@@ -91,7 +101,7 @@ export const ClaudeApiPanel = Html.component({
     FailedLoad: ($, { reason, absent }) => $.evolve({ absent, error: absent ? null : reason }),
     Edited: ($, { field, value }) => $.evolve({ draft: (draft) => ({ ...draft, [field]: value }) }),
     Saved: ($) => {
-      const { key, grantUsd, cycleDay } = $.model.draft
+      const { key, adminKey, grantUsd, cycleDay } = $.model.draft
       const grant = Number(grantUsd)
       const day = Number(cycleDay)
       if (!Number.isFinite(grant) || grant < 0)
@@ -100,7 +110,12 @@ export const ClaudeApiPanel = Html.component({
         return $.evolve({ error: "The renewal day is a day of the month, 1 to 28." })
       if ($.model.saving) return $.model
       return $.evolve({ error: null, saving: true }).run(
-        SaveClaudeApi.make({ key: key.trim(), grantUsd: grant, cycleDay: day }),
+        SaveClaudeApi.make({
+          key: key.trim(),
+          adminKey: adminKey.trim(),
+          grantUsd: grant,
+          cycleDay: day,
+        }),
       )
     },
     SucceededSave: ($, { api }) =>
@@ -130,9 +145,14 @@ export const ClaudeApiPanel = Html.component({
     const draft = model.draft
     const changed =
       draft.key !== model.api.key ||
+      draft.adminKey !== model.api.adminKey ||
       draft.grantUsd !== String(model.api.grantUsd) ||
       draft.cycleDay !== String(model.api.cycleDay)
-    const input = (field: "key" | "grantUsd" | "cycleDay", placeholder: string, mono: boolean) =>
+    const input = (
+      field: "key" | "adminKey" | "grantUsd" | "cycleDay",
+      placeholder: string,
+      mono: boolean,
+    ) =>
       h.input
         .id(h.id(`claude-api-${field}`))
         .class(
@@ -161,6 +181,20 @@ export const ClaudeApiPanel = Html.component({
                 .class("hint text-12 text-muted")
                 .children(
                   "A 1Password reference (op://vault/item/field) or an environment variable's name, to a key of the Console organization linked on claude.ai (Settings › Billing › API credits). The key itself is never stored.",
+                ),
+            ),
+        ),
+        FormRow(
+          h,
+          { label: "Admin API key", for: h.id("claude-api-adminKey") },
+          h.div
+            .class("flex min-w-0 flex-1 flex-col gap-1")
+            .children(
+              input("adminKey", "op://vault/item/field", true),
+              h.p
+                .class("hint text-12 text-muted")
+                .children(
+                  "A reference, like the API key's, to an Admin API key (sk-ant-admin…) of the same organization. Lasso reads the organization's spend with it, so the footer counts every key's use, not only its own agents'. Optional.",
                 ),
             ),
         ),
