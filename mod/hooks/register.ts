@@ -5,12 +5,21 @@
 //
 // - A lasso on this machine: the address lasso gave the session it started
 //   (LASSO_URL), else lasso's loopback, asked once at session start. Such a
-//   session has the asks' tools, close_self, open_file and the pane mirror.
+//   session has the asks' tools, /asks, close_self, open_file and the pane mirror.
 // - Anywhere else: the person's lasso connector (`claude.ai lasso`), called with
 //   the engine's own connection when a dialog comes up, and never before. Such
 //   a session's dialogs are asks in lasso's Inbox; its tools are the connector's.
 //
 // With neither, the mod sends nothing and changes nothing.
+import {
+  ASKS_COMMAND,
+  ASKS_PANE,
+  askRoute,
+  asksLine,
+  drawAsks,
+  paneAsks,
+  type PaneAsk,
+} from "./asks-pane"
 import { paneKey, paneQueue, QUIET, queuePane, takePane, type PaneMirror } from "./panes"
 import type { EngineInterface, Register } from "claude-code"
 import {
@@ -164,6 +173,7 @@ async function onAskTool($: EngineInterface, e: any) {
       for (const key of ASK_FIELDS) if (e[key] !== undefined) fields[key] = e[key]
       const r = await askCall($, "POST", "/api/agent-asks/mine", fields)
       if (r.status < 200 || r.status > 299) return { deny: refusal(r) }
+      if (asksShown) void reloadAsks($)
       return { result: `${JSON.stringify(r.json, null, 2)}\n\n${askNext(r.json)}` }
     }
     if (tool === "list_my_asks") {
@@ -180,10 +190,101 @@ async function onAskTool($: EngineInterface, e: any) {
       tool === "withdraw_ask"
         ? await askCall($, "POST", `/api/agent-asks/mine/${id}/withdraw`, {})
         : await askCall($, "GET", `/api/agent-asks/mine/${id}`)
+    if (asksShown && tool === "withdraw_ask") void reloadAsks($)
     return r.status === 200 ? { result: JSON.stringify(r.json, null, 2) } : { deny: refusal(r) }
   } catch (err) {
     return { deny: `lasso did not answer: ${message(err)}` }
   }
+}
+
+// ---- /asks: this session's open asks in a pane, answered there (asks-pane.ts)
+
+/** What the pane draws: the asks as last listed, and what last went wrong. */
+let shownAsks: ReadonlyArray<PaneAsk> = []
+let asksError = ""
+/** Whether the pane is open: the agent's own asking and taking back then redraw it. */
+let asksShown = false
+
+/** Lists this session's open asks again and redraws the pane. */
+async function reloadAsks($: EngineInterface): Promise<void> {
+  try {
+    const r = await askCall($, "GET", "/api/agent-asks/mine/open")
+    if (r.status === 200) {
+      shownAsks = paneAsks(r.json?.asks)
+      asksError = ""
+    } else {
+      asksError =
+        r.status === 404 ? "This lasso is older than /asks: update lasso to use it." : refusal(r)
+    }
+  } catch (err) {
+    asksError = `lasso did not answer: ${message(err)}`
+  }
+  $.ui.invalidate("ui.render")
+}
+
+/** The person settles one ask from the pane; the last one settled closes it. */
+async function settleAsk(
+  $: EngineInterface,
+  id: string,
+  verb: "answer" | "drop",
+  body: Record<string, string>,
+): Promise<void> {
+  let failed = ""
+  try {
+    const r = await $.http.fetch(`${local}${askRoute(id, verb)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+    if (r.status < 200 || r.status > 299) {
+      let said = ""
+      try {
+        const json = JSON.parse(r.text)
+        said = String(json?.error?.message ?? json?.error ?? "")
+      } catch {}
+      failed = `lasso refused: ${said || r.text || `status ${r.status}`}`
+    }
+  } catch (err) {
+    failed = `lasso did not answer: ${message(err)}`
+  }
+  await reloadAsks($)
+  if (failed) {
+    asksError = failed
+    $.ui.invalidate("ui.render")
+    return
+  }
+  if (shownAsks.length === 0 && !asksError) {
+    asksShown = false
+    await $.ui.close({ id: ASKS_PANE }).catch(() => undefined)
+    $.ui.toast(verb === "answer" ? "Answered. No asks left." : "Dismissed. No asks left.")
+  }
+}
+
+async function onAsksCommand($: EngineInterface) {
+  if (!local) return { text: "No lasso answers on this machine.", isTextDisplayOnly: true as const }
+  await reloadAsks($)
+  if (asksError) return { text: asksError, isTextDisplayOnly: true as const }
+  if (shownAsks.length === 0) return { text: asksLine(0, false), isTextDisplayOnly: true as const }
+  const opened = await $.ui
+    .open({ id: ASKS_PANE, title: "Asks", focus: true, closeOnEscape: true })
+    .catch(() => ({ isPlaced: false }))
+  asksShown = true
+  return { text: asksLine(shownAsks.length, opened.isPlaced), isTextDisplayOnly: true as const }
+}
+
+async function onAsksPane($: EngineInterface, e: any) {
+  return drawAsks(
+    $.ui.resolve(e),
+    { asks: shownAsks, error: asksError },
+    {
+      choose: (ask, choice) => settleAsk($, ask, "answer", { choice }),
+      say: async (ask, text) => {
+        if (text.trim() !== "") await settleAsk($, ask, "answer", { other: text.trim() })
+      },
+      dismiss: (ask) => settleAsk($, ask, "drop", {}),
+      reload: () => reloadAsks($),
+    },
+  ) as any
 }
 
 // ---- Claude Code's dialogs as asks: one door, a lasso here or the connector
@@ -617,6 +718,7 @@ async function onAnyPane($: EngineInterface, e: any, next: any) {
 }
 
 async function onPaneClose($: EngineInterface, e: any, next: any) {
+  if (e.id === ASKS_PANE) asksShown = false
   if (!local) return next(e)
   const closed = await next(e)
   const plugin = paneOwners.get(e.id)
@@ -634,7 +736,16 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
   chat = false
   connectorDownAt = 0
   local = await localLasso($).catch(() => null)
-  if (local) await $.tool.register(OPEN_FILE).catch(() => {})
+  if (local) {
+    await $.tool.register(OPEN_FILE).catch(() => {})
+    await $.command
+      .register({
+        name: ASKS_COMMAND,
+        description: "Open this session's open asks in a pane and answer them",
+        immediate: true,
+      })
+      .catch(() => {})
+  }
   return next(e)
 }
 
@@ -644,6 +755,8 @@ export const register: Register = (on) => {
   on("prompt.compose", onPromptCompose)
   on("turn.start", onTurnStart)
   on("turn.step", onTurnStep)
+  on("command.run", { command: ASKS_COMMAND }, onAsksCommand)
+  on("ui.render", { component: "Pane", requestId: ASKS_PANE }, onAsksPane)
   on("ui.render", { component: "Pane", plugin: "*" }, onAnyPane)
   on("ui.close", onPaneClose)
   on("tool.run", { tool: "mcp__lasso__open_file" }, onOpenFile)

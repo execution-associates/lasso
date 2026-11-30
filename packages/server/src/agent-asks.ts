@@ -648,6 +648,21 @@ export class AgentAsks {
     return shown.map((one) => one.status)
   }
 
+  /**
+   * The agent's asks the person can answer now, oldest first, as the UI reads
+   * them (with their options): what the mod's `/asks` pane draws. A hook's
+   * mirror of a dialog is left out: that dialog is up in the session itself.
+   */
+  openOf(asker: Asker): AgentAskView[] {
+    this.sweep()
+    return this.db
+      .query<Row, [string, string]>(
+        "SELECT * FROM agent_asks WHERE (terminal = ? OR (session IS NOT NULL AND session = ?)) AND state = 'open' AND source = 'tool' ORDER BY created_ms, id",
+      )
+      .all(asker.address, asker.session ?? "")
+      .map((row) => this.view(row))
+  }
+
   /** The agent takes its ask back: it no longer needs the answer. */
   withdraw(asker: Asker, id: string): AgentAskStatus {
     this.sweep()
