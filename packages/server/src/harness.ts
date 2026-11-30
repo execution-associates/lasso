@@ -1,6 +1,5 @@
-// The programs an agent can run: Claude Code, and Oh My Pi (omp), launched as
-// the current lasso launches them (its harness.go, ompmodels.go, ompplan.go).
-// Agents only: bots are Claude Code.
+// The programs an agent can run: Claude Code, and Oh My Pi (omp). Agents only:
+// bots are Claude Code.
 
 export type HarnessId = "claude" | "omp"
 
@@ -289,7 +288,7 @@ export interface OmpLaunch {
 }
 
 /**
- * omp's argv for an agent, as the current lasso builds it: --yolo (omp's
+ * omp's argv for an agent: --yolo (omp's
  * skip-permissions; lasso's worktrees are isolated already), the overlay
  * first, then the model, thinking, advisor and lasso's note, and the prompt after "--" so
  * no value-taking flag swallows it.

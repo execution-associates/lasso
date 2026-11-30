@@ -1,6 +1,5 @@
 // Screenshots of the real UI against a running lasso, in the sandbox's
-// headless Chrome over CDP, at the prototype's review sizes, to compare with
-// prototype/shots. Live streams keep a page busy for ever, so each shot is
+// headless Chrome over CDP, at the review sizes. Live streams keep a page busy for ever, so each shot is
 // taken a fixed time after it opens. Also prints the page's console errors.
 //
 //   bun scripts/shots.ts [--base http://127.0.0.1:8290] [--out shots] [--scheme dark|light] name:/path …

@@ -40,7 +40,7 @@ owner-side operation is a new action, never logic in a handler.
 
 ## Commands
 
-From `next/`, in its isb sandbox like everything else there: `mise run test`
+From the repository root, in its isb sandbox like everything else: `mise run test`
 runs these tests (`bun test packages/chat`, the end-to-end suite building
 and spawning the relay) and the relay's `go test`; `mise run check`
 typechecks (`packages/chat/tsconfig.json`), lints, gofmts and vets the
@@ -201,7 +201,7 @@ call `runner.tick()` themselves.
 ## Invariants
 
 Each has tests under `server/test`, `e2e/test` (through the relay binary),
-`next/relay/*_test.go` or lasso's `packages/server/test/chat.test.ts`. Keep
+`relay/*_test.go` or lasso's `packages/server/test/chat.test.ts`. Keep
 them when changing the code they name.
 
 - **The token is the only identity.** `Authorization: Bearer` is the one place

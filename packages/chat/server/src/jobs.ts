@@ -462,7 +462,7 @@ export class Jobs {
   }
 
   /**
-   * Takes a webhook moved from the current lasso: the job answers its address
+   * Takes a webhook moved from lasso 8: the job answers its address
    * there (`/hooks/bots/<bot>/<job>`) with the key its callers already send,
    * kept as its hash. Only that address takes it: `/hooks/jobs/` wants its own keys.
    */
@@ -514,7 +514,7 @@ export class Jobs {
   }
 
   /**
-   * `POST /hooks/bots/<bot>/<job>`: the current lasso's address of a job
+   * `POST /hooks/bots/<bot>/<job>`: lasso 8's address of a job
    * moved here with its key. An unknown address and a wrong key are the
    * same 401, as on `/hooks/jobs/`.
    */

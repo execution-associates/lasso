@@ -2,8 +2,7 @@
 // its job, decided on the runner's tick from what lasso already sees (its
 // terminal, herdr-core's status for it, chat's record of its channel's
 // polls, its queued chat events, its own health checks), and alerts on the
-// transitions. Ported from the current lasso (docs/design/bot-alerts.md at
-// the repository root); README's "Bot alerts" says what differs here.
+// transitions. README's "Bot alerts" describes it.
 //
 // Health states:
 //
@@ -548,7 +547,7 @@ export async function postJson(
     response = await fetch(url, {
       method: "POST",
       body: typeof body === "string" ? body : JSON.stringify(body),
-      headers: { "content-type": "application/json", "user-agent": "lasso-next", ...headers },
+      headers: { "content-type": "application/json", "user-agent": "lasso", ...headers },
       redirect: "manual",
       signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
     })

@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Installs the host side of lasso-next's Alchemy deploys, as root:
+# Installs the host side of lasso's Alchemy deploys, as root:
 #
-#   /usr/local/lib/lasso-next/install-release.sh   root's own copy of the installer
-#   /etc/lasso-next-release.conf                   where the drop folder is, and whose it is
-#   /etc/systemd/system/lasso-next-release.path    watches <drop>/current
-#   /etc/systemd/system/lasso-next-release.service runs the installer
+#   /usr/local/lib/lasso/install-release.sh   root's own copy of the installer
+#   /etc/lasso-release.conf                   where the drop folder is, and whose it is
+#   /etc/systemd/system/lasso-release.path    watches <drop>/current
+#   /etc/systemd/system/lasso-release.service runs the installer
 #
-#   /etc/systemd/system/lasso-next.service         lasso itself, with --service only
+#   /etc/systemd/system/lasso.service         lasso itself, with --service only
 #
 #   sudo deploy/host/install-host.sh [--drop DIR] [--user NAME] [--no-enable] [--service]
 #   sudo deploy/host/install-host.sh --uninstall
 #
-# The drop folder defaults to ~/.local/share/lasso-next-drop of the release
+# The drop folder defaults to ~/.local/share/lasso-drop of the release
 # user, the default of deploy.env's LASSO_RELEASE_DROP; pass --drop with the
 # same value when deploy.env sets another. It is never inside a checkout (an
 # agent's worktree cleanup would take the releases with it) and never inside
-# ~/.local/share/lasso-next, where the installer keeps its verified copies.
+# ~/.local/share/lasso, where the installer keeps its verified copies.
 # Run it again after changing install-release.sh or the drop folder: the
 # units and the installer are copies. Enabling the path unit installs nothing
 # by itself; the next pointer change does.
@@ -58,12 +58,12 @@ done
 
 units=/etc/systemd/system
 if [ "$uninstall" = 1 ]; then
-  systemctl disable --now lasso-next-release.path 2>/dev/null || true
-  rm -f "$units/lasso-next-release.path" "$units/lasso-next-release.service" \
-    /etc/lasso-next-release.conf /usr/local/lib/lasso-next/install-release.sh
-  rmdir /usr/local/lib/lasso-next 2>/dev/null || true
+  systemctl disable --now lasso-release.path 2>/dev/null || true
+  rm -f "$units/lasso-release.path" "$units/lasso-release.service" \
+    /etc/lasso-release.conf /usr/local/lib/lasso/install-release.sh
+  rmdir /usr/local/lib/lasso 2>/dev/null || true
   systemctl daemon-reload
-  echo "removed the lasso-next release units and installer"
+  echo "removed the lasso release units and installer"
   exit 0
 fi
 
@@ -72,40 +72,40 @@ home=$(getent passwd "$user" | cut -d: -f6)
   echo "no home for $user" >&2
   exit 2
 }
-drop=${drop:-$home/.local/share/lasso-next-drop}
+drop=${drop:-$home/.local/share/lasso-drop}
 case $drop in /*) ;; *)
   echo "--drop must be absolute" >&2
   exit 2
   ;;
 esac
-case ${drop%/}/ in "$home/.local/share/lasso-next/"*)
-  echo "--drop must be outside $home/.local/share/lasso-next, where the installer keeps its verified copies" >&2
+case ${drop%/}/ in "$home/.local/share/lasso/"*)
+  echo "--drop must be outside $home/.local/share/lasso, where the installer keeps its verified copies" >&2
   exit 2
   ;;
 esac
 runuser -u "$user" -- mkdir -p "$drop"
 
-install -d -o root -g root -m 755 /usr/local/lib/lasso-next
-install -o root -g root -m 755 "$here/install-release.sh" /usr/local/lib/lasso-next/install-release.sh
-printf 'DROP=%q\nRUN_AS=%q\n' "$drop" "$user" >/etc/lasso-next-release.conf.new
-chmod 644 /etc/lasso-next-release.conf.new
-mv /etc/lasso-next-release.conf.new /etc/lasso-next-release.conf
-sed "s|@DROP@|$drop|g" "$here/lasso-next-release.path.in" >"$units/lasso-next-release.path"
-install -o root -g root -m 644 "$here/lasso-next-release.service" "$units/lasso-next-release.service"
-chmod 644 "$units/lasso-next-release.path"
-verify=("$units/lasso-next-release.path" "$units/lasso-next-release.service")
+install -d -o root -g root -m 755 /usr/local/lib/lasso
+install -o root -g root -m 755 "$here/install-release.sh" /usr/local/lib/lasso/install-release.sh
+printf 'DROP=%q\nRUN_AS=%q\n' "$drop" "$user" >/etc/lasso-release.conf.new
+chmod 644 /etc/lasso-release.conf.new
+mv /etc/lasso-release.conf.new /etc/lasso-release.conf
+sed "s|@DROP@|$drop|g" "$here/lasso-release.path.in" >"$units/lasso-release.path"
+install -o root -g root -m 644 "$here/lasso-release.service" "$units/lasso-release.service"
+chmod 644 "$units/lasso-release.path"
+verify=("$units/lasso-release.path" "$units/lasso-release.service")
 if [ "$service" = 1 ]; then
-  # lasso itself. Its settings stay in /etc/lasso-next.env, which this never writes.
+  # lasso itself. Its settings stay in /etc/lasso.env, which this never writes.
   uid=$(id -u "$user")
   sed -e "s|@USER@|$user|g" -e "s|@HOME@|$home|g" -e "s|@UID@|$uid|g" \
-    "$here/lasso-next.service.in" >"$units/lasso-next.service.new"
-  chmod 644 "$units/lasso-next.service.new"
-  mv "$units/lasso-next.service.new" "$units/lasso-next.service"
-  verify+=("$units/lasso-next.service")
+    "$here/lasso.service.in" >"$units/lasso.service.new"
+  chmod 644 "$units/lasso.service.new"
+  mv "$units/lasso.service.new" "$units/lasso.service"
+  verify+=("$units/lasso.service")
 fi
 systemd-analyze verify "${verify[@]}"
 systemctl daemon-reload
 if [ "$enable" = 1 ]; then
-  systemctl enable --now lasso-next-release.path
+  systemctl enable --now lasso-release.path
 fi
-echo "installed: drop folder $drop, release user $user, path unit $(systemctl is-active lasso-next-release.path)"
+echo "installed: drop folder $drop, release user $user, path unit $(systemctl is-active lasso-release.path)"

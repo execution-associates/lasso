@@ -35,14 +35,14 @@ test("an agent is found by address, name, title or a few of its words; ambiguity
     terminal("t1", { title: "Fix the login page" }),
     terminal("t2", { title: "Hello world", name: "hello" }),
     terminal("t3", { title: "hello again", live: false }),
-    terminal("minime/t2", { title: "Say hello on the mini" }),
+    terminal("macmini/t2", { title: "Say hello on the mini" }),
     terminal("t9", { title: "a shell", program: "bash", labels: {} }),
   ]
   expect(findAgent(all, "t1").address).toBe("t1")
-  expect(findAgent(all, "t2", "minime").address).toBe("minime/t2")
+  expect(findAgent(all, "t2", "macmini").address).toBe("macmini/t2")
   expect(findAgent(all, "the login agent").address).toBe("t1")
   expect(findAgent(all, "HELLO").address).toBe("t2")
-  expect(findAgent(all, "say hello").address).toBe("minime/t2")
+  expect(findAgent(all, "say hello").address).toBe("macmini/t2")
   // A machine by this one's names is this machine.
   expect(findAgent(all, "t1", "local").address).toBe("t1")
   expect(() => findAgent(all, "nothing at all")).toThrow("no agent matches")
@@ -71,14 +71,14 @@ const localExec =
 test("a reply appended to its file is read once, a stretch at a time, and the tool answers too", async () => {
   const home = mkdtempSync(join(tmpdir(), "lasso-replies-"))
   const inbox = new ReplyInbox(openStore(":memory:"), localExec(home))
-  const { id, token } = inbox.open({ machine: "minime", terminal: "minime/t2", title: "hello" })
+  const { id, token } = inbox.open({ machine: "macmini", terminal: "macmini/t2", title: "hello" })
   expect(replyFooter(token)).toContain(`~/.lasso-replies/${token}`)
   expect(await inbox.wait({ messageId: id, seconds: 0 })).toEqual([])
   mkdirSync(join(home, ".lasso-replies"))
   writeFileSync(join(home, ".lasso-replies", token), "four\n")
   const first = await inbox.wait({ messageId: id, seconds: 0 })
   expect(first.map((one) => one.text)).toEqual(["four"])
-  expect(first[0]?.to).toBe("hello (minime/t2)")
+  expect(first[0]?.to).toBe("hello (macmini/t2)")
   // Read once; what is appended after is the next reply.
   expect(await inbox.wait({ messageId: id, seconds: 0 })).toEqual([])
   writeFileSync(join(home, ".lasso-replies", token), "four\nfive, line one\nline two\n")
@@ -108,7 +108,7 @@ test("get_replies waits for an answer that comes", async () => {
 function voiceWorld() {
   const terminals: Array<Terminal> = [
     terminal("t1", { title: "Hello agent" }),
-    terminal("minime/t2", { title: "On the mini" }),
+    terminal("macmini/t2", { title: "On the mini" }),
   ]
   const fleet = (): Fleet => ({ core: "test", connected: true, terminals })
   const pushed: Array<{ kind: string; title: string; body: string }> = []
@@ -178,7 +178,7 @@ function voiceWorld() {
     fleet,
     call: async <T>(method: string) =>
       (method === "machine.list"
-        ? { machines: [{ name: "minime", host: "mini", state: "connected" }] }
+        ? { machines: [{ name: "macmini", host: "mini", state: "connected" }] }
         : {}) as T,
     replies,
     push: async (kind, notice) => {
@@ -187,7 +187,7 @@ function voiceWorld() {
     },
     chat,
     actions: () => [...other, ...voice],
-    hostname: "titan",
+    hostname: "devbox",
   })
   const tools = actionTools([...other, ...voice])
   const tool = async (name: string, args: Record<string, unknown> = {}) => {
@@ -208,7 +208,7 @@ test("whoami maps a terminal, on its machine by name or hostname, to its agent",
     agent: { address: "t1", title: "Hello agent" },
   })
   expect((await tool("whoami", { pane_id: "t2", host: "mini" })).json().agent.address).toBe(
-    "minime/t2",
+    "macmini/t2",
   )
   expect((await tool("whoami", { terminal: "t2" })).json()).toMatchObject({ found: false })
   expect((await tool("whoami", { terminal: "rm -rf" })).error).toBe(true)
@@ -217,11 +217,11 @@ test("whoami maps a terminal, on its machine by name or hostname, to its agent",
 test("list_hosts names this machine and the others; list_repos is list_projects", async () => {
   const { tool } = voiceWorld()
   expect((await tool("list_hosts")).json().hosts.map((one: { host: string }) => one.host)).toEqual([
-    "titan",
-    "minime",
+    "devbox",
+    "macmini",
   ])
   expect((await tool("list_repos")).json().repos).toEqual([{ name: "exa/lasso", path: "/p/lasso" }])
-  expect((await tool("list_repos", { host: "minime" })).json().repos).toEqual([])
+  expect((await tool("list_repos", { host: "macmini" })).json().repos).toEqual([])
 })
 
 test("notify pushes to the devices that take agents' notifications, titled by its agent", async () => {

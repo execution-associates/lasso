@@ -23,7 +23,7 @@ const servers = [
   stdio("gmail-channel", "bun", ["run", "/x/gmail-channel/src/shim/server.ts"]),
   stdio("flaco-mom-computer", "/x/shims/uv", ["run", "-q", "--script", "/x/flaco/mom-cua-mcp.py"]),
   stdio("mattermost-flaco", "/x/mattermost-agents/adapters/bin/mattermost-mcp"),
-  stdio("lasso-chat", "/x/lasso-next/lasso-chat-relay"),
+  stdio("lasso-chat", "/x/lasso/lasso-chat-relay"),
   { ...stdio("lasso", ""), kind: "http", command: null, url: "http://127.0.0.1:8390/bot-mcp" },
 ]
 
@@ -42,7 +42,7 @@ test("the launch decides what is a channel; a server that can be one but is off 
       children: [
         "bun run /x/flaco/whatsapp-channel.ts",
         "/x/shims/uv run -q --script /x/flaco/mom-cua-mcp.py",
-        "/x/lasso-next/lasso-chat-relay",
+        "/x/lasso/lasso-chat-relay",
       ],
     },
     true,

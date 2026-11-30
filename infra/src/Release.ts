@@ -33,14 +33,14 @@ import { build } from "./build.ts"
 import { snapshot, sourceHash } from "./tree.ts"
 
 export interface ReleaseProps {
-  /** The `next/` directory to build, as the sandbox sees it. */
+  /** The source tree to build, as the sandbox sees it. */
   source: string
   /** The drop folder shared with the host: `<drop>/<version>/`, `<drop>/current`, `<drop>/status.json`. */
   dropDir: string
   /** `sourceHash(source)` at plan time; apply refuses a tree that changed since. */
   sourceHash: string
   /**
-   * Runtime settings the host installer writes into /etc/lasso-next.env.
+   * Runtime settings the host installer writes into /etc/lasso.env.
    * Written into the release as `env` (mode 600). Only names the installer
    * allows are accepted there.
    */
@@ -60,7 +60,7 @@ export interface InstallReport {
   installed: string | null
   /** When the host last wrote its status. */
   at: string | null
-  /** The last lines of lasso-next.service's journal after the restart. */
+  /** The last lines of lasso.service's journal after the restart. */
   journal: readonly string[]
 }
 

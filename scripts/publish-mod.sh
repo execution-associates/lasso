@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publishes lasso's Claude Code mod (next/mod) to the Execution Associates plugin
+# Publishes lasso's Claude Code mod (mod/) to the Execution Associates plugin
 # marketplace: syncs it into a clone of the marketplace repo as plugins/lasso,
 # bumps the plugin's version there, validates, commits and pushes (the commit to
 # main is the publish).
@@ -8,8 +8,10 @@
 #
 # MARKETPLACE_REPO   the GitHub repo (default execution-associates/claude-plugins)
 # MARKETPLACE_DIR    the local clone (default ~/projects/claude-plugins), cloned when missing
+# MOD_PRIVATE_WORDS  words that must never be published, as a grep -E alternation
+#                    (your machine names and domains: `hosta|hostb|example.org`); deploy.env may set it
 #
-# next/mod is the source of truth; plugins/lasso is overwritten every time.
+# mod/ is the source of truth; plugins/lasso is overwritten every time.
 set -euo pipefail
 
 repo=${MARKETPLACE_REPO:-execution-associates/claude-plugins}
@@ -26,6 +28,8 @@ for arg in "$@"; do
 done
 
 here=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=lib/deploy-env.sh
+source "$here/scripts/lib/deploy-env.sh"
 mod=$here/mod
 [[ -f $mod/.claude-plugin/plugin.json ]] || { echo "no mod at $mod" >&2; exit 1; }
 
@@ -63,8 +67,9 @@ rsync -a --delete \
 jq --arg v "$next" '.version = $v' "$mod/.claude-plugin/plugin.json" \
   >"$dir/plugins/lasso/.claude-plugin/plugin.json"
 
-# Nothing private leaves: machine names, personal paths, 1Password references.
-if grep -rnIE 'op://|/home/[a-z]+/|titan|minime|gigachad|knowsuchagency|orangecounty' \
+# Nothing private leaves: personal paths, 1Password references, and the
+# install's own machine names and domains (MOD_PRIVATE_WORDS).
+if grep -rnIE "op://|/home/[a-z]+/${MOD_PRIVATE_WORDS:+|$MOD_PRIVATE_WORDS}" \
   "$dir/plugins/lasso" | grep -v '/home/t/'; then
   echo "refusing to publish: private references above" >&2
   exit 1
@@ -83,7 +88,7 @@ if [[ $dry == 1 ]]; then
   echo "would publish lasso $next (dry run: staged in $dir, not committed)"
   exit 0
 fi
-git -C "$dir" commit --quiet -m "lasso $next" -m "From lasso's next/mod at $source."
+git -C "$dir" commit --quiet -m "lasso $next" -m "From lasso's mod/ at $source."
 # The commit's hook may have pushed already; this makes sure.
 git -C "$dir" push --quiet 2>/dev/null || git -C "$dir" push
 echo "published lasso $next to $repo"

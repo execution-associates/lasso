@@ -19,17 +19,17 @@
 # LASSO_INFRA_TOKEN=0 leaves that token out.
 #
 # The release is written into the drop folder LASSO_RELEASE_DROP (default
-# ~/.local/share/lasso-next-drop), mounted into the sandbox at
+# ~/.local/share/lasso-drop), mounted into the sandbox at
 # /home/dev/releases by isb.release.yaml. It is outside this checkout so that
 # removing the checkout never removes the host's releases, and it is not
-# ~/.local/share/lasso-next itself, which the sandbox must never write: the
+# ~/.local/share/lasso itself, which the sandbox must never write: the
 # installer copies a release from the drop folder into there and verifies it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/deploy-env.sh
 need LASSO_DOMAIN CLOUDFLARE_ZONE_ID CLOUDFLARE_TUNNEL_ID CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
 export ALCHEMY_STAGE=${ALCHEMY_STAGE:-prod}
-export LASSO_RELEASE_DROP=${LASSO_RELEASE_DROP:-${XDG_DATA_HOME:-$HOME/.local/share}/lasso-next-drop}
+export LASSO_RELEASE_DROP=${LASSO_RELEASE_DROP:-${XDG_DATA_HOME:-$HOME/.local/share}/lasso-drop}
 here=$(pwd)
 case $LASSO_RELEASE_DROP in
   /*) ;;
@@ -39,8 +39,8 @@ case $LASSO_RELEASE_DROP in
     ;;
 esac
 case ${LASSO_RELEASE_DROP%/}/ in
-  "$here"/* | "${XDG_DATA_HOME:-$HOME/.local/share}/lasso-next/"*)
-    echo "LASSO_RELEASE_DROP must be outside this checkout and outside ~/.local/share/lasso-next" >&2
+  "$here"/* | "${XDG_DATA_HOME:-$HOME/.local/share}/lasso/"*)
+    echo "LASSO_RELEASE_DROP must be outside this checkout and outside ~/.local/share/lasso" >&2
     exit 2
     ;;
 esac
@@ -67,7 +67,7 @@ if [[ ${1:-} == deploy && " ${args[*]} " != *" --yes "* && " ${args[*]} " != *" 
   [[ ${CI:-} == true || ${CI:-} == 1 || ${LASSO_DEPLOY_YES:-} == 1 ]]; then
   args+=(--yes)
 fi
-run=($(secrets_prefix) isb exec "${pass[@]}" -w /home/dev/next/infra dev -- bunx alchemy "${args[@]}")
+run=($(secrets_prefix) isb exec "${pass[@]}" -w /home/dev/lasso/infra dev -- bunx alchemy "${args[@]}")
 
 # At a terminal Alchemy can ask, and its answer is its status.
 if [[ -t 0 && -t 1 ]]; then

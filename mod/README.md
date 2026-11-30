@@ -52,9 +52,9 @@ Lasso also loads this folder into the agents it starts (`--plugin-dir`) when the
 ## Developing
 
 ```sh
-claude plugin validate next/mod    # the manifest, the hooks module, its types
-claude plugin test next/mod        # hooks/*.test.ts
-claude --plugin-dir "$PWD/next/mod"  # a session with the mod loaded from this folder
+claude plugin validate mod    # the manifest, the hooks module, its types
+claude plugin test mod        # hooks/*.test.ts
+claude --plugin-dir "$PWD/mod"  # a session with the mod loaded from this folder
 ```
 
 The mod has no dependencies and nothing to build. `hooks/register.ts` holds the hooks; `hooks/asks.ts` (the asks' tools and the dialogs' conversions), `hooks/asks-pane.ts` (what `/asks` lists and draws) and `hooks/panes.ts` (the pane mirror) are pure and tested directly.

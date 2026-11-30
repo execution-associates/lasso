@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Installs the lasso (next) release that the drop folder's `current` names,
+# Installs the lasso release that the drop folder's `current` names,
 # the way scripts/deploy.sh does: the binary, the relay and the mod into
-# ~/.local/share/lasso-next, then a restart of lasso-next.service. Run by
-# lasso-next-release.service when the pointer changes, as root.
+# ~/.local/share/lasso, then a restart of lasso.service. Run by
+# lasso-release.service when the pointer changes, as root.
 #
 #   install-release.sh             install what `current` names
 #   install-release.sh --force     install it even if it was rolled back from
@@ -18,21 +18,21 @@
 # is made on that copy: plain files and folders only, exactly the files the
 # manifest lists, each with its sha256. Nothing from the release runs here;
 # the lasso binary runs only as the service. Root's own steps are writing the
-# allowed names of the release's env into /etc/lasso-next.env and restarting
+# allowed names of the release's env into /etc/lasso.env and restarting
 # the service. Values from the env are never printed.
 # shellcheck disable=SC2016 # sh -c scripts take their arguments as $1
 set -euo pipefail
 umask 022
 
-conf=${LASSO_RELEASE_CONF:-/etc/lasso-next-release.conf}
+conf=${LASSO_RELEASE_CONF:-/etc/lasso-release.conf}
 # shellcheck source=/dev/null
 [ -r "$conf" ] && . "$conf"
 DROP=${LASSO_RELEASE_DROP:-${DROP:-}}
 RUN_AS=${LASSO_RELEASE_USER:-${RUN_AS:?RUN_AS is not set: run deploy/host/install-host.sh, which writes it into $conf}}
-SERVICE=${LASSO_RELEASE_SERVICE:-${SERVICE:-lasso-next}}
-ENV_FILE=${LASSO_RELEASE_ENV_FILE:-${ENV_FILE:-/etc/lasso-next.env}}
+SERVICE=${LASSO_RELEASE_SERVICE:-${SERVICE:-lasso}}
+ENV_FILE=${LASSO_RELEASE_ENV_FILE:-${ENV_FILE:-/etc/lasso.env}}
 KEEP=${KEEP:-3}
-# The only names a release may set in /etc/lasso-next.env.
+# The only names a release may set in /etc/lasso.env.
 ENV_NAMES=(LASSO_CLOUDFLARE_API_TOKEN LASSO_CLOUDFLARE_ACCOUNT_ID)
 
 mode=install
@@ -61,9 +61,9 @@ home=$(getent passwd "$RUN_AS" | cut -d: -f6)
   exit 1
 }
 if [ "$dry" = 1 ]; then
-  DEST=${LASSO_RELEASE_DEST:-$home/scratch/lasso-next-release-dry-run}
+  DEST=${LASSO_RELEASE_DEST:-$home/scratch/lasso-release-dry-run}
 else
-  DEST=${LASSO_RELEASE_DEST:-${DEST:-$home/.local/share/lasso-next}}
+  DEST=${LASSO_RELEASE_DEST:-${DEST:-$home/.local/share/lasso}}
 fi
 [ -n "$DROP" ] || [ "$mode" = rollback ] || [ "$mode" = status ] || {
   echo "no drop folder: set DROP in $conf or LASSO_RELEASE_DROP" >&2
@@ -229,12 +229,12 @@ apply_env() {
   }
   if [ "$dry" = 1 ]; then
     # The real file's names with placeholder values: no secret leaves /etc.
-    target=$DEST/lasso-next.env.dry-run
+    target=$DEST/lasso.env.dry-run
     : >"$target"
     chmod 600 "$target"
     [ -r "$ENV_FILE" ] && sed -E 's/=.*/=<kept>/' "$ENV_FILE" >"$target"
   fi
-  tmp=$(mktemp "$(dirname "$target")/.lasso-next.env.XXXXXX")
+  tmp=$(mktemp "$(dirname "$target")/.lasso.env.XXXXXX")
   if [ -f "$target" ]; then
     chmod --reference="$target" "$tmp"
     [ "$(id -u)" = 0 ] && chown --reference="$target" "$tmp"
@@ -308,7 +308,7 @@ if [ "$mode" = rollback ]; then
   read_env "$releases/$previous/env"
   log "rolling back from ${from:-?} to $previous"
   write_status "$previous" installing "$installed" "$previous" "$from" "rolling back"
-  trap 'write_status "$previous" failed "$installed" "$previous" "$from" "the rollback stopped early: journalctl -u lasso-next-release"' EXIT
+  trap 'write_status "$previous" failed "$installed" "$previous" "$from" "the rollback stopped early: journalctl -u lasso-release"' EXIT
   if put_in_place "$previous"; then
     trap - EXIT
     write_status "$previous" active "$previous" "$from" "$from" "rolled back from $from"
@@ -338,7 +338,7 @@ take "$version"
 read_env "$releases/$version/env"
 keep_running
 write_status "$version" installing "$installed" "$previous" "" "installing"
-trap 'write_status "$version" failed "$installed" "$previous" "" "the install stopped early: journalctl -u lasso-next-release"' EXIT
+trap 'write_status "$version" failed "$installed" "$previous" "" "the install stopped early: journalctl -u lasso-release"' EXIT
 [ "$installed" != "$version" ] && previous=$installed
 if put_in_place "$version"; then
   trap - EXIT

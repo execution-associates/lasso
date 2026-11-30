@@ -2,7 +2,7 @@
 # its own beside isb.yaml's, so ending it stops only this one and never the
 # sandbox the builds, tests and deploys run in. It mounts the same tree, so
 # it shares node_modules.
-name: lasso-next-dev
+name: lasso-dev
 
 services:
   web:
@@ -12,11 +12,11 @@ services:
     mem_limit: 4g
     idmap: auto
     labels:
-      owner: lasso-next
+      owner: lasso
     volumes:
-      - ".:/home/dev/next"
+      - ".:/home/dev/lasso"
     user: dev
-    working_dir: /home/dev/next/packages/ui
+    working_dir: /home/dev/lasso/packages/ui
     # Run by the foreground `isb up` in scripts/dev.sh; the sandbox stops when
     # Vite exits, or when whoever started it goes away. Inside, Vite is always
     # on 5173.

@@ -115,8 +115,8 @@ test("a wait that is already running is handed the answer as it lands, with labe
   )
   await Bun.sleep(20)
   asks.answer(b, { choice: "no" })
-  asks.answer(a, { other: "call it\n lasso-next" })
-  expect((await waiting).text).toBe(`${a} answered - call it lasso-next\n# undelivered\n`)
+  asks.answer(a, { other: "call it\n lasso-two" })
+  expect((await waiting).text).toBe(`${a} answered - call it lasso-two\n# undelivered\n`)
   // The other label's answer was not taken by that wait.
   const rest = await call("GET", "/api/agent-asks/wait?terminal=t7&undelivered=1&timeout=0")
   expect(rest.text).toBe(`${b} answered no No\n# undelivered\n`)
@@ -500,19 +500,19 @@ test("g: an agent on another machine is typed into at its own address there, not
   const { asks, ask, world, delivery } = setup()
   // Its own herdr-core calls it t7; so does this machine, of another agent.
   const id = ask()
-  world.terminals = [terminal("t7"), terminal("minime/t7", { createdMs: 3 })]
-  world.sessions = { t7: { id: OTHER }, "minime/t7": { id: SESSION } }
+  world.terminals = [terminal("t7"), terminal("macmini/t7", { createdMs: 3 })]
+  world.sessions = { t7: { id: OTHER }, "macmini/t7": { id: SESSION } }
   asks.answer(id, { other: "ship it" })
   await delivery().pass()
   expect(world.sent).toEqual([
-    { address: "minime/t7", text: `${PUSH_PREFIX} ${id} answered - ship it` },
+    { address: "macmini/t7", text: `${PUSH_PREFIX} ${id} answered - ship it` },
   ])
   // Filed under its full address, it is found there at once.
-  const far = ask({ address: "minime/t7", title: "Far", session: SESSION })
+  const far = ask({ address: "macmini/t7", title: "Far", session: SESSION })
   asks.answer(far, { choice: "no" })
   await delivery().pass()
   expect(world.sent[1]).toEqual({
-    address: "minime/t7",
+    address: "macmini/t7",
     text: `${PUSH_PREFIX} ${far} answered no No`,
   })
 })

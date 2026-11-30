@@ -1,4 +1,4 @@
-// Run with: claude plugin test next/mod
+// Run with: claude plugin test mod
 import { expect, test } from "claude-code/testing"
 import {
   ASKS_NOTE,
@@ -76,9 +76,9 @@ test("a dialog's questions become asks labelled question, and lasso's answers it
     labels: ["question", "q1-of-2"],
   })
   expect(asks[1]?.options).toEqual([])
-  expect(dialogResult(questions, ["Postgres", "lasso-next"])).toEqual({
+  expect(dialogResult(questions, ["Postgres", "lasso-two"])).toEqual({
     questions,
-    answers: { "Which db?": "Postgres", "Name?": "lasso-next" },
+    answers: { "Which db?": "Postgres", "Name?": "lasso-two" },
   })
   // A multi-select or a number stays in the terminal alone.
   expect(dialogAsks([{ ...questions[0], multiSelect: true }])).toBeNull()

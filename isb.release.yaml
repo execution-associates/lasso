@@ -1,7 +1,7 @@
 # Overlay on isb.yaml for a deploy (scripts/alchemy.sh): the release drop
 # folder, which lives outside this checkout (LASSO_RELEASE_DROP in deploy.env)
 # so that removing the checkout never takes the host's releases with it.
-# lasso-next-release.path on the host watches its `current`.
+# lasso-release.path on the host watches its `current`.
 services:
   dev:
     volumes:

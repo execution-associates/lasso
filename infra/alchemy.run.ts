@@ -1,11 +1,11 @@
-// lasso-next's deployment. Runs only inside the project's isb sandbox
+// lasso's deployment. Runs only inside the project's isb sandbox
 // (scripts/alchemy.sh), never on the host. Everything specific to one
 // install (the domain, the Cloudflare zone and tunnel, who may sign in) comes
 // from deploy.env (deploy.env.example lists it), never from this file.
 //
 // - Release: builds lasso and drops a versioned release into the drop folder
 //   (LASSO_RELEASE_DIR, the host's LASSO_RELEASE_DROP as the sandbox sees it,
-//   outside this checkout), which the host's lasso-next-release.path installs
+//   outside this checkout), which the host's lasso-release.path installs
 //   (deploy/host/).
 // - Cloudflare: the hostname's CNAME to your tunnel and the Access
 //   application in front of it, adopted when they exist and never recreated.
@@ -32,7 +32,7 @@ import { sourceHash } from "./src/tree.ts"
 
 if (process.env.LASSO_INFRA_READONLY === "1") guardReadOnly()
 
-const next = resolve(import.meta.dirname, "..")
+const source = resolve(import.meta.dirname, "..")
 
 // The drop folder, as the sandbox sees it: scripts/alchemy.sh mounts the
 // host's LASSO_RELEASE_DROP there (isb.release.yaml). Never a folder inside
@@ -138,9 +138,9 @@ export default Alchemy.Stack(
     const cf = yield* cloudflare
 
     const release = yield* Release("Release", {
-      source: next,
+      source,
       dropDir: dropDir(),
-      sourceHash: sourceHash(next),
+      sourceHash: sourceHash(source),
       env: cf.runtimeToken
         ? {
             LASSO_CLOUDFLARE_API_TOKEN: cf.runtimeToken.value,

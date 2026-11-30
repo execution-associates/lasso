@@ -30,7 +30,7 @@ test("an omp agent is told how to ask the person: lasso's note, appended to its 
   expect(ompArgv({ prompt: "fix it" })).not.toContain("--append-system-prompt")
 })
 
-test("omp's argv is the current lasso's: --yolo, the overlay first, model, thinking, advisor, the prompt after --", () => {
+test("omp's argv: --yolo, the overlay first, model, thinking, advisor, the prompt after --", () => {
   expect(ompArgv({ prompt: "" })).toEqual(["omp", "--yolo"])
   expect(
     ompArgv({
@@ -38,13 +38,13 @@ test("omp's argv is the current lasso's: --yolo, the overlay first, model, think
       model: " openai-codex/gpt-5.6-sol ",
       effort: "high",
       advisor: true,
-      overlay: "/h/.lasso/next/omp/x.yml",
+      overlay: "/h/.lasso/omp/x.yml",
     }),
   ).toEqual([
     "omp",
     "--yolo",
     "--config",
-    "/h/.lasso/next/omp/x.yml",
+    "/h/.lasso/omp/x.yml",
     "--model",
     "openai-codex/gpt-5.6-sol",
     "--thinking",
