@@ -1012,6 +1012,23 @@ select.field {
   font-size: 0.86em;
   overflow-wrap: anywhere;
 }
+/* A picture in a Markdown file (ui/Prose.ts): never wider than its column. */
+.prose-img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-input, 4px);
+}
+/* A link to another file, which opens it in Files: a button that reads as a link. */
+.prose-file-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
 .prose-link {
   color: var(--peach);
   text-decoration: underline;
