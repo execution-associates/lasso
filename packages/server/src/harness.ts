@@ -36,8 +36,9 @@ export const ompFallbackModels = [
 export const claudeEffortLevels: ReadonlyArray<string> = ["low", "medium", "high", "xhigh", "max"]
 
 /**
- * Claude Code's theme for one session, by the scheme it is shown in: the ANSI
- * variants paint with the terminal's own colours, which are the lasso theme's.
+ * Claude Code's theme for one session in launch mode (claude-theme.ts), by the
+ * scheme it is shown in: the ANSI variants paint with the terminal's own
+ * colours, which are the lasso theme's.
  * Without it Claude Code paints its own (or a pinned custom) palette, made for
  * a dark ground, and its dim text vanishes on a light one. Never written to the
  * person's ~/.claude settings: it rides this session's --settings alone.

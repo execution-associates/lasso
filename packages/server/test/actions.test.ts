@@ -595,6 +595,36 @@ test("a Claude Code agent here starts with the lasso mod first; omp and other ma
   expect(runs.at(-1)?.argv).not.toContain("--plugin-dir")
 })
 
+test("with Claude Code's home given, its theme follows lasso's: agents, the reported scheme, and launch mode", async () => {
+  const claudeHome = mkdtempSync(join(tmpdir(), "lasso-claude-home-"))
+  writeFileSync(join(claudeHome, "settings.json"), JSON.stringify({ theme: "custom:mine" }))
+  const { tool, runs } = world({ claudeHome })
+  const themeFile = () =>
+    JSON.parse(readFileSync(join(claudeHome, "themes", "lasso.json"), "utf8")) as { base: string }
+  const globalTheme = () =>
+    (JSON.parse(readFileSync(join(claudeHome, "settings.json"), "utf8")) as { theme?: string })
+      .theme
+  // Follow, the default: lasso's theme, whatever the scheme it is created in.
+  await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "light" })
+  expect(runs.at(-1)?.argv).toEqual(["claude", "--settings", '{"theme":"custom:lasso"}', "y"])
+  expect(themeFile().base).toBe("light-ansi")
+  expect(globalTheme()).toBe("custom:lasso")
+  expect((await tool("report_scheme", { scheme: "dark" })).json()).toEqual({ scheme: "dark" })
+  expect(themeFile().base).toBe("dark-ansi")
+  // Launch: the ANSI theme for the scheme, a claude function in its shell, the person's theme back.
+  const appearance = { mode: "dark", light: "ocai", dark: "x", prefs: {}, claude: "launch" }
+  expect((await tool("update_appearance", { appearance, themes: [] })).error).toBe(false)
+  expect(globalTheme()).toBe("custom:mine")
+  await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "dark" })
+  const run = runs.at(-1) as { argv: Array<string>; env?: Record<string, string> }
+  expect(run.argv).toEqual(["claude", "--settings", '{"theme":"dark-ansi"}', "y"])
+  expect(run.env?.["BASH_FUNC_claude%%"]).toContain(`'{"theme":"dark-ansi"}'`)
+  await tool("start_terminal", {})
+  expect((runs.at(-1) as { env?: Record<string, string> }).env?.["BASH_FUNC_claude%%"]).toContain(
+    "dark-ansi",
+  )
+})
+
 test("the new-agent defaults are one record, set field by field and per project", async () => {
   const { tool, http } = world()
   expect((await tool("get_agent_defaults")).json()).toEqual({ projects: {}, autoTitle: true })

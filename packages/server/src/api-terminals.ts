@@ -41,6 +41,8 @@ export interface TerminalDeps {
     readonly settings: () => { readonly terminals: boolean }
     readonly later: (address: string, command: string, cwd: string) => Promise<void>
   }
+  /** The environment of a shell lasso starts on a machine: Claude Code's theme in launch mode (claude-theme.ts). */
+  readonly shellEnv?: (machine: string | null) => Promise<Record<string, string>>
 }
 
 const S = Schema
@@ -222,6 +224,8 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         params.argv =
           command !== "" ? ["sh", "-c", command] : machine === null ? ["bash", "-l"] : []
         if (command !== "") params.stay = true
+        const env = (await deps.shellEnv?.(machine)) ?? {}
+        if (Object.keys(env).length > 0) params.env = env
         // Leaving the shell (exit, ctrl+d) closes the terminal, as Close does.
         params.rm = true
         const ran = await deps.runProgram(params)

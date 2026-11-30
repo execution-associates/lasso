@@ -366,6 +366,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedSchemeTheme: { scheme: Schema.Literals(["light", "dark"]), id: Schema.String },
   ChangedSystemDark: { dark: Schema.Boolean },
   ToggledWholeBackdrop: {},
+  PickedClaudeTheme: { choice: Schema.Literals(["follow", "launch"]) },
   ChangedSurface: { id: Schema.String, surface: Schema.Number },
   /** Settings › Appearance › Text: one field of the chat's or the terminal's text. */
   ChangedText: {
