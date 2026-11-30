@@ -13,7 +13,7 @@ Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`pa
 
 ## Deploying
 
-`scripts/deploy.sh` (`mise run deploy:script`) builds in the sandbox, installs into `~/.local/share/lasso` and restarts `lasso.service`. Check it with `systemctl show lasso -p ActiveEnterTimestamp` and `curl -s https://$LASSO_DOMAIN/healthz` (`LASSO_DOMAIN` is in `deploy.env`). Its state is `~/.lasso/state/lasso.db`.
+`scripts/deploy.sh` (`mise run deploy:script`) builds in the sandbox, installs into `~/.local/share/lasso` and restarts `lasso.service`. Check it with `systemctl show lasso -p ActiveEnterTimestamp` and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` is in `/etc/lasso.env`), which answers `ok`. Its state is `~/.lasso/state/lasso.db`.
 
 ## Releasing
 
