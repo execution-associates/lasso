@@ -117,6 +117,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedOpenFocused: {},
   OpenedHelp: {},
   ClosedHelp: {},
+  ChangedHelpQuery: { value: Schema.String },
   ToggledAgentOrder: {},
   LoadedUiState: {
     folded: Schema.Record(Schema.String, Schema.Boolean),

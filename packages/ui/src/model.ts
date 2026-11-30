@@ -213,6 +213,8 @@ export const AppModel = Schema.Struct({
   folded: Schema.Record(Schema.String, Schema.Boolean),
   /** The keyboard shortcuts overlay. */
   help: Schema.Boolean,
+  /** What the shortcuts dialog's search field holds. */
+  helpQuery: Schema.String,
   /** The rail's and the Agents page's agents: most urgent first, or by project. Kept by lasso. */
   agentOrder: Schema.Literals(["priority", "grouped"]),
   /** Each bot's picture's revision, bumped when it is set or removed here. */
@@ -368,6 +370,13 @@ export const viewOf = (
         model.world.transcripts[terminal.address]?.state !== "absent")
         ? "chat"
         : "terminal"))
+
+/** Where a bot's Chat or Terminal pick is kept: beside the agents' views, under a key no agent id has. */
+export const botViewKey = (name: string) => `bot:${name}`
+
+/** The tab a bot opens on: its last pick of Chat or Terminal, and Chat on a phone or before any pick. */
+export const botViewOf = (model: AppModel, name: string): "threads" | "terminal" =>
+  !model.narrow && model.agentView[botViewKey(name)] === "terminal" ? "terminal" : "threads"
 
 /** The programs whose conversation lasso reads as a chat: Claude Code, and omp (its session read as Claude Code's). */
 const chatPrograms: ReadonlySet<string> = new Set(["claude", "omp"])

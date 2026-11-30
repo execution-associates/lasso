@@ -649,7 +649,7 @@ export const BotSettings = Html.component({
           h.span
             .class("ml-auto flex items-center gap-2 text-12 text-ink")
             .children(Mark(h, stateMark[state]), stateWords[state]),
-          ButtonLink(h, href(botRoute(name)), {
+          ButtonLink(h, href(botRoute(name, "threads")), {
             kind: "icon",
             icon: "close",
             ariaLabel: "Back to the conversation",

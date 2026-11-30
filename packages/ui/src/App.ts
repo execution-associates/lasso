@@ -140,6 +140,8 @@ import {
   isSdkAgent,
   themeById,
   viewOf,
+  botViewKey,
+  botViewOf,
 } from "./model.ts"
 import { emptyLive, foldSdkEvents } from "./domain/sdk.ts"
 import { chatOfRecords } from "./domain/transcript.ts"
@@ -292,7 +294,7 @@ const BotThreadActivity = (
             activity.state === "working" || activity.state === "stalled" ? activity.status : null,
           waiting: activity.state === "blocked" ? activity.waiting : null,
           busyWith: activity.state === "elsewhere" ? activity.busyWith : null,
-          sessionHref: href(botRoute(name)),
+          sessionHref: href(botRoute(name, "threads")),
           terminalHref: href(botRoute(name, "terminal")),
         },
         onEmit: { Interrupted: () => AppMessage.InterruptedAgent({ id: idOf(terminal) }) },
@@ -712,6 +714,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   threadsOpen: true,
   folded: {},
   help: false,
+  helpQuery: "",
   agentOrder: "priority",
   uiStateRead: false,
   remote: {},
@@ -1139,6 +1142,12 @@ export const App = Html.component({
         if (route._tag === "Home" || route._tag === "NotFound") {
           return $.set({ ...model, route }).run(replace(nowRoute))
         }
+        // A bot with no tab opens on the view last picked for it, once lasso's kept state is read.
+        if (route._tag === "Bot" && model.uiStateRead) {
+          return $.set({ ...model, route }).run(
+            replace(botRoute(route.params.name, botViewOf(model, route.params.name))),
+          )
+        }
         const place = placeOf(route)
         const moved: AppModel = {
           ...model,
@@ -1187,6 +1196,22 @@ export const App = Html.component({
           return transcript?.state === "absent"
             ? $.set(moved)
             : $.set(moved).run(LoadTranscript.make({ address, after: transcript?.cursor ?? "" }))
+        }
+        // A bot's Chat or Terminal, once picked, is kept by lasso for every visit, reload and device.
+        if (
+          route._tag === "BotTab" &&
+          (route.params.tab === "threads" || route.params.tab === "terminal") &&
+          !model.narrow
+        ) {
+          const id = botViewKey(route.params.name)
+          const view = route.params.tab === "terminal" ? "terminal" : "chat"
+          if ((model.agentView[id] ?? "chat") !== view) {
+            return $.set({
+              ...moved,
+              agentView: { ...moved.agentView, [id]: view },
+              agentViewSaving: { ...moved.agentViewSaving, [id]: true },
+            }).run(SaveAgentView.make({ id, view }))
+          }
         }
         return $.set(moved)
       }
@@ -1698,7 +1723,16 @@ export const App = Html.component({
         return $.run(go(waitingRoute(one)))
       }
       case "OpenedHelp":
-        return $.set({ ...model, help: true, inbox: false, palette: false, menu: null })
+        return $.set({
+          ...model,
+          help: true,
+          helpQuery: "",
+          inbox: false,
+          palette: false,
+          menu: null,
+        })
+      case "ChangedHelpQuery":
+        return $.set({ ...model, helpQuery: message.value })
       case "OpenedInbox":
         return $.set({
           ...model,
@@ -1861,7 +1895,7 @@ export const App = Html.component({
             return view === undefined ? [] : [[id, view] as const]
           }),
         )
-        return $.set({
+        const read: AppModel = {
           ...model,
           uiStateRead: true,
           folded: message.folded,
@@ -1882,7 +1916,13 @@ export const App = Html.component({
                   agentTab: message.sidebar.agentTab ?? model.sidebar.agentTab,
                   botTab: message.sidebar.botTab ?? model.sidebar.botTab,
                 },
-        })
+        }
+        // A bot opened with no tab before the kept state came: now it moves to its kept view.
+        return model.route._tag === "Bot"
+          ? $.set(read).run(
+              replace(botRoute(model.route.params.name, botViewOf(read, model.route.params.name))),
+            )
+          : $.set(read)
       }
       case "CommittedAnswerText": {
         const key = `answer:${message.id}:${message.q}`
@@ -2173,6 +2213,13 @@ export const App = Html.component({
       case "ToggledAgentView":
         return keepView(message.id, message.view)
       case "PressedAgentView": {
+        const place = placeOf(model.route)
+        // On a bot's page it switches between the bot's Chat and its Terminal.
+        if (place.kind === "bot") {
+          return $.set(model).run(
+            go(botRoute(place.name, place.tab === "terminal" ? "threads" : "terminal")),
+          )
+        }
         const terminal = agentOnScreen(model)
         if (!terminal || !hasClaudeSession(terminal)) return model
         return keepView(idOf(terminal), viewOf(model, terminal) === "chat" ? "terminal" : "chat")
@@ -3552,7 +3599,7 @@ export const App = Html.component({
             onChose: (id) => AppMessage.ChoseMenu({ target: menu.target, id }),
             onDismissed: AppMessage.DismissedMenu({ n: menu.n }),
           }),
-        Help(h, model.help),
+        Help(h, model.help, model.helpQuery),
         Inbox(h, model),
         model.creator.n > 0 &&
           Creator(h, {
