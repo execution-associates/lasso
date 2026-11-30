@@ -234,8 +234,10 @@ describe("the Inbox", () => {
             ask: { ...agentAsk("aask_two", 20, ["other"], "Docs agent"), state: "answered" },
           }),
         )
-        // Answered, it leaves; under the asker's filter nothing is left.
-        s.expect(Locator.text("Nothing waiting under this filter.")).toExist()
+        // Answered, it leaves; that agent's last, the filter lifts on the rest.
+        s.expect(Locator.text("Nothing waiting under this filter.")).toBeAbsent()
+        s.expect(Locator.text("1 of 2")).toExist()
+        s.expect(button("all")).toHaveAttribute("aria-pressed", "true")
       }),
   )
 
