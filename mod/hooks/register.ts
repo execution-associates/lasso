@@ -5,7 +5,7 @@
 //
 // - A lasso on this machine: the address lasso gave the session it started
 //   (LASSO_URL), else lasso's loopback, asked once at session start. Such a
-//   session has the asks' tools, /asks, close_self, open_file and the pane mirror.
+//   session has the asks' tools, /asks, mark_done, close_self, open_file and the pane mirror.
 // - Anywhere else: the person's lasso connector (`claude.ai lasso`), called with
 //   the engine's own connection when a dialog comes up, and never before. Such
 //   a session's dialogs are asks in lasso's Inbox; its tools are the connector's.
@@ -560,13 +560,22 @@ async function onStop($: EngineInterface, e: any, next: any) {
 
 // ---- a lasso agent's own tools (a lasso on this machine)
 
-// close_self: the agent ends itself, as lasso's close_agent ends any agent. It
-// is added to the session's own tools (tool.list), not as mcp__lasso__close_self:
-// a person's MCP server named lasso hides a plugin's mcp__lasso__ tools.
+// mark_done and close_self: the agent ends itself. mark_done is lasso's Mark done
+// (park_agent): the agent goes to the top of Done, to be resumed. close_self is
+// close_agent: it is removed for good. They are added to the session's own
+// tools (tool.list), not as mcp__lasso__*: a person's MCP server named lasso
+// hides a plugin's mcp__lasso__ tools.
+const MARK_DONE = {
+  name: "mark_done",
+  description:
+    "Mark yourself done. Use it whenever the person says you are done or tells you to finish, stop, close, end or mark yourself done, in whatever words, and when your instructions say to close yourself. Lasso ends your terminal and puts you at the top of Done in its sidebar, where the person can resume this conversation; your folder is kept. Write your last reply first: nothing after this call runs.",
+  inputSchema: { type: "object", properties: {} },
+}
+
 const CLOSE_SELF = {
   name: "close_self",
   description:
-    'Close yourself when your work is done and you were asked to: lasso ends your session and removes your terminal, as close_agent does (your worktree is removed only when it holds nothing unmerged). Nothing after this call runs. Without lasso, `hc run --bg --no-parent --rm sh -c \'hc kill "$1"; hc rm "$1"\' sh "$HC_TERMINAL_ID"` in a shell does the same, from a terminal of its own (killing yours ends the shell that runs it).',
+    'Remove yourself for good: lasso ends your session and removes your terminal, as close_agent does, and you do not appear in Done (your worktree is removed only when it holds nothing unmerged). Only when a skill or the person asks for close_self by name; for anything else that means you are done, use mark_done. Nothing after this call runs. Without lasso, `hc run --bg --no-parent --rm sh -c \'hc kill "$1"; hc rm "$1"\' sh "$HC_TERMINAL_ID"` in a shell does the same, from a terminal of its own (killing yours ends the shell that runs it).',
   inputSchema: { type: "object", properties: {} },
 }
 
@@ -579,7 +588,7 @@ async function onToolList(_$: EngineInterface, e: any, next: any) {
   }
   if (!local || listed?.value === undefined) return listed
   const names = new Set(listed.value.map((one: { name: string }) => one.name))
-  const own = [CLOSE_SELF, ...ASK_TOOLS].filter((one) => !names.has(one.name))
+  const own = [MARK_DONE, CLOSE_SELF, ...ASK_TOOLS].filter((one) => !names.has(one.name))
   if (own.length === 0) return listed
   return { value: [...listed.value, ...own.map((one) => ({ ...one, mcp: false }))] }
 }
@@ -604,6 +613,27 @@ async function onCloseSelf($: EngineInterface) {
     return { result: r.text || `Closed ${terminal}.` }
   } catch (err) {
     return { deny: `lasso did not answer (${message(err)}). ${BY_HAND}` }
+  }
+}
+
+async function onMarkDone($: EngineInterface) {
+  const terminal = await ownTerminal($)
+  if (!terminal) {
+    return { deny: "no $HC_TERMINAL_ID here: this session is not in a herdr-core terminal" }
+  }
+  if (!local) return { deny: `no lasso answers on this machine. ${BY_HAND}` }
+  try {
+    const r = await $.http.fetch(`${local}/api/terminals/park`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ agent: terminal, self: true }),
+    })
+    if (r.status < 200 || r.status > 299) {
+      return { deny: `lasso did not mark ${terminal} done: ${r.text || `status ${r.status}`}` }
+    }
+    return { result: `Marked ${terminal} done.` }
+  } catch (err) {
+    return { deny: `lasso did not answer (${message(err)})` }
   }
 }
 
@@ -761,6 +791,7 @@ export const register: Register = (on) => {
   on("ui.close", onPaneClose)
   on("tool.run", { tool: "mcp__lasso__open_file" }, onOpenFile)
   on("tool.list", onToolList)
+  on("tool.run", { tool: /^mark_done$/ }, onMarkDone)
   on("tool.run", { tool: /^close_self$/ }, onCloseSelf)
   on("tool.run", { tool: /^(ask_user|get_ask|withdraw_ask|list_my_asks)$/ }, onAskTool)
   // A guard that fails is skipped and the dialog goes on in the terminal alone.
