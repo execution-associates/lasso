@@ -58,7 +58,7 @@ A failed run means fixing forward: a fix on main, a new patch version and tag. N
 
 ## 5. Deploy
 
-From this checkout, now equal to main: `scripts/deploy.sh`. Confirm `systemctl show lasso -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` from `/etc/lasso.env`) answers `ok`.
+From this checkout, now equal to main: `scripts/deploy.sh`. It builds in this checkout's own sandbox and waits its turn when another deploy is installing. Confirm `systemctl show lasso -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` from `/etc/lasso.env`) answers `ok`.
 
 ## 6. Release the lock and close
 

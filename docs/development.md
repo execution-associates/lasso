@@ -193,6 +193,15 @@ a door on lasso's server so its token never reaches a browser.
 Installs, checks, tests and builds run in this directory's isb sandbox
 (`isb.yaml`), never on the host. The server runs on the host.
 
+Every checkout has a sandbox of its own, so agents in different worktrees
+never build, test or deploy each other's tree. `scripts/lib/sandbox.sh` names
+it from the checkout's path (`LASSO_SANDBOX`, `lasso-<tail>-<hash>`); the mise
+tasks and the scripts set that name, and `isb.yaml` refuses to run without it.
+A bare isb command is `scripts/isb.sh` in place of `isb`: `scripts/isb.sh ps`,
+`scripts/isb.sh exec dev -- …`. A new checkout needs `mise run install` once. The sandboxes of
+checkouts that are gone expire by themselves; `isb prune -l lasso.checkout
+--missing-path -y` removes them now.
+
 ```sh
 mise run install
 mise run check      # tsc, oxlint, oxfmt --check
