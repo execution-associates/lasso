@@ -445,7 +445,7 @@
   }
 }
 
-/* ============================================================
+/* ===================================================================
    What Tailwind cannot say: drawn glyphs, the switch's track, the
    texture and backdrop layers.
    =================================================================== */
@@ -1246,7 +1246,9 @@ html.keyboard-up .tabbar {
   }
   .compose-box > .compose-send {
     margin-left: auto;
-=======
+  }
+}
+
 /* A new ask's toast: a column at the corner, wide enough for two lines of a question. */
 .toasts {
   width: 22rem;
