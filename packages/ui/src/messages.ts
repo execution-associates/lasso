@@ -50,6 +50,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** A parked agent took its new title: read the list again. */
   RenamedParked: {},
   TickedNotice: { n: Schema.Number },
+  /** A new ask's toast: its time up, dismissed, or opened in the Inbox's carousel. */
+  TickedToast: { n: Schema.Number },
+  ClosedToast: { n: Schema.Number },
+  OpenedToast: { n: Schema.Number, ask: Schema.String },
   ClickedUndo: {},
   /** A line for the notice from a part of the screen that keeps its own state. */
   Noticed: { text: Schema.String },

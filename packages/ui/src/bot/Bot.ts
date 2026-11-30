@@ -169,6 +169,8 @@ const BotPageProps = Schema.Struct({
   sidebarWidth: Schema.Number,
   sidebarDrag: Schema.Boolean,
   sidebarTab: Schema.Literals(["threads", "files"]),
+  /** The ask that just arrived on this page: the card the sidebar's carousel turns to. */
+  focusAsk: Schema.optionalKey(Schema.NullOr(Schema.String)),
   now: Schema.Number,
   /** The model profiles the settings hold, by name. */
   profiles: Schema.Array(Schema.String),
@@ -423,6 +425,7 @@ export const BotPage = Html.component({
           width: h.props.sidebarWidth,
           dragging: h.props.sidebarDrag,
           tab: h.props.sidebarTab,
+          focusAsk: h.props.focusAsk ?? null,
           folder: bot.folder,
           machine: bot.machine,
         },

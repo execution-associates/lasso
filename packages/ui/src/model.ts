@@ -32,6 +32,10 @@ export const Notice = Schema.Struct({
 })
 export type Notice = typeof Notice.Type
 
+/** A toast for a new ask (shell/toasts.ts); `n` tells this showing from any other. */
+export const Toast = Schema.Struct({ ask: Schema.String, n: Schema.Number })
+export type Toast = typeof Toast.Type
+
 export const Appearance = Schema.Struct({
   mode: Schema.Literals(["system", "light", "dark"]),
   light: Schema.String,
@@ -188,6 +192,10 @@ export const AppModel = Schema.Struct({
   /** Done shows everything it holds, not only the last week's few. */
   doneAll: Schema.Boolean,
   notice: Schema.NullOr(Notice),
+  /** New asks raised at the corner of the screen, oldest first. */
+  toasts: Schema.Array(Toast),
+  /** The ask that arrived last on its asker's page: the card that page's sidebar turns to. */
+  surfaced: Schema.NullOr(Schema.String),
   /** Actions held for their Undo, by id. */
   held: Schema.Record(Schema.String, Held),
   /** A terminal lasso just started or resumed, to open once the fleet lists it. */
