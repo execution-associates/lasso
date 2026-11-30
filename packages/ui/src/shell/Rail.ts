@@ -933,11 +933,19 @@ export const AppearanceToggle = (h: Html.H<AppMessage>, model: AppModel) => {
 const loudMarks: ReadonlyArray<string> = ["needs-you", "working", "starting", "error"]
 
 /**
- * A pinned one in the strip: its face in a 32px square, a bot's picture or an
+ * A pinned one in the strip (and in Now's phone bar): its face in a 32px square, a bot's picture or an
  * agent's initial on a tile (a terminal's prompt glyph), with its mark at the
  * corner while it works, asks or fails. Its name is the tip.
  */
-const StripPin = (h: Html.H<AppMessage>, model: AppModel, one: Pinned, place: Place) => {
+export const StripPin = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  one: Pinned,
+  place: Place,
+  /** Which strip it sits in: both are drawn at once (CSS shows one), so each tip needs its own id. */
+  where: "rail" | "now" = "rail",
+) => {
+  const tip = `${where === "rail" ? "" : `${where}-`}pin:${one.key}`
   const label = one.kind === "bot" ? one.bot.name : rowTitleOf(one.terminal)
   const kind =
     one.kind === "bot"
@@ -966,10 +974,10 @@ const StripPin = (h: Html.H<AppMessage>, model: AppModel, one: Pinned, place: Pl
           .attr("aria-hidden", "true")
           .children(isTerminal(one.terminal) ? Icon(h, "prompt") : label.slice(0, 1))
   return Tip(h, {
-    id: `pin:${one.key}`,
+    id: tip,
     shown: model.tip,
-    onOpen: AppMessage.OpenedTip({ id: `pin:${one.key}` }),
-    onClose: AppMessage.ClosedTip({ id: `pin:${one.key}` }),
+    onOpen: AppMessage.OpenedTip({ id: tip }),
+    onClose: AppMessage.ClosedTip({ id: tip }),
     align: "start",
     trigger: (tooltip) =>
       tooltip
