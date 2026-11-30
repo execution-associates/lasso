@@ -161,6 +161,7 @@ it reaches the port.
    names a loopback address, and any free port will do.
    `LASSO_ACCESS_TEAM` is the name in `your-team.cloudflareaccess.com`.
    `LASSO_ACCESS_EMAILS` names the admins: only they are admitted.
+
 4. Point the tunnel's public hostname at `http://127.0.0.1:8096`, the Access
    listener, not at 8290.
 
