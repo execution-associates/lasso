@@ -4,6 +4,7 @@
 // `.prose`; this file parses and picks the elements.
 import { type Html, Markdown, MarkdownParser } from "@effect/ui/html"
 import { Icon } from "../icons.ts"
+import { htmlAsMarkdown } from "./proseHtml.ts"
 
 // Agents write things the parser refuses: raw HTML (`<div>`), task lists,
 // footnotes, reference links, a `javascript:` link. Text must never vanish or
@@ -210,14 +211,29 @@ export const smsBody = (url: string): string | undefined => {
 
 const parsed = new Map<string, Markdown.Document>()
 
-const documentOf = (text: string) => {
-  let document = parsed.get(text)
+const documentOf = (text: string, html: boolean) => {
+  const key = html ? `html\u0000${text}` : text
+  let document = parsed.get(key)
   if (!document) {
-    document = parseLenient(text)
+    document = parseLenient(html ? htmlAsMarkdown(text) : text)
     if (parsed.size > 500) parsed.clear()
-    parsed.set(text, document)
+    parsed.set(key, document)
   }
   return document
+}
+
+/** How a file's Markdown differs from a chat's (the Files viewer). */
+export interface ProseOptions<M> {
+  /** README-style HTML is read as the Markdown it stands for (proseHtml.ts) instead of shown as text. */
+  readonly html?: boolean
+  /** Where a picture's URL is fetched from; undefined leaves it as written. */
+  readonly image?: (url: string) => string | undefined
+  /** A link drawn by the caller (one to another file, say); undefined draws it as a chat does. */
+  readonly link?: (
+    h: Html.H<M>,
+    url: string,
+    content: ReadonlyArray<unknown>,
+  ) => unknown | undefined
 }
 
 /** A claude.ai artifact, which claude.ai marks with its own small icon. */
@@ -259,11 +275,19 @@ const appIcon = (url: string) => {
 }
 
 /** Text as Markdown in claude.ai's chat layout (app.css `.prose`). */
-export const Prose = <M>(h: Html.H<M>, text: string) => {
-  const document = documentOf(text)
+export const Prose = <M>(h: Html.H<M>, text: string, options: ProseOptions<M> = {}) => {
+  const document = documentOf(text, options.html === true)
   return Markdown.view(h, document, {
     views: {
+      Image: (inner, image) =>
+        inner.img
+          .class("prose-img")
+          .attr("src", options.image?.(image.url) ?? image.url)
+          .attr("alt", image.alt)
+          .attr("loading", "lazy"),
       Link: (inner, link, content) => {
+        const own = options.link?.(inner as Html.H<M>, link.url, content)
+        if (own !== undefined) return own as never
         const kind = linkKind(link.url)
         // A scheme nothing here opens reads as its text, never a link.
         if (kind === undefined) return inner.span.children(content)

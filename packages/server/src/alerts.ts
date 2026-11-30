@@ -2,7 +2,7 @@
 // its job, decided on the runner's tick from what lasso already sees (its
 // terminal, herdr-core's status for it, chat's record of its channel's
 // polls, its queued chat events, its own health checks), and alerts on the
-// transitions. README's "Bot alerts" describes it.
+// transitions. docs/development.md's "Bot alerts" describes it.
 //
 // Health states:
 //

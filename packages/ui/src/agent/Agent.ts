@@ -89,84 +89,111 @@ export const Changes = (h: Html.H<AppMessage>, model: AppModel, terminal: Termin
   if (!changes.repository) return empty("Its folder is not in a git repository.")
   const files = fileChanges(changes)
   if (files.length === 0) return empty("No changes in its folder.")
-  const picked = files.find((file) => file.path === model.files[id]) ?? files[0]!
+  // No file's path is empty, so that is the diff closed: only the list shows.
+  const closed = model.files[id] === ""
+  const picked = closed
+    ? undefined
+    : (files.find((file) => file.path === model.files[id]) ?? files[0]!)
   const added = files.reduce((sum, file) => sum + file.added, 0)
   const removed = files.reduce((sum, file) => sum + file.removed, 0)
   return h.div.class("changes flex min-h-0 flex-1 flex-col bg-plate").children(
-    h.div.class("changes-files max-h-1/3 flex-none overflow-auto border-b border-line").children(
-      h.div
-        .class("changes-summary flex items-center gap-3 border-b border-line px-page py-2")
-        .children(
-          h.span
-            .class("label font-label text-11 tracking-label text-muted")
-            .children(`${files.length} files`),
-          Counts(h, added, removed, "−"),
-          changes.branch !== null
-            ? Tag(h, changes.branch, { hook: "tag tag-quiet" }).class("ml-auto")
-            : false,
-        ),
-      h.ul
-        .class("files")
-        .attr("role", "listbox")
-        .attr("aria-label", "Changed files")
-        .children(
-          files.map((file) =>
-            h.li.key(file.path).children(
-              h.button
-                .class(
-                  "file flex w-full cursor-pointer items-baseline gap-3 border-b border-line px-page py-2 text-left font-mono text-12",
-                  file.path === picked.path
-                    ? "file-on bg-here text-strong"
-                    : "text-ink hover:bg-hover",
-                )
-                .attr("type", "button")
-                .attr("role", "option")
-                .attr("aria-selected", file.path === picked.path ? "true" : "false")
-                .on("click", AppMessage.PickedFile({ id, path: file.path }))
-                .children(
-                  h.span
-                    .class("file-status w-2 flex-none text-muted")
-                    .attr("title", file.status)
-                    .children(statusText[file.status]),
-                  h.span
-                    .class("file-path min-w-0 flex-1 wrap-anywhere")
-                    .children(
-                      h.span
-                        .class("file-dir text-muted")
-                        .children(
-                          file.path.includes("/")
-                            ? file.path.slice(0, file.path.lastIndexOf("/") + 1)
-                            : "",
-                        ),
-                      file.path.slice(file.path.lastIndexOf("/") + 1),
-                    ),
-                  h.span
-                    .class("file-counts flex flex-none gap-2")
-                    .children(Counts(h, file.added, file.removed, "−")),
-                ),
+    h.div
+      .class(
+        "changes-files overflow-auto border-b border-line",
+        picked ? "max-h-1/3 flex-none" : "min-h-0 flex-1",
+      )
+      .children(
+        h.div
+          .class("changes-summary flex items-center gap-3 border-b border-line px-page py-2")
+          .children(
+            h.span
+              .class("label font-label text-11 tracking-label text-muted")
+              .children(`${files.length} files`),
+            Counts(h, added, removed, "−"),
+            changes.branch !== null
+              ? Tag(h, changes.branch, { hook: "tag tag-quiet" }).class("ml-auto")
+              : false,
+          ),
+        h.ul
+          .class("files")
+          .attr("role", "listbox")
+          .attr("aria-label", "Changed files")
+          .children(
+            files.map((file) =>
+              h.li.key(file.path).children(
+                h.button
+                  .class(
+                    "file flex w-full cursor-pointer items-baseline gap-3 border-b border-line px-page py-2 text-left font-mono text-12",
+                    file.path === picked?.path
+                      ? "file-on bg-here text-strong"
+                      : "text-ink hover:bg-hover",
+                  )
+                  .attr("type", "button")
+                  .attr("role", "option")
+                  .attr("aria-selected", file.path === picked?.path ? "true" : "false")
+                  // The open file's own row closes its diff again.
+                  .on(
+                    "click",
+                    AppMessage.PickedFile({
+                      id,
+                      path: file.path === picked?.path ? "" : file.path,
+                    }),
+                  )
+                  .children(
+                    h.span
+                      .class("file-status w-2 flex-none text-muted")
+                      .attr("title", file.status)
+                      .children(statusText[file.status]),
+                    h.span
+                      .class("file-path min-w-0 flex-1 wrap-anywhere")
+                      .children(
+                        h.span
+                          .class("file-dir text-muted")
+                          .children(
+                            file.path.includes("/")
+                              ? file.path.slice(0, file.path.lastIndexOf("/") + 1)
+                              : "",
+                          ),
+                        file.path.slice(file.path.lastIndexOf("/") + 1),
+                      ),
+                    h.span
+                      .class("file-counts flex flex-none gap-2")
+                      .children(Counts(h, file.added, file.removed, "−")),
+                  ),
+              ),
             ),
           ),
-        ),
-    ),
-    h.div.class("changes-diff flex min-h-0 flex-1 flex-col bg-stage").children(
-      h.div
-        .class(
-          "changes-diff-head flex items-center gap-2 border-b border-line px-page py-2 text-strong",
-        )
-        .children(
-          h.span.class("mono min-w-0 flex-1 font-mono text-12 wrap-anywhere").children(picked.path),
-          terminal.cwd &&
-            Button(h, { kind: "link", label: "Open in Files", hook: "changes-open-file" }).on(
-              "click",
-              AppMessage.OpenedChangeInFiles({
-                path: picked.path.startsWith("/")
-                  ? picked.path
-                  : `${terminal.cwd.replace(/\/$/, "")}/${picked.path}`,
-              }),
-            ),
-        ),
-      Diff(h, picked),
-    ),
+      ),
+    picked &&
+      h.div.class("changes-diff flex min-h-0 flex-1 flex-col bg-stage").children(
+        h.div
+          .class(
+            "changes-diff-head flex items-center gap-2 border-b border-line px-page py-2 text-strong",
+          )
+          .children(
+            h.span
+              .class("mono min-w-0 flex-1 font-mono text-12 wrap-anywhere")
+              .children(picked.path),
+            terminal.cwd &&
+              Button(h, { kind: "link", label: "Open in Files", hook: "changes-open-file" }).on(
+                "click",
+                AppMessage.OpenedChangeInFiles({
+                  path: picked.path.startsWith("/")
+                    ? picked.path
+                    : `${terminal.cwd.replace(/\/$/, "")}/${picked.path}`,
+                }),
+              ),
+            Button(h, {
+              kind: "icon",
+              icon: "close",
+              ariaLabel: "Close the diff",
+              hook: "changes-close-diff",
+            })
+              .attr("title", "Close the diff")
+              .on("click", AppMessage.PickedFile({ id, path: "" })),
+          ),
+        Diff(h, picked),
+      ),
   )
 }
 

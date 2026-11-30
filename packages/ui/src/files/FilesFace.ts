@@ -14,6 +14,7 @@ import { cx } from "../ui/cx.ts"
 import { areaClass } from "../ui/Field.ts"
 import { Failed, Loading, Skeleton } from "../ui/Loading.ts"
 import { Prose } from "../ui/Prose.ts"
+import { relativeTo } from "../ui/proseHtml.ts"
 
 export const FileEntry = Schema.Struct({
   name: Schema.String,
@@ -608,7 +609,9 @@ const Viewer = (
                       .value(model.draft ?? "")
                       .on("input", ({ value }) => M.TypedDraft({ value }))
                   : markdown(open.path) && !model.source
-                    ? h.div.class("chat-text px-4 py-3").children(Prose(h, content.text))
+                    ? h.div
+                        .class("chat-text px-4 py-3")
+                        .children(FileProse(h, host, open.path, content.text))
                     : Lines(h, content.text, open.line),
     ),
   )
@@ -624,6 +627,37 @@ const sizeOf = (bytes: number) =>
         : `${(bytes / 1024 ** 3).toFixed(1)} GB`
 
 /** A file's bytes as lasso serves them for the viewer (Range for video), or as a download. */
+/**
+ * A Markdown file read as GitHub shows it: its HTML as the Markdown it stands
+ * for, its pictures fetched from beside it on its machine, and a link to
+ * another file opening that file here.
+ */
+const FileProse = (
+  h: Html.H<typeof FilesFaceMessage.Type>,
+  host: string | null,
+  file: string,
+  text: string,
+) =>
+  Prose(h, text, {
+    html: true,
+    image: (url) => {
+      const path = relativeTo(file, url)
+      return path === undefined ? undefined : rawUrl(host, path)
+    },
+    link: (inner, url, content) => {
+      // A link within the page has nowhere to go here: it reads as its text.
+      if (url.startsWith("#")) return inner.span.children(content as never)
+      const path = relativeTo(file, url)
+      if (path === undefined) return undefined
+      return inner.button
+        .class("prose-link prose-file-link")
+        .attr("type", "button")
+        .attr("title", path)
+        .on("click", M.ClickedFile({ path }))
+        .children(content as never)
+    },
+  })
+
 export const rawUrl = (host: string | null, path: string, download = false, version = "") =>
   `/api/file/raw?path=${encodeURIComponent(path)}${host === null ? "" : `&host=${encodeURIComponent(host)}`}${download ? "&download=1" : ""}${version === "" ? "" : `&v=${encodeURIComponent(version)}`}`
 
