@@ -1251,7 +1251,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "close_agent",
       description:
-        "End an agent and remove its terminal. Its worktree is removed only when it holds no uncommitted change and no commit the main line lacks; otherwise it stays and the answer says what it still holds. An agent closing itself passes its own $HC_TERMINAL_ID as agent (and its machine when it is not lasso's).",
+        "End an agent and remove it for good: it does not go to Done and lasso cannot resume it. Its worktree is removed only when it holds no uncommitted change and no commit the main line lacks; otherwise it stays and the answer says what it still holds. To mark an agent done, use park_agent instead.",
       method: "POST",
       path: "terminals/close",
       input: S.Struct({ ...agentArg, ...machineField }),
@@ -1370,15 +1370,23 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "park_agent",
       description:
-        "Park an agent lasso started: its terminal ends and its conversation stays in its folder, to be resumed later with resume_parked.",
+        "Mark an agent done, as lasso's Mark done does: its terminal ends, it goes to the top of Done in lasso's sidebar, and its conversation stays in its folder to be resumed from there (resume_parked). This is what marking an agent done, or telling it it is done, means. An agent marking itself done passes its own $HC_TERMINAL_ID as agent and self: true.",
       method: "POST",
       path: "terminals/park",
-      input: S.Struct(agentArg),
+      input: S.Struct({
+        ...agentArg,
+        self: optional(
+          S.Boolean.annotate({
+            description:
+              "true when the agent marks itself done: it is mid-turn, so it is parked though it is working.",
+          }),
+        ),
+      }),
       aliases: { terminal: "agent" },
-      run: async ({ agent }) => {
+      run: async ({ agent, self }) => {
         const found = terminal(agent)
         if (!found?.live) throw new ActionError("no such terminal", 404)
-        if (found.status?.state === "working") {
+        if (found.status?.state === "working" && self !== true) {
           throw new ActionError("it is working; park it when it stops", 409)
         }
         const session = await deps.terminals.transcripts

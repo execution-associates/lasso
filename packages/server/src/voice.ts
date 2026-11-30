@@ -153,7 +153,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
     action({
       name: "whoami",
       description:
-        "For an agent asking about itself: pass your $HC_TERMINAL_ID as terminal, and on a machine other than lasso's, your machine (list_hosts) or `hostname`. Answers your own agent record; close_agent with its address closes you.",
+        "For an agent asking about itself: pass your $HC_TERMINAL_ID as terminal, and on a machine other than lasso's, your machine (list_hosts) or `hostname`. Answers your own agent record; park_agent with its address and self: true marks you done.",
       method: "POST",
       path: "agents/whoami",
       input: S.Struct({
@@ -193,7 +193,11 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
             detail: `no terminal ${address} in lasso${on === null ? "; on another machine, pass machine too" : ""}`,
           }
         }
-        return { found: true, agent: agentEntry(found), close: `close_agent agent=${address}` }
+        return {
+          found: true,
+          agent: agentEntry(found),
+          done: `park_agent agent=${address} self=true`,
+        }
       },
     }),
     action({
