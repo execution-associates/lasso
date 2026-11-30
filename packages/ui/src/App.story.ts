@@ -33,7 +33,7 @@ import {
   TrustFolder,
   SaveAgentDefaults,
   SaveUiState,
-  SaveSidebar,
+  SavePageSidebar,
   SaveAgentView,
   LoadSdkStream,
   LoadRemote,
@@ -45,6 +45,7 @@ import { ask } from "./domain/chat.fixtures.ts"
 import { AppMessage } from "./messages.ts"
 import { hasClaudeSession, shownWorld, viewOf } from "./model.ts"
 import { groupMenuTarget } from "./shell/Rail.ts"
+import { agentTabOf, botPage, botTabOf, pageOpen } from "./shell/RightSidebar.ts"
 import {
   agentRoute,
   AppRoute,
@@ -414,35 +415,87 @@ describe("the app", () => {
   )
 
   it.effect(
-    "the sidebar is read once at load; another tab's change never moves it here, and a gesture here saves",
+    "the sidebar is read once at load; another tab's change never moves it here, and a gesture here saves for this agent alone",
     () =>
       Effect.gen(function* () {
-        const s = yield* story()
-        // The first read applied lasso's (none here: the default, open at 380px).
-        assert.strictEqual(s.model.sidebar.open, true)
-        // Another tab closed it and widened it: a later read changes nothing on this page.
+        const s = yield* story(agentRoute("t1"))
+        // The first read applied lasso's (none here: an agent's starts closed, 380px wide).
+        assert.strictEqual(pageOpen(s.model, "t1"), false)
+        // Another tab opened it and widened it: a later read changes nothing on this page.
         s.send(
           AppMessage.LoadedUiState({
             folded: {},
             agentOrder: null,
-            sidebar: { open: false, width: 900, agentTab: "changes" },
+            sidebar: { width: 900 },
+            sidebars: { t1: { open: true, tab: "asks" } },
           }),
         )
         assert.deepStrictEqual(
           {
-            open: s.model.sidebar.open,
+            open: pageOpen(s.model, "t1"),
             width: s.model.sidebar.width,
-            tab: s.model.sidebar.agentTab,
+            tab: agentTabOf(s.model, "t1"),
           },
-          { open: true, width: 380, tab: "files" },
+          { open: false, width: 380, tab: "files" },
         )
-        // This page's own toggle wins and is kept.
+        // This page's own toggle wins and is kept, for this agent and no other.
         s.send(AppMessage.ToggledSidebar())
-        assert.strictEqual(s.model.sidebar.open, false)
-        const save = s.pending.find((run) => run.command.name === SaveSidebar.name)!
-        assert.deepStrictEqual(save.command.args, { sidebar: { open: false } })
-        s.resolve(SaveSidebar, AppMessage.SavedSidebar({ ok: true }))
+        assert.strictEqual(pageOpen(s.model, "t1"), true)
+        assert.strictEqual(pageOpen(s.model, "t2"), false)
+        const save = s.pending.find((run) => run.command.name === SavePageSidebar.name)!
+        assert.deepStrictEqual(save.command.args, { page: "t1", change: { open: true } })
+        s.resolve(SavePageSidebar, AppMessage.SavedSidebar({ ok: true }))
       }),
+  )
+
+  it.effect("a file an agent asks to show opens that agent's sidebar, and no other agent's", () =>
+    Effect.gen(function* () {
+      const s = yield* story(agentRoute("t1"))
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(working("t1"), working("t2")) }))
+      const settle = () => {
+        for (const one of [MarkSeen, LoadChanges, LoadTranscript])
+          while (s.pending.some((run) => run.command.name === one.name))
+            s.resolve(one, Component.noop)
+      }
+      settle()
+      // The agent on screen has its sidebar closed, as every agent starts.
+      assert.strictEqual(pageOpen(s.model, "t1"), false)
+      assert.strictEqual(pageOpen(s.model, "t2"), false)
+      // Another agent shows a file: its own sidebar opens on it, kept by lasso; this one stays closed.
+      s.send(
+        AppMessage.AskedOpenFile({
+          seq: 1,
+          path: "/work/app/report.md",
+          host: null,
+          line: 12,
+          terminal: "t2",
+        }),
+      )
+      assert.strictEqual(pageOpen(s.model, "t1"), false)
+      assert.strictEqual(pageOpen(s.model, "t2"), true)
+      assert.strictEqual(agentTabOf(s.model, "t2"), "files")
+      assert.strictEqual(s.model.sidebars["t2"]?.file?.path, "/work/app/report.md")
+      assert.strictEqual(s.model.sidebars["t1"]?.file, undefined)
+      const save = s.pending.find((run) => run.command.name === SavePageSidebar.name)!
+      assert.deepStrictEqual(save.command.args, {
+        page: "t2",
+        change: { open: true, tab: "files", file: { path: "/work/app/report.md", line: 12 } },
+      })
+      s.resolve(SavePageSidebar, AppMessage.SavedSidebar({ ok: true }))
+      // Going to that agent finds it open on the file; coming back finds this one still closed.
+      s.send(AppMessage.ChangedRoute({ route: agentRoute("t2") }))
+      settle()
+      assert.strictEqual(pageOpen(s.model, "t2"), true)
+      s.send(AppMessage.ChangedRoute({ route: agentRoute("t1") }))
+      settle()
+      assert.strictEqual(pageOpen(s.model, "t1"), false)
+      // A file the person opens in its Files is that agent's too.
+      s.send(AppMessage.ShowedSidebarFile({ id: "t1", path: "/work/app/a.ts" }))
+      assert.strictEqual(s.model.sidebars["t1"]?.file?.path, "/work/app/a.ts")
+      assert.strictEqual(s.model.sidebars["t2"]?.file?.path, "/work/app/report.md")
+      assert.strictEqual(pageOpen(s.model, "t1"), false)
+      s.resolve(SavePageSidebar, AppMessage.SavedSidebar({ ok: true }))
+    }),
   )
 
   it.effect("a page loading reads the sidebar lasso kept", () =>
@@ -458,7 +511,11 @@ describe("the app", () => {
           AppMessage.LoadedUiState({
             folded: {},
             agentOrder: null,
-            sidebar: { open: false, width: 520, agentTab: "changes", botTab: "files" },
+            sidebar: { width: 520 },
+            sidebars: {
+              t1: { open: true, tab: "files", file: { path: "/work/app/a.md", line: 3 } },
+              "bot:stub": { tab: "files" },
+            },
           }),
         )
         .resolve(LoadModels, Component.noop)
@@ -468,12 +525,18 @@ describe("the app", () => {
         .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
       if (s.pending.some((run) => run.command.name === RenderTexture.name))
         s.resolve(RenderTexture, Component.noop)
-      assert.deepStrictEqual(s.model.sidebar, {
-        open: false,
-        width: 520,
-        agentTab: "changes",
-        botTab: "files",
-      })
+      assert.deepStrictEqual(s.model.sidebar, { width: 520 })
+      // Each page's own, over what a page with nothing kept starts from.
+      assert.strictEqual(pageOpen(s.model, "t1"), true)
+      assert.strictEqual(agentTabOf(s.model, "t1"), "files")
+      assert.strictEqual(s.model.sidebars["t1"]?.file?.path, "/work/app/a.md")
+      assert.strictEqual(s.model.sidebars["t1"]?.file?.line, 3)
+      assert.strictEqual(pageOpen(s.model, "t9"), false)
+      assert.strictEqual(agentTabOf(s.model, "t9"), "files")
+      assert.strictEqual(botTabOf(s.model, botPage("stub")), "files")
+      assert.strictEqual(botTabOf(s.model, botPage("other")), "threads")
+      // A bot that kept nothing starts open, on its threads.
+      assert.strictEqual(pageOpen(s.model, botPage("other")), true)
     }),
   )
 

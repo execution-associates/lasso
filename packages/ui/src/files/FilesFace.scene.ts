@@ -15,6 +15,8 @@ import {
 const props = { host: "box", root: "/w/app", request: null }
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 const M = FilesFaceMessage
+/** What the face tells its page: the file the person opened, or the tree again. */
+const shown = (path: string | null) => FilesFaceEvents.Showed({ path })
 
 const root = M.ListedDir({
   path: "/w/app",
@@ -51,17 +53,20 @@ describe("FilesFace", () => {
           }),
         )
         s.expect(button("main.ts")).toExist()
-        s.click(button("notes.txt")).expectExact(ReadFileCmd)
+        s.click(button("notes.txt")).emitted(shown("/w/app/notes.txt")).expectExact(ReadFileCmd)
         s.resolve(ReadFileCmd, notes)
         s.expect(Locator.text("two")).toExist()
-        s.click(button("Files")).expect(button("notes.txt")).toExist()
+        s.click(button("Files")).emitted(shown(null)).expect(button("notes.txt")).toExist()
       }),
   )
 
   it.effect("saves over the version it read; a copy changed on disk is not overwritten", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(FilesFace, props)
-      s.resolve(ListDir, root).click(button("notes.txt")).resolve(ReadFileCmd, notes)
+      s.resolve(ListDir, root)
+        .click(button("notes.txt"))
+        .emitted(shown("/w/app/notes.txt"))
+        .resolve(ReadFileCmd, notes)
       s.click(button("Edit"))
       s.type(HtmlLocator.role("textbox", { name: "Editing notes.txt" }), "one\ntwo\nthree\n")
       s.click(button("Save")).expectExact(WriteFile)
@@ -85,10 +90,31 @@ describe("FilesFace", () => {
     }),
   )
 
+  it.effect(
+    "the file the page keeps opens when its Files do, and is not read again while shown",
+    () =>
+      Effect.gen(function* () {
+        // The page kept notes.txt for this agent: its Files open on it.
+        const kept = { ...props, request: { seq: 1, path: "/w/app/notes.txt", line: null } }
+        const s = yield* HtmlScene.make(FilesFace, kept)
+        s.resolve(ListDir, root)
+        s.subscription('ask:"1"', M.AskedOpen({ seq: 1, path: "/w/app/notes.txt", line: null }))
+        s.resolve(ReadFileCmd, notes)
+        s.expect(Locator.text("two")).toExist()
+        // The same file asked for again, with no line to go to: nothing is read.
+        s.props({ ...props, request: { seq: 2, path: "/w/app/notes.txt", line: null } })
+        s.subscription('ask:"2"', M.AskedOpen({ seq: 2, path: "/w/app/notes.txt", line: null }))
+        assert.strictEqual(s.pending.length, 0)
+      }),
+  )
+
   it.effect("a file an agent opens never replaces unsaved edits: the person is asked first", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(FilesFace, props)
-      s.resolve(ListDir, root).click(button("notes.txt")).resolve(ReadFileCmd, notes)
+      s.resolve(ListDir, root)
+        .click(button("notes.txt"))
+        .emitted(shown("/w/app/notes.txt"))
+        .resolve(ReadFileCmd, notes)
       s.click(button("Edit"))
       s.type(HtmlLocator.role("textbox", { name: "Editing notes.txt" }), "changed\n")
       s.props({ ...props, request: { seq: 1, path: "/w/app/README.md", line: null } })
@@ -98,7 +124,7 @@ describe("FilesFace", () => {
       )
       // The edits are still there.
       s.expect(HtmlLocator.role("textbox", { name: "Editing notes.txt" })).toHaveValue("changed\n")
-      s.click(button("Discard and open"))
+      s.click(button("Discard and open")).emitted(shown("/w/app/README.md"))
       s.expectExact(ReadFileCmd)
       assert.deepStrictEqual(s.pending[0]?.command.args, { host: "box", path: "/w/app/README.md" })
       s.resolve(
@@ -129,7 +155,7 @@ describe("FilesFace", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(FilesFace, props)
-        s.resolve(ListDir, root).click(button("notes.txt"))
+        s.resolve(ListDir, root).click(button("notes.txt")).emitted(shown("/w/app/notes.txt"))
         s.resolve(
           ReadFileCmd,
           M.ReadFile({
@@ -148,7 +174,10 @@ describe("FilesFace", () => {
           "/api/file/raw?path=%2Fw%2Fapp%2Fnotes.txt&host=box&v=22347-1",
         )
         s.expect(Locator.text("video/mp4 · 21.8 KB")).toExist()
-        s.click(button("Files")).click(button("README.md"))
+        s.click(button("Files"))
+          .emitted(shown(null))
+          .click(button("README.md"))
+          .emitted(shown("/w/app/README.md"))
         s.resolve(
           ReadFileCmd,
           M.ReadFile({
@@ -167,7 +196,10 @@ describe("FilesFace", () => {
             src: "/api/file/raw?path=%2Fw%2Fapp%2FREADME.md&host=box&v=4-1",
           }),
         )
-        s.click(button("Files")).click(button("notes.txt"))
+        s.click(button("Files"))
+          .emitted(shown(null))
+          .click(button("notes.txt"))
+          .emitted(shown("/w/app/notes.txt"))
         s.resolve(
           ReadFileCmd,
           M.ReadFile({ content: { kind: "binary", path: "/w/app/notes.txt", size: 2048 } }),

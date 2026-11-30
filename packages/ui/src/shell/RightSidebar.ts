@@ -16,17 +16,50 @@ export const clampWidth = (width: number) =>
   Math.round(Math.min(sidebarWidth.max, Math.max(sidebarWidth.min, width)))
 
 export interface SidebarState {
-  readonly open: boolean
   readonly width: number
-  readonly agentTab: "files" | "changes" | "asks"
-  readonly botTab: "threads" | "files"
 }
 
 export const initialSidebar: SidebarState = {
-  open: true,
   width: sidebarWidth.fallback,
-  agentTab: "files",
-  botTab: "threads",
+}
+
+/** One page's own sidebar: what it kept of open, tab and the file its Files show. */
+export interface PageSidebar {
+  readonly open?: boolean
+  readonly tab?: SidebarTab
+  /** The file its Files show; `seq` tells a new one from the last. */
+  readonly file?: {
+    readonly seq: number
+    readonly path: string
+    readonly line: number | null
+  } | null
+}
+
+interface Sidebars {
+  readonly sidebar: SidebarState
+  readonly sidebars: Readonly<Record<string, PageSidebar>>
+}
+
+/** A bot's key among the pages' sidebars; an agent's is its id. */
+export const botPage = (name: string) => `bot:${name}`
+
+/**
+ * A page's sidebar is its own. One that kept nothing starts closed beside an
+ * agent, and open beside a bot, whose threads it lists.
+ */
+export const pageOpen = (model: Sidebars, page: string): boolean =>
+  model.sidebars[page]?.open ?? page.startsWith("bot:")
+
+/** An agent's tab: the one it kept, else Files. */
+export const agentTabOf = (model: Sidebars, page: string): "files" | "changes" | "asks" => {
+  const tab = model.sidebars[page]?.tab
+  return tab === "changes" || tab === "asks" ? tab : "files"
+}
+
+/** A bot's tab: the one it kept, else Threads. */
+export const botTabOf = (model: Sidebars, page: string): "threads" | "files" => {
+  const tab = model.sidebars[page]?.tab
+  return tab === "files" ? tab : "threads"
 }
 
 export interface RightSidebarOptions<M, R = never> {

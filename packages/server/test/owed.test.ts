@@ -625,13 +625,50 @@ test("each agent's Chat or Terminal is kept by its id, merged per agent, null fo
   expect((await w.http("GET", "ui-state")).json.folded).toEqual({})
 })
 
-test("the right sidebar is kept: open, its width within range, the last tab per kind, merged field by field", async () => {
+test("the right sidebar's width is kept, within its range", async () => {
   const w = world()
-  await w.http("PATCH", "ui-state", { sidebar: { open: true, width: 420, botTab: "files" } })
+  await w.http("PATCH", "ui-state", { sidebar: { width: 420 } })
+  expect((await w.http("GET", "ui-state")).json.sidebar).toEqual({ width: 420 })
   const after = await w.http("PATCH", "ui-state", { sidebar: { width: 5000 } })
-  expect(after.json.sidebar).toEqual({ open: true, width: 960, botTab: "files" })
-  expect((await w.http("PATCH", "ui-state", { sidebar: { botTab: "sideways" } })).status).toBe(400)
+  expect(after.json.sidebar).toEqual({ width: 960 })
+  expect((await w.http("PATCH", "ui-state", { sidebar: { width: "wide" } })).status).toBe(400)
   expect((await w.http("GET", "ui-state")).json.sidebar.width).toBe(960)
-  const tab = await w.http("PATCH", "ui-state", { sidebar: { agentTab: "changes" } })
-  expect(tab.json.sidebar.agentTab).toBe("changes")
+})
+
+test("each page's right sidebar is its own: open, tab and file merged per page, a null file closes it, null forgets", async () => {
+  const w = world()
+  await w.http("PATCH", "ui-state", {
+    sidebars: { a1: { open: true, tab: "files", file: { path: "/w/a.md", line: 12 } } },
+  })
+  const other = await w.http("PATCH", "ui-state", { sidebars: { a2: { open: false } } })
+  expect(other.json.sidebars).toEqual({
+    a1: { open: true, tab: "files", file: { path: "/w/a.md", line: 12 } },
+    a2: { open: false },
+  })
+  // One field of one page: the rest of it, and every other page, stays.
+  const tab = await w.http("PATCH", "ui-state", { sidebars: { a1: { tab: "asks" } } })
+  expect(tab.json.sidebars.a1).toEqual({
+    open: true,
+    tab: "asks",
+    file: { path: "/w/a.md", line: 12 },
+  })
+  expect(tab.json.sidebars.a2).toEqual({ open: false })
+  const closed = await w.http("PATCH", "ui-state", {
+    sidebars: { a1: { file: null }, "bot:fitty": { tab: "threads" } },
+  })
+  expect(closed.json.sidebars.a1).toEqual({ open: true, tab: "asks" })
+  expect(closed.json.sidebars["bot:fitty"]).toEqual({ tab: "threads" })
+  const gone = await w.http("PATCH", "ui-state", { sidebars: { a2: null } })
+  expect(Object.keys(gone.json.sidebars)).toEqual(["a1", "bot:fitty"])
+  expect(
+    (await w.http("PATCH", "ui-state", { sidebars: { a1: { tab: "sideways" } } })).status,
+  ).toBe(400)
+  // The shared sidebar (its width, what a new page starts from) is not theirs to move.
+  expect((await w.http("GET", "ui-state")).json.sidebar).toBeUndefined()
+  const many = Object.fromEntries(
+    Array.from({ length: 500 }, (_, at) => [`b${at}`, { open: true }]),
+  )
+  const capped = (await w.http("PATCH", "ui-state", { sidebars: many })).json.sidebars
+  expect(Object.keys(capped).length).toBe(500)
+  expect(capped.a1).toBeUndefined()
 })
