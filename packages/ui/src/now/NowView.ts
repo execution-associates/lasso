@@ -348,8 +348,8 @@ const Cards = (
 
 /**
  * Home: one sentence that counts what needs the person, the cards
- * themselves (oldest first), then what is working, the open threads with
- * the bots, the bots, what finished a
+ * themselves (oldest first), then the open threads with the bots, what is
+ * working, the bots, what finished a
  * turn since they looked, what is quiet, and what is done: agents marked done
  * and asks settled lately, each with the way to bring it back. j/k move between cards, the digits and y/n
  * answer the focused one.
@@ -429,14 +429,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
       loading &&
         Skeleton(h, { label: "Loading the agents…", rows: 4, row: "card", key: "loading" }),
       count > 0 && Cards(h, model, blocked, focus),
-      // What is working now, then the bots, then what is done and quiet.
-      busy.length > 0 &&
-        ListPanel(h, {
-          label: "Working",
-          count: busy.length,
-          rows: busy.map((terminal) => Line(h, model, terminal, false)),
-        }),
-      // The person's open threads with the bots, newest first, just above the bots themselves.
+      // The person's open threads with the bots, newest first: the first thing after the cards.
       threads.threads.length > 0 &&
         ListPanel(h, {
           label: "Threads",
@@ -451,6 +444,13 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
                 .on("click", AppMessage.ToggledThreadsAll()),
           ],
           rows: threads.shown.map((thread) => ThreadLine(h, model, thread)),
+        }),
+      // What is working now, then the bots, then what is done and quiet.
+      busy.length > 0 &&
+        ListPanel(h, {
+          label: "Working",
+          count: busy.length,
+          rows: busy.map((terminal) => Line(h, model, terminal, false)),
         }),
       BotGrid(h, model),
       done.length > 0 &&
