@@ -11,9 +11,9 @@ Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`pa
 - A bot is Claude Code with one instructions file, CLAUDE.md.
 - Notifications go out only for what is in the Inbox (`PushGate`, push.ts).
 
-## Deploying on titan
+## Deploying
 
-`scripts/deploy.sh` (`mise run deploy:script`) builds in the sandbox, installs into `~/.local/share/lasso-next` and restarts `lasso-next.service`. Check it with `systemctl show lasso-next -p ActiveEnterTimestamp` and `curl -s https://lasso.knowsuchagency.ai/healthz`. Its state is `~/.lasso/next/lasso.db`.
+`scripts/deploy.sh` (`mise run deploy:script`) builds in the sandbox, installs into `~/.local/share/lasso` and restarts `lasso.service`. Check it with `systemctl show lasso -p ActiveEnterTimestamp` and `curl -s https://$LASSO_DOMAIN/healthz` (`LASSO_DOMAIN` is in `deploy.env`). Its state is `~/.lasso/state/lasso.db`.
 
 ## Releasing
 

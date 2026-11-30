@@ -146,20 +146,3 @@ export function nextFires(cron: Cron, after: number, zone: string, count: number
   }
   return out
 }
-
-/**
- * A cron that names one date and time (single minute, hour, day of month and
- * month, any weekday), such as `0 9 30 11 *`: a one-off written as a cron,
- * which would fire again a year on. Its intended instant is its first fire
- * after `since` (when it was made); `undefined` for any other cron.
- */
-export function datedCronAt(source: string, zone: string, since: number): number | undefined {
-  const fields = source.trim().split(/\s+/)
-  if (fields.length !== 5 || fields[4] !== "*") return undefined
-  if (!fields.slice(0, 4).every((one) => /^\d{1,2}$/.test(one))) return undefined
-  try {
-    return nextFire(parseCron(source), since, zone)
-  } catch {
-    return undefined
-  }
-}

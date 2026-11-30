@@ -1,4 +1,4 @@
-// Run with: claude plugin test next/mod
+// Run with: claude plugin test mod
 // The mod against the engine's `$`. The test's own hooks sit beneath it and stand for
 // the engine: the environment, the network, the connector and the dialog itself.
 import { describe, expect, test } from "claude-code/testing"

@@ -394,7 +394,7 @@ describe("a job's webhook", () => {
   })
 })
 
-describe("a webhook moved from the current lasso", () => {
+describe("a webhook moved from lasso 8", () => {
   const old = "hooks/bots/jess/morning-mail"
   const key = "an-old-lasso-key-0123456789abcdef"
   const legacy = (path: string, how: "query" | "bearer", k: string, method = "POST") =>
@@ -670,34 +670,5 @@ describe("a one-off (once_at)", () => {
     expect((await read(job.id)).done).toBe(true)
     await fireAt("2026-06-04T09:00:02-07:00")
     expect(h.store.jobs.claimRun(w.jess.id)).toBeNull()
-  })
-})
-
-describe("the migration's dated crons", () => {
-  test("a cron naming one date is its first fire after it was made; any other cron is not", async () => {
-    const { datedCronAt } = await import("../src/index.ts")
-    const made = Date.parse("2026-11-29T06:07:44Z")
-    expect(new Date(datedCronAt("0 9 30 11 *", LA, made) as number).toISOString()).toBe(
-      "2026-11-30T17:00:00.000Z",
-    )
-    expect(new Date(datedCronAt("5 9 30 11 *", LA, made) as number).toISOString()).toBe(
-      "2026-11-30T17:05:00.000Z",
-    )
-    // Made the night before, at 22:07 in Los Angeles: today's 09:00.
-    expect(new Date(datedCronAt("0 9 29 11 *", LA, made) as number).toISOString()).toBe(
-      "2026-11-29T17:00:00.000Z",
-    )
-    expect(new Date(datedCronAt("0 8 7 12 *", LA, made) as number).toISOString()).toBe(
-      "2026-12-07T16:00:00.000Z",
-    )
-    for (const cron of [
-      "0 9 * * *",
-      "0 9 30 11 1",
-      "*/5 9 30 11 *",
-      "0 9 1,15 * *",
-      "0 9 30 * *",
-    ]) {
-      expect(datedCronAt(cron, LA, made)).toBeUndefined()
-    }
   })
 })

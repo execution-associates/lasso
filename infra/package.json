@@ -1,5 +1,5 @@
 {
-  "name": "lasso-next-infra",
+  "name": "lasso-infra",
   "private": true,
   "type": "module",
   "scripts": {

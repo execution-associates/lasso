@@ -62,7 +62,9 @@ free_port() {
 # Production's settings a dev server should share, from its environment file,
 # by name only: never its listeners (access, bots), its tokens or its port.
 server_env() {
-  local file="${LASSO_DEV_SERVER_ENV:-/etc/lasso-next.env}" text
+  local file="${LASSO_DEV_SERVER_ENV:-/etc/lasso.env}" text
+  # A host not yet moved by deploy/host/migrate-names.sh.
+  [ -e "$file" ] || [ -n "${LASSO_DEV_SERVER_ENV:-}" ] || file=/etc/lasso-next.env
   text=$(cat "$file" 2>/dev/null || sudo -n cat "$file" 2>/dev/null || true)
   grep -E '^(LASSO_MOD_DIR|LASSO_VAPID_SUBJECT|LASSO_PUBLIC_HOSTNAME|LASSO_HOSTNAMES|LASSO_ACCESS_EMAILS)=' <<<"$text" || true
 }
@@ -115,7 +117,7 @@ fi
 # What a run killed outright left behind; nothing else holds the lock.
 isb -q port rm "$LASSO_DEV_CONTAINER" backend vite >/dev/null 2>&1 || true
 isb "${files[@]}" up -d
-isb "${files[@]}" exec web -- bash -lc 'cd /home/dev/next && bun install' >/dev/null
+isb "${files[@]}" exec web -- bash -lc 'cd /home/dev/lasso && bun install' >/dev/null
 
 listen=$(isb -q port get "$LASSO_DEV_CONTAINER" vite 2>/dev/null || true)
 port=${listen##*:}

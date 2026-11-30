@@ -1,6 +1,6 @@
 // What the app knows of lasso, as one value: each part comes from its own
 // endpoint and is kept whole in the root component, so the views stay pure
-// functions of it. The prototype's mock world had the same shape; parts the
+// functions of it. Parts the
 // server cannot answer yet are absent here and drawn as "not available yet"
 // by the screen that wants them (see `client.ts`).
 import {
@@ -17,7 +17,7 @@ import { Schema } from "effect"
 import { Ask, Thread } from "./chat.ts"
 import { ChatEvent } from "./transcript.ts"
 
-/** One quota window, as `GET /api/usage` reports it (the current lasso's src/usage.go). */
+/** One quota window, as `GET /api/usage` reports it */
 export const UsageLimit = Schema.Struct({
   label: Schema.String,
   percent: Schema.Number,

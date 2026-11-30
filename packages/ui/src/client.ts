@@ -223,8 +223,7 @@ const threadsOf = Schema.decodeUnknownSync(ThreadsAnswer)
 export const loadThreads = () => read((body) => threadsOf(body).threads)("GET", "/api/chat/threads")
 
 /**
- * OWED: `GET /api/usage` answers `{providers: UsageProvider[]}`, as the
- * current lasso's src/usage.go does. The footer shows Claude Code's windows
+ * OWED: `GET /api/usage` answers `{providers: UsageProvider[]}`. The footer shows Claude Code's windows
  * only (`name: "Claude Code"`: the 5-hour block and the weekly limits), so
  * that is all the server needs to report.
  */

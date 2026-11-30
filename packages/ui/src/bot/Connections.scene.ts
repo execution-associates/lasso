@@ -141,7 +141,7 @@ describe("a bot's connections", () => {
         bot,
         tab: "connections",
         state: "running",
-        where: "titan",
+        where: "devbox",
         reach: null,
         profiles: [],
         now: epoch,

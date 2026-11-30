@@ -8,15 +8,19 @@
  * A token is printed once, on stdout, when it is made. Nothing else ever
  * shows one.
  */
+import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { ApiError, openDatabase, Store } from "@lasso/chat-server"
 
 /** Lasso's database, where chat's tables are: the same default lasso uses. */
-const DEFAULT_DB = join(
-  process.env.LASSO_STATE_DIR ?? join(homedir(), ".lasso", "next"),
-  "lasso.db",
-)
+const DEFAULT_DB = (() => {
+  if (process.env.LASSO_STATE_DIR) return join(process.env.LASSO_STATE_DIR, "lasso.db")
+  const db = join(homedir(), ".lasso", "state", "lasso.db")
+  // An install whose state is still in ~/.lasso/next (store.ts in lasso's server).
+  const earlier = join(homedir(), ".lasso", "next", "lasso.db")
+  return !existsSync(db) && existsSync(earlier) ? earlier : db
+})()
 
 const USAGE = `usage: chat <command>
 
@@ -42,7 +46,7 @@ const USAGE = `usage: chat <command>
   list                                  people, bots, grants and devices (never tokens)
 
 <person> is a person's id, or their name when it is unique.
-The database is $LASSO_CHAT_DB (default: lasso's, $LASSO_STATE_DIR/lasso.db, ~/.lasso/next/lasso.db);
+The database is $LASSO_CHAT_DB (default: lasso's, $LASSO_STATE_DIR/lasso.db, ~/.lasso/state/lasso.db);
 attachments are in $LASSO_CHAT_DATA (default: the database's folder, as lasso keeps them).`
 
 function main(argv: string[]): number {

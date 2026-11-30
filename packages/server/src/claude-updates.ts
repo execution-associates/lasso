@@ -1,7 +1,6 @@
 // Daily Claude Code updates for bots. Claude Code's native install updates
 // itself in the background (a new ~/.local/share/claude/versions/<X.Y.Z> and
-// the `claude` link moved onto it, seen on titan, minime and blackbird every
-// few days), but a running session keeps the version it started with until it
+// the `claude` link moved onto it, every few days), but a running session keeps the version it started with until it
 // restarts, and a bot runs for weeks. With this setting on, once a day at a
 // time of day the person picks, in a zone they pick, lasso restarts each
 // claude bot whose host has a strictly newer Claude Code installed than the

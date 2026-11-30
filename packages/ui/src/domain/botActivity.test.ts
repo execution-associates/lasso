@@ -155,7 +155,7 @@ describe("a bot's activity on a thread", () => {
       message: {
         role: "user",
         content:
-          '<channel source="lasso-chat" event="message" event_id="41" person_id="u_q4utLWjDFKWnr_e1" person="stephan" is_owner="true" thread_id="t_tfAl0eQYftkiIeyP" thread_kind="thread" thread_title="Reladraw Schema Rendering Before Lasso Migration" message_id="m_lz2Y6YZ37SQNIRmQ" reply_token="prt_x" sent_at="2026-11-29T10:44:10.076Z">\ndraft a text with both images and notes on what we want to change and why\n</channel>',
+          '<channel source="lasso-chat" event="message" event_id="41" person_id="u_q4utLWjDFKWnr_e1" person="sam" is_owner="true" thread_id="t_tfAl0eQYftkiIeyP" thread_kind="thread" thread_title="Reladraw Schema Rendering Before Lasso Migration" message_id="m_lz2Y6YZ37SQNIRmQ" reply_token="prt_x" sent_at="2026-11-29T10:44:10.076Z">\ndraft a text with both images and notes on what we want to change and why\n</channel>',
       },
       isMeta: true,
       uuid: "815c6fcd-da69-44ec-831e-373e99fdd185",

@@ -443,7 +443,7 @@ test("the appearance is kept for every browser, and checked", async () => {
   ).toBe(400)
 })
 
-test("chat and terminal text ride with the appearance, within the current lasso's ranges", async () => {
+test("chat and terminal text ride with the appearance, within their ranges", async () => {
   const w = world()
   const base = { mode: "system", light: "ocai", dark: "execution-associates", prefs: {} }
   const text = {

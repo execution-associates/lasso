@@ -1,6 +1,6 @@
 # Spike: answering Claude Code's dialogs with keys
 
-Measured on 2026-11-28 in the lasso-next sandbox: Claude Code 2.1.332 in
+Measured on 2026-11-28 in the lasso sandbox: Claude Code 2.1.332 in
 herdr-core 0.1.15 terminals, run with `--strict-mcp-config` on DeepSeek's
 Anthropic-format endpoint (a throwaway session in `~/cc-test` with no
 connectors), driven with `hc keys` and `hc send --force`, then through a lasso

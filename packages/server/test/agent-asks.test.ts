@@ -156,7 +156,7 @@ test("own words, a dismissal that reads open until its undo has run out, and the
       agent,
     )
   ).body.ask_id as string
-  await call("POST", `/api/agent-asks/${a}/answer`, { other: "call it  lasso-next" })
+  await call("POST", `/api/agent-asks/${a}/answer`, { other: "call it  lasso-two" })
   await call("POST", `/api/agent-asks/${c}/answer`, { choice: "ok" })
   const dropped = await call("POST", `/api/agent-asks/${b}/drop`)
   expect(dropped.body.ask.state).toBe("dropped")
@@ -166,7 +166,7 @@ test("own words, a dismissal that reads open until its undo has run out, and the
   expect((await call("POST", `/api/agent-asks/${b}/reopen`)).body.ask.state).toBe("open")
   await call("POST", `/api/agent-asks/${b}/drop`)
   const first = await call("GET", "/api/agent-asks/wait?terminal=t7&label=sweep&timeout=0")
-  expect(first.body).toBe(`${a} answered - call it lasso-next\n# cursor 2\n`)
+  expect(first.body).toBe(`${a} answered - call it lasso-two\n# cursor 2\n`)
   now.ms += 61_000
   const later = await call("GET", "/api/agent-asks/wait?terminal=t7&label=sweep&after=2&timeout=0")
   expect(later.body).toBe(`${b} dismissed\n# cursor 3\n`)

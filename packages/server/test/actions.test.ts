@@ -402,7 +402,7 @@ modelPresets:
   ).toContain("a model preset is omp's")
 })
 
-test("an omp agent runs omp as the current lasso does, labelled, with its plan-mode overlay", async () => {
+test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => {
   const { tool, runs } = world()
   const home = mkdtempSync(join(tmpdir(), "lasso-omp-home-"))
   const was = process.env.HOME
@@ -482,7 +482,7 @@ test("an omp agent runs omp as the current lasso does, labelled, with its plan-m
   // The scheme it is created in picks Claude Code's theme for that session only:
   // on a light one lasso's look, written on its machine (light-ansi, the prompt's border in red).
   const lookHome = mkdtempSync(join(tmpdir(), "lasso-look-home-"))
-  const look = join(lookHome, ".lasso/next/claude-look")
+  const look = join(lookHome, ".lasso/claude-look")
   process.env.HOME = lookHome
   try {
     await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "light" })
@@ -674,7 +674,7 @@ test("browsers are kept as settings, and an agent started with one gets its addr
 test("an agent gets every browser granted to agents, each its own server, and the default by name", async () => {
   const { tool, runs } = world()
   await tool("create_browser", {
-    name: "Minime",
+    name: "Macmini",
     kind: "remote",
     cdpUrl: "http://10.0.0.2:9222",
     grants: ["agents"],
@@ -695,15 +695,20 @@ test("an agent gets every browser granted to agents, each its own server, and th
   const file = started.argv[at + 1]!
   expect(statSync(file).mode & 0o777).toBe(0o600)
   const servers = JSON.parse(readFileSync(file, "utf8")).mcpServers
-  expect(Object.keys(servers)).toEqual(["browser-local", "browser-minime"])
+  expect(Object.keys(servers)).toEqual(["browser-local", "browser-macmini"])
   expect(JSON.stringify(servers)).not.toContain("private")
   const note = started.argv[started.argv.indexOf("--append-system-prompt") + 1]!
-  expect(note).toContain("local, minime")
+  expect(note).toContain("local, macmini")
   expect(note).toContain("use browser-local")
-  // Asked for minime: the same set, minime first and the default.
-  await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none", browser: "minime" })
+  // Asked for macmini: the same set, macmini first and the default.
+  await tool("create_agent", {
+    project: "lasso",
+    prompt: "x",
+    checkout: "none",
+    browser: "macmini",
+  })
   const second = runs.at(-1) as { argv: Array<string>; env: Record<string, string> }
-  expect(second.env.LASSO_BROWSER_URL).toMatch(/\/cdp\/b\/minime\/agent-/)
+  expect(second.env.LASSO_BROWSER_URL).toMatch(/\/cdp\/b\/macmini\/agent-/)
 })
 
 test("a model profile is never a remembered default", async () => {
@@ -1061,7 +1066,7 @@ test("agents are found as a person names them, by today's lasso's argument names
   const { tool, terminals, calls } = world()
   terminals.push(
     terminal("t2", { title: "Hello from scratch", project: "scratch" }),
-    terminal("minime/t3", { title: "Hello on the mini", labels: {} }),
+    terminal("macmini/t3", { title: "Hello on the mini", labels: {} }),
     // Started outside lasso (hc run claude): no labels, still an agent by its program.
     terminal("t4", { title: "", name: "hcprobe", labels: {}, cwd: "/home/x/hc" }),
   )
@@ -1072,12 +1077,14 @@ test("agents are found as a person names them, by today's lasso's argument names
   const vague = await tool("read_agent", { to: "hello" })
   expect(vague.error).toBe(true)
   expect(vague.text).toContain("t2")
-  expect(vague.text).toContain("minime/t3")
-  expect((await tool("read_agent", { to: "hello", host: "minime" })).json().agent).toBe("minime/t3")
-  expect((await tool("read_agent", { to: "t3", host: "minime" })).json().agent).toBe("minime/t3")
+  expect(vague.text).toContain("macmini/t3")
+  expect((await tool("read_agent", { to: "hello", host: "macmini" })).json().agent).toBe(
+    "macmini/t3",
+  )
+  expect((await tool("read_agent", { to: "t3", host: "macmini" })).json().agent).toBe("macmini/t3")
   const listed = (await tool("list_agents")).json() as Array<{ address: string; kind: string }>
   expect(listed.find((one) => one.address === "t4")?.kind).toBe("agent")
-  expect((await tool("list_agents", { host: "minime" })).json().length).toBe(1)
+  expect((await tool("list_agents", { host: "macmini" })).json().length).toBe(1)
   expect((await tool("close_agent", { agent_id: "hcprobe" })).json()).toMatchObject({
     closed: "t4",
   })
@@ -1102,11 +1109,11 @@ test("create_agent takes host, repo and type scratch, and names a scratch folder
     const remote = await tool("create_agent", {
       type: "scratch",
       cwd: "hello",
-      host: "minime",
+      host: "macmini",
       prompt: "hi",
     })
     expect(remote.error).toBe(false)
-    expect(runs.at(-1)?.on).toBe("minime")
+    expect(runs.at(-1)?.on).toBe("macmini")
   } finally {
     process.env.HOME = was
   }

@@ -1,5 +1,4 @@
-// Settings › Appearance › Text: the chat's and the terminal's text, as the
-// current lasso lets a person tune them (its chat_text and terminal_text).
+// Settings › Appearance › Text: the chat's and the terminal's text.
 // Each change is kept with the appearance on the server, at once; Reset goes
 // back to the defaults (domain/text.ts), set heavier than the faces' regular.
 import type { Html } from "@effect/ui/html"

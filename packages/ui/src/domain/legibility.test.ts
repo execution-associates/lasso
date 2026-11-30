@@ -1,9 +1,7 @@
 // The legibility rule the texture work rests on, checked on the themes
 // themselves: text drawn on a reading surface's plate (PLATE opaque over
 // whatever is beneath it: a backdrop's darkest or lightest pixel under the
-// scrim, a light pool) keeps its contrast. prototype/scripts/legibility.ts measures
-// the same in a browser, element by element (body >= 6.75, muted >= 5.12 on
-// what the page really draws); this is a cruder floor, worst pixel under
+// scrim, a light pool) keeps its contrast. This is a crude floor, worst pixel under
 // every surface, that needs no browser.
 import { describe, expect, it } from "vitest"
 import { PLATE, STRENGTH, SURFACE } from "./character.ts"

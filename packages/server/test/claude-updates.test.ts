@@ -255,12 +255,12 @@ test("outside the window, or with the setting off, nothing is read or restarted"
 })
 
 test("a bot on another machine is read there, against that machine's install", async () => {
-  const bots = [bot("far", { machine: "minime", terminal: "minime/t2" })]
+  const bots = [bot("far", { machine: "macmini", terminal: "macmini/t2" })]
   const w = world({ bots, now: inWindow })
   w.running.set("far", "2.1.326")
-  w.installed.set("minime", "2.1.332")
+  w.installed.set("macmini", "2.1.332")
   await w.pass()
-  expect(w.execs.every((one) => one.machine === "minime")).toBe(true)
+  expect(w.execs.every((one) => one.machine === "macmini")).toBe(true)
   expect(w.restarts.map((one) => one.name)).toEqual(["far"])
 })
 

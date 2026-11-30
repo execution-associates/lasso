@@ -116,8 +116,8 @@ test("a save never goes through a symlink, the file's or its folder's", async ()
 test("another machine is read and written there", async () => {
   calls.length = 0
   const dir = folder()
-  await new Files(call).read("minime", join(dir, "README.md"))
-  expect(calls.every((one) => one.on === "minime")).toBe(true)
+  await new Files(call).read("macmini", join(dir, "README.md"))
+  expect(calls.every((one) => one.on === "macmini")).toBe(true)
 })
 
 test("open_file: an agent's relative path is from its folder, on its machine, and every page hears it", async () => {

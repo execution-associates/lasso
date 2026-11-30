@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Build lasso in the sandbox and put it in place on this host, then restart
-# lasso-next.service. The host runs only the compiled binary and the built UI.
+# lasso.service. The host runs only the compiled binary and the built UI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-dest="${LASSO_NEXT_DIR:-$HOME/.local/share/lasso-next}"
+dest="${LASSO_INSTALL_DIR:-$HOME/.local/share/lasso}"
 
 isb up -d >/dev/null
 isb exec dev -- bash -lc '
@@ -23,6 +23,12 @@ isb exec dev -- bash -lc '
   (cd relay && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/lasso-chat-relay .)
 '
 
+# A host still under the names lasso 9.0 to 9.2 installed (lasso-next.service,
+# ~/.lasso/next) is moved to today's first; it puts everything back if that fails.
+if ! deploy/host/migrate-names.sh --check >/dev/null; then
+  sudo deploy/host/migrate-names.sh --user "$(id -un)"
+fi
+
 mkdir -p "$dest"
 install -m 755 dist/lasso "$dest/lasso.new"
 mv "$dest/lasso.new" "$dest/lasso"
@@ -39,6 +45,6 @@ ln -sf "$dest/lasso-ask" "$HOME/.local/bin/lasso-ask"
 # The mod lasso hands a session it starts (--plugin-dir) where the person has not
 # installed it as a plugin. LASSO_MOD_DIR in the unit's environment names it.
 rsync -a --delete --exclude .claude-plugin/types mod/ "$dest/mod/"
-sudo systemctl restart lasso-next
+sudo systemctl restart lasso
 sleep 1
-systemctl is-active lasso-next
+systemctl is-active lasso

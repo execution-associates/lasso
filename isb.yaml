@@ -1,20 +1,20 @@
-# The dev sandbox for lasso's next implementation. Only this directory is
+# The dev sandbox for lasso. Only this directory is
 # mounted: installs, builds and tests run in here, never on the host.
-name: lasso-next
+name: lasso
 
 services:
   dev:
-    container_name: lasso-next-eagw
+    container_name: lasso-eagw
     image: dev-base
     cpus: 8
     mem_limit: 8g
     idmap: auto
     labels:
-      owner: lasso-next
+      owner: lasso
     volumes:
-      - ".:/home/dev/next"
+      - ".:/home/dev/lasso"
     user: dev
-    working_dir: /home/dev/next
+    working_dir: /home/dev/lasso
     exec:
       env:
         HOME: /home/dev

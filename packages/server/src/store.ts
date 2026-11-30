@@ -2,13 +2,22 @@
 // migrations are idempotent, run at every start. Chat's tables are in the
 // same file, named chat_…, with migrations of their own (chat.ts).
 import { Database } from "bun:sqlite"
-import { mkdirSync } from "node:fs"
+import { existsSync, mkdirSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { ensureAlertSchema } from "./alerts.ts"
 
-export const stateDir = (): string =>
-  process.env.LASSO_STATE_DIR ?? join(homedir(), ".lasso", "next")
+/**
+ * Where lasso keeps its state: `LASSO_STATE_DIR`, else `~/.lasso/state`. An
+ * install whose state is still in `~/.lasso/next` (it holds a `lasso.db` and
+ * `~/.lasso/state` does not) keeps running on it, untouched.
+ */
+export const stateDir = (home: string = homedir()): string => {
+  if (process.env.LASSO_STATE_DIR) return process.env.LASSO_STATE_DIR
+  const dir = join(home, ".lasso", "state")
+  const earlier = join(home, ".lasso", "next")
+  return !existsSync(join(dir, "lasso.db")) && existsSync(join(earlier, "lasso.db")) ? earlier : dir
+}
 
 export function openStore(path?: string): Database {
   const file = path ?? join(stateDir(), "lasso.db")

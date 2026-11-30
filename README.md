@@ -18,17 +18,6 @@ Claude Code mod in `~/.local/share/lasso`, with `lasso`, `lasso-ask` and
 `~/.local/bin`. Lasso needs herdr-core (`hc`) on the same machine. `lasso
 --version` says which release runs. To run it as a service, see Deploying below.
 
-### From lasso 8
-
-Lasso 9 is a new program. Its terminals are herdr-core's, its state is
-`~/.lasso/next/lasso.db`, and its bots launch differently. An 8.x install
-neither updates itself to 9 nor shares state with it: 9's release has no
-`lasso-<os>-<arch>` asset, so `lasso update` on 8 stops with "no asset".
-Install 9 beside it with the command above. `bun scripts/migrate-bots.ts`
-lists what moving each bot would change, without changing anything. Recreate
-each bot in 9 and move its heartbeat with `scripts/migrate-alerts.ts`. Stop 8's
-service when nothing needs it.
-
 **Chat**, the bot inbox (people, threads, asks, jobs and watches, the Claude
 Code channel), is part of lasso: it runs in lasso's process, on lasso's
 database (`packages/chat/README.md`). **Gate**, the MCP gateway (which bot
@@ -140,7 +129,7 @@ a door on lasso's server so its token never reaches a browser.
     at each start. A Claude Code agent started or resumed on this machine
     gets every browser granted to agents, each a chrome-devtools-mcp server
     `browser-<id>` (in a 0600 file under `LASSO_STATE_DIR/agent-browsers`,
-    passed with `--mcp-config`), so it is told "use minime" in plain words;
+    passed with `--mcp-config`), so it is told "use macmini" in plain words;
     the default for agents is also its `LASSO_BROWSER_URL` and the one it
     uses when none is named. chrome-devtools-mcp connects by `--wsEndpoint`:
     it resolves a `--browserUrl`'s `/json/version` from the root, past
@@ -226,7 +215,7 @@ mise run build      # the UI, then one binary with the UI inside: dist/lasso, an
 mise run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the lasso on 127.0.0.1:8390
 mise run dev -- --server   # the same, plus this checkout's server with hot reload (bun --watch)
 mise run plan       # what a deploy would change
-mise run deploy     # build a release; the host installs it and restarts lasso-next.service
+mise run deploy     # build a release; the host installs it and restarts lasso.service
 mise run deploy:yes # the same with the plan approved up front, where nobody can answer a prompt
 ```
 
@@ -251,7 +240,7 @@ runner lease (`packages/server/src/lease.ts`, a row in `lasso.db` renewed
 every 5 s, taken over 30 s after its holder goes quiet) — the bot supervisor,
 the admin's agent notifications and the trust dialog's answer — and chat's
 loops, which hold their own lock. It takes production's settings by name from
-`/etc/lasso-next.env` (`LASSO_DEV_SERVER_ENV` for another file): the mod
+`/etc/lasso.env` (`LASSO_DEV_SERVER_ENV` for another file): the mod
 folder, hostnames, admins and VAPID subject, never its Access or bots
 listeners. Bots keep talking to production. A server change that production
 should run still needs a deploy.
@@ -275,7 +264,7 @@ deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. Th
   does (typecheck, tests, the UI embedded in one binary, the Go relay), and writes
   `<drop>/<version>/` (`lasso`, `lasso-chat-relay`, `mod/`, `env`, `manifest.json`
   with a sha256 per file), then points `<drop>/current` at it. The drop folder is
-  `LASSO_RELEASE_DROP` (default `~/.local/share/lasso-next-drop`), outside the
+  `LASSO_RELEASE_DROP` (default `~/.local/share/lasso-drop`), outside the
   checkout so that removing a checkout never removes the host's releases, and
   mounted into the sandbox by `isb.release.yaml`. The version is a
   hash of the source and the env, so an unchanged tree builds nothing. The deploy
@@ -291,28 +280,37 @@ deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. Th
   listener) is the tunnel's own config and is not part of the stack.
 - **`LassoRuntimeToken`**: an account token limited to Access apps and policies,
   for lasso itself. It reaches the host only through the release's `env`, which the
-  installer writes into `/etc/lasso-next.env` as `LASSO_CLOUDFLARE_API_TOKEN` and
+  installer writes into `/etc/lasso.env` as `LASSO_CLOUDFLARE_API_TOKEN` and
   `LASSO_CLOUDFLARE_ACCOUNT_ID`. Creating it needs a deploy token with "API Tokens
   Write"; `LASSO_INFRA_TOKEN=0` deploys without it.
 
-On the host, `lasso-next-release.path` watches `<drop>/current` and starts
-`lasso-next-release.service`, which runs root's copy of
+On the host, `lasso-release.path` watches `<drop>/current` and starts
+`lasso-release.service`, which runs root's copy of
 `deploy/host/install-release.sh`. It copies the release out of the drop folder into
-`~/.local/share/lasso-next/releases/` as the user, checks that copy against its
+`~/.local/share/lasso/releases/` as the user, checks that copy against its
 manifest (plain files only, exactly the listed files, each sha256), installs the
 binary, the relay and the mod the way `scripts/deploy.sh` does, restarts
-`lasso-next.service` and records the result. The previous release stays there.
+`lasso.service` and records the result. The previous release stays there.
 
 ```sh
 sudo deploy/host/install-host.sh       # install the units and the installer, for the user who ran sudo; again after editing them
 sudo deploy/host/install-host.sh --drop "$LASSO_RELEASE_DROP"   # when deploy.env names another drop folder
-sudo deploy/host/install-host.sh --service   # also lasso-next.service itself, from deploy/host/lasso-next.service.in
-/usr/local/lib/lasso-next/install-release.sh --status
+sudo deploy/host/install-host.sh --service   # also lasso.service itself, from deploy/host/lasso.service.in
+/usr/local/lib/lasso/install-release.sh --status
 mise run deploy:rollback               # the previous release back, and a restart
-sudo /usr/local/lib/lasso-next/install-release.sh --force   # reinstall what current names
-journalctl -u lasso-next-release       # what the installer did
-mise run deploy:script                 # the old path: build and install directly
+sudo /usr/local/lib/lasso/install-release.sh --force   # reinstall what current names
+journalctl -u lasso-release       # what the installer did
+mise run deploy:script                 # the direct path: build and install with no release
 ```
+
+A host installed by lasso 9.0 to 9.2 has other names: `lasso-next.service`,
+`/etc/lasso-next.env`, `~/.local/share/lasso-next` and state in `~/.lasso/next`.
+`sudo deploy/host/migrate-names.sh` renames them in place and leaves each
+earlier name as a link, so nothing that still uses one breaks; `--plan` says
+what it would do, `--rollback` undoes it, and a failed run puts everything
+back by itself. `scripts/deploy.sh` runs it when it is needed. Without it lasso
+keeps working where it is: state stays in `~/.lasso/next` while its `lasso.db`
+is there and `~/.lasso/state` has none.
 
 A rolled-back release is not installed again until a new one is deployed (or
 `--force`). `LASSO_INFRA_READONLY=1` makes every Cloudflare API call other than a
@@ -329,7 +327,7 @@ All from the environment.
 | `LASSO_LISTEN_ACCESS`                    | a second loopback listener for a tunnel, where every request must carry a verified Cloudflare Access assertion, except `GET /healthz` (`ok`, or 503 when herdr-core does not answer) for an uptime monitor |
 | `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD`  | the Access team and application audiences that are accepted                                                                                                                                                |
 | `LASSO_ACCESS_EMAILS`                    | the admins: only they are admitted, and no service token; `/mcp` there is served to them only. Settings › Access adds more                                                                                 |
-| `LASSO_STATE_DIR`                        | lasso's own state (default `~/.lasso/next`)                                                                                                                                                                |
+| `LASSO_STATE_DIR`                        | lasso's own state (default `~/.lasso/state`)                                                                                                                                                               |
 | `LASSO_SDK_DIR`                          | where agents on the API credits keep their spec, events, socket and spend (default `~/.lasso/sdk`)                                                                                                         |
 | `LASSO_CHECKOUTS_DIR`                    | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                                                                                  |
 | `LASSO_PROJECT_ROOTS`                    | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                  |
@@ -349,9 +347,8 @@ All from the environment.
 
 ### Bot alerts
 
-`alerts.ts` (actions in `api-alerts.ts`, Settings › Alerts) is the current
-lasso's liveness alerting (`docs/design/bot-alerts.md` at the repository
-root), judged on the supervisor's five-second tick by the runner lease's
+`alerts.ts` (actions in `api-alerts.ts`, Settings › Alerts) is lasso's
+liveness alerting, judged on the supervisor's five-second tick by the runner lease's
 holder only, with its verdict in `bot_alert_state` for every lasso on the
 database. A bot that should be running (not stopped, not held, kept running
 or running now) is `gone` (no live terminal), `shell` (a terminal where

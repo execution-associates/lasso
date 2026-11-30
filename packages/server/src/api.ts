@@ -115,7 +115,7 @@ const optional = Schema.optionalKey
 const agentArg = {
   agent: S.String.annotate({
     description:
-      "The agent: its address (t7, or minime/t2 on another machine), its name, or a few words of its title.",
+      "The agent: its address (t7, or macmini/t2 on another machine), its name, or a few words of its title.",
   }),
 }
 /** A scratch folder's name from a title or prompt: its first words, and a few letters to keep it new. */
@@ -188,7 +188,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       [
         "sh",
         "-c",
-        'umask 077 && mkdir -p "$HOME/.lasso/next/omp" && cat > "$HOME/.lasso/next/omp/$1.yml" && printf %s "$HOME/.lasso/next/omp/$1.yml"',
+        'umask 077 && mkdir -p "$HOME/.lasso/omp" && cat > "$HOME/.lasso/omp/$1.yml" && printf %s "$HOME/.lasso/omp/$1.yml"',
         "sh",
         name,
       ],
@@ -211,7 +211,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       "sh",
       "-c",
       // Each file lands whole (written beside itself, then moved): another agent may be starting from it.
-      'umask 077 && d="$HOME/.lasso/next/claude-look" && mkdir -p "$d/.claude-plugin" "$d/themes" && while [ $# -gt 1 ]; do printf %s "$2" > "$d/$1.$$" && mv -f "$d/$1.$$" "$d/$1" || exit 1; shift 2; done && printf %s "$d"',
+      'umask 077 && d="$HOME/.lasso/claude-look" && mkdir -p "$d/.claude-plugin" "$d/themes" && while [ $# -gt 1 ]; do printf %s "$2" > "$d/$1.$$" && mv -f "$d/$1.$$" "$d/$1" || exit 1; shift 2; done && printf %s "$d"',
       "sh",
       ...files.flat(),
     ]).catch(() => undefined)
@@ -498,7 +498,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           S.NullOr(
             S.String.annotate({
               description:
-                'Rarely needed: every browser granted to agents is handed to it (a browser-<name> MCP server each, so it can be told "use minime" in plain words). This picks which one is its default (LASSO_BROWSER_URL, and the one it uses when none is named); null hands it none. Absent: the browser marked for new agents.',
+                'Rarely needed: every browser granted to agents is handed to it (a browser-<name> MCP server each, so it can be told "use macmini" in plain words). This picks which one is its default (LASSO_BROWSER_URL, and the one it uses when none is named); null hands it none. Absent: the browser marked for new agents.',
             }),
           ),
         ),
@@ -1134,7 +1134,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ),
         ),
         from: optional(
-          S.String.annotate({ description: 'Who it is from, such as "Stephan via claude.ai".' }),
+          S.String.annotate({ description: 'Who it is from, such as "Sam via claude.ai".' }),
         ),
       }),
       aliases: { ...agentAliases, text: "message" },
@@ -1348,7 +1348,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       method: "POST",
       path: "pins",
       input: S.Struct({
-        terminal: S.String.annotate({ description: "Its address: t7, or minime/t2." }),
+        terminal: S.String.annotate({ description: "Its address: t7, or macmini/t2." }),
         pinned: S.Boolean,
       }),
       run: ({ terminal: address, pinned }) => {

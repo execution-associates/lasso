@@ -1,6 +1,6 @@
 // Bot liveness alerts as actions (alerts.ts): each an `/api` route and an MCP
-// tool. The tool names are the current lasso's: hold_bot, release_bot,
-// list_bot_alerts, list_alert_channels, create/update/delete/test_alert_channel.
+// tool: hold_bot, release_bot, list_bot_alerts, list_alert_channels,
+// create/update/delete/test_alert_channel.
 // Secrets go in and never come out: a channel lists `secrets_set`.
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
