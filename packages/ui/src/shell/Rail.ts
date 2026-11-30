@@ -774,7 +774,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             .children(Icon(h, "gear")),
           AppearanceToggle(h, model),
           h.span.class("flex-1").attr("aria-hidden", "true"),
-          InboxButton(h, needsCount(model.world)),
+          InboxButton(h, needsCount(model.world), model.tip, "rail"),
           NewAgentButton(h, model.tip, "rail"),
         ),
     )
@@ -874,7 +874,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel) => {
         .on("click", AppMessage.OpenedPalette())
         .children("⌘K"),
       h.span.class("strip-fill flex-1"),
-      InboxButton(h, needs),
+      InboxButton(h, needs, model.tip, "strip"),
       NewAgentButton(h, model.tip, "strip"),
     )
 }
