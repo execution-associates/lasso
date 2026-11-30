@@ -189,6 +189,7 @@ import { pinLink, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
 import { dragThreshold, dropOf, movedBy } from "./domain/pinOrder.ts"
 import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
+import { arrivalOf, freshAsks, Toasts, toastFor } from "./shell/toasts.ts"
 import { agentOverflow, botOverflow } from "./shell/header.ts"
 import { Modal } from "./ui/Modal.ts"
 import { ThreadActivity } from "./chat/ThreadActivity.ts"
@@ -742,6 +743,8 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   quietOpen: true,
   doneAll: false,
   notice: null,
+  toasts: [],
+  surfaced: null,
   held: {},
   awaiting: null,
   creator: {
@@ -876,6 +879,36 @@ export const App = Html.component({
       asks: withAsk(world.asks, ask, now),
       closedAsks: withClosedAsk(world.closedAsks, ask),
     })
+    /**
+     * The model once `fresh` asks arrived: each on its asker's page when that
+     * is on screen (inline in its chat, or its card in the page's sidebar),
+     * else a toast. A sidebar opened for one is kept by lasso, as a pick is.
+     */
+    const arrive = (next: AppModel, fresh: ReadonlyArray<Ask>) => {
+      let out = next
+      const saves: Array<ReturnType<typeof savePageSidebar>> = []
+      for (const ask of fresh) {
+        const where = arrivalOf(out, ask)
+        if (where === "toast") {
+          out = {
+            ...out,
+            toasts: [...out.toasts, { ask: ask.id, n: out.made + 1 }],
+            made: out.made + 1,
+          }
+          continue
+        }
+        out = { ...out, surfaced: ask.id }
+        const page = sidebarPage(out)
+        if (where !== "sidebar" || page === undefined) continue
+        const change = {
+          open: true,
+          tab: placeOf(out.route).kind === "bot" ? ("threads" as const) : ("asks" as const),
+        }
+        out = withPageSidebar(out, page, change)
+        saves.push(savePageSidebar(page, change))
+      }
+      return saves.reduce((done, save) => done.run(save), $.set(out))
+    }
 
     /**
      * A terminal (its address) or a bot (bot:<name>) pinned to the sidebar, or
@@ -1496,6 +1529,28 @@ export const App = Html.component({
       }
       case "TickedNotice":
         return model.notice?.n === message.n ? $.set({ ...model, notice: null }) : model
+      case "TickedToast":
+      case "ClosedToast":
+        return $.set({ ...model, toasts: model.toasts.filter((one) => one.n !== message.n) })
+      // A toast's Open: the ask in the Inbox's carousel, past a filter that would hide it.
+      case "OpenedToast": {
+        const toasts = model.toasts.filter((one) => one.n !== message.n)
+        const at = (filter: AppModel["inboxFilter"]) =>
+          waiting({ ...shownWorld(model), filter }).findIndex(
+            (one) => one.kind === "ask" && one.ask.id === message.ask,
+          )
+        const filter = at(model.inboxFilter) >= 0 ? model.inboxFilter : null
+        return $.set({
+          ...model,
+          toasts,
+          inboxFilter: filter,
+          inbox: true,
+          focusCard: Math.max(0, at(filter)),
+          help: false,
+          palette: false,
+          menu: null,
+        })
+      }
       case "ClickedUndo": {
         const reopen = model.notice?.reopen
         if (reopen !== undefined) return reopenAsk(model, reopen)
@@ -1669,20 +1724,21 @@ export const App = Html.component({
       case "LostUsage":
         return message.absent ? $.set(withWorld({ usageAvailable: "absent", usage: [] })) : model
       case "LoadedAsks": {
-        const next = $.set(
-          withWorld({
-            chat: "present",
-            asks: withOpenAsks(world.asks, message.asks, message.now),
-            ...(message.closed === undefined
-              ? {}
-              : {
-                  closedAsks: message.closed
-                    .filter((ask) => ask.state !== "open")
-                    .toSorted((a, b) => closedMs(b) - closedMs(a)),
-                }),
-          }),
-        )
-        return world.chat === "present" ? next : next.run(LoadThreads.make())
+        const read = withWorld({
+          chat: "present",
+          asks: withOpenAsks(world.asks, message.asks, message.now),
+          ...(message.closed === undefined
+            ? {}
+            : {
+                closedAsks: message.closed
+                  .filter((ask) => ask.state !== "open")
+                  .toSorted((a, b) => closedMs(b) - closedMs(a)),
+              }),
+        })
+        // A read after the first (a stream that opened again) may bring asks missed meanwhile.
+        return world.chat === "present"
+          ? arrive(read, freshAsks(world.asks, read.world.asks))
+          : $.set(read).run(LoadThreads.make())
       }
       // No chat, no asks, and nothing to say about it.
       case "LostAsks":
@@ -1694,8 +1750,10 @@ export const App = Html.component({
       // A stream that opened again may have missed an ask.
       case "OpenedChatStream":
         return $.run(LoadAsks.make())
-      case "ChangedAsk":
-        return $.set(withWorld(asksWith(message.ask, message.now)))
+      case "ChangedAsk": {
+        const next = withWorld(asksWith(message.ask, message.now))
+        return arrive(next, freshAsks(world.asks, next.world.asks))
+      }
       case "ChangedThread":
         return $.set(
           withWorld({
@@ -3402,6 +3460,18 @@ export const App = Html.component({
             Effect.promise(() => closeGoneNotifications(tags === "" ? [] : tags.split("\n"))),
           ).pipe(Stream.flatMap(() => Stream.empty)),
       ),
+    // Each toast goes after its time, counted only while the page is in view.
+    ...(model.visible
+      ? model.toasts.map((toast) =>
+          Subscription.make(`toast-${toast.n}`, toast.n, (n) =>
+            Stream.tick(toastFor).pipe(
+              Stream.drop(1),
+              Stream.take(1),
+              Stream.map(() => AppMessage.TickedToast({ n })),
+            ),
+          ),
+        )
+      : []),
     model.notice !== null &&
       Subscription.make("notice", model.notice.n, (n) =>
         Stream.tick(noticeFor).pipe(
@@ -3533,6 +3603,7 @@ export const App = Html.component({
               sidebarWidth: model.sidebar.width,
               sidebarDrag: model.sidebarDrag,
               sidebarTab: botTabOf(model, botPage(bot.name)),
+              focusAsk: model.surfaced,
               now: model.now,
               profiles: Object.keys(world.models?.profiles ?? {}),
               painting: xtermTheme(theme, model.appearance.text),
@@ -3631,6 +3702,7 @@ export const App = Html.component({
           .children(
             h.div.class("main-stage relative min-h-0 flex-1").children(
               h.div.class("main-body @container/main h-full overflow-auto").children(screen),
+              Toasts(h, model),
               // Notices sit 12px above the footer (or the tab bar); inside an agent on a phone, above its composer.
               h.div
                 .class(
