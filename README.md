@@ -30,7 +30,8 @@ https://github.com/user-attachments/assets/4f92b51f-8406-40cf-bd3f-42b1c0283e98
   what is sitting quiet.
 - **An Inbox you answer with a tap.** A question or a permission prompt from
   any agent or bot becomes a card with its options. Pick one, or answer in your
-  own words, and the agent carries on.
+  own words, and the agent carries on. An option can be a link: tapping "Send
+  to Curtis" opens Messages with the text written and answers the ask.
 - **Agents that don't collide.** Start one from a prompt and a repository. Each
   gets its own git worktree and branch, on the machine you choose. Claude Code
   and Oh My Pi both run here.

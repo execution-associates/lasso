@@ -426,3 +426,87 @@ test("the mod's /asks lists what the person can answer from the asker's session:
   const after = await call("GET", "/api/agent-asks/mine/open", undefined, agent)
   expect(after.body.asks).toEqual([])
 })
+
+test("an option may carry a link: kept, checked by scheme, and reported with the answer", async () => {
+  const { call, agent } = setup()
+  const sms = "sms:/open?addresses=+15551234567,+15557654321&body=Running 10 min late"
+  const made = await call(
+    "POST",
+    "/api/agent-asks/mine",
+    {
+      question: "Text Curtis and Dana?",
+      options: [
+        { id: "send", label: "Send to both", url: sms },
+        { id: "wa", label: "WhatsApp", url: "https://wa.me/15551234567?text=hi" },
+        { id: "skip", label: "Skip" },
+      ],
+    },
+    agent,
+  )
+  expect(made.status).toBe(201)
+  const ask = (await call("GET", "/api/agent-asks")).body.asks[0]
+  expect(ask.options).toEqual([
+    { id: "send", label: "Send to both", url: sms.replace(/ /g, "%20") },
+    { id: "wa", label: "WhatsApp", url: "https://wa.me/15551234567?text=hi" },
+    { id: "skip", label: "Skip" },
+  ])
+  await call("POST", `/api/agent-asks/${ask.id}/answer`, { choice: "send" })
+  const status = await call("GET", `/api/agent-asks/mine/${ask.id}`, undefined, agent)
+  expect(status.body).toMatchObject({
+    state: "answered",
+    choice: "send",
+    text: "Send to both",
+    url: sms.replace(/ /g, "%20"),
+  })
+
+  for (const url of [
+    "javascript:alert(1)",
+    "data:text/html,hi",
+    "http://example.com",
+    "JavaScript:alert(1)",
+    "https://",
+    "sms:",
+    `sms:+1&body=${"x".repeat(4100)}`,
+    "tel:+1\n2",
+  ]) {
+    const refused = await call(
+      "POST",
+      "/api/agent-asks/mine",
+      { question: "x", options: [{ label: "Go", url }] },
+      agent,
+    )
+    expect(refused.status).toBe(400)
+  }
+  for (const url of ["tel:+15551234567", "mailto:a@b.c?subject=x", "SMS:+15551234567"]) {
+    const ok = await call(
+      "POST",
+      "/api/agent-asks/mine",
+      { question: "x", options: [{ label: "Go", url }] },
+      agent,
+    )
+    expect(ok.status).toBe(201)
+  }
+})
+
+test("lasso-ask's form keeps --option and --option-url in the order given", async () => {
+  const { deps } = setup()
+  const form = new URLSearchParams()
+  form.append("question", "Text Curtis?")
+  form.append("option_url", "Send to Curtis=sms:+15551234567&body=a=b")
+  form.append("option", "Not now")
+  const request = new Request("http://lasso.test/api/agent-asks/mine", {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      "x-lasso-terminal": "t7",
+    },
+    body: form.toString(),
+  })
+  const response = (await serveAgentAsks(request, new URL(request.url), deps)) as Response
+  expect(response.status).toBe(201)
+  const [ask] = deps.asks.listOpen()
+  expect(ask?.options).toEqual([
+    { id: "send-to-curtis", label: "Send to Curtis", url: "sms:+15551234567&body=a=b" },
+    { id: "not-now", label: "Not now" },
+  ])
+})

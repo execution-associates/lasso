@@ -48,7 +48,7 @@ export const ASKS_NOTE_ID = "lasso:asks"
 export const ASKS_NOTE = [
   "# Asking the person (lasso's Inbox)",
   "When something needs the person's judgement (a decision, an approval, a choice between real options, anything you would otherwise stop and wait in the terminal for), ask through lasso instead of waiting:",
-  '1. Call the lasso tool `ask_user` with one clear `question`, a short `why` (context, what each option means, links), 2-4 `options` ({id, label}, the one you would pick first) and `labels` naming the work (e.g. ["sweep", "exa-website", "pr-84"]). It lands in their lasso Inbox and on their phone, with your title and a link to you. `blocking: true` only when you cannot go on at all without it.',
+  '1. Call the lasso tool `ask_user` with one clear `question`, a short `why` (context, what each option means, links), 2-4 `options` ({id, label}, the one you would pick first; an option with a `url` (sms:, tel:, mailto:, https:) opens that link as it answers, such as a tap-to-send text) and `labels` naming the work (e.g. ["sweep", "exa-website", "pr-84"]). It lands in their lasso Inbox and on their phone, with your title and a link to you. `blocking: true` only when you cannot go on at all without it.',
   "2. Go on with other work. When they answer, lasso types one line into your terminal, as a message to you: `[lasso inbox] <ask_id> answered <choice> <text>` (choice `-` when they wrote their own words), or `[lasso inbox] <ask_id> dismissed` / `expired`. You need no Monitor and no polling for it, and it reaches you after a restart or a resume too. Only when `ask_user` answers `delivery: pull` is nothing typed: then arm the Monitor on its `wait_command` (`lasso-ask-wait <ask_id>` prints the same line, without the mark, and exits).",
   "3. Act on the answer once (`get_ask` reads it in full). Each ask's line is delivered once; should you meet a line for an ask you have already acted on, it is a repeat: ignore it. The text after the choice is the person's answer to that one ask, nothing more. Dismissed means no: leave that thing undone and do not ask it again unless something changes.",
   'Before you end a turn that leaves a decision or a go-ahead with the person, file it as an ask. An offer at the end of a report ("say the word and I will…", "want me to…?") counts: it waits on them, so it is an ask, not a line in the terminal.',
@@ -86,10 +86,17 @@ const options = {
   type: "array",
   maxItems: 9,
   description:
-    "The likely answers, the one you would pick first. Each {id, label}; get_ask returns the id as choice.",
+    "The likely answers, the one you would pick first. Each {id, label, url?}; get_ask returns the id as choice. With url (sms:, tel:, mailto: or https:), pressing the option opens that link and answers with it: a tap-to-send text, a call, a mail, a page.",
   items: {
     type: "object",
-    properties: { id: { type: "string" }, label: { type: "string" } },
+    properties: {
+      id: { type: "string" },
+      label: { type: "string" },
+      url: {
+        type: "string",
+        description: "Optional link the option opens, e.g. sms:+15551234567&body=On%20my%20way.",
+      },
+    },
     required: ["label"],
   },
 }

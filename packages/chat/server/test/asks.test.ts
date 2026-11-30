@@ -206,3 +206,27 @@ describe("what an ask takes and gives back", () => {
     expect(await h.claim(w.jess.token)).toBeNull()
   })
 })
+
+describe("an option that opens a link", () => {
+  test("a bot's option keeps its link, and a refused scheme refuses the ask", async () => {
+    const url = "sms:+15551234567&body=On my way"
+    const made = await ask({
+      options: [
+        { id: "send", label: "Send to Curtis", url },
+        { id: "hold", label: "Hold" },
+      ],
+    })
+    expect(made.status).toBe(200)
+    const [one] = await openAsks()
+    expect(one.options).toEqual([
+      { id: "send", label: "Send to Curtis", url: "sms:+15551234567&body=On%20my%20way" },
+      { id: "hold", label: "Hold" },
+    ])
+    const answered = await answer(one.id, { choice: "send" })
+    expect(answered.json.ask.answer).toMatchObject({ choice: "send", label: "Send to Curtis" })
+    for (const bad of ["javascript:alert(1)", "data:text/html,x", "http://x.test"]) {
+      const refused = await ask({ options: [{ id: "go", label: "Go", url: bad }] })
+      expect(refused.status).toBe(400)
+    }
+  })
+})

@@ -22,6 +22,7 @@ import { clampSplit, splitBox, splitDefault, splitDefaultBelow } from "./agent/S
 import { BotPage } from "./bot/Bot.ts"
 import {
   AnswerAsk,
+  OpenOptionLink,
   DropAskNow,
   ReopenAskNow,
   AnswerPermission,
@@ -1815,7 +1816,10 @@ export const App = Html.component({
                   : 1
                 : -1
           const option = ask.options[index]
-          return option ? answerAsk(ask.id, option.id, null) : model
+          if (!option) return model
+          // A link option's key opens its link as well: a tap follows the card's own <a>.
+          const answered = answerAsk(ask.id, option.id, null)
+          return option.url ? answered.run(OpenOptionLink.make({ url: option.url })) : answered
         }
         const t = one.terminal
         const id = idOf(t)

@@ -1,6 +1,6 @@
 import { Html } from "@effect/ui/html"
 import type { Bot, Terminal } from "@lasso/protocol"
-import { askerOf, type Ask } from "../domain/chat.ts"
+import { askerOf, optionLink, type Ask } from "../domain/chat.ts"
 import { asksTrust, idOf, permissionOf, projectOf, questionsOf, titleOf } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
@@ -132,7 +132,18 @@ const OwnAnswer = (
         .disabled(options.value.trim() === ""),
     )
 
-/** A choice on a card; on the focused card its key is shown. */
+const linkIcon = {
+  sms: "link-sms",
+  tel: "link-tel",
+  mailto: "link-mailto",
+  web: "external",
+} as const
+
+/**
+ * A choice on a card; on the focused card its key is shown. With a link it is
+ * a real `<a>`: the press answers with it and the browser follows the link
+ * itself, so iOS hands an sms: or tel: link to Messages or Phone.
+ */
 const Chip = (
   h: Html.H<AppMessage>,
   options: {
@@ -141,11 +152,22 @@ const Chip = (
     key?: string
     primary?: boolean
     pressed?: boolean
+    link?: ReturnType<typeof optionLink>
   },
 ) =>
-  h.button
-    .class(chipClass(options.primary === true, options.pressed === true))
-    .attr("type", "button")
+  (options.link
+    ? h.a
+        .attr("href", options.link.href)
+        .attr("target", options.link.kind === "web" ? "_blank" : undefined)
+        .attr("rel", options.link.kind === "web" ? "noopener noreferrer" : undefined)
+        .attr("title", `Opens ${options.link.href.slice(0, 120)}`)
+        .attr("data-option-link", options.link.kind)
+    : h.button.attr("type", "button")
+  )
+    .class(
+      chipClass(options.primary === true, options.pressed === true),
+      options.link && "no-underline",
+    )
     .attr(
       "aria-pressed",
       options.pressed === undefined ? undefined : options.pressed ? "true" : "false",
@@ -155,6 +177,7 @@ const Chip = (
     .on("keydown", stay)
     .children(
       options.pressed ? Icon(h, "check") : false,
+      options.link ? Icon(h, linkIcon[options.link.kind]) : false,
       // The key takes the chip's own colour, so it reads on a primary chip too; a phone has no keys.
       options.key
         ? h.kbd
@@ -403,11 +426,13 @@ export const AskCard = (
         h,
         ...(terminalOnly ? [] : ask.options).map((option, index) => {
           const key = keys(index)
+          const link = optionLink(option)
           return Chip(h, {
             label: option.label,
             message: AppMessage.AnsweredAsk({ ask: ask.id, option: option.id }),
             primary: index === 0,
             ...(key ? { key } : {}),
+            ...(link ? { link } : {}),
           })
         }),
         ask.allow_other &&

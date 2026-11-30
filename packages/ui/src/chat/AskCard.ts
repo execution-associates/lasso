@@ -3,7 +3,18 @@ import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { Mark } from "../bot/parts.ts"
-import { Ask, AskAnswer, askerOf, askPath, closedWords, timeOf, undoable } from "../domain/chat.ts"
+import {
+  Ask,
+  AskAnswer,
+  askerOf,
+  askPath,
+  closedWords,
+  openOptionLink,
+  optionLink,
+  timeOf,
+  undoable,
+} from "../domain/chat.ts"
+import { Icon } from "../icons.ts"
 import { AppRoute, askRoute, href, threadRoute } from "../routes.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Button } from "../ui/Button.ts"
@@ -53,7 +64,8 @@ type Settled =
   | { readonly ok: false; readonly reason: string }
 
 const settle = async (id: string, verb: string, body?: unknown): Promise<Settled> => {
-  const answer = await request("POST", `${askPath(id)}/${verb}`, body)
+  // keepalive: an option that opens a link may take the page away as it answers.
+  const answer = await request("POST", `${askPath(id)}/${verb}`, body, verb === "answer")
   if (!answer.ok) return answer
   try {
     return { ok: true, ask: decodeAsk(answer.body).ask }
@@ -185,11 +197,12 @@ export const AskCard = Html.component({
           ),
     PressedDigit: ($, { digit }) => {
       const option = $.props.ask.options[digit - 1]
-      return $.model.busy || $.props.ask.state !== "open" || option === undefined
-        ? $.model
-        : $.evolve({ busy: true, error: null }).run(
-            AnswerAsk.make({ id: $.props.ask.id, choice: option.id, other: null }),
-          )
+      if ($.model.busy || $.props.ask.state !== "open" || option === undefined) return $.model
+      // A link option's key opens its link as well: a click follows the chip's own <a>.
+      if (option.url) openOptionLink(option)
+      return $.evolve({ busy: true, error: null }).run(
+        AnswerAsk.make({ id: $.props.ask.id, choice: option.id, other: null }),
+      )
     },
     UpdatedOther: ($, { value }) => $.evolve({ other: value }),
     SubmittedOther: ($) =>
@@ -365,15 +378,37 @@ export const AskCard = Html.component({
           h.p.class("text-13 text-bad").attr("role", "alert").children(model.error),
         CardActions(
           h,
-          ...ask.options.map((option, index) =>
-            h.button
+          ...ask.options.map((option, index) => {
+            const link = optionLink(option)
+            // A link option is a real <a>: the click answers and the browser
+            // follows the link itself, so iOS hands sms: and tel: to its apps.
+            return (
+              link
+                ? h.a
+                    .attr("href", link.href)
+                    .attr("target", link.kind === "web" ? "_blank" : undefined)
+                    .attr("rel", link.kind === "web" ? "noopener noreferrer" : undefined)
+                    .attr("title", `Opens ${link.href.slice(0, 120)}`)
+                    .attr("data-option-link", link.kind)
+                    .attr("aria-disabled", model.busy ? "true" : undefined)
+                : h.button.attr("type", "button").disabled(model.busy)
+            )
               .key(option.id)
-              .class(chipClass(index === 0, false))
-              .attr("type", "button")
+              .class(chipClass(index === 0, false), link && "no-underline")
               .attr("aria-keyshortcuts", keyed && index < 9 ? String(index + 1) : undefined)
-              .disabled(model.busy)
               .on("click", AskCardMessage.ClickedOption({ choice: option.id }))
               .children(
+                link &&
+                  Icon(
+                    h,
+                    link.kind === "web"
+                      ? "external"
+                      : link.kind === "sms"
+                        ? "link-sms"
+                        : link.kind === "tel"
+                          ? "link-tel"
+                          : "link-mailto",
+                  ),
                 // The key takes the chip's own colour, so it reads on a primary chip too; a phone has no keys.
                 keyed &&
                   index < 9 &&
@@ -383,8 +418,8 @@ export const AskCard = Html.component({
                     )
                     .children(String(index + 1)),
                 option.label,
-              ),
-          ),
+              )
+          }),
           compact &&
             ask.allow_other &&
             !model.answering &&

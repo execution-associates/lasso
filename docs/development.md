@@ -28,7 +28,13 @@ a door on lasso's server so its token never reaches a browser.
     ask is chat's): a question any agent puts to the person, in the same Inbox
     and on the same cards as a bot's, with its title, a link to it and its
     labels. The asker is the terminal the mod names in `X-Lasso-Terminal`,
-    never an argument. Lasso records whether each settlement has reached its
+    never an argument. An option may carry a `url` (agents' and bots' asks
+    alike): one rule, `askUrlOf` in `packages/protocol/src/askurl.ts`, lets
+    through sms:, tel:, mailto: and https: up to 4096 characters, on the server
+    when an ask is filed and in the UI before it draws a link. The card draws
+    such an option as a link that opens it, and the press answers the ask with
+    that option too (a `keepalive` request, so leaving for Messages loses
+    nothing); `get_ask` then reports the `url`. Lasso records whether each settlement has reached its
     agent, and three things hand it over, whichever is first: lasso's own push
     (`ask-delivery.ts`), a pull, or the agent reading its ask. The pulls are
     `GET /api/agent-asks/<id>/wait` and `GET
@@ -64,7 +70,8 @@ a door on lasso's server so its token never reaches a browser.
     agent has no mod: it asks with `scripts/lasso-ask` (on agents' PATH beside
     `lasso-ask-wait`), a command any harness can run, which files as its
     `$HC_TERMINAL_ID` alone (a form to `POST /api/agent-asks/mine` with
-    `X-Lasso-Terminal`; `ask_user` on the local `/mcp` with that header does
+    `X-Lasso-Terminal`, where `option` is a label and `option_url` is
+    `<label>=<link>`; `ask_user` on the local `/mcp` with that header does
     the same) and lasso reads which session its terminal runs. An omp agent
     lasso starts on its own machine is told of the command in its system
     prompt (`harness.ts` `askCommandNote`). A bot may use it too: the ask is
