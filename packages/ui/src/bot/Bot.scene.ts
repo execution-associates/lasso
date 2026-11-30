@@ -102,6 +102,36 @@ describe("BotPage", () => {
       }),
   )
 
+  it.effect("the header's asks count its open asks and open the sidebar's Threads", () =>
+    Effect.gen(function* () {
+      const s = yield* page()
+      // Nothing asked: the icon alone, which opens the sidebar on Threads.
+      s.click(button("Asks")).emitted(
+        BotPageEvents.SidebarOp({ op: "tab", tab: "threads", value: 0 }),
+      )
+      // Open asks are counted, this bot's only; on Files it still goes to Threads.
+      s.props(
+        props({
+          asks: [ask("a1", 1), ask("a2", 2, { state: "answered" }), ask("a3", 3, { bot: "other" })],
+          threadsOpen: true,
+          sidebarTab: "files",
+        }),
+      )
+        .click(button("Asks, 1 open"))
+        .emitted(BotPageEvents.SidebarOp({ op: "tab", tab: "threads", value: 0 }))
+      // Already on Threads: it closes the sidebar.
+      s.props(props({ threadsOpen: true }))
+        .expect(button("Asks"))
+        .toHaveAttribute("aria-pressed", "true")
+        .click(button("Asks"))
+        .emitted(BotPageEvents.ToggledThreads())
+      // Settings has no sidebar, so no asks button.
+      s.props(props({ tab: "setup" }))
+        .expect(button("Asks"))
+        .toBeAbsent()
+    }),
+  )
+
   it.effect("its picture and name open the view last picked, never Chat by name", () =>
     Effect.gen(function* () {
       const s = yield* page({ tab: "terminal" })
