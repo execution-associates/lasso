@@ -704,6 +704,18 @@ export class AgentAsks {
     return open.length
   }
 
+  /**
+   * Takes back every open ask filed from this terminal: the person closed or
+   * archived the agent, so nothing is left there to answer. Returns how many.
+   */
+  withdrawTerminal(address: string): number {
+    const open = this.db
+      .query<Row, [string]>("SELECT * FROM agent_asks WHERE terminal = ? AND state = 'open'")
+      .all(address)
+    for (const row of open) this.withdraw({ address, title: row.title }, row.id)
+    return open.length
+  }
+
   // ---- the person's side
 
   answer(

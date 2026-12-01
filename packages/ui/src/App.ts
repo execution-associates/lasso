@@ -660,6 +660,14 @@ const menuItemsOf = (
       ],
     }
   }
+  if (kind === "park") {
+    // The header's Archive button's right click: the one way there to close instead.
+    const terminal = agentById(model.world, id)
+    return {
+      label: terminal ? titleOf(terminal) : id,
+      items: terminal ? [{ id: "close", label: "Close", danger: true }] : [],
+    }
+  }
   if (kind === "split") {
     // The Split button's right click: which way the new shell goes.
     return {
@@ -1471,6 +1479,7 @@ export const App = Html.component({
               return close(id, false)
           }
         }
+        if (kind === "park") return message.id === "close" ? close(id, false) : $.set(model)
         if (kind === "split") {
           const orientation = message.id === "beside" ? "beside" : "below"
           const next = arrange(model, id, { orientation })
