@@ -577,7 +577,29 @@ async function onTurnStart($: EngineInterface, e: any, next: any) {
 async function* onTurnStep($: EngineInterface, e: any, next: any): AsyncGenerator<any, any> {
   // The model's next step: a permission prompt before it was answered in the terminal.
   if (hookedOpen && e.agentId === undefined) void withdrawHooked($)
+  if (e.agentId === undefined) void takeQueued($)
   return yield* next(e)
+}
+
+/**
+ * What the person queued in lasso's chat while this agent worked, taken as
+ * a step begins and entered into the running turn as their own words, at the
+ * step after. Until then the person can still edit it or take it back in
+ * lasso. The take never holds the step up, and whatever it brings back is
+ * submitted, however late: lasso has already let it go. With no lasso
+ * answering, the queue waits for lasso to type it in once the agent is idle
+ * (the server's chat-queue.ts).
+ */
+async function takeQueued($: EngineInterface): Promise<void> {
+  try {
+    if (!local || !(await ownTerminal($))) return
+    const took = await askCall($, "POST", "/api/chat-queue/mine/take", {})
+    const text = took.status === 200 ? took.json?.text : null
+    if (typeof text !== "string" || text.trim() === "") return
+    await $.prompt.submit({ text, asUser: true, wait: false })
+  } catch {
+    // Lasso keeps an untaken queue and types it in once the agent is idle.
+  }
 }
 
 // ---- a turn that ends leaving something with the person

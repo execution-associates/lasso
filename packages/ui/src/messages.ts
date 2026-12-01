@@ -290,6 +290,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedChatImage: { src: Schema.String },
   ClosedChatImage: {},
   SentChat: { id: Schema.String },
+  /** A queued message's Edit (back into the box) or Remove, before the agent takes it. */
+  ClickedUnqueue: { id: Schema.String, queued: Schema.String, edit: Schema.Boolean },
+  /** A queued message taken back for editing: its text goes into the chat's box. */
+  UnqueuedChat: { id: Schema.String, text: Schema.String },
   InterruptedAgent: { id: Schema.String },
   /** A file picked, pasted or dropped into a chat's composer, as its upload goes. */
   ChangedChatFile: { id: Schema.String, file: ChatFile },

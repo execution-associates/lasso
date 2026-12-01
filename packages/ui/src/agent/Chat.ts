@@ -1309,6 +1309,44 @@ export const ChatView = (
                 ),
               ),
           files.length > 0 && ChatFiles(h, id, machine, files),
+          // What is queued for the agent and not yet taken: each can be pulled
+          // back into the box to edit, or removed, until the agent's next step.
+          (terminal.queued ?? []).length > 0 &&
+            h.ul
+              .class("chat-queued mb-2 flex flex-col gap-1")
+              .attr("aria-label", "Queued")
+              .children(
+                (terminal.queued ?? []).map((one) =>
+                  h.li
+                    .key(one.id)
+                    .class(
+                      "chat-queued-item flex min-w-0 items-start gap-3 border border-faint bg-fill px-3 py-2 text-13",
+                    )
+                    .children(
+                      h.span
+                        .class("flex-none font-mono text-11 uppercase tracking-label text-muted")
+                        .children("Queued"),
+                      h.span
+                        .class(
+                          "chat-queued-text min-w-0 flex-1 line-clamp-2 whitespace-pre-wrap wrap-anywhere text-ink",
+                        )
+                        .children(one.text),
+                      Button(h, {
+                        kind: "link",
+                        hook: "link-button queued-edit",
+                        label: "Edit",
+                      }).on("click", AppMessage.ClickedUnqueue({ id, queued: one.id, edit: true })),
+                      Button(h, {
+                        kind: "link",
+                        hook: "link-button queued-remove",
+                        label: "Remove",
+                      }).on(
+                        "click",
+                        AppMessage.ClickedUnqueue({ id, queued: one.id, edit: false }),
+                      ),
+                    ),
+                ),
+              ),
           // One field: the attach square, the message, Send, each on the 28px family, 4px inside the box.
           h.div
             .class(

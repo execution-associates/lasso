@@ -54,6 +54,15 @@ a door on lasso's server so its token never reaches a browser.
     files its dialogs' asks through the person's lasso connector, on `/mcp`,
     naming the session (`session: {id, title}`) and the dialog (`dialog:
     question | permission`), and the asker is that session.
+  - `chat-queue.ts`: what the person sends from an agent's chat while it
+    works. Lasso holds it (`queue_message`, kept in `lasso.db`) and the chat
+    shows it as Queued, with Edit (back into the box) and Remove
+    (`unqueue_message`), until the agent takes it: the lasso mod at the
+    agent's next step (`POST /api/chat-queue/mine/take`, by its
+    `X-Lasso-Terminal`), entered into the running turn as the person's words,
+    or, with no mod (another harness, a terminal on another machine), lasso
+    types it in once the agent is idle, by the lasso holding the runner lease.
+    An Agent SDK agent's message is sent at once: its runner takes it mid-turn.
   - `ask-delivery.ts`: the push. When an ask an agent filed with `ask_user` is
     settled, lasso types one line into the terminal running the session that
     asked, through herdr-core's `terminal.send`: `[lasso inbox] <ask_id>

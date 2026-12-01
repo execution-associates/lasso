@@ -293,6 +293,39 @@ export const SendToTerminal = Command.make(
     }),
 )
 
+export const QueueToTerminal = Command.make(
+  "app/QueueToTerminal",
+  { args: { terminal: Schema.String, text: Schema.String } },
+  ({ terminal, text }) =>
+    Effect.promise(async () => {
+      const done = await client.queueToTerminal(terminal, text)
+      if (done.ok) return Component.noop
+      return message(`Not queued: ${done.reason}`, true)
+    }),
+)
+
+/** Takes a queued message back; Edit puts its text in the chat's box, Remove drops it. */
+export const UnqueueFromTerminal = Command.make(
+  "app/UnqueueFromTerminal",
+  {
+    args: {
+      id: Schema.String,
+      terminal: Schema.String,
+      queued: Schema.String,
+      edit: Schema.Boolean,
+    },
+  },
+  ({ id, terminal, queued, edit }) =>
+    Effect.promise(async () => {
+      const done = await client.unqueueFromTerminal(terminal, queued)
+      if (!done.ok) return message(`The agent already has it: ${done.reason}`, true)
+      const text = (done.value as { text?: unknown } | null)?.text
+      return edit && typeof text === "string"
+        ? AppMessage.UnqueuedChat({ id, text })
+        : Component.noop
+    }),
+)
+
 export const InterruptTerminal = Command.make(
   "app/InterruptTerminal",
   { args: { terminal: Schema.String } },

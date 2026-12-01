@@ -28,6 +28,14 @@ export const TerminalStatus = Schema.Struct({
 })
 export type TerminalStatus = typeof TerminalStatus.Type
 
+/** A message the person sent from an agent's chat while it worked, not yet taken (chat-queue.ts). */
+export const QueuedMessage = Schema.Struct({
+  id: Schema.String,
+  text: Schema.String,
+  at: Schema.Number,
+})
+export type QueuedMessage = typeof QueuedMessage.Type
+
 export const Terminal = Schema.Struct({
   /** `t7`, or `machine/t7` for a terminal on another machine. */
   address: Schema.String,
@@ -58,6 +66,11 @@ export const Terminal = Schema.Struct({
    * repository it is in). Absent when nothing says; the folder's name then.
    */
   project: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /**
+   * What the person sent from its chat while it worked and the agent has not
+   * taken yet, oldest first (chat-queue.ts). Absent when nothing waits.
+   */
+  queued: Schema.optionalKey(Schema.Array(QueuedMessage)),
 })
 export type Terminal = typeof Terminal.Type
 
