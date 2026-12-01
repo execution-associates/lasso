@@ -156,6 +156,8 @@ describe("/asks", () => {
     expect(posts(w.sent)).toEqual([["/api/agent-asks/aask_one/answer", { other: "after lunch" }]])
     await ui.unmount()
     ui = await $.ui.mount(PANE)
+    // The newest ask's Dismiss is on the digit after its two options.
+    expect((await ui.find({ key: "aask_two:dismiss" }))?.props?.hotkey).toBe("3")
     await ui.press({ key: "aask_two:dismiss" })
     expect(posts(w.sent).at(-1)).toEqual(["/api/agent-asks/aask_two/drop", {}])
     expect(w.toasts).toEqual(["Dismissed. No asks left."])
@@ -213,7 +215,7 @@ describe("the band above the prompt", () => {
       ["band:aask_one:choose:yes", "1"],
       ["band:aask_one:choose:no", "2"],
       ["band:aask_one:words", "3"],
-      ["band:aask_one:dismiss", undefined],
+      ["band:aask_one:dismiss", "4"],
       ["band:more", undefined],
     ])
     // Nothing in the band takes typing: the prompt keeps the keys.
