@@ -80,7 +80,7 @@ export interface AsksHandlers {
 /**
  * The pane: each ask, newest first, with its why, an option a Button (the
  * newest's also on the digits), a field for the person's own words where the ask takes them,
- * and Dismiss.
+ * and Dismiss (for the newest, on the digit after its options).
  */
 export function drawAsks(ui: any, view: AsksView, on: AsksHandlers): unknown {
   const { Box, Text, Button, Input } = ui
@@ -120,7 +120,14 @@ export function drawAsks(ui: any, view: AsksView, on: AsksHandlers): unknown {
           : null,
         h(
           Button,
-          { key: `${ask.id}:dismiss`, plain: true, onPress: () => on.dismiss(ask.id) },
+          {
+            key: `${ask.id}:dismiss`,
+            plain: true,
+            ...(at === 0 && ask.options.length < 9
+              ? { hotkey: String(ask.options.length + 1) }
+              : {}),
+            onPress: () => on.dismiss(ask.id),
+          },
           "Dismiss",
         ),
       ),
@@ -178,6 +185,8 @@ export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
   if (!ask) return null
   const rest = view.asks.length - 1
   const digit = (index: number) => (index < 9 ? { hotkey: String(index + 1) } : {})
+  // Dismiss takes the digit after the last answer, so it is on a key like the rest.
+  const dismissAt = ask.options.length + (ask.allowOther ? 1 : 0)
   return h(
     Box,
     { flexDirection: "column" },
@@ -222,6 +231,7 @@ export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
           key: `band:${ask.id}:dismiss`,
           plain: true,
           dimColor: true,
+          ...digit(dismissAt),
           onPress: () => on.dismiss(ask.id),
         },
         "Dismiss",
