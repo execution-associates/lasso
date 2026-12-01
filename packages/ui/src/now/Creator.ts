@@ -283,6 +283,8 @@ const CreatorModel = Schema.Struct({
   uploading: Schema.Number,
   /** Advanced, as today's lasso: start in plan mode (claude, omp), one agent only. */
   planMode: Schema.Boolean,
+  /** Tell it to archive itself once its task is done (Claude Code on this machine). Every opening starts off. */
+  archiveWhenFinished: Schema.Boolean,
   /** Name it from its prompt with lasso's titling model; starts at Settings' value. */
   autoTitle: Schema.Boolean,
   /** Settings' value, so only a change is sent. */
@@ -362,6 +364,7 @@ export const CreatorMessage = UiSchema.TaggedEnum({
     ),
   },
   ToggledPlanMode: {},
+  ToggledArchiveWhenFinished: {},
   ToggledAutoTitle: {},
   ToggledOpenAfter: {},
   /** One started with "Go to" off: the dialog is ready for the next. */
@@ -410,6 +413,7 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     /** omp's model preset; empty for none, and for every other harness. */
     preset: Schema.String,
     planMode: Schema.Boolean,
+    archiveWhenFinished: Schema.Boolean,
     /** Set only when it differs from Settings'. */
     autoTitle: Schema.NullOr(Schema.Boolean),
     /**
@@ -555,6 +559,11 @@ const nameOf = (projects: ReadonlyArray<Project>, path: string) =>
 const suffixOf = (opened: number) => (opened % 1679616).toString(36).padStart(4, "0").slice(-4)
 
 /** The branch a Git agent gets, as the preview shows it: prefix, then the name or one made from the prompt. */
+/** Whether it can archive itself: archive_self is the lasso mod's, run by Claude Code on this machine. */
+const archivable = (model: CreatorModel, machines: ReadonlyArray<{ name: string }>): boolean =>
+  model.harness === "claude" &&
+  (model.machine === "" || model.machine === (machines[0]?.name ?? ""))
+
 const branchOf = (model: CreatorModel, opened: number): string => {
   const raw = model.branch.trim() || generateName(promptTitle(model.prompt), suffixOf(opened))
   const prefix = model.prefix.trim().replace(/\/+$/, "")
@@ -667,6 +676,7 @@ export const Creator = Html.component({
       otherModel: false,
       ompEffort: "",
       planMode: false,
+      archiveWhenFinished: false,
       autoTitle: true,
       autoTitleSetting: true,
       extraArgs: "",
@@ -1040,6 +1050,7 @@ export const Creator = Html.component({
     ToggledAutoTitle: ($) =>
       $.evolve({ autoTitle: (on) => !on, touched: touch($.model, "autoTitle") }),
     ToggledOpenAfter: ($) => $.evolve({ openAfter: (on) => !on }),
+    ToggledArchiveWhenFinished: ($) => $.evolve({ archiveWhenFinished: (on) => !on }),
     // The same picks again, a new prompt: its attachments and a typed branch name went with the last.
     Made: ($) =>
       $.props.kind === "terminal"
@@ -1113,6 +1124,7 @@ export const Creator = Html.component({
             effort: "",
             preset: "",
             planMode: false,
+            archiveWhenFinished: false,
             autoTitle: null,
             named: true,
             extraArgs: "",
@@ -1160,6 +1172,7 @@ export const Creator = Html.component({
               ? model.ompPreset
               : "",
           planMode: model.harness !== "claude-sdk" && model.planMode,
+          archiveWhenFinished: archivable(model, $.props.machines) && model.archiveWhenFinished,
           autoTitle: model.autoTitle === model.autoTitleSetting ? null : model.autoTitle,
           named: !model.autoTitle,
           extraArgs: model.harness === "claude-sdk" ? "" : model.extraArgs.trim(),
@@ -1949,7 +1962,15 @@ export const Creator = Html.component({
                   })
                     .attr("aria-expanded", model.advanced ? "true" : "false")
                     .on("click", CreatorMessage.ToggledAdvanced()),
-                h.div.class("ml-auto flex items-center gap-3").children(
+                h.div.class("ml-auto flex flex-wrap items-center justify-end gap-3").children(
+                  // archive_self is the lasso mod's: Claude Code agents on this machine.
+                  !terminal &&
+                    archivable(model, machines) &&
+                    Switch(h, {
+                      on: model.archiveWhenFinished,
+                      label: "Archive when finished",
+                      message: CreatorMessage.ToggledArchiveWhenFinished(),
+                    }),
                   // ⌘Enter still creates; the switch says whether lasso goes to it.
                   Switch(h, {
                     on: model.openAfter,

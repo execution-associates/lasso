@@ -8,6 +8,23 @@ import type { Parked, Terminal } from "@lasso/protocol"
 import { trustedLabel } from "@lasso/protocol"
 import type { Session } from "./transcript.ts"
 
+/** On an agent started with "Archive when finished": it archives itself when its task is done. */
+export const archiveLabel = "lasso.archive-when-finished"
+
+/** What such an agent is told (--append-system-prompt), at its start and on every resume. */
+export const archiveNote = [
+  "# Archiving yourself when finished",
+  "The person asked for you to archive yourself when your task is done. When it is complete, write your last reply (what you did, and anything the person must know), then call archive_self: you go to Done in lasso, where the person can resume you.",
+  "Do not archive yourself while anything waits on the person: an open ask, a question in your last reply, a decision left to them, or work you stopped short of. Stay open then. When the person resumes you with more to do, the same holds once that is done.",
+].join("\n")
+
+/** argv with the note added to its --append-system-prompt, or as its own when it has none. */
+export function withArchiveNote(argv: Array<string>): void {
+  const at = argv.indexOf("--append-system-prompt")
+  if (at >= 0 && at + 1 < argv.length) argv[at + 1] = `${argv[at + 1]}\n\n${archiveNote}`
+  else argv.push("--append-system-prompt", archiveNote)
+}
+
 export function migrateParked(db: Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS parked (
@@ -115,12 +132,11 @@ export class ParkedAgents {
     if (!row) return undefined
     const parked = view(row)
     // Its own session when kept; a message given goes in as the first turn.
+    const argv = ["claude", ...(row.session ? ["--resume", row.session] : ["--continue"])]
+    if (parked.labels[archiveLabel] === "1") withArchiveNote(argv)
+    if (message) argv.push(message)
     const params: Record<string, unknown> = {
-      argv: [
-        "claude",
-        ...(row.session ? ["--resume", row.session] : ["--continue"]),
-        ...(message ? [message] : []),
-      ],
+      argv,
       cwd: parked.cwd,
       // The folder it ran in before: lasso answers the trust dialog there.
       labels: parked.cwd ? { ...parked.labels, [trustedLabel]: parked.cwd } : parked.labels,

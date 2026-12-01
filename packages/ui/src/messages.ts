@@ -274,6 +274,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     effort: Schema.String,
     preset: Schema.String,
     planMode: Schema.Boolean,
+    archiveWhenFinished: Schema.Boolean,
     autoTitle: Schema.NullOr(Schema.Boolean),
     named: Schema.Boolean,
     extraArgs: Schema.String,

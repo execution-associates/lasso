@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { Terminal } from "@lasso/protocol"
-import { ParkedAgents, Seen } from "../src/parked.ts"
+import { archiveLabel, archiveNote, ParkedAgents, Seen, withArchiveNote } from "../src/parked.ts"
 import { openStore } from "../src/store.ts"
 
 const agent = (more: Partial<Terminal> = {}): Terminal => ({
@@ -71,6 +71,25 @@ test("a parked agent keeps its session: resumed by it, a message as its first tu
     session.id,
     "carry on",
   ])
+})
+
+test("one started to archive itself when finished is told so again when resumed", () => {
+  const parked = new ParkedAgents(openStore(":memory:"))
+  const labels = { "lasso.kind": "agent", [archiveLabel]: "1" }
+  const one = parked.park(agent({ labels }))
+  expect(parked.take(one?.id ?? 0, "one more thing")?.params.argv).toEqual([
+    "claude",
+    "--continue",
+    "--append-system-prompt",
+    archiveNote,
+    "one more thing",
+  ])
+})
+
+test("the archive note joins a system prompt note already there", () => {
+  const argv = ["claude", "--append-system-prompt", "browsers"]
+  withArchiveNote(argv)
+  expect(argv).toEqual(["claude", "--append-system-prompt", `browsers\n\n${archiveNote}`])
 })
 
 test("seen marks are shared, and marks for terminals that are gone are dropped", () => {

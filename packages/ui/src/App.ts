@@ -107,6 +107,7 @@ import {
   finished,
   idOf,
   parentOf,
+  endLabel,
   parkable,
   permissionOf,
   projectOf,
@@ -543,13 +544,13 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
   const seen = seenOf(model)
   items.push({
     id: "park-quiet",
-    label: "Mark all quiet agents done",
+    label: "Archive all quiet agents",
     hint: `${quiet(world, seen).filter(parkable).length} agents`,
     group: "Actions",
   })
   items.push({
     id: "park-done",
-    label: "Mark all finished agents done",
+    label: "Archive all finished agents",
     hint: `${finished(world, seen).filter(parkable).length} agents`,
     group: "Actions",
   })
@@ -647,9 +648,9 @@ const menuItemsOf = (
               one === "remote"
                 ? claudeLink(model.remote[terminal.address])
                 : one === "park"
-                  ? [{ id: "park", label: "Mark done", danger: false, apart: true }]
+                  ? [{ id: "park", label: "Archive", danger: false, apart: true }]
                   : one === "close"
-                    ? [{ id: "close", label: "Close", danger: true }]
+                    ? [{ id: "close", label: endLabel(terminal), danger: true }]
                     : [{ id: "split", label: "Split", danger: false }],
             )
           : []),
@@ -660,19 +661,19 @@ const menuItemsOf = (
           : [
               { id: "rename", label: "Rename…", danger: false },
               ...(parkable(terminal)
-                ? [{ id: "park", label: "Mark done", danger: false, apart: true }]
+                ? [{ id: "park", label: "Archive", danger: false, apart: true }]
                 : []),
-              { id: "close", label: "Close", danger: true, apart: !parkable(terminal) },
+              { id: "close", label: endLabel(terminal), danger: true, apart: !parkable(terminal) },
             ]),
       ],
     }
   }
   if (kind === "park") {
-    // The header's Archive button's right click: the one way there to close instead.
+    // The header's Archive button's right click: the one way there to delete instead.
     const terminal = agentById(model.world, id)
     return {
       label: terminal ? titleOf(terminal) : id,
-      items: terminal ? [{ id: "close", label: "Close", danger: true }] : [],
+      items: terminal ? [{ id: "close", label: endLabel(terminal), danger: true }] : [],
     }
   }
   if (kind === "split") {
@@ -1034,8 +1035,8 @@ export const App = Html.component({
       if (terminals.length === 0) return $.set(model)
       const text =
         terminals.length === 1
-          ? `Marked ${titleOf(terminals[0]!)} done. Resume it from Done.`
-          : `Marked ${terminals.length} agents done. Resume them from Done.`
+          ? `Archived ${titleOf(terminals[0]!)}. Resume it from Done.`
+          : `Archived ${terminals.length} agents. Resume them from Done.`
       return hold(
         model,
         terminals.map((terminal) => ({
@@ -2449,6 +2450,7 @@ export const App = Html.component({
             effort: message.effort,
             preset: message.preset,
             planMode: message.planMode,
+            archiveWhenFinished: message.archiveWhenFinished,
             autoTitle: message.autoTitle,
             named: message.named,
             scheme: activeTheme(model).scheme,
@@ -3737,7 +3739,7 @@ export const App = Html.component({
               h.h1.class("view-title text-22 font-medium text-strong").children(`${what} is gone`),
               h.p
                 .class("muted text-13 text-muted")
-                .children("It was closed or marked done, or the link is old."),
+                .children("It was deleted or archived, or the link is old."),
               ButtonLink(h, AppRoute.print(nowRoute), { label: "Back to Now", hook: "button" }),
             ),
         )
@@ -4089,7 +4091,7 @@ export const App = Html.component({
                     .title(
                       h.h2.class("confirm-title text-18 font-medium text-strong wrap-anywhere"),
                     )
-                    .children(`Close ${titleOf(confirming)}?`),
+                    .children(`${endLabel(confirming)} ${titleOf(confirming)}?`),
                   confirmChanges > 0 &&
                     !confirmCheckout &&
                     h.p
@@ -4102,7 +4104,7 @@ export const App = Html.component({
                     h.p
                       .class("confirm-text mt-2 text-13 wrap-anywhere")
                       .children(
-                        `Its worktree has uncommitted changes in ${confirmChanges} ${confirmChanges === 1 ? "file" : "files"}. Closing ends the agent; a worktree that still holds work stays at `,
+                        `Its worktree has uncommitted changes in ${confirmChanges} ${confirmChanges === 1 ? "file" : "files"}. Deleting ends the agent for good; a worktree that still holds work stays at `,
                         h.span
                           .class("mono font-mono text-12")
                           .children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
@@ -4115,7 +4117,7 @@ export const App = Html.component({
                       .children(
                         confirmPlain
                           ? "Its terminal ends."
-                          : "Its terminal ends; its conversation stays on disk.",
+                          : "Its terminal ends and it does not go to Done; its conversation stays on disk.",
                       ),
                   confirmKids.length > 0 &&
                     h.p
@@ -4134,10 +4136,10 @@ export const App = Html.component({
                       .on("click", AppMessage.ConfirmedClose({ id: idOf(confirming) }))
                       .children(
                         confirmKids.length > 0
-                          ? "Close all"
+                          ? `${endLabel(confirming)} all`
                           : confirmChanges > 0 && confirmCheckout
-                            ? "Close, keep the worktree"
-                            : "Close",
+                            ? "Delete, keep the worktree"
+                            : endLabel(confirming),
                       ),
                     confirmKids.length > 0 &&
                       h.button
@@ -4145,7 +4147,7 @@ export const App = Html.component({
                         .attr("type", "button")
                         .on("click", AppMessage.ConfirmedCloseOnly({ id: idOf(confirming) }))
                         .children(
-                          confirmPlain ? "Close this terminal only" : "Close the agent only",
+                          confirmPlain ? "Close this terminal only" : "Delete the agent only",
                         ),
                     dialog
                       .initialFocus(

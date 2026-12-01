@@ -2,7 +2,15 @@ import type { Html } from "@effect/ui/html"
 import type { Changes as FolderChanges, Terminal } from "@lasso/protocol"
 import { UsageStrip } from "../shell/Usage.ts"
 import { type DiffFile, parseDiff } from "../domain/diff.ts"
-import { childrenOf, idOf, machineOf, parkable, projectOf, titleOf } from "../domain/fleet.ts"
+import {
+  childrenOf,
+  endLabel,
+  idOf,
+  machineOf,
+  parkable,
+  projectOf,
+  titleOf,
+} from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, hasClaudeSession, viewOf } from "../model.ts"
 import { agentsRoute, type AgentTab, href } from "../routes.ts"
@@ -297,13 +305,13 @@ export const AgentView = (
         typeof model.remote[terminal.address] === "string" &&
           !folded.includes("remote") &&
           RemoteLink(h, model.remote[terminal.address]!),
-        // Archive is how an agent ends; Close, which keeps nothing to resume, is its right click.
+        // Archive is how an agent ends; Delete, which keeps nothing to resume, is its right click.
         parkable(terminal) &&
           !folded.includes("park") &&
           Button(h, { kind: "icon", icon: "park", hook: "agent-park", ariaLabel: "Archive" })
             .attr(
               "title",
-              "Archive: end its terminal, keep its conversation to resume later · right-click to close",
+              "Archive: end its terminal, keep its conversation to resume later · right-click to delete",
             )
             .on("click", AppMessage.ChoseMenu({ target: `agent:${id}`, id: "park" }))
             .on(
@@ -315,8 +323,13 @@ export const AgentView = (
             ),
         !parkable(terminal) &&
           !folded.includes("close") &&
-          Button(h, { kind: "icon", icon: "close-agent", hook: "agent-close", ariaLabel: "Close" })
-            .attr("title", "Close")
+          Button(h, {
+            kind: "icon",
+            icon: "close-agent",
+            hook: "agent-close",
+            ariaLabel: endLabel(terminal),
+          })
+            .attr("title", endLabel(terminal))
             .on("click", AppMessage.ChoseMenu({ target: `agent:${id}`, id: "close" })),
         // The ⋯ only when the group did not fit, holding just what folded.
         folded.length > 0 &&

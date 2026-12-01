@@ -18,11 +18,11 @@ export const ago = (nowMs: number, thenMs: number): string => {
   return `${days} d ago`
 }
 
-/** What a round of parking came to, in one line. */
+/** What a round of archiving came to, in one line. */
 export const parkedNotice = (parked: number, refused: number, reason: string | null): string => {
   const done =
-    parked === 0 ? "Marked nothing done." : `Marked ${parked} agent${parked === 1 ? "" : "s"} done.`
+    parked === 0 ? "Archived nothing." : `Archived ${parked} agent${parked === 1 ? "" : "s"}.`
   return refused === 0
     ? done
-    : `${done} ${refused} could not be marked done${reason === null ? "." : `: ${reason}`}`
+    : `${done} ${refused} could not be archived${reason === null ? "." : `: ${reason}`}`
 }

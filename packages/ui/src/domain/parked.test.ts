@@ -30,11 +30,11 @@ describe("parked agents", () => {
   })
 
   it("says how many were parked, and why any were not", () => {
-    expect(parkedNotice(1, 0, null)).toBe("Marked 1 agent done.")
-    expect(parkedNotice(3, 0, null)).toBe("Marked 3 agents done.")
+    expect(parkedNotice(1, 0, null)).toBe("Archived 1 agent.")
+    expect(parkedNotice(3, 0, null)).toBe("Archived 3 agents.")
     expect(parkedNotice(2, 1, "it is working")).toBe(
-      "Marked 2 agents done. 1 could not be marked done: it is working",
+      "Archived 2 agents. 1 could not be archived: it is working",
     )
-    expect(parkedNotice(0, 2, null)).toBe("Marked nothing done. 2 could not be marked done.")
+    expect(parkedNotice(0, 2, null)).toBe("Archived nothing. 2 could not be archived.")
   })
 })
