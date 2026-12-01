@@ -6,7 +6,6 @@ import { Ask, BotInfo } from "../domain/chat.ts"
 import { chatEvents } from "../chat/stream.ts"
 import { SidebarOpFields, ThreadsFace } from "../chat/ThreadsFace.ts"
 import { AppRoute, BotTab, botRoute, botsRoute, href } from "../routes.ts"
-import { TerminalPane } from "../terminal/TerminalPane.ts"
 import {
   connectBot,
   loadChatBots,
@@ -39,6 +38,8 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   CompletedStartBot: { reason: Schema.NullOr(Schema.String) },
   ClickedMore: { x: Schema.Number, y: Schema.Number, folded: Schema.Boolean },
   ClickedToggleThreads: {},
+  ClickedSplit: {},
+  ClickedSplitMenu: { x: Schema.Number, y: Schema.Number },
   ToggledOwnMcp: { on: Schema.Boolean },
   ToggledAutostart: { on: Schema.Boolean },
   PickedProfile: { value: Schema.String },
@@ -65,6 +66,10 @@ export const BotPageEvents = UiSchema.TaggedEnum({
   OpenedMenu: { x: Schema.Number, y: Schema.Number, folded: Schema.Boolean },
   /** The Threads toggle, or the drawer's Close or scrim. */
   ToggledThreads: {},
+  /** The Split button: a shell beside its terminal. */
+  Split: {},
+  /** The Split button's right click, at where it was pressed: which way the shell goes. */
+  SplitMenu: { x: Schema.Number, y: Schema.Number },
   /** The sidebar's tab picked or its edge dragged. */
   SidebarOp: SidebarOpFields,
   /** A picture in the bot's Files, to show full size. */
@@ -158,6 +163,8 @@ const BotPageProps = Schema.Struct({
   remote: Schema.NullOr(Schema.String),
   /** Bumped when its picture changes, so the image is read again. */
   pictureRev: Schema.Number,
+  /** Its terminal's splits: how many are open and where a new one goes; null with no terminal to split. */
+  split: Schema.NullOr(Schema.Struct({ kids: Schema.Number, beside: Schema.Boolean })),
   /** The header's buttons that fold into its ⋯ at this width (header.ts botOverflow). */
   folded: Schema.Array(Schema.String),
   threadsOpen: Schema.Boolean,
@@ -168,8 +175,6 @@ const BotPageProps = Schema.Struct({
   now: Schema.Number,
   /** The model profiles the settings hold, by name. */
   profiles: Schema.Array(Schema.String),
-  /** The terminal's colours and font, as the theme paints them. */
-  painting: Schema.optional(Schema.String),
 })
 
 const BotPageModel = Schema.Struct({
@@ -210,7 +215,8 @@ export const BotPage = Html.component({
   restore: false,
   // The bot's own session as a chat, drawn by the App (an agent's Chat view).
   // `activity`: the bot's live activity at the foot of the thread on screen.
-  slots: ["session", "usage", "activity"],
+  // `terminal`: its terminal with the shells split beside it, drawn by the App as an agent's.
+  slots: ["session", "usage", "activity", "terminal"],
 }).make({
   init: ($) =>
     $.set({
@@ -270,6 +276,14 @@ export const BotPage = Html.component({
         : $.evolve({ starting: false, error: reason }),
     ClickedMore: ($, { x, y, folded }) => $.emit(BotPageEvents.OpenedMenu({ x, y, folded })),
     ClickedToggleThreads: ($) => $.emit(BotPageEvents.ToggledThreads()),
+    // The splits are drawn beside the terminal, so the Chat view goes there to show the new one.
+    ClickedSplit: ($) =>
+      $.props.tab === "terminal"
+        ? $.emit(BotPageEvents.Split())
+        : $.run(
+            Router.push(AppRoute, botRoute($.props.bot.name, "terminal")).pipe(Command.asNoop),
+          ).emit(BotPageEvents.Split()),
+    ClickedSplitMenu: ($, { x, y }) => $.emit(BotPageEvents.SplitMenu({ x, y })),
     ToggledOwnMcp: ($, { on }) =>
       $.model.saving !== null
         ? $.model
@@ -451,19 +465,8 @@ export const BotPage = Html.component({
     // The bot's live terminal, or why there is none.
     function terminalWork(): View.Input<BotPageMessage, never> {
       return h.props.terminal !== null && running
-        ? // The xterm fills what the page leaves it, never more: a flex child with no minimum.
-          h.div.class("term flex min-h-0 min-w-0 flex-1 cursor-text flex-col bg-stage").children(
-            TerminalPane(h, {
-              key: h.props.terminal.address,
-              props: {
-                address: h.props.terminal.address,
-                watching: false,
-                cols: 0,
-                rows: 0,
-                ...(h.props.painting === undefined ? {} : { painting: h.props.painting }),
-              },
-            }),
-          )
+        ? // The App's: the terminal and the shells split beside it.
+          h.slots.terminal
         : h.p
             .class(emptyClass, "work-empty px-page py-6")
             .children(
@@ -564,6 +567,28 @@ export const BotPage = Html.component({
               .attr("title", `${threadsOpen ? "Hide" : "Show"} the threads and files (⌘\\)`)
               .attr("aria-expanded", threadsOpen ? "true" : "false")
               .on("click", BotPageMessage.ClickedToggleThreads()),
+          // A shell beside its terminal, as an agent's Split; a phone has no terminal to split beside.
+          h.props.split !== null &&
+            running &&
+            !narrow &&
+            !folded.includes("split") &&
+            Button(h, {
+              // With shells open it carries their count, as an agent's does.
+              kind: h.props.split.kids > 0 ? "secondary" : "icon",
+              icon: h.props.split.beside ? "beside" : "below",
+              hook: "toggle split-toggle",
+              ariaLabel: h.props.split.kids > 0 ? `Split, ${h.props.split.kids} open` : "Split",
+              ...(h.props.split.kids > 0 ? { label: String(h.props.split.kids) } : {}),
+            })
+              .attr("aria-keyshortcuts", "Meta+D Control+D")
+              .attr(
+                "title",
+                `Split: a terminal ${h.props.split.beside ? "beside" : "below"} · right-click for more`,
+              )
+              .on("click", BotPageMessage.ClickedSplit())
+              .on("contextmenu", ({ x, y }) => BotPageMessage.ClickedSplitMenu({ x, y }), {
+                preventDefault: true,
+              }),
           h.props.remote !== null && !folded.includes("remote") && RemoteLink(h, h.props.remote),
           !folded.includes("run") &&
             (stopped

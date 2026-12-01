@@ -36,6 +36,8 @@ export const botOverflow = (model: AppModel, name: string): ReadonlyArray<string
   const bot = model.world.bots.find((one) => one.name === name)
   const running = bot !== undefined && !bot.held && terminal !== undefined
   const order = [
+    // A phone has no terminal, so nothing to split beside.
+    ...(running && !model.narrow ? ["split"] : []),
     ...(running ? ["restart"] : []),
     ...(terminal !== undefined && typeof model.remote[terminal.address] === "string"
       ? ["remote"]
