@@ -721,9 +721,7 @@ export const Creator = Html.component({
     // The prompt too: what was typed since the last pause is kept as the draft.
     Cancelled: ($) => {
       const step = keep($.set({ ...$.model, savedDraft: $.model.prompt }), $.model, $.props)
-      const saved = draftOwed($.model)
-        ? step.run(SaveDraft.make({ draft: $.model.prompt }))
-        : step
+      const saved = draftOwed($.model) ? step.run(SaveDraft.make({ draft: $.model.prompt })) : step
       return saved.emit(CreatorEvents.Closed())
     },
     ClickedKind: ($, { kind }) => {
@@ -848,9 +846,7 @@ export const Creator = Html.component({
       }),
     PausedTyping: ($) =>
       draftOwed($.model)
-        ? $.evolve({ savedDraft: $.model.prompt }).run(
-            SaveDraft.make({ draft: $.model.prompt }),
-          )
+        ? $.evolve({ savedDraft: $.model.prompt }).run(SaveDraft.make({ draft: $.model.prompt }))
         : $.model,
     // The path goes on its own line where the paste landed, as today's lasso puts it.
     PastedFile: ($, { state, text, start, end }) => {
@@ -1137,9 +1133,8 @@ export const Creator = Html.component({
       const project = git ? nameOf(projects, model.project) : "scratch"
       // The server makes the worktree (or the scratch folder) and says where it went.
       const cwd = git ? model.project : name
-      // Kept until it starts (the App clears it then), so a refused Create loses nothing.
-      const kept = $.set({ ...model, savedDraft: model.prompt })
-      return (draftOwed(model) ? kept.run(SaveDraft.make({ draft: model.prompt })) : kept).emit(
+      // The draft stays until the agent starts (the App clears it then): a refused Create loses nothing.
+      return $.emit(
         CreatorEvents.Created({
           kind,
           title,

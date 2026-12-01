@@ -595,7 +595,8 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
               : {}),
         }
         const value = JSON.stringify(next)
-        if (value.length > 64 * 1024 + draftLimit * 2) throw new ActionError("the UI's state is too large to keep")
+        if (value.length > 64 * 1024 + draftLimit * 2)
+          throw new ActionError("the UI's state is too large to keep")
         store
           .query(
             "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
