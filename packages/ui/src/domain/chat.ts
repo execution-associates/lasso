@@ -18,6 +18,8 @@ export const Attachment = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   size: Schema.Number,
+  /** Chat's read of its bytes: an image is shown in the thread. */
+  kind: Schema.optionalKey(Schema.Literals(["image", "file"])),
 })
 export type Attachment = typeof Attachment.Type
 
@@ -387,10 +389,10 @@ export const withMessage = (
     : [...messages, message]
 
 /** What is still on its way once `message` has arrived: all but the one it was. */
-export const withoutPending = (
-  pending: ReadonlyArray<Pending>,
+export const withoutPending = <P extends Pending>(
+  pending: ReadonlyArray<P>,
   message: Message,
-): ReadonlyArray<Pending> =>
+): ReadonlyArray<P> =>
   message.client_id === undefined
     ? pending
     : pending.filter((one) => one.clientId !== message.client_id)

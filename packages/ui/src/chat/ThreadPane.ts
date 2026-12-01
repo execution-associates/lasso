@@ -1,7 +1,7 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { request } from "../api.ts"
+import { reasonOf, request } from "../api.ts"
 import {
   Ask,
   Message,
@@ -14,7 +14,10 @@ import {
   withMessage,
   withoutPending,
 } from "../domain/chat.ts"
+import { Icon } from "../icons.ts"
 import { remember, remembered } from "../storage.ts"
+import { pastedFile } from "../terminal/clipboard.ts"
+import { Plus } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
 import { cx } from "../ui/cx.ts"
@@ -28,6 +31,28 @@ export const draftKey = (thread: string): string => `lasso.draft.${thread}`
 /** How many messages one reading of the history asks for. */
 const page = 50
 
+/**
+ * A file the next message will carry: on its way to chat, landed there as
+ * `id` (chat keeps it, the person's alone until a message takes it), or refused.
+ */
+export const ThreadFile = Schema.Struct({
+  key: Schema.String,
+  name: Schema.String,
+  image: Schema.Boolean,
+  state: Schema.Literals(["sending", "landed", "failed"]),
+  id: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+})
+export type ThreadFile = typeof ThreadFile.Type
+
+/** A send not yet answered for: its words and the files it carries. */
+const Pending = Schema.Struct({
+  clientId: Schema.String,
+  text: Schema.String,
+  files: Schema.optionalKey(Schema.Array(ThreadFile)),
+})
+type Pending = typeof Pending.Type
+
 export const ThreadPaneMessage = UiSchema.TaggedEnum({
   SucceededLoadMessages: { messages: Schema.Array(Message), older: Schema.NullOr(Schema.String) },
   FailedLoadMessages: { reason: Schema.String },
@@ -36,6 +61,9 @@ export const ThreadPaneMessage = UiSchema.TaggedEnum({
   SucceededLoadEarlier: { messages: Schema.Array(Message), older: Schema.NullOr(Schema.String) },
   FailedLoadEarlier: { reason: Schema.String },
   UpdatedDraft: { value: Schema.String },
+  /** A file pasted, dropped or picked: as it goes, then landed or refused. */
+  ChangedFile: { file: ThreadFile },
+  RemovedFile: { key: Schema.String },
   PressedSend: {},
   SubmittedComposer: {},
   SucceededSendMessage: { clientId: Schema.String, message: Message },
@@ -105,13 +133,25 @@ export const LoadEarlier = Command.make(
  */
 export const SendMessage = Command.make(
   "threads/SendMessage",
-  { args: { thread: Schema.String, text: Schema.String, clientId: Schema.String } },
-  ({ thread, text, clientId }) =>
+  {
+    args: {
+      thread: Schema.String,
+      text: Schema.String,
+      clientId: Schema.String,
+      /** Chat's ids of the files it carries, uploaded ahead of it. */
+      attachments: Schema.optionalKey(Schema.Array(Schema.String)),
+    },
+  },
+  ({ thread, text, clientId, attachments }) =>
     Effect.promise(async () => {
       const answer = await request(
         "POST",
         `/api/chat/threads/${encodeURIComponent(thread)}/messages`,
-        { text, client_id: clientId },
+        {
+          text,
+          client_id: clientId,
+          ...(attachments && attachments.length > 0 ? { attachments } : {}),
+        },
       )
       if (!answer.ok) {
         return ThreadPaneMessage.FailedSendMessage({ clientId, reason: answer.reason })
@@ -165,6 +205,160 @@ export const WatchTop = Mount.makeStream("WatchTop", {}, (node: HTMLElement) =>
   ),
 )
 
+/** Sends one file's bytes to chat, answering the id chat keeps it by. */
+const uploadToChat = async (file: File, name: string): Promise<string> => {
+  const answer = await fetch("/api/chat/attachments", {
+    method: "POST",
+    body: file,
+    headers: {
+      "content-type": file.type || "application/octet-stream",
+      "x-filename": encodeURIComponent(name),
+    },
+  })
+  const body = (await answer.json().catch(() => ({}))) as {
+    attachment?: { id?: unknown }
+  }
+  if (!answer.ok) throw new Error(reasonOf(body, answer.status))
+  const id = body.attachment?.id
+  if (typeof id !== "string") throw new Error("chat's answer made no sense")
+  return id
+}
+
+let threadFiles = 0
+
+/**
+ * The composer's files: one pasted into the message (a screenshot), dropped
+ * on the composer, or picked with its +. Each goes to chat at once and is
+ * said as it goes, then landed with chat's id for it, or refused with why.
+ * Pasted text stays the textarea's own.
+ */
+export const ThreadAttach = Mount.makeStream("ThreadAttach", {}, (node: HTMLElement) =>
+  Stream.callback<ThreadFile>(
+    Effect.fnUntraced(function* (queue) {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const send = (files: ReadonlyArray<File>) => {
+            for (const file of files) {
+              threadFiles += 1
+              const image = file.type.startsWith("image/")
+              // A pasted screenshot comes as "image.png" or with no name at all.
+              const name = file.name || (image ? "pasted-image.png" : "pasted-file")
+              const base: ThreadFile = {
+                key: `f${Date.now().toString(36)}-${threadFiles}`,
+                name,
+                image,
+                state: "sending",
+                id: null,
+                error: null,
+              }
+              Queue.offerUnsafe(queue, base)
+              uploadToChat(file, name).then(
+                (id) => Queue.offerUnsafe(queue, { ...base, state: "landed", id }),
+                (error: unknown) =>
+                  Queue.offerUnsafe(queue, {
+                    ...base,
+                    state: "failed",
+                    error: error instanceof Error ? error.message : String(error),
+                  }),
+              )
+            }
+          }
+          const picker = document.createElement("input")
+          picker.type = "file"
+          picker.multiple = true
+          const chose = () => {
+            const files = [...(picker.files ?? [])]
+            // Cleared, so the same file can be picked twice in a row.
+            picker.value = ""
+            send(files)
+          }
+          picker.addEventListener("change", chose)
+          const onClick = (event: MouseEvent) => {
+            const target = event.target as Element | null
+            if (target?.closest("[data-thread-attach]")) picker.click()
+          }
+          const onPaste = (event: ClipboardEvent) => {
+            const file = pastedFile(event.clipboardData)
+            if (!file) return
+            event.preventDefault()
+            send([file])
+          }
+          const onDragOver = (event: DragEvent) => {
+            if (event.dataTransfer?.types.includes("Files")) event.preventDefault()
+          }
+          const onDrop = (event: DragEvent) => {
+            const files = Array.from(event.dataTransfer?.files ?? [])
+            if (files.length === 0) return
+            event.preventDefault()
+            send(files)
+          }
+          node.addEventListener("click", onClick)
+          node.addEventListener("paste", onPaste)
+          node.addEventListener("dragover", onDragOver)
+          node.addEventListener("drop", onDrop)
+          return () => {
+            picker.removeEventListener("change", chose)
+            node.removeEventListener("click", onClick)
+            node.removeEventListener("paste", onPaste)
+            node.removeEventListener("dragover", onDragOver)
+            node.removeEventListener("drop", onDrop)
+          }
+        }),
+        (stop) => Effect.sync(stop),
+      )
+    }),
+  ),
+)
+
+/** Where chat serves a file's bytes; an image's inline. */
+const fileHref = (id: string) => `/api/chat/attachments/${encodeURIComponent(id)}`
+
+/** The files the next message carries, each a chip: a thumbnail for an image, how far it got, why it failed. */
+const Files = (h: Html.H<typeof ThreadPaneMessage.Type>, files: ReadonlyArray<ThreadFile>) =>
+  h.ul
+    .class("compose-files mb-2 flex flex-wrap gap-2")
+    .attr("aria-label", "Attached files")
+    .children(
+      files.map((file) =>
+        h.li
+          .key(file.key)
+          .class(
+            "compose-file flex max-w-full min-w-0 items-center gap-2 rounded-input border bg-surface-deep py-1 pr-1 pl-1 text-12",
+            file.state === "failed" ? "border-bad" : "border-line",
+          )
+          .attr("title", file.name)
+          .children(
+            file.image && file.id !== null
+              ? h.img
+                  .class("compose-file-thumb size-6 flex-none rounded-sm object-cover")
+                  .attr("src", fileHref(file.id))
+                  .attr("alt", "")
+              : h.span
+                  .class("flex size-6 flex-none items-center justify-center text-muted")
+                  .children(Icon(h, "file")),
+            h.span.class("flex min-w-0 flex-col").children(
+              h.span.class("min-w-0 truncate-1 text-strong").children(file.name),
+              file.state === "sending"
+                ? h.span
+                    .class("font-mono text-11 text-muted")
+                    .attr("role", "status")
+                    .children("Uploading…")
+                : file.state === "failed"
+                  ? h.span
+                      .class("text-11 text-bad")
+                      .attr("role", "alert")
+                      .children(`Not attached: ${file.error ?? "it did not upload"}`)
+                  : false,
+            ),
+            Button(h, {
+              kind: "icon",
+              icon: "close",
+              ariaLabel: `Remove ${file.name}`,
+            }).on("click", ThreadPaneMessage.RemovedFile({ key: file.key })),
+          ),
+      ),
+    )
+
 /** A bot's words as Markdown, in claude.ai's chat layout; links open beside lasso. */
 const Rich = <M>(h: Html.H<M>, text: string) => Prose(h, text)
 
@@ -185,11 +379,13 @@ const ThreadPaneModel = Schema.Struct({
   loaded: Schema.Boolean,
   loadingEarlier: Schema.Boolean,
   /** Sent and shown at once, not yet answered for by chat. */
-  pending: Schema.Array(Schema.Struct({ clientId: Schema.String, text: Schema.String })),
+  pending: Schema.Array(Pending),
   draft: Schema.String,
+  /** The files the next message carries. Not kept past the pane: chat drops unsent ones. */
+  files: Schema.Array(ThreadFile),
   error: Schema.NullOr(Schema.String),
-  /** The send that last failed: sending the same words again is the same send. */
-  failed: Schema.NullOr(Schema.Struct({ clientId: Schema.String, text: Schema.String })),
+  /** The send that last failed: sending the same words and files again is the same send. */
+  failed: Schema.NullOr(Pending),
   /** What makes this pane's sends its own, and how many it has made. */
   seed: Schema.String,
   sends: Schema.Number,
@@ -216,19 +412,39 @@ const withNewest = (
 }
 
 /**
- * The send the composer holds, or null when it holds nothing. The words of
- * the send that last failed keep that send's name, so trying again is a
- * retry and not a second message.
+ * The send the composer holds, or null when it holds nothing or a file is
+ * still uploading. The words and files of the send that last failed keep that
+ * send's name, so trying again is a retry and not a second message.
  */
-const sending = (model: ThreadPaneModel): { clientId: string; text: string } | null => {
+const sending = (model: ThreadPaneModel): Pending | null => {
+  // A file still on its way holds the send until it lands.
+  if (model.files.some((file) => file.state === "sending")) return null
   const text = model.draft.trim()
-  if (text === "") return null
+  const files = model.files.filter((file) => file.state === "landed")
+  if (text === "" && files.length === 0) return null
+  const same =
+    model.failed !== null &&
+    model.failed.text === text &&
+    idsOf(model.failed.files).join(",") === idsOf(files).join(",")
   return {
     text,
-    clientId:
-      model.failed?.text === text ? model.failed.clientId : `${model.seed}-${model.sends + 1}`,
+    clientId: same && model.failed ? model.failed.clientId : `${model.seed}-${model.sends + 1}`,
+    ...(files.length > 0 ? { files } : {}),
   }
 }
+
+/** Chat's ids of the files a send carries. */
+const idsOf = (files: ReadonlyArray<ThreadFile> | undefined): ReadonlyArray<string> =>
+  (files ?? []).flatMap((file) => (file.id === null ? [] : [file.id]))
+
+/** The command that sends `next`. */
+const send = (thread: string, next: Pending) =>
+  SendMessage.make({
+    thread,
+    text: next.text,
+    clientId: next.clientId,
+    ...(next.files ? { attachments: idsOf(next.files) } : {}),
+  })
 
 /** A message: the person's on a fill at the right, the bot's on the plate. */
 const bubble = (mine: boolean) =>
@@ -267,6 +483,7 @@ export const ThreadPane = Html.component({
       loadingEarlier: false,
       pending: [],
       draft: remembered(draftKey($.props.thread)) ?? "",
+      files: [],
       error: null,
       failed: null,
       seed: `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
@@ -305,6 +522,18 @@ export const ThreadPane = Html.component({
     FailedLoadEarlier: ($, { reason }) => $.evolve({ loadingEarlier: false, error: reason }),
     UpdatedDraft: ($, { value }) =>
       $.evolve({ draft: value }).run(RememberDraft.make({ thread: $.props.thread, text: value })),
+    // A file's news for a chip already removed is dropped: only a new one is added.
+    ChangedFile: ($, { file }) =>
+      $.evolve({
+        files: (files) =>
+          files.some((one) => one.key === file.key)
+            ? files.map((one) => (one.key === file.key ? file : one))
+            : file.state === "sending"
+              ? [...files, file]
+              : files,
+      }),
+    RemovedFile: ($, { key }) =>
+      $.evolve({ files: (files) => files.filter((one) => one.key !== key) }),
     PressedSend: ($) => {
       const next = sending($.model)
       return next === null
@@ -312,10 +541,11 @@ export const ThreadPane = Html.component({
         : $.evolve({
             pending: (pending) => [...pending, next],
             draft: "",
+            files: [],
             error: null,
             sends: (count) => count + 1,
           })
-            .run(SendMessage.make({ thread: $.props.thread, ...next }))
+            .run(send($.props.thread, next))
             .run(RememberDraft.make({ thread: $.props.thread, text: "" }))
     },
     SubmittedComposer: ($) => {
@@ -325,10 +555,11 @@ export const ThreadPane = Html.component({
         : $.evolve({
             pending: (pending) => [...pending, next],
             draft: "",
+            files: [],
             error: null,
             sends: (count) => count + 1,
           })
-            .run(SendMessage.make({ thread: $.props.thread, ...next }))
+            .run(send($.props.thread, next))
             .run(RememberDraft.make({ thread: $.props.thread, text: "" }))
     },
     // The stream may say so first; either way it is there once.
@@ -342,10 +573,16 @@ export const ThreadPane = Html.component({
     FailedSendMessage: ($, { clientId, reason }) => {
       const lost = $.model.pending.find((one) => one.clientId === clientId)
       if (!lost) return $.model
-      const draft = $.model.draft.trim() === "" ? lost.text : `${lost.text}\n${$.model.draft}`
+      const draft =
+        $.model.draft.trim() === ""
+          ? lost.text
+          : lost.text === ""
+            ? $.model.draft
+            : `${lost.text}\n${$.model.draft}`
       return $.evolve({
         pending: (pending) => pending.filter((one) => one.clientId !== clientId),
         draft,
+        files: (files) => [...(lost.files ?? []), ...files],
         failed: lost,
         error: `Not sent: ${reason}`,
       }).run(RememberDraft.make({ thread: $.props.thread, text: draft }))
@@ -392,6 +629,7 @@ export const ThreadPane = Html.component({
   view: (h, model) => {
     const { bot, asks, running } = h.props
     const messages = model.messages
+    const sendable = sending(model) !== null
     // Its asks among its messages: live cards, and settled ones as closed cards
     // that say how they ended (threadItems).
     const { items, trailing } = threadItems(messages, asks, model.older === null)
@@ -487,14 +725,31 @@ export const ThreadPane = Html.component({
                   (message.attachments ?? []).length > 0 &&
                     h.div.class("msg-files mt-1 flex flex-wrap gap-2").children(
                       (message.attachments ?? []).map((file) =>
-                        h.a
-                          .key(file.id)
-                          .class(
-                            "msg-file border border-line px-2 font-mono text-12 text-ink no-underline hover:text-accent",
-                          )
-                          .attr("href", `/api/chat/attachments/${encodeURIComponent(file.id)}`)
-                          .attr("download", file.name)
-                          .children(file.name),
+                        file.kind === "image"
+                          ? h.a
+                              .key(file.id)
+                              .class("msg-image block max-w-full")
+                              .attr("href", fileHref(file.id))
+                              .attr("target", "_blank")
+                              .attr("rel", "noopener")
+                              .attr("title", file.name)
+                              .children(
+                                h.img
+                                  .class(
+                                    "block h-auto max-h-80 w-auto max-w-full border border-line object-contain",
+                                  )
+                                  .attr("src", fileHref(file.id))
+                                  .attr("alt", file.name)
+                                  .attr("loading", "lazy"),
+                              )
+                          : h.a
+                              .key(file.id)
+                              .class(
+                                "msg-file border border-line px-2 font-mono text-12 text-ink no-underline hover:text-accent",
+                              )
+                              .attr("href", fileHref(file.id))
+                              .attr("download", file.name)
+                              .children(file.name),
                       ),
                     ),
                 )
@@ -507,9 +762,16 @@ export const ThreadPane = Html.component({
                   h.div
                     .class(meta(true))
                     .children(who(true), h.span.class(stateClass).children("sending…")),
-                  h.div
-                    .class("msg-body min-w-0 text-14 text-ink")
-                    .children(h.p.class("whitespace-pre-wrap").children(one.text)),
+                  one.text !== "" &&
+                    h.div
+                      .class("msg-body min-w-0 text-14 text-ink")
+                      .children(h.p.class("whitespace-pre-wrap").children(one.text)),
+                  (one.files ?? []).length > 0 &&
+                    h.div
+                      .class("msg-files mt-1 flex flex-wrap gap-2 font-mono text-12 text-muted")
+                      .children(
+                        (one.files ?? []).map((file) => h.span.key(file.key).children(file.name)),
+                      ),
                 ),
             ),
             trailing.map(askItem),
@@ -524,12 +786,23 @@ export const ThreadPane = Html.component({
       h.form
         .class("compose flex-none px-4 pb-3")
         .on("submit", ThreadPaneMessage.SubmittedComposer(), { preventDefault: true })
+        .onMount(ThreadAttach().pipe(Mount.map((file) => ThreadPaneMessage.ChangedFile({ file }))))
         .children(
+          model.files.length > 0 && Files(h, model.files),
           h.div
             .class(
-              "compose-box flex items-end gap-2 rounded-input border border-input bg-fill p-1 pl-3 focus-within:border-accent",
+              "compose-box flex items-end gap-2 rounded-input border border-input bg-fill p-1 focus-within:border-accent",
             )
             .children(
+              Button(h, {
+                kind: "icon",
+                hook: "icon attach",
+                ariaLabel: "Attach files",
+                label: Plus(h),
+              })
+                .attr("title", "Attach files · or paste or drop them here")
+                // ThreadAttach opens the system's picker on its click.
+                .attr("data-thread-attach", ""),
               h.textarea
                 .class(
                   "compose-field min-h-child min-w-0 flex-1 resize-none bg-transparent py-1 text-14 text-strong placeholder:text-muted focus:outline-none",
@@ -554,11 +827,11 @@ export const ThreadPane = Html.component({
                   { preventDefault: true },
                 ),
               Button(h, {
-                kind: model.draft.trim() !== "" ? "primary" : "secondary",
+                kind: sendable ? "primary" : "secondary",
                 type: "submit",
                 label: "Send",
                 hook: "compose-send",
-              }).disabled(model.draft.trim() === ""),
+              }).disabled(!sendable),
             ),
         ),
     )

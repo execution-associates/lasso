@@ -11,6 +11,7 @@ import {
   LoadMessages,
   RememberDraft,
   SendMessage,
+  ThreadAttach,
   ThreadPane,
   ThreadPaneEvents,
   ThreadPaneMessage,
@@ -185,6 +186,7 @@ describe("ThreadPane", () => {
         const live = ask("a1", 5, { thread_id: "t_main", discussion_thread_id: "t_ask" })
         const quoted = live.question.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
         const s = yield* HtmlScene.make(ThreadPane, { ...props, thread: "t_ask", asks: [live] })
+        s.expectMount(ThreadAttach())
         s.resolve(
           LoadMessages,
           loaded([
@@ -220,6 +222,7 @@ describe("ThreadPane", () => {
           thread: "t_ask",
           asks: [withdrawn, ask("a2", 3, { state: "expired", closed_at: at(1.5) })],
         })
+        s.expectMount(ThreadAttach())
         s.resolve(
           LoadMessages,
           loaded([
@@ -245,6 +248,7 @@ describe("ThreadPane", () => {
           ...props,
           asks: [ask("a1", 5, { thread_id: "t_main" })],
         })
+        s.expectMount(ThreadAttach())
         const box = HtmlLocator.role("textbox", { name: "Message stub" })
         s.resolve(
           LoadMessages,
@@ -297,6 +301,7 @@ describe("ThreadPane", () => {
   it.effect("the top of a longer history is watched for the person scrolling up", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThreadPane, props)
+      s.expectMount(ThreadAttach())
       s.resolve(LoadMessages, loaded([message("m2", 2)], "m2"))
         .expect(HtmlLocator.role("button", { name: "Earlier messages" }))
         .toExist()
@@ -317,6 +322,7 @@ describe("ThreadPane", () => {
     () =>
       Effect.gen(function* () {
         const stopped = yield* HtmlScene.make(ThreadPane, { ...props, running: false })
+        stopped.expectMount(ThreadAttach())
         stopped
           .resolve(LoadMessages, loaded([]))
           .expect(HtmlLocator.role("textbox", { name: "Message stub" }))
@@ -324,6 +330,7 @@ describe("ThreadPane", () => {
           .expect(Locator.text("Write to stub below."))
           .toExist()
         const quiet = yield* HtmlScene.make(ThreadPane, props)
+        quiet.expectMount(ThreadAttach())
         quiet
           .resolve(
             LoadMessages,
@@ -336,6 +343,7 @@ describe("ThreadPane", () => {
             activity: h.li.attr("role", "status").children("Working 12s · ran 1 command"),
           }),
         })
+        live.expectMount(ThreadAttach())
         live
           .resolve(
             LoadMessages,
@@ -344,5 +352,96 @@ describe("ThreadPane", () => {
           .expect(HtmlLocator.role("status"))
           .toHaveText("Working 12s · ran 1 command")
       }),
+  )
+  it.effect(
+    "a pasted image uploads as a chip, holds Send until it lands, and goes with the message; a refused send gives it back",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ThreadPane, props)
+        s.expectMount(ThreadAttach())
+        const files = HtmlLocator.role("list", { name: "Attached files" })
+        const sendButton = HtmlLocator.role("button", { name: "Send" })
+        const shot = {
+          key: "f1",
+          name: "pasted-image.png",
+          image: true,
+          state: "sending" as const,
+          id: null,
+          error: null,
+        }
+        s.resolve(LoadMessages, loaded([]))
+          .expect(HtmlLocator.role("button", { name: "Attach files" }))
+          .toExist()
+          .mounted(ThreadAttach, shot)
+          .expect(files)
+          .toHaveText(/pasted-image\.png\s*Uploading…/)
+          .expect(sendButton)
+          .toBeDisabled()
+          .mounted(ThreadAttach, { ...shot, state: "landed", id: "att_aaaaaaaaaaaaaaaa" })
+          .expect(Locator.attr("src", "/api/chat/attachments/att_aaaaaaaaaaaaaaaa"))
+          .toExist()
+        // A file that failed is said, and stays out of the send.
+        s.mounted(ThreadAttach, { ...shot, key: "f2", name: "big.png", state: "sending" })
+          .mounted(ThreadAttach, {
+            ...shot,
+            key: "f2",
+            name: "big.png",
+            state: "failed",
+            error: "too large",
+          })
+          .expect(HtmlLocator.role("alert"))
+          .toHaveText("Not attached: too large")
+          .click(HtmlLocator.role("button", { name: "Remove big.png" }))
+        // An image alone is a message.
+        s.click(sendButton).expectExact(SendMessage, RememberDraft)
+        const sent = s.pending.find((run) => run.command.name === SendMessage.name)!.command
+          .args as Sent & { attachments?: ReadonlyArray<string> }
+        assert.strictEqual(sent.text, "")
+        assert.deepStrictEqual(sent.attachments, ["att_aaaaaaaaaaaaaaaa"])
+        s.expect(files).toBeAbsent().resolve(RememberDraft, Component.noop)
+        s.resolve(
+          SendMessage,
+          ThreadPaneMessage.FailedSendMessage({ clientId: sent.clientId, reason: "refused" }),
+        )
+          .resolve(RememberDraft, Component.noop)
+          .expect(files)
+          .toHaveText(/pasted-image\.png/)
+        // Sent again as it was, it is the same send.
+        s.click(sendButton).expectExact(SendMessage, RememberDraft)
+        const again = s.pending.find((run) => run.command.name === SendMessage.name)!.command
+          .args as Sent
+        assert.strictEqual(again.clientId, sent.clientId)
+        s.resolve(
+          SendMessage,
+          ThreadPaneMessage.SucceededSendMessage({
+            clientId: again.clientId,
+            message: message("m1", 1, { role: "person", text: "", client_id: again.clientId }),
+          }),
+        ).resolve(RememberDraft, Component.noop)
+      }),
+  )
+
+  it.effect("a message's images show in the thread; other files are links", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadPane, props)
+      s.expectMount(ThreadAttach())
+      s.resolve(
+        LoadMessages,
+        loaded([
+          message("m1", 1, {
+            role: "person",
+            text: "look",
+            attachments: [
+              { id: "att_aaaaaaaaaaaaaaaa", name: "shot.png", size: 10, kind: "image" },
+              { id: "att_bbbbbbbbbbbbbbbb", name: "notes.txt", size: 5, kind: "file" },
+            ],
+          }),
+        ]),
+      )
+        .expect(HtmlLocator.role("img", { name: "shot.png" }))
+        .toHaveAttribute("src", "/api/chat/attachments/att_aaaaaaaaaaaaaaaa")
+        .expect(HtmlLocator.role("link", { name: "notes.txt" }))
+        .toHaveAttribute("download", "notes.txt")
+    }),
   )
 })
