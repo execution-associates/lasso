@@ -7,8 +7,6 @@ import { Effect } from "effect"
 import { ask, at, epoch, thread } from "../domain/chat.fixtures.ts"
 import type { Thread } from "../domain/chat.ts"
 import { AppRoute } from "../routes.ts"
-import { InboxCarousel } from "../shell/Inbox.ts"
-import { AskCard, AskCardEvents } from "./AskCard.ts"
 import { ThreadPane, ThreadPaneEvents } from "./ThreadPane.ts"
 import {
   ArchiveThread,
@@ -46,35 +44,28 @@ const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 const list = HtmlLocator.role("complementary", { name: "stub's threads" })
 
 describe("ThreadsFace", () => {
-  it.effect(
-    "opens on the bot's session, its asks pinned above it; the list holds only threads",
-    () =>
-      Effect.gen(function* () {
-        const asking = ask("a1", 5, { thread_id: "t_main", question: "Pay the $42.18 invoice?" })
-        const s = yield* HtmlScene.make(
-          ThreadsFace,
-          { ...props, asks: [asking] },
-          {
-            slots: (h) => ({ session: h.p.children("The session transcript") }),
-          },
-        )
-        s.resolve(ListThreads, listed)
-          .expectMount(InboxCarousel({ index: 0 }))
-          .expect(HtmlLocator.role("region", { name: "stub's session" }))
-          .toHaveText(/The session transcript/)
-          .expect(list)
-          .toHaveText(/Cloudflare invoice/)
-          // A session is not a thread: the list holds only threads.
-          .expect(HtmlLocator.role("link", { name: /Main|Session/ }))
-          .toBeAbsent()
-          // The bot's open asks sit at the threads' foot, one at a time.
-          .expect(HtmlLocator.role("region", { name: "stub's asks" }))
-          .toHaveText(/Asks.*1 of 1/s)
-        // An ask settled from the session goes up as one settled in a thread does.
-        s.childEmit(AskCard, "a1", AskCardEvents.Settled({ ask: asking })).emitted(
-          ThreadsFaceEvents.SettledAsk({ ask: asking }),
-        )
-      }),
+  it.effect("opens on the bot's session with no asks drawn; the list holds only threads", () =>
+    Effect.gen(function* () {
+      const asking = ask("a1", 5, { thread_id: "t_main", question: "Pay the $42.18 invoice?" })
+      const s = yield* HtmlScene.make(
+        ThreadsFace,
+        { ...props, threadsOpen: true, asks: [asking] },
+        {
+          slots: (h) => ({ session: h.p.children("The session transcript") }),
+        },
+      )
+      s.resolve(ListThreads, listed)
+        .expect(HtmlLocator.role("region", { name: "stub's session" }))
+        .toHaveText(/The session transcript/)
+        .expect(list)
+        .toHaveText(/Cloudflare invoice/)
+        // A session is not a thread: the list holds only threads.
+        .expect(HtmlLocator.role("link", { name: /Main|Session/ }))
+        .toBeAbsent()
+        // Its asks are the Inbox's, as an agent's are: neither the session nor the sidebar draws them.
+        .expect(Locator.text("Pay the $42.18 invoice?"))
+        .toBeAbsent()
+    }),
   )
 
   it.effect("a thread picked shows that thread, and its pane takes its asks", () =>
@@ -82,7 +73,6 @@ describe("ThreadsFace", () => {
       const asking = ask("a2", 5, { thread_id: "t_bills", question: "Approve it?" })
       const s = yield* HtmlScene.make(ThreadsFace, { ...props, thread: "t_bills", asks: [asking] })
       s.resolve(ListThreads, listed)
-        .expectMount(InboxCarousel({ index: 0 }))
         .expect(HtmlLocator.role("region", { name: "Cloudflare invoice" }))
         .toExist()
         .expect(HtmlLocator.role("link", { name: /Cloudflare invoice/ }))
@@ -287,39 +277,12 @@ describe("ThreadsFace", () => {
     }),
   )
 
-  it.effect("an ask card's question opens the ask in the Inbox's carousel, not its thread", () =>
-    Effect.gen(function* () {
-      const asking = ask("a1", 5, { thread_id: "t_main", question: "Pay the $42.18 invoice?" })
-      const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true, asks: [asking] })
-      s.resolve(ListThreads, listed).expectMount(InboxCarousel({ index: 0 }))
-      s.childEmit(AskCard, "carousel-a1", AskCardEvents.OpenedAsk()).emitted(
-        ThreadsFaceEvents.OpenedAsk({ id: "a1" }),
-      )
-    }),
-  )
-
   it.effect("a thread the URL names that is not here says so", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThreadsFace, { ...props, thread: "t_gone" })
       s.resolve(ListThreads, listed)
         .expect(Locator.text("That thread is not here", { exact: false }))
         .toExist()
-    }),
-  )
-
-  it.effect("the sidebar's asks are this bot's alone; another bot's wait in the Inbox", () =>
-    Effect.gen(function* () {
-      const mine = ask("a1", 5, { bot: "stub", question: "Pay the $42.18 invoice?" })
-      const theirs = ask("a2", 5, { bot: "eba", question: "Redeploy the staging api stack?" })
-      const s = yield* HtmlScene.make(ThreadsFace, {
-        ...props,
-        threadsOpen: true,
-        asks: [mine, theirs],
-      })
-      s.resolve(ListThreads, listed)
-      s.expect(HtmlLocator.role("region", { name: "stub's asks" })).toHaveText(/1 of 1/)
-      s.expect(Locator.text("Redeploy the staging api stack?")).toBeAbsent()
-      s.expectMount(InboxCarousel({ index: 0 }))
     }),
   )
 })

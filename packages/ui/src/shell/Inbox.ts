@@ -243,8 +243,8 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
 
 /**
  * A row of chips under the Inbox's head: each label the asks carry, and each
- * agent that asked, a press showing only those (pressed again, everything).
- * Nothing when the asks carry no labels and come from one agent at most.
+ * bot or agent that asked, a press showing only those (pressed again, everything).
+ * Nothing when the asks carry no labels and come from one asker at most.
  */
 const InboxFilters = (h: Html.H<AppMessage>, model: AppModel) => {
   const facets = inboxFacets({ ...model.world, filter: null })
