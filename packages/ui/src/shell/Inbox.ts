@@ -16,7 +16,7 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { idOf, inboxFacets, waiting, type Waiting } from "../domain/fleet.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
-import type { AppModel } from "../model.ts"
+import { type AppModel, inboxFilterOf } from "../model.ts"
 import { AgentCard, AskCard, BotDownCard } from "../now/Cards.ts"
 import { Badge } from "../ui/Badge.ts"
 import { buttonClass } from "../ui/Button.ts"
@@ -26,37 +26,53 @@ import { Modal } from "../ui/Modal.ts"
 import { Tip } from "../ui/Tip.ts"
 
 /**
- * The carousel on the slide strip: says which card is selected each time a
- * drag or a swipe settles on one, and scrolls to the card the model asks for
- * (the arrows, the dots, a key) when that differs. Embla watches its slides,
- * so a card answered away re-measures the strip by itself.
+ * A looping carousel on a slide strip: says which card is selected each time
+ * a drag or a swipe settles on one, and scrolls to the card the model asks
+ * for (the arrows, the dots, a key) when that differs. Embla watches its
+ * slides, so a card answered away re-measures the strip by itself. `whole`
+ * is a media query under which it stands still and leaves the strip to CSS
+ * (Now's two columns).
  */
-export const InboxCarousel = Mount.makeStream(
-  "InboxCarousel",
-  { args: { index: Schema.Number } },
-  (node: HTMLElement, { index }, changes) =>
-    Stream.callback<number>(
-      Effect.fnUntraced(function* (selected) {
-        const embla = yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            EmblaCarousel(node, { startIndex: index, duration: 20, loop: true }, [
-              WheelGesturesPlugin(),
-            ]),
-          ),
-          (one) => Effect.sync(() => one.destroy()),
-        )
-        embla.on("select", () => Queue.offerUnsafe(selected, embla.selectedScrollSnap()))
-        yield* changes.pipe(
-          Stream.runForEach(({ index }) =>
-            Effect.sync(() => {
-              if (embla.selectedScrollSnap() !== index) embla.scrollTo(index)
-            }),
-          ),
-          Effect.forkScoped,
-        )
-      }),
-    ),
-)
+const carousel = (name: string, whole?: string) =>
+  Mount.makeStream(
+    name,
+    { args: { index: Schema.Number } },
+    (node: HTMLElement, { index }, changes) =>
+      Stream.callback<number>(
+        Effect.fnUntraced(function* (selected) {
+          const embla = yield* Effect.acquireRelease(
+            Effect.sync(() =>
+              EmblaCarousel(
+                node,
+                {
+                  startIndex: index,
+                  duration: 20,
+                  loop: true,
+                  ...(whole === undefined ? {} : { breakpoints: { [whole]: { active: false } } }),
+                },
+                [WheelGesturesPlugin()],
+              ),
+            ),
+            (one) => Effect.sync(() => one.destroy()),
+          )
+          embla.on("select", () => Queue.offerUnsafe(selected, embla.selectedScrollSnap()))
+          yield* changes.pipe(
+            Stream.runForEach(({ index }) =>
+              Effect.sync(() => {
+                if (embla.selectedScrollSnap() !== index) embla.scrollTo(index)
+              }),
+            ),
+            Effect.forkScoped,
+          )
+        }),
+      ),
+  )
+
+/** The Inbox's carousel, and the threads' asks. */
+export const InboxCarousel = carousel("InboxCarousel")
+
+/** Now's cards: a carousel while they stand in one column, a grid of two from lg up. */
+export const NowCarousel = carousel("NowCarousel", "(min-width: 1200px)")
 
 const keyOf = (one: Waiting) =>
   one.kind === "agent"
@@ -139,7 +155,7 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
                   .class("flex items-center gap-2 text-16 text-strong")
                   .children(
                     Icon(h, "check"),
-                    model.inboxFilter === null
+                    inboxFilterOf(model) === null
                       ? "Nothing is waiting on you."
                       : "Nothing waiting under this filter.",
                   ),
@@ -232,7 +248,7 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
  */
 const InboxFilters = (h: Html.H<AppMessage>, model: AppModel) => {
   const facets = inboxFacets({ ...model.world, filter: null })
-  const filter = model.inboxFilter
+  const filter = inboxFilterOf(model)
   if (facets.labels.length === 0 && facets.askers.length < 2 && filter === null) return false
   const chip = (text: string, on: boolean, message: AppMessage, hook: string, title: string) =>
     h.button

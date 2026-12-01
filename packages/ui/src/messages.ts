@@ -141,7 +141,7 @@ export const AppMessage = UiSchema.TaggedEnum({
         Schema.String,
         Schema.Struct({
           open: Schema.optionalKey(Schema.Boolean),
-          tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes", "asks"])),
+          tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes"])),
           file: Schema.optionalKey(
             Schema.Struct({ path: Schema.String, line: Schema.optionalKey(Schema.Number) }),
           ),
@@ -156,7 +156,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledSidebar: {},
   PickedSidebarTab: {
     kind: Schema.Literals(["agent", "bot"]),
-    tab: Schema.Literals(["files", "threads", "changes", "asks"]),
+    tab: Schema.Literals(["files", "threads", "changes"]),
   },
   /** A changed file opened in Files, from its diff in Changes. */
   OpenedChangeInFiles: { path: Schema.String },
@@ -201,6 +201,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** The Inbox's carousel opened at one ask (a compact card's question). */
   OpenedInboxAt: { ask: Schema.String },
   ClosedInbox: {},
+  /** The Inbox's carousel, or Now's in one column, moved a card (wrapping) or to one. */
   MovedInbox: { by: Schema.Number },
   WentInbox: { to: Schema.Number },
   ToggledExpand: { key: Schema.String },
@@ -340,6 +341,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedFile: { id: Schema.String, path: Schema.String },
   ToggledQuiet: {},
   ToggledDoneAll: {},
+  /** Now's Threads: every open thread, or the newest few again. */
+  ToggledThreadsAll: {},
   /** Done's Undo on a dismissed ask, while the dismissal can be taken back. */
   ClickedReopenAsk: { id: Schema.String },
 

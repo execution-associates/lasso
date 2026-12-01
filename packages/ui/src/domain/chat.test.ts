@@ -5,11 +5,13 @@ import { ask, at, epoch, message, thread } from "./chat.fixtures.ts"
 import {
   closedWords,
   doneAsk,
+  nowThreads,
   presenceOf,
   stateOfMessage,
   streamEventOf,
   threadItems,
   threadsOf,
+  type Thread,
   undoable,
   withAsk,
   withClosedAsk,
@@ -246,5 +248,39 @@ describe("settled asks", () => {
     ])
     // With older pages unread, one that ended before the first loaded message waits for its page.
     expect(order(false)).not.toContain("ask:early")
+  })
+})
+
+describe("nowThreads", () => {
+  const opened = (id: string, at: string, more: Partial<Thread> = {}): Thread => ({
+    id,
+    bot: "exa",
+    kind: "thread",
+    title: id,
+    archived: false,
+    created_at: at,
+    ...more,
+  })
+  const threads = [
+    opened("old", "2026-11-01T00:00:00Z"),
+    opened("main", "2026-11-29T00:00:00Z", { kind: "main" }),
+    opened("gone", "2026-11-29T00:00:00Z", { archived: true }),
+    opened("new", "2026-11-28T00:00:00Z", { bot: "stub" }),
+    opened("mid", "2026-11-15T00:00:00Z"),
+    opened("deleted", "2026-11-30T00:00:00Z", { bot: "slowpoke" }),
+  ]
+  const bots = ["exa", "stub"]
+
+  it("lists every bot's open threads, newest first, without main, archived or gone bots' ones", () => {
+    const { threads: open, shown, more } = nowThreads(threads, bots, false)
+    expect(open.map((one) => one.id)).toEqual(["new", "mid", "old"])
+    expect(shown).toEqual(open)
+    expect(more).toBe(0)
+  })
+
+  it("shows the newest few until all are asked for", () => {
+    expect(nowThreads(threads, bots, false, 2)).toMatchObject({ more: 1 })
+    expect(nowThreads(threads, bots, false, 2).shown.map((one) => one.id)).toEqual(["new", "mid"])
+    expect(nowThreads(threads, bots, true, 2)).toMatchObject({ more: 0 })
   })
 })

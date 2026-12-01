@@ -125,7 +125,9 @@ import {
   type Ask,
   askerOf,
   closedMs,
+  nowThreads,
   openAsks,
+  titleOfThread,
   withAsk,
   withClosedAsk,
   withOpenAsks,
@@ -152,6 +154,7 @@ import {
   type Held,
   prefsOf,
   seenOf,
+  inboxFilterOf,
   shownWorld,
   statusKey,
   hasClaudeSession,
@@ -437,6 +440,33 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       })
     }
   }
+  // The open threads with the bots, newest first; then the bots, then the agents.
+  const asked = new Set(
+    openAsks(world.asks).flatMap((ask) => [ask.thread_id, ask.discussion_thread_id ?? ""]),
+  )
+  for (const thread of nowThreads(
+    world.threads,
+    world.bots.map((bot) => bot.name),
+    true,
+  ).threads) {
+    items.push({
+      id: `thread:${thread.id}`,
+      label: titleOfThread(thread),
+      hint: `Thread with ${thread.bot}`,
+      meta: thread.bot,
+      ...(asked.has(thread.id) ? { mark: "needs-you" } : {}),
+      group: "Threads",
+    })
+  }
+  for (const bot of world.bots) {
+    items.push({
+      id: `bot:${bot.name}`,
+      label: bot.name,
+      hint: whereOf(bot, world.core),
+      mark: botState(world, bot),
+      group: "Bots",
+    })
+  }
   const asking = new Set(
     waiting(world).flatMap((one) => (one.kind === "agent" ? [one.terminal.address] : [])),
   )
@@ -459,15 +489,6 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       meta: projectOf(terminal),
       mark: "terminal",
       group: "Terminals",
-    })
-  }
-  for (const bot of world.bots) {
-    items.push({
-      id: `bot:${bot.name}`,
-      label: bot.name,
-      hint: whereOf(bot, world.core),
-      mark: botState(world, bot),
-      group: "Bots",
     })
   }
   for (const parked of world.parked) {
@@ -750,6 +771,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   lastDrop: null,
   quietOpen: true,
   doneAll: false,
+  threadsAll: false,
   notice: null,
   toasts: [],
   surfaced: null,
@@ -891,11 +913,12 @@ export const App = Html.component({
     })
     /**
      * The model once `fresh` asks arrived: each on its asker's page when that
-     * is on screen (inline in its chat, or its card in the page's sidebar),
+     * is on screen (inline in its chat, or a bot's in its Threads sidebar),
      * else a toast. A sidebar opened for one is kept by lasso, as a pick is.
      */
     const arrive = (next: AppModel, fresh: ReadonlyArray<Ask>) => {
-      let out = next
+      // A filter lifted before these came stays lifted: a new ask from that asker does not bring it back.
+      let out: AppModel = { ...next, inboxFilter: inboxFilterOf(model) }
       const saves: Array<ReturnType<typeof savePageSidebar>> = []
       for (const ask of fresh) {
         const where = arrivalOf(out, ask)
@@ -910,10 +933,7 @@ export const App = Html.component({
         out = { ...out, surfaced: ask.id }
         const page = sidebarPage(out)
         if (where !== "sidebar" || page === undefined) continue
-        const change = {
-          open: true,
-          tab: placeOf(out.route).kind === "bot" ? ("threads" as const) : ("asks" as const),
-        }
+        const change = { open: true, tab: "threads" as const }
         out = withPageSidebar(out, page, change)
         saves.push(savePageSidebar(page, change))
       }
@@ -1352,6 +1372,12 @@ export const App = Html.component({
             const ask = world.asks.find((one) => one.id === rest)
             return ask ? $.set(closed).run(go(askRoute(ask))) : $.set(closed)
           }
+          case "thread": {
+            const thread = world.threads.find((one) => one.id === rest)
+            return thread
+              ? $.set(closed).run(go(threadRoute(thread.bot, thread.id)))
+              : $.set(closed)
+          }
           case "new":
             return openCreator(closed, "git", rest)
           case "term":
@@ -1544,14 +1570,23 @@ export const App = Html.component({
       case "TickedToast":
       case "ClosedToast":
         return $.set({ ...model, toasts: model.toasts.filter((one) => one.n !== message.n) })
-      // A toast's Open: the ask in the Inbox's carousel, past a filter that would hide it.
+      // A toast's Open: the ask in the Inbox's carousel. An agent's opens on that agent's
+      // asks alone (the filter lifts once they are answered); a bot's past a filter hiding it.
       case "OpenedToast": {
         const toasts = model.toasts.filter((one) => one.n !== message.n)
+        const shown = shownWorld(model)
+        const ask = shown.asks.find((one) => one.id === message.ask)
         const at = (filter: AppModel["inboxFilter"]) =>
-          waiting({ ...shownWorld(model), filter }).findIndex(
+          waiting({ ...shown, filter }).findIndex(
             (one) => one.kind === "ask" && one.ask.id === message.ask,
           )
-        const filter = at(model.inboxFilter) >= 0 ? model.inboxFilter : null
+        const mine = ask?.agent === undefined ? null : { asker: askerOf(ask) }
+        const filter =
+          mine !== null && at(mine) >= 0
+            ? mine
+            : at(model.inboxFilter) >= 0
+              ? model.inboxFilter
+              : null
         return $.set({
           ...model,
           toasts,
@@ -1887,7 +1922,7 @@ export const App = Html.component({
         })
       }
       case "ClosedInbox":
-        return $.set({ ...model, inbox: false })
+        return $.set({ ...model, inbox: false, inboxFilter: inboxFilterOf(model) })
       // A label or an asker picked twice shows everything again; picking one opens the Inbox on it.
       case "FilteredInbox": {
         const before = model.inboxFilter
@@ -2420,7 +2455,7 @@ export const App = Html.component({
               ? tab === "threads"
                 ? ("threads" as const)
                 : ("files" as const)
-              : tab === "changes" || tab === "asks"
+              : tab === "changes"
                 ? tab
                 : ("files" as const),
         }
@@ -2850,6 +2885,8 @@ export const App = Html.component({
         return $.set({ ...model, quietOpen: !model.quietOpen })
       case "ToggledDoneAll":
         return $.set({ ...model, doneAll: !model.doneAll })
+      case "ToggledThreadsAll":
+        return $.set({ ...model, threadsAll: !model.threadsAll })
       case "ClickedReopenAsk":
         return reopenAsk(model, message.id)
 

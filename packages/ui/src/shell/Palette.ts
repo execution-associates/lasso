@@ -9,9 +9,10 @@ import { Modal } from "../ui/Modal.ts"
 
 export const paletteGroups = [
   "Needs you",
+  "Threads",
+  "Bots",
   "Agents",
   "Terminals",
-  "Bots",
   "Done",
   "Settings",
   "Actions",
@@ -32,7 +33,17 @@ export const PaletteItem = Schema.Struct({
 export type PaletteItem = typeof PaletteItem.Type
 
 /** The groups shown before anything is typed: what is live, not every setting and action. */
-const browsing = new Set<string>(["Needs you", "Agents", "Terminals", "Bots", "Done"])
+const browsing = new Set<string>(["Needs you", "Threads", "Bots", "Agents", "Terminals", "Done"])
+
+/**
+ * What matters most, in this order, whenever it matches: asks (and whatever
+ * else needs the person), threads, bots, then agents. The other groups follow,
+ * their best match first.
+ */
+const first: ReadonlyArray<string> = ["Needs you", "Threads", "Bots", "Agents"]
+
+/** How many threads show before anything is typed, so the rest of the palette stays in reach. */
+const browsingThreads = 5
 
 /**
  * How well `query` matches `text` as a subsequence: higher is better, and
@@ -74,8 +85,9 @@ export const matchedAt = (query: string, text: string): ReadonlySet<number> => {
 
 /**
  * The items a query shows. With nothing typed, everything live in its
- * groups' order and Go to Now; typed, the best matches first, kept in their
- * groups so each group reads together, its best group first.
+ * groups' order (only the newest few threads) and Go to Now; typed, the
+ * matches kept in their groups so each group reads together: asks, threads,
+ * bots and agents first in that order, then the other groups, best first.
  */
 export const matches = (
   items: ReadonlyArray<PaletteItem>,
@@ -83,7 +95,11 @@ export const matches = (
   limit = 40,
 ): ReadonlyArray<PaletteItem> => {
   if (query.trim() === "") {
-    return items.filter((item) => browsing.has(item.group) || item.id === "now").slice(0, limit)
+    let threads = 0
+    return items
+      .filter((item) => browsing.has(item.group) || item.id === "now")
+      .filter((item) => item.group !== "Threads" || threads++ < browsingThreads)
+      .slice(0, limit)
   }
   const scored = items
     .map((item) => ({
@@ -99,11 +115,17 @@ export const matches = (
     .slice(0, limit)
   const best = new Map<string, number>()
   for (const one of scored) if (!best.has(one.item.group)) best.set(one.item.group, one.score)
+  // A group's place: its rank in `first`, else after them all, by its best match.
+  const rank = (group: string) => {
+    const at = first.indexOf(group)
+    return at === -1 ? first.length : at
+  }
   return scored
     .toSorted((a, b) =>
       a.item.group === b.item.group
         ? b.score - a.score
-        : (best.get(b.item.group) ?? 0) - (best.get(a.item.group) ?? 0),
+        : rank(a.item.group) - rank(b.item.group) ||
+          (best.get(b.item.group) ?? 0) - (best.get(a.item.group) ?? 0),
     )
     .map((one) => one.item)
 }
@@ -134,7 +156,7 @@ const Field = Html.ref("Palette.field", "input")
 
 /**
  * ⌘K, and the search button: a field over everything live (what needs you,
- * agents, terminals, bots, parked agents), every settings section and a few
+ * threads, bots, agents, terminals, parked agents), every settings section and a few
  * actions, filtered as you type.
  * The arrow keys move the highlight, Enter picks it, Escape closes.
  */

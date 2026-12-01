@@ -8,7 +8,7 @@ import { Icon, type IconName } from "../icons.ts"
 import { Button } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 
-export type SidebarTab = "files" | "threads" | "changes" | "asks"
+export type SidebarTab = "files" | "threads" | "changes"
 
 export const sidebarWidth = { min: 260, max: 960, fallback: 380 } as const
 
@@ -51,10 +51,8 @@ export const pageOpen = (model: Sidebars, page: string): boolean =>
   model.sidebars[page]?.open ?? page.startsWith("bot:")
 
 /** An agent's tab: the one it kept, else Files. */
-export const agentTabOf = (model: Sidebars, page: string): "files" | "changes" | "asks" => {
-  const tab = model.sidebars[page]?.tab
-  return tab === "changes" || tab === "asks" ? tab : "files"
-}
+export const agentTabOf = (model: Sidebars, page: string): "files" | "changes" =>
+  model.sidebars[page]?.tab === "changes" ? "changes" : "files"
 
 /** A bot's tab: the one it kept, else Threads. */
 export const botTabOf = (model: Sidebars, page: string): "threads" | "files" => {

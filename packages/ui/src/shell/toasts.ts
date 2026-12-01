@@ -1,7 +1,8 @@
 // New asks as they arrive. One from the agent or bot on screen shows on its
-// page: inline in its chat, or its card in the page's sidebar when the page
-// shows the terminal. Any other raises a toast at the corner of the screen,
-// whose Open shows the ask in the Inbox's carousel.
+// page when the page draws it: inline in its chat, or a bot's in its Threads
+// sidebar. Any other, an agent's shown as its terminal included, raises a
+// toast at the corner of the screen, whose Open shows the ask in the Inbox's
+// carousel, on that agent's asks alone when an agent asked it.
 import type { Html } from "@effect/ui/html"
 import { type Ask, askerOf } from "../domain/chat.ts"
 import { agentById } from "../domain/fleet.ts"
@@ -29,8 +30,8 @@ export const freshAsks = (
 /**
  * Where a new ask shows. `shown`: on screen already (the Inbox is open, or
  * its asker's chat draws it, or it mirrors a dialog the asker's page shows).
- * `sidebar`: its asker's page is on screen without it, so the page's sidebar
- * opens on its asks. `toast`: anywhere else.
+ * `sidebar`: its bot's page is on screen without it, so the page's sidebar
+ * opens on its Threads. `toast`: anywhere else.
  */
 export const arrivalOf = (model: AppModel, ask: Ask): "shown" | "sidebar" | "toast" => {
   if (model.inbox) return "shown"
@@ -40,7 +41,7 @@ export const arrivalOf = (model: AppModel, ask: Ask): "shown" | "sidebar" | "toa
     if (terminal === undefined || terminal.address !== ask.agent.address) return "toast"
     // A mirrored dialog is on the page either way: in the terminal, or as the chat's card.
     if (ask.agent.source === "hook") return "shown"
-    return viewOf(model, terminal) === "chat" ? "shown" : "sidebar"
+    return viewOf(model, terminal) === "chat" ? "shown" : "toast"
   }
   if (place.kind === "bot" && ask.agent === undefined && ask.bot === place.name) {
     // The chat draws an ask in its own thread, and pins the rest (filed on the

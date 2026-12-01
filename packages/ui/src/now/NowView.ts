@@ -1,29 +1,39 @@
 import { Mount, type View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import type { Terminal } from "@lasso/protocol"
-import EmblaCarousel from "embla-carousel"
-import { WheelGesturesPlugin } from "embla-carousel-wheel-gestures"
-import { Effect, Stream } from "effect"
 import {
   attention,
   finished,
   idOf,
   parkable,
+  pinnedOf,
   projectOf,
   quiet,
   statusLine,
   rowTitleOf,
   waiting,
+  type Waiting,
   working,
 } from "../domain/fleet.ts"
 import { ago, elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
-import { askerOf, closedWords, undoable } from "../domain/chat.ts"
+import {
+  askerOf,
+  closedWords,
+  nowThreads,
+  openAsks,
+  openedAt,
+  type Thread,
+  titleOfThread,
+  undoable,
+} from "../domain/chat.ts"
 import { type DoneItem, doneItems, doneKey, shownDone } from "../domain/done.ts"
 import { projectOfParked } from "../domain/parked.ts"
-import { agentRoute, href, parkedRoute } from "../routes.ts"
-import { doneAskRoute } from "../shell/Rail.ts"
+import { agentRoute, href, parkedRoute, threadRoute } from "../routes.ts"
+import { NowCarousel } from "../shell/Inbox.ts"
+import { doneAskRoute, StripPin } from "../shell/Rail.ts"
+import { Icon } from "../icons.ts"
 import { countWord, Mark, MoreButton, NewAgentButton } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { HeaderBar, headerBandClass } from "../ui/HeaderBar.ts"
@@ -223,38 +233,124 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
   })
 }
 
+/** One thread as a row: its title and its bot; marked while a question waits in it. */
+const ThreadLine = (h: Html.H<AppMessage>, model: AppModel, thread: Thread) => {
+  const title = titleOfThread(thread)
+  const asking = openAsks(model.world.asks).some(
+    (ask) => ask.thread_id === thread.id || ask.discussion_thread_id === thread.id,
+  )
+  const time = ago(model.now, openedAt(thread))
+  return Row(h, {
+    key: thread.id,
+    hook: "line line-thread",
+    href: href(threadRoute(thread.bot, thread.id)),
+    titleText: `${title} · ${thread.bot}`,
+    mark: Mark(h, asking ? "needs-you" : "quiet"),
+    titleTone: asking ? "strong" : "ink",
+    title: [
+      h.span.class("line-title font-medium").children(title),
+      h.span.class("line-project ml-3 font-mono text-11 text-accent").children(thread.bot),
+    ],
+    meta: [h.span.class("line-time").children(time)],
+    inset: "page",
+  })
+}
+
+const keyOf = (one: Waiting) =>
+  one.kind === "agent"
+    ? `agent:${idOf(one.terminal)}`
+    : one.kind === "bot"
+      ? `bot:${one.bot.name}`
+      : `ask:${one.ask.id}`
+
 /**
- * Now's cards on a phone, on the Embla carousel the Inbox uses: a swipe moves
- * one card and wraps at either end, so back from the oldest is the newest.
- * Wider than a phone Embla stands down and the cards are a grid. It watches
- * its slides, so a card answered away re-measures the strip, and a card j/k
- * focuses is scrolled to.
+ * What needs the person. Two columns from lg up; in one column the cards sit
+ * on a looping carousel, as the Inbox's do, each as tall as the tallest so
+ * what follows stays put as they turn: a swipe, a trackpad's two-finger
+ * swipe or the arrows at the foot move one card, and back from the first is
+ * the last. The card on screen is the focused one, so the digits, y and n
+ * answer it.
  */
-export const NowReel = Mount.makeStream("NowReel", {}, (node: HTMLElement) =>
-  Stream.callback<never>(
-    Effect.fnUntraced(function* () {
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          EmblaCarousel(
-            node,
-            {
-              active: false,
-              breakpoints: { "(max-width: 859.98px)": { active: true } },
-              duration: 20,
-              loop: true,
-            },
-            [WheelGesturesPlugin()],
-          ),
+const Cards = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  blocked: ReadonlyArray<Waiting>,
+  focus: number,
+) => {
+  const count = blocked.length
+  return h.section
+    .class("cards")
+    .attr("aria-label", "Needs you")
+    .children(
+      h.div
+        .class("cards-viewport carousel overflow-hidden overscroll-x-none lg:overflow-visible")
+        .attr("aria-roledescription", "carousel")
+        .onMount(
+          NowCarousel({ index: focus }).pipe(Mount.map((to) => AppMessage.WentInbox({ to }))),
+        )
+        .children(
+          h.div
+            .class(
+              "cards-strip flex touch-pan-y max-lg:-ml-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-3",
+            )
+            .children(
+              blocked.map((one, index) =>
+                h.div
+                  .key(keyOf(one))
+                  .class("cards-slide flex min-w-0 flex-none basis-full max-lg:pl-3")
+                  .attr("aria-roledescription", "card")
+                  .attr("aria-label", `${index + 1} of ${count}`)
+                  .children(
+                    one.kind === "agent"
+                      ? AgentCard(h, model, one.terminal, index === focus, index)
+                      : one.kind === "bot"
+                        ? BotDownCard(h, model, one.bot, index === focus, index)
+                        : AskCard(h, model, one.ask, true, index === focus, index),
+                  ),
+              ),
+            ),
         ),
-        (one) => Effect.sync(() => one.destroy()),
-      )
-    }),
-  ),
-)
+      // In one column: where the carousel stands, and the way back and on.
+      count > 1 &&
+        h.div.class("cards-foot flex items-center gap-2 pt-2 lg:hidden").children(
+          h.button
+            .class("cards-prev", buttonClass("icon"))
+            .attr("type", "button")
+            .attr("aria-label", "Previous card")
+            .on("click", AppMessage.MovedInbox({ by: -1 }))
+            .children(Icon(h, "left")),
+          h.div.class("cards-dots flex min-w-0 flex-1 items-center justify-center gap-1").children(
+            count <= 12
+              ? blocked.map((one, index) =>
+                  h.button
+                    .key(keyOf(one))
+                    .class(
+                      "cards-dot size-mark cursor-pointer",
+                      index === focus ? "bg-strong" : "bg-badge hover:bg-muted",
+                    )
+                    .attr("type", "button")
+                    .attr("aria-label", `Card ${index + 1}`)
+                    .attr("aria-current", index === focus ? "true" : undefined)
+                    .on("click", AppMessage.WentInbox({ to: index })),
+                )
+              : h.span
+                  .class("font-mono text-12 tabular text-muted")
+                  .children(`${focus + 1} of ${count}`),
+          ),
+          h.button
+            .class("cards-next", buttonClass("icon"))
+            .attr("type", "button")
+            .attr("aria-label", "Next card")
+            .on("click", AppMessage.MovedInbox({ by: 1 }))
+            .children(Icon(h, "chevron")),
+        ),
+    )
+}
 
 /**
  * Home: one sentence that counts what needs the person, the cards
- * themselves (oldest first), then what is working, the bots, what finished a
+ * themselves (oldest first), then the open threads with the bots, what is
+ * working, the bots, what finished a
  * turn since they looked, what is quiet, and what is done: agents marked done
  * and asks settled lately, each with the way to bring it back. j/k move between cards, the digits and y/n
  * answer the focused one.
@@ -267,15 +363,26 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const idle = quiet(world, model.seen)
   const history = doneItems(world)
   const { shown, more } = shownDone(history, model.now, model.doneAll)
+  const threads = nowThreads(
+    world.threads,
+    world.bots.map((bot) => bot.name),
+    model.threadsAll,
+  )
   const count = blocked.length
   // Until the fleet has answered once, nothing is known to need the person: no count, no "No agents yet".
   const loading = !world.fleetLoaded
   const focus = Math.min(model.focusCard, Math.max(0, count - 1))
   return h.div.class("view view-now ground flex min-h-full min-w-0 flex-col").children(
-    // On a phone Now gets an app bar, for its "+".
+    // On a phone Now gets an app bar, for its "+" and what is pinned: each a tap away when the app opens.
     HeaderBar(h, {
       title: "Now",
       hook: "now-bar md:hidden",
+      strip: {
+        label: "Pinned",
+        items: pinnedOf(world, model.pins).map((one) =>
+          StripPin(h, model, one, { kind: "now" }, "now"),
+        ),
+      },
       controls: [NewAgentButton(h, model.tip, "now")],
     }),
     // One row: the sentence and its meta on one baseline, Keys at the right. On a phone the meta sits under the sentence.
@@ -332,25 +439,23 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
     h.div.class("now flex w-full max-w-page min-w-0 flex-col gap-4 px-page pt-4 pb-6").children(
       loading &&
         Skeleton(h, { label: "Loading the agents…", rows: 4, row: "card", key: "loading" }),
-      // On a phone the cards are a carousel (NowReel): one at a time, swiped sideways, wrapping at either end.
-      count > 0 &&
-        h.div
-          .class("max-md:now-reel")
-          .onMount(NowReel())
-          .children(
-            h.section
-              .class("cards grid grid-cols-1 items-start gap-3 lg:grid-cols-2")
-              .attr("aria-label", "Needs you")
-              .children(
-                blocked.map((one, index) =>
-                  one.kind === "agent"
-                    ? AgentCard(h, model, one.terminal, index === focus, index)
-                    : one.kind === "bot"
-                      ? BotDownCard(h, model, one.bot, index === focus, index)
-                      : AskCard(h, model, one.ask, true, index === focus, index),
-                ),
-              ),
-          ),
+      count > 0 && Cards(h, model, blocked, focus),
+      // The person's open threads with the bots, newest first: the first thing after the cards.
+      threads.threads.length > 0 &&
+        ListPanel(h, {
+          label: "Threads",
+          count: threads.threads.length,
+          actions: [
+            (threads.more > 0 || model.threadsAll) &&
+              Button(h, {
+                kind: "quiet",
+                label: model.threadsAll ? "Show fewer" : `Show ${threads.more} more`,
+              })
+                .attr("aria-expanded", model.threadsAll ? "true" : "false")
+                .on("click", AppMessage.ToggledThreadsAll()),
+          ],
+          rows: threads.shown.map((thread) => ThreadLine(h, model, thread)),
+        }),
       // What is working now, then the bots, then what is done and quiet.
       busy.length > 0 &&
         ListPanel(h, {
