@@ -35,6 +35,7 @@ const props = {
   opened: 1,
   refused: null,
   busy: false,
+  made: 0,
 }
 const defaults = {
   kind: "git" as const,
@@ -112,6 +113,82 @@ const settled = <
 const field = (name: string) => HtmlLocator.role("textbox", { name })
 
 describe("the new-agent dialog", () => {
+  it.effect("with Go to off it stays for the next one: the same picks, a fresh prompt", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      s.expect(HtmlLocator.role("switch", { name: "Go to agent" })).toBeChecked()
+      s.click(HtmlLocator.role("switch", { name: "Go to agent" }))
+      s.type(field("Prompt (optional)"), "Say hi")
+      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "git",
+          title: "Say hi",
+          prompt: "Say hi",
+          project: "lasso",
+          cwd: "/w/lasso",
+          branch: "you/say-hi-0001",
+          base: "origin/main",
+          worktree: true,
+          machine: "laptop",
+          profile: "",
+          command: "",
+          prefix: "you",
+          pickedProfile: "",
+          browser: "",
+          harness: "claude",
+          model: "",
+          effort: "",
+          preset: "",
+          planMode: false,
+          autoTitle: null,
+          named: false,
+          extraArgs: "",
+          attachments: [],
+          openAfter: false,
+        }),
+      )
+      // It started: the App counts it up and moves the names' suffix on.
+      s.props({ ...props, made: 1, opened: 2 })
+      const made = s.subscriptions.find((key) => key.startsWith("made"))!
+      settled(s.subscription(made, CreatorMessage.Made()))
+      s.expect(field("Prompt (optional)")).toHaveValue("")
+      s.expect(HtmlLocator.role("switch", { name: "Go to agent" })).toBeChecked(false)
+      // The next one goes to the same project and machine, its name on the new suffix.
+      s.type(field("Prompt (optional)"), "Say bye")
+      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "git",
+          title: "Say bye",
+          prompt: "Say bye",
+          project: "lasso",
+          cwd: "/w/lasso",
+          branch: "you/say-bye-0002",
+          base: "origin/main",
+          worktree: true,
+          machine: "laptop",
+          profile: "",
+          command: "",
+          prefix: "you",
+          pickedProfile: "",
+          browser: "",
+          harness: "claude",
+          model: "",
+          effort: "",
+          preset: "",
+          planMode: false,
+          autoTitle: null,
+          named: false,
+          extraArgs: "",
+          attachments: [],
+          openAfter: false,
+        }),
+      )
+    }),
+  )
+
   it.effect("an omp agent takes its model and thinking level in place of a profile", () =>
     Effect.gen(function* () {
       const s = yield* open()
@@ -161,6 +238,7 @@ describe("the new-agent dialog", () => {
           named: false,
           extraArgs: "",
           attachments: [],
+          openAfter: true,
         }),
       )
     }),
@@ -209,6 +287,7 @@ describe("the new-agent dialog", () => {
           named: false,
           extraArgs: "",
           attachments: [],
+          openAfter: true,
         }),
       )
     }),
@@ -250,6 +329,7 @@ describe("the new-agent dialog", () => {
           named: false,
           extraArgs: "",
           attachments: [],
+          openAfter: true,
         }),
       )
     }),
@@ -286,6 +366,7 @@ describe("the new-agent dialog", () => {
           named: false,
           extraArgs: "",
           attachments: [],
+          openAfter: true,
         }),
       )
     }),
@@ -342,6 +423,7 @@ describe("the new-agent dialog", () => {
           named: false,
           extraArgs: "",
           attachments: [],
+          openAfter: true,
         }),
       )
     }),
@@ -394,6 +476,7 @@ describe("the new-agent dialog", () => {
             named: true,
             extraArgs: "--verbose",
             attachments: ["/u/a.png"],
+            openAfter: true,
           }),
         )
       }),
