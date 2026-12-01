@@ -1,4 +1,5 @@
 import { HtmlCommand } from "@effect/ui/html"
+import { Dialog } from "@effect/ui-kit"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { describe, it } from "@effect/vitest"
@@ -204,13 +205,21 @@ describe("the new-agent dialog", () => {
       // omp's Model is a dialog of its own over that machine's catalog (OmpModelPicker).
       s.expect(HtmlLocator.role("combobox", { name: "Model" })).toBeAbsent()
       s.childEmit(OmpModelPicker, "omp-model", OmpModelEvents.Chose({ value: "@slow" }))
+      // Each pick is kept as lasso's defaults at once, Create or not.
+      s.emitted(CreatorEvents.Changed({ change: { ompModel: "@slow" } }))
       s.expect(HtmlLocator.role("combobox", { name: "Thinking effort" })).toHaveValue("high")
       // No model profile for omp: it brings its own providers.
       s.expect(HtmlLocator.role("combobox", { name: "Model profile" })).toBeAbsent()
       s.change(HtmlLocator.role("combobox", { name: "Thinking effort" }), "auto")
+      s.emitted(CreatorEvents.Changed({ change: { ompModel: "@slow", ompEffort: "auto" } }))
       // omp's presets on that machine, none picked until one is chosen.
       s.expect(HtmlLocator.role("combobox", { name: "Model preset" })).toHaveValue("")
       s.change(HtmlLocator.role("combobox", { name: "Model preset" }), "cyber")
+      s.emitted(
+        CreatorEvents.Changed({
+          change: { ompModel: "@slow", ompEffort: "auto", ompPreset: "cyber" },
+        }),
+      )
       s.type(field("Prompt (optional)"), "Say hi")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(
@@ -260,6 +269,7 @@ describe("the new-agent dialog", () => {
       // Presets are omp's: Claude Code has none to offer.
       s.expect(HtmlLocator.role("combobox", { name: "Model preset" })).toBeAbsent()
       s.change(HtmlLocator.role("combobox", { name: "Thinking effort" }), "xhigh")
+      s.emitted(CreatorEvents.Changed({ change: { claudeEffort: "xhigh" } }))
       s.type(field("Prompt (optional)"), "Say hi")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(
@@ -533,6 +543,39 @@ describe("a refused Create", () => {
       const s = yield* HtmlScene.make(Creator, { ...props, refused: "lasso did not answer" })
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
       s.expect(Locator.text("Could not start it: lasso did not answer")).toExist()
+    }),
+  )
+
+  it.effect("a model picked and the dialog closed without a Create is what it opens on next", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      settled(
+        s.resolve(
+          LoadAgentDefaults,
+          CreatorMessage.LoadedDefaults({ defaults: { ...defaults, claudeModel: "opus" } }),
+        ),
+      )
+      s.change(HtmlLocator.role("combobox", { name: "Model" }), "sonnet")
+      s.emitted(CreatorEvents.Changed({ change: { claudeModel: "sonnet" } }))
+      s.click(HtmlLocator.role("button", { name: /Advanced/ })).expectMount(
+        AttachPicker({ machine: "laptop" }),
+      )
+      s.type(field("Extra CLI args"), "--verbose")
+      s.childEmit(Dialog, "creator", { _tag: "RequestedClose", reason: "escape-key" })
+      // Typed fields are kept on close, with every pick before them.
+      s.emitted(
+        CreatorEvents.Changed({ change: { claudeModel: "sonnet", extraArgs: "--verbose" } }),
+        CreatorEvents.Closed(),
+      )
+    }),
+  )
+
+  it.effect("closing before anything was changed keeps lasso's defaults as they are", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      s.childEmit(Dialog, "creator", { _tag: "RequestedClose", reason: "escape-key" })
+      s.emitted(CreatorEvents.Closed())
     }),
   )
 })

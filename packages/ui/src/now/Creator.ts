@@ -26,8 +26,9 @@ import { imagePaths, isImagePath } from "../domain/images.ts"
 // with the branch's prefix and name under Advanced. ⌘Enter creates (and,
 // with "Go to" on, opens it), Esc closes. It starts on lasso's defaults (the kind, project and machine
 // picked last, and each project's base and branch prefix; never a model
-// profile, which always starts at None), which
-// the App saves after each Create: one answer for every browser and agent.
+// profile, which always starts at None). Each pick is saved as lasso's
+// defaults when it is made, and what was typed when the dialog closes, Create
+// or not: one answer for every browser and agent.
 
 export const AgentKind = Schema.Literals(["git", "scratch", "terminal"])
 export type AgentKind = typeof AgentKind.Type
@@ -244,6 +245,8 @@ const CreatorModel = Schema.Struct({
   browser: Schema.String,
   /** What the person set by hand before the defaults came: those stay. */
   touched: Schema.Array(Schema.String),
+  /** What the person changed in this opening (not what a harness switch reset): saved as the defaults. */
+  changed: Schema.Array(Schema.String),
   /** Why the last pasted, dropped or chosen file could not go. */
   pasteNote: Schema.NullOr(Schema.String),
   /** Files on their way to the agent's machine: shown with a spinner, and Create waits for them. */
@@ -336,6 +339,8 @@ export const CreatorMessage = UiSchema.TaggedEnum({
 export const CreatorEvents = UiSchema.TaggedEnum({
   /** The person asked for the other kind: the opener holds the kind, as ⌘O and ⌘⇧O set it too. */
   ChoseKind: { kind: AgentKind },
+  /** What the person changed in this opening, to keep as lasso's defaults. */
+  Changed: { change: client.AgentDefaultsChange },
   Closed: {},
   Created: {
     kind: AgentKind,
@@ -530,6 +535,61 @@ const touch = (model: CreatorModel, ...fields: ReadonlyArray<string>) => [
   ...fields.filter((field) => !model.touched.includes(field)),
 ]
 
+const change = (model: CreatorModel, ...fields: ReadonlyArray<string>) => [
+  ...model.changed,
+  ...fields.filter((field) => !model.changed.includes(field)),
+]
+
+/**
+ * What this opening changed, as a change to lasso's defaults: only those
+ * fields, so a pick made before the defaults came never clears the rest.
+ * Null when nothing was.
+ */
+const changesOf = (
+  model: CreatorModel,
+  kind: AgentKind,
+  core: string,
+): client.AgentDefaultsChange | null => {
+  const has = (field: string) => model.changed.includes(field)
+  const empty = (value: string) => (value === "" ? null : value)
+  const claude = model.harness === "claude"
+  const agent = kind !== "terminal"
+  const git = kind === "git" && model.project !== ""
+  const out: Record<string, unknown> = {
+    ...(has("kind") ? { kind } : {}),
+    ...(has("machine") ? { machine: model.machine === core ? null : model.machine } : {}),
+    ...(agent && has("harness") ? { harness: model.harness } : {}),
+    ...(agent && has("model")
+      ? { [claude ? "claudeModel" : "ompModel"]: empty(model.ompModel.trim()) }
+      : {}),
+    ...(agent && has("effort")
+      ? { [claude ? "claudeEffort" : "ompEffort"]: empty(model.ompEffort) }
+      : {}),
+    ...(agent && has("preset") && model.harness === "omp"
+      ? { ompPreset: empty(model.ompPreset) }
+      : {}),
+    ...(agent && has("extraArgs") && model.harness !== "claude-sdk"
+      ? { extraArgs: empty(model.extraArgs.trim()) }
+      : {}),
+    ...(git && has("project") ? { project: model.project } : {}),
+    ...(git && (has("base") || has("prefix")) ? { for_project: model.project } : {}),
+    ...(git && has("base") ? { base: empty(model.base.trim()) } : {}),
+    ...(git && has("prefix") ? { prefix: empty(model.prefix.trim()) } : {}),
+  }
+  return Object.keys(out).length === 0 ? null : (out as client.AgentDefaultsChange)
+}
+
+/** Hands what this opening changed to the App to save, when it changed anything. */
+const keep = <S extends { emit: (event: typeof CreatorEvents.Type) => S }>(
+  step: S,
+  model: CreatorModel,
+  props: { readonly kind: AgentKind; readonly machines: ReadonlyArray<{ readonly name: string }> },
+  kind: AgentKind = props.kind,
+): S => {
+  const found = changesOf(model, kind, props.machines[0]?.name ?? "")
+  return found === null ? step : step.emit(CreatorEvents.Changed({ change: found }))
+}
+
 /**
  * The new-agent dialog. A modal: focus stays inside, Esc closes, and the
  * browser hands focus back to whatever opened it.
@@ -584,6 +644,7 @@ export const Creator = Html.component({
       problem: null,
       projectDefaults: {},
       touched: [],
+      changed: [],
       pasteNote: null,
       uploading: 0,
       branches: [],
@@ -608,11 +669,17 @@ export const Creator = Html.component({
     return project === "" ? focused : focused.run(LoadBranches.make({ project }))
   },
   update: {
-    Cancelled: ($) => $.emit(CreatorEvents.Closed()),
-    ClickedKind: ($, { kind }) =>
-      $.evolve({ problem: null, touched: touch($.model, "kind") }).emit(
-        CreatorEvents.ChoseKind({ kind }),
-      ),
+    // Closing keeps what was changed, typed fields too, as a Create would.
+    Cancelled: ($) => keep($.set($.model), $.model, $.props).emit(CreatorEvents.Closed()),
+    ClickedKind: ($, { kind }) => {
+      const model = {
+        ...$.model,
+        problem: null,
+        touched: touch($.model, "kind"),
+        changed: change($.model, "kind"),
+      }
+      return keep($.set(model).emit(CreatorEvents.ChoseKind({ kind })), model, $.props, kind)
+    },
     LoadedBrowsers: ($, { browsers }) =>
       $.evolve({
         browsers: [...browsers],
@@ -748,6 +815,7 @@ export const Creator = Html.component({
             filter: "",
             problem: null,
             touched: touch($.model, "project"),
+            changed: change($.model, "project"),
           }).run(LoadBranches.make({ project: typed }))
         : $.evolve({ picking: false, filter: "" })
     },
@@ -779,6 +847,7 @@ export const Creator = Html.component({
                 filter: "",
                 problem: null,
                 touched: touch($.model, "project"),
+                changed: change($.model, "project"),
               })
                 .run(LoadBranches.make({ project: choice.path }))
                 .run(HtmlCommand.focus(Prompt, () => Component.noop))
@@ -800,22 +869,35 @@ export const Creator = Html.component({
             filter: "",
             problem: null,
             touched: touch($.model, "project"),
+            changed: change($.model, "project"),
           })
             .run(LoadBranches.make({ project: path }))
             .run(HtmlCommand.focus(Prompt, () => Component.noop)),
-    PickedBase: ($, { value }) => $.evolve({ base: value }),
+    PickedBase: ($, { value }) => $.evolve({ base: value, changed: change($.model, "base") }),
     ToggledWorktree: ($, { on }) => $.evolve({ worktree: on }),
-    PickedMachine: ($, { value }) =>
-      $.evolve({ machine: value, touched: touch($.model, "machine") }).run(
-        LoadHarnesses.make({ machine: value === ($.props.machines[0]?.name ?? "") ? "" : value }),
-      ),
+    PickedMachine: ($, { value }) => {
+      const model = {
+        ...$.model,
+        machine: value,
+        touched: touch($.model, "machine"),
+        changed: change($.model, "machine"),
+      }
+      return keep(
+        $.set(model).run(
+          LoadHarnesses.make({ machine: value === ($.props.machines[0]?.name ?? "") ? "" : value }),
+        ),
+        model,
+        $.props,
+      )
+    },
     PickedProfile: ($, { value }) =>
       $.evolve({ profile: value, touched: touch($.model, "profile") }),
     // Models and efforts are each harness's own (claude's "opus" means nothing to omp):
     // a switch goes back to the new one's default rather than carry a value over.
-    PickedHarness: ($, { value }) =>
-      $.evolve({
-        harness: value === "omp" || value === "claude-sdk" ? value : "claude",
+    PickedHarness: ($, { value }) => {
+      const model: CreatorModel = {
+        ...$.model,
+        harness: value === "omp" || value === "claude-sdk" ? value : ("claude" as const),
         ompModel: "",
         otherModel: false,
         ompEffort: "",
@@ -826,19 +908,52 @@ export const Creator = Html.component({
             : "",
         extraArgs: "",
         touched: touch($.model, "harness", "ompModel", "ompEffort", "ompPreset", "extraArgs"),
-      }),
+        // The new harness's own model and effort stay remembered: a switch resets them, not their defaults.
+        changed: [
+          ...$.model.changed.filter(
+            (field) => !["model", "effort", "preset", "extraArgs"].includes(field),
+          ),
+          ...($.model.changed.includes("harness") ? [] : ["harness"]),
+        ],
+      }
+      return keep($.set(model), model, $.props)
+    },
+    // Typed: saved when the dialog closes, not at every key.
     UpdatedOmpModel: ($, { value }) =>
-      $.evolve({ ompModel: value, touched: touch($.model, "ompModel") }),
-    PickedModel: ($, { value, other }) =>
       $.evolve({
+        ompModel: value,
+        touched: touch($.model, "ompModel"),
+        changed: change($.model, "model"),
+      }),
+    PickedModel: ($, { value, other }) => {
+      const model = {
+        ...$.model,
         ompModel: other ? "" : value,
         otherModel: other,
         touched: touch($.model, "ompModel"),
-      }),
-    PickedOmpEffort: ($, { value }) =>
-      $.evolve({ ompEffort: value, touched: touch($.model, "ompEffort") }),
-    PickedOmpPreset: ($, { value }) =>
-      $.evolve({ ompPreset: value, touched: touch($.model, "ompPreset") }),
+        changed: change($.model, "model"),
+      }
+      // "Other…" waits for the id typed into it, saved when the dialog closes.
+      return other ? $.set(model) : keep($.set(model), model, $.props)
+    },
+    PickedOmpEffort: ($, { value }) => {
+      const model = {
+        ...$.model,
+        ompEffort: value,
+        touched: touch($.model, "ompEffort"),
+        changed: change($.model, "effort"),
+      }
+      return keep($.set(model), model, $.props)
+    },
+    PickedOmpPreset: ($, { value }) => {
+      const model = {
+        ...$.model,
+        ompPreset: value,
+        touched: touch($.model, "ompPreset"),
+        changed: change($.model, "preset"),
+      }
+      return keep($.set(model), model, $.props)
+    },
     LoadedHarnesses: ($, { machine, models, aliases, efforts, presets }) => {
       const asked = $.model.machine === ($.props.machines[0]?.name ?? "") ? "" : $.model.machine
       return machine !== asked
@@ -865,7 +980,11 @@ export const Creator = Html.component({
             HtmlCommand.focus(Prompt, () => Component.noop),
           ),
     UpdatedExtraArgs: ($, { value }) =>
-      $.evolve({ extraArgs: value, touched: touch($.model, "extraArgs") }),
+      $.evolve({
+        extraArgs: value,
+        touched: touch($.model, "extraArgs"),
+        changed: change($.model, "extraArgs"),
+      }),
     Attached: ($, { state, text }) =>
       state === "sending"
         ? $.evolve({ uploading: (n) => n + 1, pasteNote: null })
@@ -885,7 +1004,8 @@ export const Creator = Html.component({
             }),
     RemovedAttachment: ($, { path }) =>
       $.evolve({ attachments: $.model.attachments.filter((one) => one !== path) }),
-    UpdatedPrefix: ($, { value }) => $.evolve({ prefix: value }),
+    UpdatedPrefix: ($, { value }) =>
+      $.evolve({ prefix: value, changed: change($.model, "prefix") }),
     UpdatedBranch: ($, { value }) => $.evolve({ branch: value.replace(/\s+/g, "-") }),
     UpdatedCommand: ($, { value }) => $.evolve({ command: value }),
     UpdatedName: ($, { value }) => $.evolve({ name: value }),
