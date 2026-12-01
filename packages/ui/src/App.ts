@@ -65,6 +65,7 @@ import {
   UnqueueFromTerminal,
   MarkSeen,
   RenameParked,
+  ChangeThread,
   RenameTerminal,
   ParkTerminal,
   ReadThemeFile,
@@ -681,6 +682,20 @@ const menuItemsOf = (
       items: [
         { id: "beside", label: "Split right", danger: false, icon: "beside" },
         { id: "below", label: "Split down", danger: false, icon: "below" },
+      ],
+    }
+  }
+  if (kind === "thread") {
+    // Now's thread row: the same menu as the row in its bot's Threads.
+    const thread = model.world.threads.find((one) => one.id === id)
+    if (!thread) return { label: id, items: [] }
+    return {
+      label: titleOfThread(thread),
+      items: [
+        { id: "open", label: "Open", danger: false },
+        { id: "rename", label: "Rename…", danger: false },
+        { id: "name", label: "Name with AI", danger: false },
+        { id: "archive", label: "Archive", danger: false, apart: true },
       ],
     }
   }
@@ -1493,6 +1508,25 @@ export const App = Html.component({
             }),
           )
         }
+        if (kind === "thread") {
+          const thread = world.threads.find((one) => one.id === id)
+          if (!thread) return $.set(model)
+          if (message.id === "open") return $.set(model).run(go(threadRoute(thread.bot, thread.id)))
+          if (message.id === "rename")
+            return $.set({ ...model, renaming: { id: `thread:${thread.id}`, draft: thread.title } })
+          // Archived at once, as in the bot's Threads: it leaves Now's list.
+          if (message.id === "archive")
+            return $.set(
+              withWorld({
+                threads: world.threads.map((one) =>
+                  one.id === thread.id ? { ...one, archived: true } : one,
+                ),
+              }),
+            ).run(ChangeThread.make({ id: thread.id, change: "archive", title: "" }))
+          return message.id === "name"
+            ? $.set(model).run(ChangeThread.make({ id: thread.id, change: "name", title: "" }))
+            : $.set(model)
+        }
         if (kind === "parked") {
           const parked = world.parked.find((one) => String(one.id) === id)
           if (!parked) return $.set(model)
@@ -1557,6 +1591,15 @@ export const App = Html.component({
         return $.set({ ...model, renaming: null })
       case "SubmittedRename": {
         const renaming = model.renaming
+        if (renaming?.id.startsWith("thread:")) {
+          return $.set({ ...model, renaming: null }).run(
+            ChangeThread.make({
+              id: renaming.id.slice("thread:".length),
+              change: "rename",
+              title: renaming.draft.trim(),
+            }),
+          )
+        }
         if (renaming?.id.startsWith("parked:")) {
           const title = renaming.draft.trim()
           if (title === "") return $.set({ ...model, renaming: null })
@@ -3652,6 +3695,16 @@ export const App = Html.component({
               return parked ? parkedTerminal(parked) : undefined
             })()
           : agentById(world, model.renaming.id)
+    // A thread renamed from Now's row menu: the same dialog, named by its title.
+    const renamingThread = model.renaming?.id.startsWith("thread:")
+      ? world.threads.find((one) => `thread:${one.id}` === model.renaming?.id)
+      : undefined
+    const renamingTitle =
+      renamingThread !== undefined
+        ? titleOfThread(renamingThread)
+        : renaming === undefined
+          ? undefined
+          : titleOf(renaming)
     const deleting =
       model.deletingBot === null
         ? undefined
@@ -3976,7 +4029,7 @@ export const App = Html.component({
         }),
         Modal(h, {
           key: "rename",
-          open: renaming !== undefined && model.renaming?.inline !== true,
+          open: renamingTitle !== undefined && model.renaming?.inline !== true,
           onClose: AppMessage.CancelledRename(),
           popupClass: "rename w-field p-6",
           content: (dialog) =>
@@ -3986,7 +4039,7 @@ export const App = Html.component({
               .children(
                 dialog
                   .title(h.h2.class("text-18 font-medium text-strong wrap-anywhere"))
-                  .children(`Rename ${renaming === undefined ? "" : titleOf(renaming)}`),
+                  .children(`Rename ${renamingTitle ?? ""}`),
                 dialog
                   .initialFocus(
                     h.input.class(
@@ -3995,12 +4048,16 @@ export const App = Html.component({
                   )
                   .attr("type", "text")
                   .attr("aria-label", "Title")
-                  .attr("maxlength", "80")
+                  .attr("maxlength", renamingThread !== undefined ? "120" : "80")
                   .attr("value", model.renaming?.draft ?? "")
                   .on("input", ({ value }) => AppMessage.TypedRename({ text: value })),
                 h.p
                   .class("text-12 text-muted")
-                  .children("Leave it empty to show the title its program sets."),
+                  .children(
+                    renamingThread !== undefined
+                      ? "Leave it empty to leave it untitled."
+                      : "Leave it empty to show the title its program sets.",
+                  ),
                 h.div
                   .class("flex flex-wrap gap-2")
                   .children(

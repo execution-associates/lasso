@@ -29,7 +29,7 @@ const ANY_ASK = /^[A-Za-z0-9_-]{1,64}$/
  */
 export function paneAsks(listed: unknown): PaneAsk[] {
   if (!Array.isArray(listed)) return []
-  const out: Array<PaneAsk & { readonly at: number }> = []
+  const out: Array<{ readonly ask: PaneAsk; readonly at: number }> = []
   for (const one of listed as ReadonlyArray<Record<string, unknown> | null>) {
     if (!one || typeof one.id !== "string" || !ANY_ASK.test(one.id)) continue
     if (typeof one.question !== "string") continue
@@ -38,18 +38,20 @@ export function paneAsks(listed: unknown): PaneAsk[] {
         typeof o?.id === "string" && typeof o?.label === "string",
     )
     out.push({
-      id: one.id,
-      question: one.question,
-      ...(typeof one.why === "string" && one.why !== "" ? { why: one.why } : {}),
-      options: options.map((o) => ({ id: o.id, label: o.label })),
-      allowOther: one.allow_other === true,
-      blocking: one.blocking === true,
+      ask: {
+        id: one.id,
+        question: one.question,
+        ...(typeof one.why === "string" && one.why !== "" ? { why: one.why } : {}),
+        options: options.map((o) => ({ id: o.id, label: o.label })),
+        allowOther: one.allow_other === true,
+        blocking: one.blocking === true,
+      },
       at: typeof one.created_at === "string" ? Date.parse(one.created_at) : Number.NaN,
     })
   }
   const time = (at: number) => (Number.isNaN(at) ? Number.NEGATIVE_INFINITY : at)
   // Array.prototype.sort is stable: equal times, and asks without one, keep lasso's order.
-  return out.sort((a, b) => time(b.at) - time(a.at) || 0).map(({ at: _, ...ask }) => ask)
+  return out.sort((a, b) => time(b.at) - time(a.at) || 0).map(({ ask }) => ask)
 }
 
 /** Where the person's answer or dismissal of an ask goes: lasso's own, or chat's for a bot's. */
