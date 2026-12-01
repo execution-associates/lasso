@@ -220,6 +220,10 @@ export const AppModel = Schema.Struct({
     last: Schema.Boolean,
     /** The picks of the Create on its way, saved as lasso's defaults once it starts. */
     picks: Schema.NullOr(AgentDefaultsChange),
+    /** The Create on its way had "Go to" off: the dialog stays open for the next one. */
+    stay: Schema.Boolean,
+    /** How many started from this opening with "Go to" off. */
+    made: Schema.Number,
   }),
   /** The kind the new-agent dialog was last created as, for ⌘N's "last". */
   lastKind: Schema.NullOr(Schema.Literals(["git", "scratch", "terminal"])),

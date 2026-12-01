@@ -542,6 +542,7 @@ const replies = new ReplyInbox(store, async (machine, argv) => {
 })
 const deps: ApiDeps = {
   replies,
+  asks: agentAsks,
   fleet: () => fleet.snapshot(),
   call,
   runProgram,

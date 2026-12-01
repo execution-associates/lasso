@@ -297,12 +297,24 @@ export const AgentView = (
         typeof model.remote[terminal.address] === "string" &&
           !folded.includes("remote") &&
           RemoteLink(h, model.remote[terminal.address]!),
+        // Archive is how an agent ends; Close, which keeps nothing to resume, is its right click.
         parkable(terminal) &&
           !folded.includes("park") &&
-          Button(h, { kind: "icon", icon: "park", hook: "agent-park", ariaLabel: "Park" })
-            .attr("title", "Mark done: end its terminal, keep its conversation to resume later")
-            .on("click", AppMessage.ChoseMenu({ target: `agent:${id}`, id: "park" })),
-        !folded.includes("close") &&
+          Button(h, { kind: "icon", icon: "park", hook: "agent-park", ariaLabel: "Archive" })
+            .attr(
+              "title",
+              "Archive: end its terminal, keep its conversation to resume later · right-click to close",
+            )
+            .on("click", AppMessage.ChoseMenu({ target: `agent:${id}`, id: "park" }))
+            .on(
+              "contextmenu",
+              ({ x, y }) => AppMessage.OpenedMenu({ target: `park:${id}`, x, y }),
+              {
+                preventDefault: true,
+              },
+            ),
+        !parkable(terminal) &&
+          !folded.includes("close") &&
           Button(h, { kind: "icon", icon: "close-agent", hook: "agent-close", ariaLabel: "Close" })
             .attr("title", "Close")
             .on("click", AppMessage.ChoseMenu({ target: `agent:${id}`, id: "close" })),

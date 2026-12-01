@@ -242,10 +242,20 @@ describe("the app on screen", () => {
         // The rail's row has its own ⋯; the header adds none while its icons fit.
         s.expect(HtmlLocator.role("button", { name: "More for Login fix" }))
           .toHaveCount(1)
-          .expect(HtmlLocator.role("button", { name: "Close" }))
+          // Archive ends an agent; Close is only on its right click.
+          .expect(HtmlLocator.role("button", { name: "Archive" }))
           .toExist()
+          .expect(HtmlLocator.role("button", { name: "Close" }))
+          .toBeAbsent()
           .expect(HtmlLocator.role("button", { name: "Split" }))
           .toExist()
+        s.fire(HtmlLocator.role("button", { name: "Archive" }), "contextmenu", {
+          clientX: 10,
+          clientY: 20,
+        })
+        s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "close" }))
+        s.expect(HtmlLocator.role("heading", { name: "Close Login fix?" })).toExist()
+        s.childEmit(Dialog, "confirm", { _tag: "RequestedClose", reason: "escape-key" })
         s.fire(HtmlLocator.role("heading", { name: "Login fix" }), "dblclick").expectMount(
           FocusAndSelect(),
         )

@@ -510,3 +510,20 @@ test("lasso-ask's form keeps --option and --option-url in the order given", asyn
     { id: "not-now", label: "Not now" },
   ])
 })
+
+test("closing or archiving an agent takes back its open asks, and only its own", async () => {
+  const { asks, call, agent } = setup()
+  const mine = await call("POST", "/api/agent-asks/mine", { question: "Ship it?" }, agent)
+  const answered = await call("POST", "/api/agent-asks/mine", { question: "Which?" }, agent)
+  await call("POST", `/api/agent-asks/${answered.body.ask_id}/answer`, { other: "that one" })
+  const other = await call(
+    "POST",
+    "/api/agent-asks/mine",
+    { question: "Theirs" },
+    { "x-lasso-terminal": "t8" },
+  )
+  expect(asks.withdrawTerminal("t7")).toBe(1)
+  expect(asks.get(mine.body.ask_id).state).toBe("withdrawn")
+  expect(asks.get(answered.body.ask_id).state).toBe("answered")
+  expect(asks.openForInbox().map((one) => one.id)).toEqual([other.body.ask_id])
+})

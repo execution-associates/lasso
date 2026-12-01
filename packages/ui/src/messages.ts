@@ -275,6 +275,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     named: Schema.Boolean,
     extraArgs: Schema.String,
     attachments: Schema.Array(Schema.String),
+    openAfter: Schema.Boolean,
   },
   Started: { address: Schema.NullOr(Schema.String), title: Schema.String, open: Schema.Boolean },
   FailedStart: { reason: Schema.String },

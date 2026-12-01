@@ -186,7 +186,12 @@ describe("finding lasso", () => {
   test("nothing set: one question to the loopback at session start, and a lasso there gives the session open_file and the asks' note", async ($, on) => {
     const w = world(on)
     await start($)
-    expect(paths(w.sent)).toEqual([`GET ${LOOPBACK}/api/agent-asks/mine`])
+    await settle()
+    // The probe, then the open asks the band shows.
+    expect(paths(w.sent)).toEqual([
+      `GET ${LOOPBACK}/api/agent-asks/mine`,
+      `GET ${LOOPBACK}/api/agent-asks/mine/open`,
+    ])
     expect(w.connects).toEqual([])
     expect(w.registered).toEqual(["open_file"])
     const composed = await $.prompt.compose({
@@ -203,10 +208,12 @@ describe("finding lasso", () => {
   test("LASSO_URL is the lasso that started the session: no probe", async ($, on) => {
     const w = world(on, { env: { LASSO_URL: "http://127.0.0.1:9999/", HC_TERMINAL_ID: "t7" } })
     await start($)
-    expect(w.sent).toEqual([])
+    await settle()
+    // No probe: only the open asks the band shows.
+    expect(paths(w.sent)).toEqual(["GET http://127.0.0.1:9999/api/agent-asks/mine/open"])
     await ask($)
-    expect(w.sent[0]?.url).toBe("http://127.0.0.1:9999/api/agent-asks/mine")
-    expect(w.sent[0]?.headers["x-lasso-terminal"]).toBe("t7")
+    expect(w.sent[1]?.url).toBe("http://127.0.0.1:9999/api/agent-asks/mine")
+    expect(w.sent[1]?.headers["x-lasso-terminal"]).toBe("t7")
   })
 
   test("no lasso here: no tool, no note, and the connector is not touched until a dialog comes up", async ($, on) => {
