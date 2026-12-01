@@ -324,7 +324,8 @@ const CountsHead = (
     )
 
 /**
- * What needs the person. Two columns from lg up; in one column the cards sit
+ * What needs the person. Two columns from lg up, the two cards of a row as
+ * tall as each other with their answers at the foot; in one column the cards sit
  * on a looping carousel, as the Inbox's do, each as tall as the tallest so
  * what follows stays put as they turn: a swipe, a trackpad's two-finger
  * swipe or the arrows at the foot move one card, and back from the first is
@@ -354,7 +355,7 @@ const Cards = (
             focus,
             refs: true,
             hideOthers: false,
-            stripClass: "cards-strip max-lg:-ml-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-3",
+            stripClass: "cards-strip max-lg:-ml-3 lg:grid lg:grid-cols-2 lg:gap-3",
             slideClass: "cards-slide max-lg:pl-3",
           }),
         ),

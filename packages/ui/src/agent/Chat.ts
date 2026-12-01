@@ -26,6 +26,7 @@ import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { Prose } from "../ui/Prose.ts"
 import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
+import { Orb } from "../ui/Orb.ts"
 
 // An agent's session as a chat, after Orca's terminal-backed chat: the
 // session is still Claude Code's TUI in a herdr-core terminal; this view is
@@ -438,7 +439,6 @@ export const chatInput = (id: string) => {
 const preClass =
   "chat-pre mt-px overflow-y-auto border border-line bg-fill px-3 py-2 font-mono text-12 whitespace-pre-wrap wrap-anywhere"
 /** One of the three working dots. */
-const dotClass = "size-1 animate-pulse bg-working"
 
 /** A diff's lines as a table: each row tinted by its kind, its gutter saying + or − so hue is never the only cue. */
 export const DiffTable = (h: Html.H<AppMessage>, diff: string, minus: string) =>
@@ -1218,25 +1218,21 @@ export const ChatView = (
                     .class("chat-working mt-2 flex flex-wrap items-center gap-3 text-13 text-ink")
                     .attr("role", "status")
                     .children(
-                      h.span
-                        .class("typing-dots inline-flex gap-1")
-                        .attr("aria-hidden", "true")
-                        .children(
-                          h.span.class(dotClass),
-                          h.span.class(dotClass),
-                          h.span.class(dotClass),
-                        ),
+                      Orb(h),
                       h.span
                         .class("chat-working-text min-w-0")
                         .children(terminal.status?.msg ?? "Working"),
                       h.span
                         .class("mono muted font-mono text-12 text-muted")
                         .children(elapsed(model.now - (terminal.statusMs ?? model.now))),
-                      Button(h, { kind: "link", hook: "link-button", label: "Terminal" }).on(
-                        "click",
-                        AppMessage.ToggledAgentView({ id, view: "terminal" }),
-                      ),
-                      h.span.class("muted small text-12 text-muted").children("Esc interrupts"),
+                      // A phone shows no terminal and has no Esc: neither is offered there.
+                      !model.narrow &&
+                        Button(h, { kind: "link", hook: "link-button", label: "Terminal" }).on(
+                          "click",
+                          AppMessage.ToggledAgentView({ id, view: "terminal" }),
+                        ),
+                      !model.narrow &&
+                        h.span.class("muted small text-12 text-muted").children("Esc interrupts"),
                     )
                 : false,
             ),

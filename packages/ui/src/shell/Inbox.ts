@@ -18,7 +18,6 @@ import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, inboxFilterOf } from "../model.ts"
 import { CardStrip, waitingKey } from "../now/Cards.ts"
-import { Badge } from "../ui/Badge.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { Kicker } from "../ui/Kicker.ts"
 import { Loading } from "../ui/Loading.ts"
@@ -74,8 +73,12 @@ export const InboxCarousel = carousel("InboxCarousel")
 /** Now's cards: a carousel while they stand in one column, a grid of two from lg up. */
 export const NowCarousel = carousel("NowCarousel", "(min-width: 1200px)")
 
-/** The footer's tray: the Inbox's door, with how many things wait. */
-/** The tray's Inbox button; hovering it says ⌥J opens the Inbox too. */
+/**
+ * The Inbox's door, in the rail and the narrow footer. No count beside it (the
+ * header's badge by Now has that): its icon turns the accent while anything
+ * waits, the colour of Now's badge, and its
+ * strokes thicken (app.css, `.inbox-full`). Hovering it says ⌥J opens the Inbox too.
+ */
 export const InboxButton = (
   h: Html.H<AppMessage>,
   count: number,
@@ -90,10 +93,11 @@ export const InboxButton = (
     trigger: (tooltip) =>
       tooltip
         .trigger(
+          // The quiet button's shape without its muted colour, which would
+          // fight the accent: the icon is the Now badge's colour while anything waits.
           h.button.class(
-            "inbox-button relative gap-1 normal-case tracking-normal",
-            buttonClass("quiet"),
-            count > 0 ? "text-strong" : "text-muted",
+            "inbox-button relative inline-flex h-control flex-none cursor-pointer items-center justify-center border border-transparent px-2",
+            count > 0 ? "inbox-full text-accent hover:text-strong" : "text-muted hover:text-strong",
           ),
         )
         .attr("type", "button")
@@ -103,10 +107,7 @@ export const InboxButton = (
         )
         .attr("aria-keyshortcuts", "Alt+J")
         .on("click", AppMessage.OpenedInbox())
-        .children(
-          Icon(h, "inbox"),
-          count > 0 ? Badge(h, String(count), "accent", "inbox-count") : false,
-        ),
+        .children(Icon(h, "inbox")),
     content: ["Inbox · ", h.kbd.children("⌥J")],
   })
 

@@ -4,8 +4,8 @@
 # checkout's sandbox name set.
 
 [tasks.install]
-description = "Install dependencies in the sandbox"
-run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bun install"
+description = "Install dependencies in the sandbox, and what the layout check needs (hc, headless Chrome)"
+run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bun install && scripts/sandbox-layout.sh"
 
 [tasks.dev]
 description = "The UI with hot reload over HTTPS on the tailnet (tailscale serve), talking to the lasso on 127.0.0.1:8390 (LASSO_DEV_BACKEND=<port> for another); `-- --server` also runs this checkout's server with hot reload"

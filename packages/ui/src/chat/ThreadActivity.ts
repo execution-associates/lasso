@@ -6,6 +6,7 @@ import { ChatEvent } from "../domain/transcript.ts"
 import { toolLabel, type Turn, workLine } from "../domain/turns.ts"
 import { Icon } from "../icons.ts"
 import { Button } from "../ui/Button.ts"
+import { Orb } from "../ui/Orb.ts"
 
 // A bot's live activity at the foot of a thread: the agent Chat's working
 // line (pulsing dots, "Working 3m 33s · ran 2 commands"), the step it is on,
@@ -50,15 +51,14 @@ const ThreadActivityModel = Schema.Struct({
   confirming: Schema.Boolean,
 })
 
-const dotClass = "size-1 animate-pulse bg-working"
-
+/** Work under way is the orb; held (waiting, stalled, busy elsewhere) is three still dots. */
 const Dots = <M>(h: Html.H<M>, still = false) =>
-  h.span
-    .class("typing-dots inline-flex flex-none gap-1")
-    .attr("aria-hidden", "true")
-    .children(
-      [0, 1, 2].map((at) => h.span.key(String(at)).class(still ? "size-1 bg-warn" : dotClass)),
-    )
+  still
+    ? h.span
+        .class("typing-dots inline-flex flex-none gap-1")
+        .attr("aria-hidden", "true")
+        .children([0, 1, 2].map((at) => h.span.key(String(at)).class("size-1 bg-warn")))
+    : Orb(h)
 
 /** A tool call as the agent Chat's row draws it: its glyph, the verb by state, its target, quieter context. */
 const ToolRow = <M>(h: Html.H<M>, event: ChatEvent, key: string) => {
