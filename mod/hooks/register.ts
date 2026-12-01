@@ -284,7 +284,7 @@ async function openAsksPane($: EngineInterface): Promise<boolean> {
 }
 
 /**
- * The band above the prompt: the first open ask, answered on the digits while
+ * The band above the prompt: the newest open ask, answered on the digits while
  * the turn goes on. It yields to a survey, and to the pane while that is open.
  */
 async function onAsksBand($: EngineInterface, e: any, next: any) {

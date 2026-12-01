@@ -235,6 +235,32 @@ describe("the band above the prompt", () => {
     await ui.unmount()
   })
 
+  test("a newer ask replaces the one in the band as soon as it is filed", async ($, on) => {
+    const open: any[] = [{ ...AGENT_ASK, created_at: "2026-12-01T10:00:00.000Z" }]
+    world(on, open)
+    await start($)
+    await settle()
+    let ui = await $.ui.mount(BAND)
+    expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeDefined()
+    await ui.unmount()
+    // Lasso lists oldest first; the newer ask still takes the band, and its digits.
+    open.push({
+      ...AGENT_ASK,
+      id: "aask_two",
+      question: "Merge it?",
+      blocking: false,
+      created_at: "2026-12-01T10:05:00.000Z",
+    })
+    await $.tool.run({ tool: "ask_user", question: "Merge it?" })
+    await settle()
+    ui = await $.ui.mount(BAND)
+    expect(await ui.find({ type: "Text", text: /Merge it/ })).toBeDefined()
+    expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeUndefined()
+    expect((await ui.find({ key: "band:aask_two:choose:yes" }))?.props?.hotkey).toBe("1")
+    expect(await ui.find({ key: "band:more" })).toBeDefined()
+    await ui.unmount()
+  })
+
   test("own words open a focused box headed with that ask, and its Enter answers that ask", async ($, on) => {
     const w = world(on, [{ ...AGENT_ASK }, { ...AGENT_ASK, id: "aask_two", question: "Other?" }])
     await start($)
@@ -316,6 +342,17 @@ describe("the pane's pure parts", () => {
       },
     ])
     expect(paneAsks("no")).toEqual([])
+    // Newest first, whoever asked; an ask without a time goes after, in lasso's order.
+    expect(
+      paneAsks([
+        { ...AGENT_ASK, created_at: "2026-12-01T10:00:00.000Z" },
+        { ...AGENT_ASK, id: "aask_late", created_at: "2026-12-01T10:09:00.000Z" },
+        { ...BOT_ASK, created_at: "2026-12-01T10:05:00.000Z" },
+        { ...BOT_ASK, id: "ask_8" },
+        { ...BOT_ASK, id: "ask_9" },
+      ]).map((one) => one.id),
+    ).toEqual(["aask_late", "ask_7", "aask_one", "ask_8", "ask_9"])
+
     expect(askRoute("aask_one", "drop")).toBe("/api/agent-asks/aask_one/drop")
     expect(askRoute("ask_7", "answer")).toBe("/api/chat/v1/asks/ask_7/answer")
     expect(asksLine(1, true)).toBe("1 open ask, in the Asks pane.")
