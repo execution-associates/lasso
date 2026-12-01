@@ -16,6 +16,7 @@ import {
   ASKS_PANE,
   askRoute,
   asksLine,
+  bandRows,
   drawAsks,
   drawBand,
   drawWords,
@@ -209,6 +210,8 @@ let asksError = ""
 let wordsFor: string | null = null
 /** Whether the pane is open: the band then leaves the asks to it. */
 let asksShown = false
+/** The name the band asks this plugin's row by (`e.plugin`), once it has drawn one. */
+let bandPlugin: string | null = null
 
 /** Lists this session's open asks again and redraws the pane. */
 async function reloadAsks($: EngineInterface): Promise<void> {
@@ -289,6 +292,7 @@ async function openAsksPane($: EngineInterface): Promise<boolean> {
  */
 async function onAsksBand($: EngineInterface, e: any, next: any) {
   if (!local || asksShown || e.props?.hasSurvey || shownAsks.length === 0) return next(e)
+  if (typeof e.plugin === "string") bandPlugin = e.plugin
   return drawBand(
     $.ui.resolve(e),
     { asks: shownAsks, error: asksError },
@@ -299,6 +303,14 @@ async function onAsksBand($: EngineInterface, e: any, next: any) {
       more: () => openAsksPane($),
     },
   ) as any
+}
+
+/** A "Heads up" note in the band goes first: the ask's row steps aside until it closes. */
+async function onBandRows(_$: EngineInterface, e: any, next: any) {
+  const rows = e.props?.rows
+  if (!Array.isArray(rows)) return next(e)
+  const kept = bandRows(rows, bandPlugin)
+  return kept === rows ? next(e) : next({ ...e, props: { ...e.props, rows: kept } })
 }
 
 /** Opens the own-words box for one ask, focused, so what the person types is its answer. */
@@ -874,6 +886,7 @@ export const register: Register = (on) => {
   on("command.run", { command: ASKS_COMMAND }, onAsksCommand)
   on("ui.render", { component: "Pane", requestId: ASKS_PANE }, onAsksPane)
   on("ui.render", { component: "AbovePrompt" }, onAsksBand)
+  on("ui.render", { component: "AbovePromptList" }, onBandRows)
   on("ui.render", { component: "Pane", requestId: WORDS_PANE }, onWordsPane)
   on("prompt.submit", onPromptSubmit)
   on("turn.complete", onTurnComplete)
