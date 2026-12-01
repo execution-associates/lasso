@@ -160,6 +160,15 @@ export const shells = (world: Fleetish): ReadonlyArray<Terminal> => agents(world
 
 /** Any live terminal that is not a bot's, children included, by its id. */
 /** By its id in URLs, or by its address in that form, the one a just-created agent is known by. */
+/** The agent or bot terminal a split hangs from, by its page's id: never a child itself. */
+export const splitHostById = (world: Fleetish, id: string): Terminal | undefined =>
+  world.terminals.find(
+    (terminal) =>
+      terminal.live &&
+      parentOf(terminal) === undefined &&
+      (idOf(terminal) === id || terminal.address.replaceAll("/", "~") === id),
+  )
+
 export const agentById = (world: Fleetish, id: string): Terminal | undefined =>
   world.terminals.find(
     (terminal) =>

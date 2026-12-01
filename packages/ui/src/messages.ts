@@ -49,6 +49,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   TypedRename: { text: Schema.String },
   SubmittedRename: {},
   CancelledRename: {},
+  /** A rename field's AI button: the naming model titles what is being renamed instead. */
+  NamedWithAi: {},
   /** A parked agent took its new title: read the list again. */
   RenamedParked: {},
   TickedNotice: { n: Schema.Number },

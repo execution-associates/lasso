@@ -467,6 +467,33 @@ export const RenameParked = Command.make(
     }),
 )
 
+/** The rename field's AI button: the naming model titles a running agent or terminal. */
+export const NameTerminal = Command.make(
+  "app/NameTerminal",
+  { args: { terminal: Schema.String } },
+  ({ terminal }) =>
+    Effect.promise(async () => {
+      const done = await client.nameTerminal(terminal)
+      const title = done.ok ? (done.value as { readonly title?: unknown }).title : undefined
+      return done.ok
+        ? AppMessage.Noticed({ text: typeof title === "string" ? `Named ${title}` : "Named" })
+        : AppMessage.Noticed({ text: `Could not name it: ${done.reason}` })
+    }),
+)
+
+/** The same for a done agent, from the conversation lasso kept. */
+export const NameParked = Command.make(
+  "app/NameParked",
+  { args: { id: Schema.Number } },
+  ({ id }) =>
+    Effect.promise(async () => {
+      const done = await client.nameParked(id)
+      return done.ok
+        ? AppMessage.RenamedParked()
+        : AppMessage.Noticed({ text: `Could not name it: ${done.reason}` })
+    }),
+)
+
 export const RenameTerminal = Command.make(
   "app/RenameTerminal",
   { args: { terminal: Schema.String, title: Schema.String } },

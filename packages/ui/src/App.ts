@@ -24,7 +24,8 @@ import { Effect, Schedule, Schema, Stream } from "effect"
 import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
 import { AgentView } from "./agent/Agent.ts"
-import { clampSplit, splitBox, splitDefault, splitDefaultBelow } from "./agent/Splits.ts"
+import { AgentWork, clampSplit, splitBox, splitDefault, splitDefaultBelow } from "./agent/Splits.ts"
+import { Screen } from "./agent/Screen.ts"
 import { BotPage } from "./bot/Bot.ts"
 import {
   AnswerAsk,
@@ -64,6 +65,8 @@ import {
   SendToTerminal,
   UnqueueFromTerminal,
   MarkSeen,
+  NameParked,
+  NameTerminal,
   RenameParked,
   ChangeThread,
   RenameTerminal,
@@ -94,6 +97,7 @@ import { remembered } from "./storage.ts"
 import { PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
 import {
   agentById,
+  splitHostById,
   botPin,
   pinnedOf,
   endedById,
@@ -145,7 +149,6 @@ import {
   type ThemeDef,
   themeVars,
   wholeDim,
-  xtermTheme,
 } from "./domain/themes.ts"
 import { emptyWorld, type World } from "./domain/world.ts"
 import { AppMessage } from "./messages.ts"
@@ -212,6 +215,7 @@ import { ThreadActivity } from "./chat/ThreadActivity.ts"
 import { threadActivity } from "./domain/botActivity.ts"
 import { Loading } from "./ui/Loading.ts"
 import { Button, buttonClass, ButtonLink } from "./ui/Button.ts"
+import { NameWithAi } from "./ui/Field.ts"
 
 /** A notice's Open or Undo: an accent text control, 28px. */
 const noticeActionClass =
@@ -695,7 +699,6 @@ const menuItemsOf = (
       items: [
         { id: "open", label: "Open", danger: false },
         { id: "rename", label: "Rename…", danger: false },
-        { id: "name", label: "Name with AI", danger: false },
         { id: "archive", label: "Archive", danger: false, apart: true },
       ],
     }
@@ -1167,7 +1170,7 @@ export const App = Html.component({
 
     /** A shell beside the agent, in its folder: the server starts it as the agent's child. */
     const split = (id: string) => {
-      const parent = agentById(world, id)
+      const parent = splitHostById(world, id)
       if (!parent || parentOf(parent) !== undefined) return $.set({ ...model, menu: null })
       return $.set({ ...model, menu: null }).run(
         StartTerminal.make({
@@ -1495,7 +1498,7 @@ export const App = Html.component({
         if (kind === "split") {
           const orientation = message.id === "beside" ? "beside" : "below"
           const next = arrange(model, id, { orientation })
-          const parent = agentById(world, id)
+          const parent = splitHostById(world, id)
           if (!parent || parentOf(parent) !== undefined) return $.set(next)
           return $.set(next).run(
             StartTerminal.make({
@@ -1524,9 +1527,7 @@ export const App = Html.component({
                 ),
               }),
             ).run(ChangeThread.make({ id: thread.id, change: "archive", title: "" }))
-          return message.id === "name"
-            ? $.set(model).run(ChangeThread.make({ id: thread.id, change: "name", title: "" }))
-            : $.set(model)
+          return $.set(model)
         }
         if (kind === "parked") {
           const parked = world.parked.find((one) => String(one.id) === id)
@@ -1590,6 +1591,23 @@ export const App = Html.component({
         return $.run(LoadParked.make())
       case "CancelledRename":
         return $.set({ ...model, renaming: null })
+      case "NamedWithAi": {
+        const renaming = model.renaming
+        if (!renaming) return model
+        const closed = $.set({ ...model, renaming: null })
+        if (renaming.id.startsWith("thread:"))
+          return closed.run(
+            ChangeThread.make({
+              id: renaming.id.slice("thread:".length),
+              change: "name",
+              title: "",
+            }),
+          )
+        if (renaming.id.startsWith("parked:"))
+          return closed.run(NameParked.make({ id: Number(renaming.id.slice("parked:".length)) }))
+        const terminal = agentById(world, renaming.id)
+        return terminal ? closed.run(NameTerminal.make({ terminal: terminal.address })) : closed
+      }
       case "SubmittedRename": {
         const renaming = model.renaming
         if (renaming?.id.startsWith("thread:")) {
@@ -2884,7 +2902,13 @@ export const App = Html.component({
         return split(message.id)
       case "PressedSplit": {
         const place = placeOf(model.route)
-        return place.kind === "agent" ? split(place.id) : model
+        if (place.kind === "agent") return split(place.id)
+        // A bot's terminal splits the same way; a phone has none to split beside.
+        const terminal =
+          place.kind === "bot" && !model.narrow
+            ? terminalOfBot(world.terminals, place.name)
+            : undefined
+        return terminal ? split(idOf(terminal)) : model
       }
       case "ClosedChild": {
         const child = world.terminals.find((t) => t.address === message.address)
@@ -2919,16 +2943,23 @@ export const App = Html.component({
           : $.set({ ...model, focusedPane: message.address })
       case "PressedExpand": {
         const place = placeOf(model.route)
-        if (place.kind !== "agent" || model.narrow) return model
-        const parent = agentById(world, place.id)
+        if (model.narrow) return model
+        // An agent's page, or a bot's: its terminal is what the split hangs from.
+        const parent =
+          place.kind === "agent"
+            ? agentById(world, place.id)
+            : place.kind === "bot"
+              ? terminalOfBot(world.terminals, place.name)
+              : undefined
         if (!parent) return model
+        const id = idOf(parent)
         const kids = childrenOf(world, parent.address)
         if (kids.length === 0) return model
-        const expanded = model.splits[place.id]?.expanded ?? null
-        if (expanded !== null) return $.set(arrange(model, place.id, { expanded: null }))
+        const expanded = model.splits[id]?.expanded ?? null
+        if (expanded !== null) return $.set(arrange(model, id, { expanded: null }))
         const focused = model.focusedPane
         const target = kids.some((kid) => kid.address === focused) ? focused! : parent.address
-        return $.set(arrange(model, place.id, { expanded: target }))
+        return $.set(arrange(model, id, { expanded: target }))
       }
       case "StartedDrag":
         return $.run(
@@ -3783,6 +3814,8 @@ export const App = Html.component({
                   .class("view ground flex min-h-full flex-col p-6")
                   .children(Loading(h, "Loading the bot…"))
           const session: View.Input<AppMessage, never> = BotSession(h, model, bot.name)
+          const botTerminal = terminalOfBot(world.terminals, bot.name)
+          const splitId = botTerminal ? idOf(botTerminal) : ""
           // Inferring a slotted child's options against the App's whole message type
           // runs past TypeScript's instantiation depth (TS2589); the call itself is sound.
           // @ts-expect-error TS2589
@@ -3817,14 +3850,30 @@ export const App = Html.component({
               sidebarTab: botTabOf(model, botPage(bot.name)),
               now: model.now,
               profiles: Object.keys(world.models?.profiles ?? {}),
-              painting: xtermTheme(theme, model.appearance.text),
+              split: botTerminal
+                ? {
+                    kids: childrenOf(world, botTerminal.address).length,
+                    // Where AgentWork puts them: as chosen, else beside from a laptop up.
+                    beside:
+                      model.splits[splitId]?.orientation === undefined
+                        ? model.atLeast1024
+                        : model.splits[splitId]?.orientation === "beside",
+                  }
+                : null,
             },
             slots: {
               session,
+              // Its terminal, and the shells split from it beside it, as an agent's page draws them.
+              terminal: botTerminal
+                ? AgentWork(h, model, botTerminal, Screen(h, model, botTerminal))
+                : false,
               usage: model.narrow ? UsageStrip(h, model) : false,
               activity: BotThreadActivity(h, model, bot.name, place.thread),
             },
             onEmit: {
+              // The button shows only while it has a terminal, so its id is there.
+              Split: () => AppMessage.ClickedSplit({ id: splitId }),
+              SplitMenu: ({ x, y }) => AppMessage.OpenedMenu({ target: `split:${splitId}`, x, y }),
               OpenedMenu: ({ x, y, folded }) =>
                 AppMessage.OpenedMenu({ target: `${folded ? "botf" : "bot"}:${bot.name}`, x, y }),
               ToggledThreads: () => AppMessage.ToggledThreads(),
@@ -4047,17 +4096,21 @@ export const App = Html.component({
                 dialog
                   .title(h.h2.class("text-18 font-medium text-strong wrap-anywhere"))
                   .children(`Rename ${renamingTitle ?? ""}`),
-                dialog
-                  .initialFocus(
-                    h.input.class(
-                      "rename-input h-control w-full rounded-input border border-input bg-fill px-3 text-14 text-strong hover:border-input-hover",
-                    ),
-                  )
-                  .attr("type", "text")
-                  .attr("aria-label", "Title")
-                  .attr("maxlength", renamingThread !== undefined ? "120" : "80")
-                  .attr("value", model.renaming?.draft ?? "")
-                  .on("input", ({ value }) => AppMessage.TypedRename({ text: value })),
+                h.div.class("relative").children(
+                  dialog
+                    .initialFocus(
+                      h.input.class(
+                        "rename-input h-control w-full rounded-input border border-input bg-fill px-3 text-14 text-strong hover:border-input-hover",
+                        "pr-9",
+                      ),
+                    )
+                    .attr("type", "text")
+                    .attr("aria-label", "Title")
+                    .attr("maxlength", renamingThread !== undefined ? "120" : "80")
+                    .attr("value", model.renaming?.draft ?? "")
+                    .on("input", ({ value }) => AppMessage.TypedRename({ text: value })),
+                  NameWithAi(h, renamingTitle ?? "it").on("click", AppMessage.NamedWithAi()),
+                ),
                 h.p
                   .class("text-12 text-muted")
                   .children(

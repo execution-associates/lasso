@@ -1196,7 +1196,7 @@ test("an agent marks itself done mid-turn; another agent at work waits until it 
   terminals.push(
     terminal("t2", { title: "Stalwart upgrade", status: { state: "working", msg: null } as any }),
   )
-  // The person's Mark done on an agent still at work is refused, as before.
+  // The person's Archive on an agent still at work is refused, as before.
   expect((await http("POST", "terminals/park", { terminal: "t2" })).status).toBe(409)
   expect(deps.parked.list()).toEqual([])
   // The agent itself is always mid-turn when it asks: it goes to Done.

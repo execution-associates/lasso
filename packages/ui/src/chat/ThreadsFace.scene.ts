@@ -226,44 +226,49 @@ describe("ThreadsFace", () => {
     }),
   )
 
-  it.effect("a thread's right click renames it in its row, or has the naming model name it", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true })
-      const row = HtmlLocator.role("link", { name: /Cloudflare invoice/ })
-      s.resolve(ListThreads, listed).fire(row, "contextmenu", { clientX: 40, clientY: 80 })
-      // Rename…: the row becomes its title's field; Enter saves.
-      s.childEmit(Menu, "thread-menu-1", MenuEvents.Picked({ value: "rename" }))
-      const field = HtmlLocator.role("textbox", { name: "New title for Cloudflare invoice" })
-      s.type(field, "Invoices").fire(HtmlLocator.role("form"), "submit").expectExact(RenameThread)
-      assert.deepStrictEqual(s.pending[0]?.command.args, { id: "t_bills", title: "Invoices" })
-      s.resolve(
-        RenameThread,
-        ThreadsFaceMessage.SucceededRenameThread({ thread: { ...threads[1]!, title: "Invoices" } }),
-      )
-        .expect(field)
-        .toBeAbsent()
-        .expect(list)
-        .toHaveText(/Invoices/)
-      // Name with AI: the row says so while the model is asked, then takes its title.
-      s.fire(HtmlLocator.role("link", { name: /Invoices/ }), "contextmenu", {
-        clientX: 40,
-        clientY: 80,
-      })
-      s.childEmit(Menu, "thread-menu-1", MenuEvents.Picked({ value: "name" })).expectExact(
-        NameThread,
-      )
-      s.expect(list).toHaveText(/Naming…/)
-      s.resolve(
-        NameThread,
-        ThreadsFaceMessage.SucceededNameThread({
-          thread: { ...threads[1]!, title: "Cloudflare billing" },
-        }),
-      )
-        .expect(list)
-        .toHaveText(/Cloudflare billing/)
-        .expect(Locator.text("Naming…"))
-        .toBeAbsent()
-    }),
+  it.effect(
+    "a thread's right click renames it in its row, where an AI button has the naming model name it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true })
+        const row = HtmlLocator.role("link", { name: /Cloudflare invoice/ })
+        s.resolve(ListThreads, listed).fire(row, "contextmenu", { clientX: 40, clientY: 80 })
+        // Rename…: the row becomes its title's field; Enter saves.
+        s.childEmit(Menu, "thread-menu-1", MenuEvents.Picked({ value: "rename" }))
+        const field = HtmlLocator.role("textbox", { name: "New title for Cloudflare invoice" })
+        s.type(field, "Invoices").fire(HtmlLocator.role("form"), "submit").expectExact(RenameThread)
+        assert.deepStrictEqual(s.pending[0]?.command.args, { id: "t_bills", title: "Invoices" })
+        s.resolve(
+          RenameThread,
+          ThreadsFaceMessage.SucceededRenameThread({
+            thread: { ...threads[1]!, title: "Invoices" },
+          }),
+        )
+          .expect(field)
+          .toBeAbsent()
+          .expect(list)
+          .toHaveText(/Invoices/)
+        // The rename field's AI button: the row says so while the model is asked, then takes its title.
+        s.fire(HtmlLocator.role("link", { name: /Invoices/ }), "contextmenu", {
+          clientX: 40,
+          clientY: 80,
+        })
+        s.childEmit(Menu, "thread-menu-1", MenuEvents.Picked({ value: "rename" }))
+        s.click(HtmlLocator.role("button", { name: "Name Invoices with AI" })).expectExact(
+          NameThread,
+        )
+        s.expect(list).toHaveText(/Naming…/)
+        s.resolve(
+          NameThread,
+          ThreadsFaceMessage.SucceededNameThread({
+            thread: { ...threads[1]!, title: "Cloudflare billing" },
+          }),
+        )
+          .expect(list)
+          .toHaveText(/Cloudflare billing/)
+          .expect(Locator.text("Naming…"))
+          .toBeAbsent()
+      }),
   )
 
   it.effect("a thread's title double-clicked is renamed in place; Escape puts it back", () =>

@@ -96,6 +96,66 @@ Task:
 ${cut(prompt.trim(), excerptLimit)}`
 }
 
+/** Names an agent already at work: from what was said in its session, not its first prompt alone. */
+export function conversationInstruction(conversation: string): string {
+  return `Name the coding session below, for display in a list of running agents.
+
+Rules:
+- 3 to 6 words, at most ${agentTitleMax} characters.
+- Say what the work IS, specifically enough to tell it apart from similar work.
+- No trailing punctuation, no quotes, no markdown.
+- Reply with the name alone: no preamble, no explanation, no alternatives.
+- Do NOT continue the work, read any files, or use any tools.
+
+Session:
+${conversation.trim()}`
+}
+
+/** A transcript record's own words: a string, or its text blocks; never tool calls or results. */
+const wordsOf = (content: unknown): string => {
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return ""
+  return content
+    .flatMap((block) =>
+      block !== null &&
+      typeof block === "object" &&
+      (block as { type?: unknown }).type === "text" &&
+      typeof (block as { text?: unknown }).text === "string"
+        ? [(block as { text: string }).text]
+        : [],
+    )
+    .join("\n")
+}
+
+/**
+ * What the person and the agent said in a Claude Code transcript's records, as
+ * `Person:`/`Agent:` lines, its start and its end kept when it runs past the
+ * excerpt: the start says what the work was, the end where it went.
+ */
+export function conversationOf(records: ReadonlyArray<unknown>): string {
+  const lines: Array<string> = []
+  for (const record of records) {
+    if (record === null || typeof record !== "object") continue
+    const { type, message, isMeta } = record as {
+      type?: unknown
+      message?: { content?: unknown }
+      isMeta?: unknown
+    }
+    if ((type !== "user" && type !== "assistant") || isMeta === true) continue
+    const words = wordsOf(message?.content)
+      // Harness notes and command wrappers are not what was said.
+      .replace(/<(system-reminder|command-[a-z-]+|local-command-[a-z-]+)>[\s\S]*?<\/\1>/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+    if (words === "") continue
+    lines.push(`${type === "user" ? "Person" : "Agent"}: ${cut(words, 600)}`)
+  }
+  const text = lines.join("\n")
+  if (text.length <= excerptLimit) return text
+  const half = Math.floor(excerptLimit / 2)
+  return `${text.slice(0, half)}\n…\n${text.slice(-half)}`
+}
+
 export function terminalInstruction(command: string, cwd: string): string {
   const folder = cwd.trim() === "" ? "" : `\nFolder: ${basename(cwd.trim())}`
   return `Name the shell command below, for display as a terminal tab label.
@@ -500,6 +560,12 @@ export class Namer {
   nameAgent(prompt: string): Promise<Named> {
     if (prompt.trim() === "") return Promise.reject(new NamingError("no prompt to name"))
     return this.name(agentInstruction(prompt), agentTitleMax)
+  }
+
+  /** An agent at work, from its conversation (`conversationOf`). */
+  nameConversation(conversation: string): Promise<Named> {
+    if (conversation.trim() === "") return Promise.reject(new NamingError("nothing said to name"))
+    return this.name(conversationInstruction(conversation), agentTitleMax)
   }
 
   nameTerminal(command: string, cwd: string): Promise<Named> {

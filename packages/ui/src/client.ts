@@ -389,6 +389,10 @@ export interface Closed {
 export const renameTerminal = (terminal: string, title: string): Promise<Done> =>
   done("POST", "/api/terminals/rename", { terminal, title })
 
+/** The naming model titles it from its conversation (a shell: its program); answers `{ title }`. */
+export const nameTerminal = (terminal: string): Promise<Done> =>
+  done("POST", "/api/terminals/name", { terminal })
+
 export const closeTerminal = async (terminal: string): Promise<Done<Closed>> => {
   const answer = await done("POST", "/api/terminals/close", { terminal })
   if (!answer.ok) return answer
@@ -423,6 +427,8 @@ export const resumeAgent = (agent: string) =>
   read((body) => resumedOf(body).address ?? null)("POST", "/api/agents/resume", { agent })
 export const renameParked = (id: number, title: string) =>
   done("POST", `/api/parked/${id}/rename`, { title })
+/** The naming model titles it from its conversation; answers `{ parked }`. */
+export const nameParked = (id: number) => done("POST", `/api/parked/${id}/name`, {})
 export const forgetParked = (id: number) => done("DELETE", `/api/parked/${id}`)
 
 export const startBot = (name: string) => done("POST", `/api/bots/${path(name)}/start`)

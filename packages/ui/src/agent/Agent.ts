@@ -244,6 +244,7 @@ export const AgentView = (
                 typed: (text) => AppMessage.TypedRename({ text }),
                 save: AppMessage.SubmittedRename(),
                 cancel: AppMessage.CancelledRename(),
+                ai: AppMessage.NamedWithAi(),
               }
             : null,
       },

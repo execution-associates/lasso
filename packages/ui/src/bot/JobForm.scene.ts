@@ -133,21 +133,21 @@ describe("JobForm", () => {
           HtmlLocator.role("radio", { name: "Once at" }),
         )
         previews(s)
-        // It starts tomorrow at 09:00; a time is picked.
-        s.type(HtmlLocator.label("On"), "2026-12-03T09:00")
+        // It starts tomorrow at 09:00; another time is picked (a fixed one, never the default).
+        s.type(HtmlLocator.label("On"), "2030-01-15T09:00")
         assert.deepStrictEqual(s.pending.map((run) => run.command.args).at(-1), {
-          cron: "once:2026-12-03T09:00",
+          cron: "once:2030-01-15T09:00",
           zone: "Europe/Berlin",
         })
         s.resolve(
           PreviewSchedule,
           JobFormMessage.SucceededPreviewSchedule({
-            key: previewKey("once:2026-12-03T09:00", "Europe/Berlin"),
-            times: ["2026-12-03T08:00:00.000Z"],
+            key: previewKey("once:2030-01-15T09:00", "Europe/Berlin"),
+            times: ["2030-01-15T08:00:00.000Z"],
           }),
         )
         s.expect(HtmlLocator.role("status")).toHaveText(
-          /Once, Thu,? 3 Dec,? 09:00, then never again/,
+          /Once, Tue,? 15 Jan,? 09:00, then never again/,
         )
         s.click(button("Add job")).expectExact(CreateJob)
         assert.deepStrictEqual(s.pending[0]?.command.args, {
@@ -155,7 +155,7 @@ describe("JobForm", () => {
           name: "Call Dana",
           message: "Remind me to call Dana.",
           cron: "",
-          once_at: "2026-12-03T09:00",
+          once_at: "2030-01-15T09:00",
           time_zone: "Europe/Berlin",
           command: null,
         })
