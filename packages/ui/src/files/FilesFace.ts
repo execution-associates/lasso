@@ -5,7 +5,9 @@
 // agent opens (open_file) never replaces edits not yet saved: the person is
 // asked first. The folder is on the agent's machine, through lasso's files API.
 // The tree starts at the agent's folder; the person can go up from it, or type
-// a path (~ is the home folder there) to go to a folder or open a file.
+// a path (~ is the home folder there) to go to a folder or open a file. A
+// folder's right click shows that folder in the tree; a file's opens or
+// downloads it.
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
@@ -17,6 +19,7 @@ import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Failed, Loading, Skeleton } from "../ui/Loading.ts"
 import { Prose } from "../ui/Prose.ts"
 import { relativeTo } from "../ui/proseHtml.ts"
+import { RowMenu } from "../shell/Menu.ts"
 
 export const FileEntry = Schema.Struct({
   name: Schema.String,
@@ -102,6 +105,16 @@ const FilesFaceModel = Schema.Struct({
   ),
   /** Markdown shown as its source rather than read. */
   source: Schema.Boolean,
+  /** A row's right-click menu, where it was opened; `n` counts openings. */
+  menu: Schema.NullOr(
+    Schema.Struct({
+      path: Schema.String,
+      dir: Schema.Boolean,
+      x: Schema.Number,
+      y: Schema.Number,
+      n: Schema.Number,
+    }),
+  ),
   /** The last open ask taken, so one is taken once. */
   seenSeq: Schema.Number,
 })
@@ -115,6 +128,9 @@ export const FilesFaceMessage = UiSchema.TaggedEnum({
   Found: { path: Schema.String, kind: Schema.Literals(["dir", "file", "none"]) },
   FailedFind: { reason: Schema.String },
   ClickedUp: {},
+  OpenedMenu: { path: Schema.String, dir: Schema.Boolean, x: Schema.Number, y: Schema.Number },
+  ClosedMenu: {},
+  ChoseMenu: { value: Schema.String },
   ClickedHome: {},
   ToggledDir: { path: Schema.String },
   ListedDir: { path: Schema.String, entries: Schema.Array(FileEntry) },
@@ -284,6 +300,7 @@ export const FilesFace = Html.component({
       conflict: false,
       waiting: null,
       source: false,
+      menu: null,
       // An ask made before the sidebar opened is still taken.
       seenSeq: 0,
     }).run(ListDir.make({ host: $.props.host, path: $.props.root })),
@@ -325,6 +342,25 @@ export const FilesFace = Html.component({
       return up === $.model.root
         ? $.model
         : $.evolve(browsing(up)).run(ListDir.make({ host: $.props.host, path: up }))
+    },
+    OpenedMenu: ($, { path, dir, x, y }) =>
+      $.evolve({ menu: (menu) => ({ path, dir, x, y, n: (menu?.n ?? 0) + 1 }) }),
+    ClosedMenu: ($) => $.evolve({ menu: null }),
+    ChoseMenu: ($, { value }) => {
+      const menu = $.model.menu
+      const closed = $.evolve({ menu: null })
+      if (menu === null) return closed
+      if (value === "focus" && menu.dir)
+        return closed
+          .evolve(browsing(menu.path))
+          .run(ListDir.make({ host: $.props.host, path: menu.path }))
+      if (value === "open" && !menu.dir)
+        return closed
+          .evolve(opening(menu.path, null))
+          .run(ReadFileCmd.make({ host: $.props.host, path: menu.path }))
+          .emit(FilesFaceEvents.Showed({ path: menu.path }))
+      // Download is the item's own link: the browser saves the file.
+      return closed
     },
     ClickedHome: ($) =>
       $.model.root === $.model.home
@@ -470,7 +506,7 @@ export const FilesFace = Html.component({
           (meta || ctrl) && key === "s" ? M.PressedKey({ key, meta: true }) : undefined,
         { preventDefault: true },
       )
-      .children(open === null ? Tree(h, model) : Viewer(h, model, open, h.props.host))
+      .children(open === null ? Tree(h, model, h.props.host) : Viewer(h, model, open, h.props.host))
   },
 })
 
@@ -506,7 +542,11 @@ const saveOf = (model: FilesFaceModel, host: string | null) => {
 const rowClass =
   "files-row flex w-full min-w-0 cursor-pointer items-center gap-2 py-0.5 pr-2 text-left text-13 hover:bg-here"
 
-const Tree = (h: Html.H<typeof FilesFaceMessage.Type>, model: FilesFaceModel) => {
+const Tree = (
+  h: Html.H<typeof FilesFaceMessage.Type>,
+  model: FilesFaceModel,
+  host: string | null,
+) => {
   const level = (
     dir: string,
     depth: number,
@@ -554,6 +594,9 @@ const Tree = (h: Html.H<typeof FilesFaceMessage.Type>, model: FilesFaceModel) =>
         .attr("title", path)
         .attr("aria-expanded", entry.dir ? (expanded ? "true" : "false") : undefined)
         .on("click", entry.dir ? M.ToggledDir({ path }) : M.ClickedFile({ path }))
+        .on("contextmenu", ({ x, y }) => M.OpenedMenu({ path, dir: entry.dir, x, y }), {
+          preventDefault: true,
+        })
         .children(
           h.span
             .class("flex-none text-muted")
@@ -569,7 +612,38 @@ const Tree = (h: Html.H<typeof FilesFaceMessage.Type>, model: FilesFaceModel) =>
     .class("files-tree min-h-0 flex-1 overflow-y-auto py-1")
     .attr("role", "tree")
     .attr("aria-label", `Files in ${model.root}`)
-    .children(GoBar(h, model), ...level(model.root, 0))
+    .children(GoBar(h, model), ...level(model.root, 0), RowsMenu(h, model, host))
+}
+
+/** A row's right-click menu: a folder shown in the tree; a file opened or downloaded. */
+const RowsMenu = (
+  h: Html.H<typeof FilesFaceMessage.Type>,
+  model: FilesFaceModel,
+  host: string | null,
+) => {
+  const menu = model.menu
+  if (menu === null) return false
+  return RowMenu(h, {
+    key: `files-menu-${menu.n}`,
+    x: menu.x,
+    y: menu.y,
+    label: menu.path.slice(menu.path.lastIndexOf("/") + 1),
+    items: menu.dir
+      ? [{ id: "focus", label: "Show this folder", danger: false, icon: "folder-open" }]
+      : [
+          { id: "open", label: "Open", danger: false, icon: "file" },
+          {
+            id: "download",
+            label: "Download",
+            danger: false,
+            icon: "down",
+            href: rawUrl(host, menu.path, true),
+            download: true,
+          },
+        ],
+    onChose: (value) => M.ChoseMenu({ value }),
+    onDismissed: M.ClosedMenu(),
+  })
 }
 
 /**

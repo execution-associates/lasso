@@ -1,6 +1,7 @@
 import { HtmlCommand } from "@effect/ui/html"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
+import { Menu, MenuEvents } from "@effect/ui-kit"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import {
@@ -265,5 +266,35 @@ describe("FilesFace", () => {
         s.expect(path).toHaveValue("/w/app")
         s.expect(button("The agent's folder")).toBeAbsent()
       }),
+  )
+
+  it.effect("a folder's right click shows it in the tree; a file's opens or downloads it", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(FilesFace, props)
+      s.resolve(ListDir, root)
+      s.fire(button("src"), "contextmenu", { clientX: 40, clientY: 80 })
+      s.expect(Locator.text("Show this folder")).toExist()
+      s.childEmit(Menu, "files-menu-1", MenuEvents.Picked({ value: "focus" })).expectExact(ListDir)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { host: "box", path: "/w/app/src" })
+      s.resolve(
+        ListDir,
+        M.ListedDir({
+          path: "/w/app/src",
+          entries: [{ name: "main.ts", dir: false, link: false, ignored: false }],
+        }),
+      )
+      s.expect(HtmlLocator.role("textbox", { name: "Go to a folder or file" })).toHaveValue(
+        "/w/app/src",
+      )
+      s.fire(button("main.ts"), "contextmenu", { clientX: 40, clientY: 80 })
+      s.expect(HtmlLocator.role("menuitem", { name: "Download" })).toHaveAttribute(
+        "href",
+        "/api/file/raw?path=%2Fw%2Fapp%2Fsrc%2Fmain.ts&host=box&download=1",
+      )
+      s.childEmit(Menu, "files-menu-1", MenuEvents.Picked({ value: "open" }))
+        .emitted(shown("/w/app/src/main.ts"))
+        .expectExact(ReadFileCmd)
+      s.resolve(ReadFileCmd, M.FailedRead({ path: "/w/app/src/main.ts", reason: "gone" }))
+    }),
   )
 })
