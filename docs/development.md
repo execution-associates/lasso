@@ -81,7 +81,8 @@ a door on lasso's server so its token never reaches a browser.
     of a dialog and a settlement older than a week are left to a pull. What is
     owed is in the database, so it goes on after a restart; a send lasso died
     in the middle of is typed again, the one case an agent may read a line
-    twice. `LASSO_ASK_PUSH=0` turns the push off.
+    twice. Settings › Server's Type answers into terminals (`LASSO_ASK_PUSH`)
+    turns the push off.
   - `bots.ts`, `folder.ts`: bots and the supervisor that keeps them running;
     a bot's folder on whichever machine it runs (here, or another machine
     herdr-core reaches over ssh, through its `machine.exec`).
@@ -137,6 +138,9 @@ a door on lasso's server so its token never reaches a browser.
     asks them and count against the plan's Codex allowance; lasso reads
     Codex's token fresh each time and refreshes it only once it has expired,
     under Codex's `auth.lock`.
+  - `server-settings.ts`, `api-server-settings.ts`: lasso's own settings in
+    `lasso.db`, Settings › Server, and how they come in from the environment
+    (Settings, below).
   - `secrets.ts`: lasso's own secrets: one typed into Settings is kept in
     `lasso.db`'s `secrets` table, read only where it is used and never served;
     a reference (`op://…`, `env:NAME`) is resolved when it is used.
@@ -248,10 +252,9 @@ It shares production's `lasso.db` and herdr-core, so it starts with
 runner lease (`packages/server/src/lease.ts`, a row in `lasso.db` renewed
 every 5 s, taken over 30 s after its holder goes quiet) — the bot supervisor,
 the admin's agent notifications and the trust dialog's answer — and chat's
-loops, which hold their own lock. It takes production's settings by name from
-`/etc/lasso.env` (`LASSO_DEV_SERVER_ENV` for another file): the mod
-folder, hostnames, admins and VAPID subject, never its Access or bots
-listeners. Bots keep talking to production. A server change that production
+loops, which hold their own lock. It reads production's settings from that
+`lasso.db` (Settings › Server), never bringing any in, and never takes its Access
+or bots listeners. Bots keep talking to production. A server change that production
 should run still needs a deploy.
 
 ## Deploying
@@ -290,7 +293,8 @@ deploy:yes`, `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves it up front. Th
 - **`LassoRuntimeToken`**: an account token limited to Access apps and policies,
   for lasso itself. It reaches the host only through the release's `env`, which the
   installer writes into `/etc/lasso.env` as `LASSO_CLOUDFLARE_API_TOKEN` and
-  `LASSO_CLOUDFLARE_ACCOUNT_ID`. Creating it needs a deploy token with "API Tokens
+  `LASSO_CLOUDFLARE_ACCOUNT_ID`; lasso brings a new one into `lasso.db` when it
+  starts (Settings). Creating it needs a deploy token with "API Tokens
   Write"; `LASSO_INFRA_TOKEN=0` deploys without it.
 
 On the host, `lasso-release.path` watches `<drop>/current` and starts
@@ -327,32 +331,65 @@ read fail before it is sent, for proving that a deploy writes nothing there.
 
 ## Settings
 
-All from the environment.
+Lasso's own settings live in `lasso.db` and are changed in Settings › Server
+(`server-settings.ts`, its actions in `api-server-settings.ts`). What tells one
+process where to listen and which state to open stays in that process's
+environment (`/etc/lasso.env` for the service), since a dev server sharing the
+database must not take production's ports.
 
-| variable                                 |                                                                                                                                                                                                            |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LASSO_PORT`                             | the local listener's port (default 8290). It trusts loopback.                                                                                                                                              |
-| `LASSO_HOSTNAMES`                        | extra host names the local listener answers to, comma-separated                                                                                                                                            |
-| `LASSO_LISTEN_ACCESS`                    | a second loopback listener for a tunnel, where every request must carry a verified Cloudflare Access assertion, except `GET /healthz` (`ok`, or 503 when herdr-core does not answer) for an uptime monitor |
-| `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD`  | the Access team and application audiences that are accepted                                                                                                                                                |
-| `LASSO_ACCESS_EMAILS`                    | the admins: only they are admitted, and no service token; `/mcp` there is served to them only. Settings › Access adds more                                                                                 |
-| `LASSO_STATE_DIR`                        | lasso's own state (default `~/.lasso/state`)                                                                                                                                                               |
-| `LASSO_SDK_DIR`                          | where agents on the API credits keep their spec, events, socket and spend (default `~/.lasso/sdk`)                                                                                                         |
-| `LASSO_CHECKOUTS_DIR`                    | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                                                                                  |
-| `LASSO_PROJECT_ROOTS`                    | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                  |
-| `LASSO_MODELS_FILE`                      | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                                                                           |
-| `LASSO_THEMES_DIR`                       | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                                                                           |
-| `LASSO_LISTEN_BOTS`                      | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                          |
-| `LASSO_RELAY`                            | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                                                                                 |
-| `LASSO_ADMIN_PERSON`                     | the chat person the administrator is, by id or name, when several people own bots                                                                                                                          |
-| `LASSO_VAPID_SUBJECT`                    | the contact Web Push services are given, a `mailto:` or `https:` URL                                                                                                                                       |
-| `LASSO_PUBLIC_HOSTNAME`                  | the hostname bots are served under, `<hostname>/b/<bot>/` (default: the first of `LASSO_HOSTNAMES`)                                                                                                        |
-| `LASSO_CLOUDFLARE_API_TOKEN`             | lasso's token for its bots' Access apps and policies; without it Access reads as not connected                                                                                                             |
-| `LASSO_CLOUDFLARE_ACCOUNT_ID`            | the Cloudflare account those apps are in                                                                                                                                                                   |
-| `LASSO_LAUNCH_SHELL`                     | `0` starts programs with herdr-core's own environment instead of the login shell                                                                                                                           |
-| `LASSO_CHROME`                           | the Chromium lasso launches for its browsers (default: the first of chromium, chromium-browser, google-chrome-stable, google-chrome, chrome on `PATH`)                                                     |
-| `LASSO_BROWSER_CPU`, `LASSO_BROWSER_MEM` | the CPUQuota and MemoryHigh of the systemd user scope each launched browser runs in (default `200%`, `2G`; both empty: no scope)                                                                           |
-| `LASSO_UI_DIR`                           | serve the UI from a folder; a release binary carries it inside                                                                                                                                             |
+### In lasso.db: Settings › Server
+
+On start, the lasso that holds the runner lease brings each setting in from its
+environment when the value there is new: one it has not brought in before (it
+keeps a digest of what it took, never the value). A change made in Settings then
+stays until that environment line itself changes, so a release that writes the
+Cloudflare token into `/etc/lasso.env` still lands it. The start's log names the
+environment lines lasso no longer reads: delete them when you like (a lasso
+rolled back to an earlier release still starts from them). A dev server
+(`LASSO_RUNNER=0`) only reads.
+
+The database's values are put back into the process's environment, so the code
+reads `process.env.LASSO_…` as before. A live setting applies at once; the others
+when lasso restarts. A secret is kept in the `secrets` table and never served:
+Settings shows only that one is set. The Access settings decide who reaches
+lasso, so they change only on the local listener (`set_access_settings`, `PUT
+/api/server-settings/access`): refused through Access and the bots listener, and
+never a tool behind Access.
+
+| setting                                  | section       | applies |                                                                                                                                       |
+| ---------------------------------------- | ------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `LASSO_ACCESS_EMAILS`                    | Access        | at once | the admins: only they are admitted, and no service token; `/mcp` there is served to them only                                         |
+| `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD`  | Access        | at once | the Access team and application audiences that are accepted                                                                           |
+| `LASSO_ACCESS_SERVICE_TOKENS`            | Access        | at once | Access service tokens' client ids that are admitted (a secret)                                                                        |
+| `LASSO_HOSTNAMES`                        | Access        | at once | extra host names the local listener answers to, comma-separated                                                                       |
+| `LASSO_PUBLIC_HOSTNAME`                  | Access        | at once | the hostname bots are served under, `<hostname>/b/<bot>/` (default: the first of `LASSO_HOSTNAMES`)                                   |
+| `LASSO_CLOUDFLARE_API_TOKEN`             | Access        | at once | lasso's token for its bots' Access apps and policies (a secret); without it Access reads as not connected                             |
+| `LASSO_CLOUDFLARE_ACCOUNT_ID`            | Access        | at once | the Cloudflare account those apps are in                                                                                              |
+| `LASSO_VAPID_SUBJECT`                    | Notifications | restart | the contact Web Push services are given, a `mailto:` or `https:` URL                                                                  |
+| `LASSO_ASK_PUSH`                         | Notifications | restart | `0`: an answer to an agent's ask is never typed into its terminal; agents pull it                                                     |
+| `LASSO_CHROME`                           | Browsers      | restart | the Chromium lasso launches (default: the first of chromium, chromium-browser, google-chrome-stable, google-chrome, chrome on `PATH`) |
+| `LASSO_BROWSER_CPU`, `LASSO_BROWSER_MEM` | Browsers      | restart | the CPUQuota and MemoryHigh of each launched browser's systemd user scope (default `200%`, `2G`)                                      |
+| `LASSO_LAUNCH_SHELL`                     | Machines      | at once | `0` starts programs with herdr-core's own environment instead of the login shell                                                      |
+| `LASSO_MOD_DIR`                          | Machines      | at once | where the lasso mod for Claude Code is installed from (default: the release's own)                                                    |
+| `LASSO_NAMING_CLAUDE_MODEL`              | Agents        | at once | the Claude Code model that names agents when no naming endpoint is set (default `haiku`)                                              |
+| `LASSO_ADMIN_PERSON`                     | Agents        | restart | the chat person the administrator is, by id or name, when several people own bots                                                     |
+
+### In the environment
+
+| variable              |                                                                                                                                                                                                            |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LASSO_PORT`          | the local listener's port (default 8290). It trusts loopback.                                                                                                                                              |
+| `LASSO_LISTEN_ACCESS` | a second loopback listener for a tunnel, where every request must carry a verified Cloudflare Access assertion, except `GET /healthz` (`ok`, or 503 when herdr-core does not answer) for an uptime monitor |
+| `LASSO_LISTEN_BOTS`   | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                          |
+| `LASSO_STATE_DIR`     | lasso's own state (default `~/.lasso/state`)                                                                                                                                                               |
+| `LASSO_SDK_DIR`       | where agents on the API credits keep their spec, events, socket and spend (default `~/.lasso/sdk`)                                                                                                         |
+| `LASSO_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                                                                                  |
+| `LASSO_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                  |
+| `LASSO_MODELS_FILE`   | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                                                                           |
+| `LASSO_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                                                                           |
+| `LASSO_RELAY`         | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                                                                                 |
+| `LASSO_RUNNER`        | `0` for a lasso beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                              |
+| `LASSO_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                             |
 
 ### Bot alerts
 

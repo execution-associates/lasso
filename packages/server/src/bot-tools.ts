@@ -71,6 +71,13 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   update_alert_channel: "admin",
   update_alert_settings: "admin",
   get_claude_updates: "admin",
+  // The person's calendar and lasso's own settings: not a bot's.
+  get_calendar: "admin",
+  set_calendar: "admin",
+  get_next_meeting: "admin",
+  get_server_settings: "admin",
+  set_server_settings: "admin",
+  set_access_settings: "admin",
   update_claude_updates: "admin",
   add_machine: "admin",
   add_push_device: "admin",

@@ -1,8 +1,9 @@
 # lasso, the compiled binary scripts/deploy.sh or install-release.sh
 # put in ~/.local/share/lasso. Rendered by install-host.sh --service
-# (its placeholders are the user lasso runs as, that home and uid). Its settings and
-# secrets are /etc/lasso.env (root-owned, not world-readable), which this repository
-# never holds.
+# (its placeholders are the user lasso runs as, that home and uid). /etc/lasso.env
+# (root-owned, not world-readable, never in this repository) holds where it listens;
+# its other settings live in lasso.db (Settings › Server), and a line for one of them
+# there is brought in on start when it is new.
 [Unit]
 Description=lasso: the cockpit over herdr-core
 Wants=network-online.target user@@UID@.service

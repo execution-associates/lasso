@@ -512,6 +512,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     ["appearance", "Appearance: themes and texture"],
     ["notifications", "Notifications"],
     ["calendar", "Calendar: the next meeting on Now"],
+    ["server", "Server: Access, host names and lasso's own settings"],
   ]
   for (const [section, label] of sections) {
     items.push({ id: `settings:${section}`, label, hint: "", group: "Settings" })

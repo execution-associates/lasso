@@ -163,6 +163,10 @@ it reaches the port.
    `LASSO_ACCESS_TEAM` is the name in `your-team.cloudflareaccess.com`.
    `LASSO_ACCESS_EMAILS` names the admins: only they are admitted.
 
+   The team, the audience and the admins come into lasso's settings on that
+   first start: from then on they are changed in Settings › Server, on this
+   machine only, and only `LASSO_LISTEN_ACCESS` has to stay in the environment.
+
 4. Point the tunnel's public hostname at `http://127.0.0.1:8096`, the Access
    listener, not at 8290.
 

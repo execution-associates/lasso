@@ -58,15 +58,6 @@ free_port() {
   return 1
 }
 
-# Production's settings a dev server should share, from its environment file,
-# by name only: never its listeners (access, bots), its tokens or its port.
-server_env() {
-  local file="${LASSO_DEV_SERVER_ENV:-/etc/lasso.env}" text
-  # A host not yet moved by deploy/host/migrate-names.sh.
-  [ -e "$file" ] || [ -n "${LASSO_DEV_SERVER_ENV:-}" ] || file=/etc/lasso-next.env
-  text=$(cat "$file" 2>/dev/null || sudo -n cat "$file" 2>/dev/null || true)
-  grep -E '^(LASSO_MOD_DIR|LASSO_VAPID_SUBJECT|LASSO_PUBLIC_HOSTNAME|LASSO_HOSTNAMES|LASSO_ACCESS_EMAILS)=' <<<"$text" || true
-}
 files=(-f isb.dev-web.yaml)
 
 dns=$(tailscale status --self --json 2>/dev/null | jq -r '.Self.DNSName // empty')
@@ -93,12 +84,12 @@ trap cleanup EXIT INT TERM
 if [ -n "$with_server" ]; then
   command -v bun >/dev/null || { echo "dev: --server needs bun on this machine" >&2; exit 1; }
   sport=$(free_port 8291 8389) || { echo "dev: no free loopback port in 8291-8389" >&2; exit 1; }
-  envs=()
-  while IFS= read -r line; do [ -n "$line" ] && envs+=("$line"); done < <(server_env)
   # bun --watch restarts it on every server edit. LASSO_RUNNER=0: production
-  # keeps the bot supervisor, notifications and chat's loops (lease.ts). Its
-  # parent's death ends it (pdeathsig), so a killed run leaves no server behind.
-  env -u LASSO_LISTEN_ACCESS -u LASSO_LISTEN_BOTS "${envs[@]}" \
+  # keeps the bot supervisor, notifications and chat's loops (lease.ts), and
+  # alone brings settings into lasso.db; this one reads production's settings
+  # from the database it shares. Its parent's death ends it (pdeathsig), so a
+  # killed run leaves no server behind.
+  env -u LASSO_LISTEN_ACCESS -u LASSO_LISTEN_BOTS \
     LASSO_PORT="$sport" LASSO_RUNNER=0 \
     setpriv --pdeathsig TERM -- bun --watch packages/server/src/main.ts \
     > >(sed -u 's/^/server: /') 2>&1 &

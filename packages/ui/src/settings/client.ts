@@ -263,3 +263,40 @@ export const loadNextMeeting = () =>
     (body) =>
       Schema.decodeUnknownSync(Schema.Struct({ meeting: Schema.NullOr(Meeting) }))(body).meeting,
   )("GET", "/api/calendar/next")
+
+// ---------------------------------------------------------------- server
+
+/** One of lasso's own settings, as `get_server_settings` shows it: a secret's value never comes. */
+export const ServerSetting = Schema.Struct({
+  name: Schema.String,
+  section: Schema.Literals(["access", "notifications", "browsers", "machines", "agents"]),
+  label: Schema.String,
+  hint: Schema.String,
+  kind: Schema.Literals(["text", "secret", "switch"]),
+  localOnly: Schema.Boolean,
+  live: Schema.Boolean,
+  value: Schema.optionalKey(Schema.String),
+  set: Schema.Boolean,
+})
+export type ServerSetting = typeof ServerSetting.Type
+export const ServerSettings = Schema.Struct({
+  settings: Schema.Array(ServerSetting),
+  process: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
+})
+export type ServerSettings = typeof ServerSettings.Type
+const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings)
+
+/** `GET /api/server-settings` (get_server_settings). */
+export const loadServerSettings = () => send(decodeServerSettings)("GET", "/api/server-settings")
+
+/**
+ * `PUT /api/server-settings` (set_server_settings), or for the Access settings
+ * `PUT /api/server-settings/access` (set_access_settings), which only this
+ * machine's own listener takes.
+ */
+export const saveServerSettings = (access: boolean, settings: Readonly<Record<string, string>>) =>
+  send(decodeServerSettings)(
+    "PUT",
+    access ? "/api/server-settings/access" : "/api/server-settings",
+    { settings },
+  )

@@ -4,14 +4,16 @@
 // terminal.
 import { hostname } from "node:os"
 
-const names = new Set(
-  ["localhost", "127.0.0.1", "[::1]", hostname().toLowerCase()].concat(
-    (process.env.LASSO_HOSTNAMES ?? "")
-      .split(",")
-      .map((name) => name.trim().toLowerCase())
-      .filter((name) => name !== ""),
-  ),
-)
+// Read at each request: Settings › Server can change the host names while lasso runs.
+const names = () =>
+  new Set(
+    ["localhost", "127.0.0.1", "[::1]", hostname().toLowerCase()].concat(
+      (process.env.LASSO_HOSTNAMES ?? "")
+        .split(",")
+        .map((name) => name.trim().toLowerCase())
+        .filter((name) => name !== ""),
+    ),
+  )
 
 const bare = (host: string) => host.toLowerCase().replace(/:\d+$/, "")
 
@@ -21,7 +23,7 @@ const bare = (host: string) => host.toLowerCase().replace(/:\d+$/, "")
  */
 export function refuse(request: Request, knownHost = true): Response | undefined {
   const host = request.headers.get("host")
-  if (!host || (knownHost && !names.has(bare(host)))) {
+  if (!host || (knownHost && !names().has(bare(host)))) {
     return new Response("unknown host", { status: 421 })
   }
   const origin = request.headers.get("origin")
