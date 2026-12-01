@@ -98,7 +98,7 @@ a door on lasso's server so its token never reaches a browser.
     partial ones included, to `events.jsonl` (`read_sdk_stream`, which the
     Chat view polls to draw the reply as it is written), takes follow-ups and
     interrupts on `control.sock`, and keeps each turn's cost in `spend.jsonl`.
-    `credits.ts` computes what remains of the month's grant for the footer:
+    `credits.ts` computes what remains of the month's grant (`get_credits`):
     no Anthropic API gives the balance, so it is the grant less lasso's own
     agents' spend this cycle (or the organization's, from the Admin API's
     cost report, where an Admin key may read it).
@@ -426,8 +426,10 @@ lasso's email and Telegram channels are not here.
 
 Beside an agent (or a terminal) and a bot: Files, the folder of the agent or of
 its focused split terminal, on its machine through herdr-core (`list_files`,
-`read_file`, `write_file`, all behind `/api`'s door), and a bot's Threads as a
-tab of it. A save goes over the version the file was read at and is refused
+`find_path`, `read_file`, `write_file`, all behind `/api`'s door), and a bot's
+Threads as a tab of it. Files can go up from the agent's folder, and its path
+box takes a folder to show or a file to open (`~` is the home folder on that
+machine, a relative path is from the folder shown). A save goes over the version the file was read at and is refused
 (409) when the copy on disk changed meanwhile, or when the file or its folder
 is reached through a symlink. `open_file` shows a file in the Files of every
 open page that shows that agent (`/api/files/opened` streams the requests); a

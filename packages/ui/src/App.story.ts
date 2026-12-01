@@ -227,6 +227,29 @@ describe("the app", () => {
       }),
   )
 
+  it.effect("the Inbox opened on a bot's page shows that bot's asks, as an agent's page does", () =>
+    Effect.gen(function* () {
+      const s = yield* story(botRoute("kit", "threads"))
+      s.send(
+        AppMessage.LoadedAsks({
+          asks: [
+            ask("k1", 0, { bot: "kit" }),
+            ask("o1", 0, { bot: "other" }),
+            ask("t1a", 0, { bot: "", agent: { address: "t1", title: "t1", source: "tool" } }),
+          ],
+          now: 0,
+        }),
+      )
+      s.resolve(LoadThreads, Component.noop)
+      s.send(AppMessage.OpenedInbox())
+      assert.deepStrictEqual(s.model.inboxFilter, { asker: "kit" })
+      assert.deepStrictEqual(
+        waiting(shownWorld(s.model)).map((one) => (one.kind === "ask" ? one.ask.id : "")),
+        ["k1"],
+      )
+    }),
+  )
+
   it.effect("x drops the focused ask; the notice's Undo, or ⌘Z, brings it back", () =>
     Effect.gen(function* () {
       const s = yield* story()

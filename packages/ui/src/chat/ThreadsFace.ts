@@ -1,4 +1,4 @@
-import { Command, Mount, Router, Subscription, UiSchema } from "@effect/ui"
+import { Command, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
@@ -14,7 +14,6 @@ import { ago } from "../domain/time.ts"
 import { AppRoute, botRoute, href, threadRoute } from "../routes.ts"
 import { Mark } from "../bot/parts.ts"
 import { Icon } from "../icons.ts"
-import { InboxCarousel } from "../shell/Inbox.ts"
 import { RowMenu } from "../shell/Menu.ts"
 import { Button } from "../ui/Button.ts"
 import { Loading, Skeleton } from "../ui/Loading.ts"
@@ -22,7 +21,6 @@ import { cx } from "../ui/cx.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { List, Row } from "../ui/Row.ts"
 import { chatEvents } from "./stream.ts"
-import { AskCard } from "./AskCard.ts"
 import { ThreadPane } from "./ThreadPane.ts"
 import { FilesFace } from "../files/FilesFace.ts"
 import { RightSidebar } from "../shell/RightSidebar.ts"
@@ -49,8 +47,6 @@ export const ThreadsFaceMessage = UiSchema.TaggedEnum({
   DoubleClickedThread: { id: Schema.String },
   SucceededNameThread: { thread: Thread },
   FailedNameThread: { id: Schema.String, reason: Schema.String },
-  /** A compact ask card's question: the shell shows it in the Inbox's carousel. */
-  ClickedAsk: { id: Schema.String },
   UpdatedRename: { value: Schema.String },
   SubmittedRename: {},
   ClickedCancelRename: {},
@@ -66,8 +62,6 @@ export const ThreadsFaceMessage = UiSchema.TaggedEnum({
   OpenedStream: {},
   SettledAskPane: { ask: Ask },
   ClickedToggleThreads: {},
-  /** The asks carousel at the foot of the threads settled on this card. */
-  WentAsk: { to: Schema.Number },
   /** The sidebar's tab picked or its edge dragged: the shell's to keep. */
   SidebarOp: SidebarOpFields,
   ClickedFileImage: { src: Schema.String },
@@ -78,8 +72,6 @@ export const ThreadsFaceEvents = UiSchema.TaggedEnum({
   SettledAsk: { ask: Ask },
   /** The drawer's Close, its scrim, or a thread picked in it: the shell toggles it. */
   ToggledThreads: {},
-  /** An ask to show whole, in the Inbox's carousel, at that ask. */
-  OpenedAsk: { id: Schema.String },
   /** The sidebar's tab picked or its edge dragged. */
   SidebarOp: SidebarOpFields,
   /** A picture in the bot's Files, to show full size. */
@@ -187,8 +179,6 @@ const ThreadsFaceProps = Schema.Struct({
   machine: Schema.NullOr(Schema.String),
   /** What fills the work beside the sidebar: the chat, or the bot's terminal (the `terminal` slot). */
   view: Schema.optionalKey(Schema.Literals(["chat", "terminal"])),
-  /** An ask that just arrived: the carousel turns to it once, until moved by hand. */
-  focusAsk: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
 
 const ThreadsFaceModel = Schema.Struct({
@@ -214,10 +204,6 @@ const ThreadsFaceModel = Schema.Struct({
   /** The thread whose archiving waits for a second press. */
   archiving: Schema.NullOr(Schema.String),
   busy: Schema.Boolean,
-  /** Which of the bot's open asks the carousel under the threads shows. */
-  askAt: Schema.Number,
-  /** The `focusAsk` the carousel was last moved under: it turns to a newer one. */
-  askFocused: Schema.NullOr(Schema.String),
 })
 
 const upsert = (threads: ReadonlyArray<Thread> | null, thread: Thread): ReadonlyArray<Thread> =>
@@ -271,8 +257,6 @@ export const ThreadsFace = Html.component({
       naming: [],
       archiving: null,
       busy: false,
-      askAt: 0,
-      askFocused: null,
     }).run(ListThreads.make()),
   update: {
     SucceededListThreads: ($, { threads }) => $.evolve({ threads, error: null }),
@@ -345,7 +329,6 @@ export const ThreadsFace = Html.component({
         naming: (naming) => naming.filter((one) => one !== id),
         error: `Not named: ${reason}`,
       }),
-    ClickedAsk: ($, { id }) => $.emit(ThreadsFaceEvents.OpenedAsk({ id })),
     UpdatedRename: ($, { value }) =>
       $.evolve({
         renaming: (renaming) => (renaming === null ? null : { ...renaming, title: value }),
@@ -386,7 +369,6 @@ export const ThreadsFace = Html.component({
       $.emit(ThreadsFaceEvents.SidebarOp({ op: op.op, tab: op.tab, value: op.value })),
     ClickedFileImage: ($, { src }) => $.emit(ThreadsFaceEvents.OpenedImage({ src })),
     ClickedToggleThreads: ($) => $.emit(ThreadsFaceEvents.ToggledThreads()),
-    WentAsk: ($, { to }) => $.evolve({ askAt: to, askFocused: $.props.focusAsk ?? null }),
   },
   subscriptions: () => [
     Subscription.make("chat", "live", () =>
@@ -410,23 +392,10 @@ export const ThreadsFace = Html.component({
   ],
   view: (h, model) => {
     const { bot, threadsOpen, running, now } = h.props
-    // The bot's open asks for the carousel under the threads, its place kept in range.
-    // This bot's open asks only; the Inbox holds every bot's.
-    const pending = h.props.asks.filter((ask) => ask.state === "open" && ask.bot === bot)
-    const focusAsk = h.props.focusAsk ?? null
-    const focusAt =
-      focusAsk !== null && focusAsk !== model.askFocused
-        ? pending.findIndex((ask) => ask.id === focusAsk)
-        : -1
-    const askAt = focusAt >= 0 ? focusAt : Math.min(model.askAt, Math.max(0, pending.length - 1))
     const asks = h.props.asks.filter((ask) => ask.bot === bot)
     const at = Object.fromEntries(Object.entries(model.activity).map(([id, seen]) => [id, seen.at]))
     const threads = model.threads === null ? [] : threadsOf(model.threads, bot, at)
     const open = openThreadOf(threads, h.props.thread)
-    // An ask in one of the bot's own threads belongs to that thread; the rest
-    // (filed on the main thread the UI never shows) are pinned in the session.
-    const threadIds = new Set(threads.map((thread) => thread.id))
-    const openAsks = asks.filter((ask) => ask.state === "open" && !threadIds.has(ask.thread_id))
     const asking = (thread: Thread) =>
       asks.find((ask) => ask.state === "open" && ask.thread_id === thread.id)
     const error =
@@ -532,9 +501,9 @@ export const ThreadsFace = Html.component({
                   }),
                 )
             : h.props.thread === null
-              ? // The session: what the bot asks pinned above its conversation, answerable here.
-                // One scrolling column: the asks, the conversation, the composer docked
-                // at its foot (app.css). Reversed, so it opens on the newest message.
+              ? // The session: one scrolling column, the conversation and the composer docked
+                // at its foot (app.css). Reversed, so it opens on the newest message. Its asks
+                // are the Inbox's, opened from the header's count, as an agent's are.
                 h.section
                   .class(
                     "chat-main chat-session flex min-h-0 min-w-0 flex-1 flex-col-reverse overflow-y-auto",
@@ -545,28 +514,6 @@ export const ThreadsFace = Html.component({
                       .class("session-column flex min-h-full min-w-0 flex-none flex-col")
                       .children(
                         error,
-                        openAsks.length > 0 &&
-                          h.div
-                            .class(
-                              "session-asks flex flex-none flex-col gap-3 border-b border-line p-4",
-                            )
-                            .attr(
-                              "aria-label",
-                              `${openAsks.length} ${openAsks.length === 1 ? "ask" : "asks"}`,
-                            )
-                            .children(
-                              openAsks.map((ask) =>
-                                AskCard(h, {
-                                  key: ask.id,
-                                  props: { ask, first: false, keyed: false, linked: false },
-                                  onEmit: {
-                                    Settled: ({ ask: settled }) =>
-                                      ThreadsFaceMessage.SettledAskPane({ ask: settled }),
-                                    OpenedAsk: () => undefined,
-                                  },
-                                }),
-                              ),
-                            ),
                         h.div
                           .class("session-chat flex min-w-0 flex-1 flex-col")
                           .children(h.slots.session),
@@ -718,79 +665,6 @@ export const ThreadsFace = Html.component({
                       })
                     }),
                   ),
-                  // The bot's open asks at the foot, one card at a time: a swipe, a
-                  // trackpad's two-finger swipe or the dots move along; answerable here.
-                  pending.length > 0 &&
-                    h.section
-                      .class(
-                        "threads-asks flex max-h-1/3 flex-none flex-col overflow-y-auto border-t border-line",
-                      )
-                      .attr("aria-label", `${bot}'s asks`)
-                      .children(
-                        h.div.class("flex items-center gap-2 px-page pt-2").children(
-                          h.h3
-                            .class("min-w-0 flex-1 text-12 font-medium text-ink")
-                            .children("Asks"),
-                          h.span
-                            .class("threads-asks-at font-mono text-12 tabular text-muted")
-                            .attr("aria-live", "polite")
-                            .children(`${askAt + 1} of ${pending.length}`),
-                        ),
-                        h.div
-                          .class("threads-asks-slide carousel overflow-hidden overscroll-x-none")
-                          .attr("aria-roledescription", "carousel")
-                          .onMount(
-                            InboxCarousel({ index: askAt }).pipe(
-                              Mount.map((to) => ThreadsFaceMessage.WentAsk({ to })),
-                            ),
-                          )
-                          .children(
-                            h.div.class("threads-asks-strip flex items-start touch-pan-y").children(
-                              pending.map((ask, index) =>
-                                h.div
-                                  .key(ask.id)
-                                  .class("min-w-0 flex-none basis-full p-3")
-                                  .attr("role", "group")
-                                  .attr("aria-roledescription", "card")
-                                  .attr("aria-label", `${index + 1} of ${pending.length}`)
-                                  .attr("aria-hidden", index === askAt ? undefined : "true")
-                                  .children(
-                                    AskCard(h, {
-                                      key: `carousel-${ask.id}`,
-                                      props: {
-                                        ask,
-                                        first: false,
-                                        keyed: false,
-                                        linked: false,
-                                        compact: true,
-                                      },
-                                      onEmit: {
-                                        Settled: ({ ask: settled }) =>
-                                          ThreadsFaceMessage.SettledAskPane({ ask: settled }),
-                                        OpenedAsk: () =>
-                                          ThreadsFaceMessage.ClickedAsk({ id: ask.id }),
-                                      },
-                                    }),
-                                  ),
-                              ),
-                            ),
-                          ),
-                        pending.length > 1 &&
-                          h.div.class("flex items-center justify-center gap-1 pb-2").children(
-                            pending.map((ask, index) =>
-                              h.button
-                                .key(`dot-${ask.id}`)
-                                .class(
-                                  "size-2 cursor-pointer rounded-full",
-                                  index === askAt ? "bg-strong" : "bg-badge hover:bg-muted",
-                                )
-                                .attr("type", "button")
-                                .attr("aria-label", `Ask ${index + 1}`)
-                                .attr("aria-current", index === askAt ? "true" : undefined)
-                                .on("click", ThreadsFaceMessage.WentAsk({ to: index })),
-                            ),
-                          ),
-                      ),
                 ),
         }),
         // A thread row's menu: rename it here, have the naming model name it, or archive it.

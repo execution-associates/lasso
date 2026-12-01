@@ -16,7 +16,7 @@ import {
   startBot,
   stopBot,
 } from "./client.ts"
-import { Tag } from "../ui/Badge.ts"
+import { badgeClass, Tag } from "../ui/Badge.ts"
 import { Button, ButtonLink, RemoteLink } from "../ui/Button.ts"
 import { HeaderBar } from "../ui/HeaderBar.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
@@ -49,7 +49,6 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   ToggledThreadsChat: {},
   SidebarOpThreads: SidebarOpFields,
   OpenedFileImage: { src: Schema.String },
-  OpenedAskThreads: { id: Schema.String },
   ChoseTab: { tab: Schema.String },
   ChangedPictureChild: {},
   ClickedRun: { run: Schema.Literals(["stop", "restart"]) },
@@ -73,8 +72,8 @@ export const BotPageEvents = UiSchema.TaggedEnum({
   OpenedImage: { src: Schema.String },
   /** Chat's word on an ask the person acted on here, so Now updates. */
   SettledAsk: { ask: Ask },
-  /** An ask to show whole, in the Inbox's carousel at that ask. */
-  OpenedAsk: { id: Schema.String },
+  /** The header's count of its asks: the shell opens the Inbox on them. */
+  OpenedInbox: {},
   /** Settings' Delete bot…: the shell asks, in the dialog the rail's Delete… opens. */
   RequestedDelete: {},
   /** The bot was saved, started or restarted: the shell reads /api/bots again. */
@@ -169,8 +168,6 @@ const BotPageProps = Schema.Struct({
   sidebarWidth: Schema.Number,
   sidebarDrag: Schema.Boolean,
   sidebarTab: Schema.Literals(["threads", "files"]),
-  /** The ask that just arrived on this page: the card the sidebar's carousel turns to. */
-  focusAsk: Schema.optionalKey(Schema.NullOr(Schema.String)),
   now: Schema.Number,
   /** The model profiles the settings hold, by name. */
   profiles: Schema.Array(Schema.String),
@@ -276,13 +273,7 @@ export const BotPage = Html.component({
         : $.evolve({ starting: false, error: reason }),
     ClickedMore: ($, { x, y, folded }) => $.emit(BotPageEvents.OpenedMenu({ x, y, folded })),
     ClickedToggleThreads: ($) => $.emit(BotPageEvents.ToggledThreads()),
-    // The header's asks: the sidebar's Threads, where its asks are; closing it when already there.
-    ClickedAsks: ($) =>
-      $.emit(
-        $.props.threadsOpen && $.props.sidebarTab === "threads"
-          ? BotPageEvents.ToggledThreads()
-          : BotPageEvents.SidebarOp({ op: "tab", tab: "threads", value: 0 }),
-      ),
+    ClickedAsks: ($) => $.emit(BotPageEvents.OpenedInbox()),
     ToggledOwnMcp: ($, { on }) =>
       $.model.saving !== null
         ? $.model
@@ -334,7 +325,6 @@ export const BotPage = Html.component({
     OpenedFileImage: ($, { src }) => $.emit(BotPageEvents.OpenedImage({ src })),
     SidebarOpThreads: ($, op) =>
       $.emit(BotPageEvents.SidebarOp({ op: op.op, tab: op.tab, value: op.value })),
-    OpenedAskThreads: ($, { id }) => $.emit(BotPageEvents.OpenedAsk({ id })),
     ClickedRun: ($, { run }) =>
       $.model.running !== null
         ? $.model
@@ -383,9 +373,10 @@ export const BotPage = Html.component({
     const stopped = state === "stopped" || state === "starting"
     const running = !stopped
     const hasInbox = model.inbox !== null
-    // Its asks waiting on the person: the header's count, which opens them in the sidebar.
-    const asking = asks.filter((ask) => ask.state === "open" && ask.bot === name).length
-    const onAsks = threadsOpen && h.props.sidebarTab === "threads"
+    // Its asks waiting on the person: the header's count, which opens the Inbox on them.
+    const asking = asks.filter(
+      (ask) => ask.state === "open" && ask.agent === undefined && ask.bot === name,
+    ).length
 
     const NoInbox = (what: string) =>
       h.div
@@ -425,7 +416,6 @@ export const BotPage = Html.component({
           width: h.props.sidebarWidth,
           dragging: h.props.sidebarDrag,
           tab: h.props.sidebarTab,
-          focusAsk: h.props.focusAsk ?? null,
           folder: bot.folder,
           machine: bot.machine,
         },
@@ -440,7 +430,6 @@ export const BotPage = Html.component({
           OpenedImage: ({ src }) => BotPageMessage.OpenedFileImage({ src }),
           SidebarOp: (op) =>
             BotPageMessage.SidebarOpThreads({ op: op.op, tab: op.tab, value: op.value }),
-          OpenedAsk: ({ id }) => BotPageMessage.OpenedAskThreads({ id }),
         },
       })
 
@@ -555,6 +544,15 @@ export const BotPage = Html.component({
         ],
         back: narrow ? { href: href(botsRoute), label: "Bots" } : null,
         controls: [
+          // An agent's count badge, the same accent number, first, left of every button, opening the Inbox on its asks.
+          asking > 0 &&
+            h.button
+              .class("bot-asks", badgeClass("accent"), "cursor-pointer")
+              .attr("type", "button")
+              .attr("aria-label", `Asks, ${asking} open`)
+              .attr("title", `${asking} ${asking === 1 ? "ask waits" : "asks wait"} on you`)
+              .on("click", BotPageMessage.ClickedAsks())
+              .children(String(asking)),
           // One group: the views (Chat or Terminal, and the gear for Settings) never fold;
           // the actions fold into the ⋯ at its end, least used first, when they do not fit.
           !narrow &&
@@ -569,25 +567,6 @@ export const BotPage = Html.component({
                 Chose: ({ value }) => BotPageMessage.ChoseTab({ tab: value }),
               },
             }),
-          // Its asks: the count of those open, opening the sidebar's Threads, where they are
-          // (closing it when on it). Only beside the chat or the terminal, which have the sidebar.
-          hasInbox &&
-            (tab === "threads" || tab === "terminal") &&
-            Button(h, {
-              kind: asking > 0 ? "secondary" : "icon",
-              icon: "asks",
-              hook: "toggle bot-asks-toggle",
-              ariaLabel: asking > 0 ? `Asks, ${asking} open` : "Asks",
-              pressed: onAsks,
-              ...(asking > 0 ? { label: String(asking) } : {}),
-            })
-              .attr(
-                "title",
-                asking === 0
-                  ? "Its asks and threads"
-                  : `${asking} ${asking === 1 ? "ask waits" : "asks wait"} on you`,
-              )
-              .on("click", BotPageMessage.ClickedAsks()),
           // The sidebar's toggle is the footer's; a phone, with no footer toggle, keeps one here.
           narrow &&
             hasInbox &&
