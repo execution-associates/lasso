@@ -184,6 +184,116 @@ describe("/asks", () => {
   })
 })
 
+const BAND = {
+  plugin: "lasso",
+  component: "AbovePrompt",
+  surface: "terminal",
+  props: {
+    hasSurvey: false,
+    isCollapsed: false,
+    isWorking: true,
+    maxRows: 12,
+    bodyColumns: 80,
+    scroll: { offset: 0, bodyRows: 12 },
+    view: {},
+  },
+} as const
+const settle = () => new Promise((resolve) => setTimeout(() => resolve(undefined), 30))
+
+describe("the band above the prompt", () => {
+  test("the first open ask is in the band while the turn runs, its options on the digits", async ($, on) => {
+    const w = world(on, [{ ...AGENT_ASK }, { ...BOT_ASK }])
+    await start($)
+    await settle()
+    let ui = await $.ui.mount(BAND)
+    expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeDefined()
+    expect(await ui.find({ type: "Text", text: /Send the invoice/ })).toBeUndefined()
+    const buttons = await ui.findAll({ type: "Button" })
+    expect(buttons.map((one: any) => [one.key, one.props?.hotkey])).toEqual([
+      ["band:aask_one:choose:yes", "1"],
+      ["band:aask_one:choose:no", "2"],
+      ["band:aask_one:words", "3"],
+      ["band:aask_one:dismiss", undefined],
+      ["band:more", undefined],
+    ])
+    // Nothing in the band takes typing: the prompt keeps the keys.
+    expect(await ui.findAll({ type: "Input" })).toEqual([])
+    await ui.press({ key: "band:aask_one:choose:yes" })
+    expect(posts(w.sent)).toEqual([["/api/agent-asks/aask_one/answer", { choice: "yes" }]])
+    await ui.unmount()
+    // The next ask moves up; it takes no words of the person's own.
+    ui = await $.ui.mount(BAND)
+    expect(await ui.find({ type: "Text", text: /Send the invoice/ })).toBeDefined()
+    expect(await ui.find({ key: "band:more" })).toBeUndefined()
+    expect(await ui.find({ key: "band:ask_7:words" })).toBeUndefined()
+    await ui.press({ key: "band:ask_7:dismiss" })
+    expect(posts(w.sent).at(-1)).toEqual(["/api/chat/v1/asks/ask_7/drop", {}])
+    expect(w.closed).toEqual([])
+    await ui.unmount()
+    ui = await $.ui.mount(BAND)
+    expect(await ui.find({ type: "Text", text: /Ship it|Send the invoice/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test("own words open a focused box headed with that ask, and its Enter answers that ask", async ($, on) => {
+    const w = world(on, [{ ...AGENT_ASK }, { ...AGENT_ASK, id: "aask_two", question: "Other?" }])
+    await start($)
+    await settle()
+    const band = await $.ui.mount(BAND)
+    await band.press({ key: "band:aask_one:words" })
+    await band.unmount()
+    expect(w.opened[0]).toMatchObject({ id: "lasso-ask-words", focus: true, closeOnEscape: true })
+    const box = await $.ui.mount({ ...PANE, requestId: "lasso-ask-words" })
+    expect((await box.find({ type: "Text", text: /Ship it/ }))?.text).toBe("Ship it?")
+    expect((await box.find({ type: "Input" }))?.props?.autoFocus).toBe(true)
+    await $.ui.input({ plugin: "lasso", key: "words:aask_one", text: "   " })
+    expect(posts(w.sent)).toEqual([])
+    await $.ui.input({ plugin: "lasso", key: "words:aask_one", text: " tomorrow " })
+    expect(posts(w.sent)).toEqual([["/api/agent-asks/aask_one/answer", { other: "tomorrow" }]])
+    expect(w.closed).toEqual(["lasso-ask-words"])
+    await box.unmount()
+  })
+
+  test("more asks open the pane, and the band leaves them to it", async ($, on) => {
+    const w = world(on, [{ ...AGENT_ASK }, { ...BOT_ASK }])
+    await start($)
+    await settle()
+    let ui = await $.ui.mount(BAND)
+    await ui.press({ key: "band:more" })
+    expect(w.opened[0]).toMatchObject({ id: "lasso-asks", focus: true })
+    await ui.unmount()
+    ui = await $.ui.mount(BAND)
+    expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test("a survey holds the band", async ($, on) => {
+    world(on, [{ ...AGENT_ASK }])
+    await start($)
+    await settle()
+    const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, hasSurvey: true } })
+    expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test("an ask settled in lasso leaves the band when its line is typed into the session", async ($, on) => {
+    const open = [{ ...AGENT_ASK }]
+    world(on, open)
+    on("prompt.submit", async (_$: any, e: any) => ({ text: e.text }))
+    await start($)
+    await settle()
+    let ui = await $.ui.mount(BAND)
+    expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeDefined()
+    await ui.unmount()
+    open.splice(0)
+    await $.prompt.submit({ text: "[lasso inbox] aask_one answered yes Ship" })
+    await settle()
+    ui = await $.ui.mount(BAND)
+    expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeUndefined()
+    await ui.unmount()
+  })
+})
+
 describe("the pane's pure parts", () => {
   test("what is not an ask is left out, and an ask's route follows whose it is", () => {
     expect(
