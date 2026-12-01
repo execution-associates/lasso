@@ -154,6 +154,8 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   resume_parked: "admin",
   reveal_bot_env: "admin",
   send_terminal: "admin",
+  queue_message: "admin",
+  unqueue_message: "admin",
   set_agent_defaults: "admin",
   set_bot_env: "admin",
   set_bot_mcp_server: "admin",

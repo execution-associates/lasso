@@ -60,7 +60,9 @@ import {
   LoadUsage,
   LoadMeeting,
   InterruptTerminal,
+  QueueToTerminal,
   SendToTerminal,
+  UnqueueFromTerminal,
   MarkSeen,
   RenameParked,
   RenameTerminal,
@@ -2645,7 +2647,37 @@ export const App = Html.component({
         }
         const terminal = chatTerminal(world, message.id)
         if (!terminal || text === "") return model
+        // While it works, lasso holds the message so it can be edited or taken
+        // back until the agent takes it (server chat-queue.ts). An SDK agent's
+        // runner takes it mid-turn itself, and an agent on another machine has
+        // no mod that reaches this lasso: Claude Code's own queue takes theirs
+        // mid-turn, where lasso's would wait for it to go idle.
+        if (
+          terminal.status?.state === "working" &&
+          !terminal.labels["lasso.sdk"] &&
+          !terminal.address.includes("/")
+        )
+          return $.set(sent).run(QueueToTerminal.make({ terminal: terminal.address, text }))
         return $.set(sent).run(SendToTerminal.make({ terminal: terminal.address, text }))
+      }
+      case "ClickedUnqueue": {
+        const terminal = chatTerminal(world, message.id)
+        if (!terminal) return model
+        return $.run(
+          UnqueueFromTerminal.make({
+            id: message.id,
+            terminal: terminal.address,
+            queued: message.queued,
+            edit: message.edit,
+          }),
+        )
+      }
+      case "UnqueuedChat": {
+        // Back in the box, before whatever is being written there now.
+        const key = `chat:${message.id}`
+        const draft = draftOf(model, key)
+        const value = draft.trim() === "" ? message.text : `${message.text}\n\n${draft}`
+        return $.set({ ...model, drafts: { ...model.drafts, [key]: value } })
       }
       case "InterruptedAgent": {
         const terminal = chatTerminal(world, message.id)
@@ -3750,7 +3782,6 @@ export const App = Html.component({
                           : AppMessage.NudgedSidebar({ by: value }),
               SettledAsk: ({ ask }) => AppMessage.SettledAsk({ ask }),
               OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }),
-              OpenedInbox: () => AppMessage.OpenedInbox(),
               ChangedBot: () => AppMessage.ChangedBot(),
               Noticed: ({ text }) => AppMessage.Noticed({ text }),
               ChangedPicture: () => AppMessage.ChangedPicture({ bot: bot.name }),

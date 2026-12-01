@@ -1351,3 +1351,8 @@ html.keyboard-up .tabbar {
     transform: translateY(8px);
   }
 }
+
+/* The Inbox's icon while anything waits: heavier than the other icons (InboxButton). */
+.inbox-full .glyph {
+  stroke-width: 2.75;
+}

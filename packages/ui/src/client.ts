@@ -285,6 +285,14 @@ export const loadOlderTranscript = (address: string, before: string) =>
 export const sendToTerminal = (address: string, text: string) =>
   done("POST", `/api/terminals/${encodeURIComponent(address)}/send`, { text })
 
+/** Holds a message for a working agent: it takes it at its next step or once idle (server chat-queue.ts). */
+export const queueToTerminal = (address: string, text: string) =>
+  done("POST", `/api/terminals/${encodeURIComponent(address)}/queue`, { text })
+
+/** Takes a queued message back before the agent has it: its text, or refused (409) when the agent already took it. */
+export const unqueueFromTerminal = (address: string, id: string) =>
+  done("DELETE", `/api/terminals/${encodeURIComponent(address)}/queue/${encodeURIComponent(id)}`)
+
 /** OWED: `POST /api/terminals/<address>/interrupt` presses Escape once, while the session works. */
 export const interruptTerminal = (address: string) =>
   done("POST", `/api/terminals/${encodeURIComponent(address)}/interrupt`)

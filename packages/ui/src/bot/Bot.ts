@@ -16,7 +16,7 @@ import {
   startBot,
   stopBot,
 } from "./client.ts"
-import { badgeClass, Tag } from "../ui/Badge.ts"
+import { Tag } from "../ui/Badge.ts"
 import { Button, ButtonLink, RemoteLink } from "../ui/Button.ts"
 import { HeaderBar } from "../ui/HeaderBar.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
@@ -39,7 +39,6 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   CompletedStartBot: { reason: Schema.NullOr(Schema.String) },
   ClickedMore: { x: Schema.Number, y: Schema.Number, folded: Schema.Boolean },
   ClickedToggleThreads: {},
-  ClickedAsks: {},
   ToggledOwnMcp: { on: Schema.Boolean },
   ToggledAutostart: { on: Schema.Boolean },
   PickedProfile: { value: Schema.String },
@@ -72,8 +71,6 @@ export const BotPageEvents = UiSchema.TaggedEnum({
   OpenedImage: { src: Schema.String },
   /** Chat's word on an ask the person acted on here, so Now updates. */
   SettledAsk: { ask: Ask },
-  /** The header's count of its asks: the shell opens the Inbox on them. */
-  OpenedInbox: {},
   /** Settings' Delete bot…: the shell asks, in the dialog the rail's Delete… opens. */
   RequestedDelete: {},
   /** The bot was saved, started or restarted: the shell reads /api/bots again. */
@@ -273,7 +270,6 @@ export const BotPage = Html.component({
         : $.evolve({ starting: false, error: reason }),
     ClickedMore: ($, { x, y, folded }) => $.emit(BotPageEvents.OpenedMenu({ x, y, folded })),
     ClickedToggleThreads: ($) => $.emit(BotPageEvents.ToggledThreads()),
-    ClickedAsks: ($) => $.emit(BotPageEvents.OpenedInbox()),
     ToggledOwnMcp: ($, { on }) =>
       $.model.saving !== null
         ? $.model
@@ -373,10 +369,6 @@ export const BotPage = Html.component({
     const stopped = state === "stopped" || state === "starting"
     const running = !stopped
     const hasInbox = model.inbox !== null
-    // Its asks waiting on the person: the header's count, which opens the Inbox on them.
-    const asking = asks.filter(
-      (ask) => ask.state === "open" && ask.agent === undefined && ask.bot === name,
-    ).length
 
     const NoInbox = (what: string) =>
       h.div
@@ -544,15 +536,6 @@ export const BotPage = Html.component({
         ],
         back: narrow ? { href: href(botsRoute), label: "Bots" } : null,
         controls: [
-          // An agent's count badge, the same accent number, first, left of every button, opening the Inbox on its asks.
-          asking > 0 &&
-            h.button
-              .class("bot-asks", badgeClass("accent"), "cursor-pointer")
-              .attr("type", "button")
-              .attr("aria-label", `Asks, ${asking} open`)
-              .attr("title", `${asking} ${asking === 1 ? "ask waits" : "asks wait"} on you`)
-              .on("click", BotPageMessage.ClickedAsks())
-              .children(String(asking)),
           // One group: the views (Chat or Terminal, and the gear for Settings) never fold;
           // the actions fold into the ⋯ at its end, least used first, when they do not fit.
           !narrow &&

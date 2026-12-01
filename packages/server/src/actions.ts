@@ -76,6 +76,10 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
     path: "agent-asks",
     why: "agents' asks: the asker is the calling session (the mod's headers), and the waits hold a request open (agent-asks-http.ts)",
   },
+  {
+    path: "chat-queue/mine/take",
+    why: "the agent's side of its chat's queue: the taker is the calling session (the mod's x-lasso-terminal header), never an argument (chat-queue.ts)",
+  },
   { path: "chat/attachments", why: "a file's bytes, up or down" },
   { path: "paste-file", why: "a pasted or dropped file's bytes in, its path out" },
   {

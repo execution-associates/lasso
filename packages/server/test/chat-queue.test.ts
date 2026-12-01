@@ -1,0 +1,102 @@
+import type { Terminal } from "@lasso/protocol"
+import { expect, test } from "bun:test"
+import { ChatQueue, QueueDelivery, queuedText } from "../src/chat-queue.ts"
+import { openStore } from "../src/store.ts"
+
+const terminal = (address: string, state: string | null, live = true): Terminal => ({
+  address,
+  name: null,
+  title: address,
+  cwd: null,
+  program: "claude",
+  live,
+  status: state === null ? null : { state, kind: null, msg: null },
+  statusMs: null,
+  turn: 0,
+  labels: {},
+  cols: 80,
+  rows: 24,
+  createdMs: 0,
+})
+
+test("a queue holds messages in order until taken, and each is taken once", () => {
+  let changes = 0
+  const queue = new ChatQueue(openStore(":memory:"), () => changes++)
+  queue.add("t1", "first")
+  queue.add("t1", "second")
+  queue.add("t2", "other")
+  expect(queue.of("t1").map((one) => one.text)).toEqual(["first", "second"])
+  expect(queuedText(queue.take("t1"))).toBe("first\n\nsecond")
+  expect(queue.take("t1")).toEqual([])
+  expect(queue.of("t2").map((one) => one.text)).toEqual(["other"])
+  expect(changes).toBe(4)
+})
+
+test("a message taken back is gone; one the agent already took cannot be", () => {
+  const queue = new ChatQueue(openStore(":memory:"))
+  const one = queue.add("t1", "edit me")
+  const two = queue.add("t1", "keep me")
+  expect(queue.remove("t1", one.id)?.text).toBe("edit me")
+  expect(queue.of("t1").map((m) => m.text)).toEqual(["keep me"])
+  queue.take("t1")
+  expect(queue.remove("t1", two.id)).toBeUndefined()
+})
+
+test("the queue survives a reopen of the same database, and gone terminals' queues are pruned", () => {
+  const db = openStore(":memory:")
+  new ChatQueue(db).add("t1", "still here")
+  new ChatQueue(db).add("t9", "gone")
+  const reopened = new ChatQueue(db)
+  expect(reopened.of("t1").map((m) => m.text)).toEqual(["still here"])
+  reopened.prune(new Set(["t1"]))
+  expect(Object.keys(reopened.all())).toEqual(["t1"])
+})
+
+test("lasso types an idle terminal's queue in as one message, and leaves a working one's", async () => {
+  const queue = new ChatQueue(openStore(":memory:"))
+  const sent: Array<[string, string]> = []
+  const delivery = new QueueDelivery(queue, async (address, text) => {
+    sent.push([address, text])
+  })
+  queue.add("t1", "a")
+  queue.add("t1", "b")
+  queue.add("t2", "busy")
+  queue.add("t3", "on a dialog")
+  delivery.fleetChanged([
+    terminal("t1", "idle"),
+    terminal("t2", "working"),
+    terminal("t3", "blocked"),
+  ])
+  await Promise.resolve()
+  expect(sent).toEqual([["t1", "a\n\nb"]])
+  expect(Object.keys(queue.all()).toSorted()).toEqual(["t2", "t3"])
+})
+
+test("a send that fails puts the messages back and waits before trying again", async () => {
+  const queue = new ChatQueue(openStore(":memory:"))
+  let now = 1000
+  let fail = true
+  const sent: string[] = []
+  const delivery = new QueueDelivery(
+    queue,
+    async (_address, text) => {
+      if (fail) throw new Error("herdr-core is away")
+      sent.push(text)
+    },
+    () => undefined,
+    () => now,
+    5000,
+  )
+  queue.add("t1", "hello")
+  delivery.fleetChanged([terminal("t1", "idle")])
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(queue.of("t1").map((m) => m.text)).toEqual(["hello"])
+  fail = false
+  delivery.fleetChanged([terminal("t1", "idle")])
+  await Promise.resolve()
+  expect(sent).toEqual([])
+  now += 5001
+  delivery.fleetChanged([terminal("t1", "idle")])
+  await Promise.resolve()
+  expect(sent).toEqual(["hello"])
+})

@@ -13,12 +13,13 @@ import type { Html } from "@effect/ui/html"
 import EmblaCarousel from "embla-carousel"
 import { WheelGesturesPlugin } from "embla-carousel-wheel-gestures"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { inboxFacets, waiting } from "../domain/fleet.ts"
+import { agentAsks } from "../domain/agentAsks.ts"
+import { agentById, inboxFacets, waiting } from "../domain/fleet.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel, inboxFilterOf } from "../model.ts"
+import { type AppModel, inboxFilterOf, shownWorld } from "../model.ts"
+import { placeOf } from "../routes.ts"
 import { CardStrip, waitingKey } from "../now/Cards.ts"
-import { Badge } from "../ui/Badge.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { Kicker } from "../ui/Kicker.ts"
 import { Loading } from "../ui/Loading.ts"
@@ -74,11 +75,34 @@ export const InboxCarousel = carousel("InboxCarousel")
 /** Now's cards: a carousel while they stand in one column, a grid of two from lg up. */
 export const NowCarousel = carousel("NowCarousel", "(min-width: 1200px)")
 
-/** The footer's tray: the Inbox's door, with how many things wait. */
-/** The tray's Inbox button; hovering it says ⌥J opens the Inbox too. */
+/**
+ * How many asks the agent or bot on screen has open: what the Inbox's door
+ * shows, and what the Inbox opens on (OpenedInbox). None on any other page.
+ */
+export const focusedAsks = (model: AppModel): number => {
+  const place = placeOf(model.route)
+  const shown = shownWorld(model)
+  if (place.kind === "agent") {
+    const terminal = agentById(model.world, place.id)
+    return terminal ? agentAsks(shown, terminal).open.length : 0
+  }
+  if (place.kind === "bot")
+    return shown.asks.filter(
+      (ask) => ask.state === "open" && ask.agent === undefined && ask.bot === place.name,
+    ).length
+  return 0
+}
+
+/**
+ * The Inbox's door, in the main view's foot beside the right sidebar's toggle.
+ * What waits in all is Now's count; this says whether the agent or bot on
+ * screen has asks open: then its icon is the accent, heavier (app.css,
+ * `.inbox-full`), and the Inbox opens on them. Hovering it says ⌥J opens the
+ * Inbox too.
+ */
 export const InboxButton = (
   h: Html.H<AppMessage>,
-  count: number,
+  asks: number,
   tip: string | null,
   place: string,
 ) =>
@@ -90,24 +114,24 @@ export const InboxButton = (
     trigger: (tooltip) =>
       tooltip
         .trigger(
+          // The quiet button's shape without its muted colour, which would fight the accent.
           h.button.class(
-            "inbox-button relative gap-1 normal-case tracking-normal",
-            buttonClass("quiet"),
-            count > 0 ? "text-strong" : "text-muted",
+            "inbox-button relative inline-flex h-control flex-none cursor-pointer items-center justify-center border border-transparent px-2",
+            asks > 0 ? "inbox-full text-accent hover:text-strong" : "text-muted hover:text-strong",
           ),
         )
         .attr("type", "button")
         .attr(
           "aria-label",
-          `${count === 0 ? "Inbox: nothing waiting" : `Inbox: ${count} waiting`} · ⌥J`,
+          `${asks === 0 ? "Inbox" : `Inbox: ${asks} ${asks === 1 ? "ask" : "asks"} from this one`} · ⌥J`,
         )
         .attr("aria-keyshortcuts", "Alt+J")
         .on("click", AppMessage.OpenedInbox())
-        .children(
-          Icon(h, "inbox"),
-          count > 0 ? Badge(h, String(count), "accent", "inbox-count") : false,
-        ),
-    content: ["Inbox · ", h.kbd.children("⌥J")],
+        .children(Icon(h, "inbox")),
+    content: [
+      asks > 0 ? `Inbox, ${asks} ${asks === 1 ? "ask" : "asks"} here · ` : "Inbox · ",
+      h.kbd.children("⌥J"),
+    ],
   })
 
 export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {

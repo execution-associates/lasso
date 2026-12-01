@@ -14,6 +14,7 @@ import {
   DialogError,
   type DialogDeps,
 } from "./dialogs.ts"
+import type { ChatQueue } from "./chat-queue.ts"
 import { ModPaneError, ModPanes } from "./mod-panes.ts"
 import { nameable, trivialCommand } from "./naming.ts"
 import { homedir } from "node:os"
@@ -41,6 +42,8 @@ export interface TerminalDeps {
     readonly settings: () => { readonly terminals: boolean }
     readonly later: (address: string, command: string, cwd: string) => Promise<void>
   }
+  /** What agents' chats hold while they work (chat-queue.ts). */
+  readonly queue?: ChatQueue
   /** The environment of a shell lasso starts on a machine: Claude Code's theme in launch mode (claude-theme.ts). */
   readonly shellEnv?: (machine: string | null) => Promise<Record<string, string>>
 }
@@ -341,6 +344,42 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
           { terminal: address, text },
         )
         return { ok: true, status: sent.status ?? null, started: sent.started ?? null }
+      },
+    }),
+    action({
+      name: "queue_message",
+      description:
+        "Hold a message for an agent that is working, as its chat's queue: the agent takes it at its next step (with the lasso mod) or when it goes idle, and until then it can be taken back with unqueue_message. Its terminal's queued list shows it.",
+      method: "POST",
+      path: "terminals/:address/queue",
+      input: S.Struct({ address: S.String, text: S.String }),
+      run: async ({ address, text }) => {
+        if (text.trim() === "") throw new ActionError("text is required")
+        const found = find(address)
+        if (!found?.live) throw new ActionError("no such terminal", 404)
+        if (!deps.queue) throw new ActionError("this lasso holds no chat queue", 409)
+        // An SDK agent's runner takes a follow-up mid-turn itself: send_terminal.
+        if (found.labels["lasso.sdk"])
+          throw new ActionError("send it: this agent takes it mid-turn", 409)
+        // Another machine's agent has no mod that reaches this lasso, so only
+        // idle would take it: send_terminal, which its own queue takes mid-turn.
+        if (address.includes("/"))
+          throw new ActionError("send it: an agent on another machine takes it mid-turn", 409)
+        return { ok: true, queued: deps.queue.add(address, text) }
+      },
+    }),
+    action({
+      name: "unqueue_message",
+      description:
+        "Take back a message queue_message held, before the agent takes it: answers its text, or 409 when the agent already has it.",
+      method: "DELETE",
+      path: "terminals/:address/queue/:id",
+      input: S.Struct({ address: S.String, id: S.String }),
+      run: async ({ address, id }) => {
+        if (!deps.queue) throw new ActionError("this lasso holds no chat queue", 409)
+        const gone = deps.queue.remove(address, id)
+        if (!gone) throw new ActionError("the agent already has it", 409)
+        return { ok: true, text: gone.text }
       },
     }),
     action({

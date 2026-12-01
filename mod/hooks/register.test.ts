@@ -48,6 +48,8 @@ function world(
     judge?: string
     /** The session's open asks, as lasso lists them. */
     open?: unknown[]
+    /** What its chat has queued, as one text, or null. */
+    queued?: string | null
   } = {},
 ) {
   const sent: Sent[] = []
@@ -124,6 +126,11 @@ function world(
     })
     const path = e.url.replace(/^https?:\/\/[^/]+/, "")
     if (path === "/api/agent-asks/mine" && method === "GET") return answer({ asks: [] })
+    if (path === "/api/chat-queue/mine/take") {
+      const text = o.queued ?? null
+      o.queued = null
+      return answer({ text, count: text ? 1 : 0 })
+    }
     if (path === "/api/agent-asks/mine?state=open") return answer({ asks: o.open ?? [] })
     if (path === "/api/agent-asks/mine" && method === "POST") {
       return answer({ ask_id: `aask_h${++filed}`, state: "open", wait_command: "w" }, 201)
@@ -500,5 +507,59 @@ describe("lasso's channel tools", () => {
       isDeferred: false,
     })
     expect(await describeTool("mcp__other__reply")).toEqual({ description: "d", isDeferred: true })
+  })
+})
+
+describe("a chat's queue", () => {
+  const step = async ($: any, agentId?: string) => {
+    const stream = $.turn.step({
+      turnId: "t1",
+      index: 1,
+      model: "opus",
+      ...(agentId ? { agentId } : {}),
+    })
+    for await (const _ of stream) {
+      // The response's chunks.
+    }
+    await new Promise((resolve) => setTimeout(() => resolve(undefined), 5))
+  }
+
+  test("at each main step it takes what the person queued and enters it as their words, mid-turn", async ($, on) => {
+    const w = world(on, {
+      env: { LASSO_URL: "http://127.0.0.1:9999", HC_TERMINAL_ID: "t7" },
+      queued: "use the staging db",
+    })
+    const submitted: any[] = []
+    on("prompt.submit", async (_$: any, e: any) => {
+      submitted.push(e)
+      return { text: e.text }
+    })
+    on("turn.step", async function* (_$: any, e: any) {
+      yield* []
+      return { turnId: e.turnId, index: e.index, answer: "", toolUses: [] }
+    })
+    await start($)
+    await step($)
+    const takes = w.sent.filter((one) => one.url.endsWith("/api/chat-queue/mine/take"))
+    expect(takes.length).toBe(1)
+    expect(takes[0]?.headers["x-lasso-terminal"]).toBe("t7")
+    expect(submitted.map((e) => e.text)).toEqual(["use the staging db"])
+    // Nothing queued: nothing entered.
+    await step($)
+    expect(submitted.length).toBe(1)
+    // A subagent's step leaves the queue for the main conversation.
+    await step($, "sub1")
+    expect(w.sent.filter((one) => one.url.endsWith("/take")).length).toBe(2)
+  })
+
+  test("outside lasso's terminals it asks for nothing", async ($, on) => {
+    const w = world(on, { env: { LASSO_URL: "http://127.0.0.1:9999" }, queued: "x" })
+    on("turn.step", async function* (_$: any, e: any) {
+      yield* []
+      return { turnId: e.turnId, index: e.index, answer: "", toolUses: [] }
+    })
+    await start($)
+    await step($)
+    expect(w.sent.some((one) => one.url.endsWith("/take"))).toBe(false)
   })
 })

@@ -54,6 +54,17 @@ a door on lasso's server so its token never reaches a browser.
     files its dialogs' asks through the person's lasso connector, on `/mcp`,
     naming the session (`session: {id, title}`) and the dialog (`dialog:
     question | permission`), and the asker is that session.
+  - `chat-queue.ts`: what the person sends from an agent's chat while it
+    works. Lasso holds it (`queue_message`, kept in `lasso.db`) and the chat
+    shows it as Queued, with Edit (back into the box) and Remove
+    (`unqueue_message`), until the agent takes it: the lasso mod at the
+    agent's next step (`POST /api/chat-queue/mine/take`, by its
+    `X-Lasso-Terminal`), entered into the running turn as the person's words,
+    or, with no mod (another harness), lasso types it in once the agent is
+    idle, by the lasso holding the runner lease. An Agent SDK agent's message,
+    and one to an agent on another machine (whose mod cannot reach this
+    lasso), is sent at once: its runner, or Claude Code's own queue, takes it
+    mid-turn.
   - `ask-delivery.ts`: the push. When an ask an agent filed with `ask_user` is
     settled, lasso types one line into the terminal running the session that
     asked, through herdr-core's `terminal.send`: `[lasso inbox] <ask_id>
@@ -216,7 +227,8 @@ never build, test or deploy each other's tree. `scripts/lib/sandbox.sh` names
 it from the checkout's path (`LASSO_SANDBOX`, `lasso-<tail>-<hash>`); the mise
 tasks and the scripts set that name, and `isb.yaml` refuses to run without it.
 A bare isb command is `scripts/isb.sh` in place of `isb`: `scripts/isb.sh ps`,
-`scripts/isb.sh exec dev -- …`. A new checkout needs `mise run install` once. The sandboxes of
+`scripts/isb.sh exec dev -- …`. A new checkout needs `mise run install` once; it also puts what the
+layout check needs in the sandbox, this machine's `hc` and a headless Chrome (`scripts/sandbox-layout.sh`). The sandboxes of
 checkouts that are gone expire by themselves; `isb prune -l lasso.checkout
 --missing-path -y` removes them now.
 

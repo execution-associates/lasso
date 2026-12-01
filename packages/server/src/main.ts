@@ -64,6 +64,7 @@ import { chromeColours, withChrome } from "./chrome.ts"
 import { Usage, type UsageProvider } from "./usage.ts"
 import type { HcClient } from "./hc.ts"
 import type { ServerWebSocket } from "bun"
+import { ChatQueue, QueueDelivery, queuedText } from "./chat-queue.ts"
 
 if (process.argv[2] === "--version" || process.argv[2] === "version") {
   const { lassoVersion } = await import("./version.ts")
@@ -197,6 +198,9 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
 }
 
 const store = openStore()
+// What agents' chats hold while they work (chat-queue.ts): on the fleet, so the UI shows it.
+const chatQueue = new ChatQueue(store, () => fleet.refresh())
+fleet.queued = () => chatQueue.all()
 // Lasso's own settings live in lasso.db (server-settings.ts): what the environment
 // holds anew comes in first, then the environment is made the database's, so
 // everything below that reads `process.env.LASSO_…` reads lasso.db.
@@ -529,6 +533,24 @@ if (askPush) {
   fleet.watch((current) => delivery.fleetChanged(current.terminals))
   delivery.kick()
 }
+// A chat's queue typed into its agent once it is idle, by the runner lease's
+// holder alone; the mod takes it sooner, at the agent's next step (chat-queue.ts).
+const queueDelivery = new QueueDelivery(
+  chatQueue,
+  (address, text) => call("terminal.send", { terminal: address, text }),
+  (line) => console.log(line),
+)
+fleet.watch((current) => {
+  if (!runner.held() || fleet.client() === undefined || !current.connected) return
+  // This machine's terminals that are gone take their queues with them.
+  chatQueue.prune(
+    new Set([
+      ...Object.keys(chatQueue.all()).filter((address) => address.includes("/")),
+      ...current.terminals.map((one) => one.address),
+    ]),
+  )
+  queueDelivery.fleetChanged(current.terminals)
+})
 const projectList = new Projects(store)
 // Lasso's Cloudflare Access applications, and its admins: the settings' and those added.
 // Read at each use, so a change in Settings › Server applies at once.
@@ -588,6 +610,7 @@ const deps: ApiDeps = {
   terminals: {
     transcripts,
     annotate: (address, msg, questions) => fleet.annotate(address, msg, questions),
+    queue: chatQueue,
   },
   settings: {
     usage: new Usage({
@@ -949,6 +972,14 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         const bot = bots.list().find((one) => one.name === decodeURIComponent(pictured[1]!))
         if (!bot) return new Response("no such bot", { status: 404 })
         return serveAvatar(request, folderOf(bot))
+      }
+      // A chat's queue, the agent's side: the lasso mod takes its terminal's at each step (chat-queue.ts).
+      if (url.pathname === "/api/chat-queue/mine/take" && request.method === "POST") {
+        const terminal = request.headers.get("x-lasso-terminal") ?? ""
+        if (!/^t[0-9a-z]{1,32}$/.test(terminal))
+          return json({ error: "x-lasso-terminal is required" }, 400)
+        const taken = chatQueue.take(terminal)
+        return json({ text: taken.length > 0 ? queuedText(taken) : null, count: taken.length })
       }
       // Agents' asks: the asking agent's side, the Monitor's waits and the person's (agent-asks-http.ts).
       if (url.pathname === "/api/agent-asks" || url.pathname.startsWith("/api/agent-asks/")) {

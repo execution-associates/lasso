@@ -1,6 +1,6 @@
 // The live list of terminals, kept from herdr-core's event stream and handed
 // to every watcher whole on each change.
-import type { DialogQuestion, Fleet, Terminal } from "@lasso/protocol"
+import type { DialogQuestion, Fleet, QueuedMessage, Terminal } from "@lasso/protocol"
 import { HcClient } from "./hc.ts"
 import { GitProjects, projectFromPath } from "./project-of.ts"
 
@@ -26,14 +26,27 @@ export class FleetWatch {
 
   constructor(private readonly socketPath?: string) {}
 
+  /** What each terminal's chat has queued (chat-queue.ts), set once the store is open. */
+  queued: () => Record<string, ReadonlyArray<QueuedMessage>> = () => ({})
+
+  /** Something the fleet carries besides herdr-core's records changed: send it again. */
+  refresh(): void {
+    this.changed()
+  }
+
   /** The current connection, for calls and attaches. */
   client(): HcClient | undefined {
     return this.hc
   }
 
   snapshot(): Fleet {
+    const queued = this.queued()
     const terminals = [...this.records.values()]
-      .map((raw) => toTerminal(raw, this.questions.get(String(raw.address)), this.git))
+      .map((raw) => {
+        const terminal = toTerminal(raw, this.questions.get(String(raw.address)), this.git)
+        const waiting = queued[terminal.address]
+        return waiting && waiting.length > 0 ? { ...terminal, queued: waiting } : terminal
+      })
       .sort((a, b) => a.createdMs - b.createdMs)
     return { core: this.core, connected: this.hc !== undefined, terminals }
   }

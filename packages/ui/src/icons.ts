@@ -2,6 +2,7 @@ import type { Html } from "@effect/ui/html"
 
 import {
   Archive,
+  House,
   ArrowDown,
   ArrowUp,
   Download,
@@ -73,6 +74,8 @@ const icons = {
   left: ChevronLeft,
   prompt: Terminal,
   inbox: Inbox,
+  // Now, lasso's home: what needs the person.
+  now: House,
   asks: MessageCircleQuestionMark,
   gear: Settings,
   external: ExternalLink,

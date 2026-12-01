@@ -3,6 +3,7 @@ import { Locator } from "@effect/ui/testing"
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { ChatEvent } from "../domain/transcript.ts"
+import { OrbSpin } from "../ui/Orb.ts"
 import { ThreadActivity, ThreadActivityEvents, type ThreadActivityProps } from "./ThreadActivity.ts"
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
@@ -45,7 +46,8 @@ describe("ThreadActivity", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ThreadActivity, props)
-        s.expect(button(/Working/))
+        s.expectMount(OrbSpin())
+          .expect(button(/Working/))
           .toHaveText("Working 3m 33s · ran 1 command, searched 1 time")
           .expect(button(/Working/))
           .toHaveAttribute("aria-expanded", "false")
@@ -124,7 +126,8 @@ describe("ThreadActivity", () => {
         busyWith: null,
         work: [],
       })
-      s.expect(button(/Working/))
+      s.expectMount(OrbSpin())
+        .expect(button(/Working/))
         .toExist()
         .expect(Locator.text("busy with"))
         .toBeAbsent()

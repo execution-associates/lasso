@@ -26,6 +26,7 @@ import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { Prose } from "../ui/Prose.ts"
 import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
+import { Orb } from "../ui/Orb.ts"
 
 // An agent's session as a chat, after Orca's terminal-backed chat: the
 // session is still Claude Code's TUI in a herdr-core terminal; this view is
@@ -438,7 +439,6 @@ export const chatInput = (id: string) => {
 const preClass =
   "chat-pre mt-px overflow-y-auto border border-line bg-fill px-3 py-2 font-mono text-12 whitespace-pre-wrap wrap-anywhere"
 /** One of the three working dots. */
-const dotClass = "size-1 animate-pulse bg-working"
 
 /** A diff's lines as a table: each row tinted by its kind, its gutter saying + or − so hue is never the only cue. */
 export const DiffTable = (h: Html.H<AppMessage>, diff: string, minus: string) =>
@@ -1218,25 +1218,21 @@ export const ChatView = (
                     .class("chat-working mt-2 flex flex-wrap items-center gap-3 text-13 text-ink")
                     .attr("role", "status")
                     .children(
-                      h.span
-                        .class("typing-dots inline-flex gap-1")
-                        .attr("aria-hidden", "true")
-                        .children(
-                          h.span.class(dotClass),
-                          h.span.class(dotClass),
-                          h.span.class(dotClass),
-                        ),
+                      Orb(h),
                       h.span
                         .class("chat-working-text min-w-0")
                         .children(terminal.status?.msg ?? "Working"),
                       h.span
                         .class("mono muted font-mono text-12 text-muted")
                         .children(elapsed(model.now - (terminal.statusMs ?? model.now))),
-                      Button(h, { kind: "link", hook: "link-button", label: "Terminal" }).on(
-                        "click",
-                        AppMessage.ToggledAgentView({ id, view: "terminal" }),
-                      ),
-                      h.span.class("muted small text-12 text-muted").children("Esc interrupts"),
+                      // A phone shows no terminal and has no Esc: neither is offered there.
+                      !model.narrow &&
+                        Button(h, { kind: "link", hook: "link-button", label: "Terminal" }).on(
+                          "click",
+                          AppMessage.ToggledAgentView({ id, view: "terminal" }),
+                        ),
+                      !model.narrow &&
+                        h.span.class("muted small text-12 text-muted").children("Esc interrupts"),
                     )
                 : false,
             ),
@@ -1313,6 +1309,44 @@ export const ChatView = (
                 ),
               ),
           files.length > 0 && ChatFiles(h, id, machine, files),
+          // What is queued for the agent and not yet taken: each can be pulled
+          // back into the box to edit, or removed, until the agent's next step.
+          (terminal.queued ?? []).length > 0 &&
+            h.ul
+              .class("chat-queued mb-2 flex flex-col gap-1")
+              .attr("aria-label", "Queued")
+              .children(
+                (terminal.queued ?? []).map((one) =>
+                  h.li
+                    .key(one.id)
+                    .class(
+                      "chat-queued-item flex min-w-0 items-start gap-3 border border-faint bg-fill px-3 py-2 text-13",
+                    )
+                    .children(
+                      h.span
+                        .class("flex-none font-mono text-11 uppercase tracking-label text-muted")
+                        .children("Queued"),
+                      h.span
+                        .class(
+                          "chat-queued-text min-w-0 flex-1 line-clamp-2 whitespace-pre-wrap wrap-anywhere text-ink",
+                        )
+                        .children(one.text),
+                      Button(h, {
+                        kind: "link",
+                        hook: "link-button queued-edit",
+                        label: "Edit",
+                      }).on("click", AppMessage.ClickedUnqueue({ id, queued: one.id, edit: true })),
+                      Button(h, {
+                        kind: "link",
+                        hook: "link-button queued-remove",
+                        label: "Remove",
+                      }).on(
+                        "click",
+                        AppMessage.ClickedUnqueue({ id, queued: one.id, edit: false }),
+                      ),
+                    ),
+                ),
+              ),
           // One field: the attach square, the message, Send, each on the 28px family, 4px inside the box.
           h.div
             .class(
