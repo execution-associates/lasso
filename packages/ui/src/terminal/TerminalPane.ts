@@ -344,7 +344,9 @@ export const AttachTerminal = Mount.makeStream(
                 settle = setTimeout(settled, settledMs)
                 if (watching) return
                 control({ type: "resize", cols: term.cols, rows: term.rows })
-                term.focus()
+                // A reconnect or a remount comes at any time, so it takes the keys
+                // only when nothing else is holding them.
+                if (!typingElsewhere(node)) term.focus()
               }
               next.onmessage = (event) => {
                 if (next !== socket) return
@@ -508,6 +510,22 @@ export const AttachTerminal = Mount.makeStream(
       }),
     ),
 )
+
+/** Whether a dialog (the new-agent form, the Inbox, a confirm) is open over the page. */
+const modalOpen = (): boolean => document.querySelector(".modal-popup") !== null
+
+/**
+ * Whether the keys belong somewhere other than this terminal: a dialog is
+ * open, or a field outside it (a chat's compose, a rename) has focus. A link
+ * or button that has focus does not count: opening an agent from the sidebar
+ * still hands its terminal the keys.
+ */
+const typingElsewhere = (node: HTMLElement): boolean => {
+  if (modalOpen()) return true
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement) || node.contains(active)) return false
+  return active.matches("input, textarea, select") || active.isContentEditable
+}
 
 export const TerminalPaneMessage = UiSchema.TaggedEnum({
   JoinedStream: {},
