@@ -185,6 +185,48 @@ describe("the app", () => {
       }),
   )
 
+  it.effect(
+    "the Inbox opened on an agent's page shows that agent's asks; with none waiting, everything",
+    () =>
+      Effect.gen(function* () {
+        const of = (id: string, title: string) =>
+          ask(id, 0, { bot: "", agent: { address: title, title, source: "tool" } })
+        const opened = function* (page: string) {
+          const s = yield* story(agentRoute(page))
+          s.send(
+            AppMessage.ChangedFleet({
+              fleet: fleetOf(working("t1"), working("t2"), working("t3")),
+            }),
+          )
+          for (const one of [MarkSeen, LoadChanges, LoadTranscript])
+            while (s.pending.some((run) => run.command.name === one.name))
+              s.resolve(one, Component.noop)
+          s.send(
+            AppMessage.LoadedAsks({
+              asks: [ask("b1", 0), of("t2a", "t2"), of("t1a", "t1")],
+              now: 0,
+            }),
+          )
+          s.resolve(LoadThreads, Component.noop)
+          s.send(AppMessage.OpenedInbox())
+          return s
+        }
+        const asked = yield* opened("t1")
+        assert.deepStrictEqual(asked.model.inboxFilter, { asker: "t1" })
+        assert.deepStrictEqual(
+          waiting(shownWorld(asked.model)).map((one) => (one.kind === "ask" ? one.ask.id : "")),
+          ["t1a"],
+        )
+        // On a page whose agent asked nothing, the Inbox opens on everything.
+        const quiet = yield* opened("t3")
+        assert.strictEqual(inboxFilterOf(quiet.model), null)
+        assert.strictEqual(
+          waiting(shownWorld(quiet.model)).filter((one) => one.kind === "ask").length,
+          3,
+        )
+      }),
+  )
+
   it.effect("x drops the focused ask; the notice's Undo, or ⌘Z, brings it back", () =>
     Effect.gen(function* () {
       const s = yield* story()

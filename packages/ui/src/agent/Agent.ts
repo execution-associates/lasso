@@ -4,10 +4,11 @@ import { UsageStrip } from "../shell/Usage.ts"
 import { type DiffFile, parseDiff } from "../domain/diff.ts"
 import { childrenOf, idOf, machineOf, parkable, projectOf, titleOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel, hasClaudeSession, viewOf } from "../model.ts"
+import { type AppModel, hasClaudeSession, shownWorld, viewOf } from "../model.ts"
+import { agentAsks } from "../domain/agentAsks.ts"
 import { agentsRoute, type AgentTab, href } from "../routes.ts"
 import { Bar, MoreButton } from "../ui.ts"
-import { Tag } from "../ui/Badge.ts"
+import { badgeClass, Tag } from "../ui/Badge.ts"
 import { Button, RemoteLink } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
@@ -221,6 +222,8 @@ export const AgentView = (
   const shownSidebar = model.narrow ? model.sidebarPhone : pageOpen(model, id)
   // What of the header's group folds into its ⋯ at this width.
   const folded = agentOverflow(model, terminal)
+  // Its asks waiting on the person: the header's count, which opens the Inbox on them.
+  const asking = agentAsks(shownWorld(model), terminal).open.length
   return h.div.class("view view-work view-agent ground flex h-full min-h-0 flex-col").children(
     Bar(h, {
       title: titleOf(terminal),
@@ -240,6 +243,15 @@ export const AgentView = (
             : null,
       },
       controls: [
+        // The rail's count badge, the same accent number, opening the Inbox on them.
+        asking > 0 &&
+          h.button
+            .class("agent-asks", badgeClass("accent"), "cursor-pointer")
+            .attr("type", "button")
+            .attr("aria-label", `Asks, ${asking} open`)
+            .attr("title", `${asking} ${asking === 1 ? "ask waits" : "asks wait"} on you`)
+            .on("click", AppMessage.OpenedInbox())
+            .children(String(asking)),
         // A phone has the Chat only, so nothing to choose.
         !model.narrow &&
           hasClaudeSession(terminal) &&
