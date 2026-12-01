@@ -4,17 +4,22 @@
 // file was read at (a newer copy on disk is never overwritten), and a file an
 // agent opens (open_file) never replaces edits not yet saved: the person is
 // asked first. The folder is on the agent's machine, through lasso's files API.
+// The tree starts at the agent's folder; the person can go up from it, or type
+// a path (~ is the home folder there) to go to a folder or open a file. A
+// folder's right click shows that folder in the tree; a file's opens or
+// downloads it.
 import { Command, Component, Subscription, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { Icon } from "../icons.ts"
-import { Button } from "../ui/Button.ts"
+import { Button, ButtonLink } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
-import { areaClass } from "../ui/Field.ts"
+import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Failed, Loading, Skeleton } from "../ui/Loading.ts"
 import { Prose } from "../ui/Prose.ts"
 import { relativeTo } from "../ui/proseHtml.ts"
+import { RowMenu } from "../shell/Menu.ts"
 
 export const FileEntry = Schema.Struct({
   name: Schema.String,
@@ -77,7 +82,14 @@ const Opened = Schema.Struct({
 })
 
 const FilesFaceModel = Schema.Struct({
+  /** The agent's folder: where the tree starts, and where "back to the agent's folder" goes. */
+  home: Schema.String,
+  /** The folder the tree shows now. */
   root: Schema.String,
+  /** The path being typed; null while the box shows the tree's folder. */
+  goDraft: Schema.NullOr(Schema.String),
+  going: Schema.Boolean,
+  goError: Schema.NullOr(Schema.String),
   listings: Schema.Record(Schema.String, Listing),
   expanded: Schema.Record(Schema.String, Schema.Boolean),
   open: Schema.NullOr(Opened),
@@ -93,6 +105,16 @@ const FilesFaceModel = Schema.Struct({
   ),
   /** Markdown shown as its source rather than read. */
   source: Schema.Boolean,
+  /** A row's right-click menu, where it was opened; `n` counts openings. */
+  menu: Schema.NullOr(
+    Schema.Struct({
+      path: Schema.String,
+      dir: Schema.Boolean,
+      x: Schema.Number,
+      y: Schema.Number,
+      n: Schema.Number,
+    }),
+  ),
   /** The last open ask taken, so one is taken once. */
   seenSeq: Schema.Number,
 })
@@ -100,6 +122,16 @@ type FilesFaceModel = typeof FilesFaceModel.Type
 
 export const FilesFaceMessage = UiSchema.TaggedEnum({
   SetRoot: { root: Schema.String },
+  TypedGo: { value: Schema.String },
+  SubmittedGo: {},
+  PressedGoEscape: {},
+  Found: { path: Schema.String, kind: Schema.Literals(["dir", "file", "none"]) },
+  FailedFind: { reason: Schema.String },
+  ClickedUp: {},
+  OpenedMenu: { path: Schema.String, dir: Schema.Boolean, x: Schema.Number, y: Schema.Number },
+  ClosedMenu: {},
+  ChoseMenu: { value: Schema.String },
+  ClickedHome: {},
   ToggledDir: { path: Schema.String },
   ListedDir: { path: Schema.String, entries: Schema.Array(FileEntry) },
   FailedListDir: { path: Schema.String, reason: Schema.String },
@@ -138,6 +170,9 @@ const decodeList = Schema.decodeUnknownSync(
 )
 const decodeContent = Schema.decodeUnknownSync(FileContent)
 const decodeSaved = Schema.decodeUnknownSync(Schema.Struct({ version: Schema.String }))
+const decodeFound = Schema.decodeUnknownSync(
+  Schema.Struct({ path: Schema.String, kind: Schema.Literals(["dir", "file", "none"]) }),
+)
 
 const query = (host: string | null, path: string) =>
   `path=${encodeURIComponent(path)}${host === null ? "" : `&host=${encodeURIComponent(host)}`}`
@@ -153,6 +188,25 @@ export const ListDir = Command.make(
         return M.ListedDir({ path, entries: decodeList(answer.body).entries })
       } catch {
         return M.FailedListDir({ path, reason: "lasso's answer made no sense" })
+      }
+    }),
+)
+
+/** Where a typed path leads on the machine: ~ and a path relative to the tree's folder resolved there. */
+export const FindPath = Command.make(
+  "files/FindPath",
+  { args: { host: Schema.NullOr(Schema.String), path: Schema.String, from: Schema.String } },
+  ({ host, path, from }) =>
+    Effect.promise(async () => {
+      const answer = await request(
+        "GET",
+        `/api/files/find?${query(host, path)}&from=${encodeURIComponent(from)}`,
+      )
+      if (!answer.ok) return M.FailedFind({ reason: answer.reason })
+      try {
+        return M.Found(decodeFound(answer.body))
+      } catch {
+        return M.FailedFind({ reason: "lasso's answer made no sense" })
       }
     }),
 )
@@ -216,6 +270,12 @@ const join = (dir: string, name: string) => (dir.endsWith("/") ? `${dir}${name}`
 const shown = (root: string, path: string) =>
   path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path
 
+/** The folder a path is in; the top folder is its own. */
+const parentOf = (path: string) => {
+  const at = path.lastIndexOf("/")
+  return at <= 0 ? "/" : path.slice(0, at)
+}
+
 export const FilesFace = Html.component({
   name: "FilesFace",
   props: FilesFaceProps,
@@ -226,7 +286,11 @@ export const FilesFace = Html.component({
 }).make({
   init: ($) =>
     $.set({
+      home: $.props.root,
       root: $.props.root,
+      goDraft: null,
+      going: false,
+      goError: null,
       listings: { [$.props.root]: { state: "loading" } },
       expanded: {},
       open: null,
@@ -236,19 +300,74 @@ export const FilesFace = Html.component({
       conflict: false,
       waiting: null,
       source: false,
+      menu: null,
       // An ask made before the sidebar opened is still taken.
       seenSeq: 0,
     }).run(ListDir.make({ host: $.props.host, path: $.props.root })),
   update: {
     // The agent's folder moved (a split's terminal focused, another agent): the tree starts over.
     SetRoot: ($, { root }) =>
-      root === $.model.root
+      root === $.model.home
         ? $.model
-        : $.evolve({
-            root,
-            listings: { [root]: { state: "loading" } },
-            expanded: {},
-          }).run(ListDir.make({ host: $.props.host, path: root })),
+        : $.evolve({ home: root, ...browsing(root) }).run(
+            ListDir.make({ host: $.props.host, path: root }),
+          ),
+    TypedGo: ($, { value }) => $.evolve({ goDraft: value, goError: null }),
+    PressedGoEscape: ($) => $.evolve({ goDraft: null, goError: null }),
+    SubmittedGo: ($) => {
+      const typed = ($.model.goDraft ?? "").trim()
+      if (typed === "" || typed === $.model.root || $.model.going)
+        return $.evolve({ goDraft: null, goError: null })
+      return $.evolve({ going: true, goError: null }).run(
+        FindPath.make({ host: $.props.host, path: typed, from: $.model.root }),
+      )
+    },
+    Found: ($, { path, kind }) => {
+      if (kind === "none")
+        return $.evolve({ going: false, goError: `Nothing at ${$.model.goDraft ?? path}` })
+      if (kind === "dir")
+        return $.evolve({ going: false, ...browsing(path) }).run(
+          ListDir.make({ host: $.props.host, path }),
+        )
+      // A file: the tree moves to its folder, and the file opens.
+      const dir = parentOf(path)
+      return $.evolve({ going: false, ...browsing(dir), ...opening(path, null) })
+        .run(ListDir.make({ host: $.props.host, path: dir }))
+        .run(ReadFileCmd.make({ host: $.props.host, path }))
+        .emit(FilesFaceEvents.Showed({ path }))
+    },
+    FailedFind: ($, { reason }) => $.evolve({ going: false, goError: reason }),
+    ClickedUp: ($) => {
+      const up = parentOf($.model.root)
+      return up === $.model.root
+        ? $.model
+        : $.evolve(browsing(up)).run(ListDir.make({ host: $.props.host, path: up }))
+    },
+    OpenedMenu: ($, { path, dir, x, y }) =>
+      $.evolve({ menu: (menu) => ({ path, dir, x, y, n: (menu?.n ?? 0) + 1 }) }),
+    ClosedMenu: ($) => $.evolve({ menu: null }),
+    ChoseMenu: ($, { value }) => {
+      const menu = $.model.menu
+      const closed = $.evolve({ menu: null })
+      if (menu === null) return closed
+      if (value === "focus" && menu.dir)
+        return closed
+          .evolve(browsing(menu.path))
+          .run(ListDir.make({ host: $.props.host, path: menu.path }))
+      if (value === "open" && !menu.dir)
+        return closed
+          .evolve(opening(menu.path, null))
+          .run(ReadFileCmd.make({ host: $.props.host, path: menu.path }))
+          .emit(FilesFaceEvents.Showed({ path: menu.path }))
+      // Download is the item's own link: the browser saves the file.
+      return closed
+    },
+    ClickedHome: ($) =>
+      $.model.root === $.model.home
+        ? $.model
+        : $.evolve(browsing($.model.home)).run(
+            ListDir.make({ host: $.props.host, path: $.model.home }),
+          ),
     ToggledDir: ($, { path }) => {
       const open = $.model.expanded[path] === true
       const next = $.evolve({ expanded: (all) => ({ ...all, [path]: !open }) })
@@ -387,7 +506,7 @@ export const FilesFace = Html.component({
           (meta || ctrl) && key === "s" ? M.PressedKey({ key, meta: true }) : undefined,
         { preventDefault: true },
       )
-      .children(open === null ? Tree(h, model) : Viewer(h, model, open, h.props.host))
+      .children(open === null ? Tree(h, model, h.props.host) : Viewer(h, model, open, h.props.host))
   },
 })
 
@@ -399,6 +518,15 @@ const opening = (path: string, line: number | null) => ({
   conflict: false,
   waiting: null,
   source: false,
+})
+
+/** What showing a folder in the tree sets: it, read afresh, nothing typed. */
+const browsing = (root: string) => ({
+  root,
+  listings: { [root]: { state: "loading" as const } },
+  expanded: {},
+  goDraft: null,
+  goError: null,
 })
 
 const closing = { open: null, draft: null, saveError: null, conflict: false, waiting: null }
@@ -414,7 +542,11 @@ const saveOf = (model: FilesFaceModel, host: string | null) => {
 const rowClass =
   "files-row flex w-full min-w-0 cursor-pointer items-center gap-2 py-0.5 pr-2 text-left text-13 hover:bg-here"
 
-const Tree = (h: Html.H<typeof FilesFaceMessage.Type>, model: FilesFaceModel) => {
+const Tree = (
+  h: Html.H<typeof FilesFaceMessage.Type>,
+  model: FilesFaceModel,
+  host: string | null,
+) => {
   const level = (
     dir: string,
     depth: number,
@@ -462,6 +594,9 @@ const Tree = (h: Html.H<typeof FilesFaceMessage.Type>, model: FilesFaceModel) =>
         .attr("title", path)
         .attr("aria-expanded", entry.dir ? (expanded ? "true" : "false") : undefined)
         .on("click", entry.dir ? M.ToggledDir({ path }) : M.ClickedFile({ path }))
+        .on("contextmenu", ({ x, y }) => M.OpenedMenu({ path, dir: entry.dir, x, y }), {
+          preventDefault: true,
+        })
         .children(
           h.span
             .class("flex-none text-muted")
@@ -477,14 +612,83 @@ const Tree = (h: Html.H<typeof FilesFaceMessage.Type>, model: FilesFaceModel) =>
     .class("files-tree min-h-0 flex-1 overflow-y-auto py-1")
     .attr("role", "tree")
     .attr("aria-label", `Files in ${model.root}`)
-    .children(
-      h.div
-        .class("files-root truncate-1 px-3 pb-1 font-mono text-11 text-muted")
-        .attr("title", model.root)
-        .children(model.root),
-      ...level(model.root, 0),
-    )
+    .children(GoBar(h, model), ...level(model.root, 0), RowsMenu(h, model, host))
 }
+
+/** A row's right-click menu: a folder shown in the tree; a file opened or downloaded. */
+const RowsMenu = (
+  h: Html.H<typeof FilesFaceMessage.Type>,
+  model: FilesFaceModel,
+  host: string | null,
+) => {
+  const menu = model.menu
+  if (menu === null) return false
+  return RowMenu(h, {
+    key: `files-menu-${menu.n}`,
+    x: menu.x,
+    y: menu.y,
+    label: menu.path.slice(menu.path.lastIndexOf("/") + 1),
+    items: menu.dir
+      ? [{ id: "focus", label: "Show this folder", danger: false, icon: "folder-open" }]
+      : [
+          { id: "open", label: "Open", danger: false, icon: "file" },
+          {
+            id: "download",
+            label: "Download",
+            danger: false,
+            icon: "download",
+            href: rawUrl(host, menu.path, true),
+            download: true,
+          },
+        ],
+    onChose: (value) => M.ChoseMenu({ value }),
+    onDismissed: M.ClosedMenu(),
+  })
+}
+
+/**
+ * The tree's folder as a path box: type a folder to go to it, or a file to
+ * open it (~ is the home folder on the agent's machine; a relative path is
+ * from this folder). Up goes to the folder above; the agent's folder is a
+ * click away once the tree has left it.
+ */
+const GoBar = (h: Html.H<typeof FilesFaceMessage.Type>, model: FilesFaceModel) =>
+  h.div.class("files-go flex flex-col gap-1 px-2 pb-1").children(
+    h.form
+      .class("flex items-center gap-1")
+      .on("submit", M.SubmittedGo(), { preventDefault: true })
+      .children(
+        Button(h, { kind: "quiet", icon: "up", ariaLabel: "Up a folder", hook: "files-up" })
+          .attr("title", "Up a folder")
+          .disabled(parentOf(model.root) === model.root)
+          .on("click", M.ClickedUp()),
+        model.root !== model.home &&
+          Button(h, {
+            kind: "quiet",
+            icon: "locate",
+            ariaLabel: "The agent's folder",
+            hook: "files-home",
+          })
+            .attr("title", `The agent's folder: ${model.home}`)
+            .on("click", M.ClickedHome()),
+        h.input
+          .class(fieldClass("files-path flex-1 font-mono text-12"))
+          .attr("type", "text")
+          .attr("aria-label", "Go to a folder or file")
+          .attr("placeholder", "~/path/to/folder-or-file")
+          .attr("title", model.root)
+          .attr("spellcheck", "false")
+          .attr("autocapitalize", "off")
+          .attr("autocomplete", "off")
+          .attr("enterkeyhint", "go")
+          .disabled(model.going)
+          .value(model.goDraft ?? model.root)
+          .on("input", ({ value }) => M.TypedGo({ value }))
+          .on("keydown", ({ key }) => (key === "Escape" ? M.PressedGoEscape() : undefined)),
+      ),
+    model.goError !== null &&
+      h.p.class("px-1 text-12 text-bad").attr("role", "alert").children(model.goError),
+  )
 
 const Viewer = (
   h: Html.H<typeof FilesFaceMessage.Type>,
@@ -511,6 +715,17 @@ const Viewer = (
             shown(model.root, open.path),
             dirty && h.span.class("text-accent").children(" •"),
           ),
+        // The file as it is on disk, saved by the browser.
+        content !== null &&
+          content.kind !== "missing" &&
+          ButtonLink(h, rawUrl(host, open.path, true), {
+            kind: "quiet",
+            icon: "download",
+            ariaLabel: "Download",
+            hook: "files-download",
+          })
+            .attr("download", "")
+            .attr("title", "Download"),
         text !== null &&
           markdown(open.path) &&
           !editing &&
@@ -599,11 +814,6 @@ const Viewer = (
                   .class("files-binary flex flex-wrap items-center gap-2 p-3 text-13 text-muted")
                   .children(
                     `Binary file${content.size === null ? "" : ` · ${sizeOf(content.size)}`}`,
-                    h.a
-                      .class("text-accent underline underline-offset-4")
-                      .attr("href", rawUrl(host, open.path, true))
-                      .attr("download", "")
-                      .children("Download"),
                   )
               : content.kind === "media"
                 ? Media(h, host, open.path, content)
@@ -687,14 +897,7 @@ const Media = (
   const name = path.slice(path.lastIndexOf("/") + 1)
   const foot = h.div
     .class("files-media-foot flex items-center gap-2 px-3 pb-3 text-12 text-muted")
-    .children(
-      `${content.mediaType} · ${sizeOf(content.size)}`,
-      h.a
-        .class("text-accent underline underline-offset-4")
-        .attr("href", rawUrl(host, path, true))
-        .attr("download", "")
-        .children("Download"),
-    )
+    .children(`${content.mediaType} · ${sizeOf(content.size)}`)
   switch (content.media) {
     case "image":
       return h.div

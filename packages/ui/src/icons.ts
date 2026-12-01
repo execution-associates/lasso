@@ -3,6 +3,9 @@ import type { Html } from "@effect/ui/html"
 import {
   Archive,
   ArrowDown,
+  ArrowUp,
+  Download,
+  LocateFixed,
   Bot,
   Calendar,
   FileDiff,
@@ -83,6 +86,9 @@ const icons = {
   // The headers' actions, one glyph each (their words are in the tooltip and the ⋯).
   plus: Plus,
   down: ArrowDown,
+  up: ArrowUp,
+  locate: LocateFixed,
+  download: Download,
   split: SquareSplitHorizontal,
   changes: FileDiff,
   start: Play,
