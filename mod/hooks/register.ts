@@ -18,8 +18,10 @@ import {
   asksLine,
   drawAsks,
   drawBand,
+  drawWords,
   paneAsks,
   type PaneAsk,
+  WORDS_PANE,
 } from "./asks-pane"
 import { paneKey, paneQueue, QUIET, queuePane, takePane, type PaneMirror } from "./panes"
 import type { EngineInterface, Register } from "claude-code"
@@ -203,6 +205,8 @@ async function onAskTool($: EngineInterface, e: any) {
 /** What the pane draws: the asks as last listed, and what last went wrong. */
 let shownAsks: ReadonlyArray<PaneAsk> = []
 let asksError = ""
+/** The ask the own-words box answers, while it is open. */
+let wordsFor: string | null = null
 /** Whether the pane is open: the band then leaves the asks to it. */
 let asksShown = false
 
@@ -290,13 +294,31 @@ async function onAsksBand($: EngineInterface, e: any, next: any) {
     { asks: shownAsks, error: asksError },
     {
       choose: (ask, choice) => settleAsk($, ask, "answer", { choice }),
-      say: async (ask, text) => {
-        if (text.trim() !== "") await settleAsk($, ask, "answer", { other: text.trim() })
-      },
+      words: (ask) => openWords($, ask),
       dismiss: (ask) => settleAsk($, ask, "drop", {}),
       more: () => openAsksPane($),
     },
   ) as any
+}
+
+/** Opens the own-words box for one ask, focused, so what the person types is its answer. */
+async function openWords($: EngineInterface, ask: string): Promise<void> {
+  wordsFor = ask
+  await $.ui
+    .open({ id: WORDS_PANE, title: "Your answer", focus: true, closeOnEscape: true, rows: 5 })
+    .catch(() => undefined)
+}
+
+async function onWordsPane($: EngineInterface, e: any) {
+  const ask = shownAsks.find((one) => one.id === wordsFor) ?? null
+  return drawWords($.ui.resolve(e), ask, asksError, async (id, text) => {
+    if (text.trim() === "") return
+    await settleAsk($, id, "answer", { other: text.trim() })
+    if (!asksError) {
+      wordsFor = null
+      await $.ui.close({ id: WORDS_PANE }).catch(() => undefined)
+    }
+  }) as any
 }
 
 /** An ask settled elsewhere reaches the session as a typed line: the band follows it. */
@@ -788,6 +810,7 @@ async function onAnyPane($: EngineInterface, e: any, next: any) {
 
 async function onPaneClose($: EngineInterface, e: any, next: any) {
   if (e.id === ASKS_PANE) asksShown = false
+  if (e.id === WORDS_PANE) wordsFor = null
   if (!local) return next(e)
   const closed = await next(e)
   const plugin = paneOwners.get(e.id)
@@ -829,6 +852,7 @@ export const register: Register = (on) => {
   on("command.run", { command: ASKS_COMMAND }, onAsksCommand)
   on("ui.render", { component: "Pane", requestId: ASKS_PANE }, onAsksPane)
   on("ui.render", { component: "AbovePrompt" }, onAsksBand)
+  on("ui.render", { component: "Pane", requestId: WORDS_PANE }, onWordsPane)
   on("prompt.submit", onPromptSubmit)
   on("turn.complete", onTurnComplete)
   on("ui.render", { component: "Pane", plugin: "*" }, onAnyPane)

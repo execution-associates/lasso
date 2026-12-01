@@ -212,10 +212,12 @@ describe("the band above the prompt", () => {
     expect(buttons.map((one: any) => [one.key, one.props?.hotkey])).toEqual([
       ["band:aask_one:choose:yes", "1"],
       ["band:aask_one:choose:no", "2"],
+      ["band:aask_one:words", "3"],
       ["band:aask_one:dismiss", undefined],
       ["band:more", undefined],
     ])
-    expect(await ui.find({ key: "band:aask_one:say" })).toBeDefined()
+    // Nothing in the band takes typing: the prompt keeps the keys.
+    expect(await ui.findAll({ type: "Input" })).toEqual([])
     await ui.press({ key: "band:aask_one:choose:yes" })
     expect(posts(w.sent)).toEqual([["/api/agent-asks/aask_one/answer", { choice: "yes" }]])
     await ui.unmount()
@@ -223,7 +225,7 @@ describe("the band above the prompt", () => {
     ui = await $.ui.mount(BAND)
     expect(await ui.find({ type: "Text", text: /Send the invoice/ })).toBeDefined()
     expect(await ui.find({ key: "band:more" })).toBeUndefined()
-    expect(await ui.findAll({ type: "Input" })).toEqual([])
+    expect(await ui.find({ key: "band:ask_7:words" })).toBeUndefined()
     await ui.press({ key: "band:ask_7:dismiss" })
     expect(posts(w.sent).at(-1)).toEqual(["/api/chat/v1/asks/ask_7/drop", {}])
     expect(w.closed).toEqual([])
@@ -233,14 +235,23 @@ describe("the band above the prompt", () => {
     await ui.unmount()
   })
 
-  test("the person's own words from the band", async ($, on) => {
-    const w = world(on, [{ ...AGENT_ASK }])
+  test("own words open a focused box headed with that ask, and its Enter answers that ask", async ($, on) => {
+    const w = world(on, [{ ...AGENT_ASK }, { ...AGENT_ASK, id: "aask_two", question: "Other?" }])
     await start($)
     await settle()
-    const ui = await $.ui.mount(BAND)
-    await $.ui.input({ plugin: "lasso", key: "band:aask_one:say", text: " tomorrow " })
+    const band = await $.ui.mount(BAND)
+    await band.press({ key: "band:aask_one:words" })
+    await band.unmount()
+    expect(w.opened[0]).toMatchObject({ id: "lasso-ask-words", focus: true, closeOnEscape: true })
+    const box = await $.ui.mount({ ...PANE, requestId: "lasso-ask-words" })
+    expect((await box.find({ type: "Text", text: /Ship it/ }))?.text).toBe("Ship it?")
+    expect((await box.find({ type: "Input" }))?.props?.autoFocus).toBe(true)
+    await $.ui.input({ plugin: "lasso", key: "words:aask_one", text: "   " })
+    expect(posts(w.sent)).toEqual([])
+    await $.ui.input({ plugin: "lasso", key: "words:aask_one", text: " tomorrow " })
     expect(posts(w.sent)).toEqual([["/api/agent-asks/aask_one/answer", { other: "tomorrow" }]])
-    await ui.unmount()
+    expect(w.closed).toEqual(["lasso-ask-words"])
+    await box.unmount()
   })
 
   test("more asks open the pane, and the band leaves them to it", async ($, on) => {

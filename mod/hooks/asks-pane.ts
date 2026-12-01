@@ -127,23 +127,29 @@ export function drawAsks(ui: any, view: AsksView, on: AsksHandlers): unknown {
 
 export interface BandHandlers {
   readonly choose: (ask: string, choice: string) => Promise<unknown>
-  readonly say: (ask: string, text: string) => Promise<unknown>
+  /** Opens the small focused box where the person types their own answer to this ask. */
+  readonly words: (ask: string) => Promise<unknown>
   readonly dismiss: (ask: string) => Promise<unknown>
   /** Opens the /asks pane, for the asks after the first. */
   readonly more: () => Promise<unknown>
 }
 
+/** The box for the person's own words to one ask: it opens focused, so typing lands there. */
+export const WORDS_PANE = "lasso-ask-words"
+
 /**
  * The band above the prompt: the first open ask, inline and not in the way. Its
  * options are on the digits, which a bare digit typed into an empty prompt
- * presses; the person's own words take ctrl+x tab to the band first. The turn
- * goes on under it. The asks after the first are a count that opens the pane.
+ * presses; where the ask takes the person's own words, the next digit opens a
+ * box for them, headed with this ask's question. The turn goes on under it. The
+ * asks after the first are a count that opens the pane.
  */
 export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
-  const { Box, Text, Button, Input } = ui
+  const { Box, Text, Button } = ui
   const ask = view.asks[0]
   if (!ask) return null
   const rest = view.asks.length - 1
+  const digit = (index: number) => (index < 9 ? { hotkey: String(index + 1) } : {})
   return h(
     Box,
     { flexDirection: "column" },
@@ -164,12 +170,24 @@ export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
           {
             key: `band:${ask.id}:choose:${option.id}`,
             plain: true,
-            ...(index < 9 ? { hotkey: String(index + 1) } : {}),
+            ...digit(index),
             onPress: () => on.choose(ask.id, option.id),
           },
           option.label,
         ),
       ),
+      ask.allowOther
+        ? h(
+            Button,
+            {
+              key: `band:${ask.id}:words`,
+              plain: true,
+              ...digit(ask.options.length),
+              onPress: () => on.words(ask.id),
+            },
+            "Own words…",
+          )
+        : null,
       h(
         Button,
         {
@@ -188,15 +206,32 @@ export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
           )
         : null,
     ),
-    ask.allowOther
-      ? h(Input, {
-          key: `band:${ask.id}:say`,
-          placeholder: "Or your own words (ctrl+x tab to type here)",
-          submitLabel: "answer",
-          onSubmit: (value: string) => {
-            void on.say(ask.id, value)
-          },
-        })
-      : null,
+  )
+}
+
+/** The own-words box: the ask it answers, then a field that holds the keys from the start. */
+export function drawWords(
+  ui: any,
+  ask: PaneAsk | null,
+  error: string,
+  say: (ask: string, text: string) => Promise<unknown>,
+): unknown {
+  const { Box, Text, Input } = ui
+  if (!ask) return h(Text, { dimColor: true }, "That ask is settled.")
+  return h(
+    Box,
+    { flexDirection: "column" },
+    error ? h(Text, { color: "error", wrap: "truncate-end" }, error) : null,
+    h(Text, { bold: true, wrap: "truncate-end" }, ask.question),
+    h(Input, {
+      key: `words:${ask.id}`,
+      autoFocus: true,
+      placeholder: "Your answer",
+      submitLabel: "answer",
+      onSubmit: (value: string) => {
+        void say(ask.id, value)
+      },
+    }),
+    h(Text, { dimColor: true }, "Enter answers · Esc goes back"),
   )
 }
