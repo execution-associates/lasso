@@ -137,6 +137,36 @@ export const LoadAgentDefaults = Command.make("creator/LoadAgentDefaults", {}, (
   }),
 )
 
+const DraftAnswer = Schema.Struct({ draft: Schema.optionalKey(Schema.String) })
+
+/** The prompt typed last and not yet sent, which lasso keeps for every browser and device. */
+export const LoadDraft = Command.make("creator/LoadDraft", {}, () =>
+  Effect.promise(async () => {
+    const answer = await request("GET", "/api/ui-state")
+    if (!answer.ok) return Component.noop
+    try {
+      const { draft } = Schema.decodeUnknownSync(DraftAnswer)(answer.body)
+      return CreatorMessage.LoadedDraft({ draft: draft ?? "" })
+    } catch {
+      return Component.noop
+    }
+  }),
+)
+
+/** Keeps the prompt as the draft; an empty one clears it. */
+export const SaveDraft = Command.make(
+  "creator/SaveDraft",
+  { args: { draft: Schema.String } },
+  ({ draft }) =>
+    Effect.promise(async () => {
+      await request("PATCH", "/api/ui-state", { draft: draft === "" ? null : draft })
+      return Component.noop
+    }),
+)
+
+/** How long typing pauses before the prompt is kept as the draft. */
+const draftPause = "700 millis"
+
 const slugify = (text: string) =>
   text
     .toLowerCase()
@@ -266,6 +296,14 @@ const CreatorModel = Schema.Struct({
   openAfter: Schema.Boolean,
   /** Files uploaded to the agent's machine for it, by path; named to it after the prompt. */
   attachments: Schema.Array(Schema.String),
+  /**
+   * The draft lasso keeps of the prompt: whether it has been read yet (nothing
+   * is saved before, so an empty opening cannot wipe it), what lasso holds now,
+   * and a count of the prompt's edits, which restarts the pause before a save.
+   */
+  draftLoaded: Schema.Boolean,
+  savedDraft: Schema.String,
+  edits: Schema.Number,
 })
 type CreatorModel = typeof CreatorModel.Type
 
@@ -274,6 +312,9 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   ClickedKind: { kind: AgentKind },
   PressedKindKey: { key: Schema.String },
   UpdatedPrompt: { value: Schema.String },
+  LoadedDraft: { draft: Schema.String },
+  /** Typing paused: the prompt is kept as the draft. */
+  PausedTyping: {},
   /** A file pasted or dropped into the prompt: on its way, landed at `path`, or refused. */
   PastedFile: {
     state: Schema.Literals(["sending", "landed", "failed"]),
@@ -579,6 +620,9 @@ const changesOf = (
   return Object.keys(out).length === 0 ? null : (out as client.AgentDefaultsChange)
 }
 
+/** Whether the prompt has changed since lasso last kept it as the draft. */
+const draftOwed = (model: CreatorModel) => model.draftLoaded && model.prompt !== model.savedDraft
+
 /** Hands what this opening changed to the App to save, when it changed anything. */
 const keep = <S extends { emit: (event: typeof CreatorEvents.Type) => S }>(
   step: S,
@@ -651,6 +695,9 @@ export const Creator = Html.component({
       current: "",
       browsers: [],
       browser: "",
+      draftLoaded: false,
+      savedDraft: "",
+      edits: 0,
     })
     // As today: a Git agent with no project yet starts on the picker; a terminal on its command; else the prompt.
     const focused = start
@@ -660,6 +707,7 @@ export const Creator = Html.component({
           : HtmlCommand.focus(Prompt, () => Component.noop),
       )
       .run(LoadAgentDefaults.make())
+      .run(LoadDraft.make())
       .run(LoadBrowsers.make())
       .run(
         LoadHarnesses.make({
@@ -670,7 +718,14 @@ export const Creator = Html.component({
   },
   update: {
     // Closing keeps what was changed, typed fields too, as a Create would.
-    Cancelled: ($) => keep($.set($.model), $.model, $.props).emit(CreatorEvents.Closed()),
+    // The prompt too: what was typed since the last pause is kept as the draft.
+    Cancelled: ($) => {
+      const step = keep($.set({ ...$.model, savedDraft: $.model.prompt }), $.model, $.props)
+      const saved = draftOwed($.model)
+        ? step.run(SaveDraft.make({ draft: $.model.prompt }))
+        : step
+      return saved.emit(CreatorEvents.Closed())
+    },
     ClickedKind: ($, { kind }) => {
       const model = {
         ...$.model,
@@ -783,7 +838,20 @@ export const Creator = Html.component({
       const to = key === "ArrowRight" ? (at + 1) % 3 : key === "ArrowLeft" ? (at + 2) % 3 : at
       return to === at ? $.model : $.run(HtmlCommand.focus(tabs[to]!, () => Component.noop))
     },
-    UpdatedPrompt: ($, { value }) => $.evolve({ prompt: value }),
+    UpdatedPrompt: ($, { value }) => $.evolve({ prompt: value, edits: (n) => n + 1 }),
+    // A prompt typed before the draft came stays; else the draft fills the empty one.
+    LoadedDraft: ($, { draft }) =>
+      $.evolve({
+        prompt: $.model.prompt === "" ? draft : $.model.prompt,
+        savedDraft: draft,
+        draftLoaded: true,
+      }),
+    PausedTyping: ($) =>
+      draftOwed($.model)
+        ? $.evolve({ savedDraft: $.model.prompt }).run(
+            SaveDraft.make({ draft: $.model.prompt }),
+          )
+        : $.model,
     // The path goes on its own line where the paste landed, as today's lasso puts it.
     PastedFile: ($, { state, text, start, end }) => {
       if (state === "sending") return $.evolve({ uploading: (n) => n + 1, pasteNote: null })
@@ -795,7 +863,11 @@ export const Creator = Html.component({
       const after = prompt.slice(end)
       const prefix = before && !before.endsWith("\n") ? "\n" : ""
       const suffix = after && !after.startsWith("\n") ? "\n" : ""
-      return $.evolve({ prompt: `${before}${prefix}${text}${suffix}${after}`, uploading })
+      return $.evolve({
+        prompt: `${before}${prefix}${text}${suffix}${after}`,
+        uploading,
+        edits: (n) => n + 1,
+      })
     },
     FocusedProject: ($) => $.evolve({ picking: true, filter: "", highlighted: 0 }),
     // A typed absolute path is a folder of its own, as today's creator takes one.
@@ -976,9 +1048,14 @@ export const Creator = Html.component({
     Made: ($) =>
       $.props.kind === "terminal"
         ? $.evolve({ problem: null }).run(HtmlCommand.focus(CommandField, () => Component.noop))
-        : $.evolve({ prompt: "", attachments: [], branch: "", pasteNote: null, problem: null }).run(
-            HtmlCommand.focus(Prompt, () => Component.noop),
-          ),
+        : $.evolve({
+            prompt: "",
+            attachments: [],
+            branch: "",
+            pasteNote: null,
+            problem: null,
+            edits: (n) => n + 1,
+          }).run(HtmlCommand.focus(Prompt, () => Component.noop)),
     UpdatedExtraArgs: ($, { value }) =>
       $.evolve({
         extraArgs: value,
@@ -1060,7 +1137,9 @@ export const Creator = Html.component({
       const project = git ? nameOf(projects, model.project) : "scratch"
       // The server makes the worktree (or the scratch folder) and says where it went.
       const cwd = git ? model.project : name
-      return $.emit(
+      // Kept until it starts (the App clears it then), so a refused Create loses nothing.
+      const kept = $.set({ ...model, savedDraft: model.prompt })
+      return (draftOwed(model) ? kept.run(SaveDraft.make({ draft: model.prompt })) : kept).emit(
         CreatorEvents.Created({
           kind,
           title,
@@ -1096,9 +1175,17 @@ export const Creator = Html.component({
     },
   },
   // Each start with "Go to" off counts up `made`: a new key, so one Made for each.
-  subscriptions: ({ props }) => [
+  subscriptions: ({ props, model }) => [
     props.made > 0 &&
       Subscription.make("made", props.made, () => Stream.make(CreatorMessage.Made())),
+    // Each edit restarts the pause; the prompt is saved once typing stops.
+    model.draftLoaded &&
+      model.prompt !== model.savedDraft &&
+      Subscription.make("draft", model.edits, () =>
+        Stream.fromEffect(Effect.sleep(draftPause)).pipe(
+          Stream.map(() => CreatorMessage.PausedTyping()),
+        ),
+      ),
   ],
   view: (h, model) => {
     const { kind, projects, machines, profiles, opened } = h.props

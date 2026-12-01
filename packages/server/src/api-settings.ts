@@ -116,6 +116,11 @@ export interface UiState {
    * open or not, its tab, the file its Files show. Oldest first, at most 500.
    */
   readonly sidebars?: Readonly<Record<string, PageSidebar>>
+  /**
+   * The new-agent dialog's prompt, typed but not yet sent: kept so closing the
+   * dialog, a reload or another device picks it up where it was. Absent when empty.
+   */
+  readonly draft?: string
 }
 
 export interface PageSidebar {
@@ -188,6 +193,9 @@ const keptSidebars = (raw: unknown): ReadonlyArray<readonly [string, PageSidebar
 export const sidebarsLimit = 500
 const pathLimit = 4096
 
+/** The longest draft prompt kept, in characters. */
+export const draftLimit = 64 * 1024
+
 /** How many agents' views are kept; the least recently set go first. */
 export const agentViewLimit = 500
 
@@ -218,6 +226,7 @@ const readUiState = (store: Database): UiState => {
       ...(keptSidebars(parsed.sidebars).length > 0
         ? { sidebars: Object.fromEntries(keptSidebars(parsed.sidebars)) }
         : {}),
+      ...(typeof parsed.draft === "string" && parsed.draft !== "" ? { draft: parsed.draft } : {}),
     }
   } catch {
     return { folded: {} }
@@ -511,7 +520,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_ui_state",
       description:
-        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section), how the agents are listed (agentOrder: priority or grouped), whether each agent shows its Chat or its Terminal (agentView, by agent id), the right sidebar's width (sidebar: width), and each page's own right sidebar (sidebars, by agent id or bot:<name>: open, tab, the file its Files show; an agent that kept nothing starts closed on Files, a bot open on Threads).",
+        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section), how the agents are listed (agentOrder: priority or grouped), whether each agent shows its Chat or its Terminal (agentView, by agent id), the right sidebar's width (sidebar: width), each page's own right sidebar (sidebars, by agent id or bot:<name>: open, tab, the file its Files show; an agent that kept nothing starts closed on Files, a bot open on Threads), and the new-agent dialog's prompt typed but not yet sent (draft).",
       method: "GET",
       path: "ui-state",
       run: () => readUiState(store),
@@ -519,7 +528,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "update_ui_state",
       description:
-        "Change the UI's kept state: each folded entry replaces that section's (false unfolds it), agentOrder replaces the order, each agentView entry sets that agent's view (chat or terminal; null forgets it; the 500 most recently set are kept), sidebar's width sets the right sidebar's (px, 260-960), each sidebars entry sets fields of one page's own sidebar (by agent id or bot:<name>: open, tab, file as {path, line}; a null file closes it, a null entry forgets the page; the 500 most recently set are kept); what is not given stays. Returns the whole state.",
+        "Change the UI's kept state: each folded entry replaces that section's (false unfolds it), agentOrder replaces the order, each agentView entry sets that agent's view (chat or terminal; null forgets it; the 500 most recently set are kept), sidebar's width sets the right sidebar's (px, 260-960), each sidebars entry sets fields of one page's own sidebar (by agent id or bot:<name>: open, tab, file as {path, line}; a null file closes it, a null entry forgets the page; the 500 most recently set are kept), draft replaces the new-agent dialog's unsent prompt (null or empty clears it; at most 65536 characters); what is not given stays. Returns the whole state.",
       method: "PATCH",
       path: "ui-state",
       input: S.Struct({
@@ -545,8 +554,11 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
             ),
           ),
         ),
+        draft: optional(S.NullOr(S.String)),
       }),
-      run: ({ folded, agentOrder, agentView, sidebar, sidebars }) => {
+      run: ({ folded, agentOrder, agentView, sidebar, sidebars, draft }) => {
+        if (typeof draft === "string" && draft.length > draftLimit)
+          throw new ActionError("the draft prompt is too long to keep")
         const now = readUiState(store)
         // Set ones move to the end, so the oldest is the first to go past the limit.
         const views = new Map(Object.entries(now.agentView ?? {}))
@@ -574,9 +586,16 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
           ...(kept.length > 0 ? { agentView: Object.fromEntries(kept) } : {}),
           ...withSidebar({ ...now.sidebar, ...sidebar }),
           ...(keptPages.length > 0 ? { sidebars: Object.fromEntries(keptPages) } : {}),
+          ...(draft === undefined
+            ? now.draft
+              ? { draft: now.draft }
+              : {}
+            : draft
+              ? { draft }
+              : {}),
         }
         const value = JSON.stringify(next)
-        if (value.length > 64 * 1024) throw new ActionError("the UI's state is too large to keep")
+        if (value.length > 64 * 1024 + draftLimit * 2) throw new ActionError("the UI's state is too large to keep")
         store
           .query(
             "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
