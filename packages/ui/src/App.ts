@@ -2648,9 +2648,15 @@ export const App = Html.component({
         const terminal = chatTerminal(world, message.id)
         if (!terminal || text === "") return model
         // While it works, lasso holds the message so it can be edited or taken
-        // back until the agent takes it (server chat-queue.ts); an SDK agent's
-        // runner takes it mid-turn itself.
-        if (terminal.status?.state === "working" && !terminal.labels["lasso.sdk"])
+        // back until the agent takes it (server chat-queue.ts). An SDK agent's
+        // runner takes it mid-turn itself, and an agent on another machine has
+        // no mod that reaches this lasso: Claude Code's own queue takes theirs
+        // mid-turn, where lasso's would wait for it to go idle.
+        if (
+          terminal.status?.state === "working" &&
+          !terminal.labels["lasso.sdk"] &&
+          !terminal.address.includes("/")
+        )
           return $.set(sent).run(QueueToTerminal.make({ terminal: terminal.address, text }))
         return $.set(sent).run(SendToTerminal.make({ terminal: terminal.address, text }))
       }

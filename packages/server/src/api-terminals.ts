@@ -361,6 +361,10 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         // An SDK agent's runner takes a follow-up mid-turn itself: send_terminal.
         if (found.labels["lasso.sdk"])
           throw new ActionError("send it: this agent takes it mid-turn", 409)
+        // Another machine's agent has no mod that reaches this lasso, so only
+        // idle would take it: send_terminal, which its own queue takes mid-turn.
+        if (address.includes("/"))
+          throw new ActionError("send it: an agent on another machine takes it mid-turn", 409)
         return { ok: true, queued: deps.queue.add(address, text) }
       },
     }),

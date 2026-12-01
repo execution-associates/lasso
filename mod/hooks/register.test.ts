@@ -535,6 +535,7 @@ describe("a chat's queue", () => {
       return { text: e.text }
     })
     on("turn.step", async function* (_$: any, e: any) {
+      yield* []
       return { turnId: e.turnId, index: e.index, answer: "", toolUses: [] }
     })
     await start($)
@@ -554,6 +555,7 @@ describe("a chat's queue", () => {
   test("outside lasso's terminals it asks for nothing", async ($, on) => {
     const w = world(on, { env: { LASSO_URL: "http://127.0.0.1:9999" }, queued: "x" })
     on("turn.step", async function* (_$: any, e: any) {
+      yield* []
       return { turnId: e.turnId, index: e.index, answer: "", toolUses: [] }
     })
     await start($)
