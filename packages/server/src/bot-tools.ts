@@ -150,6 +150,8 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   remove_push_device: "admin",
   rename_agent: "admin",
   rename_parked: "admin",
+  name_agent: "admin",
+  name_parked: "admin",
   restart_bot: "admin",
   resume_parked: "admin",
   reveal_bot_env: "admin",

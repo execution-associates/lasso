@@ -18,7 +18,7 @@ import { RowMenu } from "../shell/Menu.ts"
 import { Button } from "../ui/Button.ts"
 import { Loading, Skeleton } from "../ui/Loading.ts"
 import { cx } from "../ui/cx.ts"
-import { fieldClass } from "../ui/Field.ts"
+import { fieldClass, NameWithAi } from "../ui/Field.ts"
 import { List, Row } from "../ui/Row.ts"
 import { chatEvents } from "./stream.ts"
 import { ThreadPane } from "./ThreadPane.ts"
@@ -50,6 +50,8 @@ export const ThreadsFaceMessage = UiSchema.TaggedEnum({
   UpdatedRename: { value: Schema.String },
   SubmittedRename: {},
   ClickedCancelRename: {},
+  /** The rename field's AI button: the naming model titles the thread instead. */
+  ClickedNameWithAi: {},
   SucceededRenameThread: { thread: Thread },
   FailedRenameThread: { reason: Schema.String },
   ClickedArchive: {},
@@ -299,12 +301,6 @@ export const ThreadsFace = Html.component({
           archiving: null,
           error: null,
         })
-      if (value === "name")
-        return $.model.naming.includes(thread.id)
-          ? closed
-          : closed
-              .evolve({ naming: (naming) => [...naming, thread.id], error: null })
-              .run(NameThread.make({ id: thread.id }))
       if (value === "archive")
         return $.model.busy
           ? closed
@@ -340,6 +336,14 @@ export const ThreadsFace = Html.component({
             RenameThread.make({ id: $.model.renaming.id, title: $.model.renaming.title.trim() }),
           ),
     ClickedCancelRename: ($) => $.evolve({ renaming: null }),
+    ClickedNameWithAi: ($) => {
+      const id = $.model.renaming?.id
+      if (id === undefined) return $.model
+      const closed = $.evolve({ renaming: null, error: null })
+      return $.model.naming.includes(id)
+        ? closed
+        : closed.evolve({ naming: (naming) => [...naming, id] }).run(NameThread.make({ id }))
+    },
     SucceededRenameThread: ($, { thread }) =>
       $.evolve({ busy: false, renaming: null, threads: (threads) => upsert(threads, thread) }),
     FailedRenameThread: ($, { reason }) => $.evolve({ busy: false, error: reason }),
@@ -411,12 +415,18 @@ export const ThreadsFace = Html.component({
           .class("chat-head chat-head-edit", bandClass, "px-4")
           .on("submit", ThreadsFaceMessage.SubmittedRename(), { preventDefault: true })
           .children(
-            h.input
-              .class(fieldClass("flex-1"))
-              .attr("aria-label", `New title for ${titleOfThread(thread)}`)
-              .attr("maxlength", "120")
-              .value(model.renaming.title)
-              .on("input", ({ value }) => ThreadsFaceMessage.UpdatedRename({ value })),
+            h.div.class("relative min-w-0 flex-1").children(
+              h.input
+                .class(fieldClass("pr-9"))
+                .attr("aria-label", `New title for ${titleOfThread(thread)}`)
+                .attr("maxlength", "120")
+                .value(model.renaming.title)
+                .on("input", ({ value }) => ThreadsFaceMessage.UpdatedRename({ value })),
+              NameWithAi(h, titleOfThread(thread)).on(
+                "click",
+                ThreadsFaceMessage.ClickedNameWithAi(),
+              ),
+            ),
             Button(h, { kind: "primary", type: "submit", label: "Save" }),
             Button(h, { kind: "quiet", label: "Cancel" }).on(
               "click",
@@ -608,20 +618,26 @@ export const ThreadsFace = Html.component({
                                 preventDefault: true,
                               })
                               .children(
-                                h.input
-                                  .class(fieldClass("thread-rename flex-1"))
-                                  .attr("aria-label", `New title for ${titleOfThread(thread)}`)
-                                  .attr("maxlength", "120")
-                                  .attr("autofocus", "")
-                                  .value(model.renaming.title)
-                                  .on("input", ({ value }) =>
-                                    ThreadsFaceMessage.UpdatedRename({ value }),
-                                  )
-                                  .on("keydown", ({ key }) =>
-                                    key === "Escape"
-                                      ? ThreadsFaceMessage.ClickedCancelRename()
-                                      : undefined,
+                                h.div.class("relative min-w-0 flex-1").children(
+                                  h.input
+                                    .class(fieldClass("thread-rename pr-9"))
+                                    .attr("aria-label", `New title for ${titleOfThread(thread)}`)
+                                    .attr("maxlength", "120")
+                                    .attr("autofocus", "")
+                                    .value(model.renaming.title)
+                                    .on("input", ({ value }) =>
+                                      ThreadsFaceMessage.UpdatedRename({ value }),
+                                    )
+                                    .on("keydown", ({ key }) =>
+                                      key === "Escape"
+                                        ? ThreadsFaceMessage.ClickedCancelRename()
+                                        : undefined,
+                                    ),
+                                  NameWithAi(h, titleOfThread(thread)).on(
+                                    "click",
+                                    ThreadsFaceMessage.ClickedNameWithAi(),
                                   ),
+                                ),
                               ),
                           )
                       }
@@ -667,7 +683,7 @@ export const ThreadsFace = Html.component({
                   ),
                 ),
         }),
-        // A thread row's menu: rename it here, have the naming model name it, or archive it.
+        // A thread row's menu: rename it here (its field's AI button has the naming model name it), or archive it.
         model.menu !== null &&
           RowMenu(h, {
             key: `thread-menu-${model.menu.n}`,
@@ -676,7 +692,6 @@ export const ThreadsFace = Html.component({
             label: "Thread",
             items: [
               { id: "rename", label: "Rename…", danger: false },
-              { id: "name", label: "Name with AI", danger: false },
               { id: "archive", label: "Archive", danger: false, apart: true },
             ],
             onChose: (value) => ThreadsFaceMessage.ChoseThreadMenu({ value }),

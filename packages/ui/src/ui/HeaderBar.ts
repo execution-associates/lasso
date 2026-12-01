@@ -8,6 +8,7 @@ import { Mount, type View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Effect, Stream } from "effect"
 import { cx } from "./cx.ts"
+import { NameWithAi } from "./Field.ts"
 
 /** Shown while the header has room; folded into the ⋯ below 520px. */
 export const foldClass = "@max-fold/bar:hidden"
@@ -46,6 +47,8 @@ export const HeaderBar = <M>(
         readonly typed: (text: string) => M
         readonly save: M
         readonly cancel: M
+        /** The field's AI button: the naming model titles it instead. */
+        readonly ai?: M
       } | null
     }
   },
@@ -73,22 +76,27 @@ export const HeaderBar = <M>(
             )
         : false,
       options.rename?.editing
-        ? h.input
-            .class(
-              "bar-title-edit min-w-0 flex-1 rounded-input border border-accent bg-fill px-2 text-16 font-medium text-strong focus:outline-none",
-            )
-            .attr("aria-label", "New name")
-            .value(options.rename.editing.draft)
-            .onMount(FocusAndSelect())
-            .on("input", ({ value }) => options.rename!.editing!.typed(value))
-            .on("keydown", ({ key }) =>
-              key === "Enter"
-                ? options.rename!.editing!.save
-                : key === "Escape"
-                  ? options.rename!.editing!.cancel
-                  : undefined,
-            )
-            .on("blur", () => options.rename!.editing!.save)
+        ? h.div.class("relative min-w-0 flex-1").children(
+            h.input
+              .class(
+                "bar-title-edit w-full min-w-0 rounded-input border border-accent bg-fill px-2 text-16 font-medium text-strong focus:outline-none",
+                options.rename.editing.ai !== undefined && "pr-9",
+              )
+              .attr("aria-label", "New name")
+              .value(options.rename.editing.draft)
+              .onMount(FocusAndSelect())
+              .on("input", ({ value }) => options.rename!.editing!.typed(value))
+              .on("keydown", ({ key }) =>
+                key === "Enter"
+                  ? options.rename!.editing!.save
+                  : key === "Escape"
+                    ? options.rename!.editing!.cancel
+                    : undefined,
+              )
+              .on("blur", () => options.rename!.editing!.save),
+            options.rename.editing.ai !== undefined &&
+              NameWithAi(h, text).on("click", options.rename.editing.ai),
+          )
         : h.h1
             .class(
               "bar-title min-w-0 shrink truncate-1 text-16 font-medium text-strong",
