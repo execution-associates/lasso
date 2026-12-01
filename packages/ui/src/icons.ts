@@ -4,6 +4,7 @@ import {
   Archive,
   ArrowDown,
   Bot,
+  Calendar,
   FileDiff,
   Play,
   Plus,
@@ -114,6 +115,7 @@ const icons = {
   "tool-other": Wrench,
   channel: Radio,
   tools: Wrench,
+  calendar: Calendar,
 } as const
 
 export type IconName = keyof typeof icons

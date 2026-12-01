@@ -1,12 +1,14 @@
-// Secret references, for lasso's own secrets (gate's admin token, a model
-// provider's key). Lasso stores where a secret lives, never the secret:
-// `op://vault/item/field` is read from 1Password with the `op` CLI and
-// `env:NAME` from lasso's own environment. A resolved value goes to the one
-// place that needs it and is never logged, stored or returned.
+// Lasso's own secrets. One typed into Settings (the calendar's password) is
+// kept in lasso.db's `secrets` table, read only where it is used and never
+// returned by an API, written to a log or put in any other table. A secret can
+// also be a reference, resolved when it is used: `op://vault/item/field` is
+// read from 1Password with the `op` CLI and `env:NAME` from lasso's own
+// environment. A resolved value goes to the one place that needs it.
 //
-// A bot's environment is not a reference: it is the bot's own fnox store
+// A bot's environment is not one of these: it is the bot's own fnox store
 // (`fnox.ts`). References a bot had from before are read here once, when they
 // are moved into its store.
+import type { Database } from "bun:sqlite"
 
 export class SecretError extends Error {}
 
@@ -29,4 +31,23 @@ export async function resolveRef(value: string): Promise<string> {
     return text
   }
   return value
+}
+
+/** A secret kept in lasso.db, or undefined when none is. */
+export function readSecret(db: Database, name: string): string | undefined {
+  return (
+    db.query<{ value: string }, [string]>("SELECT value FROM secrets WHERE name = ?").get(name)
+      ?.value ?? undefined
+  )
+}
+
+/** Keeps a secret in lasso.db; "" forgets it. */
+export function writeSecret(db: Database, name: string, value: string): void {
+  if (value === "") {
+    db.query("DELETE FROM secrets WHERE name = ?").run(name)
+    return
+  }
+  db.query(
+    "INSERT INTO secrets (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+  ).run(name, value)
 }

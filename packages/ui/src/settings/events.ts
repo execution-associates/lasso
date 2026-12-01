@@ -8,6 +8,7 @@ export const SettingsPart = Schema.Literals([
   "machines",
   "projects",
   "usage",
+  "calendar",
 ])
 export type SettingsPart = typeof SettingsPart.Type
 

@@ -23,11 +23,11 @@ const Strip = Html.component({
 const tab = (name: string) => HtmlLocator.role("tab", { name })
 
 describe("Settings › the tab strip", () => {
-  it.effect("seven tabs in order, the open one from the route, each linking its own route", () =>
+  it.effect("eight tabs in order, the open one from the route, each linking its own route", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(Strip, { start: "agents" })
       s.expect(HtmlLocator.role("tablist", { name: "Settings sections" })).toHaveText(
-        "AppearanceModelsAgentsMachinesBrowsersAlertsNotifications",
+        "AppearanceModelsAgentsMachinesBrowsersAlertsNotificationsCalendar",
       )
       s.expect(tab("Agents"))
         .toHaveAttribute("aria-selected", "true")
@@ -46,12 +46,12 @@ describe("Settings › the tab strip", () => {
       s.keydown(tab("Appearance"), "ArrowRight")
       s.expect(tab("Models")).toHaveAttribute("aria-selected", "true")
       s.keydown(tab("Models"), "End")
-      s.expect(tab("Notifications")).toHaveAttribute("aria-selected", "true")
-      s.keydown(tab("Notifications"), "ArrowRight")
+      s.expect(tab("Calendar")).toHaveAttribute("aria-selected", "true")
+      s.keydown(tab("Calendar"), "ArrowRight")
       s.expect(tab("Appearance")).toHaveAttribute("aria-selected", "true")
       s.keydown(tab("Appearance"), "ArrowLeft")
-      s.expect(tab("Notifications")).toHaveAttribute("aria-selected", "true")
-      s.keydown(tab("Notifications"), "Home")
+      s.expect(tab("Calendar")).toHaveAttribute("aria-selected", "true")
+      s.keydown(tab("Calendar"), "Home")
       s.expect(tab("Appearance")).toHaveAttribute("aria-selected", "true")
     }),
   )

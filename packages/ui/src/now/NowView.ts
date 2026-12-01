@@ -40,13 +40,11 @@ import { HeaderBar, headerBandClass } from "../ui/HeaderBar.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { List, Row } from "../ui/Row.ts"
 
-/** A count in a sentence, set apart from its words. */
-const Figure = (h: Html.H<AppMessage>, n: number) =>
-  h.b.class("font-mono font-bold tabular text-strong").children(String(n))
 import { panelClass } from "../ui/Panel.ts"
 import { Kicker } from "../ui/Kicker.ts"
 import { BotGrid } from "./BotGrid.ts"
 import { AgentCard, AskCard, BotDownCard } from "./Cards.ts"
+import { MeetingLine, shownMeeting } from "./Meeting.ts"
 
 /**
  * A list of agents as a plate: a compact head (its kicker and count, actions
@@ -256,6 +254,75 @@ const ThreadLine = (h: Html.H<AppMessage>, model: AppModel, thread: Thread) => {
   })
 }
 
+/** A count in a sentence, set apart from its words. */
+const Figure = (h: Html.H<AppMessage>, n: number) =>
+  h.b.class("font-mono font-bold tabular text-strong").children(String(n))
+
+/**
+ * Now's row with no calendar set up: one sentence that counts what needs the
+ * person, its meta on the same baseline (under it on a phone).
+ */
+const CountsHead = (
+  h: Html.H<AppMessage>,
+  counts: {
+    readonly loading: boolean
+    readonly needs: number
+    readonly busy: number
+    readonly done: number
+    readonly idle: number
+  },
+) =>
+  h.header
+    .class("now-head", headerBandClass, "h-bar px-page max-md:static max-md:h-auto max-md:py-3")
+    .children(
+      h.div
+        .class(
+          "flex min-w-0 flex-1 items-baseline gap-3 whitespace-nowrap max-md:flex-col max-md:gap-1",
+        )
+        .children(
+          h.p
+            .class("now-title flex-none font-display text-22 leading-none text-strong")
+            .attr("role", "heading")
+            .attr("aria-level", "1")
+            .children(
+              counts.loading
+                ? "Now"
+                : counts.needs === 0
+                  ? [h.b.class("font-bold").children("Nothing"), " needs you."]
+                  : [
+                      h.b.class("font-bold").children(countWord(counts.needs)),
+                      counts.needs === 1 ? " thing needs you." : " things need you.",
+                    ],
+            ),
+          !counts.loading &&
+            h.p
+              .class("now-sub truncate-1 flex-1 text-13 text-muted max-md:w-full")
+              .children(
+                h.span
+                  .class("now-sub-long max-lg:hidden")
+                  .children(
+                    Figure(h, counts.busy),
+                    " working, ",
+                    Figure(h, counts.done),
+                    " finished since you looked, ",
+                    Figure(h, counts.idle),
+                    " quiet",
+                  ),
+                h.span
+                  .class("now-sub-short hidden max-lg:inline")
+                  .attr("aria-hidden", "true")
+                  .children(
+                    Figure(h, counts.busy),
+                    " working · ",
+                    Figure(h, counts.done),
+                    " finished · ",
+                    Figure(h, counts.idle),
+                    " quiet",
+                  ),
+              ),
+        ),
+    )
+
 const keyOf = (one: Waiting) =>
   one.kind === "agent"
     ? `agent:${idOf(one.terminal)}`
@@ -348,8 +415,9 @@ const Cards = (
 }
 
 /**
- * Home: one sentence that counts what needs the person, the cards
- * themselves (oldest first), then the open threads with the bots, what is
+ * Home: a row with the next meeting (with a calendar set up; else a sentence
+ * counting what needs the person), the cards that need the person (oldest
+ * first), then the open threads with the bots, what is
  * working, the bots, what finished a
  * turn since they looked, what is quiet, and what is done: agents marked done
  * and asks settled lately, each with the way to bring it back. j/k move between cards, the digits and y/n
@@ -372,70 +440,60 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   // Until the fleet has answered once, nothing is known to need the person: no count, no "No agents yet".
   const loading = !world.fleetLoaded
   const focus = Math.min(model.focusCard, Math.max(0, count - 1))
+  const meeting = shownMeeting(model)
+  const pinned = pinnedOf(world, model.pins)
   return h.div.class("view view-now ground flex min-h-full min-w-0 flex-col").children(
     // On a phone Now gets an app bar, for its "+" and what is pinned: each a tap away when the app opens.
+    // The tab bar already says Now, so the next meeting takes the title's place while there is one.
     HeaderBar(h, {
-      title: "Now",
+      title:
+        meeting === null
+          ? "Now"
+          : [
+              h.span.class("sr-only").children("Now"),
+              MeetingLine(h, model, meeting, "now-bar-meeting"),
+            ],
+      titleText: meeting === null ? "Now" : `Now · next meeting: ${meeting.title}`,
+      fill: meeting === null ? "strip" : "title",
       hook: "now-bar md:hidden",
       strip: {
         label: "Pinned",
-        items: pinnedOf(world, model.pins).map((one) =>
-          StripPin(h, model, one, { kind: "now" }, "now"),
-        ),
+        items: pinned.map((one) => StripPin(h, model, one, { kind: "now" }, "now")),
       },
       controls: [NewAgentButton(h, model.tip, "now")],
     }),
-    // One row: the sentence and its meta on one baseline, Keys at the right. On a phone the meta sits under the sentence.
-    h.header
-      .class("now-head", headerBandClass, "h-bar px-page max-md:static max-md:h-auto max-md:py-3")
-      .children(
-        h.div
-          .class(
-            "flex min-w-0 flex-1 items-baseline gap-3 whitespace-nowrap max-md:flex-col max-md:gap-1",
-          )
+    // With a calendar set up, one row: the next meeting (what is pinned is the
+    // sidebar's on a wide screen; a phone has both in its app bar, above).
+    // Without one, the sentence that counts what needs the person.
+    world.calendar === "present"
+      ? h.header
+          .class("now-head", headerBandClass, "h-bar px-page max-md:hidden")
           .children(
-            h.p
-              .class("now-title flex-none font-display text-22 leading-none text-strong")
-              .attr("role", "heading")
-              .attr("aria-level", "1")
-              .children(
-                loading
-                  ? "Now"
-                  : count === 0
-                    ? [h.b.class("font-bold").children("Nothing"), " needs you."]
-                    : [
-                        h.b.class("font-bold").children(countWord(count)),
-                        count === 1 ? " thing needs you." : " things need you.",
-                      ],
-              ),
-            !loading &&
-              h.p
-                .class("now-sub truncate-1 flex-1 text-13 text-muted max-md:w-full")
-                .children(
-                  h.span
-                    .class("now-sub-long max-lg:hidden")
-                    .children(
-                      Figure(h, busy.length),
-                      " working, ",
-                      Figure(h, done.length),
-                      " finished since you looked, ",
-                      Figure(h, idle.length),
-                      " quiet",
-                    ),
-                  h.span
-                    .class("now-sub-short hidden max-lg:inline")
-                    .attr("aria-hidden", "true")
-                    .children(
-                      Figure(h, busy.length),
-                      " working · ",
-                      Figure(h, done.length),
-                      " finished · ",
-                      Figure(h, idle.length),
-                      " quiet",
-                    ),
-                ),
-          ),
-      ),
+            meeting !== null
+              ? [
+                  h.h1.class("sr-only").children("Now"),
+                  h.div
+                    .class("now-meeting flex min-w-0 flex-1")
+                    .children(MeetingLine(h, model, meeting, "now-head-meeting")),
+                ]
+              : world.calendar === "present"
+                ? [
+                    h.h1.class("sr-only").children("Now"),
+                    h.p
+                      .class("now-meeting truncate-1 flex-1 text-13 text-muted")
+                      .children("No meetings in the next 7 days."),
+                  ]
+                : h.h1
+                    .class("now-title truncate-1 flex-1 text-16 font-medium text-strong")
+                    .children("Now"),
+          )
+      : CountsHead(h, {
+          loading,
+          needs: count,
+          busy: busy.length,
+          done: done.length,
+          idle: idle.length,
+        }),
     h.div.class("now flex w-full max-w-page min-w-0 flex-col gap-4 px-page pt-4 pb-6").children(
       loading &&
         Skeleton(h, { label: "Loading the agents…", rows: 4, row: "card", key: "loading" }),

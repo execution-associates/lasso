@@ -27,6 +27,13 @@ export const HeaderBar = <M>(
      * meta: packed to the right, scrolling sideways when it outgrows its room.
      */
     readonly strip?: { readonly label: string; readonly items: View.Children<M, never> }
+    /**
+     * What takes the room left over: the strip by default, packed to the right;
+     * or the title, when it holds something to read (Now's next meeting): it
+     * keeps its whole width while it can, and the strip takes what is left,
+     * never under three items wide (`min-w-pins`), scrolling past that.
+     */
+    readonly fill?: "strip" | "title"
     readonly hook?: string
     /**
      * A title that can be renamed: a double click or a right click on it starts
@@ -44,6 +51,7 @@ export const HeaderBar = <M>(
   },
 ) => {
   const meta = options.meta && options.meta.length > 0 ? options.meta.join(" · ") : ""
+  const titleFills = options.fill === "title"
   const text = options.titleText ?? (typeof options.title === "string" ? options.title : "")
   return h.header
     .class(
@@ -104,7 +112,14 @@ export const HeaderBar = <M>(
             )
         : options.strip && options.strip.items.length > 0
           ? h.div
-              .class("bar-strip scrollbar-none flex min-w-0 flex-1 overflow-x-auto")
+              .class(
+                "bar-strip scrollbar-none flex min-w-0 overflow-x-auto",
+                !titleFills
+                  ? "flex-1"
+                  : options.strip.items.length >= 3
+                    ? "min-w-pins flex-1 basis-0"
+                    : "ml-auto flex-none",
+              )
               .attr("aria-label", options.strip.label)
               .children(
                 // ml-auto packs it right while it fits; overflowing, it starts at the left edge and scrolls.
@@ -112,7 +127,7 @@ export const HeaderBar = <M>(
                   .class("ml-auto flex flex-none items-center gap-1")
                   .children(options.strip.items),
               )
-          : h.span.class("flex-1"),
+          : !titleFills && h.span.class("flex-1"),
       options.controls && options.controls.length > 0
         ? h.div.class("bar-controls flex flex-none items-center gap-2").children(options.controls)
         : false,

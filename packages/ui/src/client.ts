@@ -8,6 +8,7 @@ import {
   Changes,
   Fleet,
   Machine,
+  Meeting,
   ModelSettings,
   Parked,
   Project,
@@ -231,6 +232,11 @@ export const loadThreads = () => read((body) => threadsOf(body).threads)("GET", 
  */
 const usageOf = Schema.decodeUnknownSync(Schema.Struct({ providers: Schema.Array(UsageProvider) }))
 export const loadUsage = () => read((body) => usageOf(body).providers)("GET", "/api/usage")
+
+/** `GET /api/calendar/next`: `{meeting}`, null when nothing is coming; 404 when no calendar is set up. */
+const meetingOf = Schema.decodeUnknownSync(Schema.Struct({ meeting: Schema.NullOr(Meeting) }))
+export const loadMeeting = () =>
+  read((body) => meetingOf(body).meeting)("GET", "/api/calendar/next")
 
 /**
  * OWED: `GET /api/terminals/<address>/transcript?after=<cursor>` answers
