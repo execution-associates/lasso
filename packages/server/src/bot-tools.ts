@@ -177,6 +177,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   delete_theme: "admin",
   update_ui_state: "admin",
   list_files: "admin",
+  find_path: "admin",
   read_file: "admin",
   write_file: "admin",
   open_file: "admin",

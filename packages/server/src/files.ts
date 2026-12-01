@@ -80,6 +80,15 @@ const linkScript = [
   'd=$(dirname -- "$1"); mkdir -p -- "$d" 2>/dev/null; (cd -- "$d" 2>/dev/null && pwd -P)',
 ].join("\n")
 
+// A typed path: ~ is the home folder of the person lasso runs as on that
+// machine; the answer says whether it names a folder, a file or nothing.
+const findScript = [
+  'p="$1"',
+  'case "$p" in "~") p="$HOME";; "~/"*) p="$HOME/${p#"~/"}";; esac',
+  'if [ -d "$p" ]; then t=dir; elif [ -e "$p" ] || [ -L "$p" ]; then t=file; else t=none; fi',
+  'printf \'%s\\t%s\' "$t" "$p"',
+].join("\n")
+
 export class Files {
   private seq = 0
   private readonly listeners = new Set<(request: OpenRequest) => void>()
@@ -114,6 +123,33 @@ export class Files {
       }))
       .toSorted((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))
     return { path: dir, entries }
+  }
+
+  /**
+   * Where a typed path leads: absolute, or from the home folder (~), or from
+   * `from` when it is relative. Says whether it is a folder, a file or nothing.
+   */
+  async find(
+    host: string | null,
+    path: string,
+    from: string | null,
+  ): Promise<{ path: string; kind: "dir" | "file" | "none" }> {
+    const typed = path.trim()
+    if (typed === "") throw new ActionError("a path to go to")
+    const start =
+      typed === "~" || typed.startsWith("~/") || isAbsolute(typed)
+        ? typed
+        : from !== null && isAbsolute(from)
+          ? posix.join(from, typed)
+          : (() => {
+              throw new ActionError("a relative path needs a folder to start from")
+            })()
+    const ran = await this.exec(host, ["sh", "-c", findScript, "sh", start])
+    const [kind = "none", found = ""] = ran.stdout.split("\t")
+    if (!isAbsolute(found)) throw new ActionError(`no path ${typed}`, 404)
+    const full = normalize(found)
+    const clean = full.length > 1 && full.endsWith("/") ? full.slice(0, -1) : full
+    return { path: clean, kind: kind === "dir" ? "dir" : kind === "file" ? "file" : "none" }
   }
 
   /** A file as the viewer shows it: its text, its picture, or that it is neither. */
@@ -231,6 +267,19 @@ export function fileActions(deps: FileActionDeps): ReadonlyArray<LassoAction> {
       path: "files",
       input: Schema.Struct({ path: Schema.String, host: Host }),
       run: ({ path, host }) => deps.files.list(hostOf(host), path),
+    }),
+    action({
+      name: "find_path",
+      description:
+        "Where a typed path leads on a machine: ~ is the home folder there, a relative path is from `from`. Answers the absolute path and whether it is a folder (dir), a file, or nothing (none).",
+      method: "GET",
+      path: "files/find",
+      input: Schema.Struct({
+        path: Schema.String,
+        host: Host,
+        from: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      }),
+      run: ({ path, host, from }) => deps.files.find(hostOf(host), path, from ?? null),
     }),
     action({
       name: "read_file",

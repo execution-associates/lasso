@@ -26,6 +26,10 @@ export const MenuItem = Schema.Struct({
       "prompt",
       "beside",
       "below",
+      "folder-open",
+      "file",
+      "down",
+      "download",
     ]),
   ),
   /** Set on a group of choices: the item is a radio, with a check when it is the current one. */
@@ -38,6 +42,8 @@ export const MenuItem = Schema.Struct({
    * blocks (the home-screen app above all).
    */
   href: Schema.optional(Schema.String),
+  /** With `href`: the link saves what it points at rather than opening it in a new tab. */
+  download: Schema.optional(Schema.Boolean),
 })
 export type MenuItem = typeof MenuItem.Type
 
@@ -133,8 +139,9 @@ export const RowMenu = <Msg>(h: Html.H<Msg>, options: RowMenuOptions<Msg>) => {
                           .key(item.id)
                           .class(...itemClass(item))
                           .attr("href", item.href)
-                          .attr("target", "_blank")
-                          .attr("rel", "noopener noreferrer"),
+                          .attr("download", item.download === true ? "" : undefined)
+                          .attr("target", item.download === true ? undefined : "_blank")
+                          .attr("rel", item.download === true ? undefined : "noopener noreferrer"),
                         value: item.id,
                       })
                     : radio
