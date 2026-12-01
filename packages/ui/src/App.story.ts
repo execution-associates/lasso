@@ -45,6 +45,7 @@ import { blocked, bot, done, lassos, terminal, working } from "./domain/fleet.fi
 import { type Fleet, waiting } from "./domain/fleet.ts"
 import { ask } from "./domain/chat.fixtures.ts"
 import { AppMessage } from "./messages.ts"
+import { SaveDraft } from "./now/Creator.ts"
 import { hasClaudeSession, inboxFilterOf, shownWorld, viewOf } from "./model.ts"
 import { groupMenuTarget } from "./shell/Rail.ts"
 import { agentTabOf, botPage, botTabOf, pageOpen } from "./shell/RightSidebar.ts"
@@ -1103,6 +1104,12 @@ describe("the app", () => {
         },
       )
       s.resolve(SaveAgentDefaults, Component.noop)
+      // Its prompt went with it: lasso's draft of it is cleared.
+      assert.deepStrictEqual(
+        s.pending.find((one) => one.command.name === SaveDraft.name)?.command.args,
+        { draft: "" },
+      )
+      s.resolve(SaveDraft, Component.noop)
       assert.strictEqual(s.model.lastKind, "git")
       // It goes to the agent it made, as a new history entry, which shows Starting until listed.
       assert.strictEqual(follow(s), "/agent/t9")

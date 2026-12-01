@@ -625,6 +625,18 @@ test("each agent's Chat or Terminal is kept by its id, merged per agent, null fo
   expect((await w.http("GET", "ui-state")).json.folded).toEqual({})
 })
 
+test("the new-agent dialog's draft prompt is kept until cleared, and other fields leave it alone", async () => {
+  const w = world()
+  await w.http("PATCH", "ui-state", { draft: "Fix the flaky test\nin chat" })
+  await w.http("PATCH", "ui-state", { folded: { bots: true } })
+  expect((await w.http("GET", "ui-state")).json.draft).toBe("Fix the flaky test\nin chat")
+  expect((await w.http("PATCH", "ui-state", { draft: "" })).json.draft).toBeUndefined()
+  await w.http("PATCH", "ui-state", { draft: "again" })
+  expect((await w.http("PATCH", "ui-state", { draft: null })).json.draft).toBeUndefined()
+  expect((await w.http("PATCH", "ui-state", { draft: "x".repeat(70_000) })).status).toBe(400)
+  expect((await w.http("PATCH", "ui-state", { draft: 3 })).status).toBe(400)
+})
+
 test("the right sidebar's width is kept, within its range", async () => {
   const w = world()
   await w.http("PATCH", "ui-state", { sidebar: { width: 420 } })

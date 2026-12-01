@@ -175,7 +175,7 @@ import { turnsOf } from "./domain/turns.ts"
 import { transcriptImageSrc } from "./client.ts"
 import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
 import { currentQuestion, cardRefs } from "./now/Cards.ts"
-import { Creator } from "./now/Creator.ts"
+import { Creator, SaveDraft } from "./now/Creator.ts"
 import { NowView } from "./now/NowView.ts"
 import { MeetingDetails } from "./now/Meeting.ts"
 import {
@@ -2484,8 +2484,13 @@ export const App = Html.component({
         const next = going
           ? settled
           : notice(settled, `Started ${message.title}`, { open: message.address })
-        const saved =
+        const kept =
           picks === null ? $.set(next) : $.set(next).run(SaveAgentDefaults.make({ change: picks }))
+        // The dialog's prompt went with this agent: its draft is done.
+        const saved =
+          picks !== null && picks.kind !== "terminal"
+            ? kept.run(SaveDraft.make({ draft: "" }))
+            : kept
         return going ? saved.run(go(agentRoute(message.address!.replaceAll("/", "~")))) : saved
       }
       case "FailedStart":

@@ -1,3 +1,4 @@
+import { Component } from "@effect/ui"
 import { HtmlCommand } from "@effect/ui/html"
 import { Dialog } from "@effect/ui-kit"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
@@ -12,7 +13,9 @@ import {
   LoadAgentDefaults,
   LoadBranches,
   LoadBrowsers,
+  LoadDraft,
   LoadHarnesses,
+  SaveDraft,
   AttachPicker,
   PromptPaste,
 } from "./Creator.ts"
@@ -67,6 +70,8 @@ const settled = <
         one.command.name === HtmlCommand.Focus.name ||
         one.command.name === LoadBranches.name ||
         one.command.name === LoadBrowsers.name ||
+        one.command.name === LoadDraft.name ||
+        one.command.name === SaveDraft.name ||
         one.command.name === LoadHarnesses.name,
     )
     if (run === undefined) {
@@ -85,6 +90,9 @@ const settled = <
     if (run.command.name === HtmlCommand.Focus.name) s.resolve(HtmlCommand.Focus, { found: true })
     else if (run.command.name === LoadBrowsers.name)
       s.resolve(LoadBrowsers, CreatorMessage.LoadedBrowsers({ browsers: [] }))
+    else if (run.command.name === LoadDraft.name)
+      s.resolve(LoadDraft, CreatorMessage.LoadedDraft({ draft: "" }))
+    else if (run.command.name === SaveDraft.name) s.resolve(SaveDraft, Component.noop)
     else if (run.command.name === LoadHarnesses.name) {
       const { machine } = run.command.args as { machine: string }
       s.resolve(
@@ -533,6 +541,42 @@ describe("the prompt's paste", () => {
       s.mounted(PromptPaste, { state: "failed", text: "file too large", start: 0, end: 0 })
         .expect(HtmlLocator.role("alert"))
         .toHaveText("Could not paste it: file too large")
+    }),
+  )
+})
+
+describe("the prompt's draft", () => {
+  it.effect("opens on the prompt lasso kept, and closing keeps what was typed since", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      s.resolve(LoadDraft, CreatorMessage.LoadedDraft({ draft: "Pick up here" }))
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      s.expect(field("Prompt (optional)")).toHaveValue("Pick up here")
+      s.type(field("Prompt (optional)"), "Pick up here, then go on")
+      s.childEmit(Dialog, "creator", { _tag: "RequestedClose", reason: "escape-key" })
+      const save = s.pending.find((run) => run.command.name === SaveDraft.name)
+      if (
+        (save?.command.args as { draft?: string } | undefined)?.draft !== "Pick up here, then go on"
+      )
+        throw new Error(`the draft was not saved: ${JSON.stringify(save?.command.args)}`)
+      s.emitted(CreatorEvents.Closed())
+      s.resolve(SaveDraft, Component.noop)
+    }),
+  )
+
+  it.effect("a prompt typed before the draft came is kept over it", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      // settled answered the draft as empty; a typed prompt then stays as typed.
+      s.type(field("Prompt (optional)"), "Typed first")
+      s.expect(field("Prompt (optional)")).toHaveValue("Typed first")
+      s.childEmit(Dialog, "creator", { _tag: "RequestedClose", reason: "escape-key" })
+      const save = s.pending.find((run) => run.command.name === SaveDraft.name)
+      if ((save?.command.args as { draft?: string } | undefined)?.draft !== "Typed first")
+        throw new Error(`the draft was not saved: ${JSON.stringify(save?.command.args)}`)
+      s.emitted(CreatorEvents.Closed())
+      s.resolve(SaveDraft, Component.noop)
     }),
   )
 })
