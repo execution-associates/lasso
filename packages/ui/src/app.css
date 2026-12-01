@@ -861,16 +861,6 @@ select.field {
   }
 }
 
-/* In the threads' narrow asks carousel an ask's own-words answer takes a
-   line of its own, as wide as the card, rather than the width it keeps elsewhere. */
-.threads-asks .own {
-  flex-basis: 100%;
-  min-width: 0;
-}
-.threads-asks .own-field {
-  min-width: 0;
-}
-
 /* An iPhone's notch and home indicator (viewport-fit=cover): on a phone a
    dialog keeps clear of both, a full-screen sheet starts below the notch, and
    a sheet's foot (its Create, Save or Close) clears the home indicator. The

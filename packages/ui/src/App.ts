@@ -786,7 +786,6 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   threadsAll: false,
   notice: null,
   toasts: [],
-  surfaced: null,
   held: {},
   awaiting: null,
   creator: {
@@ -926,32 +925,21 @@ export const App = Html.component({
       closedAsks: withClosedAsk(world.closedAsks, ask),
     })
     /**
-     * The model once `fresh` asks arrived: each on its asker's page when that
-     * is on screen (inline in its chat, or a bot's in its Threads sidebar),
-     * else a toast. A sidebar opened for one is kept by lasso, as a pick is.
+     * The model once `fresh` asks arrived: each a toast, unless its asker's page
+     * draws it inline already. The header's count says the rest are waiting.
      */
     const arrive = (next: AppModel, fresh: ReadonlyArray<Ask>) => {
       // A filter lifted before these came stays lifted: a new ask from that asker does not bring it back.
       let out: AppModel = { ...next, inboxFilter: inboxFilterOf(model) }
-      const saves: Array<ReturnType<typeof savePageSidebar>> = []
       for (const ask of fresh) {
-        const where = arrivalOf(out, ask)
-        if (where === "toast") {
-          out = {
-            ...out,
-            toasts: [...out.toasts, { ask: ask.id, n: out.made + 1 }],
-            made: out.made + 1,
-          }
-          continue
+        if (arrivalOf(out, ask) === "shown") continue
+        out = {
+          ...out,
+          toasts: [...out.toasts, { ask: ask.id, n: out.made + 1 }],
+          made: out.made + 1,
         }
-        out = { ...out, surfaced: ask.id }
-        const page = sidebarPage(out)
-        if (where !== "sidebar" || page === undefined) continue
-        const change = { open: true, tab: "threads" as const }
-        out = withPageSidebar(out, page, change)
-        saves.push(savePageSidebar(page, change))
       }
-      return saves.reduce((done, save) => done.run(save), $.set(out))
+      return $.set(out)
     }
 
     /**
@@ -1930,15 +1918,18 @@ export const App = Html.component({
         })
       case "ChangedHelpQuery":
         return $.set({ ...model, helpQuery: message.value })
-      // On an agent's page with asks waiting, the Inbox opens on that agent's asks alone
+      // On an agent's or a bot's page with asks waiting, the Inbox opens on its asks alone
       // (the filter lifts once they are answered); anywhere else, on whatever filter it had.
       case "OpenedInbox": {
         const here = agentOnScreen(model)
+        const place = placeOf(model.route)
         const shown = shownWorld(model)
         const theirs =
-          here === undefined
-            ? undefined
-            : shown.asks.find((one) => one.agent?.address === here.address)
+          here !== undefined
+            ? shown.asks.find((one) => one.agent?.address === here.address)
+            : place.kind === "bot"
+              ? shown.asks.find((one) => one.agent === undefined && one.bot === place.name)
+              : undefined
         const mine = theirs === undefined ? null : { asker: askerOf(theirs) }
         const filter =
           mine !== null && waiting({ ...shown, filter: mine }).length > 0 ? mine : model.inboxFilter
@@ -3732,7 +3723,6 @@ export const App = Html.component({
               sidebarWidth: model.sidebar.width,
               sidebarDrag: model.sidebarDrag,
               sidebarTab: botTabOf(model, botPage(bot.name)),
-              focusAsk: model.surfaced,
               now: model.now,
               profiles: Object.keys(world.models?.profiles ?? {}),
               painting: xtermTheme(theme, model.appearance.text),
@@ -3760,7 +3750,7 @@ export const App = Html.component({
                           : AppMessage.NudgedSidebar({ by: value }),
               SettledAsk: ({ ask }) => AppMessage.SettledAsk({ ask }),
               OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }),
-              OpenedAsk: ({ id }) => AppMessage.OpenedInboxAt({ ask: id }),
+              OpenedInbox: () => AppMessage.OpenedInbox(),
               ChangedBot: () => AppMessage.ChangedBot(),
               Noticed: ({ text }) => AppMessage.Noticed({ text }),
               ChangedPicture: () => AppMessage.ChangedPicture({ bot: bot.name }),

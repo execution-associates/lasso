@@ -197,8 +197,6 @@ export const AppModel = Schema.Struct({
   notice: Schema.NullOr(Notice),
   /** New asks raised at the corner of the screen, oldest first. */
   toasts: Schema.Array(Toast),
-  /** The ask that arrived last on its asker's page: the card that page's sidebar turns to. */
-  surfaced: Schema.NullOr(Schema.String),
   /** Actions held for their Undo, by id. */
   held: Schema.Record(Schema.String, Held),
   /** A terminal lasso just started or resumed, to open once the fleet lists it. */
