@@ -2334,6 +2334,11 @@ export const App = Html.component({
         return openCreator(model, message.kind, message.path)
       case "ChoseCreatorKind":
         return $.set({ ...model, creator: { ...model.creator, kind: message.kind, problem: null } })
+      case "ChangedCreatorPicks":
+        return $.set({
+          ...model,
+          lastKind: message.change.kind ?? model.lastKind,
+        }).run(SaveAgentDefaults.make({ change: message.change }))
       case "ClosedCreator":
         return $.set({ ...model, creator: { ...model.creator, open: false, busy: false } })
       case "CreatedAgent": {
@@ -3910,6 +3915,7 @@ export const App = Html.component({
             },
             onEmit: {
               ChoseKind: ({ kind }) => AppMessage.ChoseCreatorKind({ kind }),
+              Changed: ({ change }) => AppMessage.ChangedCreatorPicks({ change }),
               Closed: () => AppMessage.ClosedCreator(),
               Created: (created) => AppMessage.CreatedAgent(created),
             },
