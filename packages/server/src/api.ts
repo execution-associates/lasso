@@ -76,6 +76,7 @@ import { newSdkId, prepareSdkAgent } from "./sdk/agents.ts"
 import { claudeApiKey } from "./sdk/settings.ts"
 import { chatServer, connectBot, type ProvisionSettings } from "./provision.ts"
 import { listSkills } from "./skills.ts"
+import type { AgentAsks } from "./agent-asks.ts"
 
 export interface ApiDeps {
   readonly fleet: () => Fleet
@@ -115,6 +116,8 @@ export interface ApiDeps {
   readonly sdkRunner?: ReadonlyArray<string>
   /** Where agents' answers to send_agent's messages arrive (replies.ts); none: no reply footer. */
   readonly replies?: ReplyInbox
+  /** Agents' asks: a closed or archived agent's open ones leave the Inbox. None in tests that need none. */
+  readonly asks?: Pick<AgentAsks, "withdrawTerminal">
 }
 
 const S = Schema
@@ -377,6 +380,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       })
     }
     await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
+    deps.asks?.withdrawTerminal(found.address)
     // Its worktree goes with it only when nothing would be lost; otherwise it
     // stays and the answer says what it still holds.
     const path = found.labels["lasso.checkout"]
@@ -1489,6 +1493,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         try {
           await call("terminal.kill", { terminal: found.address })
           await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
+          deps.asks?.withdrawTerminal(found.address)
           return { parked }
         } catch (error) {
           deps.parked.forget(parked.id)
