@@ -809,7 +809,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             ),
         ),
       // Now, at the foot above the jump field: what needs the person, counted.
-      h.div.class("rail-now-band flex-none border-t border-line bg-plate-deep pt-1").children(
+      h.div.class("rail-now-band flex-none border-t border-line bg-plate-deep py-1").children(
         List(
           h,
           { hook: "rows" },
@@ -826,7 +826,6 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
                     `${needs} need you`,
                   )
                 : undefined,
-            gutter: true,
             here: place.kind === "now",
             hook: cx("rail-now", place.kind === "now" && "row-here"),
           }),
@@ -834,7 +833,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       ),
       // The jump field, just above the foot.
       h.div
-        .class("rail-jump flex flex-none flex-col bg-plate-deep pb-2")
+        .class("rail-jump flex flex-none flex-col bg-plate-deep pt-1 pb-2")
         .children(
           h.button
             .class(
