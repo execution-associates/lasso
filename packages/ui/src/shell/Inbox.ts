@@ -13,11 +13,11 @@ import type { Html } from "@effect/ui/html"
 import EmblaCarousel from "embla-carousel"
 import { WheelGesturesPlugin } from "embla-carousel-wheel-gestures"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { idOf, inboxFacets, waiting, type Waiting } from "../domain/fleet.ts"
+import { inboxFacets, waiting } from "../domain/fleet.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, inboxFilterOf } from "../model.ts"
-import { AgentCard, AskCard, BotDownCard } from "../now/Cards.ts"
+import { CardStrip, waitingKey } from "../now/Cards.ts"
 import { Badge } from "../ui/Badge.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { Kicker } from "../ui/Kicker.ts"
@@ -73,13 +73,6 @@ export const InboxCarousel = carousel("InboxCarousel")
 
 /** Now's cards: a carousel while they stand in one column, a grid of two from lg up. */
 export const NowCarousel = carousel("NowCarousel", "(min-width: 1200px)")
-
-const keyOf = (one: Waiting) =>
-  one.kind === "agent"
-    ? `agent:${idOf(one.terminal)}`
-    : one.kind === "bot"
-      ? `bot:${one.bot.name}`
-      : `ask:${one.ask.id}`
 
 /** The footer's tray: the Inbox's door, with how many things wait. */
 /** The tray's Inbox button; hovering it says ⌥J opens the Inbox too. */
@@ -173,26 +166,14 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
                 InboxCarousel({ index: at }).pipe(Mount.map((to) => AppMessage.WentInbox({ to }))),
               )
               .children(
-                h.div.class("inbox-strip flex h-full items-start touch-pan-y").children(
-                  all.map((one, index) =>
-                    h.div
-                      .key(keyOf(one))
-                      .class(
-                        "inbox-card flex max-h-full min-w-0 flex-none basis-full flex-col overflow-y-auto p-4",
-                      )
-                      .attr("role", "group")
-                      .attr("aria-roledescription", "card")
-                      .attr("aria-label", `${index + 1} of ${count}`)
-                      .attr("aria-hidden", index === at ? undefined : "true")
-                      .children(
-                        one.kind === "agent"
-                          ? AgentCard(h, model, one.terminal, index === at)
-                          : one.kind === "bot"
-                            ? BotDownCard(h, model, one.bot, index === at)
-                            : AskCard(h, model, one.ask, true, index === at),
-                      ),
-                  ),
-                ),
+                CardStrip(h, model, {
+                  items: all,
+                  focus: at,
+                  refs: false,
+                  hideOthers: true,
+                  stripClass: "inbox-strip h-full",
+                  slideClass: "inbox-card max-h-full p-4",
+                }),
               ),
       count > 0 &&
         h.div
@@ -213,7 +194,7 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
               count <= 12 &&
                 all.map((item, index) =>
                   h.button
-                    .key(keyOf(item))
+                    .key(waitingKey(item))
                     .class(
                       "inbox-dot size-mark cursor-pointer",
                       index === at ? "bg-strong" : "bg-badge hover:bg-muted",
@@ -243,8 +224,8 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
 
 /**
  * A row of chips under the Inbox's head: each label the asks carry, and each
- * agent that asked, a press showing only those (pressed again, everything).
- * Nothing when the asks carry no labels and come from one agent at most.
+ * bot or agent that asked, a press showing only those (pressed again, everything).
+ * Nothing when the asks carry no labels and come from one asker at most.
  */
 const InboxFilters = (h: Html.H<AppMessage>, model: AppModel) => {
   const facets = inboxFacets({ ...model.world, filter: null })

@@ -245,7 +245,7 @@ export const inboxFacets = (
   )
   return {
     labels: [...new Set(asks.flatMap((ask) => ask.labels ?? []))].toSorted(),
-    askers: [...new Set(asks.filter((ask) => ask.agent).map(askerOf))].toSorted(),
+    askers: [...new Set(asks.map(askerOf).filter((asker) => asker !== ""))].toSorted(),
   }
 }
 

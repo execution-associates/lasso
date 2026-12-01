@@ -30,10 +30,9 @@ export const freshAsks = (
 /**
  * Where a new ask shows. `shown`: on screen already (the Inbox is open, or
  * its asker's chat draws it, or it mirrors a dialog the asker's page shows).
- * `sidebar`: its bot's page is on screen without it, so the page's sidebar
- * opens on its Threads. `toast`: anywhere else.
+ * `toast`: anywhere else.
  */
-export const arrivalOf = (model: AppModel, ask: Ask): "shown" | "sidebar" | "toast" => {
+export const arrivalOf = (model: AppModel, ask: Ask): "shown" | "toast" => {
   if (model.inbox) return "shown"
   const place = placeOf(model.route)
   if (place.kind === "agent" && ask.agent !== undefined) {
@@ -43,23 +42,14 @@ export const arrivalOf = (model: AppModel, ask: Ask): "shown" | "sidebar" | "toa
     if (ask.agent.source === "hook") return "shown"
     return viewOf(model, terminal) === "chat" ? "shown" : "toast"
   }
+  // A bot's thread draws the asks filed or talked over in it; its session draws none.
   if (place.kind === "bot" && ask.agent === undefined && ask.bot === place.name) {
-    // The chat draws an ask in its own thread, and pins the rest (filed on the
-    // main thread, never listed) above the session.
-    const listed = model.world.threads.some(
-      (thread) => thread.id === ask.thread_id && thread.bot === ask.bot && thread.kind !== "main",
-    )
     const inline =
       place.tab === "threads" &&
       botViewOf(model, place.name) === "threads" &&
-      (place.thread === null
-        ? !listed
-        : place.thread === ask.thread_id || place.thread === ask.discussion_thread_id)
-    if (inline) return "shown"
-    // A phone's sidebar is a sheet over the whole page: a toast says it instead.
-    return (place.tab === "threads" || place.tab === "terminal") && !model.narrow
-      ? "sidebar"
-      : "toast"
+      place.thread !== null &&
+      (place.thread === ask.thread_id || place.thread === ask.discussion_thread_id)
+    return inline ? "shown" : "toast"
   }
   return "toast"
 }

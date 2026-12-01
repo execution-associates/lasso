@@ -47,7 +47,7 @@ describe("a new ask", () => {
     ).toBe("shown")
   })
 
-  it("shows inline in its bot's chat where the chat draws it, else in the sidebar", () => {
+  it("shows inline in its bot's thread that draws it; anywhere else on its page, a toast", () => {
     const world = {
       ...emptyWorld,
       threads: [thread("side", { bot: "kit" }), thread("main", { bot: "kit", kind: "main" })],
@@ -55,16 +55,11 @@ describe("a new ask", () => {
     const onMain = ask("m", 1, { bot: "kit", thread_id: "main" })
     const inSide = ask("s", 1, { bot: "kit", thread_id: "side" })
     const chat = model({ world, route: botRoute("kit", "threads") })
-    expect(arrivalOf(chat, onMain)).toBe("shown")
-    expect(arrivalOf(chat, inSide)).toBe("sidebar")
+    // The session draws no asks: they wait in the Inbox, as an agent's do.
+    expect(arrivalOf(chat, onMain)).toBe("toast")
+    expect(arrivalOf(chat, inSide)).toBe("toast")
     expect(arrivalOf(model({ world, route: threadRoute("kit", "side") }), inSide)).toBe("shown")
-    expect(arrivalOf(model({ world, route: botRoute("kit", "terminal") }), onMain)).toBe("sidebar")
-    // Another bot's, or this bot's Jobs: a toast.
+    expect(arrivalOf(model({ world, route: botRoute("kit", "terminal") }), onMain)).toBe("toast")
     expect(arrivalOf(chat, ask("o", 1, { bot: "other" }))).toBe("toast")
-    expect(arrivalOf(model({ world, route: botRoute("kit", "jobs") }), onMain)).toBe("toast")
-    // A phone's sidebar would cover the page.
-    expect(
-      arrivalOf(model({ world, narrow: true, route: botRoute("kit", "threads") }), inSide),
-    ).toBe("toast")
   })
 })

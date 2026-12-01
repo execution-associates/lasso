@@ -98,7 +98,7 @@ a door on lasso's server so its token never reaches a browser.
     partial ones included, to `events.jsonl` (`read_sdk_stream`, which the
     Chat view polls to draw the reply as it is written), takes follow-ups and
     interrupts on `control.sock`, and keeps each turn's cost in `spend.jsonl`.
-    `credits.ts` computes what remains of the month's grant for the footer:
+    `credits.ts` computes what remains of the month's grant (`get_credits`):
     no Anthropic API gives the balance, so it is the grant less lasso's own
     agents' spend this cycle (or the organization's, from the Admin API's
     cost report, where an Admin key may read it).
