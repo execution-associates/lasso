@@ -1,0 +1,373 @@
+// Lasso's own settings, kept in lasso.db: the source of truth for every
+// setting that is a choice about this lasso. Settings › Server changes them;
+// a secret among them is kept in the `secrets` table (secrets.ts) and never
+// served. What tells one running process where to listen and which state to
+// open (the port, the listeners, LASSO_STATE_DIR, the dev and test knobs) is
+// not here: it stays in that process's environment, since a dev server
+// sharing this database must not take production's ports.
+//
+// On start each setting comes into the database from the environment
+// (/etc/lasso.env, or a release that writes there) when its value there is
+// new: one it has not brought in before. A change made in Settings then
+// stays, until the environment's line itself changes. The database's values
+// are put back into the process's environment, so code reading
+// `process.env.LASSO_…` reads the database; a change in Settings does the
+// same, live.
+import { createHash } from "node:crypto"
+import type { Database } from "bun:sqlite"
+import { readSecret, writeSecret } from "./secrets.ts"
+
+export type SettingSection = "access" | "notifications" | "browsers" | "machines" | "agents"
+
+export interface ServerSetting {
+  readonly name: string
+  readonly section: SettingSection
+  readonly label: string
+  readonly hint: string
+  /** `secret`: kept in the secrets table, never served; `switch`: "1" or "0", on when unset. */
+  readonly kind: "text" | "secret" | "switch"
+  /** Changed only from this machine (the local listener): it decides who reaches lasso. */
+  readonly localOnly: boolean
+  /** Read where it is used: a change applies at once; else when lasso restarts. */
+  readonly live: boolean
+  /** Why a value is refused, or null when it is fine ("" always is: unset). */
+  readonly check?: (value: string) => string | null
+}
+
+const list = (value: string) =>
+  value
+    .split(",")
+    .map((one) => one.trim())
+    .filter((one) => one !== "")
+const each =
+  (test: RegExp, what: string) =>
+  (value: string): string | null =>
+    list(value).every((one) => test.test(one)) ? null : `each is ${what}`
+const hostName = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i
+const email = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
+
+export const serverSettings: ReadonlyArray<ServerSetting> = [
+  {
+    name: "LASSO_ACCESS_EMAILS",
+    section: "access",
+    label: "Admins",
+    hint: "Who reaches everything through Cloudflare Access, comma-separated emails.",
+    kind: "text",
+    localOnly: true,
+    live: true,
+    check: each(email, "an email address"),
+  },
+  {
+    name: "LASSO_ACCESS_TEAM",
+    section: "access",
+    label: "Access team",
+    hint: "The Cloudflare Access team name (<team>.cloudflareaccess.com).",
+    kind: "text",
+    localOnly: true,
+    live: true,
+    check: (value) => (/^[a-z0-9-]+$/i.test(value.trim()) ? null : "a team name"),
+  },
+  {
+    name: "LASSO_ACCESS_AUD",
+    section: "access",
+    label: "Application audiences",
+    hint: "The Access applications' audience tags, comma-separated.",
+    kind: "text",
+    localOnly: true,
+    live: true,
+    check: each(/^[a-f0-9]{16,128}$/i, "an audience tag"),
+  },
+  {
+    name: "LASSO_ACCESS_SERVICE_TOKENS",
+    section: "access",
+    label: "Service tokens",
+    hint: "Access service tokens' client ids lasso admits, comma-separated.",
+    kind: "secret",
+    localOnly: true,
+    live: true,
+  },
+  {
+    name: "LASSO_HOSTNAMES",
+    section: "access",
+    label: "Host names",
+    hint: "Names besides this machine's the local listener answers to, comma-separated.",
+    kind: "text",
+    localOnly: true,
+    live: true,
+    check: each(hostName, "a host name"),
+  },
+  {
+    name: "LASSO_PUBLIC_HOSTNAME",
+    section: "access",
+    label: "Public host name",
+    hint: "The name lasso is reached at from outside; else the first host name.",
+    kind: "text",
+    localOnly: true,
+    live: true,
+    check: each(hostName, "a host name"),
+  },
+  {
+    name: "LASSO_CLOUDFLARE_API_TOKEN",
+    section: "access",
+    label: "Cloudflare API token",
+    hint: "An account token limited to Access apps and policies, for bots' own Access apps.",
+    kind: "secret",
+    localOnly: true,
+    live: true,
+  },
+  {
+    name: "LASSO_CLOUDFLARE_ACCOUNT_ID",
+    section: "access",
+    label: "Cloudflare account",
+    hint: "The account those apps are in.",
+    kind: "text",
+    localOnly: true,
+    live: true,
+    check: (value) => (/^[a-f0-9]{32}$/i.test(value.trim()) ? null : "a 32-character account id"),
+  },
+  {
+    name: "LASSO_VAPID_SUBJECT",
+    section: "notifications",
+    label: "Push contact",
+    hint: "A mailto: or https: address push services may reach about lasso's notifications.",
+    kind: "text",
+    localOnly: false,
+    live: false,
+    check: (value) =>
+      /^(mailto:\S+@\S+|https:\/\/\S+)$/.test(value.trim()) ? null : "a mailto: or https: address",
+  },
+  {
+    name: "LASSO_ASK_PUSH",
+    section: "notifications",
+    label: "Type answers into terminals",
+    hint: "Off: an answer to an agent's ask is never typed into its terminal; agents pull it.",
+    kind: "switch",
+    localOnly: false,
+    live: false,
+  },
+  {
+    name: "LASSO_CHROME",
+    section: "browsers",
+    label: "Chromium",
+    hint: "The Chromium lasso launches for its browsers; else the first on PATH.",
+    kind: "text",
+    localOnly: false,
+    live: false,
+  },
+  {
+    name: "LASSO_BROWSER_CPU",
+    section: "browsers",
+    label: "CPU per browser",
+    hint: "Each launched browser's CPU quota, e.g. 200%.",
+    kind: "text",
+    localOnly: false,
+    live: false,
+    check: (value) => (/^\d+%$/.test(value.trim()) ? null : "a percentage, e.g. 200%"),
+  },
+  {
+    name: "LASSO_BROWSER_MEM",
+    section: "browsers",
+    label: "Memory per browser",
+    hint: "Each launched browser's memory ceiling, e.g. 2G.",
+    kind: "text",
+    localOnly: false,
+    live: false,
+    check: (value) => (/^\d+[KMGT]?$/i.test(value.trim()) ? null : "a size, e.g. 2G"),
+  },
+  {
+    name: "LASSO_LAUNCH_SHELL",
+    section: "machines",
+    label: "Start in a login shell",
+    hint: "Off: programs start with herdr-core's own environment instead of a login shell's.",
+    kind: "switch",
+    localOnly: false,
+    live: true,
+  },
+  {
+    name: "LASSO_MOD_DIR",
+    section: "machines",
+    label: "Mod folder",
+    hint: "Where the lasso mod for Claude Code is installed from; else the release's own.",
+    kind: "text",
+    localOnly: false,
+    live: true,
+  },
+  {
+    name: "LASSO_NAMING_CLAUDE_MODEL",
+    section: "agents",
+    label: "Naming model",
+    hint: "The Claude Code model that names agents when no naming endpoint is set; else haiku.",
+    kind: "text",
+    localOnly: false,
+    live: true,
+  },
+  {
+    name: "LASSO_ADMIN_PERSON",
+    section: "agents",
+    label: "Administrator in chat",
+    hint: "Which person in chat lasso's administrator is, when several own bots.",
+    kind: "text",
+    localOnly: false,
+    live: false,
+  },
+]
+
+/** Set in the process's environment, never in the database: shown in Settings, not changed there. */
+export const processSettings: ReadonlyArray<string> = [
+  "LASSO_PORT",
+  "LASSO_LISTEN_ACCESS",
+  "LASSO_LISTEN_BOTS",
+]
+
+/** Read by nothing: removed from the environment when found, and named in the start's log. */
+export const retiredSettings: ReadonlyArray<string> = ["GATE_ADMIN_TOKEN"]
+
+const kvKey = "server_settings"
+const importedKey = "server_settings_imported"
+type Env = Record<string, string | undefined>
+
+const settingOf = (name: string) => serverSettings.find((one) => one.name === name)
+
+const readJson = (db: Database, key: string): Record<string, string> => {
+  const row = db.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get(key)
+  try {
+    const parsed = row ? (JSON.parse(row.value) as unknown) : {}
+    return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, string>) : {}
+  } catch {
+    return {}
+  }
+}
+const writeJson = (db: Database, key: string, value: Record<string, string>) =>
+  db
+    .query(
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .run(key, JSON.stringify(value))
+
+/** A setting's value as kept: "" when unset. */
+export function settingValue(db: Database, name: string): string {
+  const setting = settingOf(name)
+  if (!setting) return ""
+  return setting.kind === "secret"
+    ? (readSecret(db, name) ?? "")
+    : (readJson(db, kvKey)[name] ?? "")
+}
+
+const store = (db: Database, setting: ServerSetting, value: string) => {
+  if (setting.kind === "secret") return writeSecret(db, setting.name, value)
+  const all = readJson(db, kvKey)
+  if (value === "") delete all[setting.name]
+  else all[setting.name] = value
+  writeJson(db, kvKey, all)
+}
+
+/** What a value in the environment was when it was last brought in: a digest, never the value. */
+const digest = (value: string) => createHash("sha256").update(value).digest("hex")
+
+/** The digest a setting was last brought in at; a secret's lives with the secrets, like the secret. */
+const importedDigest = (db: Database, seen: Record<string, string>, setting: ServerSetting) =>
+  setting.kind === "secret" ? readSecret(db, `${setting.name}#imported`) : seen[setting.name]
+const rememberDigest = (
+  db: Database,
+  seen: Record<string, string>,
+  setting: ServerSetting,
+  value: string,
+) => {
+  if (setting.kind === "secret") writeSecret(db, `${setting.name}#imported`, digest(value))
+  else seen[setting.name] = digest(value)
+}
+
+/** Puts a setting's kept value into the process's environment, or takes it out. */
+const overlay = (env: Env, name: string, value: string) => {
+  if (value === "") delete env[name]
+  else env[name] = value
+}
+
+export interface Started {
+  /** Settings brought in from the environment this start. */
+  readonly imported: ReadonlyArray<string>
+  /** Lines the environment holds that lasso no longer reads from it. */
+  readonly unused: ReadonlyArray<string>
+}
+
+/**
+ * On start: brings each setting the environment holds anew into the database,
+ * then makes the environment the database's. Call it before anything reads one.
+ */
+export function startSettings(
+  db: Database,
+  env: Env,
+  /** False for a lasso beside production (a dev server, LASSO_RUNNER=0): it reads, never brings in. */
+  bringIn = true,
+): Started {
+  const seen = readJson(db, importedKey)
+  const imported: Array<string> = []
+  const unused: Array<string> = []
+  for (const setting of serverSettings) {
+    const given = env[setting.name]?.trim() ?? ""
+    if (given !== "" && bringIn) {
+      unused.push(setting.name)
+      if (importedDigest(db, seen, setting) !== digest(given)) {
+        store(db, setting, given)
+        rememberDigest(db, seen, setting, given)
+        imported.push(setting.name)
+      }
+    }
+    overlay(env, setting.name, settingValue(db, setting.name))
+  }
+  for (const name of retiredSettings) {
+    if (env[name] !== undefined) {
+      unused.push(name)
+      delete env[name]
+    }
+  }
+  writeJson(db, importedKey, seen)
+  return { imported, unused }
+}
+
+export class SettingError extends Error {}
+
+/** Changes settings (name → value; "" unsets); refused whole when one is unknown or wrong. */
+export function setSettings(
+  db: Database,
+  env: Env,
+  change: Readonly<Record<string, string>>,
+): ReadonlyArray<string> {
+  const valid: Array<[ServerSetting, string]> = []
+  for (const [name, raw] of Object.entries(change)) {
+    const setting = settingOf(name)
+    if (!setting) throw new SettingError(`${name} is not a setting lasso keeps`)
+    const value = setting.kind === "secret" ? raw : raw.trim()
+    if (setting.kind === "switch" && value !== "" && value !== "0" && value !== "1") {
+      throw new SettingError(`${name} is "1" or "0"`)
+    }
+    const why = value === "" ? null : (setting.check?.(value) ?? null)
+    if (why !== null) throw new SettingError(`${name}: ${why}`)
+    valid.push([setting, value])
+  }
+  for (const [setting, value] of valid) {
+    store(db, setting, value)
+    overlay(env, setting.name, value)
+  }
+  return valid.map(([setting]) => setting.name)
+}
+
+/** Settings as Settings shows them: a secret's value is never here, only whether one is set. */
+export function settingsView(db: Database, env: Env) {
+  return {
+    settings: serverSettings.map((setting) => {
+      const value = settingValue(db, setting.name)
+      return {
+        name: setting.name,
+        section: setting.section,
+        label: setting.label,
+        hint: setting.hint,
+        kind: setting.kind,
+        localOnly: setting.localOnly,
+        live: setting.live,
+        ...(setting.kind === "secret" ? { set: value !== "" } : { value, set: value !== "" }),
+      }
+    }),
+    process: processSettings.map((name) => ({ name, value: env[name] ?? "" })),
+  }
+}

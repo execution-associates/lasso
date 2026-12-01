@@ -2,7 +2,7 @@
 // migrations are idempotent, run at every start. Chat's tables are in the
 // same file, named chat_…, with migrations of their own (chat.ts).
 import { Database } from "bun:sqlite"
-import { existsSync, mkdirSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { ensureAlertSchema } from "./alerts.ts"
@@ -24,6 +24,16 @@ export function openStore(path?: string): Database {
   if (file !== ":memory:") mkdirSync(join(file, ".."), { recursive: true, mode: 0o700 })
   const db = new Database(file, { create: true, strict: true })
   db.exec("PRAGMA journal_mode = WAL")
+  // It holds secrets typed into Settings (secrets.ts): readable by lasso's user alone.
+  if (file !== ":memory:") {
+    for (const one of [file, `${file}-wal`, `${file}-shm`]) {
+      try {
+        chmodSync(one, 0o600)
+      } catch {
+        // Not made yet: SQLite makes it with the file's mode.
+      }
+    }
+  }
   db.exec("PRAGMA busy_timeout = 5000")
   // Chat's tables, in this file too, delete what was a bot's by cascade.
   db.exec("PRAGMA foreign_keys = ON")

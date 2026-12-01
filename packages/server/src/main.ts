@@ -36,6 +36,8 @@ import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
+import { refusedOffLocal, serverSettingActions, toolsFor } from "./api-server-settings.ts"
+import { serverSettings, setSettings, settingsView, startSettings } from "./server-settings.ts"
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { Namer } from "./naming.ts"
 import { ThreadNamer, threadNamingActions } from "./thread-naming.ts"
@@ -195,6 +197,19 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
 }
 
 const store = openStore()
+// Lasso's own settings live in lasso.db (server-settings.ts): what the environment
+// holds anew comes in first, then the environment is made the database's, so
+// everything below that reads `process.env.LASSO_…` reads lasso.db.
+// Only the lasso that runs the loops brings the environment's in: a dev server beside it reads.
+const settingsStart = startSettings(store, process.env, process.env.LASSO_RUNNER !== "0")
+if (settingsStart.imported.length > 0) {
+  console.log(`settings: brought into lasso.db: ${settingsStart.imported.join(", ")}`)
+}
+if (settingsStart.unused.length > 0) {
+  console.log(
+    `settings: these environment lines are no longer read, lasso.db holds them: ${settingsStart.unused.join(", ")}`,
+  )
+}
 // The once-only work (lease.ts) runs in whichever lasso on this database holds
 // the runner lease; LASSO_RUNNER=0 (a dev server beside production) never takes it.
 const runsLoops = process.env.LASSO_RUNNER !== "0"
@@ -515,18 +530,26 @@ if (askPush) {
   delivery.kick()
 }
 const projectList = new Projects(store)
-const envAdmins = (process.env.LASSO_ACCESS_EMAILS ?? "")
-  .split(",")
-  .map((one) => one.trim())
-  .filter((one) => one !== "")
-// Lasso's Cloudflare Access applications, and its admins: the environment's and those added.
+// Lasso's Cloudflare Access applications, and its admins: the settings' and those added.
+// Read at each use, so a change in Settings › Server applies at once.
 const frontDoor = new Access(
   store,
   {
-    token: process.env.LASSO_CLOUDFLARE_API_TOKEN || undefined,
-    account: process.env.LASSO_CLOUDFLARE_ACCOUNT_ID || undefined,
-    hostname: publicHostname(process.env),
-    envAdmins,
+    get token() {
+      return process.env.LASSO_CLOUDFLARE_API_TOKEN || undefined
+    },
+    get account() {
+      return process.env.LASSO_CLOUDFLARE_ACCOUNT_ID || undefined
+    },
+    get hostname() {
+      return publicHostname(process.env)
+    },
+    get envAdmins() {
+      return (process.env.LASSO_ACCESS_EMAILS ?? "")
+        .split(",")
+        .map((one) => one.trim())
+        .filter((one) => one !== "")
+    },
   },
   () => bots.list().map((one) => one.name),
 )
@@ -624,6 +647,17 @@ const actions: ReadonlyArray<LassoAction> = [
   ...lassoActions(deps),
   ...alertActions(alerts),
   ...claudeUpdateActions(claudeUpdates),
+  ...serverSettingActions({
+    view: () => settingsView(store, process.env),
+    set: (change) => {
+      const names = setSettings(store, process.env, change)
+      // Access's team, audiences and service tokens: the verifier is made again.
+      if (names.some((name) => accessNames.has(name))) {
+        access = accessFromEnv(process.env, () => frontDoor.admins())
+      }
+      return names
+    },
+  }),
   ...calendarActions({
     settings: () => readCalendar(store),
     save: (settings) => writeCalendar(store, settings),
@@ -688,7 +722,8 @@ const askToolsFor = (role: Role, request?: Request) =>
       },
   )
 const mcpTools = (role: Role, request?: Request) => async (): Promise<ReadonlyArray<Tool>> => [
-  ...fixedTools,
+  // The Access settings change only from this machine: never a tool behind Access.
+  ...toolsFor(role, fixedTools),
   ...askToolsFor(role, request),
 ]
 
@@ -824,7 +859,11 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
 // jobs' webhooks), so a bot elsewhere never reaches the rest of lasso.
 // The role comes from the socket a request arrived on, never from a header.
 type Role = "local" | "access" | "bots"
-const access = accessFromEnv(process.env, () => frontDoor.admins())
+// Made again when an Access setting changes (Settings › Server).
+let access = accessFromEnv(process.env, () => frontDoor.admins())
+const accessNames = new Set(
+  serverSettings.filter((one) => one.section === "access").map((one) => one.name),
+)
 // /healthz: up, and herdr-core answers a cheap call (healthz.ts).
 const health = new Health(() => {
   const hc = fleet.client()
@@ -958,6 +997,10 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
           ? serveMcp(request, mcpTools(role))
           : new Response("forbidden", { status: 403 })
+      }
+      // The Access settings decide who reaches lasso: changed only on the local listener.
+      if (refusedOffLocal(role, url.pathname)) {
+        return json({ error: "the Access settings change only from this machine" }, 403)
       }
       if (url.pathname.startsWith("/api/")) {
         const segments = url.pathname
