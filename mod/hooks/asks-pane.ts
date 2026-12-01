@@ -20,10 +20,16 @@ export interface PaneAsk {
 const AGENT_ASK = /^aask_[A-Za-z0-9_-]{1,40}$/
 const ANY_ASK = /^[A-Za-z0-9_-]{1,64}$/
 
-/** The asks lasso listed, as the pane draws them; what is not an ask is left out. */
+/**
+ * The asks lasso listed, as the pane draws them, newest first: the band shows
+ * the first, so the person is always answering the latest ask. Lasso lists an
+ * agent's asks oldest first with its bot's after them, so they are sorted here
+ * by `created_at`; one without a time keeps its place after those with one.
+ * What is not an ask is left out.
+ */
 export function paneAsks(listed: unknown): PaneAsk[] {
   if (!Array.isArray(listed)) return []
-  const out: PaneAsk[] = []
+  const out: Array<PaneAsk & { readonly at: number }> = []
   for (const one of listed as ReadonlyArray<Record<string, unknown> | null>) {
     if (!one || typeof one.id !== "string" || !ANY_ASK.test(one.id)) continue
     if (typeof one.question !== "string") continue
@@ -38,9 +44,12 @@ export function paneAsks(listed: unknown): PaneAsk[] {
       options: options.map((o) => ({ id: o.id, label: o.label })),
       allowOther: one.allow_other === true,
       blocking: one.blocking === true,
+      at: typeof one.created_at === "string" ? Date.parse(one.created_at) : Number.NaN,
     })
   }
-  return out
+  const time = (at: number) => (Number.isNaN(at) ? Number.NEGATIVE_INFINITY : at)
+  // Array.prototype.sort is stable: equal times, and asks without one, keep lasso's order.
+  return out.sort((a, b) => time(b.at) - time(a.at) || 0).map(({ at: _, ...ask }) => ask)
 }
 
 /** Where the person's answer or dismissal of an ask goes: lasso's own, or chat's for a bot's. */
@@ -67,8 +76,8 @@ export interface AsksHandlers {
 }
 
 /**
- * The pane: each ask with its why, an option a Button (the first ask's also on
- * the digits), a field for the person's own words where the ask takes them,
+ * The pane: each ask, newest first, with its why, an option a Button (the
+ * newest's also on the digits), a field for the person's own words where the ask takes them,
  * and Dismiss.
  */
 export function drawAsks(ui: any, view: AsksView, on: AsksHandlers): unknown {
@@ -130,7 +139,7 @@ export interface BandHandlers {
   /** Opens the small focused box where the person types their own answer to this ask. */
   readonly words: (ask: string) => Promise<unknown>
   readonly dismiss: (ask: string) => Promise<unknown>
-  /** Opens the /asks pane, for the asks after the first. */
+  /** Opens the /asks pane, for the older asks. */
   readonly more: () => Promise<unknown>
 }
 
@@ -138,11 +147,12 @@ export interface BandHandlers {
 export const WORDS_PANE = "lasso-ask-words"
 
 /**
- * The band above the prompt: the first open ask, inline and not in the way. Its
+ * The band above the prompt: the newest open ask, inline and not in the way. A
+ * newer ask takes its place as soon as it is filed. Its
  * options are on the digits, which a bare digit typed into an empty prompt
  * presses; where the ask takes the person's own words, the next digit opens a
  * box for them, headed with this ask's question. The turn goes on under it. The
- * asks after the first are a count that opens the pane.
+ * older asks are a count that opens the pane.
  */
 export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
   const { Box, Text, Button } = ui
