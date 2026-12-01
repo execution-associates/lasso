@@ -444,7 +444,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       })
     }
   }
-  // The open threads with the bots, newest first; then the bots, then the agents.
+  // The open threads with the bots, newest first; then the agents, then the bots.
   const asked = new Set(
     openAsks(world.asks).flatMap((ask) => [ask.thread_id, ask.discussion_thread_id ?? ""]),
   )
@@ -462,15 +462,6 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       group: "Threads",
     })
   }
-  for (const bot of world.bots) {
-    items.push({
-      id: `bot:${bot.name}`,
-      label: bot.name,
-      hint: whereOf(bot, world.core),
-      mark: botState(world, bot),
-      group: "Bots",
-    })
-  }
   const asking = new Set(
     waiting(world).flatMap((one) => (one.kind === "agent" ? [one.terminal.address] : [])),
   )
@@ -483,6 +474,15 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       meta: projectOf(terminal),
       mark: attention(terminal),
       group: "Agents",
+    })
+  }
+  for (const bot of world.bots) {
+    items.push({
+      id: `bot:${bot.name}`,
+      label: bot.name,
+      hint: whereOf(bot, world.core),
+      mark: botState(world, bot),
+      group: "Bots",
     })
   }
   for (const terminal of shells(world)) {

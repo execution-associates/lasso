@@ -10,8 +10,8 @@ import { Modal } from "../ui/Modal.ts"
 export const paletteGroups = [
   "Needs you",
   "Threads",
-  "Bots",
   "Agents",
+  "Bots",
   "Terminals",
   "Done",
   "Settings",
@@ -33,14 +33,14 @@ export const PaletteItem = Schema.Struct({
 export type PaletteItem = typeof PaletteItem.Type
 
 /** The groups shown before anything is typed: what is live, not every setting and action. */
-const browsing = new Set<string>(["Needs you", "Threads", "Bots", "Agents", "Terminals", "Done"])
+const browsing = new Set<string>(["Needs you", "Threads", "Agents", "Bots", "Terminals", "Done"])
 
 /**
  * What matters most, in this order, whenever it matches: asks (and whatever
- * else needs the person), threads, bots, then agents. The other groups follow,
+ * else needs the person), threads, agents, then bots. The other groups follow,
  * their best match first.
  */
-const first: ReadonlyArray<string> = ["Needs you", "Threads", "Bots", "Agents"]
+const first: ReadonlyArray<string> = ["Needs you", "Threads", "Agents", "Bots"]
 
 /** How many threads show before anything is typed, so the rest of the palette stays in reach. */
 const browsingThreads = 5
@@ -87,7 +87,7 @@ export const matchedAt = (query: string, text: string): ReadonlySet<number> => {
  * The items a query shows. With nothing typed, everything live in its
  * groups' order (only the newest few threads) and Go to Now; typed, the
  * matches kept in their groups so each group reads together: asks, threads,
- * bots and agents first in that order, then the other groups, best first.
+ * agents and bots first in that order, then the other groups, best first.
  */
 export const matches = (
   items: ReadonlyArray<PaletteItem>,
@@ -156,7 +156,7 @@ const Field = Html.ref("Palette.field", "input")
 
 /**
  * ⌘K, and the search button: a field over everything live (what needs you,
- * threads, bots, agents, terminals, parked agents), every settings section and a few
+ * threads, agents, bots, terminals, parked agents), every settings section and a few
  * actions, filtered as you type.
  * The arrow keys move the highlight, Enter picks it, Escape closes.
  */
