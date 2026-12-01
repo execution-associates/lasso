@@ -19,7 +19,7 @@ it.
 
 ## A three-minute walkthrough
 
-https://github.com/user-attachments/assets/4f92b51f-8406-40cf-bd3f-42b1c0283e98
+https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
 
 <p align="center"><sub><a href="docs/assets/readme/walkthrough.mp4">Play the video</a> (3 min, narrated, with captions). Every screen in it is a real lasso running real Claude Code sessions in a throwaway sandbox.</sub></p>
 
