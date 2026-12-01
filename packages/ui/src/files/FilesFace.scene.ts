@@ -58,6 +58,11 @@ describe("FilesFace", () => {
         s.click(button("notes.txt")).emitted(shown("/w/app/notes.txt")).expectExact(ReadFileCmd)
         s.resolve(ReadFileCmd, notes)
         s.expect(Locator.text("two")).toExist()
+        // The open file downloads from its header.
+        s.expect(HtmlLocator.role("link", { name: "Download" })).toHaveAttribute(
+          "href",
+          "/api/file/raw?path=%2Fw%2Fapp%2Fnotes.txt&host=box&download=1",
+        )
         s.click(button("Files")).emitted(shown(null)).expect(button("notes.txt")).toExist()
       }),
   )

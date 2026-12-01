@@ -13,7 +13,7 @@ import { Html, HtmlCommand } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { Icon } from "../icons.ts"
-import { Button } from "../ui/Button.ts"
+import { Button, ButtonLink } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Failed, Loading, Skeleton } from "../ui/Loading.ts"
@@ -636,7 +636,7 @@ const RowsMenu = (
             id: "download",
             label: "Download",
             danger: false,
-            icon: "down",
+            icon: "download",
             href: rawUrl(host, menu.path, true),
             download: true,
           },
@@ -665,7 +665,7 @@ const GoBar = (h: Html.H<typeof FilesFaceMessage.Type>, model: FilesFaceModel) =
         model.root !== model.home &&
           Button(h, {
             kind: "quiet",
-            icon: "home",
+            icon: "locate",
             ariaLabel: "The agent's folder",
             hook: "files-home",
           })
@@ -715,6 +715,17 @@ const Viewer = (
             shown(model.root, open.path),
             dirty && h.span.class("text-accent").children(" •"),
           ),
+        // The file as it is on disk, saved by the browser.
+        content !== null &&
+          content.kind !== "missing" &&
+          ButtonLink(h, rawUrl(host, open.path, true), {
+            kind: "quiet",
+            icon: "download",
+            ariaLabel: "Download",
+            hook: "files-download",
+          })
+            .attr("download", "")
+            .attr("title", "Download"),
         text !== null &&
           markdown(open.path) &&
           !editing &&
@@ -803,11 +814,6 @@ const Viewer = (
                   .class("files-binary flex flex-wrap items-center gap-2 p-3 text-13 text-muted")
                   .children(
                     `Binary file${content.size === null ? "" : ` · ${sizeOf(content.size)}`}`,
-                    h.a
-                      .class("text-accent underline underline-offset-4")
-                      .attr("href", rawUrl(host, open.path, true))
-                      .attr("download", "")
-                      .children("Download"),
                   )
               : content.kind === "media"
                 ? Media(h, host, open.path, content)
@@ -891,14 +897,7 @@ const Media = (
   const name = path.slice(path.lastIndexOf("/") + 1)
   const foot = h.div
     .class("files-media-foot flex items-center gap-2 px-3 pb-3 text-12 text-muted")
-    .children(
-      `${content.mediaType} · ${sizeOf(content.size)}`,
-      h.a
-        .class("text-accent underline underline-offset-4")
-        .attr("href", rawUrl(host, path, true))
-        .attr("download", "")
-        .children("Download"),
-    )
+    .children(`${content.mediaType} · ${sizeOf(content.size)}`)
   switch (content.media) {
     case "image":
       return h.div

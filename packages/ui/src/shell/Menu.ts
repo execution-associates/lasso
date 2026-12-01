@@ -29,6 +29,7 @@ export const MenuItem = Schema.Struct({
       "folder-open",
       "file",
       "down",
+      "download",
     ]),
   ),
   /** Set on a group of choices: the item is a radio, with a check when it is the current one. */
