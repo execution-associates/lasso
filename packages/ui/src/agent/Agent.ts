@@ -8,7 +8,7 @@ import { type AppModel, hasClaudeSession, shownWorld, viewOf } from "../model.ts
 import { agentAsks } from "../domain/agentAsks.ts"
 import { agentsRoute, type AgentTab, href } from "../routes.ts"
 import { Bar, MoreButton } from "../ui.ts"
-import { Tag } from "../ui/Badge.ts"
+import { badgeClass, Tag } from "../ui/Badge.ts"
 import { Button, RemoteLink } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
@@ -243,16 +243,15 @@ export const AgentView = (
             : null,
       },
       controls: [
+        // The rail's count badge, the same accent number, opening the Inbox on them.
         asking > 0 &&
-          Button(h, {
-            kind: "secondary",
-            icon: "asks",
-            hook: "agent-asks",
-            ariaLabel: `Asks, ${asking} open`,
-            label: String(asking),
-          })
+          h.button
+            .class("agent-asks", badgeClass("accent"), "cursor-pointer")
+            .attr("type", "button")
+            .attr("aria-label", `Asks, ${asking} open`)
             .attr("title", `${asking} ${asking === 1 ? "ask waits" : "asks wait"} on you`)
-            .on("click", AppMessage.OpenedInbox()),
+            .on("click", AppMessage.OpenedInbox())
+            .children(String(asking)),
         // A phone has the Chat only, so nothing to choose.
         !model.narrow &&
           hasClaudeSession(terminal) &&
