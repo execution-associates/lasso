@@ -7,6 +7,7 @@ import {
   FilesFace,
   FilesFaceEvents,
   FilesFaceMessage,
+  FindPath,
   ListDir,
   ReadFileCmd,
   WriteFile,
@@ -208,6 +209,61 @@ describe("FilesFace", () => {
           "href",
           "/api/file/raw?path=%2Fw%2Fapp%2Fnotes.txt&host=box&download=1",
         )
+      }),
+  )
+
+  it.effect(
+    "goes up a folder, to a typed folder or file (opening it in its folder), and back to the agent's folder",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(FilesFace, props)
+        s.resolve(ListDir, root)
+        const path = HtmlLocator.role("textbox", { name: "Go to a folder or file" })
+        s.expect(path).toHaveValue("/w/app")
+        // The agent's folder is a click away only once the tree has left it.
+        s.expect(button("The agent's folder")).toBeAbsent()
+        s.click(button("Up a folder")).expectExact(ListDir)
+        assert.deepStrictEqual(s.pending[0]?.command.args, { host: "box", path: "/w" })
+        s.resolve(
+          ListDir,
+          M.ListedDir({
+            path: "/w",
+            entries: [{ name: "app", dir: true, link: false, ignored: false }],
+          }),
+        )
+        s.expect(path).toHaveValue("/w")
+        s.type(path, "~/scratch/demo.mp4").fire(HtmlLocator.role("form"), "submit")
+        s.expectExact(FindPath)
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          host: "box",
+          path: "~/scratch/demo.mp4",
+          from: "/w",
+        })
+        s.resolve(FindPath, M.Found({ path: "/home/me/scratch/demo.mp4", kind: "file" }))
+          .emitted(shown("/home/me/scratch/demo.mp4"))
+          .expectExact(ListDir, ReadFileCmd)
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          host: "box",
+          path: "/home/me/scratch",
+        })
+        s.resolve(
+          ListDir,
+          M.ListedDir({
+            path: "/home/me/scratch",
+            entries: [{ name: "demo.mp4", dir: false, link: false, ignored: false }],
+          }),
+        )
+        s.resolve(ReadFileCmd, M.FailedRead({ path: "/home/me/scratch/demo.mp4", reason: "gone" }))
+        s.click(button("Files")).emitted(shown(null))
+        s.expect(path).toHaveValue("/home/me/scratch")
+        s.expect(button("demo.mp4")).toExist()
+        s.type(path, "nowhere").fire(HtmlLocator.role("form"), "submit").expectExact(FindPath)
+        s.resolve(FindPath, M.Found({ path: "/home/me/scratch/nowhere", kind: "none" }))
+        s.expect(Locator.text("Nothing at nowhere")).toExist()
+        s.click(button("The agent's folder")).expectExact(ListDir)
+        s.resolve(ListDir, root)
+        s.expect(path).toHaveValue("/w/app")
+        s.expect(button("The agent's folder")).toBeAbsent()
       }),
   )
 })

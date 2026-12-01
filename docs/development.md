@@ -426,8 +426,10 @@ lasso's email and Telegram channels are not here.
 
 Beside an agent (or a terminal) and a bot: Files, the folder of the agent or of
 its focused split terminal, on its machine through herdr-core (`list_files`,
-`read_file`, `write_file`, all behind `/api`'s door), and a bot's Threads as a
-tab of it. A save goes over the version the file was read at and is refused
+`find_path`, `read_file`, `write_file`, all behind `/api`'s door), and a bot's
+Threads as a tab of it. Files can go up from the agent's folder, and its path
+box takes a folder to show or a file to open (`~` is the home folder on that
+machine, a relative path is from the folder shown). A save goes over the version the file was read at and is refused
 (409) when the copy on disk changed meanwhile, or when the file or its folder
 is reached through a symlink. `open_file` shows a file in the Files of every
 open page that shows that agent (`/api/files/opened` streams the requests); a
