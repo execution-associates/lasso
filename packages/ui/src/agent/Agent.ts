@@ -4,7 +4,8 @@ import { UsageStrip } from "../shell/Usage.ts"
 import { type DiffFile, parseDiff } from "../domain/diff.ts"
 import { childrenOf, idOf, machineOf, parkable, projectOf, titleOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel, hasClaudeSession, viewOf } from "../model.ts"
+import { type AppModel, hasClaudeSession, shownWorld, viewOf } from "../model.ts"
+import { agentAsks } from "../domain/agentAsks.ts"
 import { agentsRoute, type AgentTab, href } from "../routes.ts"
 import { Bar, MoreButton } from "../ui.ts"
 import { Tag } from "../ui/Badge.ts"
@@ -221,6 +222,8 @@ export const AgentView = (
   const shownSidebar = model.narrow ? model.sidebarPhone : pageOpen(model, id)
   // What of the header's group folds into its ⋯ at this width.
   const folded = agentOverflow(model, terminal)
+  // Its asks waiting on the person: the header's count, which opens the Inbox on them.
+  const asking = agentAsks(shownWorld(model), terminal).open.length
   return h.div.class("view view-work view-agent ground flex h-full min-h-0 flex-col").children(
     Bar(h, {
       title: titleOf(terminal),
@@ -240,6 +243,16 @@ export const AgentView = (
             : null,
       },
       controls: [
+        asking > 0 &&
+          Button(h, {
+            kind: "secondary",
+            icon: "asks",
+            hook: "agent-asks",
+            ariaLabel: `Asks, ${asking} open`,
+            label: String(asking),
+          })
+            .attr("title", `${asking} ${asking === 1 ? "ask waits" : "asks wait"} on you`)
+            .on("click", AppMessage.OpenedInbox()),
         // A phone has the Chat only, so nothing to choose.
         !model.narrow &&
           hasClaudeSession(terminal) &&
