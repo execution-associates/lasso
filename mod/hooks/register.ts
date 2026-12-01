@@ -17,6 +17,7 @@ import {
   askRoute,
   asksLine,
   drawAsks,
+  drawBand,
   paneAsks,
   type PaneAsk,
 } from "./asks-pane"
@@ -173,7 +174,7 @@ async function onAskTool($: EngineInterface, e: any) {
       for (const key of ASK_FIELDS) if (e[key] !== undefined) fields[key] = e[key]
       const r = await askCall($, "POST", "/api/agent-asks/mine", fields)
       if (r.status < 200 || r.status > 299) return { deny: refusal(r) }
-      if (asksShown) void reloadAsks($)
+      void reloadAsks($)
       return { result: `${JSON.stringify(r.json, null, 2)}\n\n${askNext(r.json)}` }
     }
     if (tool === "list_my_asks") {
@@ -190,7 +191,7 @@ async function onAskTool($: EngineInterface, e: any) {
       tool === "withdraw_ask"
         ? await askCall($, "POST", `/api/agent-asks/mine/${id}/withdraw`, {})
         : await askCall($, "GET", `/api/agent-asks/mine/${id}`)
-    if (asksShown && tool === "withdraw_ask") void reloadAsks($)
+    if (tool === "withdraw_ask") void reloadAsks($)
     return r.status === 200 ? { result: JSON.stringify(r.json, null, 2) } : { deny: refusal(r) }
   } catch (err) {
     return { deny: `lasso did not answer: ${message(err)}` }
@@ -202,7 +203,7 @@ async function onAskTool($: EngineInterface, e: any) {
 /** What the pane draws: the asks as last listed, and what last went wrong. */
 let shownAsks: ReadonlyArray<PaneAsk> = []
 let asksError = ""
-/** Whether the pane is open: the agent's own asking and taking back then redraw it. */
+/** Whether the pane is open: the band then leaves the asks to it. */
 let asksShown = false
 
 /** Lists this session's open asks again and redraws the pane. */
@@ -254,8 +255,8 @@ async function settleAsk(
     return
   }
   if (shownAsks.length === 0 && !asksError) {
+    if (asksShown) await $.ui.close({ id: ASKS_PANE }).catch(() => undefined)
     asksShown = false
-    await $.ui.close({ id: ASKS_PANE }).catch(() => undefined)
     $.ui.toast(verb === "answer" ? "Answered. No asks left." : "Dismissed. No asks left.")
   }
 }
@@ -265,11 +266,49 @@ async function onAsksCommand($: EngineInterface) {
   await reloadAsks($)
   if (asksError) return { text: asksError, isTextDisplayOnly: true as const }
   if (shownAsks.length === 0) return { text: asksLine(0, false), isTextDisplayOnly: true as const }
+  const placed = await openAsksPane($)
+  return { text: asksLine(shownAsks.length, placed), isTextDisplayOnly: true as const }
+}
+
+async function openAsksPane($: EngineInterface): Promise<boolean> {
   const opened = await $.ui
     .open({ id: ASKS_PANE, title: "Asks", focus: true, closeOnEscape: true })
     .catch(() => ({ isPlaced: false }))
   asksShown = true
-  return { text: asksLine(shownAsks.length, opened.isPlaced), isTextDisplayOnly: true as const }
+  $.ui.invalidate("ui.render")
+  return opened.isPlaced
+}
+
+/**
+ * The band above the prompt: the first open ask, answered on the digits while
+ * the turn goes on. It yields to a survey, and to the pane while that is open.
+ */
+async function onAsksBand($: EngineInterface, e: any, next: any) {
+  if (!local || asksShown || e.props?.hasSurvey || shownAsks.length === 0) return next(e)
+  return drawBand(
+    $.ui.resolve(e),
+    { asks: shownAsks, error: asksError },
+    {
+      choose: (ask, choice) => settleAsk($, ask, "answer", { choice }),
+      say: async (ask, text) => {
+        if (text.trim() !== "") await settleAsk($, ask, "answer", { other: text.trim() })
+      },
+      dismiss: (ask) => settleAsk($, ask, "drop", {}),
+      more: () => openAsksPane($),
+    },
+  ) as any
+}
+
+/** An ask settled elsewhere reaches the session as a typed line: the band follows it. */
+async function onPromptSubmit($: EngineInterface, e: any, next: any) {
+  if (local && typeof e.text === "string" && e.text.includes("[lasso inbox]")) void reloadAsks($)
+  return next(e)
+}
+
+/** A bot's asks are settled in chat, which types nothing here: each turn's end looks again. */
+async function onTurnComplete($: EngineInterface, e: any, next: any) {
+  if (local && shownAsks.length > 0) void reloadAsks($)
+  return next(e)
 }
 
 async function onAsksPane($: EngineInterface, e: any) {
@@ -775,6 +814,8 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
         immediate: true,
       })
       .catch(() => {})
+    // A resumed session's asks may still be open: the band shows them.
+    void reloadAsks($)
   }
   return next(e)
 }
@@ -787,6 +828,9 @@ export const register: Register = (on) => {
   on("turn.step", onTurnStep)
   on("command.run", { command: ASKS_COMMAND }, onAsksCommand)
   on("ui.render", { component: "Pane", requestId: ASKS_PANE }, onAsksPane)
+  on("ui.render", { component: "AbovePrompt" }, onAsksBand)
+  on("prompt.submit", onPromptSubmit)
+  on("turn.complete", onTurnComplete)
   on("ui.render", { component: "Pane", plugin: "*" }, onAnyPane)
   on("ui.close", onPaneClose)
   on("tool.run", { tool: "mcp__lasso__open_file" }, onOpenFile)

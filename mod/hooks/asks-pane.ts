@@ -124,3 +124,79 @@ export function drawAsks(ui: any, view: AsksView, on: AsksHandlers): unknown {
   )
   return h(Box, { flexDirection: "column" }, ...rows)
 }
+
+export interface BandHandlers {
+  readonly choose: (ask: string, choice: string) => Promise<unknown>
+  readonly say: (ask: string, text: string) => Promise<unknown>
+  readonly dismiss: (ask: string) => Promise<unknown>
+  /** Opens the /asks pane, for the asks after the first. */
+  readonly more: () => Promise<unknown>
+}
+
+/**
+ * The band above the prompt: the first open ask, inline and not in the way. Its
+ * options are on the digits, which a bare digit typed into an empty prompt
+ * presses; the person's own words take ctrl+x tab to the band first. The turn
+ * goes on under it. The asks after the first are a count that opens the pane.
+ */
+export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
+  const { Box, Text, Button, Input } = ui
+  const ask = view.asks[0]
+  if (!ask) return null
+  const rest = view.asks.length - 1
+  return h(
+    Box,
+    { flexDirection: "column" },
+    view.error ? h(Text, { color: "error", wrap: "truncate-end" }, view.error) : null,
+    h(
+      Text,
+      { wrap: "truncate-end" },
+      h(Text, { color: "claude", bold: true }, "Ask "),
+      h(Text, { bold: true }, `${ask.blocking ? "(blocking) " : ""}${ask.question}`),
+    ),
+    ask.why ? h(Text, { dimColor: true, maxLines: 2 }, ask.why) : null,
+    h(
+      Box,
+      { flexDirection: "row", flexWrap: "wrap", columnGap: 2 },
+      ...ask.options.map((option, index) =>
+        h(
+          Button,
+          {
+            key: `band:${ask.id}:choose:${option.id}`,
+            plain: true,
+            ...(index < 9 ? { hotkey: String(index + 1) } : {}),
+            onPress: () => on.choose(ask.id, option.id),
+          },
+          option.label,
+        ),
+      ),
+      h(
+        Button,
+        {
+          key: `band:${ask.id}:dismiss`,
+          plain: true,
+          dimColor: true,
+          onPress: () => on.dismiss(ask.id),
+        },
+        "Dismiss",
+      ),
+      rest > 0
+        ? h(
+            Button,
+            { key: "band:more", plain: true, dimColor: true, onPress: () => on.more() },
+            `+${rest} more (/asks)`,
+          )
+        : null,
+    ),
+    ask.allowOther
+      ? h(Input, {
+          key: `band:${ask.id}:say`,
+          placeholder: "Or your own words (ctrl+x tab to type here)",
+          submitLabel: "answer",
+          onSubmit: (value: string) => {
+            void on.say(ask.id, value)
+          },
+        })
+      : null,
+  )
+}
