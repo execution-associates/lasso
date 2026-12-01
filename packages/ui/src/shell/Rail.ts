@@ -734,7 +734,8 @@ const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean, hook: stri
 
 /**
  * The left rail: the wordmark with Now beside it, what is pinned, the bots,
- * the agents by project, what is done, then the jump field and Settings at the foot. The rail is a ground;
+ * the agents by project, what is done, then the jump field, and the rail's
+ * fold and Settings at the foot. The rail is a ground;
  * each of its bands is a plate.
  */
 export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
@@ -783,8 +784,6 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
                 .attr("href", href(nowRoute))
                 .children("Lasso"),
               NowLink(h, needs, place.kind === "now", "rail-now"),
-              h.span.class("flex-1").attr("aria-hidden", "true"),
-              RailToggle(h, true),
             ),
         ),
       h.div
@@ -854,6 +853,8 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           "rail-foot flex h-footer flex-none items-center gap-2 border-t border-line bg-plate-deep px-2",
         )
         .children(
+          // The rail's fold, first in its foot; folded, it is the strip's last icon.
+          RailToggle(h, true),
           h.a
             .class(
               "rail-settings",
@@ -1010,7 +1011,7 @@ export const StripPin = (
   })
 }
 
-/** The rail folded to a strip: its toggle, Now, what is pinned, and at the foot search. */
+/** The rail folded to a strip: Now, what is pinned, and at the foot search, a new agent and the toggle that unfolds it. */
 export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
   const pinned = pinnedOf(model.world, model.pins)
@@ -1020,7 +1021,6 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
     )
     .attr("aria-label", "Lasso")
     .children(
-      RailToggle(h, false),
       NowLink(h, needs, place.kind === "now", "strip-now"),
       pinned.length > 0 &&
         h.div
@@ -1041,6 +1041,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
         .on("click", AppMessage.OpenedPalette())
         .children(Icon(h, "search")),
       NewAgentButton(h, model.tip, "strip"),
+      RailToggle(h, false),
     )
 }
 
