@@ -2,7 +2,7 @@
 // /asks: the command, the pane it opens and what a press sends. The test's own
 // hooks stand for the engine and for lasso.
 import { describe, expect, test } from "claude-code/testing"
-import { askRoute, asksLine, paneAsks } from "./asks-pane"
+import { askRoute, asksLine, bandRows, HEADS_UP_PLUGIN, paneAsks } from "./asks-pane"
 
 const PANE = {
   plugin: "lasso",
@@ -302,6 +302,30 @@ describe("the band above the prompt", () => {
     await ui.unmount()
   })
 
+  test("a Heads up note goes first: the ask's row steps aside until the note closes", async ($, on) => {
+    world(on, [{ ...AGENT_ASK }])
+    await start($)
+    await settle()
+    const band = await $.ui.mount(BAND)
+    expect(await band.find({ type: "Text", text: /Ship it/ })).toBeDefined()
+    await band.unmount()
+    const row = (plugin: string, text: string) => ({
+      plugin,
+      tree: { type: "Text", props: {}, children: [text] },
+    })
+    const LIST = { ...BAND, component: "AbovePromptList" } as const
+    let list = await $.ui.mount({
+      ...LIST,
+      props: { ...BAND.props, rows: [row("lasso", "Ship it?"), row(HEADS_UP_PLUGIN, "Heads up")] },
+    })
+    expect(await list.find({ type: "Text", text: /Heads up/ })).toBeDefined()
+    expect(await list.find({ type: "Text", text: /Ship it/ })).toBeUndefined()
+    await list.unmount()
+    list = await $.ui.mount({ ...LIST, props: { ...BAND.props, rows: [row("lasso", "Ship it?")] } })
+    expect(await list.find({ type: "Text", text: /Ship it/ })).toBeDefined()
+    await list.unmount()
+  })
+
   test("an ask settled in lasso leaves the band when its line is typed into the session", async ($, on) => {
     const open = [{ ...AGENT_ASK }]
     world(on, open)
@@ -357,5 +381,14 @@ describe("the pane's pure parts", () => {
     expect(askRoute("ask_7", "answer")).toBe("/api/chat/v1/asks/ask_7/answer")
     expect(asksLine(1, true)).toBe("1 open ask, in the Asks pane.")
     expect(asksLine(2, false)).toContain("no room")
+
+    const ask = { plugin: "lasso" }
+    const note = { plugin: HEADS_UP_PLUGIN }
+    const other = { plugin: "notes" }
+    expect(bandRows([ask, note, other], "lasso")).toEqual([note, other])
+    const alone = [ask, other]
+    expect(bandRows(alone, "lasso")).toBe(alone)
+    // Before the ask has drawn, there is no row of its own to take away.
+    expect(bandRows([ask, note], null)).toEqual([ask, note])
   })
 })

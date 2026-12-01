@@ -143,6 +143,22 @@ export interface BandHandlers {
   readonly more: () => Promise<unknown>
 }
 
+/** Claude Code's own "Heads up" notes, drawn in the band beside the ask. */
+export const HEADS_UP_PLUGIN = "cc-plugin-you-should-know"
+
+/**
+ * The band's rows once the ask yields to a "Heads up" note: both use the
+ * digits, and two plugins on one digit press neither, so the note goes first.
+ * The ask comes back when the note closes; lasso's Inbox and `/asks` still have it.
+ */
+export function bandRows<Row extends { readonly plugin: string }>(
+  rows: ReadonlyArray<Row>,
+  own: string | null,
+): ReadonlyArray<Row> {
+  if (own === null || !rows.some((row) => row.plugin === HEADS_UP_PLUGIN)) return rows
+  return rows.filter((row) => row.plugin !== own)
+}
+
 /** The box for the person's own words to one ask: it opens focused, so typing lands there. */
 export const WORDS_PANE = "lasso-ask-words"
 
