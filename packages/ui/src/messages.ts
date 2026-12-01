@@ -11,6 +11,7 @@ import {
   Provider,
 } from "@lasso/protocol"
 import { Schema } from "effect"
+import { AgentDefaultsChange } from "./client.ts"
 import { Ask, Thread } from "./domain/chat.ts"
 import { ThemeDef } from "./domain/themes.ts"
 import { UsageProvider } from "./domain/world.ts"
@@ -250,6 +251,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     path: Schema.String,
   },
   ChoseCreatorKind: { kind: Kind },
+  /** What the dialog changed, Create or not: saved as lasso's defaults at once. */
+  ChangedCreatorPicks: { change: AgentDefaultsChange },
   ClosedCreator: {},
   CreatedAgent: {
     kind: Kind,

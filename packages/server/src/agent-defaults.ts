@@ -1,6 +1,6 @@
 // What the new-agent dialog starts on, kept in lasso.db so every browser and
-// every agent sees the same answers. The dialog writes what was picked each
-// time it creates; anyone (the admin over MCP included) may set them by hand,
+// every agent sees the same answers. The dialog writes each pick as it is
+// made, whether or not it creates; anyone (the admin over MCP included) may set them by hand,
 // such as "start this project's worktrees from origin/main". A project's own
 // defaults are keyed by its repository path. A model profile is never one:
 // the dialog always opens with none, and a profile once stored is dropped.
