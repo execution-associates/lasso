@@ -7,7 +7,7 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "./api.ts"
 import * as client from "./client.ts"
 import { drawGlow, drawGrain } from "./domain/character.ts"
-import { openOptionLink } from "./domain/chat.ts"
+import { openOptionLink, ThreadAnswer } from "./domain/chat.ts"
 import { fileTheme, ThemeDef } from "./domain/themes.ts"
 import { AppMessage } from "./messages.ts"
 import { Appearance } from "./model.ts"
@@ -162,6 +162,42 @@ export const LoadThreads = Command.make("app/LoadThreads", {}, () =>
     const read = await client.loadThreads()
     return read.ok ? AppMessage.LoadedThreads({ threads: read.value }) : Component.noop
   }),
+)
+
+const decodeThreadAnswer = Schema.decodeUnknownSync(ThreadAnswer)
+
+/**
+ * One change to a thread from a menu outside its bot's page (Now's rows):
+ * `PATCH` for a title or archiving, the naming model's `POST` for "Name with AI".
+ */
+export const ChangeThread = Command.make(
+  "app/ChangeThread",
+  {
+    args: {
+      id: Schema.String,
+      change: Schema.Literals(["rename", "name", "archive"]),
+      title: Schema.String,
+    },
+  },
+  ({ id, change, title }) =>
+    Effect.promise(async () => {
+      const path =
+        change === "name"
+          ? `/api/thread-names/${encodeURIComponent(id)}`
+          : `/api/chat/threads/${encodeURIComponent(id)}`
+      const answer =
+        change === "name"
+          ? await request("POST", path, {})
+          : await request("PATCH", path, change === "archive" ? { archived: true } : { title })
+      const failed = change === "archive" ? "archive" : change === "name" ? "name" : "rename"
+      if (!answer.ok)
+        return AppMessage.Noticed({ text: `Could not ${failed} it: ${answer.reason}` })
+      try {
+        return AppMessage.ChangedThread({ thread: decodeThreadAnswer(answer.body).thread })
+      } catch {
+        return AppMessage.Noticed({ text: "lasso's answer made no sense" })
+      }
+    }),
 )
 
 const AppearanceAnswer = Schema.Struct({

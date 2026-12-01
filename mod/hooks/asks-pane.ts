@@ -29,7 +29,7 @@ const ANY_ASK = /^[A-Za-z0-9_-]{1,64}$/
  */
 export function paneAsks(listed: unknown): PaneAsk[] {
   if (!Array.isArray(listed)) return []
-  const out: Array<PaneAsk & { readonly at: number }> = []
+  const out: Array<{ readonly ask: PaneAsk; readonly at: number }> = []
   for (const one of listed as ReadonlyArray<Record<string, unknown> | null>) {
     if (!one || typeof one.id !== "string" || !ANY_ASK.test(one.id)) continue
     if (typeof one.question !== "string") continue
@@ -38,18 +38,20 @@ export function paneAsks(listed: unknown): PaneAsk[] {
         typeof o?.id === "string" && typeof o?.label === "string",
     )
     out.push({
-      id: one.id,
-      question: one.question,
-      ...(typeof one.why === "string" && one.why !== "" ? { why: one.why } : {}),
-      options: options.map((o) => ({ id: o.id, label: o.label })),
-      allowOther: one.allow_other === true,
-      blocking: one.blocking === true,
+      ask: {
+        id: one.id,
+        question: one.question,
+        ...(typeof one.why === "string" && one.why !== "" ? { why: one.why } : {}),
+        options: options.map((o) => ({ id: o.id, label: o.label })),
+        allowOther: one.allow_other === true,
+        blocking: one.blocking === true,
+      },
       at: typeof one.created_at === "string" ? Date.parse(one.created_at) : Number.NaN,
     })
   }
   const time = (at: number) => (Number.isNaN(at) ? Number.NEGATIVE_INFINITY : at)
   // Array.prototype.sort is stable: equal times, and asks without one, keep lasso's order.
-  return out.sort((a, b) => time(b.at) - time(a.at) || 0).map(({ at: _, ...ask }) => ask)
+  return out.sort((a, b) => time(b.at) - time(a.at) || 0).map(({ ask }) => ask)
 }
 
 /** Where the person's answer or dismissal of an ask goes: lasso's own, or chat's for a bot's. */
@@ -78,7 +80,7 @@ export interface AsksHandlers {
 /**
  * The pane: each ask, newest first, with its why, an option a Button (the
  * newest's also on the digits), a field for the person's own words where the ask takes them,
- * and Dismiss.
+ * and Dismiss (for the newest, on the digit after its options).
  */
 export function drawAsks(ui: any, view: AsksView, on: AsksHandlers): unknown {
   const { Box, Text, Button, Input } = ui
@@ -118,7 +120,14 @@ export function drawAsks(ui: any, view: AsksView, on: AsksHandlers): unknown {
           : null,
         h(
           Button,
-          { key: `${ask.id}:dismiss`, plain: true, onPress: () => on.dismiss(ask.id) },
+          {
+            key: `${ask.id}:dismiss`,
+            plain: true,
+            ...(at === 0 && ask.options.length < 9
+              ? { hotkey: String(ask.options.length + 1) }
+              : {}),
+            onPress: () => on.dismiss(ask.id),
+          },
           "Dismiss",
         ),
       ),
@@ -176,6 +185,8 @@ export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
   if (!ask) return null
   const rest = view.asks.length - 1
   const digit = (index: number) => (index < 9 ? { hotkey: String(index + 1) } : {})
+  // Dismiss takes the digit after the last answer, so it is on a key like the rest.
+  const dismissAt = ask.options.length + (ask.allowOther ? 1 : 0)
   return h(
     Box,
     { flexDirection: "column" },
@@ -220,6 +231,7 @@ export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
           key: `band:${ask.id}:dismiss`,
           plain: true,
           dimColor: true,
+          ...digit(dismissAt),
           onPress: () => on.dismiss(ask.id),
         },
         "Dismiss",
