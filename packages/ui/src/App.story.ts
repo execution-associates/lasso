@@ -25,6 +25,7 @@ import {
   LoadOlderTranscript,
   LoadTranscript,
   LoadUsage,
+  LoadMeeting,
   MarkSeen,
   ParkTerminal,
   RenderTexture,
@@ -81,6 +82,7 @@ const story = (
       .resolve(LoadProviders, Component.noop)
       .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
+      .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
     if (s.pending.some((run) => run.command.name === RenderTexture.name))
       s.resolve(RenderTexture, Component.noop)
@@ -554,6 +556,7 @@ describe("the app", () => {
         .resolve(LoadProviders, Component.noop)
         .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
         .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
+        .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
         .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
       if (s.pending.some((run) => run.command.name === RenderTexture.name))
         s.resolve(RenderTexture, Component.noop)

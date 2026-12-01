@@ -58,6 +58,7 @@ import {
   LoadTranscript,
   ScrollChatToLatest,
   LoadUsage,
+  LoadMeeting,
   InterruptTerminal,
   SendToTerminal,
   MarkSeen,
@@ -173,6 +174,7 @@ import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
 import { currentQuestion, cardRefs } from "./now/Cards.ts"
 import { Creator } from "./now/Creator.ts"
 import { NowView } from "./now/NowView.ts"
+import { MeetingDetails } from "./now/Meeting.ts"
 import {
   agentRoute,
   AppRoute,
@@ -509,6 +511,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     ["alerts", "Alerts: when a bot is down, channels and heartbeats"],
     ["appearance", "Appearance: themes and texture"],
     ["notifications", "Notifications"],
+    ["calendar", "Calendar: the next meeting on Now"],
   ]
   for (const [section, label] of sections) {
     items.push({ id: `settings:${section}`, label, hint: "", group: "Settings" })
@@ -804,6 +807,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   pictureRev: {},
   tip: null,
   inbox: false,
+  meetingOpen: false,
   splits: {},
   focusedPane: null,
   pinDrag: null,
@@ -855,6 +859,7 @@ export const App = Html.component({
       .run(LoadProviders.make())
       .run(LoadMachines.make())
       .run(LoadUsage.make())
+      .run(LoadMeeting.make())
       .run(LoadAppearance.make())
     const draw = retexture(initial)
     const drawn = draw ? start.run(draw) : start
@@ -1618,6 +1623,8 @@ export const App = Html.component({
             return $.run(LoadMachines.make())
           case "projects":
             return $.run(LoadProjects.make())
+          case "calendar":
+            return $.run(LoadMeeting.make())
           default:
             return $.run(LoadUsage.make())
         }
@@ -1703,7 +1710,10 @@ export const App = Html.component({
           .run(LoadBots.make())
           .run(LoadParked.make())
         const asks = world.chat === "absent" ? reads : reads.run(LoadAsks.make())
-        return world.usageAvailable === "absent" ? asks : asks.run(LoadUsage.make())
+        const usage = world.usageAvailable === "absent" ? asks : asks.run(LoadUsage.make())
+        // Asked even with none set up, so one set up on another device shows here too; the
+        // server reads the calendar at most once a minute, and answers none at once.
+        return usage.run(LoadMeeting.make())
       }
       // An answer asked for before a mark landed may not hold it; the next one will.
       case "LoadedSeen": {
@@ -1762,6 +1772,17 @@ export const App = Html.component({
         return $.set(
           withWorld({ changes: { ...world.changes, [message.address]: message.changes } }),
         )
+      case "LoadedMeeting":
+        return $.set(withWorld({ meeting: message.meeting, calendar: "present" }))
+      // A calendar that could not be read keeps the meeting last read; none set up has none.
+      case "LostMeeting":
+        return message.absent
+          ? $.set({ ...withWorld({ calendar: "absent", meeting: null }), meetingOpen: false })
+          : model
+      case "OpenedMeeting":
+        return $.set({ ...model, meetingOpen: true })
+      case "ClosedMeeting":
+        return $.set({ ...model, meetingOpen: false })
       case "LoadedUsage":
         return $.set(withWorld({ usage: message.usage, usageAvailable: "present" }))
       case "LostUsage":
@@ -3814,6 +3835,7 @@ export const App = Html.component({
           }),
         Help(h, model.help, model.helpQuery),
         Inbox(h, model),
+        MeetingDetails(h, model),
         model.creator.n > 0 &&
           Creator(h, {
             key: `creator-${model.creator.n}`,

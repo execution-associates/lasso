@@ -6,7 +6,7 @@ import { homedir } from "node:os"
 const url = process.argv[2] ?? "http://127.0.0.1:8290/now"
 const ms = Number(process.argv[3] ?? 6000)
 const root = `${homedir()}/browsers/chrome-headless-shell`
-const chrome = `${root}/${readdirSync(root)[0]}/chrome-headless-shell-linux64/chrome-headless-shell`
+const chrome = `${root}/${readdirSync(root).filter((one) => !one.startsWith("."))[0]}/chrome-headless-shell-linux64/chrome-headless-shell`
 const port = 9333
 const proc = Bun.spawn(
   [

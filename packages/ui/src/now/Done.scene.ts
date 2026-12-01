@@ -19,6 +19,7 @@ import {
   LoadThreads,
   LoadUiState,
   LoadUsage,
+  LoadMeeting,
   RenderTexture,
   ReopenAskNow,
   ResumeParked,
@@ -86,6 +87,7 @@ const scene = () =>
       .resolve(LoadProviders, Component.noop)
       .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
+      .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
     for (const command of [RenderTexture, LoadThreads])
       if (s.pending.some((run) => run.command.name === command.name))

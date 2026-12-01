@@ -249,6 +249,8 @@ export const AppModel = Schema.Struct({
   tip: Schema.NullOr(Schema.String),
   /** The Inbox carousel, opened from the footer: one waiting thing at a time, at `focusCard`. */
   inbox: Schema.Boolean,
+  /** The next meeting's details, opened from Now. */
+  meetingOpen: Schema.Boolean,
   /** What the Inbox and Now's cards show: asks with one label, or one asker's; null for all. */
   inboxFilter: Schema.NullOr(
     Schema.Struct({

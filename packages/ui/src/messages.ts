@@ -4,6 +4,7 @@ import {
   Changes,
   Fleet,
   Machine,
+  Meeting,
   ModelSettings,
   Parked,
   Project,
@@ -59,7 +60,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   Noticed: { text: Schema.String },
   /** Settings changed a part of the world: read it again. */
   SettingsChanged: {
-    what: Schema.Literals(["models", "providers", "machines", "projects", "usage"]),
+    what: Schema.Literals(["models", "providers", "machines", "projects", "usage", "calendar"]),
   },
 
   // The server, read.
@@ -88,6 +89,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   LoadedChanges: { address: Schema.String, changes: Changes },
   LoadedUsage: { usage: Schema.Array(UsageProvider) },
   LostUsage: { absent: Schema.Boolean },
+  /** The next meeting, or none coming; lost when the calendar could not be read, absent when none is set up. */
+  LoadedMeeting: { meeting: Schema.NullOr(Meeting) },
+  LostMeeting: { absent: Schema.Boolean },
+  /** The next meeting's details, opened from Now and closed again. */
+  OpenedMeeting: {},
+  ClosedMeeting: {},
   /** `closed`: the asks settled lately, when they were read too. */
   LoadedAsks: {
     asks: Schema.Array(Ask),

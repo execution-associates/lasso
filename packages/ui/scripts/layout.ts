@@ -125,7 +125,7 @@ const check = String.raw`(() => {
 })()`
 
 const root = `${homedir()}/browsers/chrome-headless-shell`
-const chrome = `${root}/${readdirSync(root)[0]}/chrome-headless-shell-linux64/chrome-headless-shell`
+const chrome = `${root}/${readdirSync(root).filter((one) => !one.startsWith("."))[0]}/chrome-headless-shell-linux64/chrome-headless-shell`
 const port = 9335
 const proc = Bun.spawn(
   [

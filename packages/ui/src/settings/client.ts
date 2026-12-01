@@ -2,6 +2,7 @@
 // the server has it, the request is a 404, read here as `absent`, and the
 // section that asked says "not available yet". The rest of Settings calls
 // the functions in ../client.ts.
+import { Meeting } from "@lasso/protocol"
 import { Schema } from "effect"
 import { type Answer, request } from "../api.ts"
 
@@ -234,3 +235,31 @@ export const saveClaudeApi = (change: {
   readonly grantUsd: number
   readonly cycleDay: number
 }) => send(decodeClaudeApi)("PUT", "/api/claude-api", change)
+
+// ---------------------------------------------------------------- calendar
+
+/** The calendar Now shows its next meeting from: whether a password is saved, never the password. */
+export const Calendar = Schema.Struct({
+  url: Schema.String,
+  user: Schema.String,
+  passwordSet: Schema.Boolean,
+})
+export type Calendar = typeof Calendar.Type
+const decodeCalendar = Schema.decodeUnknownSync(Calendar)
+
+/** `GET /api/calendar` (get_calendar). */
+export const loadCalendar = () => send(decodeCalendar)("GET", "/api/calendar")
+
+/** `PUT /api/calendar` (set_calendar): the address and the login; the password only when one is typed. */
+export const saveCalendar = (change: {
+  readonly url: string
+  readonly user: string
+  readonly password?: string
+}) => send(decodeCalendar)("PUT", "/api/calendar", change)
+
+/** `GET /api/calendar/next` (get_next_meeting): the next meeting, null when none is coming. */
+export const loadNextMeeting = () =>
+  send(
+    (body) =>
+      Schema.decodeUnknownSync(Schema.Struct({ meeting: Schema.NullOr(Meeting) }))(body).meeting,
+  )("GET", "/api/calendar/next")

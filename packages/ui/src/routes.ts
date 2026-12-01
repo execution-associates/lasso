@@ -15,6 +15,7 @@ export const SettingsSection = Schema.Literals([
   "browsers",
   "alerts",
   "notifications",
+  "calendar",
 ])
 export type SettingsSection = typeof SettingsSection.Type
 

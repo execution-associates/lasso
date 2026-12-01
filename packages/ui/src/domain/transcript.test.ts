@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { chatOfRecords } from "./transcript.ts"
+import { chatOfRecords, ownWords } from "./transcript.ts"
 
 const user = (content: unknown, extra: Record<string, unknown> = {}) => ({
   type: "user",
@@ -184,5 +184,31 @@ describe("a background task's notice", () => {
     expect(events).toEqual([
       { kind: "note", text: 'Monitor "the v9 ask" stream ended · aask_85 answered full Full v9' },
     ])
+  })
+})
+
+describe("the person's words", () => {
+  it("drops Claude Code's wrapper round what was pasted, keeping the text", () => {
+    expect(
+      ownWords(
+        '\n\n<pasted_content id="7f46">\nLog in to Verizon.\n/tmp/a.jpeg\n</pasted_content>\n',
+      ),
+    ).toBe("Log in to Verizon.\n/tmp/a.jpeg")
+    expect(
+      ownWords(
+        'see <pasted_content id="1">this</pasted_content> and <pasted_content id="2">that</pasted_content>',
+      ),
+    ).toBe("see this and that")
+    expect(ownWords("plain words")).toBe("plain words")
+  })
+
+  it("a turn of pasted text reads as the person's own, without the tags", () => {
+    const chat = chatOfRecords([
+      {
+        type: "user",
+        message: { role: "user", content: '<pasted_content id="9">hello</pasted_content>' },
+      },
+    ])
+    expect(chat).toEqual([{ kind: "user", text: "hello" }])
   })
 })

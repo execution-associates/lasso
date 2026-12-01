@@ -35,6 +35,8 @@ import { Alerts } from "./alerts.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
+import { calendarActions } from "./api-calendar.ts"
+import { readCalendar, writeCalendar } from "./calendar.ts"
 import { Namer } from "./naming.ts"
 import { ThreadNamer, threadNamingActions } from "./thread-naming.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
@@ -621,6 +623,10 @@ const actions: ReadonlyArray<LassoAction> = [
   ...lassoActions(deps),
   ...alertActions(alerts),
   ...claudeUpdateActions(claudeUpdates),
+  ...calendarActions({
+    settings: () => readCalendar(store),
+    save: (settings) => writeCalendar(store, settings),
+  }),
   ...fileActions({
     files,
     terminalAt: placeOf,

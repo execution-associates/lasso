@@ -11,7 +11,7 @@ import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
 import { HtmlCommand } from "@effect/ui/html"
-import type { Bot } from "@lasso/protocol"
+import type { Bot, Meeting } from "@lasso/protocol"
 import { App } from "./App.ts"
 import { BotPage, BotPageEvents } from "./bot/Bot.ts"
 import {
@@ -32,6 +32,7 @@ import {
   ScrollChatToLatest,
   SendToTerminal,
   LoadUsage,
+  LoadMeeting,
   MarkSeen,
   SaveUiState,
   RenderTexture,
@@ -49,7 +50,15 @@ import {
 } from "./domain/fleet.fixtures.ts"
 import type { Fleet } from "./domain/fleet.ts"
 import { AppMessage } from "./messages.ts"
-import { agentRoute, agentsRoute, botRoute, botsRoute, nowRoute, settingsRoute } from "./routes.ts"
+import {
+  agentRoute,
+  agentsRoute,
+  botRoute,
+  botsRoute,
+  href,
+  nowRoute,
+  settingsRoute,
+} from "./routes.ts"
 
 const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
   core: "devbox",
@@ -57,8 +66,19 @@ const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
   terminals,
 })
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
+/** Elements by one of their classes (a hook): what a role cannot single out. */
+const withClass = (hook: string): Locator.Locator => ({
+  description: hook,
+  all: (root) =>
+    Locator.elements(root).filter((one) => (one.attrs?.class ?? "").split(" ").includes(hook)),
+})
 
-const scene = (route = nowRoute, bots: ReadonlyArray<Bot> = [], pins: ReadonlyArray<string> = []) =>
+const scene = (
+  route = nowRoute,
+  bots: ReadonlyArray<Bot> = [],
+  pins: ReadonlyArray<string> = [],
+  meeting?: Meeting,
+) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, { route, now: 0 })
     s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen: {}, pins, pinRev: 0 }))
@@ -71,6 +91,12 @@ const scene = (route = nowRoute, bots: ReadonlyArray<Bot> = [], pins: ReadonlyAr
       .resolve(LoadProviders, Component.noop)
       .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
+      .resolve(
+        LoadMeeting,
+        meeting === undefined
+          ? AppMessage.LostMeeting({ absent: true })
+          : AppMessage.LoadedMeeting({ meeting }),
+      )
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
     if (s.pending.some((run) => run.command.name === RenderTexture.name))
       s.resolve(RenderTexture, Component.noop)
@@ -114,6 +140,7 @@ describe("the app on screen", () => {
           }),
         )
         s.expectMount(NowCarousel({ index: 0 }))
+        // No calendar is set up: the sentence counts what needs the person.
         s.expect(Locator.text("One")).toExist()
         s.expect(HtmlLocator.role("heading", { name: "Tea or coffee?" })).toExist()
         s.expect(HtmlLocator.role("region", { name: "Finished since you looked" })).toExist()
@@ -128,6 +155,46 @@ describe("the app on screen", () => {
           },
         )
         s.resolve(AnswerQuestion, Component.noop)
+      }),
+  )
+
+  it.effect(
+    "Now's row: the next meeting, whose details hold the way to join; a phone's has what is pinned, in the sidebar's order",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene(nowRoute, [], ["t4", "t2"], {
+          title: "Weekly sync",
+          // The scene's clock is at 0: this is 25 minutes on.
+          start: "1970-01-01T00:25:00.000Z",
+          end: "1970-01-01T00:55:00.000Z",
+          location: null,
+          link: "https://meet.example/abc",
+          description: "Agenda: pricing.",
+        })
+        s.subscription(
+          'fleet:"live"',
+          AppMessage.ChangedFleet({
+            fleet: fleetOf(done("t2", 2, { labels: lassos }), terminal("t4", { labels: lassos })),
+          }),
+        )
+        // The phone's app bar has the pins as the sidebar lists them, not as the fleet does.
+        assert.deepStrictEqual(
+          s
+            .all(Locator.inside(withClass("bar-strip"), HtmlLocator.role("link")))
+            .map((one) => one.attrs?.href),
+          [href(agentRoute("t4")), href(agentRoute("t2"))],
+        )
+        const line = Locator.inside(
+          withClass("now-head"),
+          button(/^Next meeting, in 25m: Weekly sync/),
+        )
+        s.expect(line).toExist()
+        s.click(line)
+        s.expect(HtmlLocator.role("link", { name: /Join on meet\.example/ })).toHaveAttribute(
+          "href",
+          "https://meet.example/abc",
+        )
+        s.expect(Locator.text("Agenda: pricing.")).toExist()
       }),
   )
 

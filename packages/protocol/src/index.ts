@@ -536,3 +536,19 @@ export type Browser = typeof Browser.Type
 export * from "./theme.ts"
 export * from "./inbox.ts"
 export * from "./askurl.ts"
+
+/**
+ * The person's next meeting, read from their CalDAV calendar
+ * (`GET /api/calendar/next`): one under way counts until it ends. Times are
+ * ISO instants; `link` is the first web link the event names (its URL, then
+ * its location, then its description), usually where to join.
+ */
+export const Meeting = Schema.Struct({
+  title: Schema.String,
+  start: Schema.String,
+  end: Schema.NullOr(Schema.String),
+  location: Schema.NullOr(Schema.String),
+  link: Schema.NullOr(Schema.String),
+  description: Schema.NullOr(Schema.String),
+})
+export type Meeting = typeof Meeting.Type
