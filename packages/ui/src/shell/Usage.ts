@@ -100,17 +100,13 @@ const levelTone = { bad: "text-bad", warn: "text-warn", ok: "text-ink" } as cons
 const wideOnly = "max-lg:hidden"
 const narrowOnly = "hidden max-lg:inline"
 
-/** Dollars, whole in the footer, to the cent in its tip. */
-const dollars = (usd: number, cents = false) =>
-  `$${cents ? usd.toFixed(2) : Math.round(usd).toString()}`
-
 const Metric = (
   h: Html.H<AppMessage>,
   limit: UsageLimit,
   now: number,
   tip: string | null,
   where = "usage",
-  /** The phone's strip: a short label, a narrow bar, dollars left only. */
+  /** The phone's strip: a short label, a narrow bar. */
   compact?: { readonly label: string },
 ) => {
   const elapsed = elapsedOf(limit, now)
@@ -167,43 +163,13 @@ const Metric = (
           h.span
             .class("metric-pct", levelTone[tone])
             .attr("data-level", tone)
-            .children(
-              limit.amount
-                ? compact
-                  ? dollars(limit.amount.remainingUsd)
-                  : `${dollars(limit.amount.remainingUsd)} / ${dollars(limit.amount.grantUsd)}`
-                : `${limit.percent}%`,
-            ),
+            .children(`${limit.percent}%`),
         ),
-    content: limit.amount
-      ? [
-          h.span
-            .class("tip-title font-medium text-strong")
-            .children(`API credits: ${dollars(limit.amount.remainingUsd, true)} left`),
-          h.span.children(`of ${dollars(limit.amount.grantUsd, true)} this month`),
-          limit.resetsAt
-            ? h.span.children(
-                `Renews ${new Date(limit.resetsAt).toLocaleString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                  hour: "numeric",
-                  minute: "2-digit",
-                })}; what is left then expires`,
-              )
-            : false,
-          h.span.children("For the API, the Agent SDK, Batch and Managed Agents"),
-          h.span.children(
-            limit.amount.source === "lasso"
-              ? "Computed from lasso's own SDK agents: other use of the key is not seen"
-              : "Computed from the organization's spend (Admin API)",
-          ),
-          limit.amount.error ? h.span.class("text-bad").children(limit.amount.error) : false,
-        ]
-      : [
-          h.span.class("tip-title font-medium text-strong").children(limit.label),
-          reset !== "" ? h.span.children(reset) : false,
-          pace !== "" ? h.span.children(pace) : false,
-        ],
+    content: [
+      h.span.class("tip-title font-medium text-strong").children(limit.label),
+      reset !== "" ? h.span.children(reset) : false,
+      pace !== "" ? h.span.children(pace) : false,
+    ],
   })
 }
 
@@ -232,14 +198,13 @@ const Provider = (
         : provider.limits.map((limit) => Metric(h, limit, now, tip, where)),
     )
 
-/** What the footer and the phone's strip show: Claude Code's quotas, then the API's credits. */
+/** What the footer and the phone's strip show: Claude Code's quotas. */
 const providers = (model: AppModel): ReadonlyArray<UsageProvider> => [
   model.world.usage.find((one) => one.name === "Claude Code") ?? {
     name: "Claude Code",
     limits: [],
     err: "not available yet",
   },
-  ...model.world.usage.filter((one) => one.name === "API"),
 ]
 
 /**
@@ -254,7 +219,7 @@ export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
     )
     .attr("aria-label", "Usage")
     .children(
-      // Every meter on its own, spread across the width: Claude's windows, then the API.
+      // Every meter on its own, spread across the width.
       providers(model).flatMap((provider) =>
         provider.err
           ? [h.span.key(provider.name).children(`${shortNames[provider.name] ?? provider.name} —`)]
@@ -264,7 +229,7 @@ export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
                 .class("inline-flex")
                 .children(
                   Metric(h, limit, model.now, model.tip, "strip", {
-                    label: provider.name === "API" ? "API" : shortLabel(limit.label),
+                    label: shortLabel(limit.label),
                   }),
                 ),
             ),
@@ -290,7 +255,7 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
       h.div
         .class("usage-metrics flex min-w-0 items-center justify-center gap-6 max-lg:gap-4")
         .children(
-          // Claude Code's quotas, then the API's credits; a server that cannot read them shows a dash.
+          // Claude Code's quotas; a server that cannot read them shows a dash.
           ...providers(model).map((one) => Provider(h, one, model.now, model.tip)),
         ),
       h.div.class("usage-end flex items-center justify-end gap-4").children(
