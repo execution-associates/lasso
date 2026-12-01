@@ -1,4 +1,5 @@
 import { Html } from "@effect/ui/html"
+import type { View } from "@effect/ui"
 import type { Terminal } from "@lasso/protocol"
 import { childrenOf, idOf, starterOf, titleOf } from "../domain/fleet.ts"
 import { ago } from "../domain/time.ts"
@@ -169,7 +170,13 @@ export const mainIsWide = (model: AppModel): boolean =>
  * The agent's terminal and its children. Two children or fewer stack in the
  * second column; more become tabs.
  */
-export const AgentWork = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
+export const AgentWork = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  terminal: Terminal,
+  // What the split's main pane shows; a bot's page passes its own chat or terminal.
+  given?: View.Input<AppMessage, never>,
+) => {
   const id = idOf(terminal)
   const kids = childrenOf(model.world, terminal.address)
   const chosen = model.splits[id]?.orientation
@@ -183,9 +190,11 @@ export const AgentWork = (h: Html.H<AppMessage>, model: AppModel, terminal: Term
     expanded: null,
   }
   const main =
-    viewOf(model, terminal) === "chat"
-      ? ChatOrLoading(h, model, terminal)
-      : Screen(h, model, terminal)
+    given !== undefined
+      ? given
+      : viewOf(model, terminal) === "chat"
+        ? ChatOrLoading(h, model, terminal)
+        : Screen(h, model, terminal)
   const workClass = "work relative flex min-h-0 min-w-0 flex-1"
   if (kids.length === 0) {
     return h.div

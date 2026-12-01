@@ -47,6 +47,7 @@ const props = (fields: Partial<Props> = {}): Props => ({
   where: "devbox",
   narrow: false,
   remote: null,
+  split: { kids: 0, beside: true },
   folded: [],
   pictureRev: 0,
   threadsOpen: false,
@@ -100,6 +101,29 @@ describe("BotPage", () => {
           .click(button("More for stub"))
           .emitted(BotPageEvents.OpenedMenu({ x: 0, y: 0, folded: true }))
       }),
+  )
+
+  it.effect("its Split puts a shell beside its terminal, as an agent's does", () =>
+    Effect.gen(function* () {
+      // On its Terminal: the split is drawn there, so it only asks.
+      const s = yield* page({ tab: "terminal" })
+      s.click(button("Split")).emitted(BotPageEvents.Split())
+      // With shells open it carries their count.
+      s.props(props({ tab: "terminal", split: { kids: 2, beside: true } }))
+        .expect(button("Split, 2 open"))
+        .toExist()
+      // From its Chat it goes to the Terminal too, where the new shell shows.
+      const chat = yield* page()
+      chat
+        .click(button("Split"))
+        .emitted(BotPageEvents.Split())
+        .resolve(Router.Push, "navigated" as never)
+      // No terminal to split, or a phone: no button.
+      const none = yield* page({ split: null })
+      none.expect(button("Split")).toBeAbsent()
+      const phone = yield* page({ narrow: true })
+      phone.expect(button("Split")).toBeAbsent()
+    }),
   )
 
   it.effect("its picture and name open the view last picked, never Chat by name", () =>
