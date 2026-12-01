@@ -7,6 +7,7 @@ import {
   Bot,
   Changes,
   Machine,
+  Meeting,
   ModelSettings,
   Parked,
   Project,
@@ -121,6 +122,9 @@ export const World = Schema.Struct({
   projects: Schema.Array(Project),
   usage: Schema.Array(UsageProvider),
   usageAvailable: Availability,
+  /** The next meeting on the person's calendar, when lasso is set up with one (`calendar`). */
+  meeting: Schema.NullOr(Meeting),
+  calendar: Availability,
   /** What each agent's folder has changed, read for the agent on screen. */
   changes: Schema.Record(Schema.String, Changes),
   /** Agents' sessions as chats, read for the agent on screen, by address. */
@@ -162,6 +166,8 @@ export const emptyWorld: World = {
   projects: [],
   usage: [],
   usageAvailable: "unknown",
+  meeting: null,
+  calendar: "unknown",
   changes: {},
   transcripts: {},
 }

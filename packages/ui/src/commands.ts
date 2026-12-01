@@ -133,6 +133,16 @@ export const LoadUsage = Command.make("app/LoadUsage", {}, () =>
   }),
 )
 
+/** The next meeting on the calendar lasso is set up with (calendar.ts on the server). */
+export const LoadMeeting = Command.make("app/LoadMeeting", {}, () =>
+  Effect.promise(async () => {
+    const read = await client.loadMeeting()
+    return read.ok
+      ? AppMessage.LoadedMeeting({ meeting: read.value })
+      : AppMessage.LostMeeting({ absent: read.absent })
+  }),
+)
+
 /** The asks chat holds open. A lasso with no chat answers 404: no asks, and nothing to say. */
 export const LoadAsks = Command.make("app/LoadAsks", {}, () =>
   Effect.promise(async () => {

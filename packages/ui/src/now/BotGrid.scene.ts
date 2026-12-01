@@ -21,6 +21,7 @@ import {
   LoadThreads,
   LoadUiState,
   LoadUsage,
+  LoadMeeting,
   RenderTexture,
 } from "../commands.ts"
 import { ask } from "../domain/chat.fixtures.ts"
@@ -86,6 +87,7 @@ const scene = (loaded: ReadonlyArray<Bot> | null, asks: ReadonlyArray<Ask> = [])
       .resolve(LoadProviders, Component.noop)
       .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
+      .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
     if (loaded !== null) s.resolve(LoadBots, AppMessage.LoadedBots({ bots: loaded }))
     else s.keepPending(LoadBots)

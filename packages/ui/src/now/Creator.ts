@@ -244,8 +244,10 @@ const CreatorModel = Schema.Struct({
   browser: Schema.String,
   /** What the person set by hand before the defaults came: those stay. */
   touched: Schema.Array(Schema.String),
-  /** A pasted file on its way, or why the last one could not go. */
+  /** Why the last pasted, dropped or chosen file could not go. */
   pasteNote: Schema.NullOr(Schema.String),
+  /** Files on their way to the agent's machine: shown with a spinner, and Create waits for them. */
+  uploading: Schema.Number,
   /** Advanced, as today's lasso: start in plan mode (claude, omp), one agent only. */
   planMode: Schema.Boolean,
   /** Name it from its prompt with lasso's titling model; starts at Settings' value. */
@@ -304,6 +306,11 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   UpdatedCommand: { value: Schema.String },
   UpdatedName: { value: Schema.String },
   Submitted: {},
+  /**
+   * Create pressed, before its click: changes nothing, but a message is what
+   * lets its handler cancel the press's default (moving focus off the prompt).
+   */
+  PressedCreate: {},
   LoadedDefaults: { defaults: client.AgentDefaults },
   LoadedBrowsers: {
     browsers: Schema.Array(
@@ -578,6 +585,7 @@ export const Creator = Html.component({
       projectDefaults: {},
       touched: [],
       pasteNote: null,
+      uploading: 0,
       branches: [],
       current: "",
       browsers: [],
@@ -711,14 +719,16 @@ export const Creator = Html.component({
     UpdatedPrompt: ($, { value }) => $.evolve({ prompt: value }),
     // The path goes on its own line where the paste landed, as today's lasso puts it.
     PastedFile: ($, { state, text, start, end }) => {
-      if (state === "sending") return $.evolve({ pasteNote: "Sending the file…" })
-      if (state === "failed") return $.evolve({ pasteNote: `Could not paste it: ${text}` })
+      if (state === "sending") return $.evolve({ uploading: (n) => n + 1, pasteNote: null })
+      const uploading = Math.max(0, $.model.uploading - 1)
+      if (state === "failed")
+        return $.evolve({ uploading, pasteNote: `Could not paste it: ${text}` })
       const prompt = $.model.prompt
       const before = prompt.slice(0, start)
       const after = prompt.slice(end)
       const prefix = before && !before.endsWith("\n") ? "\n" : ""
       const suffix = after && !after.startsWith("\n") ? "\n" : ""
-      return $.evolve({ prompt: `${before}${prefix}${text}${suffix}${after}`, pasteNote: null })
+      return $.evolve({ prompt: `${before}${prefix}${text}${suffix}${after}`, uploading })
     },
     FocusedProject: ($) => $.evolve({ picking: true, filter: "", highlighted: 0 }),
     // A typed absolute path is a folder of its own, as today's creator takes one.
@@ -858,11 +868,14 @@ export const Creator = Html.component({
       $.evolve({ extraArgs: value, touched: touch($.model, "extraArgs") }),
     Attached: ($, { state, text }) =>
       state === "sending"
-        ? $.evolve({ pasteNote: "Sending the file…" })
+        ? $.evolve({ uploading: (n) => n + 1, pasteNote: null })
         : state === "failed"
-          ? $.evolve({ pasteNote: `The file did not go: ${text}` })
+          ? $.evolve({
+              uploading: Math.max(0, $.model.uploading - 1),
+              pasteNote: `The file did not go: ${text}`,
+            })
           : $.evolve({
-              pasteNote: null,
+              uploading: Math.max(0, $.model.uploading - 1),
               attachments: [
                 ...$.model.attachments,
                 ...text
@@ -876,8 +889,10 @@ export const Creator = Html.component({
     UpdatedBranch: ($, { value }) => $.evolve({ branch: value.replace(/\s+/g, "-") }),
     UpdatedCommand: ($, { value }) => $.evolve({ command: value }),
     UpdatedName: ($, { value }) => $.evolve({ name: value }),
+    PressedCreate: ($) => $.model,
     Submitted: ($) => {
-      if ($.props.busy) return $.model
+      // A file still uploading has no path in the prompt yet: the agent would start without it.
+      if ($.props.busy || $.model.uploading > 0) return $.model
       const { kind, projects, opened } = $.props
       const model = $.model
       if (kind === "terminal") {
@@ -1503,10 +1518,19 @@ export const Creator = Html.component({
                   }).pipe(Mount.map((pasted) => CreatorMessage.PastedFile(pasted))),
                 ),
             ),
+            // A paste of a photo can take a while on a phone: the spinner says it started.
+            model.uploading > 0 &&
+              Loading(
+                h,
+                model.uploading === 1
+                  ? "Uploading the file…"
+                  : `Uploading ${model.uploading} files…`,
+                { hook: "creator-paste" },
+              ),
             model.pasteNote !== null &&
               h.p
-                .class("creator-paste text-12 text-muted")
-                .attr("role", "status")
+                .class("creator-paste text-12 text-bad")
+                .attr("role", "alert")
                 .children(model.pasteNote),
             // The pictures it will see, as today's lasso shows them: each image the
             // prompt names or that is attached, read from the agent's machine,
@@ -1730,17 +1754,24 @@ export const Creator = Html.component({
                     label: terminal ? "Go to terminal" : "Go to agent",
                     message: CreatorMessage.ToggledOpenAfter(),
                   }),
+                  // On a phone the keyboard is up while the prompt has focus. A press that took
+                  // focus off it would close the keyboard and move the button out from under
+                  // the finger, so the click would miss: the press keeps focus where it is.
                   Button(h, {
                     kind: "primary",
                     label: h.props.busy
                       ? terminal
                         ? "Opening…"
                         : "Creating…"
-                      : terminal
-                        ? "Open terminal"
-                        : "Create agent",
+                      : model.uploading > 0
+                        ? "Uploading…"
+                        : terminal
+                          ? "Open terminal"
+                          : "Create agent",
                     type: "submit",
-                    pending: h.props.busy,
+                    pending: h.props.busy || model.uploading > 0,
+                  }).on("mousedown", () => CreatorMessage.PressedCreate(), {
+                    preventDefault: true,
                   }),
                 ),
               ),

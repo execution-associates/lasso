@@ -15,6 +15,7 @@ import { ModelsSection } from "./ModelsSection.ts"
 import { NotificationsSection } from "./NotificationsSection.ts"
 import { KeysButton } from "../shell/Rail.ts"
 import { AgentsSection } from "./AgentsSection.ts"
+import { CalendarPanel } from "./CalendarPanel.ts"
 
 const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: string }> = [
   { id: "appearance", label: "Appearance" },
@@ -24,6 +25,7 @@ const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: st
   { id: "browsers", label: "Browsers" },
   { id: "alerts", label: "Alerts" },
   { id: "notifications", label: "Notifications" },
+  { id: "calendar", label: "Calendar" },
 ]
 
 /** What every section tells the shell, as the shell's own messages. */
@@ -32,7 +34,7 @@ const onEmit = {
   Changed: ({
     what,
   }: {
-    readonly what: "models" | "providers" | "machines" | "projects" | "usage"
+    readonly what: "models" | "providers" | "machines" | "projects" | "usage" | "calendar"
   }) => AppMessage.SettingsChanged({ what }),
 }
 
@@ -83,6 +85,8 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
       )
     case "notifications":
       return NotificationsSection(h, { props: { now: model.now }, onEmit })
+    case "calendar":
+      return CalendarPanel(h, { props: { now: model.now }, onEmit })
   }
 }
 

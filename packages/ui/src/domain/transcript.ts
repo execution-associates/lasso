@@ -156,6 +156,14 @@ const editDiff = (input: Json): { diff: string; added: number; removed: number }
 
 const interruptedText = /^\[Request interrupted by user/
 
+/**
+ * What the person wrote, as they wrote it: Claude Code wraps what was pasted
+ * into its prompt in `<pasted_content id="…">…</pasted_content>`, which is
+ * its bookkeeping, not their words.
+ */
+export const ownWords = (text: string): string =>
+  text.replace(/<pasted_content\b[^>]*>\n?([\s\S]*?)\n?<\/pasted_content>/g, "$1").trim()
+
 /** A slash command or its output, as Claude Code records them in the person's turn. */
 const commandNote = (text: string): string | undefined => {
   const name = /<command-name>([\s\S]*?)<\/command-name>/.exec(text)?.[1]
@@ -229,7 +237,7 @@ export const chatOfRecords = (
         else {
           const note = commandNote(content)
           if (note !== undefined) push({ kind: "note", text: note })
-          else if (content.trim() !== "") push({ kind: "user", text: content })
+          else if (content.trim() !== "") push({ kind: "user", text: ownWords(content) })
         }
         continue
       }
@@ -261,7 +269,7 @@ export const chatOfRecords = (
           const text = str(block.text) ?? ""
           if (interruptedText.test(text)) push({ kind: "interrupted" })
           else if (text.trim() !== "" && commandNote(text) === undefined) {
-            push({ kind: "user", text })
+            push({ kind: "user", text: ownWords(text) })
           }
         }
       }

@@ -137,7 +137,14 @@ a door on lasso's server so its token never reaches a browser.
     asks them and count against the plan's Codex allowance; lasso reads
     Codex's token fresh each time and refreshes it only once it has expired,
     under Codex's `auth.lock`.
-  - `secrets.ts`: references for lasso's own secrets (`op://…`, `env:NAME`).
+  - `secrets.ts`: lasso's own secrets: one typed into Settings is kept in
+    `lasso.db`'s `secrets` table, read only where it is used and never served;
+    a reference (`op://…`, `env:NAME`) is resolved when it is used.
+  - `calendar.ts`, `api-calendar.ts`: the next meeting on Now, read from the
+    CalDAV calendar set up in Settings › Calendar (its address and login in
+    `lasso.db`, its password in the `secrets` table) with a REPORT (the server expands
+    repeating events) at most once a minute; all-day, cancelled and declined
+    events are left out. With none set up, Now counts what needs the person.
   - `naming.ts`: new agents and terminals named from their prompt or command,
     by a gateway model or `claude -p` with no tools, in the background.
   - `parked.ts`, `changes.ts`, `projects.ts`, `models.ts`: parking and seen

@@ -44,6 +44,11 @@ export function openStore(path?: string): Database {
       key   TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+    -- Secrets typed into Settings (secrets.ts): read where they are used, never served.
+    CREATE TABLE IF NOT EXISTS secrets (
+      name  TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
   `)
   // Columns added since the table was first made. Adding one twice fails, which
   // is how an existing database says it already has it. `shell_sandbox`,

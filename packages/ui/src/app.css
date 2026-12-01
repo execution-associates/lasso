@@ -66,6 +66,9 @@
   --container-prose: 68ch;
   --container-page: 1200px;
   --container-dialog: 620px;
+  /* Now's pinned strip beside the meeting: never under three pins (size-8,
+     gap-1) wide when it has that many; it grows into what the meeting leaves. */
+  --container-pins: 104px;
   /* Container-query sizes: a header folds its toggles below fold; a panel
      stacks its form rows below narrow; a header's meta shows only above meta. */
   --container-fold: 520px;
@@ -826,7 +829,12 @@ select.field {
     flex-basis: 86%;
     padding-inline: 6px;
   }
-  .cards-slide:only-child {
+  /* One card, or two: two can't peek and still loop (the one other card can't
+     be at both edges), and Embla drops the loop when the other slides don't
+     fill the viewport. Full width, two loop like any more do. */
+  .cards-slide:only-child,
+  .cards-slide:first-child:nth-last-child(2),
+  .cards-slide:nth-child(2):last-child {
     flex-basis: 100%;
     padding-inline: var(--pad);
   }

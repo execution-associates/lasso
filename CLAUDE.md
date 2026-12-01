@@ -24,4 +24,4 @@ A `v<version>` tag whose version equals `package.json`'s publishes a GitHub Rele
 
 - Never bind 0.0.0.0. The listeners are loopback: local (trusted), Access (every request needs a verified Cloudflare Access assertion), and bots (a bot's own token).
 - The file and terminal routes act as the running user on any machine herdr-core reaches. They sit behind `/api`'s door and stay there.
-- Secrets are references (`op://…`, `env:NAME`). They are never stored in `lasso.db`, written to logs, or returned by an API.
+- A secret is a reference (`op://…`, `env:NAME`), or one typed into Settings, kept in `lasso.db`'s `secrets` table (`secrets.ts`). Only the code that uses a secret reads it; it is never put in another table, written to a log, or returned by an API.

@@ -507,7 +507,9 @@ describe("the prompt's paste", () => {
       s.type(HtmlLocator.role("textbox", { name: "Prompt (optional)" }), "look at this please")
       s.mounted(PromptPaste, { state: "sending", text: "", start: 8, end: 8 })
         .expect(HtmlLocator.role("status"))
-        .toHaveText("Sending the file…")
+        .toHaveText("Uploading the file…")
+      // Create waits for it: the path is not in the prompt yet.
+      s.expect(HtmlLocator.role("button", { name: "Uploading…" })).toExist()
       s.mounted(PromptPaste, {
         state: "landed",
         text: "/home/you/.lasso/uploads/dropped-files/clipboard-x.png",
@@ -519,7 +521,7 @@ describe("the prompt's paste", () => {
           "look at \n/home/you/.lasso/uploads/dropped-files/clipboard-x.png\nthis please",
         )
       s.mounted(PromptPaste, { state: "failed", text: "file too large", start: 0, end: 0 })
-        .expect(HtmlLocator.role("status"))
+        .expect(HtmlLocator.role("alert"))
         .toHaveText("Could not paste it: file too large")
     }),
   )

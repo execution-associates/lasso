@@ -34,7 +34,7 @@ const views = args.length > 0 ? args : ["now:/now"]
 mkdirSync(out, { recursive: true })
 
 const root = `${homedir()}/browsers/chrome-headless-shell`
-const chrome = `${root}/${readdirSync(root)[0]}/chrome-headless-shell-linux64/chrome-headless-shell`
+const chrome = `${root}/${readdirSync(root).filter((one) => !one.startsWith("."))[0]}/chrome-headless-shell-linux64/chrome-headless-shell`
 const port = Number(portOption)
 const proc = Bun.spawn(
   [
