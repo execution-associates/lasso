@@ -223,10 +223,12 @@ export class Files {
     }
   }
 
+  // Files read in upload order: two uploads in the same millisecond fall back to rowid, which
+  // only grows, where the random id would shuffle them.
   ofMessage(messageId: string): Attachment[] {
     return this.db
       .query<FileRow, [string]>(
-        `SELECT ${COLS} FROM chat_attachments a WHERE a.message_id = ? ORDER BY a.created_ms, a.id`,
+        `SELECT ${COLS} FROM chat_attachments a WHERE a.message_id = ? ORDER BY a.created_ms, a.rowid`,
       )
       .all(messageId)
       .map(toAttachment)
@@ -238,7 +240,7 @@ export class Files {
     const rows = this.db
       .query<FileRow, string[]>(
         `SELECT ${COLS} FROM chat_attachments a WHERE a.message_id IN (${messages.map(() => "?").join(", ")})
-         ORDER BY a.created_ms, a.id`,
+         ORDER BY a.created_ms, a.rowid`,
       )
       .all(...messages.map((m) => m.id))
     if (rows.length === 0) return messages

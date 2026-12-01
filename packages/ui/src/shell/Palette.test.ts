@@ -17,12 +17,12 @@ describe("matches", () => {
     item("settings:models", "docs", "Settings"),
   ]
 
-  it("puts asks, threads, bots and agents first, in that order, whatever matches best", () => {
+  it("puts asks, threads, agents and bots first, in that order, whatever matches best", () => {
     expect(matches(items, "docs").map((one) => one.id)).toEqual([
       "ask:1",
       "thread:a",
-      "bot:docs",
       "agent:t1",
+      "bot:docs",
       "settings:models",
     ])
   })
