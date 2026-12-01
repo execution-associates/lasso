@@ -43,7 +43,7 @@ import { List, Row } from "../ui/Row.ts"
 import { panelClass } from "../ui/Panel.ts"
 import { Kicker } from "../ui/Kicker.ts"
 import { BotGrid } from "./BotGrid.ts"
-import { AgentCard, AskCard, BotDownCard } from "./Cards.ts"
+import { CardStrip, waitingKey } from "./Cards.ts"
 import { MeetingLine, shownMeeting } from "./Meeting.ts"
 
 /**
@@ -323,13 +323,6 @@ const CountsHead = (
         ),
     )
 
-const keyOf = (one: Waiting) =>
-  one.kind === "agent"
-    ? `agent:${idOf(one.terminal)}`
-    : one.kind === "bot"
-      ? `bot:${one.bot.name}`
-      : `ask:${one.ask.id}`
-
 /**
  * What needs the person. Two columns from lg up; in one column the cards sit
  * on a looping carousel, as the Inbox's do, each as tall as the tallest so
@@ -356,26 +349,14 @@ const Cards = (
           NowCarousel({ index: focus }).pipe(Mount.map((to) => AppMessage.WentInbox({ to }))),
         )
         .children(
-          h.div
-            .class(
-              "cards-strip flex touch-pan-y max-lg:-ml-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-3",
-            )
-            .children(
-              blocked.map((one, index) =>
-                h.div
-                  .key(keyOf(one))
-                  .class("cards-slide flex min-w-0 flex-none basis-full max-lg:pl-3")
-                  .attr("aria-roledescription", "card")
-                  .attr("aria-label", `${index + 1} of ${count}`)
-                  .children(
-                    one.kind === "agent"
-                      ? AgentCard(h, model, one.terminal, index === focus, index)
-                      : one.kind === "bot"
-                        ? BotDownCard(h, model, one.bot, index === focus, index)
-                        : AskCard(h, model, one.ask, true, index === focus, index),
-                  ),
-              ),
-            ),
+          CardStrip(h, model, {
+            items: blocked,
+            focus,
+            refs: true,
+            hideOthers: false,
+            stripClass: "cards-strip max-lg:-ml-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-3",
+            slideClass: "cards-slide max-lg:pl-3",
+          }),
         ),
       // In one column: where the carousel stands, and the way back and on.
       count > 1 &&
@@ -390,7 +371,7 @@ const Cards = (
             count <= 12
               ? blocked.map((one, index) =>
                   h.button
-                    .key(keyOf(one))
+                    .key(waitingKey(one))
                     .class(
                       "cards-dot size-mark cursor-pointer",
                       index === focus ? "bg-strong" : "bg-badge hover:bg-muted",

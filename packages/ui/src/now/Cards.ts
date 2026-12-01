@@ -2,7 +2,15 @@ import { Html } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import type { Bot, Terminal } from "@lasso/protocol"
 import { askerOf, optionLink, type Ask } from "../domain/chat.ts"
-import { asksTrust, idOf, permissionOf, projectOf, questionsOf, titleOf } from "../domain/fleet.ts"
+import {
+  asksTrust,
+  idOf,
+  permissionOf,
+  projectOf,
+  questionsOf,
+  titleOf,
+  type Waiting,
+} from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
@@ -557,4 +565,57 @@ export const BotDownCard = (
         }),
       ),
     )
+}
+
+/** A waiting thing's key: its card's slide and its dot. */
+export const waitingKey = (one: Waiting) =>
+  one.kind === "agent"
+    ? `agent:${idOf(one.terminal)}`
+    : one.kind === "bot"
+      ? `bot:${one.bot.name}`
+      : `ask:${one.ask.id}`
+
+/**
+ * The strip of cards under a carousel, Now's and the Inbox's alike, so the two
+ * cannot drift apart. Every slide is as tall as the strip's tallest (or, in
+ * the Inbox, the room the dialog has), and its card fills it: the room a short
+ * card is given goes above its answers, so the choices, the own-words answer
+ * and Dismiss sit at the card's foot on every card (app.css, `.card-slide`).
+ * `refs` gives each card its j/k ref (Now); the classes add each place's own
+ * layout to the strip and its slides.
+ */
+export const CardStrip = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  options: {
+    readonly items: ReadonlyArray<Waiting>
+    readonly focus: number
+    readonly refs: boolean
+    /** Hides the cards off screen from a screen reader: only where one card shows at a time. */
+    readonly hideOthers: boolean
+    readonly stripClass: string
+    readonly slideClass: string
+  },
+) => {
+  const count = options.items.length
+  return h.div.class("card-strip flex touch-pan-y", options.stripClass).children(
+    options.items.map((one, index) => {
+      const focused = index === options.focus
+      const at = options.refs ? index : null
+      return h.div
+        .key(waitingKey(one))
+        .class("card-slide flex min-w-0 flex-none basis-full", options.slideClass)
+        .attr("role", "group")
+        .attr("aria-roledescription", "card")
+        .attr("aria-label", `${index + 1} of ${count}`)
+        .attr("aria-hidden", options.hideOthers && !focused ? "true" : undefined)
+        .children(
+          one.kind === "agent"
+            ? AgentCard(h, model, one.terminal, focused, at)
+            : one.kind === "bot"
+              ? BotDownCard(h, model, one.bot, focused, at)
+              : AskCard(h, model, one.ask, true, focused, at),
+        )
+    }),
+  )
 }
