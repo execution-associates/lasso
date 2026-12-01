@@ -799,19 +799,31 @@ select.field {
   font-size: 12px;
 }
 
-/* Now's cards fill their slide: in one column each is as tall as the
-   tallest, so the page below the carousel never moves as it turns. The room
-   a short card is given goes above its choices, so the options, the
-   own-words answer and Dismiss sit at the card's foot on every card. */
-.cards-slide > * {
+/* A carousel's cards fill their slide (CardStrip, Now's and the Inbox's):
+   each is as tall as the tallest, so nothing moves as it turns. The room a
+   short card is given goes above its choices, so the options, the own-words
+   answer and Dismiss sit at the card's foot on every card. */
+.card-slide > * {
   flex: 1;
   min-width: 0;
 }
-.cards-slide :is(.card-body, .questions) {
+.card-slide :is(.card-body, .questions) {
   flex: 1 1 auto;
 }
-.cards-slide .card-choices {
+.card-slide .card-choices {
   margin-top: auto;
+}
+
+/* In the Inbox every slide is the dialog's height: a card longer than that
+   scrolls its body, its head and answers stay. */
+.inbox-card > * {
+  min-height: 0;
+  overflow: hidden;
+}
+.inbox-card .card-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 /* On a phone the carousel runs edge to edge past the page's padding, a card
