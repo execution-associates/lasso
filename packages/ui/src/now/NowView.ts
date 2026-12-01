@@ -242,6 +242,8 @@ const ThreadLine = (h: Html.H<AppMessage>, model: AppModel, thread: Thread) => {
     key: thread.id,
     hook: "line line-thread",
     href: href(threadRoute(thread.bot, thread.id)),
+    // Right click: open, rename, name with AI or archive it, as in its bot's Threads.
+    context: menuAt(`thread:${thread.id}`),
     titleText: `${title} · ${thread.bot}`,
     mark: Mark(h, asking ? "needs-you" : "quiet"),
     titleTone: asking ? "strong" : "ink",
