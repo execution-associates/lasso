@@ -1,10 +1,9 @@
 import type { Html } from "@effect/ui/html"
 import type { UsageLimit, UsageProvider } from "../domain/world.ts"
-import { needsCount } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { Tip } from "../ui/Tip.ts"
-import { InboxButton } from "./Inbox.ts"
+import { focusedAsks, InboxButton } from "./Inbox.ts"
 import { placeOf } from "../routes.ts"
 import { Button } from "../ui/Button.ts"
 import { botPage, pageOpen } from "./RightSidebar.ts"
@@ -265,8 +264,8 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
             .class("usage-down text-bad")
             .attr("role", "status")
             .children("herdr-core is not connected"),
-        // The Inbox lives in the rail's foot; a phone has no rail, so it stays here there.
-        model.narrow && InboxButton(h, needsCount(model.world), model.tip, "footer"),
+        // The Inbox's door, left of the right sidebar's toggle: lit while the one on screen asks.
+        InboxButton(h, focusedAsks(model), model.tip, "footer"),
         SidebarToggle(h, model),
       ),
     )

@@ -102,23 +102,6 @@ describe("BotPage", () => {
       }),
   )
 
-  it.effect("the header's badge counts its open asks and opens the Inbox on them", () =>
-    Effect.gen(function* () {
-      const s = yield* page()
-      // Nothing asked: no badge, as on an agent's page.
-      s.expect(button(/^Asks/)).toBeAbsent()
-      // Open asks are counted, this bot's only, on any tab.
-      s.props(
-        props({
-          asks: [ask("a1", 1), ask("a2", 2, { state: "answered" }), ask("a3", 3, { bot: "other" })],
-          tab: "setup",
-        }),
-      )
-        .click(button("Asks, 1 open"))
-        .emitted(BotPageEvents.OpenedInbox())
-    }),
-  )
-
   it.effect("its picture and name open the view last picked, never Chat by name", () =>
     Effect.gen(function* () {
       const s = yield* page({ tab: "terminal" })

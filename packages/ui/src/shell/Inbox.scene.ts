@@ -102,7 +102,7 @@ describe("the Inbox", () => {
             },
           }),
         )
-        s.click(button("Inbox: 3 waiting · ⌥J"))
+        s.click(button("Inbox · ⌥J"))
         s.expectMount(InboxCarousel({ index: 0 }))
         s.expect(Locator.text("1 of 3")).toExist()
         s.expect(HtmlLocator.role("heading", { name: /monthly isb budget/ })).toExist()
@@ -154,7 +154,7 @@ describe("the Inbox", () => {
   it.effect("says nothing waits only once the fleet has answered", () =>
     Effect.gen(function* () {
       const s = yield* scene([])
-      s.click(button("Inbox: nothing waiting · ⌥J"))
+      s.click(button("Inbox · ⌥J"))
       // The asks are in, the fleet is not yet: waiting, not "nothing".
       s.expect(Locator.text("Loading what is waiting on you…")).toExist()
       s.expect(Locator.text("Nothing is waiting on you.")).toBeAbsent()
@@ -199,7 +199,7 @@ describe("the Inbox", () => {
           'fleet:"live"',
           AppMessage.ChangedFleet({ fleet: { core: "devbox", connected: true, terminals: [] } }),
         )
-        s.click(button("Inbox: 3 waiting · ⌥J"))
+        s.click(button("Inbox · ⌥J"))
         s.expectMount(InboxCarousel({ index: 0 }))
         s.click(button("Next"))
         s.expect(HtmlLocator.role("heading", { name: "Archive aask_one?" })).toExist()

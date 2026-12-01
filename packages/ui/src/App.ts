@@ -3782,7 +3782,6 @@ export const App = Html.component({
                           : AppMessage.NudgedSidebar({ by: value }),
               SettledAsk: ({ ask }) => AppMessage.SettledAsk({ ask }),
               OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }),
-              OpenedInbox: () => AppMessage.OpenedInbox(),
               ChangedBot: () => AppMessage.ChangedBot(),
               Noticed: ({ text }) => AppMessage.Noticed({ text }),
               ChangedPicture: () => AppMessage.ChangedPicture({ bot: bot.name }),

@@ -47,7 +47,6 @@ import {
   settingsRoute,
   threadRoute,
 } from "../routes.ts"
-import { InboxButton } from "./Inbox.ts"
 import { Mark, MoreButton, NewAgentButton } from "../ui.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
@@ -708,8 +707,8 @@ const RailToggle = (h: Html.H<AppMessage>, open: boolean) =>
     )
 
 /**
- * The left rail: the wordmark, Now, what is pinned, the bots, the agents by
- * project, what is done, then the jump field and Settings at the foot. The rail is a ground;
+ * The left rail: the wordmark, what is pinned, the bots, the agents by
+ * project, what is done, then Now, the jump field and Settings at the foot. The rail is a ground;
  * each of its bands is a plate.
  */
 export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
@@ -763,29 +762,6 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       h.div
         .class("rail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden")
         .children(
-          h.div.class("rail-now-band bg-plate-deep pb-2").children(
-            List(
-              h,
-              { hook: "rows" },
-              Row(h, {
-                key: "now",
-                href: href(nowRoute),
-                mark: Mark(h, needs > 0 ? "needs-you" : "quiet"),
-                title: "Now",
-                titleTone: needs > 0 ? "strong" : "ink",
-                meta:
-                  needs > 0
-                    ? Badge(h, String(needs), "accent", "row-count").attr(
-                        "aria-label",
-                        `${needs} need you`,
-                      )
-                    : undefined,
-                gutter: true,
-                here: place.kind === "now",
-                hook: cx("rail-now", place.kind === "now" && "row-here"),
-              }),
-            ),
-          ),
           pinned.length > 0 &&
             section(
               "Pinned",
@@ -832,9 +808,33 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
               true,
             ),
         ),
+      // Now, at the foot above the jump field: what needs the person, counted.
+      h.div.class("rail-now-band flex-none border-t border-line bg-plate-deep pt-1").children(
+        List(
+          h,
+          { hook: "rows" },
+          Row(h, {
+            key: "now",
+            href: href(nowRoute),
+            mark: Mark(h, needs > 0 ? "needs-you" : "quiet"),
+            title: "Now",
+            titleTone: needs > 0 ? "strong" : "ink",
+            meta:
+              needs > 0
+                ? Badge(h, String(needs), "accent", "row-count").attr(
+                    "aria-label",
+                    `${needs} need you`,
+                  )
+                : undefined,
+            gutter: true,
+            here: place.kind === "now",
+            hook: cx("rail-now", place.kind === "now" && "row-here"),
+          }),
+        ),
+      ),
       // The jump field, just above the foot.
       h.div
-        .class("rail-jump flex flex-none flex-col border-t border-line bg-plate-deep py-2")
+        .class("rail-jump flex flex-none flex-col bg-plate-deep pb-2")
         .children(
           h.button
             .class(
@@ -863,7 +863,6 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             .children(Icon(h, "gear")),
           AppearanceToggle(h, model),
           h.span.class("flex-1").attr("aria-hidden", "true"),
-          InboxButton(h, needsCount(model.world), model.tip, "rail"),
           NewAgentButton(h, model.tip, "rail"),
         ),
     )
@@ -1007,7 +1006,7 @@ export const StripPin = (
   })
 }
 
-/** The rail folded to a strip: its toggle, Now's count, what is pinned, and at the foot the Inbox over search. */
+/** The rail folded to a strip: its toggle, what is pinned, and at the foot Now's count over search. */
 export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
   const pinned = pinnedOf(model.world, model.pins)
@@ -1018,6 +1017,15 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
     .attr("aria-label", "Lasso")
     .children(
       RailToggle(h, false),
+      pinned.length > 0 &&
+        h.div
+          .class(
+            "strip-pins flex min-h-0 flex-col items-center gap-1 overflow-y-auto overflow-x-hidden border-t border-line pt-2",
+          )
+          .attr("aria-label", "Pinned")
+          .children(...pinned.map((one) => StripPin(h, model, one, place))),
+      h.span.class("strip-fill flex-1"),
+      // At the foot, as in the rail: Now's count over search, then a new agent.
       h.a
         .class(
           "strip-now flex w-8 flex-col items-center gap-1 py-2 font-mono text-11 text-strong no-underline hover:bg-hover",
@@ -1028,16 +1036,6 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
           Mark(h, needs > 0 ? "needs-you" : "quiet", false),
           needs > 0 ? String(needs) : "",
         ),
-      pinned.length > 0 &&
-        h.div
-          .class(
-            "strip-pins flex min-h-0 flex-col items-center gap-1 overflow-y-auto overflow-x-hidden border-t border-line pt-2",
-          )
-          .attr("aria-label", "Pinned")
-          .children(...pinned.map((one) => StripPin(h, model, one, place))),
-      h.span.class("strip-fill flex-1"),
-      // At the foot: the Inbox over search, then a new agent.
-      InboxButton(h, needs, model.tip, "strip"),
       h.button
         .class(
           "strip-jump grid size-control cursor-pointer place-items-center border border-faint text-muted hover:border-accent hover:text-accent",
