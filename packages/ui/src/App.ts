@@ -765,6 +765,8 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
     busy: false,
     last: false,
     picks: null,
+    stay: false,
+    made: 0,
   },
   lastKind: null,
   focusCard: 0,
@@ -1115,6 +1117,8 @@ export const App = Html.component({
           busy: false,
           last: kind === "last" && path === "",
           picks: null,
+          stay: false,
+          made: 0,
         },
       })
         .run(LoadProjects.make())
@@ -2290,7 +2294,13 @@ export const App = Html.component({
               }
             : {}),
         }
-        const creator = { ...model.creator, busy: true, problem: null, picks }
+        const creator = {
+          ...model.creator,
+          busy: true,
+          problem: null,
+          picks,
+          stay: !message.openAfter,
+        }
         if (message.kind === "terminal") {
           return $.set({ ...model, creator }).run(
             StartTerminal.make({
@@ -2330,12 +2340,24 @@ export const App = Html.component({
       // Stays on the current view; the notice has Open once the fleet lists it.
       case "Started": {
         const picks = model.creator.picks
+        // The dialog's "Go to" off: it stays open, a new prompt and a new name
+        // suffix ready, and the notice offers to open this one.
+        const stay = picks !== null && model.creator.stay
         // What was made opens at once, as a history entry; a notice over it
         // would only repeat what is on screen. One that does not open says so.
-        const going = message.address !== null && (picks !== null || message.open)
+        const going = !stay && message.address !== null && (picks !== null || message.open)
         const settled = {
           ...model,
-          creator: { ...model.creator, open: false, busy: false, picks: null },
+          creator: stay
+            ? {
+                ...model.creator,
+                busy: false,
+                picks: null,
+                stay: false,
+                made: model.creator.made + 1,
+                opened: model.creator.opened + 1,
+              }
+            : { ...model.creator, open: false, busy: false, picks: null, stay: false },
           lastKind: picks?.kind ?? model.lastKind,
           awaiting: going ? message.address : model.awaiting,
         }
@@ -3803,6 +3825,7 @@ export const App = Html.component({
               opened: model.creator.opened,
               refused: model.creator.problem,
               busy: model.creator.busy,
+              made: model.creator.made,
             },
             onEmit: {
               ChoseKind: ({ kind }) => AppMessage.ChoseCreatorKind({ kind }),

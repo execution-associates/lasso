@@ -1,4 +1,4 @@
-import { Command, Component, Mount, UiSchema, type View } from "@effect/ui"
+import { Command, Component, Mount, Subscription, UiSchema, type View } from "@effect/ui"
 import { Html, HtmlCommand } from "@effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Icon } from "../icons.ts"
@@ -23,8 +23,8 @@ import { imagePaths, isImagePath } from "../domain/images.ts"
 // Scratch (⌘O, ⌘⇧O), the prompt first and optional, then where it works
 // (a project and its base branch, in a new worktree on a branch named from
 // the prompt; or a fresh scratch folder), the machine and the model profile,
-// with the branch's prefix and name under Advanced. ⌘Enter creates, Esc
-// closes. It starts on lasso's defaults (the kind, project and machine
+// with the branch's prefix and name under Advanced. ⌘Enter creates (and,
+// with "Go to" on, opens it), Esc closes. It starts on lasso's defaults (the kind, project and machine
 // picked last, and each project's base and branch prefix; never a model
 // profile, which always starts at None), which
 // the App saves after each Create: one answer for every browser and agent.
@@ -189,6 +189,8 @@ const CreatorProps = Schema.Struct({
   refused: Schema.NullOr(Schema.String),
   /** A Create on its way to the server. */
   busy: Schema.Boolean,
+  /** Counts what started from this opening with "Go to" off: each one clears the prompt. */
+  made: Schema.Number,
 })
 
 const CreatorModel = Schema.Struct({
@@ -252,6 +254,11 @@ const CreatorModel = Schema.Struct({
   autoTitleSetting: Schema.Boolean,
   /** Extra CLI flags, one line; remembered as the next dialog's. */
   extraArgs: Schema.String,
+  /**
+   * Go to what it creates once it starts. Off, the dialog stays open after each
+   * Create for the next one. Every opening starts with it on.
+   */
+  openAfter: Schema.Boolean,
   /** Files uploaded to the agent's machine for it, by path; named to it after the prompt. */
   attachments: Schema.Array(Schema.String),
 })
@@ -305,6 +312,9 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   },
   ToggledPlanMode: {},
   ToggledAutoTitle: {},
+  ToggledOpenAfter: {},
+  /** One started with "Go to" off: the dialog is ready for the next. */
+  Made: {},
   UpdatedExtraArgs: { value: Schema.String },
   /** Files from the Attachments picker: on their way, landed (their paths), or refused. */
   Attached: { state: Schema.Literals(["sending", "landed", "failed"]), text: Schema.String },
@@ -356,6 +366,8 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     named: Schema.Boolean,
     extraArgs: Schema.String,
     attachments: Schema.Array(Schema.String),
+    /** Go to it once it starts; off keeps the dialog open for the next one, with a notice to open this. */
+    openAfter: Schema.Boolean,
   },
 })
 
@@ -547,6 +559,7 @@ export const Creator = Html.component({
       autoTitle: true,
       autoTitleSetting: true,
       extraArgs: "",
+      openAfter: true,
       attachments: [],
       ompModels: [],
       ompAliases: {},
@@ -833,6 +846,14 @@ export const Creator = Html.component({
     ToggledPlanMode: ($) => $.evolve({ planMode: (on) => !on }),
     ToggledAutoTitle: ($) =>
       $.evolve({ autoTitle: (on) => !on, touched: touch($.model, "autoTitle") }),
+    ToggledOpenAfter: ($) => $.evolve({ openAfter: (on) => !on }),
+    // The same picks again, a new prompt: its attachments and a typed branch name went with the last.
+    Made: ($) =>
+      $.props.kind === "terminal"
+        ? $.evolve({ problem: null }).run(HtmlCommand.focus(CommandField, () => Component.noop))
+        : $.evolve({ prompt: "", attachments: [], branch: "", pasteNote: null, problem: null }).run(
+            HtmlCommand.focus(Prompt, () => Component.noop),
+          ),
     UpdatedExtraArgs: ($, { value }) =>
       $.evolve({ extraArgs: value, touched: touch($.model, "extraArgs") }),
     Attached: ($, { state, text }) =>
@@ -888,6 +909,7 @@ export const Creator = Html.component({
             named: true,
             extraArgs: "",
             attachments: [],
+            openAfter: model.openAfter,
           }),
         )
       }
@@ -933,10 +955,16 @@ export const Creator = Html.component({
           named: !model.autoTitle,
           extraArgs: model.harness === "claude-sdk" ? "" : model.extraArgs.trim(),
           attachments: [...model.attachments],
+          openAfter: model.openAfter,
         }),
       )
     },
   },
+  // Each start with "Go to" off counts up `made`: a new key, so one Made for each.
+  subscriptions: ({ props }) => [
+    props.made > 0 &&
+      Subscription.make("made", props.made, () => Stream.make(CreatorMessage.Made())),
+  ],
   view: (h, model) => {
     const { kind, projects, machines, profiles, opened } = h.props
     const git = kind === "git"
@@ -1696,9 +1724,12 @@ export const Creator = Html.component({
                     .attr("aria-expanded", model.advanced ? "true" : "false")
                     .on("click", CreatorMessage.ToggledAdvanced()),
                 h.div.class("ml-auto flex items-center gap-3").children(
-                  h.span
-                    .class("creator-hint text-12 text-muted max-md:hidden")
-                    .children(h.kbd.children("⌘ Enter")),
+                  // ⌘Enter still creates; the switch says whether lasso goes to it.
+                  Switch(h, {
+                    on: model.openAfter,
+                    label: terminal ? "Go to terminal" : "Go to agent",
+                    message: CreatorMessage.ToggledOpenAfter(),
+                  }),
                   Button(h, {
                     kind: "primary",
                     label: h.props.busy

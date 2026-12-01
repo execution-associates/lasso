@@ -30,6 +30,7 @@ import {
   RenderTexture,
   ReopenAskNow,
   StartAgent,
+  StartTerminal,
   TrustFolder,
   SaveAgentDefaults,
   SaveUiState,
@@ -952,6 +953,7 @@ describe("the app", () => {
         named: false,
         extraArgs: "",
         attachments: [],
+        openAfter: true,
       })
       s.send(created)
       assert.strictEqual(s.model.creator.busy, true)
@@ -1006,6 +1008,58 @@ describe("the app", () => {
       assert.strictEqual(follow(s), "/agent/t9")
       assert.strictEqual(s.model.awaiting, "t9")
     }),
+  )
+
+  it.effect(
+    "with Go to off, the dialog stays open for the next and a notice offers to open it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story()
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf() }))
+        s.send(AppMessage.OpenedCreator({ kind: "terminal", path: "" }))
+        s.resolve(LoadProjects, Component.noop).resolve(LoadMachines, Component.noop)
+        s.send(
+          AppMessage.CreatedAgent({
+            kind: "terminal",
+            title: "htop",
+            prompt: "",
+            project: "~",
+            cwd: "",
+            branch: null,
+            base: "",
+            worktree: false,
+            machine: "",
+            profile: "",
+            command: "htop",
+            prefix: "",
+            pickedProfile: "",
+            browser: "",
+            harness: "claude",
+            model: "",
+            effort: "",
+            preset: "",
+            planMode: false,
+            autoTitle: null,
+            named: true,
+            extraArgs: "",
+            attachments: [],
+            openAfter: false,
+          }),
+        )
+        s.resolve(StartTerminal, AppMessage.Started({ address: "t4", title: "htop", open: false }))
+        assert.strictEqual(s.model.creator.open, true)
+        assert.strictEqual(s.model.creator.busy, false)
+        assert.strictEqual(s.model.creator.made, 1)
+        assert.isNull(s.model.awaiting)
+        assert.strictEqual(s.model.notice?.text, "Started htop")
+        assert.strictEqual(s.model.notice?.open, "t4")
+        assert.deepInclude(
+          s.pending.find((one) => one.command.name === SaveAgentDefaults.name)?.command
+            .args as object,
+          { change: { kind: "terminal", machine: null } },
+        )
+        s.resolve(SaveAgentDefaults, Component.noop)
+      }),
   )
 
   it.effect(
