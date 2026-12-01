@@ -1908,15 +1908,28 @@ export const App = Html.component({
         })
       case "ChangedHelpQuery":
         return $.set({ ...model, helpQuery: message.value })
-      case "OpenedInbox":
+      // On an agent's page with asks waiting, the Inbox opens on that agent's asks alone
+      // (the filter lifts once they are answered); anywhere else, on whatever filter it had.
+      case "OpenedInbox": {
+        const here = agentOnScreen(model)
+        const shown = shownWorld(model)
+        const theirs =
+          here === undefined
+            ? undefined
+            : shown.asks.find((one) => one.agent?.address === here.address)
+        const mine = theirs === undefined ? null : { asker: askerOf(theirs) }
+        const filter =
+          mine !== null && waiting({ ...shown, filter: mine }).length > 0 ? mine : model.inboxFilter
         return $.set({
           ...model,
+          inboxFilter: filter,
           inbox: true,
           focusCard: 0,
           help: false,
           palette: false,
           menu: null,
         })
+      }
       case "OpenedInboxAt": {
         const at = waiting(shownWorld(model)).findIndex(
           (one) => one.kind === "ask" && one.ask.id === message.ask,
