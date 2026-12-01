@@ -67,7 +67,8 @@ import {
   validateProviders,
 } from "./llm/providers.ts"
 import { ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
-import { Namer, namingActions } from "./naming.ts"
+import type { Session } from "./transcript.ts"
+import { conversationOf, Namer, NamingError, NamingFailed, namingActions } from "./naming.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
 import { botOfPin, botPin, Pins } from "./pins.ts"
 import { ProfileError, profileEnv, Profiles } from "./profiles.ts"
@@ -184,6 +185,32 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     await call("terminal.label", { terminal: address, labels: { "lasso.title": title } })
   }
   const naming = deps.naming ?? new Namer({ store: deps.store, askClaude: null })
+  /**
+   * A title from the naming model for an agent at work: from its session's start
+   * and end when lasso can read it, else (a plain shell) from its program and folder.
+   */
+  const nameFrom = async (
+    session: Session | undefined,
+    otherwise: { program: string; cwd: string } | null,
+  ): Promise<string> => {
+    try {
+      if (session) {
+        const [first, last] = await Promise.all([
+          deps.terminals.transcripts.page(session, ""),
+          deps.terminals.transcripts.tail(session),
+        ])
+        const records = first.more ? [...first.records, ...last.records] : first.records
+        const conversation = conversationOf(records)
+        if (conversation !== "") return (await naming.nameConversation(conversation)).title
+      }
+      if (otherwise) return (await naming.nameTerminal(otherwise.program, otherwise.cwd)).title
+      throw new NamingError("nothing to name it from")
+    } catch (error) {
+      if (error instanceof NamingFailed) throw new ActionError(error.message, 502)
+      if (error instanceof NamingError) throw new ActionError(error.message, 409)
+      throw error
+    }
+  }
   const profiles = new Profiles(deps.store)
   const agentDefaults = new AgentDefaultsStore(deps.store)
 
@@ -1356,6 +1383,30 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
     action({
+      name: "name_agent",
+      description:
+        "Have the naming model title an agent or terminal from its conversation so far (a plain shell: from its program and folder), and give it that title as rename_agent would. Answers the title.",
+      method: "POST",
+      path: "terminals/name",
+      input: S.Struct(agentArg),
+      aliases: { terminal: "agent" },
+      run: async ({ agent }) => {
+        const found = terminal(agent)
+        if (!found) throw new ActionError("no such terminal", 404)
+        const session = await deps.terminals.transcripts
+          .session(found.address)
+          .catch(() => undefined)
+        const title = await nameFrom(
+          session,
+          found.labels["lasso.kind"] === "agent"
+            ? null
+            : { program: found.program ?? found.title, cwd: found.cwd ?? "" },
+        )
+        await call("terminal.label", { terminal: found.address, labels: { "lasso.title": title } })
+        return { address: found.address, title }
+      },
+    }),
+    action({
       name: "trust_folder",
       description:
         "Answer Claude Code's folder-trust dialog with Yes, only while an agent is blocked on it. Lasso does this itself in worktrees it made.",
@@ -1642,6 +1693,21 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (plain === "" || plain.length > 80)
           throw new ActionError("a title is 1 to 80 characters")
         const parked = deps.parked.rename(Number(id), plain)
+        if (!parked) throw new ActionError("not found", 404)
+        return { parked }
+      },
+    }),
+    action({
+      name: "name_parked",
+      description:
+        "Have the naming model title a parked agent from its conversation, and give it that title. 409 when lasso did not keep its session.",
+      method: "POST",
+      path: "parked/:id/name",
+      input: S.Struct({ id: S.String }),
+      run: async ({ id }) => {
+        const session = deps.parked.sessionOf(Number(id))
+        if (!session) throw new ActionError("lasso did not keep this agent's session", 409)
+        const parked = deps.parked.rename(Number(id), await nameFrom(session, null))
         if (!parked) throw new ActionError("not found", 404)
         return { parked }
       },

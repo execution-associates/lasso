@@ -49,6 +49,7 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
+  Sparkles,
   SquareTerminal,
   Sun,
   SunMoon,
@@ -125,6 +126,7 @@ const icons = {
   channel: Radio,
   tools: Wrench,
   calendar: Calendar,
+  ai: Sparkles,
 } as const
 
 export type IconName = keyof typeof icons

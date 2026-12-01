@@ -10,6 +10,7 @@ import { handleRpc } from "../src/mcp.ts"
 import {
   claudeAsker,
   cleanTitle,
+  conversationOf,
   defaultNaming,
   nameable,
   Namer,
@@ -396,4 +397,38 @@ test("a terminal: a trivial command names itself at start, another in the backgr
   await http("PUT", "naming", { ...defaultNaming, terminals: false })
   await http("POST", "terminals", { command: "htop" })
   expect(titleOf(runs.at(-1))).toBeUndefined()
+})
+
+test("an agent at work is named from what was said, not its tool calls or harness notes", () => {
+  const text = conversationOf([
+    {
+      type: "user",
+      message: { content: "fix the login redirect <system-reminder>noise</system-reminder>" },
+    },
+    { type: "user", isMeta: true, message: { content: "Caveat: meta" } },
+    {
+      type: "assistant",
+      message: {
+        content: [
+          { type: "text", text: "Looking at auth.ts" },
+          { type: "tool_use", name: "Read", input: { path: "auth.ts" } },
+        ],
+      },
+    },
+    { type: "user", message: { content: [{ type: "tool_result", content: "file text" }] } },
+    { type: "summary", summary: "ignored" },
+  ])
+  expect(text).toBe("Person: fix the login redirect\nAgent: Looking at auth.ts")
+})
+
+test("a long session keeps its start and its end", () => {
+  const records = Array.from({ length: 200 }, (_, at) => ({
+    type: "user",
+    message: { content: `message ${at} ${"x".repeat(100)}` },
+  }))
+  const text = conversationOf(records)
+  expect(text).toContain("message 0 ")
+  expect(text).toContain("message 199 ")
+  expect(text).toContain("\n…\n")
+  expect(text.length).toBeLessThan(4100)
 })

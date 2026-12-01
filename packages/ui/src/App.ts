@@ -64,6 +64,8 @@ import {
   SendToTerminal,
   UnqueueFromTerminal,
   MarkSeen,
+  NameParked,
+  NameTerminal,
   RenameParked,
   ChangeThread,
   RenameTerminal,
@@ -211,6 +213,7 @@ import { ThreadActivity } from "./chat/ThreadActivity.ts"
 import { threadActivity } from "./domain/botActivity.ts"
 import { Loading } from "./ui/Loading.ts"
 import { Button, buttonClass, ButtonLink } from "./ui/Button.ts"
+import { NameWithAi } from "./ui/Field.ts"
 
 /** A notice's Open or Undo: an accent text control, 28px. */
 const noticeActionClass =
@@ -694,7 +697,6 @@ const menuItemsOf = (
       items: [
         { id: "open", label: "Open", danger: false },
         { id: "rename", label: "Rename…", danger: false },
-        { id: "name", label: "Name with AI", danger: false },
         { id: "archive", label: "Archive", danger: false, apart: true },
       ],
     }
@@ -1523,9 +1525,7 @@ export const App = Html.component({
                 ),
               }),
             ).run(ChangeThread.make({ id: thread.id, change: "archive", title: "" }))
-          return message.id === "name"
-            ? $.set(model).run(ChangeThread.make({ id: thread.id, change: "name", title: "" }))
-            : $.set(model)
+          return $.set(model)
         }
         if (kind === "parked") {
           const parked = world.parked.find((one) => String(one.id) === id)
@@ -1589,6 +1589,23 @@ export const App = Html.component({
         return $.run(LoadParked.make())
       case "CancelledRename":
         return $.set({ ...model, renaming: null })
+      case "NamedWithAi": {
+        const renaming = model.renaming
+        if (!renaming) return model
+        const closed = $.set({ ...model, renaming: null })
+        if (renaming.id.startsWith("thread:"))
+          return closed.run(
+            ChangeThread.make({
+              id: renaming.id.slice("thread:".length),
+              change: "name",
+              title: "",
+            }),
+          )
+        if (renaming.id.startsWith("parked:"))
+          return closed.run(NameParked.make({ id: Number(renaming.id.slice("parked:".length)) }))
+        const terminal = agentById(world, renaming.id)
+        return terminal ? closed.run(NameTerminal.make({ terminal: terminal.address })) : closed
+      }
       case "SubmittedRename": {
         const renaming = model.renaming
         if (renaming?.id.startsWith("thread:")) {
@@ -4045,17 +4062,21 @@ export const App = Html.component({
                 dialog
                   .title(h.h2.class("text-18 font-medium text-strong wrap-anywhere"))
                   .children(`Rename ${renamingTitle ?? ""}`),
-                dialog
-                  .initialFocus(
-                    h.input.class(
-                      "rename-input h-control w-full rounded-input border border-input bg-fill px-3 text-14 text-strong hover:border-input-hover",
-                    ),
-                  )
-                  .attr("type", "text")
-                  .attr("aria-label", "Title")
-                  .attr("maxlength", renamingThread !== undefined ? "120" : "80")
-                  .attr("value", model.renaming?.draft ?? "")
-                  .on("input", ({ value }) => AppMessage.TypedRename({ text: value })),
+                h.div.class("relative").children(
+                  dialog
+                    .initialFocus(
+                      h.input.class(
+                        "rename-input h-control w-full rounded-input border border-input bg-fill px-3 text-14 text-strong hover:border-input-hover",
+                        "pr-9",
+                      ),
+                    )
+                    .attr("type", "text")
+                    .attr("aria-label", "Title")
+                    .attr("maxlength", renamingThread !== undefined ? "120" : "80")
+                    .attr("value", model.renaming?.draft ?? "")
+                    .on("input", ({ value }) => AppMessage.TypedRename({ text: value })),
+                  NameWithAi(h, renamingTitle ?? "it").on("click", AppMessage.NamedWithAi()),
+                ),
                 h.p
                   .class("text-12 text-muted")
                   .children(
