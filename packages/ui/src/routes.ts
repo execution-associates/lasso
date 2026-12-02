@@ -7,6 +7,7 @@ export type AgentTab = typeof AgentTab.Type
 export const BotTab = Schema.Literals(["threads", "jobs", "terminal", "setup"])
 export type BotTab = typeof BotTab.Type
 
+/** "alerts" is Notifications' old name, kept so its links still parse; App.ts redirects it. */
 export const SettingsSection = Schema.Literals([
   "appearance",
   "models",
