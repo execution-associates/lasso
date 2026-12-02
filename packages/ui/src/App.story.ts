@@ -599,6 +599,55 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("a file a bot asks to show opens on its own page's Files", () =>
+    Effect.gen(function* () {
+      const s = yield* story(botRoute("stub", "threads"))
+      s.send(
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(bot("stub", "t5", terminal("t5", { program: "claude" }))),
+        }),
+      )
+      s.send(
+        AppMessage.AskedOpenFile({
+          seq: 1,
+          path: "/home/you/bots/stub/report.md",
+          host: null,
+          line: null,
+          terminal: "t5",
+        }),
+      )
+      // The bot's page is `bot:stub`, never its terminal's id, and it is on screen: no notice.
+      assert.strictEqual(botTabOf(s.model, "bot:stub"), "files")
+      assert.strictEqual(s.model.sidebars["bot:stub"]?.file?.path, "/home/you/bots/stub/report.md")
+      assert.strictEqual(s.model.sidebars["t5"], undefined)
+      assert.strictEqual(s.model.notice?.text, undefined)
+      const save = s.pending.find((run) => run.command.name === SavePageSidebar.name)!
+      assert.deepStrictEqual(save.command.args, {
+        page: "bot:stub",
+        change: {
+          open: true,
+          tab: "files",
+          file: { path: "/home/you/bots/stub/report.md", line: null },
+        },
+      })
+      s.resolve(SavePageSidebar, AppMessage.SavedSidebar({ ok: true }))
+      // Away from its page, a notice offers to go there.
+      s.send(AppMessage.ChangedRoute({ route: nowRoute }))
+      s.send(
+        AppMessage.AskedOpenFile({
+          seq: 2,
+          path: "/home/you/bots/stub/b.md",
+          host: null,
+          line: null,
+          terminal: "t5",
+        }),
+      )
+      assert.strictEqual(s.model.notice?.text, "stub opened b.md")
+      assert.strictEqual(s.model.notice?.open, "t5")
+      s.resolve(SavePageSidebar, AppMessage.SavedSidebar({ ok: true }))
+    }),
+  )
+
   it.effect("a page loading reads the sidebar lasso kept", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(App, { route: nowRoute, now: 0 })
@@ -1085,7 +1134,7 @@ describe("the app", () => {
       s.resolve(StartAgent, AppMessage.Started({ address: "t9", title: "Fix login", open: false }))
       assert.strictEqual(s.model.creator.open, false)
       // It opens what it made, so no notice repeats it over the page.
-      assert.isNull(s.model.notice)
+      assert.strictEqual(s.model.notice?.text, undefined)
       assert.deepStrictEqual(
         s.pending.find((one) => one.command.name === SaveAgentDefaults.name)?.command.args,
         {

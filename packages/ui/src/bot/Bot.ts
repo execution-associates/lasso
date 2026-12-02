@@ -4,6 +4,7 @@ import { Bot, BotSpec, Terminal } from "@lasso/protocol"
 import { Effect, Schema, Stream } from "effect"
 import { Ask, BotInfo } from "../domain/chat.ts"
 import { chatEvents } from "../chat/stream.ts"
+import { OpenAsk } from "../files/FilesFace.ts"
 import { SidebarOpFields, ThreadsFace } from "../chat/ThreadsFace.ts"
 import { AppRoute, BotTab, botRoute, botsRoute, href } from "../routes.ts"
 import {
@@ -49,6 +50,7 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   ToggledThreadsChat: {},
   SidebarOpThreads: SidebarOpFields,
   OpenedFileImage: { src: Schema.String },
+  ShowedFileChild: { path: Schema.NullOr(Schema.String) },
   ChoseTab: { tab: Schema.String },
   ChangedPictureChild: {},
   ClickedRun: { run: Schema.Literals(["stop", "restart"]) },
@@ -74,6 +76,8 @@ export const BotPageEvents = UiSchema.TaggedEnum({
   SidebarOp: SidebarOpFields,
   /** A picture in the bot's Files, to show full size. */
   OpenedImage: { src: Schema.String },
+  /** The file its Files show, or null for its tree: the shell's to keep. */
+  ShowedFile: { path: Schema.NullOr(Schema.String) },
   /** Chat's word on an ask the person acted on here, so Now updates. */
   SettledAsk: { ask: Ask },
   /** Settings' Delete bot…: the shell asks, in the dialog the rail's Delete… opens. */
@@ -172,6 +176,8 @@ const BotPageProps = Schema.Struct({
   sidebarWidth: Schema.Number,
   sidebarDrag: Schema.Boolean,
   sidebarTab: Schema.Literals(["threads", "files"]),
+  /** The file its Files show (open_file, or the person's), kept by the shell. */
+  sidebarFile: Schema.NullOr(OpenAsk),
   now: Schema.Number,
   /** The model profiles the settings hold, by name. */
   profiles: Schema.Array(Schema.String),
@@ -333,6 +339,7 @@ export const BotPage = Html.component({
     SettledAskThreads: ($, { ask }) => $.emit(BotPageEvents.SettledAsk({ ask })),
     ToggledThreadsChat: ($) => $.emit(BotPageEvents.ToggledThreads()),
     OpenedFileImage: ($, { src }) => $.emit(BotPageEvents.OpenedImage({ src })),
+    ShowedFileChild: ($, { path }) => $.emit(BotPageEvents.ShowedFile({ path })),
     SidebarOpThreads: ($, op) =>
       $.emit(BotPageEvents.SidebarOp({ op: op.op, tab: op.tab, value: op.value })),
     ClickedRun: ($, { run }) =>
@@ -424,6 +431,7 @@ export const BotPage = Html.component({
           tab: h.props.sidebarTab,
           folder: bot.folder,
           machine: bot.machine,
+          file: h.props.sidebarFile,
         },
         slots: {
           session: view === "chat" ? h.slots.session : false,
@@ -434,6 +442,7 @@ export const BotPage = Html.component({
           SettledAsk: ({ ask }) => BotPageMessage.SettledAskThreads({ ask }),
           ToggledThreads: () => BotPageMessage.ToggledThreadsChat(),
           OpenedImage: ({ src }) => BotPageMessage.OpenedFileImage({ src }),
+          ShowedFile: ({ path }) => BotPageMessage.ShowedFileChild({ path }),
           SidebarOp: (op) =>
             BotPageMessage.SidebarOpThreads({ op: op.op, tab: op.tab, value: op.value }),
         },

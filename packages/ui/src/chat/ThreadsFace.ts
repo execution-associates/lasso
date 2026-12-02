@@ -22,7 +22,7 @@ import { fieldClass, NameWithAi } from "../ui/Field.ts"
 import { List, Row } from "../ui/Row.ts"
 import { chatEvents } from "./stream.ts"
 import { ThreadPane } from "./ThreadPane.ts"
-import { FilesFace } from "../files/FilesFace.ts"
+import { FilesFace, OpenAsk } from "../files/FilesFace.ts"
 import { RightSidebar } from "../shell/RightSidebar.ts"
 
 /** The right sidebar's tab picked, or its edge pressed, dragged to a width, let go, reset or nudged. */
@@ -67,6 +67,7 @@ export const ThreadsFaceMessage = UiSchema.TaggedEnum({
   /** The sidebar's tab picked or its edge dragged: the shell's to keep. */
   SidebarOp: SidebarOpFields,
   ClickedFileImage: { src: Schema.String },
+  ShowedFile: { path: Schema.NullOr(Schema.String) },
 })
 
 export const ThreadsFaceEvents = UiSchema.TaggedEnum({
@@ -78,6 +79,8 @@ export const ThreadsFaceEvents = UiSchema.TaggedEnum({
   SidebarOp: SidebarOpFields,
   /** A picture in the bot's Files, to show full size. */
   OpenedImage: { src: Schema.String },
+  /** The file the bot's Files show, or null for its tree: the shell's to keep. */
+  ShowedFile: { path: Schema.NullOr(Schema.String) },
 })
 
 const decodeThreads = Schema.decodeUnknownSync(ThreadsAnswer)
@@ -179,6 +182,8 @@ const ThreadsFaceProps = Schema.Struct({
   /** The bot's folder and machine, for its Files. */
   folder: Schema.String,
   machine: Schema.NullOr(Schema.String),
+  /** The file its Files show: one the bot asked to show (open_file) or the person opened. */
+  file: Schema.NullOr(OpenAsk),
   /** What fills the work beside the sidebar: the chat, or the bot's terminal (the `terminal` slot). */
   view: Schema.optionalKey(Schema.Literals(["chat", "terminal"])),
 })
@@ -372,6 +377,7 @@ export const ThreadsFace = Html.component({
     SidebarOp: ($, op) =>
       $.emit(ThreadsFaceEvents.SidebarOp({ op: op.op, tab: op.tab, value: op.value })),
     ClickedFileImage: ($, { src }) => $.emit(ThreadsFaceEvents.OpenedImage({ src })),
+    ShowedFile: ($, { path }) => $.emit(ThreadsFaceEvents.ShowedFile({ path })),
     ClickedToggleThreads: ($) => $.emit(ThreadsFaceEvents.ToggledThreads()),
   },
   subscriptions: () => [
@@ -572,11 +578,10 @@ export const ThreadsFace = Html.component({
             h.props.tab === "files"
               ? FilesFace(h, {
                   key: `files-${bot}`,
-                  props: { host: h.props.machine, root: h.props.folder, request: null },
+                  props: { host: h.props.machine, root: h.props.folder, request: h.props.file },
                   onEmit: {
                     OpenedImage: ({ src }) => ThreadsFaceMessage.ClickedFileImage({ src }),
-                    // A bot's Files keep no file: they open on its folder.
-                    Showed: () => undefined,
+                    Showed: ({ path }) => ThreadsFaceMessage.ShowedFile({ path }),
                   },
                 })
               : h.div.class("threads-tab flex min-h-0 flex-1 flex-col").children(
