@@ -3614,7 +3614,7 @@ export const App = Html.component({
         whileTyping: true,
         message: AppMessage.PressedAgentView(),
       },
-      // ⌘J is the Inbox: it opens on what needs you, and steps through it while open.
+      // ⌘J toggles the Inbox: it opens on what needs you, and closes it again.
       // ⌘U is Now. A terminal never takes a ⌘ key, so both work from one too.
       {
         key: "j",
@@ -3622,7 +3622,7 @@ export const App = Html.component({
         shift: false,
         whileTyping: true,
         whileModal: true,
-        message: model.inbox ? AppMessage.MovedInbox({ by: 1 }) : AppMessage.OpenedInbox(),
+        message: model.inbox ? AppMessage.ClosedInbox() : AppMessage.OpenedInbox(),
       },
       {
         key: "u",
