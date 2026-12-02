@@ -58,6 +58,7 @@ import {
   LoadOlderTranscript,
   LoadTranscript,
   ScrollChatToLatest,
+  FocusLanding,
   LoadUsage,
   LoadMeeting,
   InterruptTerminal,
@@ -1382,24 +1383,31 @@ export const App = Html.component({
       case "ChosePalette": {
         const closed = { ...model, palette: false }
         const [kind, rest = ""] = message.id.split(/:(.*)/s)
+        // Landing on an agent or a bot, the keys go to its chat or terminal
+        // (not on a phone, where that would raise the keyboard over the page).
+        const land = (route: AppRoute) => {
+          const landed = $.set(closed).run(go(route))
+          const place = placeOf(route)
+          const key =
+            place.kind === "agent" ? place.id : place.kind === "bot" ? `bot:${place.name}` : null
+          return key === null || model.narrow ? landed : landed.run(FocusLanding.make({ key }))
+        }
         switch (kind) {
           case "agent":
-            return $.set(closed).run(go(agentRoute(rest)))
+            return land(agentRoute(rest))
           case "bot":
-            return $.set(closed).run(go(botRoute(rest)))
+            return land(botRoute(rest))
           case "parked":
             return $.set(closed).run(go(parkedRoute(Number(rest))))
           case "settings":
             return $.set(closed).run(go(settingsRoute(rest as SettingsSection)))
           case "ask": {
             const ask = world.asks.find((one) => one.id === rest)
-            return ask ? $.set(closed).run(go(askRoute(ask))) : $.set(closed)
+            return ask ? land(askRoute(ask)) : $.set(closed)
           }
           case "thread": {
             const thread = world.threads.find((one) => one.id === rest)
-            return thread
-              ? $.set(closed).run(go(threadRoute(thread.bot, thread.id)))
-              : $.set(closed)
+            return thread ? land(threadRoute(thread.bot, thread.id)) : $.set(closed)
           }
           case "new":
             return openCreator(closed, "git", rest)

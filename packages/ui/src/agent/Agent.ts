@@ -229,7 +229,11 @@ export const AgentView = (
   const shownSidebar = model.narrow ? model.sidebarPhone : pageOpen(model, id)
   // What of the header's group folds into its ⋯ at this width.
   const folded = agentOverflow(model, terminal)
-  return h.div.class("view view-work view-agent ground flex h-full min-h-0 flex-col").children(
+  // data-landing: where the palette's pick puts the keys (FocusLanding).
+  const page = h.div
+    .class("view view-work view-agent ground flex h-full min-h-0 flex-col")
+    .attr("data-landing", id)
+  return page.children(
     Bar(h, {
       title: titleOf(terminal),
       meta,

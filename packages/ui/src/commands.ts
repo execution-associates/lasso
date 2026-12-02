@@ -1081,3 +1081,62 @@ export const CopyText = Command.make(
       }
     }),
 )
+
+/** How long a landing waits for its page to draw an input before it gives up. */
+const landingWaitMs = 8000
+
+/** An input that can take the keys: drawn, and not switched off. */
+const typable = (node: HTMLTextAreaElement | null): node is HTMLTextAreaElement =>
+  node !== null && !node.disabled && node.getClientRects().length > 0
+
+/**
+ * Puts the keys in the input of the page marked data-landing=`key` (an agent's
+ * id, or bot:<name>) once it is drawn: its chat's composer, else its terminal,
+ * the main one before a split's. The page draws after the route changes and a
+ * terminal opens after that, so it looks each frame for a while.
+ */
+export const FocusLanding = Command.make(
+  "app/FocusLanding",
+  { args: { key: Schema.String } },
+  ({ key }) =>
+    Effect.promise(
+      () =>
+        new Promise<typeof Component.noop>((resolve) => {
+          const until = performance.now() + landingWaitMs
+          let held = false
+          const look = () => {
+            const page = document.querySelector<HTMLElement>(`[data-landing="${CSS.escape(key)}"]`)
+            const input = page
+              ? [
+                  ...page.querySelectorAll<HTMLTextAreaElement>("textarea.compose-field"),
+                  ...page.querySelectorAll<HTMLTextAreaElement>(
+                    ".split-main .xterm-helper-textarea",
+                  ),
+                  ...page.querySelectorAll<HTMLTextAreaElement>(".xterm-helper-textarea"),
+                ].find(typable)
+              : undefined
+            // In another of the page's fields by now (a rename, a search): the
+            // keys stay where they are. A field on the page left
+            // behind does not count, as the palette hands focus back to it.
+            const active = document.activeElement
+            const typing =
+              active instanceof HTMLElement &&
+              active !== input &&
+              page?.contains(active) === true &&
+              (active.matches("input, textarea, select") || active.isContentEditable)
+            const closing = document.querySelector(".modal-popup") !== null
+            if (typing && !closing) return resolve(Component.noop)
+            // The palette hands focus back to where it was as it closes, so the
+            // keys go in once it has gone, and again until they stay.
+            if (input && !closing) {
+              if (document.activeElement === input && held) return resolve(Component.noop)
+              input.focus({ preventScroll: true })
+              held = document.activeElement === input
+            }
+            if (performance.now() > until) return resolve(Component.noop)
+            requestAnimationFrame(look)
+          }
+          requestAnimationFrame(look)
+        }),
+    ),
+)
