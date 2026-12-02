@@ -140,6 +140,13 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("an old Settings › Alerts link opens Settings › Notifications", () =>
+    Effect.gen(function* () {
+      const old = yield* story(parse("/settings/alerts"))
+      assert.strictEqual(follow(old, Router.Replace), "/settings/notifications")
+    }),
+  )
+
   it.effect("counts what needs the person from the fleet and chat together", () =>
     Effect.gen(function* () {
       const s = yield* story()

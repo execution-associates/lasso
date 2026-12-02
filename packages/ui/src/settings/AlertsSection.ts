@@ -2,7 +2,6 @@ import { Command, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
-import type { MarkKind } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
@@ -60,30 +59,6 @@ const Channel = Schema.Struct({
 })
 type Channel = typeof Channel.Type
 
-const BotRow = Schema.Struct({
-  bot: Schema.String,
-  machine: Schema.NullOr(Schema.String),
-  health: Schema.NullOr(
-    Schema.Struct({
-      state: Schema.String,
-      reason: Schema.optional(Schema.String),
-      since: Schema.optional(Schema.String),
-    }),
-  ),
-  alert: Schema.Struct({
-    down: Schema.Boolean,
-    down_since: Schema.optional(Schema.String),
-  }),
-  hold: Schema.Struct({
-    held: Schema.Boolean,
-    until: Schema.optional(Schema.String),
-    reason: Schema.optional(Schema.String),
-  }),
-  mode: Schema.String,
-  alerts: Schema.Struct({ channels: Schema.optional(Schema.Array(Schema.Number)) }),
-})
-type BotRow = typeof BotRow.Type
-
 const Delivery = Schema.Struct({
   id: Schema.Number,
   at: Schema.String,
@@ -96,7 +71,6 @@ const Delivery = Schema.Struct({
 
 const Data = Schema.Struct({
   settings: Settings,
-  bots: Schema.Array(BotRow),
   deliveries: Schema.Array(Delivery),
   channels: Schema.Array(Channel),
   kinds: Schema.Array(Kind),
@@ -163,10 +137,6 @@ export const AlertsSectionMessage = UiSchema.TaggedEnum({
   ClickedDelete: { id: Schema.Number },
   ClickedKeep: {},
   ClickedConfirmDelete: { id: Schema.Number },
-  ChangedMode: { bot: Schema.String, mode: Schema.String },
-  ToggledBotChannel: { bot: Schema.String, id: Schema.Number },
-  ClickedHold: { bot: Schema.String },
-  ClickedRelease: { bot: Schema.String },
 })
 export type AlertsSectionMessage = typeof AlertsSectionMessage.Type
 const M = AlertsSectionMessage
@@ -265,34 +235,17 @@ const draftBody = (draft: Draft, kinds: ReadonlyArray<Kind>) => {
   }
 }
 
-const markOf = (state: string | undefined, down: boolean): MarkKind | null => {
-  if (down) return "error"
-  switch (state) {
-    case "ok":
-      return "running"
-    case "starting":
-      return "starting"
-    case "stopped":
-      return "stopped"
-    case "gone":
-    case "shell":
-    case "deaf":
-      return "working"
-    default:
-      return null
-  }
-}
-
 const kindLabel = (kinds: ReadonlyArray<Kind>, id: string) =>
   kinds.find((one) => one.id === id)?.label ?? id
 
 /**
- * Settings › Alerts: whether lasso alerts when a bot that should be running
- * is down (gone, a bare shell, or not hearing its channel), where the alerts
- * go (lasso's push to the admin's devices, built in, and the channels:
- * webhooks, Slack or Mattermost, Discord, and a heartbeat per bot that a
- * monitor such as Monicron watches), each bot's choice and hold, and what
- * was sent. Read again every ten seconds.
+ * Settings › Notifications, bot alerts: whether lasso alerts when a bot that
+ * should be running is down (gone, a bare shell, or not hearing its channel),
+ * where the alerts go by default (lasso's push to the admin's devices, built
+ * in, and the channels: webhooks, Slack or Mattermost, Discord, and a
+ * heartbeat per bot that a monitor such as Monicron watches), and what was
+ * sent. Each bot's own choice and its hold are on its page (bot/Alerts.ts).
+ * Read again every ten seconds.
  */
 export const AlertsSection = Html.component({
   name: "AlertsSection",
@@ -501,49 +454,6 @@ export const AlertsSection = Html.component({
       $.evolve({ confirming: null }).run(
         send("DELETE", `/api/alerts/channels/${id}`, undefined, "Channel deleted"),
       ),
-    ChangedMode: ($, { bot, mode }) => {
-      const row = $.model.data?.bots.find((one) => one.bot === bot)
-      const channels = row?.alerts.channels ?? []
-      return $.run(
-        send(
-          "PUT",
-          `/api/bots/${encodeURIComponent(bot)}/alerts`,
-          { mode, ...(mode === "custom" ? { channels } : {}) },
-          `${bot}'s alerts: ${mode}`,
-        ),
-      )
-    },
-    ToggledBotChannel: ($, { bot, id }) => {
-      const row = $.model.data?.bots.find((one) => one.bot === bot)
-      const now = row?.alerts.channels ?? []
-      const channels = now.includes(id) ? now.filter((one) => one !== id) : [...now, id]
-      return $.run(
-        send(
-          "PUT",
-          `/api/bots/${encodeURIComponent(bot)}/alerts`,
-          { mode: "custom", channels },
-          `${bot}'s channels saved`,
-        ),
-      )
-    },
-    ClickedHold: ($, { bot }) =>
-      $.run(
-        send(
-          "POST",
-          `/api/bots/${encodeURIComponent(bot)}/hold`,
-          { reason: "held in Settings" },
-          `${bot} is held`,
-        ),
-      ),
-    ClickedRelease: ($, { bot }) =>
-      $.run(
-        send(
-          "DELETE",
-          `/api/bots/${encodeURIComponent(bot)}/hold`,
-          undefined,
-          `${bot} is released`,
-        ),
-      ),
   },
   subscriptions: () => [
     Subscription.make("refresh", "10 seconds", (every) =>
@@ -606,7 +516,7 @@ export const AlertsSection = Html.component({
       Switch(h, {
         on: s.push,
         label: "Push to your devices",
-        hint: "Built in: lasso's own notification to the devices you turned on in Notifications. A bot that is down is also a card in the Inbox until it is back.",
+        hint: "Built in: lasso's own notification to the devices you turned on below. A bot that is down is also a card in the Inbox until it is back.",
         message: M.ToggledPush(),
       }),
       s.push &&
@@ -639,7 +549,7 @@ export const AlertsSection = Html.component({
                       }),
                     ),
                   ),
-              Hint(h, "Where every bot's alerts go unless its own choice below says otherwise."),
+              Hint(h, "Where every bot's alerts go unless its own Alerts tab says otherwise."),
             ),
             num(
               "down_after",
@@ -842,110 +752,6 @@ export const AlertsSection = Html.component({
         ),
     )
 
-    const holdWords = (row: BotRow) =>
-      row.hold.held
-        ? `Held${row.hold.until ? ` until ${new Date(row.hold.until).toLocaleString()}` : ""}${row.hold.reason ? `: ${row.hold.reason}` : ""}`
-        : ""
-
-    const bots = Panel(
-      h,
-      {
-        title: "Bots",
-        description:
-          "Each bot's health as lasso last judged it, where its alerts go, and its hold.",
-        hook: "alerts-bots",
-      },
-      data.bots.length === 0
-        ? Empty(h, "No bots.")
-        : Table(h, {
-            hook: "alert-bots",
-            label: "Bot health",
-            rowHeader: true,
-            stack: true,
-            columns: [
-              { label: "Bot" },
-              { label: "Health", wrap: true },
-              { label: "Alerts go to", wrap: true },
-              { label: "Hold", wrap: true },
-            ],
-            rows: data.bots.map((row) => {
-              const state = row.health?.state
-              const mark = markOf(state, row.alert.down)
-              return {
-                key: row.bot,
-                cells: [
-                  h.span.class("font-mono text-13 text-strong").children(row.bot),
-                  h.div
-                    .class("flex flex-col gap-1")
-                    .attr("data-state", state ?? "")
-                    .children(
-                      State(
-                        h,
-                        mark,
-                        row.alert.down ? `Down: ${state}` : (state ?? "not judged yet"),
-                      ),
-                      row.health?.reason
-                        ? h.span.class("text-12 text-muted").children(row.health.reason)
-                        : false,
-                    ),
-                  h.div.class("flex flex-col gap-2").children(
-                    h.select
-                      .class(fieldClass("max-w-40"))
-                      .attr("aria-label", `Where ${row.bot}'s alerts go`)
-                      .value(row.mode)
-                      .on("change", ({ value }) => M.ChangedMode({ bot: row.bot, mode: value }))
-                      .children(
-                        h.option.key("inherit").attr("value", "inherit").children("The defaults"),
-                        h.option.key("custom").attr("value", "custom").children("Chosen channels"),
-                        h.option.key("off").attr("value", "off").children("Nowhere"),
-                      ),
-                    row.mode === "custom" &&
-                      (routable.length === 0
-                        ? h.span.class("text-12 text-muted").children("No channels to choose.")
-                        : h.div.class("flex flex-col gap-1").children(
-                            routable.map((c) =>
-                              Switch(h, {
-                                on: (row.alerts.channels ?? []).includes(c.id),
-                                label: c.name,
-                                message: M.ToggledBotChannel({ bot: row.bot, id: c.id }),
-                              }),
-                            ),
-                          )),
-                    data.channels
-                      .filter((c) => c.kind === "heartbeat" && c.config.bot === row.bot)
-                      .map((c) =>
-                        h.span
-                          .key(`hb${c.id}`)
-                          .class("text-12 text-muted")
-                          .children(`Heartbeat: ${c.name}`),
-                      ),
-                  ),
-                  h.div.class("flex flex-col items-start gap-1").children(
-                    row.hold.held
-                      ? h.span.class("text-12 text-ink").children(holdWords(row))
-                      : false,
-                    row.hold.held
-                      ? Button(h, {
-                          kind: "link",
-                          label: "Release",
-                          ariaLabel: `Release ${row.bot}`,
-                        }).on("click", M.ClickedRelease({ bot: row.bot }))
-                      : Button(h, {
-                          kind: "link",
-                          label: "Hold",
-                          ariaLabel: `Hold ${row.bot}`,
-                        }).on("click", M.ClickedHold({ bot: row.bot })),
-                  ),
-                ],
-              }
-            }),
-          }),
-      Hint(
-        h,
-        "A hold is a deliberate outage: lasso does not bring the bot back and its being gone alerts nobody, but a bot that is up and deaf still alerts. hold_bot can hold for minutes or until a time.",
-      ),
-    )
-
     const recent = Panel(
       h,
       { title: "Recent alerts", hook: "alerts-deliveries" },
@@ -976,6 +782,6 @@ export const AlertsSection = Html.component({
             })),
           }),
     )
-    return PanelStack(h, defaults, channels, bots, recent)
+    return PanelStack(h, defaults, channels, recent)
   },
 })

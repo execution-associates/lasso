@@ -13,6 +13,7 @@ import { BrowsersSection } from "./BrowsersSection.ts"
 import { MachinesSection } from "./MachinesSection.ts"
 import { ModelsSection } from "./ModelsSection.ts"
 import { NotificationsSection } from "./NotificationsSection.ts"
+import { TestNotificationsPanel } from "./TestNotificationsPanel.ts"
 import { KeysButton } from "../shell/Rail.ts"
 import { AgentsSection } from "./AgentsSection.ts"
 import { CalendarPanel } from "./CalendarPanel.ts"
@@ -24,7 +25,6 @@ const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: st
   { id: "agents", label: "Agents" },
   { id: "machines", label: "Machines" },
   { id: "browsers", label: "Browsers" },
-  { id: "alerts", label: "Alerts" },
   { id: "notifications", label: "Notifications" },
   { id: "calendar", label: "Calendar" },
   { id: "server", label: "Server" },
@@ -78,15 +78,18 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
         props: { bots: world.bots.map((bot) => bot.name) },
         onEmit,
       })
+    // Alerts is Notifications' old name: its links are redirected (App.ts), and land here meanwhile.
     case "alerts":
-      // Bot liveness, then the daily Claude Code updates that restart bots on purpose.
+    case "notifications":
+      // A test through every path first, then the devices, bot alerts and their
+      // channels, then the daily Claude Code updates that restart bots on purpose.
       return PanelStack(
         h,
+        TestNotificationsPanel(h, { props: {}, onEmit }),
+        NotificationsSection(h, { props: { now: model.now }, onEmit }),
         AlertsSection(h, { props: {}, onEmit }),
         ClaudeUpdatesPanel(h, { props: {}, onEmit }),
       )
-    case "notifications":
-      return NotificationsSection(h, { props: { now: model.now }, onEmit })
     case "calendar":
       return CalendarPanel(h, { props: { now: model.now }, onEmit })
     case "server":
@@ -105,9 +108,10 @@ export const SettingsTabs = <M>(
   section: SettingsSection,
   go: (section: SettingsSection) => M,
 ) => {
+  const open = section === "alerts" ? "notifications" : section
   const at = Math.max(
     0,
-    sections.findIndex((one) => one.id === section),
+    sections.findIndex((one) => one.id === open),
   )
   const step = (key: string): M | undefined => {
     const to =
@@ -132,7 +136,7 @@ export const SettingsTabs = <M>(
         .attr("aria-label", "Settings sections")
         .children(
           sections.map((one) => {
-            const on = one.id === section
+            const on = one.id === open
             return h.a
               .key(one.id)
               .class(

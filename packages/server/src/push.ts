@@ -35,7 +35,7 @@ export const defaultKinds: Kinds = {
   agent_permission: true,
   bot_ask: true,
   // A bot down when it should be running, and back (alerts.ts, which pushes
-  // a recovery only when Settings › Alerts says so).
+  // a recovery only when Settings › Notifications says so).
   bot_down: true,
   bot_recovered: true,
   agent_notify: true,
