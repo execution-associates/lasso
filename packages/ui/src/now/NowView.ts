@@ -42,7 +42,6 @@ import { List, Row } from "../ui/Row.ts"
 
 import { panelClass } from "../ui/Panel.ts"
 import { Kicker } from "../ui/Kicker.ts"
-import { BotGrid } from "./BotGrid.ts"
 import { CardStrip, waitingKey } from "./Cards.ts"
 import { MeetingLine, shownMeeting } from "./Meeting.ts"
 
@@ -402,8 +401,7 @@ const Cards = (
  * Home: a row with the next meeting (with a calendar set up; else a sentence
  * counting what needs the person), the cards that need the person (oldest
  * first), then the open threads with the bots, what is
- * working, the bots, what finished a
- * turn since they looked, what is quiet, and what is done: agents marked done
+ * working, what finished a turn since they looked, what is quiet, and what is done: agents marked done
  * and asks settled lately, each with the way to bring it back. j/k move between cards, the digits and y/n
  * answer the focused one.
  */
@@ -498,14 +496,13 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
           ],
           rows: threads.shown.map((thread) => ThreadLine(h, model, thread)),
         }),
-      // What is working now, then the bots, then what is done and quiet.
+      // What is working now, then what is done and quiet.
       busy.length > 0 &&
         ListPanel(h, {
           label: "Working",
           count: busy.length,
           rows: busy.map((terminal) => Line(h, model, terminal, false)),
         }),
-      BotGrid(h, model),
       done.length > 0 &&
         ListPanel(h, {
           label: "Finished since you looked",

@@ -251,6 +251,17 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("⌘U goes to Now from another page, closing the Inbox", () =>
+    Effect.gen(function* () {
+      const s = yield* story(botRoute("kit", "threads"))
+      s.send(AppMessage.OpenedInbox())
+      assert.strictEqual(s.model.inbox, true)
+      s.send(AppMessage.PressedNowKey())
+      assert.strictEqual(s.model.inbox, false)
+      assert.strictEqual(follow(s), "/now")
+    }),
+  )
+
   it.effect("x drops the focused ask; the notice's Undo, or ⌘Z, brings it back", () =>
     Effect.gen(function* () {
       const s = yield* story()

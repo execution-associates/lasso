@@ -17,7 +17,7 @@ describe("the shortcuts' search", () => {
 
   it("finds a shortcut by its keys spelled out", () => {
     expect(keysOf("cmd shift j")).toEqual(["⌘⇧J"])
-    expect(keysOf("option j")).toEqual(["Alt J"])
+    expect(keysOf("command j inbox")).toEqual(["⌘J"])
   })
 
   it("drops a group with nothing left, and finds nothing for nonsense", () => {

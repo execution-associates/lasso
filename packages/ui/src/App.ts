@@ -2022,6 +2022,10 @@ export const App = Html.component({
       }
       case "ClosedInbox":
         return $.set({ ...model, inbox: false, inboxFilter: inboxFilterOf(model) })
+      case "PressedNowKey":
+        return $.set({ ...model, inbox: false, inboxFilter: inboxFilterOf(model) }).run(
+          go(nowRoute),
+        )
       // A label or an asker picked twice shows everything again; picking one opens the Inbox on it.
       case "FilteredInbox": {
         const before = model.inboxFilter
@@ -3610,6 +3614,23 @@ export const App = Html.component({
         whileTyping: true,
         message: AppMessage.PressedAgentView(),
       },
+      // ⌘J is the Inbox: it opens on what needs you, and steps through it while open.
+      // ⌘U is Now. A terminal never takes a ⌘ key, so both work from one too.
+      {
+        key: "j",
+        mod: true,
+        shift: false,
+        whileTyping: true,
+        whileModal: true,
+        message: model.inbox ? AppMessage.MovedInbox({ by: 1 }) : AppMessage.OpenedInbox(),
+      },
+      {
+        key: "u",
+        mod: true,
+        whileTyping: true,
+        whileModal: true,
+        message: AppMessage.PressedNowKey(),
+      },
       // ⌘\ shows or hides the right sidebar, as in today's lasso.
       { key: "\\", mod: true, whileTyping: true, message: AppMessage.ToggledSidebar() },
       {
@@ -3658,19 +3679,6 @@ export const App = Html.component({
           ]
         : []),
     ]),
-    // In the capture phase, so the key works while a terminal has focus.
-    // Matched by position: Alt changes what a key types on a Mac.
-    HtmlSubscription.onDocument(
-      "keydown",
-      ({ alt, code, ctrl, meta, repeat }) =>
-        // ⌥J is the inbox: it opens on what needs you, and steps through it while open.
-        alt && !ctrl && !meta && !repeat && code === "KeyJ"
-          ? model.inbox
-            ? AppMessage.MovedInbox({ by: 1 })
-            : AppMessage.OpenedInbox()
-          : undefined,
-      { capture: true, preventDefault: true },
-    ),
     // A pinned row pressed for a drag ends wherever the pointer is let go.
     model.pinDrag !== null &&
       HtmlSubscription.onDocument("pointerup", () => AppMessage.ReleasedPinDrag()),

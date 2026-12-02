@@ -97,7 +97,7 @@ export const focusedAsks = (model: AppModel): number => {
  * The Inbox's door, in the main view's foot beside the right sidebar's toggle.
  * What waits in all is Now's count; this says whether the agent or bot on
  * screen has asks open: then its icon is the accent, heavier (app.css,
- * `.inbox-full`), and the Inbox opens on them. Hovering it says ⌥J opens the
+ * `.inbox-full`), and the Inbox opens on them. Hovering it says ⌘J opens the
  * Inbox too.
  */
 export const InboxButton = (
@@ -123,14 +123,14 @@ export const InboxButton = (
         .attr("type", "button")
         .attr(
           "aria-label",
-          `${asks === 0 ? "Inbox" : `Inbox: ${asks} ${asks === 1 ? "ask" : "asks"} from this one`} · ⌥J`,
+          `${asks === 0 ? "Inbox" : `Inbox: ${asks} ${asks === 1 ? "ask" : "asks"} from this one`} · ⌘J`,
         )
-        .attr("aria-keyshortcuts", "Alt+J")
+        .attr("aria-keyshortcuts", "Meta+J Control+J")
         .on("click", AppMessage.OpenedInbox())
         .children(Icon(h, "inbox")),
     content: [
       asks > 0 ? `Inbox, ${asks} ${asks === 1 ? "ask" : "asks"} here · ` : "Inbox · ",
-      h.kbd.children("⌥J"),
+      h.kbd.children("⌘J"),
     ],
   })
 
