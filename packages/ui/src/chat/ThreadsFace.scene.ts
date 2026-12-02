@@ -29,6 +29,7 @@ const props = {
   tab: "threads" as const,
   folder: "/home/you/bots/eba",
   machine: null,
+  file: null,
   running: true,
   now: epoch + 3 * 3600_000,
 }

@@ -2628,12 +2628,17 @@ export const App = Html.component({
       }
       case "SavedSidebar":
         return $.set({ ...model, sidebarSaving: false })
-      // An agent's open_file: that agent's own sidebar opens on Files with the file,
-      // whatever page is on screen; no other agent's sidebar moves. Away from its
+      // An agent's or a bot's open_file: its own sidebar opens on Files with the file,
+      // whatever page is on screen; no other page's sidebar moves. Away from its
       // page a notice offers to go there (the page is never taken away).
       case "AskedOpenFile": {
         const place = placeOf(model.route)
-        const here = place.kind === "agent" ? agentById(world, place.id) : undefined
+        const here =
+          place.kind === "agent"
+            ? agentById(world, place.id)
+            : place.kind === "bot"
+              ? terminalOfBot(world.terminals, place.name)
+              : undefined
         const from =
           message.terminal === null
             ? undefined
@@ -2650,7 +2655,9 @@ export const App = Html.component({
         if (owner === undefined) {
           return $.set(notice(model, `An agent opened ${name}`, { open: null }))
         }
-        const page = idOf(owner)
+        // A bot's page is its name's (`bot:<name>`), and it is reached by its route.
+        const bot = botOf(owner)
+        const page = bot === null ? idOf(owner) : botPage(bot)
         const change = {
           open: true,
           tab: "files" as const,
@@ -2660,9 +2667,11 @@ export const App = Html.component({
         const save = savePageSidebar(page, change)
         return here !== undefined && here.address === owner.address
           ? $.set({ ...opened, sidebarPhone: model.narrow ? true : model.sidebarPhone }).run(save)
-          : $.set(notice(opened, `${titleOf(from ?? owner)} opened ${name}`, { open: page })).run(
-              save,
-            )
+          : $.set(
+              notice(opened, `${bot ?? titleOf(from ?? owner)} opened ${name}`, {
+                open: owner.address,
+              }),
+            ).run(save)
       }
       case "SavedAgentView": {
         const { [message.id]: _, ...rest } = model.agentViewSaving
@@ -3856,6 +3865,7 @@ export const App = Html.component({
               sidebarWidth: model.sidebar.width,
               sidebarDrag: model.sidebarDrag,
               sidebarTab: botTabOf(model, botPage(bot.name)),
+              sidebarFile: model.sidebars[botPage(bot.name)]?.file ?? null,
               now: model.now,
               profiles: Object.keys(world.models?.profiles ?? {}),
               split: botTerminal
@@ -3899,6 +3909,8 @@ export const App = Html.component({
                           : AppMessage.NudgedSidebar({ by: value }),
               SettledAsk: ({ ask }) => AppMessage.SettledAsk({ ask }),
               OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }),
+              ShowedFile: ({ path }) =>
+                AppMessage.ShowedSidebarFile({ id: botPage(bot.name), path }),
               ChangedBot: () => AppMessage.ChangedBot(),
               Noticed: ({ text }) => AppMessage.Noticed({ text }),
               ChangedPicture: () => AppMessage.ChangedPicture({ bot: bot.name }),
@@ -3993,7 +4005,14 @@ export const App = Html.component({
                           openTerminal !== undefined &&
                             h.a
                               .class(noticeActionClass)
-                              .attr("href", AppRoute.print(agentRoute(idOf(openTerminal))))
+                              .attr(
+                                "href",
+                                AppRoute.print(
+                                  botOf(openTerminal) === null
+                                    ? agentRoute(idOf(openTerminal))
+                                    : botRoute(botOf(openTerminal) ?? "", "threads"),
+                                ),
+                              )
                               .children("Open"),
                           (model.notice.reopen !== undefined ||
                             model.notice.undo.some((id) => model.held[String(id)] !== undefined)) &&
