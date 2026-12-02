@@ -5,7 +5,7 @@
 //
 // - A lasso on this machine: the address lasso gave the session it started
 //   (LASSO_URL), else lasso's loopback, asked once at session start. Such a
-//   session has the asks' tools, /asks, mark_done, close_self, open_file and the pane mirror.
+//   session has the asks' tools, /asks, archive_self, delete_self, open_file and the pane mirror.
 // - Anywhere else: the person's lasso connector (`claude.ai lasso`), called with
 //   the engine's own connection when a dialog comes up, and never before. Such
 //   a session's dialogs are asks in lasso's Inbox; its tools are the connector's.
@@ -655,22 +655,22 @@ async function onStop($: EngineInterface, e: any, next: any) {
 
 // ---- a lasso agent's own tools (a lasso on this machine)
 
-// mark_done and close_self: the agent ends itself. mark_done is lasso's Mark done
-// (park_agent): the agent goes to the top of Done, to be resumed. close_self is
-// close_agent: it is removed for good. They are added to the session's own
+// archive_self and delete_self: the agent ends itself. archive_self is lasso's Archive
+// (archive_agent): the agent goes to the top of Done, to be resumed. delete_self is
+// delete_agent: it is removed for good. They are added to the session's own
 // tools (tool.list), not as mcp__lasso__*: a person's MCP server named lasso
 // hides a plugin's mcp__lasso__ tools.
-const MARK_DONE = {
-  name: "mark_done",
+const ARCHIVE_SELF = {
+  name: "archive_self",
   description:
-    "Mark yourself done. Use it whenever the person says you are done or tells you to finish, stop, close, end or mark yourself done, in whatever words, and when your instructions say to close yourself. Lasso ends your terminal and puts you at the top of Done in its sidebar, where the person can resume this conversation; your folder is kept. Write your last reply first: nothing after this call runs.",
+    "Archive yourself: lasso ends your terminal and puts you at the top of Done in its sidebar, where the person can resume this conversation; your folder and worktree are kept. Use it whenever the person says you are done or tells you to finish, stop, close, end or archive yourself, in whatever words, and when your instructions say to archive yourself. Write your last reply first: nothing after this call runs.",
   inputSchema: { type: "object", properties: {} },
 }
 
-const CLOSE_SELF = {
-  name: "close_self",
+const DELETE_SELF = {
+  name: "delete_self",
   description:
-    'Remove yourself for good: lasso ends your session and removes your terminal, as close_agent does, and you do not appear in Done (your worktree is removed only when it holds nothing unmerged). Only when a skill or the person asks for close_self by name; for anything else that means you are done, use mark_done. Nothing after this call runs. Without lasso, `hc run --bg --no-parent --rm sh -c \'hc kill "$1"; hc rm "$1"\' sh "$HC_TERMINAL_ID"` in a shell does the same, from a terminal of its own (killing yours ends the shell that runs it).',
+    'Delete yourself for good: lasso ends your session and removes your terminal, as delete_agent does, and you do not appear in Done (your worktree is removed only when it holds nothing unmerged). Only when a skill or the person asks for delete_self by name; for anything else that means you are done, use archive_self. Nothing after this call runs. Without lasso, `hc run --bg --no-parent --rm sh -c \'hc kill "$1"; hc rm "$1"\' sh "$HC_TERMINAL_ID"` in a shell does the same, from a terminal of its own (killing yours ends the shell that runs it).',
   inputSchema: { type: "object", properties: {} },
 }
 
@@ -683,12 +683,12 @@ async function onToolList(_$: EngineInterface, e: any, next: any) {
   }
   if (!local || listed?.value === undefined) return listed
   const names = new Set(listed.value.map((one: { name: string }) => one.name))
-  const own = [MARK_DONE, CLOSE_SELF, ...ASK_TOOLS].filter((one) => !names.has(one.name))
+  const own = [ARCHIVE_SELF, DELETE_SELF, ...ASK_TOOLS].filter((one) => !names.has(one.name))
   if (own.length === 0) return listed
   return { value: [...listed.value, ...own.map((one) => ({ ...one, mcp: false }))] }
 }
 
-async function onCloseSelf($: EngineInterface) {
+async function onDeleteSelf($: EngineInterface) {
   const terminal = await ownTerminal($)
   if (!terminal) {
     return { deny: "no $HC_TERMINAL_ID here: this session is not in a herdr-core terminal" }
@@ -702,16 +702,16 @@ async function onCloseSelf($: EngineInterface) {
     })
     if (r.status < 200 || r.status > 299) {
       return {
-        deny: `lasso did not close ${terminal}: ${r.text || `status ${r.status}`}. ${BY_HAND}`,
+        deny: `lasso did not delete ${terminal}: ${r.text || `status ${r.status}`}. ${BY_HAND}`,
       }
     }
-    return { result: r.text || `Closed ${terminal}.` }
+    return { result: r.text || `Deleted ${terminal}.` }
   } catch (err) {
     return { deny: `lasso did not answer (${message(err)}). ${BY_HAND}` }
   }
 }
 
-async function onMarkDone($: EngineInterface) {
+async function onArchiveSelf($: EngineInterface) {
   const terminal = await ownTerminal($)
   if (!terminal) {
     return { deny: "no $HC_TERMINAL_ID here: this session is not in a herdr-core terminal" }
@@ -724,9 +724,9 @@ async function onMarkDone($: EngineInterface) {
       body: JSON.stringify({ agent: terminal, self: true }),
     })
     if (r.status < 200 || r.status > 299) {
-      return { deny: `lasso did not mark ${terminal} done: ${r.text || `status ${r.status}`}` }
+      return { deny: `lasso did not archive ${terminal}: ${r.text || `status ${r.status}`}` }
     }
-    return { result: `Marked ${terminal} done.` }
+    return { result: `Archived ${terminal}.` }
   } catch (err) {
     return { deny: `lasso did not answer (${message(err)})` }
   }
@@ -894,8 +894,8 @@ export const register: Register = (on) => {
   on("ui.close", onPaneClose)
   on("tool.run", { tool: "mcp__lasso__open_file" }, onOpenFile)
   on("tool.list", onToolList)
-  on("tool.run", { tool: /^mark_done$/ }, onMarkDone)
-  on("tool.run", { tool: /^close_self$/ }, onCloseSelf)
+  on("tool.run", { tool: /^archive_self$/ }, onArchiveSelf)
+  on("tool.run", { tool: /^delete_self$/ }, onDeleteSelf)
   on("tool.run", { tool: /^(ask_user|get_ask|withdraw_ask|list_my_asks)$/ }, onAskTool)
   // A guard that fails is skipped and the dialog goes on in the terminal alone.
   on("tool.call", { tool: "AskUserQuestion" }, onAskUserQuestion)

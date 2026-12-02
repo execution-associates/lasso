@@ -711,7 +711,7 @@ describe("the app", () => {
         }),
       )
       s.send(AppMessage.ClickedParkAllQuiet())
-      assert.strictEqual(s.model.notice?.text, "Marked 2 agents done. Resume them from Done.")
+      assert.strictEqual(s.model.notice?.text, "Archived 2 agents. Resume them from Done.")
       const holds = s.pending.filter((run) => run.command.name === Hold.name)
       assert.strictEqual(holds.length, 2)
       for (const run of holds)
@@ -1050,6 +1050,7 @@ describe("the app", () => {
         effort: "",
         preset: "",
         planMode: false,
+        archiveWhenFinished: false,
         autoTitle: null,
         named: false,
         extraArgs: "",
@@ -1146,6 +1147,7 @@ describe("the app", () => {
             effort: "",
             preset: "",
             planMode: false,
+            archiveWhenFinished: false,
             autoTitle: null,
             named: true,
             extraArgs: "",
@@ -1271,7 +1273,7 @@ describe("the app", () => {
       assert.deepInclude(items[0], { label: "t1", group: "Needs you", mark: "needs-you" })
       assert.include(labels, "Docs")
       assert.include(labels, "Appearance: themes and texture")
-      assert.include(labels, "Mark all quiet agents done")
+      assert.include(labels, "Archive all quiet agents")
     }),
   )
 

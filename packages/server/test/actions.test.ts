@@ -167,7 +167,7 @@ test("every action is a tool, and every name is one tool", () => {
     "send_agent",
     "read_agent",
     "wait_agent",
-    "close_agent",
+    "delete_agent",
   ]) {
     expect(names).toContain(name)
   }
@@ -229,7 +229,7 @@ test("a bot's tools are the agent tools, itself, and only its granted browsers",
   expect(tools.map((one) => one.name).toSorted()).toEqual(
     [
       "browser_address",
-      "close_agent",
+      "delete_agent",
       "create_agent",
       "get_bot",
       "list_agents",
@@ -531,6 +531,38 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
   expect(
     (await tool("create_agent", { project: "lasso", prompt: "x", advisor: true })).text,
   ).toContain("omp's")
+  // Archive when finished: told so in its system prompt, and marked so a resume tells it again.
+  const archiving = await tool("create_agent", {
+    project: "lasso",
+    prompt: "tidy",
+    checkout: "none",
+    archive_when_finished: true,
+  })
+  expect(archiving.error).toBeFalsy()
+  expect(runs.at(-1)?.argv.slice(0, 2)).toEqual(["claude", "--append-system-prompt"])
+  expect(runs.at(-1)?.argv[2]).toContain("call archive_self")
+  expect(runs.at(-1)?.argv.at(-1)).toBe("tidy")
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.archive-when-finished": "1" })
+  expect(
+    (
+      await tool("create_agent", {
+        project: "lasso",
+        prompt: "x",
+        harness: "omp",
+        archiveWhenFinished: true,
+      })
+    ).text,
+  ).toContain("claude's")
+  expect(
+    (
+      await tool("create_agent", {
+        cwd: "/srv/x",
+        prompt: "x",
+        machine: "elsewhere",
+        archiveWhenFinished: true,
+      })
+    ).text,
+  ).toContain("this machine")
   // The harnesses, omp's models from this machine's config or the fallback list.
   const listed = (await tool("list_harnesses")).json() as {
     harnesses: Array<{ id: string; models: Array<string>; effortLevels: Array<string> }>
@@ -1131,11 +1163,11 @@ test("agents are found as a person names them, by today's lasso's argument names
   const listed = (await tool("list_agents")).json() as Array<{ address: string; kind: string }>
   expect(listed.find((one) => one.address === "t4")?.kind).toBe("agent")
   expect((await tool("list_agents", { host: "macmini" })).json().length).toBe(1)
-  expect((await tool("close_agent", { agent_id: "hcprobe" })).json()).toMatchObject({
+  expect((await tool("delete_agent", { agent_id: "hcprobe" })).json()).toMatchObject({
     closed: "t4",
   })
   expect(calls).toContain('terminal.kill {"terminal":"t4"}')
-  expect((await tool("close_agent", { to: "nothing like this" })).error).toBe(true)
+  expect((await tool("delete_agent", { to: "nothing like this" })).error).toBe(true)
 })
 
 test("closing a shell herdr-core removes as it dies is a close, not a 502", async () => {
@@ -1164,7 +1196,7 @@ test("an agent marks itself done mid-turn; another agent at work waits until it 
   terminals.push(
     terminal("t2", { title: "Stalwart upgrade", status: { state: "working", msg: null } as any }),
   )
-  // The person's Mark done on an agent still at work is refused, as before.
+  // The person's Archive on an agent still at work is refused, as before.
   expect((await http("POST", "terminals/park", { terminal: "t2" })).status).toBe(409)
   expect(deps.parked.list()).toEqual([])
   // The agent itself is always mid-turn when it asks: it goes to Done.

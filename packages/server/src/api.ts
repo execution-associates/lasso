@@ -2,8 +2,8 @@
 // their environments and MCP servers, machines, projects, models and
 // providers. Each is an `/api` route and an MCP tool of the same name
 // (`actions.ts`). The tools agents had before (list_agents, create_agent,
-// send_agent, read_agent, wait_agent, close_agent, list_projects) keep their
-// names and arguments.
+// send_agent, read_agent, wait_agent, list_projects) keep their names and
+// arguments.
 import type { Database } from "bun:sqlite"
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
@@ -69,6 +69,7 @@ import {
 import { ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
 import type { Session } from "./transcript.ts"
 import { conversationOf, Namer, NamingError, NamingFailed, namingActions } from "./naming.ts"
+import { archiveLabel, withArchiveNote } from "./parked.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
 import { botOfPin, botPin, Pins } from "./pins.ts"
 import { ProfileError, profileEnv, Profiles } from "./profiles.ts"
@@ -630,6 +631,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           }),
         ),
         advisor: optional(S.Boolean.annotate({ description: "omp only: run with --advisor." })),
+        archiveWhenFinished: optional(
+          S.Boolean.annotate({
+            description:
+              "claude on this machine only: tell it to archive itself (archive_self) once its task is done and nothing waits on the person. It goes to Done, resumable, and keeps the instruction when resumed.",
+          }),
+        ),
         preset: optional(
           S.String.annotate({
             description:
@@ -668,6 +675,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         branch_name: "branch",
         base_branch: "base",
         plan_mode: "planMode",
+        archive_when_finished: "archiveWhenFinished",
         extra_args: "extraArgs",
         auto_title: "autoTitle",
         model_preset: "preset",
@@ -690,6 +698,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           throw new ActionError("no such omp model preset")
         }
         if (sdk && args.planMode) throw new ActionError("planMode is claude's and omp's")
+        // archive_self is the lasso mod's, which only Claude Code agents on this machine run.
+        const archive = args.archiveWhenFinished === true
+        if (archive && (omp || sdk)) throw new ActionError("archiveWhenFinished is claude's")
+        if (archive && machineArg(given.machine) !== null) {
+          throw new ActionError("archiveWhenFinished is for an agent on this machine")
+        }
         let extra: ReadonlyArray<string> = []
         try {
           extra = splitArgs(args.extraArgs ?? "")
@@ -829,6 +843,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           labels["lasso.browser"] = handed.fallback
         }
         if (preset !== "") labels["lasso.preset"] = preset
+        if (archive) {
+          withArchiveNote(claude)
+          labels[archiveLabel] = "1"
+        }
         /**
          * omp's plan mode and model preset ride one config overlay merged for this
          * run alone, written on the agent's machine. The preset resolves in its
@@ -1352,9 +1370,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
     action({
-      name: "close_agent",
+      name: "delete_agent",
       description:
-        "End an agent and remove it for good: it does not go to Done and lasso cannot resume it. Its worktree is removed only when it holds no uncommitted change and no commit the main line lacks; otherwise it stays and the answer says what it still holds. To mark an agent done, use park_agent instead.",
+        "Delete an agent for good: its terminal ends, it does not go to Done and lasso cannot resume it. Its worktree is removed only when it holds no uncommitted change and no commit the main line lacks; otherwise it stays and the answer says what it still holds. To keep it resumable, use archive_agent instead.",
       method: "POST",
       path: "terminals/close",
       input: S.Struct({ ...agentArg, ...machineField }),
@@ -1515,9 +1533,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
 
     // ---- parked agents ----------------------------------------------------------
     action({
-      name: "park_agent",
+      name: "archive_agent",
       description:
-        "Mark an agent done, as lasso's Mark done does: its terminal ends, it goes to the top of Done in lasso's sidebar, and its conversation stays in its folder to be resumed from there (resume_parked). This is what marking an agent done, or telling it it is done, means. An agent marking itself done passes its own $HC_TERMINAL_ID as agent and self: true.",
+        "Archive an agent, as lasso's Archive does: its terminal ends, it goes to the top of Done in lasso's sidebar, and its conversation stays in its folder to be resumed from there (resume_archived). This is what marking an agent done, or telling it it is done, means. An agent archiving itself passes its own $HC_TERMINAL_ID as agent and self: true.",
       method: "POST",
       path: "terminals/park",
       input: S.Struct({
@@ -1525,7 +1543,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         self: optional(
           S.Boolean.annotate({
             description:
-              "true when the agent marks itself done: it is mid-turn, so it is parked though it is working.",
+              "true when the agent archives itself: it is mid-turn, so it is archived though it is working.",
           }),
         ),
       }),
@@ -1534,13 +1552,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const found = terminal(agent)
         if (!found?.live) throw new ActionError("no such terminal", 404)
         if (attention(found) === "working" && self !== true) {
-          throw new ActionError("it is working; park it when it stops", 409)
+          throw new ActionError("it is working; archive it when it stops", 409)
         }
         const session = await deps.terminals.transcripts
           .session(found.address)
           .catch(() => undefined)
         const parked = deps.parked.park(found, session)
-        if (!parked) throw new ActionError("only an agent lasso started can be parked")
+        if (!parked) throw new ActionError("only an agent lasso started can be archived")
         try {
           await call("terminal.kill", { terminal: found.address })
           await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
@@ -1605,15 +1623,17 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           machine,
         )
         Object.assign(env, claudeTheme?.shellEnv(themed) ?? {})
+        const argv = [
+          "claude",
+          ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
+          ...(labels["lasso.effort"] ? ["--effort", labels["lasso.effort"]] : []),
+          ...themed,
+          ...(session ? ["--resume", session.id] : ["--continue"]),
+          ...handed.claude,
+        ]
+        if (labels[archiveLabel] === "1") withArchiveNote(argv)
         const ran = await deps.runProgram({
-          argv: [
-            "claude",
-            ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
-            ...(labels["lasso.effort"] ? ["--effort", labels["lasso.effort"]] : []),
-            ...themed,
-            ...(session ? ["--resume", session.id] : ["--continue"]),
-            ...handed.claude,
-          ],
+          argv,
           cwd: found.cwd,
           labels,
           stay: true,
@@ -1626,16 +1646,16 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
     action({
-      name: "list_parked",
-      description: "The parked agents, newest first.",
+      name: "list_archived",
+      description: "The archived agents (Done in lasso's sidebar), newest first.",
       method: "GET",
       path: "parked",
       run: () => ({ parked: deps.parked.list() }),
     }),
     action({
-      name: "resume_parked",
+      name: "resume_archived",
       description:
-        "Bring a parked agent back: its own session (`claude --resume`) in its folder, on its machine. A message, when given, is its first turn. Returns its new terminal.",
+        "Bring an archived agent back: its own session (`claude --resume`) in its folder, on its machine. A message, when given, is its first turn. Returns its new terminal.",
       method: "POST",
       path: "parked/:id/resume",
       input: S.Struct({ id: S.String, message: optional(S.String) }),
@@ -1663,9 +1683,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
     action({
-      name: "read_parked_transcript",
+      name: "read_archived_transcript",
       description:
-        "A parked agent's conversation, as read_transcript reads a running one's: a page of its transcript's records after a cursor. 409 when lasso did not keep its session.",
+        "An archived agent's conversation, as read_transcript reads a running one's: a page of its transcript's records after a cursor. 409 when lasso did not keep its session.",
       method: "GET",
       path: "parked/:id/transcript",
       input: S.Struct({
@@ -1683,8 +1703,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
     action({
-      name: "rename_parked",
-      description: "Give a parked agent another title.",
+      name: "rename_archived",
+      description: "Give an archived agent another title.",
       method: "POST",
       path: "parked/:id/rename",
       input: S.Struct({ id: S.String, title: S.String }),
@@ -1698,9 +1718,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
     action({
-      name: "name_parked",
+      name: "name_archived",
       description:
-        "Have the naming model title a parked agent from its conversation, and give it that title. 409 when lasso did not keep its session.",
+        "Have the naming model title an archived agent from its conversation, and give it that title. 409 when lasso did not keep its session.",
       method: "POST",
       path: "parked/:id/name",
       input: S.Struct({ id: S.String }),
@@ -1713,8 +1733,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
     action({
-      name: "forget_parked",
-      description: "Forget a parked agent. Its folder and conversation stay where they are.",
+      name: "forget_archived",
+      description:
+        "Take an archived agent off Done. Its folder and conversation stay where they are.",
       method: "DELETE",
       path: "parked/:id",
       input: S.Struct({ id: S.String }),

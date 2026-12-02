@@ -307,6 +307,10 @@ export const permissionOf = (terminal: Terminal): string | undefined =>
 export const parkable = (terminal: Terminal): boolean =>
   terminal.live && terminal.labels[kindLabel] === "agent" && attention(terminal) !== "working"
 
+/** How ending it reads: an agent is deleted (Archive keeps one), a shell is closed. */
+export const endLabel = (terminal: Terminal): "Delete" | "Close" =>
+  terminal.labels[kindLabel] === "agent" ? "Delete" : "Close"
+
 /** Whether lasso started the terminal, and so may close it. */
 export const startedByLasso = (terminal: Terminal): boolean => kindLabel in terminal.labels
 

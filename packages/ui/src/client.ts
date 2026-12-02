@@ -319,6 +319,8 @@ export const startAgent = (body: {
   readonly preset?: string
   /** Advanced: plan mode, auto-titling when it differs from Settings', extra flags, attachments. */
   readonly planMode?: boolean
+  /** Tell it to archive itself once its task is done. */
+  readonly archiveWhenFinished?: boolean
   readonly autoTitle?: boolean
   readonly extraArgs?: string
   readonly attachments?: ReadonlyArray<string>

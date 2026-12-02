@@ -62,4 +62,4 @@ From this checkout, now equal to main: `scripts/deploy.sh`. It builds in this ch
 
 ## 6. Release the lock and close
 
-Release the lock and tell anyone queued on it. Report the version, the release URL and the deploy time. Then close yourself (`close_self`), always: a wrap ends the agent. Stay open only when the person said to, in this conversation or a standing instruction.
+Release the lock and tell anyone queued on it. Report the version, the release URL and the deploy time. Then delete yourself (`delete_self`), always: a wrap ends the agent. Stay open only when the person said to, in this conversation or a standing instruction.

@@ -575,6 +575,7 @@ export const StartAgent = Command.make(
       /** omp's model preset; empty for none. */
       preset: Schema.String,
       planMode: Schema.Boolean,
+      archiveWhenFinished: Schema.Boolean,
       autoTitle: Schema.NullOr(Schema.Boolean),
       /** Whether title names it on the server; else it is only shown here and the server names it. */
       named: Schema.Boolean,
@@ -590,6 +591,7 @@ export const StartAgent = Command.make(
     effort,
     preset,
     planMode,
+    archiveWhenFinished,
     autoTitle,
     named,
     extraArgs,
@@ -610,6 +612,7 @@ export const StartAgent = Command.make(
         ...(effort === "" ? {} : { effort }),
         ...(preset === "" ? {} : { preset }),
         ...(planMode ? { planMode } : {}),
+        ...(archiveWhenFinished ? { archiveWhenFinished } : {}),
         ...(autoTitle === null ? {} : { autoTitle }),
         ...(extraArgs === "" ? {} : { extraArgs }),
         ...(attachments.length === 0 ? {} : { attachments }),

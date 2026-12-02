@@ -144,7 +144,7 @@ describe("the app on screen", () => {
         s.expect(Locator.text("One")).toExist()
         s.expect(HtmlLocator.role("heading", { name: "Tea or coffee?" })).toExist()
         s.expect(HtmlLocator.role("region", { name: "Finished since you looked" })).toExist()
-        s.expect(button("Mark all done")).toExist()
+        s.expect(button("Archive all")).toExist()
         s.click(button(/Coffee/)).expectHas(AnswerQuestion)
         assert.deepStrictEqual(
           s.pending.find((run) => run.command.name === AnswerQuestion.name)?.command.args,
@@ -242,10 +242,10 @@ describe("the app on screen", () => {
         // The rail's row has its own ⋯; the header adds none while its icons fit.
         s.expect(HtmlLocator.role("button", { name: "More for Login fix" }))
           .toHaveCount(1)
-          // Archive ends an agent; Close is only on its right click.
+          // Archive ends an agent; Delete is only on its right click.
           .expect(HtmlLocator.role("button", { name: "Archive" }))
           .toExist()
-          .expect(HtmlLocator.role("button", { name: "Close" }))
+          .expect(HtmlLocator.role("button", { name: "Delete" }))
           .toBeAbsent()
           .expect(HtmlLocator.role("button", { name: "Split" }))
           .toExist()
@@ -254,7 +254,7 @@ describe("the app on screen", () => {
           clientY: 20,
         })
         s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "close" }))
-        s.expect(HtmlLocator.role("heading", { name: "Close Login fix?" })).toExist()
+        s.expect(HtmlLocator.role("heading", { name: "Delete Login fix?" })).toExist()
         s.childEmit(Dialog, "confirm", { _tag: "RequestedClose", reason: "escape-key" })
         s.fire(HtmlLocator.role("heading", { name: "Login fix" }), "dblclick").expectMount(
           FocusAndSelect(),

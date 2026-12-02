@@ -130,13 +130,13 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
           .children("Done"),
     ],
     actions: [
-      // Marking it done ends its terminal and keeps its conversation, under Done, to resume.
+      // Archiving it ends its terminal and keeps its conversation, under Done, to resume.
       park &&
         Button(h, {
           kind: "secondary",
-          label: "Done",
+          label: "Archive",
           hook: "line-park",
-          ariaLabel: `Mark ${title} done`,
+          ariaLabel: `Archive ${title}`,
         }).on("click", AppMessage.ClickedPark({ id })),
       MoreButton(h, `More for ${title}`, open, "row-more"),
     ],
@@ -512,7 +512,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
           count: done.length,
           actions: [
             done.some(parkable) &&
-              Button(h, { kind: "quiet", label: "Mark all done" }).on(
+              Button(h, { kind: "quiet", label: "Archive all" }).on(
                 "click",
                 AppMessage.ClickedParkAllDone(),
               ),
@@ -525,7 +525,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
           count: idle.length,
           actions: [
             idle.some(parkable) &&
-              Button(h, { kind: "quiet", label: "Mark all done" }).on(
+              Button(h, { kind: "quiet", label: "Archive all" }).on(
                 "click",
                 AppMessage.ClickedParkAllQuiet(),
               ),
