@@ -211,7 +211,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** The Inbox's carousel opened at one ask (a compact card's question). */
   OpenedInboxAt: { ask: Schema.String },
   ClosedInbox: {},
-  /** ⌥N: Now, closing the Inbox if it is open. */
+  /** ⌘U: Now, closing the Inbox if it is open. */
   PressedNowKey: {},
   /** The Inbox's carousel, or Now's in one column, moved a card (wrapping) or to one. */
   MovedInbox: { by: Schema.Number },

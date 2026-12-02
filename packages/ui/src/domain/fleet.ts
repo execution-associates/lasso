@@ -214,9 +214,14 @@ export const finished = (world: Fleetish, seen: Seen): ReadonlyArray<Terminal> =
 export const working = (world: Fleetish): ReadonlyArray<Terminal> =>
   agents(world).filter((terminal) => attention(terminal) === "working")
 
+/** The rest: agents first, then plain terminals, each in the fleet's order. */
 export const quiet = (world: Fleetish, seen: Seen): ReadonlyArray<Terminal> => {
   const busy = new Set([...asking(world), ...finished(world, seen), ...working(world)])
-  return agents(world).filter((terminal) => !busy.has(terminal))
+  const rest = agents(world).filter((terminal) => !busy.has(terminal))
+  return [
+    ...rest.filter((terminal) => !isTerminal(terminal)),
+    ...rest.filter((terminal) => isTerminal(terminal)),
+  ]
 }
 
 /** One thing that needs the person: an agent's dialog, a bot's ask, a bot that is down. */

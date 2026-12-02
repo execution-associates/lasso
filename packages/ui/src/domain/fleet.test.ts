@@ -66,6 +66,17 @@ describe("what needs the person", () => {
     expect(addresses(quiet(fleet, { t4: 1 }))).toEqual(["t2", "t4"])
   })
 
+  it("lists quiet agents above quiet terminals", () => {
+    const shell = { labels: { "lasso.kind": "terminal" } }
+    const fleet = world(
+      terminal("t1", shell),
+      terminal("t2"),
+      terminal("t3", shell),
+      terminal("t4"),
+    )
+    expect(addresses(quiet(fleet, {}))).toEqual(["t2", "t4", "t1", "t3"])
+  })
+
   it("says which turn looking at a terminal marks, and nothing once it is seen", () => {
     const fleet = [done("t1", 5)]
     expect(unseen(fleet, {}, "t1")).toEqual({ terminal: "t1", turn: 1 })

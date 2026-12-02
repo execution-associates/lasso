@@ -251,7 +251,7 @@ describe("the app", () => {
     }),
   )
 
-  it.effect("⌥N goes to Now from another page, closing the Inbox", () =>
+  it.effect("⌘U goes to Now from another page, closing the Inbox", () =>
     Effect.gen(function* () {
       const s = yield* story(botRoute("kit", "threads"))
       s.send(AppMessage.OpenedInbox())

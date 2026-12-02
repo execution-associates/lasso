@@ -91,7 +91,7 @@ const settledMs = 1000
 const peekHeight = 200
 
 /**
- * Keys the terminal never sees: lasso's own (⌥N, ⌥J, ⌥C), and every ⌘ key,
+ * Keys the terminal never sees: lasso's own (⌥C), and every ⌘ key,
  * which is the browser's (⌘V pastes, ⌘C copies) or lasso's (⌘O, ⌘I, ⌘D).
  * With the kitty keyboard on, xterm would otherwise send a ⌘ key to the
  * program and cancel it, so neither the paste nor the shortcut happened.
@@ -101,11 +101,7 @@ export const isLassoKey = (event: {
   readonly ctrlKey: boolean
   readonly metaKey: boolean
   readonly code: string
-}): boolean =>
-  event.metaKey ||
-  (event.altKey &&
-    !event.ctrlKey &&
-    (event.code === "KeyN" || event.code === "KeyJ" || event.code === "KeyC"))
+}): boolean => event.metaKey || (event.altKey && !event.ctrlKey && event.code === "KeyC")
 
 // Puts an xterm.js terminal in the element and joins it to the terminal's
 // attach stream. A stream that drops while the terminal lives is rejoined,
