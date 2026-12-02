@@ -23,11 +23,11 @@ const Strip = Html.component({
 const tab = (name: string) => HtmlLocator.role("tab", { name })
 
 describe("Settings › the tab strip", () => {
-  it.effect("nine tabs in order, the open one from the route, each linking its own route", () =>
+  it.effect("eight tabs in order, the open one from the route, each linking its own route", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(Strip, { start: "agents" })
       s.expect(HtmlLocator.role("tablist", { name: "Settings sections" })).toHaveText(
-        "AppearanceModelsAgentsMachinesBrowsersAlertsNotificationsCalendarServer",
+        "AppearanceModelsAgentsMachinesBrowsersNotificationsCalendarServer",
       )
       s.expect(tab("Agents"))
         .toHaveAttribute("aria-selected", "true")
@@ -53,6 +53,16 @@ describe("Settings › the tab strip", () => {
       s.expect(tab("Server")).toHaveAttribute("aria-selected", "true")
       s.keydown(tab("Server"), "Home")
       s.expect(tab("Appearance")).toHaveAttribute("aria-selected", "true")
+    }),
+  )
+
+  it.effect("Alerts, Notifications' old name, opens on the Notifications tab", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(Strip, { start: "alerts" })
+      s.expect(tab("Notifications"))
+        .toHaveAttribute("aria-selected", "true")
+        .expect(tab("Notifications"))
+        .toHaveAttribute("href", "/settings/notifications")
     }),
   )
 

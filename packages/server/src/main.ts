@@ -436,7 +436,7 @@ const alerts = new Alerts({
   launching: (name) => bots.isLaunching(name),
   askedAt: (name) => bots.askedAt(name),
   // Through the gate: a bot that is down is in the Inbox; a recovery is not,
-  // and is pushed only when Settings › Alerts asks for it.
+  // and is pushed only when Settings › Notifications asks for it.
   push: (kind, notice) =>
     (kind === "bot_recovered" ? pushGate?.exempt(kind, notice) : pushGate?.send(kind, notice)) ??
     Promise.resolve(0),

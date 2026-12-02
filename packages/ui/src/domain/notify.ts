@@ -67,7 +67,7 @@ export const notifyKinds: ReadonlyArray<KindDef> = [
     id: "bot_recovered",
     label: "Bot recovered",
     blurb:
-      "A bot that was down is back. Sent only when Settings › Alerts pushes recoveries; otherwise the down notification just goes.",
+      "A bot that was down is back. Sent only when Settings › Notifications pushes recoveries; otherwise the down notification just goes.",
     byDefault: true,
     preview: { title: "olivia recovered", body: "Back after 4m." },
   },

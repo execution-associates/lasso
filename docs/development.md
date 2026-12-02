@@ -405,7 +405,7 @@ never a tool behind Access.
 
 ### Bot alerts
 
-`alerts.ts` (actions in `api-alerts.ts`, Settings › Alerts) is lasso's
+`alerts.ts` (actions in `api-alerts.ts`, Settings › Notifications and each bot's Alerts tab) is lasso's
 liveness alerting, judged on the supervisor's five-second tick by the runner lease's
 holder only, with its verdict in `bot_alert_state` for every lasso on the
 database. A bot that should be running (not stopped, not held, kept running
