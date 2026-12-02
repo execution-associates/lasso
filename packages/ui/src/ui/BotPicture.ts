@@ -11,19 +11,17 @@ export const pictureUrl = (name: string, rev = 0) =>
 export const BotPicture = <M>(
   h: Html.H<M>,
   name: string,
-  options: { readonly rev?: number; readonly size?: "row" | "head" | "large" | "tile" } = {},
+  options: { readonly rev?: number; readonly size?: "row" | "head" | "large" } = {},
 ) =>
   h.span
     .class(
       cx(
         "bot-picture relative inline-grid flex-none place-items-center overflow-hidden rounded-full bg-accent font-label font-bold text-surface uppercase",
-        options.size === "tile"
-          ? "size-picture-tile text-18"
-          : options.size === "large"
-            ? "size-8 text-14"
-            : options.size === "head"
-              ? "size-6 text-12"
-              : "size-4 text-11",
+        options.size === "large"
+          ? "size-8 text-14"
+          : options.size === "head"
+            ? "size-6 text-12"
+            : "size-4 text-11",
       ),
     )
     .attr("aria-hidden", "true")

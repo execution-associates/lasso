@@ -81,42 +81,6 @@ export const Skeleton = <M>(h: Html.H<M>, options: SkeletonOptions) => {
   return options.key ? block.key(options.key) : block
 }
 
-export interface SkeletonTilesOptions {
-  readonly label: string
-  readonly tiles?: number
-  /** The grid's own classes (its columns), so the placeholders take the tiles' places. */
-  readonly hook?: string
-  readonly key?: string
-}
-
-/** Placeholder tiles where a grid of tiles will be (Now's bots): a round picture and a line each. */
-export const SkeletonTiles = <M>(h: Html.H<M>, options: SkeletonTilesOptions) => {
-  const tiles = Math.max(1, options.tiles ?? 6)
-  const block = h.div
-    .class(cx("skeleton skeleton-tiles loading-reveal grid gap-2", options.hook))
-    .attr("role", "status")
-    .attr("aria-busy", "true")
-    .attr("aria-live", "polite")
-    .attr("aria-label", options.label)
-    .children(
-      Array.from({ length: tiles }, (_, index) =>
-        h.div
-          .key(`tile-${index}`)
-          .class(
-            "skeleton-tile flex flex-col items-center gap-2 border border-faint bg-plate-deep px-2 py-3",
-          )
-          .attr("aria-hidden", "true")
-          .children(
-            h.span.class("block size-picture-tile animate-pulse rounded-full bg-fill"),
-            h.span.class(cx("block h-3 animate-pulse bg-fill", widths[index % widths.length])),
-            h.span.class("block h-2 w-1/3 animate-pulse bg-fill opacity-60"),
-          ),
-      ),
-      h.span.class("visually-hidden").children(options.label),
-    )
-  return options.key ? block.key(options.key) : block
-}
-
 /** A read that failed: its reason, and Retry to ask again. */
 export const Failed = <M>(
   h: Html.H<M>,

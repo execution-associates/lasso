@@ -2022,6 +2022,10 @@ export const App = Html.component({
       }
       case "ClosedInbox":
         return $.set({ ...model, inbox: false, inboxFilter: inboxFilterOf(model) })
+      case "PressedNowKey":
+        return $.set({ ...model, inbox: false, inboxFilter: inboxFilterOf(model) }).run(
+          go(nowRoute),
+        )
       // A label or an asker picked twice shows everything again; picking one opens the Inbox on it.
       case "FilteredInbox": {
         const before = model.inboxFilter
@@ -3655,11 +3659,14 @@ export const App = Html.component({
       "keydown",
       ({ alt, code, ctrl, meta, repeat }) =>
         // ⌥J is the inbox: it opens on what needs you, and steps through it while open.
+        // ⌥N is Now.
         alt && !ctrl && !meta && !repeat && code === "KeyJ"
           ? model.inbox
             ? AppMessage.MovedInbox({ by: 1 })
             : AppMessage.OpenedInbox()
-          : undefined,
+          : alt && !ctrl && !meta && !repeat && code === "KeyN"
+            ? AppMessage.PressedNowKey()
+            : undefined,
       { capture: true, preventDefault: true },
     ),
     // A pinned row pressed for a drag ends wherever the pointer is let go.

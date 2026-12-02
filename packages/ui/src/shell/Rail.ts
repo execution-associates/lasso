@@ -722,7 +722,8 @@ const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean, hook: stri
     )
     .attr("href", href(nowRoute))
     .attr("aria-label", needs > 0 ? `Now, ${needs} need you` : "Now")
-    .attr("title", "Now")
+    .attr("title", "Now · ⌥N")
+    .attr("aria-keyshortcuts", "Alt+N")
     .attr("aria-current", here ? "page" : undefined)
     .children(
       Icon(h, "now"),
