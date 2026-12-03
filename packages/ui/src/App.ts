@@ -1030,12 +1030,16 @@ export const App = Html.component({
     }
 
     // An agent's Chat or Terminal, shown at once and kept by lasso for every reload and device.
+    // A phone keeps no pick: it never shows an agent's terminal, so its Chat would
+    // overwrite the desktop's Terminal.
     const keepView = (id: string, view: "chat" | "terminal") =>
-      $.set({
-        ...model,
-        agentView: { ...model.agentView, [id]: view },
-        agentViewSaving: { ...model.agentViewSaving, [id]: true },
-      }).run(SaveAgentView.make({ id, view }))
+      model.narrow
+        ? $.set(model)
+        : $.set({
+            ...model,
+            agentView: { ...model.agentView, [id]: view },
+            agentViewSaving: { ...model.agentViewSaving, [id]: true },
+          }).run(SaveAgentView.make({ id, view }))
     const park = (ids: ReadonlyArray<string>) => {
       const terminals = ids
         .map((id) => agentById(world, id))
@@ -1768,7 +1772,8 @@ export const App = Html.component({
           onScreen.live &&
           chatPrograms.has(before.program ?? "") &&
           !chatPrograms.has(onScreen.program ?? "") &&
-          viewOf(settled, onScreen) === "chat"
+          viewOf(settled, onScreen) === "chat" &&
+          !settled.narrow
         const viewed = left
           ? {
               ...settled,
