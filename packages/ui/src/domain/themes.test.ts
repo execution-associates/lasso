@@ -141,7 +141,8 @@ describe("the theme editor's helpers", () => {
 
 describe("shape, History and the agent's brief", () => {
   it("a theme without a shape adds no variables; one with a shape sets only what it says", () => {
-    expect(shapeVars(executionAssociates)).toEqual({})
+    const { shape: _shape, ...square } = executionAssociates
+    expect(shapeVars(square)).toEqual({})
     const vars = shapeVars({
       ...executionAssociates,
       shape: { controls: 6, surfaces: 40, chips: "pill", density: "compact", shadow: "none" },

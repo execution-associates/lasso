@@ -108,6 +108,18 @@ export const ThemeDef = Schema.Struct({
 })
 export type ThemeDef = typeof ThemeDef.Type
 
+/**
+ * The built-ins' type: Inter for the interface and labels where the device
+ * has it (system-ui where not), Space Grotesk for titles, JetBrains Mono for
+ * code, the last two loaded by lasso.
+ */
+const builtInFonts = {
+  sans: '"Inter", system-ui, sans-serif',
+  mono: '"JetBrains Mono", monospace',
+  label: '"Inter", system-ui, sans-serif',
+  display: '"Space Grotesk", "Inter", system-ui, sans-serif',
+}
+
 /** The type lasso loads for every theme: Space Grotesk, Space Mono and JetBrains Mono. */
 const lassoFonts = {
   sans: '"Space Grotesk", "Geist", system-ui, sans-serif',
@@ -124,19 +136,24 @@ const wallpaper = (theme: string, file: string, label: string): Wallpaper => ({
   thumb: thumbs[`${theme}-${file}`] ?? `/wallpapers/${theme}/${file}.webp`,
 })
 
-/** Execution Associates: "one evening on the coast, golden hour to night." src/theme.go. */
+/**
+ * Execution Associates: "one evening on the coast, golden hour to night."
+ * Quiet, near-neutral grounds under its golden accent; rounded, lifted and
+ * without grain. Its first palette is a theme file of its own, Execution
+ * Associates (legacy), for anyone who wants it back.
+ */
 export const executionAssociates: ThemeDef = {
   id: "execution-associates",
   name: "Execution Associates",
   scheme: "dark",
   ui: {
     accent: "#febe75",
-    panelBg: "#1b0a2c",
-    surface0: "#240934",
-    surface1: "#28286d",
-    surfaceDim: "#12071f",
-    overlay0: "#b5aab8",
-    overlay1: "#a88bd0",
+    panelBg: "#15101d",
+    surface0: "#1e1828",
+    surface1: "#2a2237",
+    surfaceDim: "#100c16",
+    overlay0: "#6c6180",
+    overlay1: "#8d82a3",
     text: "#ede4eb",
     subtext0: "#c9bdc9",
     mauve: "#a77bd6",
@@ -165,8 +182,18 @@ export const executionAssociates: ThemeDef = {
     brightCyan: "#9adbe2",
     brightWhite: "#fdf6fa",
   },
-  fonts: lassoFonts,
-  texture: "subtle",
+  fonts: builtInFonts,
+  terminal: { lineHeight: 1.3, cursorStyle: "bar", selection: "#3a2e4a" },
+  shape: {
+    controls: 8,
+    surfaces: 14,
+    chips: "pill",
+    lines: 0.6,
+    shadow: "lifted",
+    focusRing: 2,
+    density: "regular",
+  },
+  texture: "off",
   backdrop: "02-night",
   dim: 0.7,
   wallpapers: [
@@ -226,8 +253,18 @@ export const orangeCountyAi: ThemeDef = {
     brightCyan: "#357a7a",
     brightWhite: "#d3b07c",
   },
-  fonts: lassoFonts,
-  texture: "subtle",
+  fonts: builtInFonts,
+  terminal: { lineHeight: 1.3, cursorStyle: "bar", selection: "#dfb488" },
+  shape: {
+    controls: 8,
+    surfaces: 14,
+    chips: "pill",
+    lines: 0.6,
+    shadow: "lifted",
+    focusRing: 2,
+    density: "regular",
+  },
+  texture: "off",
   backdrop: "06-laguna-cliffs",
   dim: 0.7,
   wallpapers: [

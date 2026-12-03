@@ -92,7 +92,7 @@ const scene = () =>
     for (const command of [RenderTexture, LoadThreads])
       if (s.pending.some((run) => run.command.name === command.name))
         s.resolve(command, Component.noop)
-    s.expectMount(PaintChrome({ color: "#1b0a2c", scheme: "dark" }))
+    s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
     return s
   })

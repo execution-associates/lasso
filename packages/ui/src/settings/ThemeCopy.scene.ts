@@ -45,7 +45,7 @@ const appearance = Effect.gen(function* () {
     .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
   if (s.pending.some((run) => run.command.name === RenderTexture.name))
     s.resolve(RenderTexture, Component.noop)
-  s.expectMount(PaintChrome({ color: "#1b0a2c", scheme: "dark" }))
+  s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
   s.expectMount(AnswerPastes({}))
   return s
 })

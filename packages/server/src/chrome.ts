@@ -7,7 +7,7 @@ import type { Database } from "bun:sqlite"
 
 /** The built-in themes' grounds (the UI's domain/themes.ts `ui.panelBg`). */
 const builtIn: Readonly<Record<string, string>> = {
-  "execution-associates": "#1b0a2c",
+  "execution-associates": "#15101d",
   ocai: "#edd0a1",
 }
 

@@ -260,12 +260,12 @@ export const exampleTheme: ThemeFile = {
   scheme: "dark",
   ui: {
     accent: "#febe75",
-    panelBg: "#1b0a2c",
-    surface0: "#240934",
-    surface1: "#28286d",
-    surfaceDim: "#12071f",
-    overlay0: "#b5aab8",
-    overlay1: "#a88bd0",
+    panelBg: "#15101d",
+    surface0: "#1e1828",
+    surface1: "#2a2237",
+    surfaceDim: "#100c16",
+    overlay0: "#6c6180",
+    overlay1: "#8d82a3",
     text: "#ede4eb",
     subtext0: "#c9bdc9",
     mauve: "#a77bd6",
@@ -294,7 +294,17 @@ export const exampleTheme: ThemeFile = {
     brightCyan: "#9adbe2",
     brightWhite: "#fdf6fa",
   },
-  texture: "subtle",
+  terminal: { lineHeight: 1.3, cursorStyle: "bar", selection: "#3a2e4a" },
+  shape: {
+    controls: 8,
+    surfaces: 14,
+    chips: "pill",
+    lines: 0.6,
+    shadow: "lifted",
+    focusRing: 2,
+    density: "regular",
+  },
+  texture: "off",
 }
 
 /**
@@ -475,7 +485,24 @@ export const ocaiTheme: ThemeFile = {
     brightCyan: "#357a7a",
     brightWhite: "#d3b07c",
   },
+  fonts: {
+    sans: '"Inter", system-ui, sans-serif',
+    mono: '"JetBrains Mono", monospace',
+    label: '"Inter", system-ui, sans-serif',
+    display: '"Space Grotesk", "Inter", system-ui, sans-serif',
+  },
+  terminal: { lineHeight: 1.3, cursorStyle: "bar", selection: "#dfb488" },
+  shape: {
+    controls: 8,
+    surfaces: 14,
+    chips: "pill",
+    lines: 0.6,
+    shadow: "lifted",
+    focusRing: 2,
+    density: "regular",
+  },
   wallpapersFrom: "ocai",
+  texture: "off",
 }
 
 /** Lasso's two built-in themes as files, by id. */

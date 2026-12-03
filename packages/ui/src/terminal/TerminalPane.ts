@@ -42,7 +42,7 @@ export interface Painting {
 
 const fallbackPainting: Painting = {
   font: '"JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
-  background: "#1b0a2c",
+  background: "#15101d",
   foreground: "#ede4eb",
   cursor: "#febe75",
   selection: "#febe7555",

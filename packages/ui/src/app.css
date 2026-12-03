@@ -344,10 +344,10 @@
   /* Execution Associates as the default; App.ts sets the active theme's own on .app. */
   :root {
     color-scheme: dark;
-    --ink: #1b0a2c;
-    --ink-deep: #12071f;
-    --panel: #240934;
-    --stage: #1b0a2c;
+    --ink: #15101d;
+    --ink-deep: #100c16;
+    --panel: #1e1828;
+    --stage: #15101d;
     --fg: #ede4eb;
     --white: #ede4eb;
     --muted: #c9bdc9;

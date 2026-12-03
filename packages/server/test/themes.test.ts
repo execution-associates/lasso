@@ -40,7 +40,8 @@ const asUi = (theme: Record<string, unknown>) => ({
     label: '"Space Mono", "JetBrains Mono", ui-monospace, monospace',
     display: '"Space Grotesk", system-ui, sans-serif',
   },
-  texture: "subtle",
+  // The UI holds a theme's grain as the file says, lasso's subtle where it says none.
+  texture: theme.texture ?? "subtle",
   backdrop: "none",
   dim: 0.7,
   wallpapers: [],
