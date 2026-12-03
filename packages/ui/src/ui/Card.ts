@@ -12,7 +12,7 @@ import { isArtifactLink, Prose } from "./Prose.ts"
 
 export const cardClass = (focused: boolean, inline = false) =>
   cx(
-    "card flex min-w-0 flex-col gap-2 border bg-plate-deep p-3",
+    "card flex min-w-0 flex-col gap-2 rounded-surface border bg-plate-deep p-3 shadow-lift",
     focused ? "card-focused border-accent" : "border-faint",
     inline && "card-inline max-w-dialog",
   )

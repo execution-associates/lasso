@@ -33,6 +33,10 @@ export interface Painting {
   readonly foreground: string
   readonly cursor: string
   readonly selection: string
+  /** The theme's cursor shape, bold-as-bright and contrast floor; absent, xterm's and lasso's. */
+  readonly cursorStyle?: "block" | "bar" | "underline"
+  readonly boldIsBright?: boolean
+  readonly minimumContrast?: number
   readonly ansi: Readonly<Record<string, string>>
 }
 
@@ -149,7 +153,9 @@ export const AttachTerminal = Mount.makeStream(
               // asks with confirm() first, which a browser can be told to
               // stop showing, and then no link opens at all.
               linkHandler: { activate: (_event, uri) => openLink(uri) },
-              minimumContrastRatio: minimumContrast,
+              minimumContrastRatio: first.minimumContrast ?? minimumContrast,
+              cursorStyle: first.cursorStyle ?? "block",
+              drawBoldTextInBrightColors: first.boldIsBright ?? false,
               theme: xtermColours(first),
             })
             const fit = new FitAddon()
@@ -375,6 +381,9 @@ export const AttachTerminal = Mount.makeStream(
               painted = json
               const painting = paintingOf(json)
               term.options.theme = xtermColours(painting)
+              term.options.cursorStyle = painting.cursorStyle ?? "block"
+              term.options.drawBoldTextInBrightColors = painting.boldIsBright ?? false
+              term.options.minimumContrastRatio = painting.minimumContrast ?? minimumContrast
               // Text as the person tuned it; any change of the cell's size refits.
               const text = {
                 fontFamily: painting.font,

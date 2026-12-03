@@ -2,6 +2,7 @@
 // list, the admin's Web Push devices, Access (the Cloudflare connection,
 // admins, session length, each bot's application) and a bot's people. Each
 // is an `/api` route and an MCP tool of the same name (`actions.ts`).
+import { join } from "node:path"
 import type { ClaudeTheme } from "./claude-theme.ts"
 import { textProblem } from "./text.ts"
 import { shownDir, ThemeStore } from "./themes.ts"
@@ -65,6 +66,8 @@ const Appearance = S.Struct({
    * on lasso's scheme as it changes; launch sets it as each session starts.
    */
   claude: S.optional(S.Literals(["follow", "launch"])),
+  /** How a chat's reply box sends: ⌘/Ctrl+Enter (absent; Enter is a new line) or Enter. */
+  send: S.optional(S.Literals(["mod-enter", "enter"])),
 })
 
 /** A theme of the person's own: the UI's ThemeDef, kept as the UI sent it. */
@@ -400,6 +403,20 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       },
     }),
     action({
+      name: "get_theme_brief",
+      description:
+        "The brief for an agent designing one of the person's own themes beside lasso's theme editor: the file it edits, the schema, the contrast it keeps and how to work with the person. The theme editor's agent reads it first.",
+      method: "GET",
+      path: "themes/:id/brief",
+      input: S.Struct({ id: S.String }),
+      run: ({ id }) => {
+        const listing = themeStore.list()
+        const found = listing.themes.find((one) => one.id === id)
+        if (!found) throw new ActionError(`no theme ${id}`)
+        return { brief: themeAgentBrief(found, join(listing.dir, found.file)) }
+      },
+    }),
+    action({
       name: "save_theme",
       description:
         "Create or replace one of the person's own themes: a lasso theme (get_theme_schema), written to ~/.config/lasso/themes/<id>.json. Refused with every problem at once when it does not match the schema. Writing that file directly does the same.",
@@ -411,6 +428,8 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
           throw new ActionError("the theme's id is the one in the path")
         const saved = themeStore.save(theme)
         if (!saved.ok) throw new ActionError(saved.problems.join(" · "))
+        // Claude Code's colours come from the theme in use, which this may be.
+        void deps.claudeTheme?.sync()
         return { theme: saved.theme }
       },
     }),
@@ -423,6 +442,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
       input: S.Struct({ id: S.String }),
       run: ({ id }) => {
         if (!themeStore.remove(id)) throw new ActionError(`no theme ${id}`)
+        void deps.claudeTheme?.sync()
         return { ok: true }
       },
     }),
@@ -743,3 +763,29 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     }),
   ]
 }
+
+/**
+ * What the agent beside the theme editor works by: the file it edits (the one
+ * the editor reads, live), the schema, the contrast it keeps, and how to work
+ * with the person, who edits the same file and reads this chat in the editor.
+ */
+export const themeAgentBrief = (
+  theme: { readonly id: string; readonly name: string; readonly scheme: string },
+  file: string,
+): string =>
+  [
+    `You are designing a lasso theme, "${theme.name}" (id ${theme.id}, a ${theme.scheme} theme), together with the person, who has it open in lasso's theme editor with this chat beside it.`,
+    "",
+    `The theme is one JSON file: ${file}. Lasso watches its folder: every time you write the file, the person's editor and its preview of lasso, a terminal and Claude Code repaint with it at once, and their History gets a step they can undo. The person edits the same file from the editor, so read it again before every change, and change only what you were asked to.`,
+    "",
+    "Rules:",
+    "- Talk with the person here, in this chat: they read it in the editor. Ask your questions as plain text in your reply. Do not use ask_user, the lasso Inbox or AskUserQuestion for this work.",
+    "- Write the whole file each time, valid JSON that meets the schema at $LASSO_URL/api/theme/schema.json (fetch it once; every field is described there). Keep the id, and keep the scheme unless asked.",
+    "- Write it in one step: to a temporary file in the same folder whose name starts with a dot, then mv it over the theme, so the editor never reads half a file.",
+    "- Keep it readable: ui.text at 7:1 or more on ui.panelBg, ui.subtext0 at 4.5:1 or more, ui.accent, ui.red, ui.yellow and ui.teal at 4.5:1 or more. Check with a few lines of code before you write.",
+    "- Besides colours you can set shape (corners, lines, shadow, focusRing, density), fonts, terminal (cursor, selection, text) and claude (Claude Code's own colours): see the schema.",
+    "- The person may name a field as @ui.accent, @ansi.brightBlack, @shape.controls or @claude.planMode: that is its path in the file.",
+    "- After each change, say in a line or two what you changed and why. Do not touch any other file in that folder.",
+    "",
+    "Now read the file, then say in two lines what the theme is like now and ask what the person wants it to become.",
+  ].join("\n")

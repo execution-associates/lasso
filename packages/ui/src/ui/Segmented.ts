@@ -51,11 +51,19 @@ export const Segmented = <M>(
   )
   return links
     ? h.nav
-        .class("seg", options.hook ?? false, "inline-flex h-control flex-none border border-faint")
+        .class(
+          "seg",
+          options.hook ?? false,
+          "inline-flex h-control flex-none overflow-hidden rounded-control border border-faint",
+        )
         .attr("aria-label", options.label)
         .children(kids)
     : h.div
-        .class("seg", options.hook ?? false, "inline-flex h-control flex-none border border-faint")
+        .class(
+          "seg",
+          options.hook ?? false,
+          "inline-flex h-control flex-none overflow-hidden rounded-control border border-faint",
+        )
         .attr("role", "radiogroup")
         .attr("aria-label", options.label)
         .children(kids)

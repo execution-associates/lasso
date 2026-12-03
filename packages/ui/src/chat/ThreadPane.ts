@@ -24,6 +24,7 @@ import { cx } from "../ui/cx.ts"
 import { Prose } from "../ui/Prose.ts"
 import { AskCard } from "./AskCard.ts"
 import { chatEvents } from "./stream.ts"
+import { sendHint, sends } from "../domain/sendKey.ts"
 
 /** Where this browser keeps what was typed and not sent, one per thread. */
 export const draftKey = (thread: string): string => `lasso.draft.${thread}`
@@ -450,7 +451,7 @@ const send = (thread: string, next: Pending) =>
 const bubble = (mine: boolean) =>
   cx(
     "msg flex max-w-prose min-w-0 flex-col gap-1",
-    mine && "self-end border border-line bg-fill p-3",
+    mine && "self-end rounded-surface border border-line bg-fill p-3",
   )
 
 /** Who wrote it and when, over the words. */
@@ -812,7 +813,7 @@ export const ThreadPane = Html.component({
                 .attr(
                   "placeholder",
                   running
-                    ? `Message ${bot} · Enter sends, Shift+Enter new line`
+                    ? `Message ${bot} · ${sendHint()}`
                     : `${bot} is stopped; it reads this when it starts`,
                 )
                 .attr("enterkeyhint", "send")
@@ -820,8 +821,8 @@ export const ThreadPane = Html.component({
                 .on("input", ({ value }) => ThreadPaneMessage.UpdatedDraft({ value }))
                 .on(
                   "keydown",
-                  ({ key, shift, composing }) =>
-                    key === "Enter" && !shift && !composing
+                  ({ key, shift, meta, ctrl, composing }) =>
+                    sends({ key, shift, meta, ctrl, composing })
                       ? ThreadPaneMessage.PressedSend()
                       : undefined,
                   { preventDefault: true },

@@ -540,7 +540,7 @@ const saveOf = (model: FilesFaceModel, host: string | null) => {
 }
 
 const rowClass =
-  "files-row flex w-full min-w-0 cursor-pointer items-center gap-2 py-0.5 pr-2 text-left text-13 hover:bg-here"
+  "files-row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-control py-0.5 pr-2 text-left text-13 hover:bg-here"
 
 const Tree = (
   h: Html.H<typeof FilesFaceMessage.Type>,

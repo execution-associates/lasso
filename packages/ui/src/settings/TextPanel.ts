@@ -9,6 +9,7 @@ import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
 import { Panel } from "../ui/Panel.ts"
+import { Segmented } from "../ui/Segmented.ts"
 
 type Part = "chat" | "terminal"
 
@@ -116,6 +117,31 @@ export const TextPanel = (h: Html.H<AppMessage>, model: AppModel) => {
             "Pinned to commit 77391ee. Reading usage for the remaining components from the repo's own examples.",
           ),
         Hint(h, "Agents' and bots' chats, and threads."),
+      ),
+      FormRow(
+        h,
+        { label: "Send with", hook: "text-row send-key" },
+        Segmented(h, {
+          label: "Send with",
+          items: [
+            {
+              label: "⌘/Ctrl+Enter",
+              on: model.appearance.send !== "enter",
+              message: AppMessage.PickedSendKey({ send: "mod-enter" }),
+            },
+            {
+              label: "Enter",
+              on: model.appearance.send === "enter",
+              message: AppMessage.PickedSendKey({ send: "enter" }),
+            },
+          ],
+        }),
+        Hint(
+          h,
+          model.appearance.send === "enter"
+            ? "Enter sends a reply; Shift+Enter starts a new line."
+            : "Enter starts a new line and the box grows with what you write; ⌘/Ctrl+Enter sends.",
+        ),
       ),
       FormRow(
         h,

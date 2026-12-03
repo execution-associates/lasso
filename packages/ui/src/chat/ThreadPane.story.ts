@@ -241,7 +241,7 @@ describe("ThreadPane", () => {
   )
 
   it.effect(
-    "Enter sends and Shift+Enter is a new line; the bot writes Markdown, the person plain text",
+    "Enter is a new line and ⌘+Enter sends; the bot writes Markdown, the person plain text",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ThreadPane, {
@@ -269,9 +269,12 @@ describe("ThreadPane", () => {
           .expectExact(RememberDraft)
         assert.deepStrictEqual(s.pending[0]?.command.args, { thread: "t_main", text: "one" })
         s.resolve(RememberDraft, Component.noop)
+        // Enter and Shift+Enter are new lines; ⌘/Ctrl+Enter sends (domain/sendKey.ts's default).
         s.keydown(box, "Enter", { shift: true }).expectIgnored()
         assert.isFalse(s.defaultPrevented)
-        s.keydown(box, "Enter")
+        s.keydown(box, "Enter").expectIgnored()
+        assert.isFalse(s.defaultPrevented)
+        s.keydown(box, "Enter", { meta: true })
         assert.isTrue(s.defaultPrevented)
         s.resolve(RememberDraft, Component.noop)
           .expect(box)

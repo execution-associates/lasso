@@ -174,6 +174,10 @@ export const SettingsView = (h: Html.H<AppMessage>, model: AppModel, section: Se
     }),
     SettingsTabs(h, section, (to) => AppMessage.ClickedGo({ route: settingsRoute(to) })),
     h.div
-      .class("settings-body max-w-page min-w-0 px-page pt-4 pb-8 max-md:pt-3")
+      .class(
+        "settings-body min-w-0 px-page pt-4 pb-8 max-md:pt-3",
+        // The theme editor, with its preview and agent beside the fields, takes the page's width.
+        section === "appearance" && model.editingTheme !== null ? "" : "max-w-page",
+      )
       .children(Section(h, model, section)),
   )

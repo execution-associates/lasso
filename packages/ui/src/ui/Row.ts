@@ -1,7 +1,7 @@
 // A row of a list: an optional 16px gutter (a fold chevron, or empty, so every
 // title lines up), a status mark, the title and at most one second line (both
 // cut with an ellipsis), the meta at the right (a time, a badge), and its
-// actions (the ⋯) on the title line: on hover with a mouse, always on touch,
+// actions (the ⋯) centred on the row: on hover with a mouse, always on touch,
 // where the row keeps room for them so nothing runs under them. 30px with one
 // line and 46px with two (44 and 56 on a phone); a child terminal is 28px and
 // starts at its parent's title.
@@ -65,6 +65,8 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
     hasActions &&
       "pointer-coarse:pr-actions max-md:pr-actions group-hover/row:pr-actions group-focus-within/row:pr-actions",
     o.here ? "bg-here text-strong" : "text-ink hover:bg-hover",
+    // A rail's row lights like a control, so its tint takes the theme's corners; a page's runs edge to edge.
+    !page && "mx-row rounded-control",
   )
   const cells: ReadonlyArray<View.Input<M, never>> = [
     gutter ? h.span.class("row-gutter w-gutter").attr("aria-hidden", "true") : false,
@@ -147,13 +149,18 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
       link,
       gutter && typeof o.gutter === "object"
         ? h.span
-            .class("row-fold-slot absolute top-px", page ? "left-1 md:left-2" : "left-0")
+            // Centred on the row, and inside its tint when the rail's rows are inset.
+            .class(
+              "row-fold-slot absolute top-1/2 -translate-y-1/2",
+              page ? "left-1 md:left-2" : "left-row",
+            )
             .children(o.gutter.fold)
         : false,
       hasActions
         ? h.span
             .class(
-              "row-actions absolute right-2 top-1 flex items-center gap-2 max-md:top-3 pointer-coarse:top-3",
+              "row-actions absolute top-1/2 flex -translate-y-1/2 items-center gap-2",
+              page ? "right-2" : "right-row",
               "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100",
             )
             .children(o.actions)

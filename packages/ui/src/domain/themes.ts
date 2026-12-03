@@ -5,7 +5,18 @@
 // component names a colour.
 import { type TextSettings, terminalTextOf } from "./text.ts"
 import { Schema } from "effect"
-import { ThemeAnsi, themeFileProblems, ThemeTerminal, ThemeUi } from "@lasso/protocol"
+import {
+  canonicalThemeFile,
+  claudeColoursOf,
+  themeFileOfUi,
+  type ClaudeColourKey,
+  ThemeAnsi,
+  ThemeClaude,
+  themeFileProblems,
+  ThemeShape,
+  ThemeTerminal,
+  ThemeUi,
+} from "@lasso/protocol"
 import { thumbs } from "./thumbs.ts"
 
 const Hex = Schema.String
@@ -82,6 +93,10 @@ export const ThemeDef = Schema.Struct({
   terminal: Schema.optionalKey(ThemeTerminal),
   /** A theme file's backdrops are a built-in theme's, named here. */
   wallpapersFrom: Schema.optionalKey(Schema.Literals(["execution-associates", "ocai"])),
+  /** How Claude Code's own colours follow this theme; absent, from its roles. */
+  claude: Schema.optionalKey(ThemeClaude),
+  /** Corners, lines, shadows, focus ring and density; absent, lasso's own. */
+  shape: Schema.optionalKey(ThemeShape),
   /** Where a person's own theme lives: its file in the themes folder. */
   file: Schema.optionalKey(Schema.String),
   /** Defaults a person can change per theme in Settings > Appearance. */
@@ -339,7 +354,42 @@ export const themeVars = (theme: ThemeDef): Record<string, string> => {
     "--mono": theme.fonts.mono,
     "--label": theme.fonts.label,
     "--display": theme.fonts.display,
+    ...shapeVars(theme),
   }
+}
+
+const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
+
+/**
+ * A theme's shape as the custom properties app.css reads (with lasso's own as
+ * their fallbacks there): only what the theme sets, so a theme without one
+ * paints exactly as lasso always has.
+ */
+export const shapeVars = (theme: ThemeDef): Record<string, string> => {
+  const s = theme.shape
+  if (!s) return {}
+  const vars: Record<string, string> = {}
+  if (s.controls !== undefined) vars["--r-control"] = `${clamp(s.controls, 0, 16)}px`
+  if (s.surfaces !== undefined) vars["--r-surface"] = `${clamp(s.surfaces, 0, 24)}px`
+  if (s.chips !== undefined)
+    vars["--r-chip"] = s.chips === "pill" ? "999px" : s.chips === "rounded" ? "4px" : "0px"
+  if (s.lines !== undefined) vars["--lines"] = String(clamp(s.lines, 0.5, 2))
+  if (s.focusRing !== undefined) vars["--ring"] = `${clamp(s.focusRing, 1, 4)}px`
+  if (s.shadow === "none") {
+    vars["--shadow"] = "none"
+    vars["--lift"] = "none"
+  }
+  if (s.shadow === "lifted")
+    vars["--lift"] = "0 8px 24px -12px color-mix(in srgb, var(--fx-ink) 70%, transparent)"
+  if (s.density === "compact") {
+    vars["--control-h"] = "24px"
+    vars["--row-h"] = "26px"
+  }
+  if (s.density === "roomy") {
+    vars["--control-h"] = "32px"
+    vars["--row-h"] = "36px"
+  }
+  return vars
 }
 
 // The roles come from the theme file's own schema (@lasso/protocol), the one
@@ -401,6 +451,8 @@ export const parseTheme = (
       ...(typeof o.terminal === "object" && o.terminal !== null
         ? { terminal: o.terminal as ThemeDef["terminal"] & object }
         : {}),
+      ...(canonicalThemeFile(o).claude ? { claude: canonicalThemeFile(o).claude! } : {}),
+      ...(canonicalThemeFile(o).shape ? { shape: canonicalThemeFile(o).shape! } : {}),
       texture: (o.texture as Texture | undefined) ?? "subtle",
       backdrop: "none",
       dim: 0.7,
@@ -430,24 +482,280 @@ export const exportTheme = (theme: ThemeDef, schemaUrl?: string): string =>
       ...(theme.terminal ? { terminal: theme.terminal } : {}),
       ...(theme.wallpapersFrom ? { wallpapersFrom: theme.wallpapersFrom } : {}),
       texture: theme.texture,
+      ...(theme.claude ? { claude: theme.claude } : {}),
+      ...(theme.shape ? { shape: theme.shape } : {}),
     },
     null,
     2,
   )
 
-/** The roles the editor shows swatches for, with what each paints. */
-export const editableRoles: ReadonlyArray<{ readonly key: keyof UiRoles; readonly label: string }> =
-  [
-    { key: "panelBg", label: "Background" },
-    { key: "surfaceDim", label: "Rail and panels" },
-    { key: "surface0", label: "Surface" },
-    { key: "text", label: "Text" },
-    { key: "subtext0", label: "Muted text" },
-    { key: "accent", label: "Accent: needs you, focus" },
-    { key: "red", label: "Errors" },
-    { key: "teal", label: "Good" },
-    { key: "yellow", label: "Warnings" },
-  ]
+/** One colour the editor shows, with what it paints and the contrast it must keep. */
+export interface EditorRole {
+  readonly key: keyof UiRoles
+  readonly label: string
+  /** The least contrast against the background it reads at; absent for fills. */
+  readonly needs?: number
+}
+
+/** Every interface role, grouped as the editor lists them. */
+export const uiRoleGroups: ReadonlyArray<{
+  readonly title: string
+  readonly roles: ReadonlyArray<EditorRole>
+}> = [
+  {
+    title: "Surfaces",
+    roles: [
+      { key: "panelBg", label: "Background" },
+      { key: "surfaceDim", label: "Rail and panels" },
+      { key: "surface0", label: "Surface" },
+      { key: "surface1", label: "Surface, strong" },
+    ],
+  },
+  {
+    title: "Ink",
+    roles: [
+      { key: "text", label: "Text", needs: 7 },
+      { key: "subtext0", label: "Muted text", needs: 4.5 },
+      { key: "overlay0", label: "Lines, faint" },
+      { key: "overlay1", label: "Lines, strong" },
+    ],
+  },
+  {
+    title: "Accent and status",
+    roles: [
+      { key: "accent", label: "Accent: needs you, focus", needs: 4.5 },
+      { key: "red", label: "Errors", needs: 4.5 },
+      { key: "yellow", label: "Warnings", needs: 4.5 },
+      { key: "teal", label: "Good", needs: 4.5 },
+      { key: "green", label: "Added", needs: 3 },
+      { key: "blue", label: "Info", needs: 3 },
+      { key: "mauve", label: "Secondary", needs: 3 },
+      { key: "peach", label: "Warm secondary", needs: 3 },
+    ],
+  },
+]
+
+/** The two diff inks: optional, each defaulting to another role. */
+export const diffRoles: ReadonlyArray<{
+  readonly key: "diffAdded" | "diffRemoved"
+  readonly label: string
+  readonly from: keyof UiRoles
+}> = [
+  { key: "diffAdded", label: "Added lines (diff)", from: "accent" },
+  { key: "diffRemoved", label: "Removed lines (diff)", from: "red" },
+]
+
+/** The 16 ANSI colours, normal beside bright. */
+export const ansiPairs: ReadonlyArray<{
+  readonly label: string
+  readonly normal: keyof Ansi
+  readonly bright: keyof Ansi
+}> = [
+  { label: "Black", normal: "black", bright: "brightBlack" },
+  { label: "Red", normal: "red", bright: "brightRed" },
+  { label: "Green", normal: "green", bright: "brightGreen" },
+  { label: "Yellow", normal: "yellow", bright: "brightYellow" },
+  { label: "Blue", normal: "blue", bright: "brightBlue" },
+  { label: "Magenta", normal: "magenta", bright: "brightMagenta" },
+  { label: "Cyan", normal: "cyan", bright: "brightCyan" },
+  { label: "White", normal: "white", bright: "brightWhite" },
+]
+
+/** What each Claude Code key colours, as the editor names it. */
+export const claudeLabels: Readonly<Record<ClaudeColourKey, string>> = {
+  text: "Text",
+  subtle: "Subtle text",
+  inactive: "Inactive",
+  claude: "Claude (spinner, logo)",
+  promptBorder: "Prompt border",
+  promptBorderShimmer: "Prompt border shimmer",
+  permission: "Permission asks",
+  planMode: "Plan mode",
+  autoAccept: "Accept edits",
+  bashBorder: "Bash mode",
+  success: "Success",
+  error: "Errors",
+  warning: "Warnings",
+  thinking: "Thinking",
+  suggestion: "Suggestions",
+  remember: "Memory",
+  ide: "IDE",
+  merged: "Merged",
+  secondaryBorder: "Secondary border",
+}
+
+/**
+ * Claude Code's colours as the editor's sample draws them: the theme's, or,
+ * for a theme that leaves them to the terminal, the ANSI colours Claude
+ * Code's ANSI themes paint with (near enough to judge by).
+ */
+export const claudeSampleColours = (theme: ThemeDef): Record<ClaudeColourKey, string> => {
+  const own = claudeColoursOf(theme)
+  if (Object.keys(own).length > 0) return own as Record<ClaudeColourKey, string>
+  const a = theme.ansi
+  const border = theme.scheme === "light" ? a.red : "#a23516"
+  return {
+    text: theme.ui.text,
+    subtle: a.brightBlack,
+    inactive: a.brightBlack,
+    claude: a.brightRed,
+    promptBorder: border,
+    promptBorderShimmer: theme.scheme === "light" ? a.brightRed : "#dc481f",
+    permission: a.blue,
+    planMode: a.cyan,
+    autoAccept: a.magenta,
+    bashBorder: a.magenta,
+    success: a.green,
+    error: a.red,
+    warning: a.yellow,
+    thinking: a.magenta,
+    suggestion: a.blue,
+    remember: a.blue,
+    ide: a.blue,
+    merged: a.magenta,
+    secondaryBorder: a.brightBlack,
+  }
+}
+
+/**
+ * A colour moved toward black or white, whichever it reads better against,
+ * only as far as it takes to reach `needs` contrast with `against`.
+ */
+export const fixContrast = (colour: string, against: string, needs: number): string => {
+  if (!hexRe.test(colour) || !hexRe.test(against) || contrast(colour, against) >= needs)
+    return colour
+  const toward =
+    contrast("#ffffff", against) >= contrast("#000000", against) ? "#ffffff" : "#000000"
+  for (let t = 0.05; t <= 1; t += 0.05) {
+    const moved = mix(colour, toward, t)
+    if (contrast(moved, against) >= needs) return moved
+  }
+  return toward
+}
+
+/** Every role that misses its contrast on the background, with how far. */
+export const contrastProblems = (
+  theme: ThemeDef,
+): ReadonlyArray<{
+  readonly key: keyof UiRoles
+  readonly label: string
+  readonly value: number
+  readonly needs: number
+}> =>
+  uiRoleGroups.flatMap((group) =>
+    group.roles.flatMap((role) => {
+      if (role.needs === undefined) return []
+      const value = contrast(theme.ui[role.key] ?? theme.ui.text, theme.ui.panelBg)
+      return value < role.needs
+        ? [{ key: role.key, label: role.label, value, needs: role.needs }]
+        : []
+    }),
+  )
+
+const hsl = (h: number, s: number, l: number): string => {
+  const sat = s / 100
+  const light = l / 100
+  const k = (n: number) => (n + h / 30) % 12
+  const a = sat * Math.min(light, 1 - light)
+  const f = (n: number) => light - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)))
+  return `#${[f(0), f(8), f(4)]
+    .map((v) =>
+      Math.round(v * 255)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`
+}
+
+/** A colour's hue, 0 to 360. */
+const hueOf = (hex: string): number => {
+  const [r, g, b] = rgb(hex).map((v) => v / 255) as [number, number, number]
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  if (max === min) return 0
+  const d = max - min
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+  return (h * 60 + 360) % 360
+}
+
+/**
+ * A whole palette from a scheme and an accent: surfaces and ink tinted with
+ * the accent's hue, status colours on fixed hues, the ANSI colours from both,
+ * every ink checked for contrast on the background.
+ */
+export const paletteFrom = (
+  scheme: "light" | "dark",
+  accent: string,
+): { readonly ui: UiRoles; readonly ansi: Ansi } => {
+  const pick = hexRe.test(accent) ? accent.toLowerCase() : "#febe75"
+  const h = hueOf(pick)
+  const dark = scheme === "dark"
+  const panelBg = dark ? hsl(h, 35, 9) : hsl(h, 40, 93)
+  const hue = (at: number) => (dark ? hsl(at, 70, 68) : hsl(at, 60, 30))
+  const brighter = (at: number) => (dark ? hsl(at, 75, 78) : hsl(at, 60, 40))
+  const ink = (colour: string, needs: number) => fixContrast(colour, panelBg, needs)
+  const ui: UiRoles = {
+    accent: ink(pick, 4.5),
+    panelBg,
+    surface0: dark ? hsl(h, 35, 13) : hsl(h, 40, 88),
+    surface1: dark ? hsl(h, 35, 19) : hsl(h, 35, 82),
+    surfaceDim: dark ? hsl(h, 35, 6) : hsl(h, 40, 90),
+    overlay0: dark ? hsl(h, 12, 70) : hsl(h, 15, 36),
+    overlay1: dark ? hsl(h, 25, 62) : hsl(h, 20, 28),
+    text: ink(dark ? hsl(h, 20, 92) : hsl(h, 35, 14), 7),
+    subtext0: ink(dark ? hsl(h, 12, 78) : hsl(h, 18, 30), 4.75),
+    mauve: ink(hue(275), 3),
+    green: ink(hue(150), 3),
+    yellow: ink(hue(40), 4.5),
+    red: ink(hue(350), 4.5),
+    blue: ink(hue(230), 3),
+    teal: ink(hue(185), 4.5),
+    peach: ink(hue(15), 3),
+  }
+  const ansi: Ansi = {
+    black: dark ? hsl(h, 30, 18) : ui.text,
+    red: ui.red,
+    green: ui.green,
+    yellow: ui.yellow,
+    blue: ui.blue,
+    magenta: ink(hue(320), 3),
+    cyan: ui.teal,
+    white: dark ? hsl(h, 10, 85) : ui.surface0,
+    brightBlack: ink(dark ? hsl(h, 15, 50) : hsl(h, 15, 40), 3),
+    brightRed: ink(brighter(350), 3),
+    brightGreen: ink(brighter(150), 3),
+    brightYellow: ink(brighter(40), 3),
+    brightBlue: ink(brighter(230), 3),
+    brightMagenta: ink(brighter(320), 3),
+    brightCyan: ink(brighter(185), 3),
+    brightWhite: dark ? hsl(h, 10, 97) : ui.surface1,
+  }
+  return { ui, ansi }
+}
+
+/**
+ * The terminal's colours from the interface's: each hue from its role, the
+ * brights a step toward the text; black and white kept as they are.
+ */
+export const ansiFromUi = (theme: ThemeDef): Ansi => {
+  const u = theme.ui
+  const step = (colour: string) => mix(colour, u.text, 0.25)
+  return {
+    ...theme.ansi,
+    red: u.red,
+    green: u.green,
+    yellow: u.yellow,
+    blue: u.blue,
+    magenta: u.mauve,
+    cyan: u.teal,
+    brightRed: step(u.red),
+    brightGreen: step(u.green),
+    brightYellow: step(u.yellow),
+    brightBlue: step(u.blue),
+    brightMagenta: step(u.mauve),
+    brightCyan: step(u.teal),
+  }
+}
 
 /**
  * How the terminals paint a theme: its ANSI colours over its panel, in its
@@ -466,8 +774,15 @@ export const xtermTheme = (theme: ThemeDef, text?: TextSettings): string => {
     letterSpacing: t.letterSpacing,
     background: u.panelBg,
     foreground: u.text,
-    cursor: u.accent,
-    selection: mix(u.accent, u.panelBg, 0.55),
+    cursor: theme.terminal?.cursor ?? u.accent,
+    selection: theme.terminal?.selection ?? mix(u.accent, u.panelBg, 0.55),
+    ...(theme.terminal?.cursorStyle ? { cursorStyle: theme.terminal.cursorStyle } : {}),
+    ...(theme.terminal?.boldIsBright !== undefined
+      ? { boldIsBright: theme.terminal.boldIsBright }
+      : {}),
+    ...(theme.terminal?.minimumContrast !== undefined
+      ? { minimumContrast: clamp(theme.terminal.minimumContrast, 1, 7) }
+      : {}),
     ansi: { ...a },
   })
 }
@@ -488,3 +803,111 @@ export const fileTheme = (raw: unknown): ThemeDef | undefined => {
   const parsed = parseTheme(JSON.stringify(theme), [])
   return parsed.ok ? { ...parsed.theme, ...(file ? { file } : {}) } : undefined
 }
+
+/** A theme as its file has it, as one string: two that paint the same read the same. */
+export const themeKey = (theme: ThemeDef): string =>
+  JSON.stringify(canonicalThemeFile(themeFileOfUi(theme as unknown as Record<string, unknown>)))
+
+const leaves = (value: unknown, path = ""): Array<[string, string]> =>
+  typeof value === "object" && value !== null
+    ? Object.entries(value as Record<string, unknown>).flatMap(([key, one]) =>
+        leaves(one, path === "" ? key : `${path}.${key}`),
+      )
+    : [[path, JSON.stringify(value)]]
+
+/** Every setting two themes differ in, by its path in the file (ui.accent, shape.controls). */
+export const changedPaths = (a: ThemeDef, b: ThemeDef): ReadonlyArray<string> => {
+  const one = new Map(leaves(JSON.parse(themeKey(a))))
+  const two = new Map(leaves(JSON.parse(themeKey(b))))
+  return [...new Set([...one.keys(), ...two.keys()])].filter((key) => one.get(key) !== two.get(key))
+}
+
+/** What changed between two steps, in a few words: "7 colours, corners". */
+export const changeSummary = (a: ThemeDef, b: ThemeDef): string => {
+  const paths = changedPaths(a, b)
+  if (paths.length === 0) return "No change"
+  const colours = paths.filter((p) => /^(ui|ansi|claude)\./.test(p)).length
+  const parts = [
+    colours > 0 ? `${colours} colour${colours === 1 ? "" : "s"}` : "",
+    paths.some((p) => p.startsWith("shape.")) ? "shape" : "",
+    paths.some((p) => p.startsWith("fonts.") || p.startsWith("terminal.")) ? "type" : "",
+    paths.includes("name") ? "name" : "",
+    paths.includes("scheme") ? "scheme" : "",
+  ].filter((one) => one !== "")
+  return parts.length > 0 ? parts.join(", ") : `${paths.length} settings`
+}
+
+/** A History step's name for what the person did in the editor. */
+export const editLabel = (message: {
+  readonly _tag: string
+  readonly [key: string]: unknown
+}): string => {
+  const key = typeof message.key === "string" ? message.key : ""
+  switch (message._tag) {
+    case "EditedThemeColour":
+    case "ResetThemeColour":
+      return `${message.part === "claude" ? "Claude Code " : message.part === "ansi" ? "terminal " : ""}${key}`
+    case "EditedThemeShape":
+      return `shape ${key}`
+    case "EditedThemeTerminal":
+      return `terminal ${key}`
+    case "EditedThemeFont":
+      return `${key} face`
+    case "GeneratedPalette":
+      return "Generated palette"
+    case "FixedThemeContrast":
+      return `Fixed ${key}`
+    case "CopiedAnsiFromUi":
+      return "Terminal from interface"
+    case "RenamedTheme":
+      return "Name"
+    case "ChangedThemeScheme":
+      return "Scheme"
+    case "RevertedTheme":
+      return "Reverted"
+    case "RevertedThemeTo":
+      return "Went back"
+    default:
+      return message._tag.replace(/([a-z])([A-Z])/g, "$1 $2")
+  }
+}
+
+/**
+ * Every colour a click in the preview can find, by where it is set: the
+ * interface's roles first (and the muted text as lasso draws it), then the
+ * terminal's, then Claude Code's.
+ */
+export const pickableRoles = (
+  theme: ThemeDef,
+): ReadonlyArray<{
+  readonly part: "ui" | "ansi" | "claude"
+  readonly key: string
+  readonly hex: string
+}> => [
+  ...Object.entries(theme.ui).map(([key, hex]) => ({
+    part: "ui" as const,
+    key,
+    hex: hex as string,
+  })),
+  { part: "ui" as const, key: "subtext0", hex: legibleMuted(theme) },
+  { part: "ui" as const, key: "text", hex: mix(theme.ui.text, theme.ui.panelBg, 0.08) },
+  ...Object.entries(theme.ansi).map(([key, hex]) => ({ part: "ansi" as const, key, hex })),
+  ...(theme.claude?.colors === "ansi"
+    ? []
+    : Object.entries(claudeSampleColours(theme)).map(([key, hex]) => ({
+        part: "claude" as const,
+        key,
+        hex,
+      }))),
+]
+
+/** The title lasso gives the agent beside a theme's editor, and finds it again by. */
+export const themeAgentTitle = (id: string): string => `Theme · ${id}`
+
+/**
+ * The agent's first message: one line, so the editor's chat opens with it.
+ * Its brief (the file, the schema, the contrast, how to work with the person)
+ * is lasso's to serve (`get_theme_brief`), read first.
+ */
+export const themeAgentPrompt = (theme: ThemeDef): string =>
+  `Let's design the lasso theme "${theme.name}" together. Read your brief first: curl -s "$LASSO_URL/api/themes/${theme.id}/brief" (or the get_theme_brief tool), then follow it.`

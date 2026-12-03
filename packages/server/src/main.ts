@@ -1,6 +1,7 @@
 // lasso's server: herdr-core's terminals over HTTP for lasso's own UI.
 // Loopback only; other devices come in through a tunnel in front of it.
 import { existsSync } from "node:fs"
+import { ThemeStore } from "./themes.ts"
 import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
 import { stat } from "node:fs/promises"
@@ -105,6 +106,38 @@ const json = (value: unknown, status = 200) =>
     status,
     headers: { "content-type": "application/json" },
   })
+
+/** The person's own themes, one store for Settings, Claude Code's theme and the live stream. */
+const themeStore = new ThemeStore()
+
+/** The themes folder, live: every theme again whenever a file in it changes. */
+function themeStream(request: Request): Response {
+  const encoder = new TextEncoder()
+  let stop = () => {}
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const unwatch = themeStore.watch((listing) => {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({ themes: listing.themes, themeProblems: listing.problems })}\n\n`,
+          ),
+        )
+      })
+      const beat = setInterval(() => controller.enqueue(encoder.encode(": beat\n\n")), 15000)
+      stop = () => {
+        unwatch()
+        clearInterval(beat)
+      }
+      request.signal.addEventListener("abort", stop)
+    },
+    cancel() {
+      stop()
+    },
+  })
+  return new Response(body, {
+    headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+  })
+}
 
 /** Open requests (open_file) for a page, as they come, while it listens. */
 function openFileStream(request: Request): Response {
@@ -613,6 +646,7 @@ const deps: ApiDeps = {
     queue: chatQueue,
   },
   settings: {
+    themes: themeStore,
     usage: new Usage({
       kept: {
         load: () => {
@@ -1012,6 +1046,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         return fleetStream(request)
       }
       if (url.pathname === "/api/files/opened") return openFileStream(request)
+      if (url.pathname === "/api/themes/stream") return themeStream(request)
       // The model gateway: a session's requests for a model that is not
       // Anthropic's. Local only, like every door that spends a provider's key.
       if (url.pathname.startsWith("/llm/")) {

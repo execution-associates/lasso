@@ -15,6 +15,7 @@ import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import {
   inboxTag,
+  lassoThemeFonts,
   onlyBackgroundShells,
   type Terminal,
   themeJsonSchema,
@@ -23,6 +24,7 @@ import {
 import { Effect, Schedule, Schema, Stream } from "effect"
 import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
+import { keepSendKey } from "./domain/sendKey.ts"
 import { AgentView } from "./agent/Agent.ts"
 import { AgentWork, clampSplit, splitBox, splitDefault, splitDefaultBelow } from "./agent/Splits.ts"
 import { Screen } from "./agent/Screen.ts"
@@ -78,6 +80,10 @@ import {
   ResumeParked,
   SaveAppearance,
   DeleteThemeFile,
+  FocusThemeField,
+  StartThemeAgent,
+  ThemeMenuChoice,
+  PickThemeColour,
   StartAgent,
   StartTerminal,
   TrustFolder,
@@ -92,6 +98,7 @@ import {
   SaveSidebar,
   SavePageSidebar,
   openFileAsks,
+  themeChanges,
   CopyText,
 } from "./commands.ts"
 import { remembered } from "./storage.ts"
@@ -144,8 +151,17 @@ import {
 } from "./domain/chat.ts"
 import { chatEvents } from "./chat/stream.ts"
 import {
+  ansiFromUi,
   builtInThemes,
+  changeSummary,
+  editLabel,
+  pickableRoles,
+  themeAgentPrompt,
+  themeAgentTitle,
+  themeKey,
   exportTheme,
+  fixContrast,
+  paletteFrom,
   parseTheme,
   type ThemeDef,
   themeVars,
@@ -157,6 +173,7 @@ import {
   activeTheme,
   allThemes,
   AppModel,
+  themeAgentOf,
   defaultAppearance,
   draftOf,
   draftFilesOf,
@@ -609,6 +626,35 @@ const menuItemsOf = (
       ],
     }
   }
+  if (kind === "theme") {
+    const theme = allThemes(model).find((one) => one.id === id)
+    if (!theme) return { label: "Theme", items: [] }
+    const used = model.appearance[theme.scheme] === theme.id
+    return {
+      label: theme.name,
+      items: [
+        ...(used
+          ? []
+          : [
+              {
+                id: "use",
+                label: `Use for ${theme.scheme}`,
+                danger: false,
+                icon: theme.scheme === "light" ? ("sun" as const) : ("moon" as const),
+              },
+            ]),
+        {
+          id: "edit",
+          label: theme.builtIn ? "Backdrop and texture" : "Edit",
+          danger: false,
+          icon: "settings" as const,
+        },
+        { id: "duplicate", label: "Duplicate and edit", danger: false },
+        { id: "copy", label: "Copy as JSON", danger: false },
+        ...(theme.builtIn ? [] : [{ id: "delete", label: "Delete", danger: true, apart: true }]),
+      ],
+    }
+  }
   if (kind === "appearance") {
     const mode = model.appearance.mode
     return {
@@ -856,6 +902,13 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   fx: { key: "", glow: "", grain: "" },
   themeCard: "execution-associates",
   editingTheme: null,
+  themeEditorTab: "interface",
+  themeEditorMode: "hand",
+  themeOriginal: null,
+  themeHistory: [],
+  themeEchoes: [],
+  themePreview: { screen: "home", device: "desktop", compare: false, side: "preview" },
+  themeAgents: {},
   importProblems: [],
   made: 0,
 })
@@ -924,6 +977,7 @@ export const App = Html.component({
         open?: string | null
         error?: boolean
         reopen?: string
+        restoreTheme?: { theme: ThemeDef; light: string; dark: string }
       } = {},
     ): AppModel => ({
       ...next,
@@ -934,6 +988,7 @@ export const App = Html.component({
         open: options.open ?? null,
         error: options.error ?? false,
         ...(options.reopen === undefined ? {} : { reopen: options.reopen }),
+        ...(options.restoreTheme === undefined ? {} : { restoreTheme: options.restoreTheme }),
       },
       made: next.made + 1,
     })
@@ -1229,6 +1284,45 @@ export const App = Html.component({
         : drawn
     }
 
+    const preferred = (screen: string) =>
+      screen === "terminal" ? "ansi" : screen === "claude" ? "claude" : "ui"
+
+    /**
+     * One of the person's own themes changed (and anything else with it), kept
+     * as restyle keeps it. The theme in the editor gets a History step (a run
+     * of one control's changes is one step) and its file an expected echo.
+     */
+    const editTheme = (
+      id: string,
+      change: (theme: ThemeDef) => ThemeDef,
+      also: Partial<AppModel> = {},
+    ) => {
+      const before = model.customThemes.find((theme) => theme.id === id)
+      const after = before ? change(before) : undefined
+      const base: AppModel = {
+        ...model,
+        ...also,
+        customThemes: model.customThemes.map((theme) => (theme.id === id && after ? after : theme)),
+      }
+      if (!after) return restyle(base)
+      const label = editLabel(message)
+      const now = Date.now()
+      const last = model.themeHistory.at(-1)
+      const history =
+        model.editingTheme !== id
+          ? model.themeHistory
+          : last && last.who === "you" && last.label === label && now - last.at < 2000
+            ? [...model.themeHistory.slice(0, -1), { ...last, at: now, theme: after }]
+            : [...model.themeHistory, { who: "you" as const, label, at: now, theme: after }].slice(
+                -60,
+              )
+      return restyle({
+        ...base,
+        themeHistory: history,
+        themeEchoes: [...model.themeEchoes, themeKey(after)].slice(-40),
+      })
+    }
+
     const bot = (name: string, action: "start" | "stop" | "restart") =>
       $.set(model).run(BotAction.make({ name, action }))
 
@@ -1473,6 +1567,10 @@ export const App = Html.component({
               : `Closed ${closing.length} terminals in ${group.name}.`,
           )
         }
+        if (kind === "theme")
+          return $.set({ ...model, menu: null }).run(
+            ThemeMenuChoice.make({ id, choice: message.id }),
+          )
         if (kind === "appearance") {
           if (message.id === "settings") return $.set(model).run(go(settingsRoute("appearance")))
           return message.id === "system" || message.id === "light" || message.id === "dark"
@@ -1687,6 +1785,22 @@ export const App = Html.component({
       case "ClickedUndo": {
         const reopen = model.notice?.reopen
         if (reopen !== undefined) return reopenAsk(model, reopen)
+        // A deleted theme: written back as the appearance saves, with the schemes it was used for.
+        const restore = model.notice?.restoreTheme
+        if (restore !== undefined) {
+          if (model.customThemes.some((one) => one.id === restore.theme.id))
+            return $.set({ ...model, notice: null })
+          return restyle(
+            notice(
+              {
+                ...model,
+                customThemes: [...model.customThemes, restore.theme],
+                appearance: { ...model.appearance, light: restore.light, dark: restore.dark },
+              },
+              `${restore.theme.name} is back.`,
+            ),
+          )
+        }
         const undo = model.notice?.undo ?? []
         if (undo.length === 0) return model
         const held = Object.fromEntries(
@@ -2794,6 +2908,15 @@ export const App = Html.component({
           if (transcript?.state === "absent") return model
           return $.run(LoadTranscript.make({ address, after: transcript?.cursor ?? "" }))
         }
+        // The agent beside the theme editor, whose chat shows there.
+        const beside = agentOnScreen(model) === undefined ? themeAgentOf(model) : undefined
+        if (beside) {
+          const transcript = world.transcripts[beside.address]
+          if (transcript?.state === "absent") return model
+          return $.run(
+            LoadTranscript.make({ address: beside.address, after: transcript?.cursor ?? "" }),
+          )
+        }
         const session = botSessionOnScreen(model) ?? busyBotThreadOnScreen(model)
         const terminal = session ?? agentOnScreen(model)
         if (
@@ -3300,6 +3423,13 @@ export const App = Html.component({
           ...model,
           appearance: { ...model.appearance, whole: model.appearance.whole === false },
         })
+      case "PickedSendKey": {
+        const { send: _was, ...rest } = model.appearance
+        return restyle({
+          ...model,
+          appearance: message.send === "enter" ? { ...rest, send: "enter" } : rest,
+        })
+      }
       case "PickedClaudeTheme": {
         const { claude: _was, ...rest } = model.appearance
         return restyle({
@@ -3329,22 +3459,327 @@ export const App = Html.component({
           },
         })
       }
-      case "EditedRole":
+      case "EditedThemeColour": {
+        if (!/^#[0-9a-f]{6}$/i.test(message.value)) return model
+        const value = message.value.toLowerCase()
+        return editTheme(message.id, (theme) =>
+          message.part === "ui"
+            ? { ...theme, ui: { ...theme.ui, [message.key]: value } }
+            : message.part === "ansi"
+              ? { ...theme, ansi: { ...theme.ansi, [message.key]: value } }
+              : {
+                  ...theme,
+                  claude: {
+                    ...theme.claude,
+                    overrides: { ...theme.claude?.overrides, [message.key]: value },
+                  },
+                },
+        )
+      }
+      case "ResetThemeColour":
+        return editTheme(message.id, (theme) => {
+          if (message.part === "ui") {
+            const { [message.key as "diffAdded"]: _gone, ...ui } = theme.ui
+            return { ...theme, ui: ui as ThemeDef["ui"] }
+          }
+          const { [message.key]: _gone, ...overrides } = theme.claude?.overrides ?? {}
+          const { overrides: _was, ...claude } = theme.claude ?? {}
+          const next = Object.keys(overrides).length > 0 ? { ...claude, overrides } : claude
+          const { claude: _old, ...rest } = theme
+          return Object.keys(next).length > 0 ? { ...rest, claude: next } : rest
+        })
+      case "PickedClaudeColours":
+        return editTheme(message.id, (theme) => {
+          const { colors: _was, ...claude } = theme.claude ?? {}
+          const next = message.colors === "ansi" ? { ...claude, colors: "ansi" as const } : claude
+          const { claude: _old, ...rest } = theme
+          return Object.keys(next).length > 0 ? { ...rest, claude: next } : rest
+        })
+      case "ChangedThemeScheme": {
+        const theme = model.customThemes.find((one) => one.id === message.id)
+        if (!theme || theme.scheme === message.scheme) return model
+        // A scheme that used it falls back to lasso's own, as a deleted theme's does.
+        const a = model.appearance
+        return editTheme(message.id, (one) => ({ ...one, scheme: message.scheme }), {
+          appearance: {
+            ...a,
+            light: a.light === message.id ? "ocai" : a.light,
+            dark: a.dark === message.id ? "execution-associates" : a.dark,
+          },
+        })
+      }
+      case "GeneratedPalette":
+        return editTheme(message.id, (theme) => ({
+          ...theme,
+          ...paletteFrom(theme.scheme, message.accent),
+        }))
+      case "FixedThemeContrast":
+        return editTheme(message.id, (theme) => {
+          const key = message.key as keyof ThemeDef["ui"]
+          const needs = key === "text" ? 7 : key === "subtext0" ? 4.75 : 4.5
+          const now = theme.ui[key]
+          return now === undefined
+            ? theme
+            : { ...theme, ui: { ...theme.ui, [key]: fixContrast(now, theme.ui.panelBg, needs) } }
+        })
+      case "CopiedAnsiFromUi":
+        return editTheme(message.id, (theme) => ({ ...theme, ansi: ansiFromUi(theme) }))
+      case "EditedThemeFont":
+        return editTheme(message.id, (theme) => ({
+          ...theme,
+          fonts: {
+            ...theme.fonts,
+            [message.key]:
+              message.value.trim() === "" ? lassoThemeFonts[message.key] : message.value,
+          },
+        }))
+      case "EditedThemeTerminal":
+        return editTheme(message.id, (theme) => {
+          const { [message.key as "size"]: _gone, ...terminal } = theme.terminal ?? {}
+          const raw = message.value.trim()
+          const number = Number(raw)
+          const words = ["font", "cursorStyle", "cursor", "selection"]
+          const next =
+            raw === ""
+              ? terminal
+              : words.includes(message.key)
+                ? { ...terminal, [message.key]: raw }
+                : message.key === "boldIsBright"
+                  ? { ...terminal, boldIsBright: raw === "true" }
+                  : Number.isFinite(number)
+                    ? { ...terminal, [message.key]: number }
+                    : (theme.terminal ?? {})
+          const { terminal: _old, ...rest } = theme
+          return Object.keys(next).length > 0 ? { ...rest, terminal: next } : rest
+        })
+      case "EditedThemeShape":
+        return editTheme(message.id, (theme) => {
+          const { [message.key as "controls"]: _gone, ...shape } = theme.shape ?? {}
+          const raw = message.value.trim()
+          const number = Number(raw)
+          const words = ["chips", "shadow", "density"]
+          const next =
+            raw === ""
+              ? shape
+              : words.includes(message.key)
+                ? { ...shape, [message.key]: raw }
+                : Number.isFinite(number)
+                  ? { ...shape, [message.key]: number }
+                  : (theme.shape ?? {})
+          const { shape: _old, ...rest } = theme
+          return Object.keys(next).length > 0
+            ? { ...rest, shape: next as ThemeDef["shape"] & object }
+            : rest
+        })
+      case "PickedThemeTexture":
+        return editTheme(message.id, (theme) => ({ ...theme, texture: message.texture }))
+      case "PickedThemeWallpapers":
+        return editTheme(message.id, (theme) => {
+          const { wallpapersFrom: _was, ...rest } = theme
+          const from = builtInThemes.find((one) => one.id === message.from)
+          return message.from === "none" || !from
+            ? { ...rest, wallpapers: [], backdrop: "none" }
+            : {
+                ...rest,
+                wallpapersFrom: message.from,
+                wallpapers: from.wallpapers,
+                backdrop: from.backdrop,
+              }
+        })
+      case "RevertedTheme": {
+        const original = model.themeOriginal
+        if (!original || original.id !== message.id) return model
+        return editTheme(message.id, () => original)
+      }
+      case "RevertedThemeTo": {
+        const step = model.themeHistory[message.index]
+        if (!step || model.editingTheme !== step.theme.id) return model
+        return editTheme(step.theme.id, () => step.theme)
+      }
+      case "ThemesChanged": {
+        // A theme the folder has that this page does not, or has otherwise:
+        // taken, unless it is this page's own save coming back.
+        let history = model.themeHistory
+        const mine = new Set(model.themeEchoes)
+        const changed = new Map<string, ThemeDef>()
+        for (const theme of message.themes) {
+          if (builtInThemes.some((one) => one.id === theme.id)) continue
+          const here = model.customThemes.find((one) => one.id === theme.id)
+          const key = themeKey(theme)
+          if (here && themeKey(here) === key) continue
+          if (mine.has(key)) continue
+          // The page's own per-theme choices (backdrop, dim) stay as they are.
+          changed.set(theme.id, here ? { ...theme, backdrop: here.backdrop, dim: here.dim } : theme)
+          if (theme.id === model.editingTheme && here) {
+            history = [
+              ...history,
+              {
+                who: "outside" as const,
+                label: changeSummary(here, theme),
+                at: Date.now(),
+                theme: changed.get(theme.id)!,
+              },
+            ].slice(-60)
+          }
+        }
+        if (changed.size === 0 && message.themeProblems.length === model.themeProblems.length)
+          return model
+        const next: AppModel = {
+          ...model,
+          customThemes: [
+            ...model.customThemes.map((one) => changed.get(one.id) ?? one),
+            ...[...changed.values()].filter(
+              (one) => !model.customThemes.some((here) => here.id === one.id),
+            ),
+          ],
+          themeProblems: message.themeProblems,
+          themeHistory: history,
+        }
+        const draw = retexture(next)
+        return draw ? $.set(next).run(draw) : $.set(next)
+      }
+      case "OpenedThemeEditor": {
+        // Lasso's own themes open too, on their General tab: their backdrop and texture are the person's.
+        const theme = allThemes(model).find((one) => one.id === message.id)
+        if (!theme) return model
+        return $.set({
+          ...model,
+          themeCard: theme.id,
+          editingTheme: theme.id,
+          themeOriginal: theme,
+          themeEditorTab: theme.builtIn ? "general" : "interface",
+          // An agent already at this theme's side: back to working with it.
+          themeEditorMode: model.world.terminals.some(
+            (one) => one.live && one.title === themeAgentTitle(theme.id),
+          )
+            ? "agent"
+            : "hand",
+          themeHistory: [{ who: "you", label: "Opened", at: Date.now(), theme }],
+        })
+      }
+      case "CreatedTheme": {
+        const from = activeTheme(model)
+        const taken = allThemes(model).map((theme) => theme.id)
+        let n = 1
+        while (taken.includes(n === 1 ? "my-theme" : `my-theme-${n}`)) n += 1
+        const id = n === 1 ? "my-theme" : `my-theme-${n}`
+        const made: ThemeDef = {
+          id,
+          name: n === 1 ? "My theme" : `My theme ${n}`,
+          scheme: from.scheme,
+          ...paletteFrom(from.scheme, from.ui.accent),
+          fonts: { ...lassoThemeFonts },
+          texture: "subtle",
+          backdrop: "none",
+          dim: 0.7,
+          wallpapers: [],
+          builtIn: false,
+        }
         return restyle({
           ...model,
-          customThemes: model.customThemes.map((theme) =>
-            theme.id === message.id && /^#[0-9a-f]{6}$/i.test(message.value)
-              ? { ...theme, ui: { ...theme.ui, [message.role]: message.value } }
-              : theme,
-          ),
+          customThemes: [...model.customThemes, made],
+          themeCard: id,
+          editingTheme: id,
+          themeOriginal: made,
+          themeEditorTab: "interface",
+          themeHistory: [{ who: "you", label: "Made", at: Date.now(), theme: made }],
+          themeEchoes: [...model.themeEchoes, themeKey(made)].slice(-40),
         })
+      }
+      case "ChangedThemePreview":
+        return $.set({
+          ...model,
+          themePreview: {
+            screen: message.screen ?? model.themePreview.screen,
+            device: message.device ?? model.themePreview.device,
+            compare: message.compare ?? model.themePreview.compare,
+            side: message.side ?? model.themePreview.side,
+          },
+        })
+      case "PickedInPreview": {
+        const theme = model.customThemes.find((one) => one.id === message.id)
+        if (!theme) return model
+        return $.run(
+          PickThemeColour.make({
+            x: message.x,
+            y: message.y,
+            // On the terminal's screen its own colours win a tie, on Claude Code's Claude Code's.
+            roles: JSON.stringify(
+              [...pickableRoles(theme)].sort(
+                (a, b) =>
+                  Number(b.part === preferred(model.themePreview.screen)) -
+                  Number(a.part === preferred(model.themePreview.screen)),
+              ),
+            ),
+          }),
+        )
+      }
+      case "PickedThemeRole":
+        return $.set({
+          ...model,
+          themeEditorTab:
+            message.part === "ui" ? "interface" : message.part === "ansi" ? "terminal" : "claude",
+        }).run(FocusThemeField.make({ id: `swatch-${message.part}-${message.key}` }))
+      case "StartedThemeAgent": {
+        const theme = model.customThemes.find((one) => one.id === message.id)
+        // One at a time: a new one only once the last is gone (archived, closed) and none is starting.
+        if (
+          !theme ||
+          themeAgentOf(model) !== undefined ||
+          model.themeAgents[theme.id] === "starting"
+        )
+          return model
+        return $.set({
+          ...model,
+          themeAgents: { ...model.themeAgents, [theme.id]: "starting" },
+          themePreview: { ...model.themePreview, side: "agent" },
+          themeEditorMode: "agent",
+        }).run(
+          StartThemeAgent.make({
+            id: theme.id,
+            title: themeAgentTitle(theme.id),
+            prompt: themeAgentPrompt(theme),
+            scheme: activeTheme(model).scheme,
+          }),
+        )
+      }
+      case "ThemeAgentStarted": {
+        const { [message.id]: _was, ...agents } = model.themeAgents
+        return message.address === null
+          ? $.set(
+              notice(
+                { ...model, themeAgents: agents, themeEditorMode: "hand" },
+                `The agent did not start: ${message.reason ?? "no reason given"}`,
+              ),
+            )
+          : $.set({ ...model, themeAgents: { ...agents, [message.id]: message.address } })
+      }
+      case "MentionedThemeField": {
+        const agent = themeAgentOf(model)
+        if (!agent) return model
+        const key = `chat:${idOf(agent)}`
+        const draft = draftOf(model, key)
+        const mention = `@${message.path}`
+        return $.set({
+          ...model,
+          drafts: {
+            ...model.drafts,
+            [key]: draft === "" ? `${mention} ` : `${draft.replace(/\s*$/, "")} ${mention} `,
+          },
+        })
+      }
+      case "PickedThemeEditorMode":
+        return $.set({ ...model, themeEditorMode: message.mode })
+      case "PickedEditorTab":
+        return $.set({ ...model, themeEditorTab: message.tab })
       case "DeletedTheme": {
         // A built-in cannot go; a scheme that used the deleted one falls back to its default.
         if (builtInThemes.some((theme) => theme.id === message.id)) return model
         const a = model.appearance
         // Its file goes as the appearance saves; a save never deletes one.
-        const deleted = model.customThemes.some((theme) => theme.id === message.id)
-        const step = restyle({
+        const gone = model.customThemes.find((theme) => theme.id === message.id)
+        const deleted = gone !== undefined
+        const base: AppModel = {
           ...model,
           customThemes: model.customThemes.filter((theme) => theme.id !== message.id),
           appearance: {
@@ -3354,7 +3789,16 @@ export const App = Html.component({
           },
           themeCard: model.themeCard === message.id ? "execution-associates" : model.themeCard,
           editingTheme: model.editingTheme === message.id ? null : model.editingTheme,
-        })
+          themeOriginal: model.editingTheme === message.id ? null : model.themeOriginal,
+        }
+        // Its Undo writes the file back: a slip in a menu costs nothing.
+        const step = restyle(
+          gone
+            ? notice(base, `Deleted ${gone.name}.`, {
+                restoreTheme: { theme: gone, light: a.light, dark: a.dark },
+              })
+            : base,
+        )
         return deleted ? step.run(DeleteThemeFile.make({ id: message.id })) : step
       }
       case "TexturesDrawn": {
@@ -3409,17 +3853,16 @@ export const App = Html.component({
           customThemes: [...model.customThemes, copy],
           themeCard: id,
           editingTheme: id,
+          themeOriginal: copy,
+          themeEditorTab: "interface",
+          themeHistory: [{ who: "you", label: "Copied", at: Date.now(), theme: copy }],
+          themeEchoes: [...model.themeEchoes, themeKey(copy)].slice(-40),
         })
       }
       case "RenamedTheme":
-        return restyle({
-          ...model,
-          customThemes: model.customThemes.map((theme) =>
-            theme.id === message.id ? { ...theme, name: message.name } : theme,
-          ),
-        })
+        return editTheme(message.id, (theme) => ({ ...theme, name: message.name }))
       case "ClosedThemeEditor":
-        return $.set({ ...model, editingTheme: null })
+        return $.set({ ...model, editingTheme: null, themeOriginal: null, themeHistory: [] })
       case "CopiedTheme": {
         const origin = globalThis.location?.origin ?? ""
         if (message.what === "schema")
@@ -3511,6 +3954,10 @@ export const App = Html.component({
     HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
     // Files agents ask to show (open_file).
     Subscription.make("open-file", "live", () => openFileAsks),
+    Subscription.make("themes", "live", () => themeChanges),
+    Subscription.make("send-key", model.appearance.send ?? "mod-enter", (send) =>
+      keepSendKey(send),
+    ),
     // A close or park still waiting for its Undo is sent if the page goes first.
     Subscription.make("held", JSON.stringify(model.held), () => keepHeld(model.held)),
     // Remote control is toggled in the session (/rc): its link is read again every five seconds.
@@ -3709,6 +4156,7 @@ export const App = Html.component({
     // A done agent's kept session as well, so a read that failed is tried again.
     (placeOf(model.route).kind === "agent" ||
       placeOf(model.route).kind === "parked" ||
+      themeAgentOf(model) !== undefined ||
       botSessionOnScreen(model) !== undefined ||
       busyBotThreadOnScreen(model) !== undefined) &&
       Subscription.make("transcript", "2 seconds", (every) =>
@@ -4035,6 +4483,7 @@ export const App = Html.component({
                               )
                               .children("Open"),
                           (model.notice.reopen !== undefined ||
+                            model.notice.restoreTheme !== undefined ||
                             model.notice.undo.some((id) => model.held[String(id)] !== undefined)) &&
                             h.button
                               .class(noticeActionClass)

@@ -234,7 +234,7 @@ const GroupHead = (
     .children(
       h.button
         .class(
-          "group-fold flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left hover:text-strong",
+          "group-fold flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-control text-left hover:text-strong focus-visible:-outline-offset-2",
         )
         .attr("type", "button")
         .attr("aria-expanded", fold.open ? "true" : "false")
@@ -673,7 +673,7 @@ const SectionHead = (
   return h.div.class("rail-head flex h-8 items-center gap-2 pr-2").children(
     h.button
       .class(
-        "rail-fold flex h-control min-w-0 flex-1 cursor-pointer items-center gap-2 pl-2 text-muted hover:text-strong",
+        "rail-fold flex h-control min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-control pl-2 text-muted hover:text-strong focus-visible:-outline-offset-2",
       )
       .attr("type", "button")
       .attr("aria-expanded", open ? "true" : "false")
@@ -716,8 +716,8 @@ const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean, hook: stri
     .class(
       hook,
       hook === "strip-now"
-        ? "grid size-control flex-none place-items-center no-underline"
-        : "flex h-control flex-none items-center gap-1 px-1 no-underline",
+        ? "grid size-control flex-none place-items-center rounded-control no-underline"
+        : "flex h-control flex-none items-center gap-1 rounded-control px-1 no-underline",
       here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
     )
     .attr("href", href(nowRoute))
@@ -979,7 +979,7 @@ export const StripPin = (
           )
       : h.span
           .class(
-            "grid size-6 place-items-center border border-line bg-fill font-label text-11 font-bold uppercase text-strong",
+            "grid size-6 place-items-center rounded-control border border-line bg-fill font-label text-11 font-bold uppercase text-strong",
           )
           .attr("aria-hidden", "true")
           .children(isTerminal(one.terminal) ? Icon(h, "prompt") : label.slice(0, 1))
@@ -993,7 +993,7 @@ export const StripPin = (
       tooltip
         .trigger(
           h.a.class(
-            "strip-pin relative grid size-8 flex-none place-items-center no-underline",
+            "strip-pin relative grid size-8 flex-none place-items-center rounded-control no-underline",
             here ? "row-here bg-here" : "hover:bg-hover",
           ),
         )
@@ -1057,7 +1057,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
     h.a
       .class(
         "tabbar-tab flex min-h-touch-2 min-w-0 flex-1 items-center justify-center gap-2 px-2 text-13 font-medium no-underline",
-        on ? "tabbar-tab-on bg-here text-strong" : "text-muted hover:text-strong",
+        on ? "tabbar-tab-on rounded-control bg-here text-strong" : "text-muted hover:text-strong",
       )
       .attr("href", to)
       .attr("aria-current", on ? "page" : undefined)

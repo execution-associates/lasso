@@ -175,10 +175,30 @@ test("the appearance: themes move from lasso.db to files once, then are served f
   // The tools: list, get, save, delete.
   expect((await http("GET", "themes")).body.themes).toHaveLength(1)
   expect((await http("GET", "themes/harbor-night")).body.theme.name).toBe("Harbor Night")
+  // The theme editor's agent reads its brief: the file it edits, and to talk in its chat.
+  const brief = (await http("GET", "themes/harbor-night/brief")).body.brief as string
+  expect(brief).toContain(join(dir, "harbor-night.json"))
+  expect(brief).toContain("Do not use ask_user")
+  expect((await http("GET", "themes/nope/brief")).status).not.toBe(200)
   const other = { ...harbor, id: "dawn", name: "Dawn" }
   expect((await http("PUT", "themes/dawn", { theme: other })).status).toBe(200)
   expect((await http("PUT", "themes/dawn", { theme: { ...other, ui: {} } })).status).not.toBe(200)
   expect((await http("DELETE", "themes/dawn")).status).toBe(200)
   expect(existsSync(join(dir, "dawn.json"))).toBe(false)
   db.close()
+})
+
+test("a file written into the folder reaches every watcher as the whole listing, once it settles", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lasso-themes-watch-"))
+  const store = new ThemeStore(dir)
+  const seen: Array<ReadonlyArray<string>> = []
+  const stop = store.watch((listing) => seen.push(listing.themes.map((one) => one.id)))
+  try {
+    writeFileSync(join(dir, "harbor.json"), JSON.stringify({ ...exampleTheme, id: "harbor" }))
+    for (let i = 0; i < 40 && seen.length === 0; i++) await Bun.sleep(25)
+    expect(seen.at(-1)).toEqual(["harbor"])
+  } finally {
+    stop()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

@@ -133,8 +133,8 @@ export const Changes = (h: Html.H<AppMessage>, model: AppModel, terminal: Termin
                   .class(
                     "file flex w-full cursor-pointer items-baseline gap-3 border-b border-line px-page py-2 text-left font-mono text-12",
                     file.path === picked?.path
-                      ? "file-on bg-here text-strong"
-                      : "text-ink hover:bg-hover",
+                      ? "file-on rounded-control bg-here text-strong"
+                      : "text-ink rounded-control hover:bg-hover",
                   )
                   .attr("type", "button")
                   .attr("role", "option")

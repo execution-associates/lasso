@@ -23,7 +23,7 @@ export const buttonClass = (kind: ButtonKind = "secondary", pressed = false, wra
       : "flex-none whitespace-nowrap",
     "disabled:cursor-default disabled:opacity-50",
     kind !== "link" && (wrap ? "min-h-control py-1" : "h-control"),
-    kind !== "link" && "border text-12",
+    kind !== "link" && "rounded-control border text-12",
     kind === "primary" &&
       "border-strong bg-strong px-3 text-surface enabled:hover:border-accent enabled:hover:bg-accent",
     kind === "secondary" &&

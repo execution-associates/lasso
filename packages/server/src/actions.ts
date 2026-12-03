@@ -70,6 +70,7 @@ export function action(spec: LassoAction): LassoAction {
 export const notActions: ReadonlyArray<{ readonly path: string; readonly why: string }> = [
   { path: "fleet", why: "with Accept: text/event-stream it is the fleet's live stream" },
   { path: "files/opened", why: "open_file's requests, live, for the pages that show them" },
+  { path: "themes/stream", why: "the themes folder, live, for the theme editor" },
   { path: "file/raw", why: "a file's bytes for the viewer, with Range" },
   { path: "chat/stream", why: "chat's live stream of events" },
   {

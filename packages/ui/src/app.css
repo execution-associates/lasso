@@ -48,7 +48,11 @@
   --text-22: 22px;
   --text-22--line-height: 28px;
 
-  --radius-input: 2px;
+  /* Corners: a theme's shape sets --r-*; without one, fields keep 2px, the rest square. */
+  --radius-input: var(--r-control, 2px);
+  --radius-control: var(--r-control, 0px);
+  --radius-surface: var(--r-surface, 0px);
+  --radius-chip: var(--r-chip, 0px);
 
   --font-sans: var(--sans);
   --font-mono: var(--mono);
@@ -114,20 +118,40 @@
 
 /* Fixed sizes the spacing scale must not grow to hold. */
 @utility h-control {
-  height: 28px;
+  height: var(--control-h, 28px);
 }
 
 @utility min-h-control {
-  min-height: 28px;
+  min-height: var(--control-h, 28px);
 }
 
 @utility size-control {
-  width: 28px;
-  height: 28px;
+  width: var(--control-h, 28px);
+  height: var(--control-h, 28px);
 }
 
 @utility min-h-row {
-  min-height: 30px;
+  min-height: var(--row-h, 30px);
+}
+
+/* A rail row's inset: with rounded controls its tint stops short of the rail's
+   edges, as far as its corner (6px at most); square, it runs edge to edge. */
+@utility mx-row {
+  margin-inline: min(var(--r-control, 0px), 6px);
+}
+
+/* What sits over a rail row's ends (its grip or fold, its ⋯): inside the row's
+   tint, as far past its inset (mx-row) again; square, where it was. */
+@utility left-row {
+  left: calc(min(var(--r-control, 0px), 6px) * 2);
+}
+@utility right-row {
+  right: calc(8px + min(var(--r-control, 0px), 6px));
+}
+
+/* A theme's "lifted" shadow under panels and cards; none without one. */
+@utility shadow-lift {
+  box-shadow: var(--lift, none);
 }
 
 /* A picture's thumbnail in the new-agent form, as today's lasso draws it. */
@@ -372,11 +396,11 @@
   :root,
   .app {
     --text: color-mix(in srgb, var(--fg) 92%, var(--ink));
-    --rule: color-mix(in srgb, var(--fg) 14%, transparent);
-    --faint: color-mix(in srgb, var(--fg) 16%, transparent);
-    --input: color-mix(in srgb, var(--fg) 30%, transparent);
-    --input-hover: color-mix(in srgb, var(--fg) 50%, transparent);
-    --outline: color-mix(in srgb, var(--fg) 45%, transparent);
+    --rule: color-mix(in srgb, var(--fg) calc(14% * var(--lines, 1)), transparent);
+    --faint: color-mix(in srgb, var(--fg) calc(16% * var(--lines, 1)), transparent);
+    --input: color-mix(in srgb, var(--fg) calc(30% * var(--lines, 1)), transparent);
+    --input-hover: color-mix(in srgb, var(--fg) calc(50% * var(--lines, 1)), transparent);
+    --outline: color-mix(in srgb, var(--fg) calc(45% * var(--lines, 1)), transparent);
     --fill: color-mix(in srgb, var(--fg) 4.5%, transparent);
     --hover: color-mix(in srgb, var(--fg) 6%, transparent);
     --here: color-mix(in srgb, var(--fg) 10%, transparent);
@@ -422,7 +446,7 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--peach);
+    outline: var(--ring, 2px) solid var(--peach);
     outline-offset: 2px;
   }
 
@@ -438,6 +462,8 @@
     display: inline-block;
     padding: 0 4px;
     border: 1px solid var(--faint);
+    /* A key is a small control: half the theme's corner, square without one. */
+    border-radius: calc(var(--r-control, 0px) / 2);
     font-family: var(--mono);
     font-size: 11px;
     line-height: 16px;
@@ -485,6 +511,9 @@ select.field {
     flex: none;
     width: 8px;
     height: 8px;
+    /* Soft at the theme's corners (a quarter of them, 2px at most), so it
+       sits with rounded rows; square without them. A settled ask stays round. */
+    border-radius: min(calc(var(--r-control, 0px) / 4), 2px);
     box-shadow: inset 0 0 0 1px var(--muted);
   }
 
@@ -600,6 +629,8 @@ select.field {
     height: 18px;
     margin-top: 1px;
     border: 1px solid var(--input-hover);
+    /* With any rounding in the theme, a pill and a round knob; square without. */
+    border-radius: min(calc(var(--r-control, 0px) * 9), 9px);
     background: var(--fill);
   }
 
@@ -610,6 +641,7 @@ select.field {
     left: 3px;
     width: 10px;
     height: 10px;
+    border-radius: min(calc(var(--r-control, 0px) * 5), 5px);
     background: var(--muted);
     transition: transform 0.12s;
   }
@@ -625,7 +657,7 @@ select.field {
   }
 
   .switch-input:focus-visible + .switch-track {
-    outline: 2px solid var(--peach);
+    outline: var(--ring, 2px) solid var(--peach);
     outline-offset: 2px;
   }
 
@@ -880,13 +912,22 @@ select.field {
 }
 .chat-session .chat-compose {
   position: sticky;
-  bottom: 0;
+  /* Docked as it floats: its gap off the footer stays while the chat scrolls behind. */
+  bottom: 12px;
   margin-top: auto;
-  background-color: var(--ink-deep);
+  /* No band of its own: the box is the surface (below). */
+  background-color: transparent;
   /* Its own layer: iOS WebKit can stop painting a sticky element in a
      reversed scroller as the content above it grows with the keyboard up,
      leaving only the caret where the composer was. */
   transform: translateZ(0);
+}
+
+/* Docked over the chat, the box is a raised surface like the cards: nearly
+   opaque, and what scrolls behind it blurred out. */
+.chat-session .chat-compose .compose-box {
+  background-color: color-mix(in srgb, var(--panel) 88%, transparent);
+  backdrop-filter: blur(12px);
 }
 
 /* The rail is one surface: its bands are not surfaces over it again. */
@@ -997,6 +1038,17 @@ select.field {
   margin-inline: auto;
   padding-inline: 1.25rem;
   font-size: var(--chat-size, 14px);
+}
+/* A reply box grows with what is written in it, to 40% of the screen, then scrolls. */
+.compose-field {
+  field-sizing: content;
+  max-height: 40vh;
+}
+
+/* The composer: its box alone, in the chat's column, a gap off the footer. */
+.chat-column.chat-compose {
+  padding-top: 8px;
+  margin-bottom: 12px;
 }
 
 .chat-user-text {

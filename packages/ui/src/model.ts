@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { TextSettings } from "./domain/text.ts"
 import { SdkLive } from "./domain/sdk.ts"
-import { builtInThemes, Texture, ThemeDef } from "./domain/themes.ts"
+import { builtInThemes, Texture, ThemeDef, themeAgentTitle } from "./domain/themes.ts"
 import { World } from "./domain/world.ts"
 import { waiting } from "./domain/fleet.ts"
 import { AppRoute } from "./routes.ts"
@@ -29,6 +29,10 @@ export const Notice = Schema.Struct({
   open: Schema.NullOr(Schema.String),
   /** A dropped ask its Undo brings back, while chat still lets it. */
   reopen: Schema.optionalKey(Schema.String),
+  /** A deleted theme its Undo writes back, and the light and dark picks it had. */
+  restoreTheme: Schema.optionalKey(
+    Schema.Struct({ theme: ThemeDef, light: Schema.String, dark: Schema.String }),
+  ),
   error: Schema.Boolean,
 })
 export type Notice = typeof Notice.Type
@@ -57,6 +61,8 @@ export const Appearance = Schema.Struct({
   text: Schema.optionalKey(TextSettings),
   /** Claude Code's theme: follow (absent) repaints every session as lasso's scheme changes; launch sets it as each starts. */
   claude: Schema.optionalKey(Schema.Literals(["follow", "launch"])),
+  /** How a chat's reply box sends (domain/sendKey.ts): ⌘/Ctrl+Enter (absent) or Enter. */
+  send: Schema.optionalKey(Schema.Literals(["mod-enter", "enter"])),
 })
 export type Appearance = typeof Appearance.Type
 
@@ -329,6 +335,36 @@ export const AppModel = Schema.Struct({
   /** The theme whose card Settings › Appearance has open, and the custom one being edited. */
   themeCard: Schema.String,
   editingTheme: Schema.NullOr(Schema.String),
+  /** The editor's tab, and the theme as it was when the editor opened (Revert). */
+  themeEditorTab: Schema.Literals(["general", "interface", "shape", "terminal", "claude", "type"]),
+  /** By hand (the fields beside the preview) or with the agent (its chat beside the preview). */
+  themeEditorMode: Schema.Literals(["hand", "agent"]),
+  themeOriginal: Schema.NullOr(ThemeDef),
+  /**
+   * The editor's History: each step of the theme being edited, by whom (the
+   * person here, or a change from outside: an agent writing its file), oldest
+   * first. Any step can be gone back to.
+   */
+  themeHistory: Schema.Array(
+    Schema.Struct({
+      who: Schema.Literals(["you", "outside"]),
+      label: Schema.String,
+      at: Schema.Number,
+      theme: ThemeDef,
+    }),
+  ),
+  /** The theme editor's preview: which screen, on what device, beside the theme as it opened or not. */
+  themePreview: Schema.Struct({
+    screen: Schema.Literals(["home", "chat", "settings", "terminal", "claude"]),
+    device: Schema.Literals(["desktop", "phone"]),
+    compare: Schema.Boolean,
+    /** Where the panel is too narrow for three columns: the preview or the agent beside the fields. */
+    side: Schema.Literals(["preview", "agent"]),
+  }),
+  /** The agent beside each theme's editor, by theme id: its address once started, or "starting". */
+  themeAgents: Schema.Record(Schema.String, Schema.String),
+  /** The themes this page saved lately, as files: their echo from the folder is not news. */
+  themeEchoes: Schema.Array(Schema.String),
   importProblems: Schema.Array(Schema.String),
   /** Counts notices and held actions, so each gets a fresh id. */
   made: Schema.Number,
@@ -476,3 +512,19 @@ export const inboxFilterOf = (model: AppModel): AppModel["inboxFilter"] =>
 export const statusKey = (terminal: {
   readonly status: { readonly kind: string | null; readonly msg: string | null } | null
 }): string => `${terminal.status?.kind ?? ""}:${terminal.status?.msg ?? ""}`
+
+/**
+ * The agent beside the open theme editor: the one this page started for the
+ * theme, else a live one titled for it (started before a reload, or on another
+ * device). Undefined while none is, or while it starts.
+ */
+export const themeAgentOf = (model: AppModel) => {
+  const id = model.editingTheme
+  if (id === null) return undefined
+  const started = model.themeAgents[id]
+  return model.world.terminals.find(
+    (one) =>
+      one.live &&
+      ((started !== undefined && one.address === started) || one.title === themeAgentTitle(id)),
+  )
+}

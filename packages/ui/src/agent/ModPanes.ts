@@ -67,7 +67,10 @@ export function drawNode(node: unknown): Node {
       return block
     }
     case "Code": {
-      const pre = el("pre", "mod-code overflow-x-auto bg-fill p-2 font-mono text-12")
+      const pre = el(
+        "pre",
+        "mod-code overflow-x-auto rounded-control bg-fill p-2 font-mono text-12",
+      )
       pre.textContent = text(props.source)
       return pre
     }
@@ -111,7 +114,10 @@ export function drawNode(node: unknown): Node {
       return button
     }
     case "Input": {
-      const input = el("input", "mod-input border border-faint bg-fill px-2 py-1 text-13")
+      const input = el(
+        "input",
+        "mod-input rounded-input border border-faint bg-fill px-2 py-1 text-13",
+      )
       input.disabled = true
       input.value = text(props.value)
       input.placeholder = text(props.placeholder)
