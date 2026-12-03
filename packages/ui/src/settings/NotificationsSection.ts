@@ -291,7 +291,7 @@ export const NotificationsSection = Html.component({
   view: (h, model) => {
     const push = model.push
     const panel = {
-      title: "Notifications",
+      title: "Devices",
       description: "What interrupts each device. Now shows everything either way.",
       actions:
         push !== null && model.here === null

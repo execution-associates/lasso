@@ -225,6 +225,10 @@ const noticeActionClass =
 const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
 const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop)
 
+/** Settings › Alerts is part of Settings › Notifications: an old link opens there. */
+const isOldAlerts = (route: AppRoute) =>
+  route._tag === "SettingsAt" && route.params.section === "alerts"
+
 /** How long a notice stays at the foot of the screen, and how long a held action's Undo lasts. */
 const noticeFor = "5 seconds"
 export const holdMs = 5000
@@ -517,9 +521,8 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
     ["agents", "Agents: repos directories and naming"],
     ["machines", "Machines"],
     ["browsers", "Browsers"],
-    ["alerts", "Alerts: when a bot is down, channels and heartbeats"],
     ["appearance", "Appearance: themes and texture"],
-    ["notifications", "Notifications"],
+    ["notifications", "Notifications: devices, bot alerts, channels and a test"],
     ["calendar", "Calendar: the next meeting on Now"],
     ["server", "Server: Access, host names and lasso's own settings"],
   ]
@@ -903,6 +906,7 @@ export const App = Html.component({
     if (first.kind === "parked") {
       return drawn.run(LoadTranscript.make({ address: parkedAddress(first.id), after: "" }))
     }
+    if (isOldAlerts($.props.route)) return drawn.run(replace(settingsRoute("notifications")))
     return tag === "Home" || tag === "NotFound" ? drawn.run(replace(nowRoute)) : drawn
   },
   update: ($, message) => {
@@ -1275,6 +1279,9 @@ export const App = Html.component({
         const route = message.route
         if (route._tag === "Home" || route._tag === "NotFound") {
           return $.set({ ...model, route }).run(replace(nowRoute))
+        }
+        if (isOldAlerts(route)) {
+          return $.set({ ...model, route }).run(replace(settingsRoute("notifications")))
         }
         // A bot with no tab opens on the view last picked for it, once lasso's kept state is read.
         if (route._tag === "Bot" && model.uiStateRead) {
@@ -3622,7 +3629,7 @@ export const App = Html.component({
         whileTyping: true,
         message: AppMessage.PressedAgentView(),
       },
-      // ⌘J is the Inbox: it opens on what needs you, and steps through it while open.
+      // ⌘J toggles the Inbox: it opens on what needs you, and closes it again.
       // ⌘U is Now. A terminal never takes a ⌘ key, so both work from one too.
       {
         key: "j",
@@ -3630,7 +3637,7 @@ export const App = Html.component({
         shift: false,
         whileTyping: true,
         whileModal: true,
-        message: model.inbox ? AppMessage.MovedInbox({ by: 1 }) : AppMessage.OpenedInbox(),
+        message: model.inbox ? AppMessage.ClosedInbox() : AppMessage.OpenedInbox(),
       },
       {
         key: "u",

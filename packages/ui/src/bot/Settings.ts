@@ -1,7 +1,7 @@
 // A bot's settings, laid out as today's lasso lays them out
 // (src/web/src/components/BotSettings.tsx): a head with the bot, its state
 // and a close; a strip of tabs in the same order, General, Connections,
-// Jobs, People, Skills, Environment, Launch; fields labelled above, two by
+// Jobs, People, Skills, Environment, Alerts, Launch; fields labelled above, two by
 // two where they fit; and at the foot of the tabs that edit the bot itself,
 // Delete bot…, Save & restart and Save, its fields a draft until saved.
 // Today's Talk, Instructions and avatar have nothing behind them here yet,
@@ -22,6 +22,7 @@ import { restartBot, saveBot, specOf, startBot, stopBot } from "./client.ts"
 import { Mark } from "./parts.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
 import { BotConnections } from "./Connections.ts"
+import { BotAlerts } from "./Alerts.ts"
 import { BotEnv, BotPeople, BotSkills } from "./Sections.ts"
 
 export const SettingsTab = Schema.Literals([
@@ -31,6 +32,7 @@ export const SettingsTab = Schema.Literals([
   "people",
   "skills",
   "environment",
+  "alerts",
   "launch",
 ])
 export type SettingsTab = typeof SettingsTab.Type
@@ -42,6 +44,7 @@ const tabNames: Readonly<Record<SettingsTab, string>> = {
   people: "People",
   skills: "Skills",
   environment: "Environment",
+  alerts: "Alerts",
   launch: "Launch",
 }
 const tabs = SettingsTab.literals
@@ -628,6 +631,12 @@ export const BotSettings = Html.component({
               Noticed: ({ text }) => M.NoticedChild({ text }),
               ChangedBot: () => M.ChangedChild(),
             },
+          })
+        case "alerts":
+          return BotAlerts(h, {
+            key: name,
+            props: { bot: name },
+            onEmit: { Noticed: ({ text }) => M.NoticedChild({ text }) },
           })
         case "launch":
           return launch()

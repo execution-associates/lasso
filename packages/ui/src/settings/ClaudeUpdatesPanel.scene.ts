@@ -44,7 +44,7 @@ const view = {
   ],
 }
 
-describe("Settings › Alerts › Claude Code updates", () => {
+describe("Settings › Notifications › Claude Code updates", () => {
   it.effect("reads every bot as a dry run, turns on, and saves the time and zone", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ClaudeUpdatesPanel, {})

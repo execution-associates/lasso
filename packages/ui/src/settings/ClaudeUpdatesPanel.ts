@@ -119,7 +119,7 @@ export const updatedWords = (updated: { from: string; to: string; at: string } |
 }
 
 /**
- * Settings › Alerts › Claude Code updates: once a day at the chosen time, in
+ * Settings › Notifications › Claude Code updates: once a day at the chosen time, in
  * the chosen zone, every claude bot whose machine has a newer Claude Code
  * installed than it runs is restarted onto it, on its own session, when
  * herdr-core says it is between turns. The table is a dry run read now: what
