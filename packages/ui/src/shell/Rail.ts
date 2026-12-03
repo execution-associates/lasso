@@ -48,6 +48,7 @@ import {
   threadRoute,
 } from "../routes.ts"
 import { Mark, MoreButton, NewAgentButton } from "../ui.ts"
+import { focusedAsks, InboxButton } from "./Inbox.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
@@ -869,6 +870,8 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             .children(Icon(h, "gear")),
           AppearanceToggle(h, model),
           h.span.class("flex-1").attr("aria-hidden", "true"),
+          // The Inbox's door beside the +: lit while the one on screen asks.
+          InboxButton(h, focusedAsks(model), model.tip, "rail"),
           NewAgentButton(h, model.tip, "rail"),
         ),
     )
@@ -1012,7 +1015,7 @@ export const StripPin = (
   })
 }
 
-/** The rail folded to a strip: Now, what is pinned, and at the foot search, a new agent and the toggle that unfolds it. */
+/** The rail folded to a strip: Now, what is pinned, and at the foot search, the Inbox, a new agent and the toggle that unfolds it. */
 export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
   const pinned = pinnedOf(model.world, model.pins)
@@ -1031,7 +1034,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
           .attr("aria-label", "Pinned")
           .children(...pinned.map((one) => StripPin(h, model, one, place))),
       h.span.class("strip-fill flex-1"),
-      // At the foot: search, then a new agent.
+      // At the foot: search, the Inbox, then a new agent.
       h.button
         .class(
           "strip-jump grid size-control cursor-pointer place-items-center border border-faint text-muted hover:border-accent hover:text-accent",
@@ -1041,6 +1044,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
         .attr("title", "Jump to (⌘K)")
         .on("click", AppMessage.OpenedPalette())
         .children(Icon(h, "search")),
+      InboxButton(h, focusedAsks(model), model.tip, "strip"),
       NewAgentButton(h, model.tip, "strip"),
       RailToggle(h, false),
     )
