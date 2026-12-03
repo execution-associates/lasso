@@ -490,7 +490,13 @@ export const shownWorld = (model: AppModel): World => {
     ...world,
     terminals,
     ...(answering.length > 0 ? { answering } : {}),
-    asks: world.asks.filter((ask) => model.answeredAsks[ask.id] !== true),
+    // An agent being archived or closed takes its asks with it at once, as
+    // lasso will once the Undo runs out.
+    asks: world.asks.filter(
+      (ask) =>
+        model.answeredAsks[ask.id] !== true &&
+        (ask.agent === undefined || !hidden.has(ask.agent.address)),
+    ),
   }
   const filter = liveFilter(shown, model.inboxFilter)
   return filter === null ? shown : { ...shown, filter }

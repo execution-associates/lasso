@@ -765,6 +765,31 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("an agent being archived takes its asks out of the Inbox and its count at once", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(terminal("t1", { labels: lassos }), terminal("t2", { labels: lassos })),
+        }),
+      )
+      const of = (id: string, address: string) =>
+        ask(id, 0, { bot: "", agent: { address, title: address, source: "tool" } })
+      s.send(AppMessage.LoadedAsks({ asks: [of("a1", "t1"), of("a2", "t2")], now: 0 }))
+      s.resolve(LoadThreads, Component.noop)
+      assert.strictEqual(waiting(shownWorld(s.model)).length, 2)
+      s.send(AppMessage.ClickedPark({ id: "t1" }))
+      assert.deepStrictEqual(
+        waiting(shownWorld(s.model)).map((one) => (one.kind === "ask" ? one.ask.id : "")),
+        ["a2"],
+      )
+      // Still gone while lasso archives it, before chat says the ask is withdrawn.
+      s.resolve(Hold, AppMessage.ElapsedHold({ id: 1 }))
+      assert.strictEqual(waiting(shownWorld(s.model)).length, 1)
+      s.resolve(ParkTerminal, AppMessage.ParkedTerminal()).resolve(LoadParked, Component.noop)
+    }),
+  )
+
   it.effect("parks all quiet agents as one held action each", () =>
     Effect.gen(function* () {
       const s = yield* story()
