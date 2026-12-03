@@ -519,7 +519,11 @@ export const BotPage = Html.component({
         .attr("role", role)
         .children(text)
 
-    return h.div.class("view view-work view-bot flex h-full min-h-0 flex-col").children(
+    // data-landing: where the palette's pick puts the keys (FocusLanding).
+    const page = h.div
+      .class("view view-work view-bot flex h-full min-h-0 flex-col")
+      .attr("data-landing", `bot:${h.props.bot.name}`)
+    return page.children(
       HeaderBar(h, {
         // The bot itself, picture and name, opens the view last picked for it (Chat or
         // Terminal) from anywhere on its page. It never names Chat: that would overwrite the pick.
