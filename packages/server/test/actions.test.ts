@@ -474,6 +474,7 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
     "claude",
     "--permission-mode",
     "plan",
+    "--allow-dangerously-skip-permissions",
     "--add-dir",
     "/srv/a b",
     "--verbose",
