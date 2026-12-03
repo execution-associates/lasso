@@ -32,6 +32,11 @@ export interface RowOptions<M> {
   readonly context?: (x: number, y: number) => M
   /** A row the person can move in its list: Alt+↑/↓ on its link, and how a drag shows it. */
   readonly movable?: Movable<M>
+  /**
+   * On a phone, the row can be swiped left (under a SwipeAway mount, which says
+   * the id): the label shows on the strip it uncovers.
+   */
+  readonly swipe?: { readonly label: string; readonly id: string }
 }
 
 /** What a row that can be moved in its list needs. */
@@ -138,12 +143,22 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
       o.hook ?? false,
       "group/row relative",
       o.movable?.lifted && "row-lifted opacity-50",
+      o.swipe && "overflow-hidden max-md:touch-pan-y",
       o.movable?.drop === "before" &&
         "row-drop-before before:absolute before:inset-x-2 before:-top-px before:z-1 before:border-t-2 before:border-accent",
       o.movable?.drop === "after" &&
         "row-drop-after after:absolute after:inset-x-2 after:-bottom-px after:z-1 after:border-t-2 after:border-accent",
     )
     .children(
+      o.swipe
+        ? h.span
+            .class(
+              "row-swipe absolute inset-y-0 right-0 flex w-0 items-center justify-end overflow-hidden bg-accent-tint text-13 font-medium whitespace-nowrap text-accent md:hidden",
+              "data-armed:bg-accent data-armed:text-surface",
+            )
+            .attr("aria-hidden", "true")
+            .children(h.span.class("px-4").children(o.swipe.label))
+        : false,
       link,
       gutter && typeof o.gutter === "object"
         ? h.span
@@ -159,11 +174,12 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
             .children(o.actions)
         : false,
     )
+  const swiping = o.swipe ? li.attr("data-swipe", o.swipe.id) : li
   return o.context
-    ? li.on("contextmenu", ({ x, y }) => o.context!(x, y), {
+    ? swiping.on("contextmenu", ({ x, y }) => o.context!(x, y), {
         preventDefault: true,
       })
-    : li
+    : swiping
 }
 
 /** Rows under one another; `divided` draws a hairline between them. */
