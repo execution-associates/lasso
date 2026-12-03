@@ -176,7 +176,7 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
     )
   const swiping = o.swipe ? li.attr("data-swipe", o.swipe.id) : li
   return o.context
-    ? swiping.on("contextmenu", ({ x, y }) => o.context!(x, y), {
+    ? swiping.attr("data-menu", "").on("contextmenu", ({ x, y }) => o.context!(x, y), {
         preventDefault: true,
       })
     : swiping
