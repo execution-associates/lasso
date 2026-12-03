@@ -11,12 +11,14 @@
 // page's unchanged copy, and writing it back would undo an agent's newer edit.
 // Nothing is deleted but through `remove`.
 import {
+  type FSWatcher,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
   statSync,
   unlinkSync,
+  watch,
   writeFileSync,
 } from "node:fs"
 import { homedir } from "node:os"
@@ -62,6 +64,47 @@ export class ThemeStore {
   private readonly served = new Map<string, Set<string>>()
 
   constructor(readonly dir: string = themesDir()) {}
+
+  private readonly listeners = new Set<(listing: ThemeListing) => void>()
+  private watcher: FSWatcher | undefined
+  private settle: ReturnType<typeof setTimeout> | undefined
+
+  /**
+   * Calls `listener` with the folder's themes whenever a file in it changes,
+   * whoever changed it: Settings, an agent writing a file, a person's editor.
+   * Changes a moment apart (a write and its rename) come as one. Answers how
+   * to stop.
+   */
+  watch(listener: (listing: ThemeListing) => void): () => void {
+    this.listeners.add(listener)
+    if (!this.watcher) {
+      try {
+        mkdirSync(this.dir, { recursive: true, mode: 0o755 })
+        this.watcher = watch(this.dir, (_event, name) => {
+          if (name !== null && (!name.endsWith(".json") || name.startsWith("."))) return
+          clearTimeout(this.settle)
+          this.settle = setTimeout(() => {
+            const listing = this.list()
+            for (const one of this.listeners) one(listing)
+          }, 120)
+        })
+        this.watcher.on("error", () => {
+          this.watcher?.close()
+          this.watcher = undefined
+        })
+      } catch {
+        this.watcher = undefined
+      }
+    }
+    return () => {
+      this.listeners.delete(listener)
+      if (this.listeners.size === 0) {
+        this.watcher?.close()
+        this.watcher = undefined
+        clearTimeout(this.settle)
+      }
+    }
+  }
 
   private files(): ReadonlyArray<string> {
     try {

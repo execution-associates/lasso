@@ -8,8 +8,8 @@ const theme = builtInThemes[0]!
 describe("text settings", () => {
   it("the terminal defaults are today's lasso's; chat stays heavier for a backdrop", () => {
     const painting = JSON.parse(xtermTheme(theme)) as Record<string, unknown>
-    // JetBrainsMono Nerd Font at 14px, regular, bold 700, line height 1.
-    expect(painting).toMatchObject({ weight: 400, boldWeight: 700, size: 14, lineHeight: 1 })
+    // JetBrainsMono Nerd Font at 14px, regular, bold 700, at the built-in theme's line height.
+    expect(painting).toMatchObject({ weight: 400, boldWeight: 700, size: 14, lineHeight: 1.3 })
     expect(String(painting.font).startsWith('"JetBrainsMono Nerd Font", ')).toBe(true)
     expect(chatVars(undefined, theme.fonts.sans)["--chat-weight"]).toBe("480")
   })

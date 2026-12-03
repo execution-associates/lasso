@@ -1,23 +1,14 @@
 import type { Html } from "@effect/ui/html"
-import { themeJsonSchema, themeSchemaPath } from "@lasso/protocol"
-import {
-  contrast,
-  editableRoles,
-  exportTheme,
-  legibleMuted,
-  themeVars,
-  type ThemeDef,
-} from "../domain/themes.ts"
+import { themeJsonSchema } from "@lasso/protocol"
+import { themeVars, type ThemeDef } from "../domain/themes.ts"
 import { AppMessage } from "../messages.ts"
-import { Switch } from "../ui/Switch.ts"
-import { SURFACE } from "../domain/character.ts"
 import { activeTheme, allThemes, type AppModel, draftOf, prefsOf, themeById } from "../model.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
-import { cx } from "../ui/cx.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
 import { Intro, Panel, PanelStack } from "../ui/Panel.ts"
 import { TextPanel } from "./TextPanel.ts"
+import { ThemeEditor } from "./ThemeEditor.ts"
 import { Segmented } from "../ui/Segmented.ts"
 
 // The schema as the box shows it, made once: it never changes in a session.
@@ -28,12 +19,6 @@ const modes = [
   { id: "system", label: "System" },
   { id: "light", label: "Light" },
   { id: "dark", label: "Dark" },
-] as const
-
-const textures = [
-  { id: "off", label: "Off" },
-  { id: "subtle", label: "Subtle" },
-  { id: "full", label: "Full" },
 ] as const
 
 /** A bar of the small drawing: its size is the drawing's own, so it is set inline. */
@@ -116,22 +101,19 @@ const Preview = (h: Html.H<AppMessage>, model: AppModel, theme: ThemeDef) => {
     )
 }
 
-const ratio = (h: Html.H<AppMessage>, label: string, value: number, needs: number) =>
-  h.span
-    .class("ratio whitespace-nowrap", value < needs && "ratio-low text-bad")
-    .children(`${label} ${value.toFixed(1)}:1`)
-
 /**
  * Settings › Appearance: System, Light or Dark and the theme for each; every
- * theme as a card drawn in its own colours; the open card's texture,
- * backdrop and dim; duplicate-and-edit and import for custom themes.
+ * theme as a card drawn in its own colours, which a click puts in use and a
+ * right click (or its ⋯) edits, duplicates or deletes; new themes and import.
+ * A theme being edited takes the whole page (ThemeEditor), its texture,
+ * backdrop and dim in its General tab.
  */
 export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
   const a = model.appearance
   const themes = allThemes(model)
   const card = themeById(model, model.themeCard)
-  const prefs = prefsOf(model, card)
-  const editing = model.editingTheme === card.id && !card.builtIn
+  const editing = model.editingTheme === card.id
+  if (editing) return PanelStack(h, ThemeEditor(h, model, card))
   const importDraft = draftOf(model, "import")
   const pick = (scheme: "light" | "dark") =>
     FormRow(
@@ -157,12 +139,6 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
             ),
         ),
     )
-  const backdrop = (on: boolean) =>
-    cx(
-      "backdrop flex-none border bg-fill bg-cover bg-center text-12 text-muted cursor-pointer hover:border-outline",
-      on ? "backdrop-on border-accent outline-2 outline-offset-2 outline-accent" : "border-faint",
-    )
-  const swatchSize = { width: "96px", height: "60px" }
   return PanelStack(
     h,
     Panel(
@@ -218,9 +194,15 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
       h,
       {
         title: "Themes",
+        actions: [
+          Button(h, { label: "New theme", hook: "new-theme" }).on(
+            "click",
+            AppMessage.CreatedTheme(),
+          ),
+        ],
         description:
           model.appearanceStored === "present"
-            ? `Lasso's two are built in; your own are files in ${model.themesDir}, one JSON file each (Copy theme schema for their shape). A file added there shows up here.`
+            ? `Click a theme to use it; right-click it to edit, duplicate or delete it. Lasso's two are built in; your own are files in ${model.themesDir}, one JSON file each. A file added there shows up here.`
             : "Not saved yet: the server cannot store the appearance, so it lasts until this page reloads.",
       },
       h.div.class("theme-cards grid grid-cols-3 gap-3 @max-dialog/panel:grid-cols-2").children(
@@ -230,10 +212,9 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
             a.light === theme.id ? "light" : "",
             a.dark === theme.id ? "dark" : "",
           ].filter((one) => one !== "")
-          return h.button
-            .key(theme.id)
+          const face = h.button
             .class(
-              "theme-card flex min-w-0 flex-col gap-2 border p-2 text-left cursor-pointer",
+              "theme-card flex w-full min-w-0 flex-col gap-2 rounded-surface border p-2 text-left cursor-pointer",
               // In use: the accent border. The one shown below, if another: a stronger edge.
               used.length > 0
                 ? "theme-card-on border-accent"
@@ -270,6 +251,36 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
                     ),
                 ),
             )
+            .on(
+              "contextmenu",
+              ({ x, y }) => AppMessage.OpenedMenu({ target: `theme:${theme.id}`, x, y }),
+              {
+                preventDefault: true,
+              },
+            )
+          // The menu by touch too: its ⋯, and Edit in plain sight.
+          return h.div
+            .key(theme.id)
+            .class("theme-card-wrap flex min-w-0 flex-col gap-1")
+            .children(
+              face,
+              h.div.class("flex items-center justify-end gap-1").children(
+                Button(h, { kind: "quiet", label: "Edit" })
+                  .attr(
+                    "title",
+                    theme.builtIn
+                      ? `${theme.name}'s backdrop and texture; duplicate it to change its colours`
+                      : `Edit ${theme.name}`,
+                  )
+                  .on("click", AppMessage.OpenedThemeEditor({ id: theme.id })),
+                Button(h, { kind: "quiet", label: "⋯" })
+                  .attr("aria-label", `More for ${theme.name}`)
+                  .attr("aria-haspopup", "menu")
+                  .on("click", ({ x, y }) =>
+                    AppMessage.OpenedMenu({ target: `theme:${theme.id}`, x, y }),
+                  ),
+              ),
+            )
         }),
       ),
       // A file in the folder that is not a theme: named, with every problem, never dropped silently.
@@ -288,226 +299,6 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
                 ),
             ),
           ),
-    ),
-    Panel(
-      h,
-      {
-        title: card.name,
-        hook: "setup-section theme-detail",
-        actions: [
-          Button(h, { kind: "link", label: "Duplicate and edit" }).on(
-            "click",
-            AppMessage.DuplicatedTheme({ id: card.id }),
-          ),
-          !card.builtIn &&
-            Button(h, { kind: "link", label: "Delete" }).on(
-              "click",
-              AppMessage.DeletedTheme({ id: card.id }),
-            ),
-        ],
-      },
-      Form(
-        h,
-        FormRow(
-          h,
-          { label: "Contrast" },
-          h.span
-            .class("contrast flex flex-wrap gap-x-4 gap-y-1 font-mono text-11 text-muted")
-            .children(
-              ratio(h, "Text", contrast(card.ui.text, card.ui.panelBg), 4.5),
-              ratio(h, "Muted", contrast(legibleMuted(card), card.ui.panelBg), 4.5),
-              ratio(h, "Accent", contrast(card.ui.accent, card.ui.panelBg), 4.5),
-              ratio(h, "Text on rail", contrast(card.ui.text, card.ui.surfaceDim), 4.5),
-            ),
-        ),
-        FormRow(
-          h,
-          { label: "Texture" },
-          Segmented(h, {
-            label: "Texture",
-            items: textures.map((texture) => ({
-              label: texture.label,
-              on: prefs.texture === texture.id,
-              message: AppMessage.PickedTexture({ id: card.id, texture: texture.id }),
-            })),
-          }),
-          Hint(
-            h,
-            card.scheme === "light"
-              ? "Paper grain and two dithered pools of the theme's inks, lighter on paper."
-              : "A still film grain and two dithered pools of light in the theme's own colours.",
-          ),
-        ),
-        FormRow(
-          h,
-          { label: "Backdrop" },
-          h.div
-            .class("backdrops flex flex-wrap gap-3 py-1")
-            .attr("role", "radiogroup")
-            .attr("aria-label", "Backdrop")
-            .children(
-              h.button
-                .class(backdrop(prefs.backdrop === "none"), "backdrop-none")
-                .attr("type", "button")
-                .attr("role", "radio")
-                .attr("aria-checked", prefs.backdrop === "none" ? "true" : "false")
-                .style(swatchSize)
-                .on("click", AppMessage.PickedBackdrop({ id: card.id, backdrop: "none" }))
-                .children("None"),
-              card.wallpapers.map((wallpaper) =>
-                h.button
-                  .key(wallpaper.id)
-                  .class(backdrop(prefs.backdrop === wallpaper.id))
-                  .attr("type", "button")
-                  .attr("role", "radio")
-                  .attr("aria-checked", prefs.backdrop === wallpaper.id ? "true" : "false")
-                  .attr("aria-label", wallpaper.label)
-                  .attr("title", wallpaper.label)
-                  .style({ ...swatchSize, backgroundImage: `url("${wallpaper.thumb}")` })
-                  .on("click", AppMessage.PickedBackdrop({ id: card.id, backdrop: wallpaper.id })),
-              ),
-            ),
-        ),
-        FormRow(
-          h,
-          { label: "Window", hook: "whole-row" },
-          Switch(h, {
-            on: a.whole !== false,
-            label: "Backdrop across the whole window",
-            hint: "The picture runs under the sidebar, the bars and the work areas, not only at their edges. For every theme.",
-            message: AppMessage.ToggledWholeBackdrop(),
-          }),
-        ),
-        FormRow(
-          h,
-          { label: "Surface opacity", for: "surface", hook: "surface-row" },
-          h.input
-            .id("surface")
-            .class(
-              "dim w-label max-w-full cursor-pointer accent-accent disabled:cursor-default disabled:opacity-50",
-            )
-            .attr("type", "range")
-            .attr("min", "0")
-            .attr("max", "100")
-            .attr("step", "5")
-            .attr("aria-valuetext", `${Math.round((prefs.surface ?? SURFACE) * 100)}%`)
-            .value(String(Math.round((prefs.surface ?? SURFACE) * 100)))
-            .disabled(prefs.backdrop === "none" || a.whole === false)
-            .on("input", ({ value }) =>
-              AppMessage.ChangedSurface({ id: card.id, surface: Number(value) / 100 }),
-            ),
-          h.span
-            .class("font-mono text-12 text-strong tabular")
-            .children(`${Math.round((prefs.surface ?? SURFACE) * 100)}%`),
-          Hint(
-            h,
-            "How much the sidebar, bars and panels cover the picture. Terminals show it bare.",
-          ),
-        ),
-        FormRow(
-          h,
-          { label: "Dimming", for: "dim", hook: "dim-row" },
-          h.input
-            .id("dim")
-            .class(
-              "dim w-label max-w-full cursor-pointer accent-accent disabled:cursor-default disabled:opacity-50",
-            )
-            .attr("type", "range")
-            .attr("min", "0")
-            .attr("max", "95")
-            .attr("step", "5")
-            .attr("aria-valuetext", `${Math.round(prefs.dim * 100)}%`)
-            .value(String(Math.round(prefs.dim * 100)))
-            .disabled(prefs.backdrop === "none")
-            .on("input", ({ value }) =>
-              AppMessage.ChangedDim({ id: card.id, dim: Number(value) / 100 }),
-            ),
-          h.span
-            .class("font-mono text-12 text-strong tabular")
-            .children(`${Math.round(prefs.dim * 100)}%`),
-          Hint(h, "The wash between the picture and what you read."),
-        ),
-      ),
-      editing &&
-        h.div
-          .class("theme-editor flex flex-col gap-3 border border-faint bg-surface-deep p-3")
-          .children(
-            h.div.class("theme-editor-head flex flex-wrap items-center gap-3").children(
-              h.label
-                .class("field-label text-12 text-muted")
-                .attr("for", "theme-name")
-                .children("Name"),
-              h.input
-                .id("theme-name")
-                .class(fieldClass("max-w-field flex-1"))
-                .value(card.name)
-                .on("input", ({ value }) => AppMessage.RenamedTheme({ id: card.id, name: value })),
-              Button(h, { kind: "quiet", label: "Done" }).on(
-                "click",
-                AppMessage.ClosedThemeEditor(),
-              ),
-            ),
-            h.div
-              .class(
-                "swatches grid grid-cols-3 gap-x-4 gap-y-2 @max-dialog/panel:grid-cols-2 @max-fold/panel:grid-cols-1",
-              )
-              .children(
-                editableRoles.map((role) =>
-                  h.label
-                    .key(role.key)
-                    .class("swatch flex min-w-0 items-center gap-3 cursor-pointer")
-                    .children(
-                      h.input
-                        .attr("type", "color")
-                        .class(
-                          "swatch-input h-control w-8 flex-none cursor-pointer border border-outline bg-transparent p-0",
-                        )
-                        .attr("aria-label", role.label)
-                        .value(card.ui[role.key] ?? "#000000")
-                        .on("input", ({ value }) =>
-                          AppMessage.EditedRole({ id: card.id, role: role.key, value }),
-                        ),
-                      h.span
-                        .class("swatch-text flex min-w-0 flex-col text-13 text-ink")
-                        .children(
-                          h.span.class("truncate-1").children(role.label),
-                          h.span
-                            .class("font-mono text-12 text-muted")
-                            .children(card.ui[role.key] ?? ""),
-                        ),
-                    ),
-                ),
-              ),
-          ),
-      !editing &&
-        !card.builtIn &&
-        h.div
-          .class("flex")
-          .children(
-            Button(h, { label: "Edit a copy" }).on(
-              "click",
-              AppMessage.DuplicatedTheme({ id: card.id }),
-            ),
-          ),
-      h.details
-        .class("theme-json border-t border-line pt-3")
-        .children(
-          h.summary
-            .class("cursor-pointer text-12 text-muted hover:text-strong")
-            .children("Theme JSON"),
-          h.textarea
-            .class(areaClass("theme-json-field mt-2 font-mono text-12"))
-            .attr("rows", "10")
-            .attr("readonly", "")
-            .attr("aria-label", `${card.name} as JSON`)
-            .value(exportTheme(card, themeSchemaPath)),
-        ),
-      // For an agent: this theme as JSON (it names its schema), to adapt.
-      h.div.class("theme-copy flex flex-wrap gap-2").children(
-        Button(h, { label: "Copy theme JSON", hook: "copy-theme" })
-          .attr("title", `${card.name} as JSON, with the schema it meets named in "$schema"`)
-          .on("click", AppMessage.CopiedTheme({ what: "theme", id: card.id })),
-      ),
     ),
     TextPanel(h, model),
     Panel(

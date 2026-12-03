@@ -73,7 +73,7 @@ const scene = (asks = examples, route = nowRoute) =>
       if (s.pending.some((run) => run.command.name === command.name))
         s.resolve(command, Component.noop)
     // The page root painted in the theme (the iOS status bar strip).
-    s.expectMount(PaintChrome({ color: "#1b0a2c", scheme: "dark" }))
+    s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
     // Now's cards stand on their own carousel (one column).
     if (asks.length > 0 && route === nowRoute) s.expectMount(NowCarousel({ index: 0 }))

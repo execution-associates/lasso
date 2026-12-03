@@ -27,6 +27,7 @@ import { cx } from "../ui/cx.ts"
 import { Prose } from "../ui/Prose.ts"
 import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
 import { Orb } from "../ui/Orb.ts"
+import { sendHint, sends } from "../domain/sendKey.ts"
 
 // An agent's session as a chat, after Orca's terminal-backed chat: the
 // session is still Claude Code's TUI in a herdr-core terminal; this view is
@@ -437,7 +438,7 @@ export const chatInput = (id: string) => {
 }
 
 const preClass =
-  "chat-pre mt-px overflow-y-auto border border-line bg-fill px-3 py-2 font-mono text-12 whitespace-pre-wrap wrap-anywhere"
+  "chat-pre mt-px overflow-y-auto rounded-control border border-line bg-fill px-3 py-2 font-mono text-12 whitespace-pre-wrap wrap-anywhere"
 /** One of the three working dots. */
 
 /** A diff's lines as a table: each row tinted by its kind, its gutter saying + or − so hue is never the only cue. */
@@ -831,9 +832,7 @@ const Prompt = (h: Html.H<AppMessage>, event: ChatEvent, index: number) =>
         .children(event.text ?? "")
     : h.div
         .key(`p${index}`)
-        .class(
-          "chat-prompt chat-user flex flex-col gap-1 border-l-2 border-accent bg-here px-4 py-3",
-        )
+        .class("chat-prompt chat-user flex flex-col gap-1 rounded-surface bg-here px-4 py-3")
         .children(
           h.span
             .class("chat-prompt-who text-11 font-medium tracking-wide text-muted uppercase")
@@ -1257,7 +1256,7 @@ export const ChatView = (
           )
         : false,
       h.form
-        .class("compose chat-compose chat-column relative w-full flex-none pt-2 pb-3")
+        .class("compose chat-compose chat-column relative w-full flex-none")
         .on("submit", AppMessage.SentChat({ id }), { preventDefault: true })
         .onMount(
           ChatAttach({ machine: machine ?? "" }).pipe(
@@ -1320,7 +1319,7 @@ export const ChatView = (
                   h.li
                     .key(one.id)
                     .class(
-                      "chat-queued-item flex min-w-0 items-start gap-3 border border-faint bg-fill px-3 py-2 text-13",
+                      "chat-queued-item flex min-w-0 items-start gap-3 rounded-control border border-faint bg-fill px-3 py-2 text-13",
                     )
                     .children(
                       h.span
@@ -1377,16 +1376,16 @@ export const ChatView = (
                     : kind === "working"
                       ? "Queue a message · Esc interrupts"
                       : terminal.address.startsWith("parked:")
-                        ? "Message it to resume it · Enter sends"
-                        : `Message ${botOf(terminal) ?? "the agent"} · / for commands · Enter sends`,
+                        ? `Message it to resume it · ${sendHint()}`
+                        : `Message ${botOf(terminal) ?? "the agent"} · / for commands · ${sendHint()}`,
                 )
                 .disabled(blocked)
                 .value(draft)
                 .on("input", ({ value }) => AppMessage.UpdatedDraft({ key, value }))
                 .on(
                   "keydown",
-                  ({ key: pressed, shift }) =>
-                    pressed === "Enter" && !shift
+                  ({ key: pressed, shift, meta, ctrl, composing }) =>
+                    sends({ key: pressed, shift, meta, ctrl, composing })
                       ? AppMessage.SentChat({ id })
                       : pressed === "Escape" && kind === "working"
                         ? AppMessage.InterruptedAgent({ id })

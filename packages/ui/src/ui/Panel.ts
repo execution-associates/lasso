@@ -41,7 +41,10 @@ export const Panel = <M>(
   ...body: View.Children<M, never>
 ) => {
   const section = h.section
-    .class(options.hook ?? "setup-section", "@container/panel min-w-0 border border-line bg-plate")
+    .class(
+      options.hook ?? "setup-section",
+      "@container/panel min-w-0 rounded-surface border border-line bg-plate shadow-lift",
+    )
     .attr("data-panel", "")
     .attr(
       "aria-label",

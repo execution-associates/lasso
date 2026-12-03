@@ -6,7 +6,7 @@ export type BadgeTone = "neutral" | "accent" | "outline"
 
 export const badgeClass = (tone: BadgeTone = "neutral") =>
   cx(
-    "inline-block flex-none px-1 font-mono text-11 font-medium tabular whitespace-nowrap",
+    "inline-block flex-none rounded-chip px-1 font-mono text-11 font-medium tabular whitespace-nowrap",
     tone === "accent" && "bg-accent text-surface",
     tone === "neutral" && "bg-badge text-strong",
     tone === "outline" && "border border-faint text-muted",
@@ -25,7 +25,7 @@ export const Tag = <M>(
   h.span
     .class(
       options.hook ?? "tag",
-      "inline-block flex-none border px-1 font-mono text-11 uppercase tracking-label whitespace-nowrap",
+      "inline-block flex-none rounded-chip border px-1 font-mono text-11 uppercase tracking-label whitespace-nowrap",
       options.tone === "accent" ? "border-accent text-accent" : "border-faint text-muted",
     )
     .children(text)

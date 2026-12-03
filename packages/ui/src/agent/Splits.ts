@@ -52,7 +52,7 @@ const stripButtonClass =
 const tabClass = (on: boolean) =>
   cx(
     "flex-none truncate-1 border-r border-line cursor-pointer",
-    on ? "bg-here text-strong" : "text-muted hover:text-strong",
+    on ? "rounded-control bg-here text-strong" : "text-muted hover:text-strong",
   )
 
 /**

@@ -3,6 +3,10 @@
 // the terminal's own colours (the lasso theme's), on the scheme lasso shows.
 //
 // Two ways, chosen in Settings › Appearance (`appearance.claude`):
+// Claude Code's own colours (its prompt, permission and plan-mode marks,
+// success, error) come from the lasso theme in use on that scheme: its roles,
+// mapped by @lasso/protocol's claudeColoursOf, then the theme's own overrides.
+//
 // - follow (the default): lasso keeps one theme file, ~/.claude/themes/lasso.json,
 //   on light-ansi or dark-ansi as the scheme on screen changes, and sets the
 //   person's global theme to it. Claude Code repaints a running session when
@@ -23,6 +27,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
+import { builtInThemeFiles, claudeColoursOf, type ThemeFile } from "@lasso/protocol"
 import { promptBorders } from "./harness.ts"
 
 export type Scheme = "light" | "dark"
@@ -33,47 +38,19 @@ export const lassoThemeName = "lasso"
 export const lassoThemeSetting = `custom:${lassoThemeName}`
 
 /**
- * Claude Code's colours that are a fill behind text. A theme made for one
- * scheme has fills for that ground, and a terminal lifts text's contrast but
- * never a fill's: a light theme's prompt band stays a pale block on a dark
- * ground. Lasso's theme leaves these to the ANSI base, which paints them from
- * the lasso theme's own palette.
+ * Lasso's theme on one scheme: the ANSI base, then Claude Code's colours from
+ * the lasso theme in use on that scheme (protocol's claudeColoursOf: its roles,
+ * then its own overrides). A theme that leaves Claude Code to the ANSI colours,
+ * or none at all, gets lasso's prompt border alone.
  */
-export const fillColours: ReadonlySet<string> = new Set([
-  "background",
-  "userMessageBackground",
-  "userMessageBackgroundHover",
-  "bashMessageBackgroundColor",
-  "memoryBackgroundColor",
-  "composerSidebarBackground",
-  "selectionBg",
-  "inverseText",
-  "diffAdded",
-  "diffAddedDimmed",
-  "diffAddedWord",
-  "diffRemoved",
-  "diffRemovedDimmed",
-  "diffRemovedWord",
-])
-
-/**
- * Lasso's theme on one scheme: the ANSI base, the prompt's border as
- * harness.ts draws it, and the person's own theme's colours (`own`, its
- * overrides) over both, all but its fills.
- */
-export const lassoTheme = (scheme: Scheme, own: Readonly<Record<string, unknown>> = {}): string =>
-  JSON.stringify({
+export const lassoTheme = (scheme: Scheme, theme?: ThemeFile): string => {
+  const colours = theme ? claudeColoursOf(theme) : {}
+  return JSON.stringify({
     name: "Lasso",
     base: `${scheme}-ansi`,
-    overrides: {
-      ...promptBorders[scheme],
-      ...Object.fromEntries(
-        Object.entries(own).filter(
-          ([key, value]) => !fillColours.has(key) && typeof value === "string",
-        ),
-      ),
-    },
+    overrides: Object.keys(colours).length > 0 ? colours : { ...promptBorders[scheme] },
   })
+}
 
 /** The --settings a session started in follow mode gets: lasso's theme, whatever the global one. */
 export const followArgs: ReadonlyArray<string> = [
@@ -92,6 +69,8 @@ export interface ClaudeThemeDeps {
   readonly home: string
   /** Writes lasso's theme file on another machine; rejects when it cannot. */
   readonly writeOn: (machine: string, body: string) => Promise<void>
+  /** The person's own themes by id (themes.ts); the built-ins need none. */
+  readonly themes?: { readonly get: (id: string) => ThemeFile | undefined }
   readonly log?: (line: string) => void
 }
 
@@ -123,7 +102,7 @@ export class ClaudeTheme {
       .run(key, value)
   }
 
-  private appearance(): { mode?: unknown; claude?: unknown } {
+  private appearance(): { mode?: unknown; claude?: unknown; light?: unknown; dark?: unknown } {
     try {
       const row = this.kv("appearance")
       const parsed = row ? (JSON.parse(row) as { appearance?: unknown }) : {}
@@ -206,38 +185,24 @@ export class ClaudeTheme {
     }
   }
 
-  /**
-   * The person's own theme's overrides: the global theme lasso replaced (or
-   * the one set now, in launch mode), when it is one of their files in
-   * ~/.claude/themes. A plugin's theme or a built-in one has none to keep.
-   */
-  private own(): Record<string, unknown> {
-    let name: string | undefined
+  /** The lasso theme in use on a scheme, as Settings › Appearance picked it. */
+  private themeOn(scheme: Scheme): ThemeFile | undefined {
+    const picked = this.appearance()[scheme]
+    const id =
+      typeof picked === "string" ? picked : scheme === "light" ? "ocai" : "execution-associates"
+    const builtIn = builtInThemeFiles.find((one) => one.id === id)
+    if (builtIn) return builtIn
     try {
-      const settings = JSON.parse(
-        readFileSync(realpathSync(join(this.deps.home, "settings.json")), "utf8"),
-      ) as { theme?: unknown }
-      name = typeof settings.theme === "string" ? settings.theme : undefined
+      return this.deps.themes?.get(id)
     } catch {
-      name = undefined
-    }
-    if (name === lassoThemeSetting) name = this.kv(beforeKey)
-    const file = name?.match(/^custom:([A-Za-z0-9_.-]+)$/)?.[1]
-    if (!file || file === lassoThemeName) return {}
-    try {
-      const theme = JSON.parse(readFileSync(join(this.deps.home, "themes", `${file}.json`), "utf8"))
-      const overrides = (theme as { overrides?: unknown }).overrides
-      return typeof overrides === "object" && overrides !== null && !Array.isArray(overrides)
-        ? (overrides as Record<string, unknown>)
-        : {}
-    } catch {
-      return {}
+      return undefined
     }
   }
 
-  /** Lasso's theme file as it stands: the scheme's, with the person's own colours. */
+  /** Lasso's theme file as it stands: the scheme's, coloured by the lasso theme on it. */
   body(): string {
-    return lassoTheme(this.scheme(), this.own())
+    const scheme = this.scheme()
+    return lassoTheme(scheme, this.themeOn(scheme))
   }
 
   private writeLocal(): void {

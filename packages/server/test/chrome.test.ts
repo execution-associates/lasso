@@ -11,7 +11,7 @@ const db = (value?: unknown) => {
 }
 
 test("with nothing kept, each scheme shows its default theme's ground", () => {
-  expect(chromeColours(db())).toEqual({ light: "#edd0a1", dark: "#1b0a2c" })
+  expect(chromeColours(db())).toEqual({ light: "#edd0a1", dark: "#15101d" })
 })
 
 test("a fixed mode shows its theme for both schemes, and a person's own theme is read", () => {

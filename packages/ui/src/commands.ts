@@ -1140,3 +1140,166 @@ export const FocusLanding = Command.make(
         }),
     ),
 )
+
+/**
+ * The themes folder, live (`/api/themes/stream`): every theme again whenever
+ * a file in it changes, an agent's at the theme editor's side included.
+ */
+export const themeChanges: Stream.Stream<ReturnType<typeof AppMessage.ThemesChanged>> =
+  Stream.callback(
+    Effect.fnUntraced(function* (changes) {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const source = new EventSource("/api/themes/stream")
+          source.onmessage = (event) => {
+            try {
+              const read = JSON.parse(event.data) as {
+                themes?: ReadonlyArray<unknown>
+                themeProblems?: ReadonlyArray<{ file: string; problems: ReadonlyArray<string> }>
+              }
+              Queue.offerUnsafe(
+                changes,
+                AppMessage.ThemesChanged({
+                  themes: (read.themes ?? []).flatMap((raw) => {
+                    const theme = fileTheme(raw)
+                    return theme ? [theme] : []
+                  }),
+                  themeProblems: read.themeProblems ?? [],
+                }),
+              )
+            } catch {
+              // One that does not read is skipped; the next change brings all again.
+            }
+          }
+          return () => source.close()
+        }),
+        (close) => Effect.sync(close),
+      )
+    }),
+  )
+
+/** A computed CSS colour (rgb(), rgba() or color(srgb …)) as its 0-255 channels and alpha. */
+const channels = (css: string): [number, number, number, number] | undefined => {
+  const srgb = /color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)/.exec(css)
+  if (srgb)
+    return [
+      Number(srgb[1]) * 255,
+      Number(srgb[2]) * 255,
+      Number(srgb[3]) * 255,
+      srgb[4] === undefined ? 1 : Number(srgb[4]),
+    ]
+  const rgb = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/.exec(css)
+  return rgb
+    ? [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), rgb[4] === undefined ? 1 : Number(rgb[4])]
+    : undefined
+}
+
+/**
+ * The theme colour under a click in the editor's preview: the text's colour
+ * where the click is on text, else the nearest ground behind it, matched to
+ * the nearest of the theme's roles. A colour lasso mixes from two of them
+ * finds the closer; one that is nowhere near any says so.
+ */
+export const PickThemeColour = Command.make(
+  "app/PickThemeColour",
+  { args: { x: Schema.Number, y: Schema.Number, roles: Schema.String } },
+  ({ x, y, roles }) =>
+    Effect.sync(() => {
+      const list = JSON.parse(roles) as ReadonlyArray<{
+        part: "ui" | "ansi" | "claude"
+        key: string
+        hex: string
+      }>
+      const under = document
+        .elementsFromPoint(x, y)
+        .find(
+          (one) =>
+            !one.classList.contains("theme-preview-pick") &&
+            one.closest(".theme-preview-screen") !== null,
+        )
+      if (!under) return Component.noop
+      const onText = [...under.childNodes].some(
+        (node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "",
+      )
+      let colour: [number, number, number, number] | undefined
+      if (onText) colour = channels(getComputedStyle(under).color)
+      for (let at: Element | null = under; !colour && at; at = at.parentElement) {
+        const ground = channels(getComputedStyle(at).backgroundColor)
+        if (ground && ground[3] > 0.05) colour = ground
+        if (at.classList.contains("theme-preview-screen")) break
+      }
+      if (!colour) return Component.noop
+      const [r, g, b] = colour
+      let best: { part: "ui" | "ansi" | "claude"; key: string; d: number } | undefined
+      for (const one of list) {
+        const n = Number.parseInt(one.hex.slice(1), 16)
+        const d = (((n >> 16) & 255) - r) ** 2 + (((n >> 8) & 255) - g) ** 2 + ((n & 255) - b) ** 2
+        if (!best || d < best.d) best = { part: one.part, key: one.key, d }
+      }
+      return best && best.d < 48 * 48 * 3
+        ? AppMessage.PickedThemeRole({ part: best.part, key: best.key })
+        : message("That colour is mixed from the theme's; pick a plainer spot.")
+    }),
+)
+
+/** Puts a theme editor field in view and focuses it, once the editor has drawn it. */
+export const FocusThemeField = Command.make(
+  "app/FocusThemeField",
+  { args: { id: Schema.String } },
+  ({ id }) =>
+    Effect.promise(async () => {
+      await new Promise((done) => setTimeout(done, 60))
+      const field = document.getElementById(id)
+      field?.scrollIntoView({ block: "center", behavior: "smooth" })
+      field?.focus({ preventScroll: true })
+      return Component.noop
+    }),
+)
+
+/** Starts the agent beside a theme's editor: Claude Code in a scratch folder, told how to edit the theme. */
+export const StartThemeAgent = Command.make(
+  "app/StartThemeAgent",
+  {
+    args: {
+      id: Schema.String,
+      title: Schema.String,
+      prompt: Schema.String,
+      scheme: Schema.Literals(["light", "dark"]),
+    },
+  },
+  ({ id, title, prompt, scheme }) =>
+    Effect.promise(async () => {
+      const read = await client.startAgent({
+        cwd: `theme-${id}`,
+        scratch: true,
+        checkout: "none",
+        title,
+        autoTitle: false,
+        prompt,
+        scheme,
+      })
+      return read.ok
+        ? AppMessage.ThemeAgentStarted({ id, address: read.value.address, reason: null })
+        : AppMessage.ThemeAgentStarted({ id, address: null, reason: read.reason })
+    }),
+)
+
+/** A theme card's menu (its right click, its ⋯): what was picked, as the message that does it. */
+export const ThemeMenuChoice = Command.make(
+  "app/ThemeMenuChoice",
+  { args: { id: Schema.String, choice: Schema.String } },
+  ({ id, choice }) =>
+    Effect.sync(() =>
+      choice === "use"
+        ? AppMessage.SelectedThemeCard({ id })
+        : choice === "edit"
+          ? AppMessage.OpenedThemeEditor({ id })
+          : choice === "duplicate"
+            ? AppMessage.DuplicatedTheme({ id })
+            : choice === "copy"
+              ? AppMessage.CopiedTheme({ what: "theme", id })
+              : choice === "delete"
+                ? AppMessage.DeletedTheme({ id })
+                : Component.noop,
+    ),
+)

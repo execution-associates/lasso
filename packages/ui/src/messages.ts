@@ -404,6 +404,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedSystemDark: { dark: Schema.Boolean },
   ToggledWholeBackdrop: {},
   PickedClaudeTheme: { choice: Schema.Literals(["follow", "launch"]) },
+  /** How a chat's reply box sends: ⌘/Ctrl+Enter or Enter. */
+  PickedSendKey: { send: Schema.Literals(["mod-enter", "enter"]) },
   ChangedSurface: { id: Schema.String, surface: Schema.Number },
   /** Settings › Appearance › Text: one field of the chat's or the terminal's text. */
   ChangedText: {
@@ -417,7 +419,77 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedDim: { id: Schema.String, dim: Schema.Number },
   SelectedThemeCard: { id: Schema.String },
   DuplicatedTheme: { id: Schema.String },
-  EditedRole: { id: Schema.String, role: Schema.String, value: Schema.String },
+  /** The theme editor: open on a theme of the person's own, or on a new one. */
+  OpenedThemeEditor: { id: Schema.String },
+  CreatedTheme: {},
+  PickedEditorTab: {
+    tab: Schema.Literals(["general", "interface", "shape", "terminal", "claude", "type"]),
+  },
+  PickedThemeEditorMode: {
+    mode: Schema.Literals(["hand", "agent"]),
+  },
+  /** One of the theme's shape settings; an empty value puts lasso's own back. */
+  EditedThemeShape: { id: Schema.String, key: Schema.String, value: Schema.String },
+  /** One colour: an interface role, an ANSI colour, or a Claude Code key's override. */
+  EditedThemeColour: {
+    id: Schema.String,
+    part: Schema.Literals(["ui", "ansi", "claude"]),
+    key: Schema.String,
+    value: Schema.String,
+  },
+  /** An optional colour back to its default: a diff ink, a Claude Code override. */
+  ResetThemeColour: {
+    id: Schema.String,
+    part: Schema.Literals(["ui", "claude"]),
+    key: Schema.String,
+  },
+  ChangedThemeScheme: { id: Schema.String, scheme: Schema.Literals(["light", "dark"]) },
+  GeneratedPalette: { id: Schema.String, accent: Schema.String },
+  FixedThemeContrast: { id: Schema.String, key: Schema.String },
+  CopiedAnsiFromUi: { id: Schema.String },
+  PickedClaudeColours: { id: Schema.String, colors: Schema.Literals(["theme", "ansi"]) },
+  EditedThemeFont: {
+    id: Schema.String,
+    key: Schema.Literals(["sans", "mono", "label", "display"]),
+    value: Schema.String,
+  },
+  EditedThemeTerminal: { id: Schema.String, key: Schema.String, value: Schema.String },
+  PickedThemeTexture: { id: Schema.String, texture: Schema.Literals(["off", "subtle", "full"]) },
+  PickedThemeWallpapers: {
+    id: Schema.String,
+    from: Schema.Literals(["none", "execution-associates", "ocai"]),
+  },
+  /** Back to how the theme was when the editor opened. */
+  RevertedTheme: { id: Schema.String },
+  /** The preview's screen, device or comparison. */
+  ChangedThemePreview: {
+    screen: Schema.optionalKey(Schema.Literals(["home", "chat", "settings", "terminal", "claude"])),
+    device: Schema.optionalKey(Schema.Literals(["desktop", "phone"])),
+    compare: Schema.optionalKey(Schema.Boolean),
+    side: Schema.optionalKey(Schema.Literals(["preview", "agent"])),
+  },
+  /** A click in the preview, to find the colour under it. */
+  PickedInPreview: { id: Schema.String, x: Schema.Number, y: Schema.Number },
+  /** The colour a click found: open its field. */
+  PickedThemeRole: { part: Schema.Literals(["ui", "ansi", "claude"]), key: Schema.String },
+  /** The agent beside the editor: start one for the theme, or it started (its address, or why not). */
+  StartedThemeAgent: { id: Schema.String },
+  ThemeAgentStarted: {
+    id: Schema.String,
+    address: Schema.NullOr(Schema.String),
+    reason: Schema.NullOr(Schema.String),
+  },
+  /** Names a field to the agent: its path goes into the chat's reply box. */
+  MentionedThemeField: { path: Schema.String },
+  /** Back to one step of the editor's History. */
+  RevertedThemeTo: { index: Schema.Number },
+  /** The themes folder changed (an agent, a file, another page): every theme in it now. */
+  ThemesChanged: {
+    themes: Schema.Array(ThemeDef),
+    themeProblems: Schema.Array(
+      Schema.Struct({ file: Schema.String, problems: Schema.Array(Schema.String) }),
+    ),
+  },
   RenamedTheme: { id: Schema.String, name: Schema.String },
   DeletedTheme: { id: Schema.String },
   ClosedThemeEditor: {},

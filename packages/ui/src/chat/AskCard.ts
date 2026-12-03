@@ -370,7 +370,7 @@ export const AskCard = Html.component({
               ask.permission.description !== "" && CardDetail(h, ask.permission.description),
               h.pre
                 .class(
-                  "code-text card-pre max-h-pre overflow-auto whitespace-pre-wrap wrap-anywhere border border-line bg-stage px-2 py-1 font-mono text-12 text-ink",
+                  "code-text card-pre max-h-pre overflow-auto whitespace-pre-wrap wrap-anywhere rounded-control border border-line bg-stage px-2 py-1 font-mono text-12 text-ink",
                 )
                 .children(ask.permission.input_preview),
             ]),

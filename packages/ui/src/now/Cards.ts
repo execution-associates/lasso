@@ -512,7 +512,7 @@ const AskLabels = (h: Html.H<AppMessage>, ask: Ask) =>
       h.button
         .key(label)
         .class(
-          "ask-label max-w-full truncate-1 cursor-pointer border border-faint px-1 font-mono text-11 text-muted hover:border-accent hover:text-accent",
+          "ask-label max-w-full truncate-1 cursor-pointer rounded-chip border border-faint px-1 font-mono text-11 text-muted hover:border-accent hover:text-accent",
         )
         .attr("type", "button")
         .attr("title", `Show only asks labelled ${label}`)

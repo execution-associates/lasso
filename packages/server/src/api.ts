@@ -44,6 +44,7 @@ import { cdpAddress } from "./cdp.ts"
 import { agentBrowserConfig, agentBrowsersNote, browserNote } from "./handoff.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
 import { ClaudeTheme, lassoThemeName } from "./claude-theme.ts"
+import { ThemeStore } from "./themes.ts"
 import { type TerminalDeps, terminalActions } from "./api-terminals.ts"
 import { classify, probe, sourcesOf } from "./botchannels.ts"
 import { listServers, referencesIn, removeServer, setServer } from "./botmcp.ts"
@@ -261,6 +262,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       : new ClaudeTheme({
           store: deps.store,
           home: deps.claudeHome,
+          themes: deps.settings?.themes ?? new ThemeStore(),
           writeOn: async (machine, body) => {
             const made = await shellOn(
               machine,
@@ -278,6 +280,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           log: (line) => console.warn(line),
         })
   void claudeTheme?.sync()
+  // A theme file written by anyone (an agent at the theme editor's side) may be the one in use.
+  deps.settings?.themes?.watch(() => void claudeTheme?.sync())
 
   /**
    * Claude Code's theme for a session on `machine`: lasso's own theme file in

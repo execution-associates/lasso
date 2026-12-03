@@ -1820,7 +1820,9 @@ export const Creator = Html.component({
     const segment = (selected: boolean) =>
       cx(
         "creator-kind inline-flex min-w-0 cursor-pointer items-center gap-2 px-3 text-12 font-medium not-first:border-l not-first:border-faint",
-        selected ? "creator-kind-on bg-here text-strong" : "text-muted hover:text-strong",
+        selected
+          ? "creator-kind-on rounded-control bg-here text-strong"
+          : "text-muted hover:text-strong",
       )
     return Modal(h, {
       key: "creator",

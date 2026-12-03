@@ -24,7 +24,7 @@ const turn = <M>(h: Html.H<M>, key: string, lines: ReadonlyArray<string>) =>
     .attr("aria-hidden", "true")
     .children(
       h.div
-        .class("flex flex-col gap-2 border-l-2 border-accent bg-here px-4 py-3 opacity-60")
+        .class("flex flex-col gap-2 rounded-surface bg-here px-4 py-3 opacity-60")
         .children(bar(h, "w-1/2")),
       h.div.class("flex flex-col gap-2 px-1").children(lines.map((width) => bar(h, width))),
     )

@@ -97,10 +97,115 @@ export const ThemeTerminal = Schema.Struct({
   boldWeight: Schema.optionalKey(finite("Bold weight, 100 to 900.")),
   lineHeight: Schema.optionalKey(finite("Line height as a multiple of the size, 1 to 2.")),
   letterSpacing: Schema.optionalKey(finite("Extra space between letters in px, -2 to 4.")),
+  cursorStyle: Schema.optionalKey(
+    Schema.Literals(["block", "bar", "underline"]).annotate({
+      description: "The cursor's shape: block (the default), bar or underline.",
+    }),
+  ),
+  cursor: Schema.optionalKey(colour("The cursor's colour. Omitted: the accent.")),
+  selection: Schema.optionalKey(
+    colour("Selected text's background. Omitted: the accent over the background."),
+  ),
+  boldIsBright: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description: "Bold text in the first 8 colours is drawn in their bright twins. Omitted: no.",
+    }),
+  ),
+  minimumContrast: Schema.optionalKey(
+    finite(
+      "The least contrast, 1 to 7, the terminal lets text have with the cell behind it; it moves a colour until it reads. Omitted: 4.5.",
+    ),
+  ),
 }).annotate({
   description:
     "How the terminals' text is set. Each is optional; what a person sets in Settings › Appearance › Text wins over it.",
 })
+
+/**
+ * Claude Code's terminal theme keys a lasso theme colours, in the order the
+ * editor lists them. The fills (backgrounds, diff bands) stay with the ANSI
+ * base: a terminal lifts text's contrast but never a fill's.
+ */
+export const claudeColourKeys = [
+  "text",
+  "subtle",
+  "inactive",
+  "claude",
+  "promptBorder",
+  "promptBorderShimmer",
+  "permission",
+  "planMode",
+  "autoAccept",
+  "bashBorder",
+  "success",
+  "error",
+  "warning",
+  "thinking",
+  "suggestion",
+  "remember",
+  "ide",
+  "merged",
+  "secondaryBorder",
+] as const
+export type ClaudeColourKey = (typeof claudeColourKeys)[number]
+
+export const ThemeClaude = Schema.Struct({
+  colors: Schema.optionalKey(
+    Schema.Literals(["theme", "ansi"]).annotate({
+      description:
+        "theme (the default): Claude Code's colours come from this theme's roles (accent for permission and the prompt, mauve for plan mode, teal for success, and so on). ansi: Claude Code paints with the terminal's 16 colours alone.",
+    }),
+  ),
+  overrides: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      colour("One Claude Code theme key's colour, over what the theme maps it to."),
+    ).annotate({
+      description: `Claude Code theme keys set by hand, over the mapping: ${claudeColourKeys.join(", ")}.`,
+    }),
+  ),
+}).annotate({
+  description:
+    "How Claude Code's own colours (its prompt, permission and plan-mode marks, success and error) follow this theme. Optional: absent, they come from the theme's roles.",
+})
+export type ThemeClaude = typeof ThemeClaude.Type
+
+export const ThemeShape = Schema.Struct({
+  controls: Schema.optionalKey(
+    finite(
+      "Corner radius of buttons, fields and switches in px, 0 to 16. Omitted: 2 on fields, square buttons.",
+    ),
+  ),
+  surfaces: Schema.optionalKey(
+    finite("Corner radius of panels, cards and asks in px, 0 to 24. Omitted: square."),
+  ),
+  chips: Schema.optionalKey(
+    Schema.Literals(["square", "rounded", "pill"]).annotate({
+      description: "Tags, badges and counts: square (the default), rounded or pill.",
+    }),
+  ),
+  lines: Schema.optionalKey(
+    finite("How strong borders and dividers are, 0.5 (faint) to 2 (strong). Omitted: 1."),
+  ),
+  shadow: Schema.optionalKey(
+    Schema.Literals(["none", "soft", "lifted"]).annotate({
+      description:
+        "Shadows: none, soft (the default: only what floats, menus and dialogs) or lifted (panels and cards too).",
+    }),
+  ),
+  focusRing: Schema.optionalKey(
+    finite("The keyboard focus ring's width in px, 1 to 4. Omitted: 2."),
+  ),
+  density: Schema.optionalKey(
+    Schema.Literals(["compact", "regular", "roomy"]).annotate({
+      description: "Heights of controls and rows: compact, regular (the default) or roomy.",
+    }),
+  ),
+}).annotate({
+  description:
+    "The interface's shape: corners, lines, shadows, the focus ring and density. Each is optional; lasso's own fill the rest.",
+})
+export type ThemeShape = typeof ThemeShape.Type
 
 export const ThemeFile = Schema.Struct({
   $schema: Schema.optionalKey(
@@ -136,10 +241,12 @@ export const ThemeFile = Schema.Struct({
       description: "The grain over the page by default: off, subtle (the default) or full.",
     }),
   ),
+  claude: Schema.optionalKey(ThemeClaude),
+  shape: Schema.optionalKey(ThemeShape),
 }).annotate({
   title: "Lasso theme",
   description:
-    "A lasso theme: the interface's colour roles, the terminals' 16 ANSI colours, and optionally its faces, terminal text, backdrops and grain. Save it as <id>.json in ~/.config/lasso/themes (lasso reads that folder as it changes), or paste it into Settings › Appearance › Import a theme.",
+    "A lasso theme: the interface's colour roles, the terminals' 16 ANSI colours, and optionally its faces, shape, terminal text, backdrops, grain and Claude Code's colours. Save it as <id>.json in ~/.config/lasso/themes (lasso reads that folder as it changes), or paste it into Settings › Appearance › Import a theme.",
 })
 export type ThemeFile = typeof ThemeFile.Type
 
@@ -153,12 +260,12 @@ export const exampleTheme: ThemeFile = {
   scheme: "dark",
   ui: {
     accent: "#febe75",
-    panelBg: "#1b0a2c",
-    surface0: "#240934",
-    surface1: "#28286d",
-    surfaceDim: "#12071f",
-    overlay0: "#b5aab8",
-    overlay1: "#a88bd0",
+    panelBg: "#15101d",
+    surface0: "#1e1828",
+    surface1: "#2a2237",
+    surfaceDim: "#100c16",
+    overlay0: "#6c6180",
+    overlay1: "#8d82a3",
     text: "#ede4eb",
     subtext0: "#c9bdc9",
     mauve: "#a77bd6",
@@ -187,7 +294,17 @@ export const exampleTheme: ThemeFile = {
     brightCyan: "#9adbe2",
     brightWhite: "#fdf6fa",
   },
-  texture: "subtle",
+  terminal: { lineHeight: 1.3, cursorStyle: "bar", selection: "#3a2e4a" },
+  shape: {
+    controls: 8,
+    surfaces: 14,
+    chips: "pill",
+    lines: 0.6,
+    shadow: "lifted",
+    focusRing: 2,
+    density: "regular",
+  },
+  texture: "off",
 }
 
 /**
@@ -265,6 +382,7 @@ export const canonicalThemeFile = (value: unknown): ThemeFile => {
     ),
   )
   const terminal = pick(o.terminal, Object.keys(ThemeTerminal.fields))
+  const shape = pick(o.shape, Object.keys(ThemeShape.fields))
   return {
     id: o.id as string,
     name: typeof o.name === "string" ? o.name.trim() : (o.name as string),
@@ -273,13 +391,31 @@ export const canonicalThemeFile = (value: unknown): ThemeFile => {
     ansi: pick(o.ansi, Object.keys(ThemeAnsi.fields)) as ThemeFile["ansi"],
     ...(Object.keys(fonts).length > 0 ? { fonts } : {}),
     ...(Object.keys(terminal).length > 0 ? { terminal } : {}),
+    ...(Object.keys(shape).length > 0 ? { shape } : {}),
     ...(o.wallpapersFrom !== undefined
       ? { wallpapersFrom: o.wallpapersFrom as NonNullable<ThemeFile["wallpapersFrom"]> }
       : {}),
     ...(o.texture !== undefined && o.texture !== "subtle"
       ? { texture: o.texture as NonNullable<ThemeFile["texture"]> }
       : {}),
+    ...canonicalClaude(o.claude),
   }
+}
+
+/** A theme's claude block, its defaults left out: none at all when it says nothing new. */
+const canonicalClaude = (value: unknown): { claude?: ThemeClaude } => {
+  const o = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>
+  const raw = (
+    typeof o.overrides === "object" && o.overrides !== null ? o.overrides : {}
+  ) as Record<string, unknown>
+  const overrides = Object.fromEntries(
+    claudeColourKeys.filter((k) => typeof raw[k] === "string").map((k) => [k, raw[k] as string]),
+  )
+  const claude = {
+    ...(o.colors === "ansi" ? { colors: "ansi" as const } : {}),
+    ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
+  }
+  return Object.keys(claude).length > 0 ? { claude } : {}
 }
 
 /**
@@ -301,4 +437,138 @@ export const themeFileOfUi = (theme: Record<string, unknown>): ThemeFile => {
     ...theme,
     ...(from === "execution-associates" || from === "ocai" ? { wallpapersFrom: from } : {}),
   })
+}
+
+/**
+ * Orange County AI, lasso's default light theme, as a file (a UI test keeps it
+ * equal to the built-in). The server maps it onto Claude Code's colours.
+ */
+export const ocaiTheme: ThemeFile = {
+  id: "ocai",
+  name: "Orange County AI",
+  scheme: "light",
+  ui: {
+    accent: "#a23516",
+    panelBg: "#edd0a1",
+    surface0: "#e2c08c",
+    surface1: "#d3b07c",
+    surfaceDim: "#e8c896",
+    overlay0: "#46596a",
+    overlay1: "#3d4f5c",
+    text: "#172d3c",
+    subtext0: "#3d4f5c",
+    mauve: "#7a3f62",
+    green: "#365f32",
+    yellow: "#75510c",
+    red: "#a8231a",
+    blue: "#1f4e6b",
+    teal: "#245e5e",
+    peach: "#8a4429",
+    diffAdded: "#2f6385",
+    diffRemoved: "#dc481f",
+  },
+  ansi: {
+    black: "#172d3c",
+    red: "#a8231a",
+    green: "#365f32",
+    yellow: "#75510c",
+    blue: "#1f4e6b",
+    magenta: "#7a3f62",
+    cyan: "#245e5e",
+    white: "#e2c08c",
+    brightBlack: "#4f6573",
+    brightRed: "#c23f1b",
+    brightGreen: "#4f7d47",
+    brightYellow: "#9a6c14",
+    brightBlue: "#2f6385",
+    brightMagenta: "#8e4d74",
+    brightCyan: "#357a7a",
+    brightWhite: "#d3b07c",
+  },
+  fonts: {
+    sans: '"Inter", system-ui, sans-serif',
+    mono: '"JetBrains Mono", monospace',
+    label: '"Inter", system-ui, sans-serif',
+    display: '"Space Grotesk", "Inter", system-ui, sans-serif',
+  },
+  terminal: { lineHeight: 1.3, cursorStyle: "bar", selection: "#dfb488" },
+  shape: {
+    controls: 8,
+    surfaces: 14,
+    chips: "pill",
+    lines: 0.6,
+    shadow: "lifted",
+    focusRing: 2,
+    density: "regular",
+  },
+  wallpapersFrom: "ocai",
+  texture: "off",
+}
+
+/** Lasso's two built-in themes as files, by id. */
+export const builtInThemeFiles: ReadonlyArray<ThemeFile> = [exampleTheme, ocaiTheme]
+
+const mixHex = (a: string, b: string, t: number): string => {
+  const ok = /^#[0-9a-f]{6}$/i
+  if (!ok.test(a) || !ok.test(b)) return a
+  const x = Number.parseInt(a.slice(1), 16)
+  const y = Number.parseInt(b.slice(1), 16)
+  return `#${[16, 8, 0]
+    .map((shift) => {
+      const p = (x >> shift) & 255
+      const q = (y >> shift) & 255
+      return Math.round(p + (q - p) * t)
+        .toString(16)
+        .padStart(2, "0")
+    })
+    .join("")}`
+}
+
+/**
+ * Where each Claude Code key takes its colour in a lasso theme: one of its
+ * interface roles, `toward` text by that much when it is a lighter or darker
+ * step of one (the prompt border's shimmer).
+ */
+export const claudeColourRoles: Readonly<
+  Record<ClaudeColourKey, { readonly role: keyof ThemeUi; readonly toward?: number }>
+> = {
+  text: { role: "text" },
+  subtle: { role: "subtext0" },
+  inactive: { role: "overlay0" },
+  claude: { role: "accent" },
+  promptBorder: { role: "accent" },
+  promptBorderShimmer: { role: "accent", toward: 0.4 },
+  permission: { role: "accent" },
+  planMode: { role: "mauve" },
+  autoAccept: { role: "teal" },
+  bashBorder: { role: "peach" },
+  success: { role: "teal" },
+  error: { role: "red" },
+  warning: { role: "yellow" },
+  thinking: { role: "mauve" },
+  suggestion: { role: "blue" },
+  remember: { role: "blue" },
+  ide: { role: "blue" },
+  merged: { role: "mauve" },
+  secondaryBorder: { role: "overlay1" },
+}
+
+/**
+ * Claude Code's colours for a lasso theme: each key from the role it maps to,
+ * then the theme's own overrides. Empty when the theme leaves Claude Code to
+ * the terminal's ANSI colours.
+ */
+export const claudeColoursOf = (theme: {
+  readonly ui: ThemeUi
+  readonly claude?: ThemeClaude | undefined
+}): Record<string, string> => {
+  if (theme.claude?.colors === "ansi") return {}
+  const mapped = Object.fromEntries(
+    claudeColourKeys.map((key) => {
+      const { role, toward } = claudeColourRoles[key]
+      const base = theme.ui[role] ?? theme.ui.text
+      return [key, toward === undefined ? base : mixHex(base, theme.ui.text, toward)]
+    }),
+  )
+  return { ...mapped, ...canonicalClaude(theme.claude).claude?.overrides }
 }

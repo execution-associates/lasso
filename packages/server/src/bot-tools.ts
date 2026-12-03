@@ -98,6 +98,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   get_appearance: "admin",
   get_theme_schema: "admin",
   list_themes: "admin",
+  get_theme_brief: "admin",
   get_theme: "admin",
   get_changes: "admin",
   get_fleet: "admin",

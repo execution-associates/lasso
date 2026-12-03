@@ -423,9 +423,8 @@ test("the appearance is kept for every browser, and checked", async () => {
   expect((await w.http("PUT", "appearance", { appearance, themes })).status).toBe(200)
   const read = (await w.http("GET", "appearance")).json
   expect(read.appearance).toEqual(appearance)
-  // Lasso's default grain is left out of the file, as every default is.
-  const { texture: _grain, ...written } = themes[0]!
-  expect(read.themes).toEqual([{ ...written, file: "mine.json" }])
+  // The example's grain is off, not lasso's default, so the file keeps it.
+  expect(read.themes).toEqual([{ ...themes[0], file: "mine.json" }])
   expect(
     (await w.http("PUT", "appearance", { appearance: { ...appearance, mode: "loud" }, themes }))
       .status,
