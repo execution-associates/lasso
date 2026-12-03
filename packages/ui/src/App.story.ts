@@ -1025,6 +1025,18 @@ describe("the app", () => {
       }),
   )
 
+  it.effect("a phone keeps no Chat or Terminal pick: the desktop's stays as it was", () =>
+    Effect.gen(function* () {
+      const s = yield* story(undefined, {}, { t1: "terminal", "bot:jessica": "terminal" })
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1", { program: "claude" })) }))
+      s.send(AppMessage.ChangedNarrow({ narrow: true }))
+      s.send(AppMessage.ToggledAgentView({ id: "t1", view: "chat" }))
+      s.send(AppMessage.ChangedRoute({ route: botRoute("jessica", "threads") }))
+      s.expectNone()
+      assert.deepStrictEqual(s.model.agentView, { t1: "terminal", "bot:jessica": "terminal" })
+    }),
+  )
+
   it.effect(
     "a bot opened with no tab before lasso's kept views arrive moves to its kept view when they do",
     () =>
