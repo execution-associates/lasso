@@ -6,6 +6,7 @@ import { Dialog, Menu, MenuEvents } from "@effect/ui-kit"
 import { ModPanes } from "./agent/ModPanes.ts"
 import { PaintChrome } from "./shell/chrome.ts"
 import { NowCarousel } from "./shell/Inbox.ts"
+import { SwipeAway } from "./ui/Swipe.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
@@ -139,7 +140,7 @@ describe("the app on screen", () => {
             ),
           }),
         )
-        s.expectMount(NowCarousel({ index: 0 }))
+        s.expectMount(NowCarousel({ index: 0 })).expectMount(SwipeAway())
         // No calendar is set up: the sentence counts what needs the person.
         s.expect(Locator.text("One")).toExist()
         s.expect(HtmlLocator.role("heading", { name: "Tea or coffee?" })).toExist()
@@ -177,6 +178,8 @@ describe("the app on screen", () => {
             fleet: fleetOf(done("t2", 2, { labels: lassos }), terminal("t4", { labels: lassos })),
           }),
         )
+        // A finished agent's row is swiped left to archive it on a phone.
+        s.expectMount(SwipeAway())
         // The phone's app bar has the pins as the sidebar lists them, not as the fleet does.
         assert.deepStrictEqual(
           s
@@ -453,7 +456,7 @@ describe("the app on screen", () => {
             ),
           }),
         )
-        s.expectMount(NowCarousel({ index: 0 }))
+        s.expectMount(NowCarousel({ index: 0 })).expectMount(SwipeAway())
         const flat = HtmlLocator.role("region", { name: "By priority" })
         s.expect(flat).toHaveText(/Asking one.*Busy one.*Idle one/s)
         s.expect(flat).toHaveText(/api/)
@@ -530,7 +533,7 @@ describe("pinned", () => {
       Effect.gen(function* () {
         const s = yield* scene()
         s.subscription('fleet:"live"', fleet())
-        s.expectMount(NowCarousel({ index: 0 }))
+        s.expectMount(NowCarousel({ index: 0 })).expectMount(SwipeAway())
         s.expect(flat).toHaveText(/Asking one.*Busy one.*Idle one/s)
         s.expect(pinnedList).toBeAbsent()
         s.fire(idle, "contextmenu", { clientX: 40, clientY: 80 })
@@ -633,7 +636,7 @@ describe("pinned", () => {
     Effect.gen(function* () {
       const s = yield* scene(nowRoute, bots, ["bot:ada", "idle"])
       s.subscription('fleet:"live"', fleet())
-      s.expectMount(NowCarousel({ index: 0 }))
+      s.expectMount(NowCarousel({ index: 0 })).expectMount(SwipeAway())
       const link = (name: string) => Locator.inside(pinnedList, Locator.attr("title", name))
       assert.deepStrictEqual(names(s, pinnedList), ["ada", "Idle one"])
       s.keydown(link("Idle one"), "ArrowUp", { alt: true }).expectHas(SavePinOrder)
@@ -667,7 +670,7 @@ describe("pinned", () => {
     Effect.gen(function* () {
       const s = yield* scene(nowRoute, bots, ["bot:cy", "busy"])
       s.subscription('fleet:"live"', fleet())
-      s.expectMount(NowCarousel({ index: 0 }))
+      s.expectMount(NowCarousel({ index: 0 })).expectMount(SwipeAway())
       s.click(button("Hide the sidebar"))
       s.expect(HtmlLocator.role("link", { name: "cy" })).toExist()
       s.expect(HtmlLocator.role("link", { name: "Busy one" })).toExist()
@@ -685,7 +688,7 @@ describe("pinned", () => {
     Effect.gen(function* () {
       const s = yield* scene(nowRoute, bots, ["busy", "bot:cy"])
       s.subscription('fleet:"live"', fleet())
-      s.expectMount(NowCarousel({ index: 0 }))
+      s.expectMount(NowCarousel({ index: 0 })).expectMount(SwipeAway())
       const strip = Locator.inside(hooked("now-bar"), Locator.attr("aria-label", "Pinned"))
       s.expect(Locator.inside(strip, HtmlLocator.role("link", { name: "Busy one" })))
         .toExist()

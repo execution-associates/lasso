@@ -8,6 +8,7 @@ import { App } from "./App.ts"
 import { AppRoute } from "./routes.ts"
 import { followDeploys } from "./shell/fresh.ts"
 import { followKeyboard } from "./ui/keyboard.ts"
+import { longPressMenus } from "./ui/longPress.ts"
 import { focusUnderOutsidePress } from "./ui/pressThrough.ts"
 
 const props = Router.currentRoute(AppRoute).pipe(
@@ -20,5 +21,6 @@ const Main = BrowserHost.mount(App, props, document.getElementById("app")!).pipe
 
 focusUnderOutsidePress()
 followKeyboard()
+longPressMenus()
 followDeploys()
 Layer.launch(Main).pipe(Effect.runFork)

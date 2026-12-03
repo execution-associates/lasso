@@ -779,6 +779,16 @@ select.field {
   overflow-anchor: none;
 }
 
+/* A row with a menu opens it on a long press (longPress.ts): never the system's
+   link preview or a text selection in its place. */
+@media (pointer: coarse) {
+  [data-menu] {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
 /* Scroll to latest: a soft float over the composer, 44px to a finger, rising in
    unless the reader asked for less motion. */
 .chat-latest {

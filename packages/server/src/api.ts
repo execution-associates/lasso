@@ -830,7 +830,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...(mod ? ["--plugin-dir", mod] : []),
           ...(claudeModel !== "" ? ["--model", claudeModel] : []),
           ...(claudeEffort !== "" ? ["--effort", claudeEffort] : []),
-          ...(!omp && !sdk && args.planMode ? ["--permission-mode", "plan"] : []),
+          // The allow flag makes bypass a mode plan can exit into, without
+          // selecting it: without it, approving the plan lands in auto mode.
+          ...(!omp && !sdk && args.planMode
+            ? ["--permission-mode", "plan", "--allow-dangerously-skip-permissions"]
+            : []),
           ...themed,
         ]
         if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
