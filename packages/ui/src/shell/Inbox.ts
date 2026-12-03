@@ -94,7 +94,8 @@ export const focusedAsks = (model: AppModel): number => {
 }
 
 /**
- * The Inbox's door, in the main view's foot beside the right sidebar's toggle.
+ * The Inbox's door, in the rail's foot beside the new agent's +, and in its
+ * folded strip.
  * What waits in all is Now's count; this says whether the agent or bot on
  * screen has asks open: then its icon is the accent, heavier (app.css,
  * `.inbox-full`), and the Inbox opens on them. Hovering it says ⌘J opens the
@@ -114,9 +115,9 @@ export const InboxButton = (
     trigger: (tooltip) =>
       tooltip
         .trigger(
-          // The quiet button's shape without its muted colour, which would fight the accent.
+          // The icon button's shape without its ink colour, which would fight the accent.
           h.button.class(
-            "inbox-button relative inline-flex h-control flex-none cursor-pointer items-center justify-center border border-transparent px-2",
+            "inbox-button relative inline-flex size-control flex-none cursor-pointer items-center justify-center rounded-control border border-faint p-0",
             asks > 0 ? "inbox-full text-accent hover:text-strong" : "text-muted hover:text-strong",
           ),
         )
