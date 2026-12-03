@@ -39,6 +39,7 @@ import { Button, buttonClass } from "../ui/Button.ts"
 import { HeaderBar, headerBandClass } from "../ui/HeaderBar.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { List, Row } from "../ui/Row.ts"
+import { SwipeAway } from "../ui/Swipe.ts"
 
 import { panelClass } from "../ui/Panel.ts"
 import { Kicker } from "../ui/Kicker.ts"
@@ -119,28 +120,28 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
             ),
     meta: [
       h.span.class("line-time max-md:hidden pointer-coarse:hidden").children(time),
-      // On touch the row keeps room for one action; Done's width is held here so the title stops short of it.
+      // On a wide touch screen the row keeps room for one action; Archive's width is held here so the title stops short of it.
       park &&
         h.span
-          .class(
-            "invisible hidden border px-3 text-12 font-medium max-md:inline-block pointer-coarse:inline-block",
-          )
+          .class("invisible hidden border px-3 text-12 font-medium md:pointer-coarse:inline-block")
           .attr("aria-hidden", "true")
-          .children("Done"),
+          .children("Archive"),
     ],
     actions: [
       // Archiving it ends its terminal and keeps its conversation, under Done, to resume.
+      // A phone swipes the row left instead (and its ⋯ has Archive too).
       park &&
         Button(h, {
           kind: "secondary",
           label: "Archive",
-          hook: "line-park",
+          hook: "line-park max-md:hidden",
           ariaLabel: `Archive ${title}`,
         }).on("click", AppMessage.ClickedPark({ id })),
       MoreButton(h, `More for ${title}`, open, "row-more"),
     ],
     inset: "page",
     context: open,
+    ...(parkable(terminal) ? { swipe: { label: "Archive", id } } : {}),
   })
 }
 
@@ -424,6 +425,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const focus = Math.min(model.focusCard, Math.max(0, count - 1))
   const meeting = shownMeeting(model)
   const pinned = pinnedOf(world, model.pins)
+  const nowBody = h.div.class("now flex w-full max-w-page min-w-0 flex-col gap-4 px-page pt-4 pb-6")
   return h.div.class("view view-now ground flex min-h-full min-w-0 flex-col").children(
     // On a phone Now gets an app bar, for its "+" and what is pinned: each a tap away when the app opens.
     // The tab bar already says Now, so the next meeting takes the title's place while there is one.
@@ -476,7 +478,11 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
           done: done.length,
           idle: idle.length,
         }),
-    h.div.class("now flex w-full max-w-page min-w-0 flex-col gap-4 px-page pt-4 pb-6").children(
+    // On a phone an agent's row is archived by swiping it left: one watch for every such row.
+    (done.some(parkable) || (model.quietOpen && idle.some(parkable))
+      ? nowBody.onMount(SwipeAway().pipe(Mount.map((id) => AppMessage.ClickedPark({ id }))))
+      : nowBody
+    ).children(
       loading &&
         Skeleton(h, { label: "Loading the agents…", rows: 4, row: "card", key: "loading" }),
       count > 0 && Cards(h, model, blocked, focus),
@@ -509,10 +515,11 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
           count: done.length,
           actions: [
             done.some(parkable) &&
-              Button(h, { kind: "quiet", label: "Archive all" }).on(
-                "click",
-                AppMessage.ClickedParkAllDone(),
-              ),
+              Button(h, {
+                kind: "quiet",
+                label: "Archive all",
+                hook: "archive-all max-md:hidden",
+              }).on("click", AppMessage.ClickedParkAllDone()),
           ],
           rows: done.map((terminal) => Line(h, model, terminal, true)),
         }),
@@ -522,10 +529,11 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
           count: idle.length,
           actions: [
             idle.some(parkable) &&
-              Button(h, { kind: "quiet", label: "Archive all" }).on(
-                "click",
-                AppMessage.ClickedParkAllQuiet(),
-              ),
+              Button(h, {
+                kind: "quiet",
+                label: "Archive all",
+                hook: "archive-all max-md:hidden",
+              }).on("click", AppMessage.ClickedParkAllQuiet()),
             Button(h, {
               kind: "quiet",
               label: model.quietOpen ? "Hide" : "Show",
