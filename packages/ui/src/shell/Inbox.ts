@@ -231,9 +231,6 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
                 ),
             ),
             h.div.class("flex items-center justify-end gap-2").children(
-              h.span
-                .class("inbox-keys font-mono text-11 text-muted max-md:hidden")
-                .children("← → · 1-9 · y d · x drop · esc"),
               h.button
                 .class("inbox-next", buttonClass("icon"))
                 .attr("type", "button")
