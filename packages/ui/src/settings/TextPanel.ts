@@ -125,22 +125,22 @@ export const TextPanel = (h: Html.H<AppMessage>, model: AppModel) => {
           label: "Send with",
           items: [
             {
-              label: "⌘/Ctrl+Enter",
-              on: model.appearance.send !== "enter",
-              message: AppMessage.PickedSendKey({ send: "mod-enter" }),
+              label: "Enter",
+              on: model.appearance.send !== "mod-enter",
+              message: AppMessage.PickedSendKey({ send: "enter" }),
             },
             {
-              label: "Enter",
-              on: model.appearance.send === "enter",
-              message: AppMessage.PickedSendKey({ send: "enter" }),
+              label: "⌘/Ctrl+Enter",
+              on: model.appearance.send === "mod-enter",
+              message: AppMessage.PickedSendKey({ send: "mod-enter" }),
             },
           ],
         }),
         Hint(
           h,
-          model.appearance.send === "enter"
-            ? "Enter sends a reply; Shift+Enter starts a new line."
-            : "Enter starts a new line and the box grows with what you write; ⌘/Ctrl+Enter sends.",
+          model.appearance.send === "mod-enter"
+            ? "Enter starts a new line and the box grows with what you write; ⌘/Ctrl+Enter sends."
+            : "Enter sends a reply; Shift+Enter starts a new line. On a phone's keyboard, return starts a new line and the Send button sends.",
         ),
       ),
       FormRow(

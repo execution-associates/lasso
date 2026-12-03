@@ -61,7 +61,7 @@ export const Appearance = Schema.Struct({
   text: Schema.optionalKey(TextSettings),
   /** Claude Code's theme: follow (absent) repaints every session as lasso's scheme changes; launch sets it as each starts. */
   claude: Schema.optionalKey(Schema.Literals(["follow", "launch"])),
-  /** How a chat's reply box sends (domain/sendKey.ts): ⌘/Ctrl+Enter (absent) or Enter. */
+  /** How a chat's reply box sends (domain/sendKey.ts): Enter (absent) or ⌘/Ctrl+Enter. */
   send: Schema.optionalKey(Schema.Literals(["mod-enter", "enter"])),
 })
 export type Appearance = typeof Appearance.Type

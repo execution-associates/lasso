@@ -66,7 +66,7 @@ const Appearance = S.Struct({
    * on lasso's scheme as it changes; launch sets it as each session starts.
    */
   claude: S.optional(S.Literals(["follow", "launch"])),
-  /** How a chat's reply box sends: ⌘/Ctrl+Enter (absent; Enter is a new line) or Enter. */
+  /** How a chat's reply box sends: Enter (absent; Shift+Enter is a new line) or ⌘/Ctrl+Enter. */
   send: S.optional(S.Literals(["mod-enter", "enter"])),
 })
 

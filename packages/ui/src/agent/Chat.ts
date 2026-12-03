@@ -27,7 +27,7 @@ import { cx } from "../ui/cx.ts"
 import { Prose } from "../ui/Prose.ts"
 import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
 import { Orb } from "../ui/Orb.ts"
-import { sendHint, sends } from "../domain/sendKey.ts"
+import { enterKeyHint, sends, withSendHint } from "../domain/sendKey.ts"
 
 // An agent's session as a chat, after Orca's terminal-backed chat: the
 // session is still Claude Code's TUI in a herdr-core terminal; this view is
@@ -1376,9 +1376,12 @@ export const ChatView = (
                     : kind === "working"
                       ? "Queue a message · Esc interrupts"
                       : terminal.address.startsWith("parked:")
-                        ? `Message it to resume it · ${sendHint()}`
-                        : `Message ${botOf(terminal) ?? "the agent"} · / for commands · ${sendHint()}`,
+                        ? withSendHint("Message it to resume it")
+                        : withSendHint(
+                            `Message ${botOf(terminal) ?? "the agent"} · / for commands`,
+                          ),
                 )
+                .attr("enterkeyhint", enterKeyHint())
                 .disabled(blocked)
                 .value(draft)
                 .on("input", ({ value }) => AppMessage.UpdatedDraft({ key, value }))
