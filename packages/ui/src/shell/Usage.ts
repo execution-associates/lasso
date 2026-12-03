@@ -3,7 +3,6 @@ import type { UsageLimit, UsageProvider } from "../domain/world.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { Tip } from "../ui/Tip.ts"
-import { focusedAsks, InboxButton } from "./Inbox.ts"
 import { placeOf } from "../routes.ts"
 import { Button } from "../ui/Button.ts"
 import { botPage, pageOpen } from "./RightSidebar.ts"
@@ -257,15 +256,15 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
           // Claude Code's quotas; a server that cannot read them shows a dash.
           ...providers(model).map((one) => Provider(h, one, model.now, model.tip)),
         ),
-      h.div.class("usage-end flex items-center justify-end gap-4").children(
-        model.world.fleetLoaded &&
-          !model.world.connected &&
-          h.span
-            .class("usage-down text-bad")
-            .attr("role", "status")
-            .children("herdr-core is not connected"),
-        // The Inbox's door, left of the right sidebar's toggle: lit while the one on screen asks.
-        InboxButton(h, focusedAsks(model), model.tip, "footer"),
-        SidebarToggle(h, model),
-      ),
+      h.div
+        .class("usage-end flex items-center justify-end gap-4")
+        .children(
+          model.world.fleetLoaded &&
+            !model.world.connected &&
+            h.span
+              .class("usage-down text-bad")
+              .attr("role", "status")
+              .children("herdr-core is not connected"),
+          SidebarToggle(h, model),
+        ),
     )
