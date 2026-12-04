@@ -768,7 +768,9 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       .children(head, folded ? false : body)
   }
   return h.nav
-    .class("rail ground flex h-full w-rail flex-none flex-col bg-plate-deep max-md:hidden")
+    .class(
+      "rail ground flex h-full w-rail flex-none flex-col border-r border-line bg-plate-deep max-md:hidden",
+    )
     .attr("aria-label", "Lasso")
     .children(
       h.div
@@ -1017,7 +1019,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
   const pinned = pinnedOf(model.world, model.pins)
   return h.nav
     .class(
-      "rail-strip ground flex h-full flex-none flex-col items-center gap-2 bg-plate-deep p-2 max-md:hidden",
+      "rail-strip ground flex h-full flex-none flex-col items-center gap-2 border-r border-line bg-plate-deep p-2 max-md:hidden",
     )
     .attr("aria-label", "Lasso")
     .children(

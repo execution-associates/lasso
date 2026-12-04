@@ -950,24 +950,6 @@ select.field {
   isolation: isolate;
 }
 
-/* The rail, the view's bar and the footer read as one frame around the work:
-   the only rules are the work's own edges. The bar's bottom rule and the
-   footer's top rule span the main column alone, and this is the left one,
-   down the rail's edge from the bar's height to the footer's. */
-:is(.rail, .rail-strip) {
-  position: relative;
-}
-
-:is(.rail, .rail-strip)::after {
-  content: "";
-  position: absolute;
-  top: calc(var(--bar) - 1px);
-  bottom: calc(var(--footer) - 1px);
-  right: 0;
-  border-right: 1px solid var(--rule);
-  pointer-events: none;
-}
-
 .app[data-fx] .ground::before {
   content: "";
   position: absolute;
