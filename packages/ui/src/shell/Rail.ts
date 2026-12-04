@@ -785,17 +785,13 @@ const RailToggle = (h: Html.H<AppMessage>, open: boolean) =>
     )
 
 /**
- * Now, lasso's home, as an icon beside the rail's wordmark (and at the top
- * of the folded strip): in the rail its count beside it while anything needs
- * the person; lit while it is the page on screen.
+ * Now, lasso's home, as an icon at the top of the folded strip (in the rail,
+ * the wordmark is its link); lit while it is the page on screen.
  */
-const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean, hook: string) =>
+const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean) =>
   h.a
     .class(
-      hook,
-      hook === "strip-now"
-        ? "grid size-control flex-none place-items-center rounded-control no-underline"
-        : "flex h-control flex-none items-center gap-1 rounded-control px-1 no-underline",
+      "strip-now grid size-control flex-none place-items-center rounded-control no-underline",
       here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
     )
     .attr("href", href(nowRoute))
@@ -803,16 +799,10 @@ const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean, hook: stri
     .attr("title", "Now · ⌘U")
     .attr("aria-keyshortcuts", "Meta+U Control+U")
     .attr("aria-current", here ? "page" : undefined)
-    .children(
-      Icon(h, "now"),
-      // The strip is one icon wide: the count is the rail's alone (its label still says it).
-      needs > 0 &&
-        hook !== "strip-now" &&
-        Badge(h, String(needs), "accent", "row-count").attr("aria-hidden", "true"),
-    )
+    .children(Icon(h, "now"))
 
 /**
- * The left rail: the wordmark with Now beside it, what is pinned, the bots,
+ * The left rail: the wordmark (Now's link) with the Inbox at its right, what is pinned, the bots,
  * the agents by project, what is done, then the jump field, and the rail's
  * fold and Settings at the foot. The rail is a ground;
  * each of its bands is a plate.
@@ -850,21 +840,24 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     )
     .attr("aria-label", "Lasso")
     .children(
-      h.div
-        .class("rail-band flex flex-none flex-col bg-plate-deep")
-        .children(
-          h.div
-            .class("rail-top flex h-bar items-center gap-2 pl-4 pr-2")
-            .children(
-              h.a
-                .class(
-                  "wordmark font-display text-18 font-bold uppercase tracking-label text-strong no-underline",
-                )
-                .attr("href", href(nowRoute))
-                .children("Lasso"),
-              NowLink(h, needs, place.kind === "now", "rail-now"),
-            ),
+      h.div.class("rail-band flex flex-none flex-col bg-plate-deep").children(
+        h.div.class("rail-top flex h-bar items-center gap-2 pl-4 pr-2").children(
+          // The wordmark is Now's link, lasso's home.
+          h.a
+            .class(
+              "wordmark rail-now font-display text-18 font-bold uppercase tracking-label text-strong no-underline",
+            )
+            .attr("href", href(nowRoute))
+            .attr("aria-label", "Now")
+            .attr("title", "Now · ⌘U")
+            .attr("aria-keyshortcuts", "Meta+U Control+U")
+            .attr("aria-current", place.kind === "now" ? "page" : undefined)
+            .children("Lasso"),
+          h.span.class("flex-1").attr("aria-hidden", "true"),
+          // The Inbox at the header's right, its count beside it while anything waits.
+          InboxButton(h, focusedAsks(model), model.tip, "rail", needs),
         ),
+      ),
       h.div
         .class("rail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden")
         .children(
@@ -945,8 +938,6 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             .children(Icon(h, "gear")),
           AppearanceToggle(h, model),
           h.span.class("flex-1").attr("aria-hidden", "true"),
-          // The Inbox's door beside the +: lit while the one on screen asks.
-          InboxButton(h, focusedAsks(model), model.tip, "rail"),
           NewAgentButton(h, model.tip, "rail"),
         ),
     )
@@ -1100,7 +1091,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
     )
     .attr("aria-label", "Lasso")
     .children(
-      NowLink(h, needs, place.kind === "now", "strip-now"),
+      NowLink(h, needs, place.kind === "now"),
       pinned.length > 0 &&
         h.div
           .class(
