@@ -27,6 +27,7 @@ import { cx } from "../ui/cx.ts"
 import { Prose } from "../ui/Prose.ts"
 import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
 import { Orb } from "../ui/Orb.ts"
+import { ChatSkeleton } from "./ChatSkeleton.ts"
 import { enterKeyHint, sends, withSendHint } from "../domain/sendKey.ts"
 
 // An agent's session as a chat, after Orca's terminal-backed chat: the
@@ -1187,6 +1188,8 @@ export const ChatView = (
   name: string = terminal.title,
   /** Where its terminal is, when not beside the chat in the same view (a bot's own tab). */
   terminalAt?: AppRoute,
+  /** What the stream says while the session is read: the composer works meanwhile. */
+  reading: string = `Loading ${name}'s session…`,
 ) => {
   const id = idOf(terminal)
   const transcript = model.world.transcripts[terminal.address]
@@ -1213,6 +1216,7 @@ export const ChatView = (
   return h.section
     .class("chat-view flex min-h-0 min-w-0 flex-1 flex-col bg-plate")
     .attr("aria-label", `Chat with ${terminal.title}`)
+    .attr("aria-busy", transcript === undefined ? "true" : "false")
     .onMount(
       LastPromptSeen().pipe(
         Mount.map((seen) => AppMessage.SawLastPrompt({ address: terminal.address, seen })),
@@ -1280,7 +1284,7 @@ export const ChatView = (
                       ),
                     )
                 : transcript === undefined
-                  ? h.p.class("empty text-13 text-muted").children("Reading the session…")
+                  ? ChatSkeleton(h, reading)
                   : // The read failed or found no session: never claim nothing was said.
                     transcript.state === "unknown"
                     ? h.div

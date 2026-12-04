@@ -376,11 +376,9 @@ const BotSession = (
   const terminal = terminalOfBot(model.world.terminals, name)
   const bot = model.world.bots.find((one) => one.name === name)
   const starting = bot !== undefined && botState(model.world, bot) === "starting"
-  // Starting, or its session not read yet: the chat's own shape, waiting, not a blank box.
-  if (
-    starting &&
-    (terminal === undefined || model.world.transcripts[terminal.address] === undefined)
-  )
+  // Starting with no terminal yet: the chat's own shape, waiting, not a blank box.
+  // Once it has a terminal the composer works, even before its session is read.
+  if (starting && terminal === undefined)
     return ChatLoading(h, {
       title: name,
       status: `Starting ${name}…`,
@@ -388,7 +386,14 @@ const BotSession = (
     })
   // A bot is a Claude Code session whatever its terminal reports running (fnox wraps it).
   return terminal !== undefined
-    ? ChatOrLoading(h, model, terminal, name, botRoute(name, "terminal"))
+    ? ChatOrLoading(
+        h,
+        model,
+        terminal,
+        name,
+        botRoute(name, "terminal"),
+        starting ? `Starting ${name}…` : undefined,
+      )
     : h.p
         .class("empty px-4 py-6 text-13 text-muted")
         .children(`${name} is not running, so it has no session to show. Start it from the bar.`)

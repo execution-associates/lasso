@@ -303,17 +303,21 @@ describe("the app on screen", () => {
           '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
           AppMessage.ChangedNarrow({ narrow: true }),
         )
-        // Until its session is read the chat is drawn waiting: its composer there, disabled.
-        s.expect(HtmlLocator.role("textbox", { name: "Message Login fix" })).toBeDisabled()
+        // Until its session is read the chat is drawn waiting, but its composer
+        // already works: a message goes to the terminal, which never waits on it.
+        s.expect(HtmlLocator.role("region", { name: "Chat with Login fix" }))
+          .toHaveAttribute("aria-busy", "true")
+          .expect(HtmlLocator.role("textbox", { name: "Message Login fix" }))
+          .toBeDisabled(false)
         // Its Chat shows other mods' panes too, as the lasso mod mirrors them.
         s.expectMount(ModPanes({ address: "t1" }))
-        s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
-        s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
-        // Scrolled near its top, the chat asks for the page before.
+        // The chat is there before its session is read: scrolled near its top it asks for the page before.
         s.expectMount(NearTop())
           .expectMount(AwayFromLatest({ address: "t1" }))
           .expectMount(LastPromptSeen())
           .expectMount(ChatAttach({ machine: "" }))
+        s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+        s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
         // At the bottom there is no way back to offer; a screen up there is, and it brings you down.
         const latest = HtmlLocator.role("button", { name: "Scroll to latest" })
         s.expect(latest).toBeAbsent()
@@ -401,12 +405,13 @@ describe("the app on screen", () => {
           AppMessage.ChangedNarrow({ narrow: true }),
         )
         s.expectMount(ModPanes({ address: "t1" }))
-        s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
-        s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
+        // The chat is there before its session is read: scrolled near its top it asks for the page before.
         s.expectMount(NearTop())
           .expectMount(AwayFromLatest({ address: "t1" }))
           .expectMount(LastPromptSeen())
           .expectMount(ChatAttach({ machine: "" }))
+        s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+        s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         if (s.pending.some((run) => run.command.name === LoadTranscript.name))
           s.resolve(
@@ -863,10 +868,23 @@ describe("a chat whose session is not read", () => {
           AppMessage.ChangedNarrow({ narrow: true }),
         )
         s.expectMount(ModPanes({ address: "t1" }))
+        // The chat is there before its session is read: scrolled near its top it asks for the page before.
+        s.expectMount(NearTop())
+          .expectMount(AwayFromLatest({ address: "t1" }))
+          .expectMount(LastPromptSeen())
+          .expectMount(ChatAttach({ machine: "" }))
         s.expect(HtmlLocator.role("region", { name: "Chat with Login fix" }))
           .toHaveAttribute("aria-busy", "true")
           .expect(nothing)
           .toBeAbsent()
+        // Nothing to wait for to write to it: the message goes to its terminal now.
+        s.type(HtmlLocator.role("textbox", { name: "Message Login fix" }), "Before it loads")
+        s.click(button("Send")).expectExact(SendToTerminal)
+        assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+          terminal: "t1",
+          text: "Before it loads",
+        })
+        s.resolve(SendToTerminal, Component.noop)
       }),
   )
 
@@ -880,13 +898,14 @@ describe("a chat whose session is not read", () => {
           AppMessage.ChangedNarrow({ narrow: true }),
         )
         s.expectMount(ModPanes({ address: "t1" }))
-        s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
-        if (s.pending.some((run) => run.command.name === LoadTranscript.name))
-          s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
+        // The chat is there before its session is read: scrolled near its top it asks for the page before.
         s.expectMount(NearTop())
           .expectMount(AwayFromLatest({ address: "t1" }))
           .expectMount(LastPromptSeen())
           .expectMount(ChatAttach({ machine: "" }))
+        s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+        if (s.pending.some((run) => run.command.name === LoadTranscript.name))
+          s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
         s.expect(nothing)
           .toBeAbsent()
           .expect(Locator.text("Can't find Login fix's session — open the terminal."))
@@ -941,6 +960,11 @@ describe("a chat's attachments", () => {
         AppMessage.ChangedNarrow({ narrow: true }),
       )
       s.expectMount(ModPanes({ address: "t1" }))
+      // The chat is there before its session is read: scrolled near its top it asks for the page before.
+      s.expectMount(NearTop())
+        .expectMount(AwayFromLatest({ address: "t1" }))
+        .expectMount(LastPromptSeen())
+        .expectMount(ChatAttach({ machine: "" }))
       s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
       s.resolve(
         LoadTranscript,
@@ -951,10 +975,6 @@ describe("a chat's attachments", () => {
           records: [{ type: "user", message: { content: "Fix the login" } }],
         }),
       )
-      s.expectMount(NearTop())
-        .expectMount(AwayFromLatest({ address: "t1" }))
-        .expectMount(LastPromptSeen())
-        .expectMount(ChatAttach({ machine: "" }))
       return s
     })
 
