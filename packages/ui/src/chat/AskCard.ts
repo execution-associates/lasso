@@ -346,15 +346,28 @@ export const AskCard = Html.component({
                 timeOf(ask.created_at),
                 ask.deadline !== undefined && ` · until ${timeOf(ask.deadline)}`,
               ),
-            // Dismissed without an answer: left of its time, at the card's top right.
-            Button(h, {
-              kind: "link",
-              label: "Dismiss",
-              hook: "ask-drop text-12",
-              ariaLabel: `Dismiss ${asker}'s question`,
-            })
-              .disabled(model.busy)
-              .on("click", AskCardMessage.ClickedDrop()),
+            h.span.class("flex items-center gap-3").children(
+              // Talk it over in its own thread, made the first time; not from inside that thread.
+              ask.agent === undefined &&
+                (h.props.here === undefined || h.props.here !== ask.discussion_thread_id) &&
+                Button(h, {
+                  kind: "link",
+                  label: "Open thread",
+                  hook: "ask-thread text-12",
+                  ariaLabel: `Open the thread for ${asker}'s question`,
+                })
+                  .disabled(model.busy)
+                  .on("click", AskCardMessage.ClickedOpenThread()),
+              // Dismissed without an answer: left of its time, at the card's top right.
+              Button(h, {
+                kind: "link",
+                label: "Dismiss",
+                hook: "ask-drop text-12",
+                ariaLabel: `Dismiss ${asker}'s question`,
+              })
+                .disabled(model.busy)
+                .on("click", AskCardMessage.ClickedDrop()),
+            ),
           ),
         ),
         compact
@@ -475,17 +488,6 @@ export const AskCard = Html.component({
                   pending: model.busy && model.other.trim() !== "",
                 }).disabled(model.busy || model.other.trim() === ""),
               ),
-          // Talk it over in its own thread, made the first time; not from inside that thread.
-          ask.agent === undefined &&
-            (h.props.here === undefined || h.props.here !== ask.discussion_thread_id) &&
-            Button(h, {
-              kind: "link",
-              label: "Open thread",
-              hook: "ask-thread ml-auto",
-              ariaLabel: `Open the thread for ${asker}'s question`,
-            })
-              .disabled(model.busy)
-              .on("click", AskCardMessage.ClickedOpenThread()),
         ),
       )
   },

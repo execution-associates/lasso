@@ -431,16 +431,28 @@ export const AskCard = (
         where: linked ? where : "",
         link: linked ? link : null,
         age: elapsed(model.now - Date.parse(ask.created_at)),
-        // Dismissed without an answer: the bot is told only once the Undo has run out.
-        aside: Button(h, {
-          kind: "link",
-          label: "Dismiss",
-          hook: "ask-drop text-12",
-          ariaLabel: `Dismiss ${who}'s question`,
-        })
-          .attr("aria-keyshortcuts", focused ? "x" : undefined)
-          .on("click", AppMessage.DroppedAsk({ ask: ask.id }))
-          .on("keydown", stay),
+        aside: h.span.class("flex items-center gap-3").children(
+          // Talk it over in its own thread, made the first time; an agent has no threads.
+          !agent &&
+            Button(h, {
+              kind: "link",
+              label: "Open thread",
+              hook: "ask-thread text-12",
+              ariaLabel: `Open the thread for ${who}'s question`,
+            })
+              .on("click", AppMessage.OpenedAskThread({ ask: ask.id }))
+              .on("keydown", stay),
+          // Dismissed without an answer: the bot is told only once the Undo has run out.
+          Button(h, {
+            kind: "link",
+            label: "Dismiss",
+            hook: "ask-drop text-12",
+            ariaLabel: `Dismiss ${who}'s question`,
+          })
+            .attr("aria-keyshortcuts", focused ? "x" : undefined)
+            .on("click", AppMessage.DroppedAsk({ ask: ask.id }))
+            .on("keydown", stay),
+        ),
       }),
       // Its labels filter the Inbox: on Now and in the Inbox, not inside a conversation.
       linked && AskLabels(h, ask),
@@ -491,14 +503,6 @@ export const AskCard = (
               ? machineOfAddress(agent.address)
               : (model.world.bots.find((one) => one.name === ask.bot)?.machine ?? ""),
           }),
-        // Talk it over in its own thread, made the first time; an agent has no threads.
-        !agent &&
-          Button(h, {
-            kind: "link",
-            label: "Open thread",
-            hook: "ask-thread ml-auto",
-            ariaLabel: `Open the thread for ${who}'s question`,
-          }).on("click", AppMessage.OpenedAskThread({ ask: ask.id })),
       ),
     )
 }
