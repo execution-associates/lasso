@@ -259,7 +259,7 @@ describe("ThreadPane", () => {
           ]),
         )
           .expect(HtmlLocator.role("log"))
-          .toHaveText(/answered.*Hi \*\*there\*\*.*stub.*update.*Working on it.*It is done\./s)
+          .toHaveText(/^Hi \*\*there\*\*.*stub.*update.*Working on it.*It is done\./s)
           .expect(Locator.tag("strong"))
           .toHaveText("done")
           // The thread's ask sits in the conversation, after its messages, as its card.

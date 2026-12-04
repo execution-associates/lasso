@@ -657,8 +657,7 @@ export const ThreadPane = Html.component({
             },
           }),
         )
-    // Only the bot's messages are signed: the person knows which are theirs.
-    const who = () => h.span.class("msg-who text-12 font-medium text-strong").children(bot)
+    const who = h.span.class("msg-who text-12 font-medium text-strong").children(bot)
     return h.div.class("chat-thread flex min-h-0 min-w-0 flex-1 flex-col").children(
       // Drawn from the bottom up, so the newest message is in view and an
       // older page arriving above moves nothing the person is reading.
@@ -691,23 +690,28 @@ export const ThreadPane = Html.component({
             items.map((item) => {
               if (item.kind === "ask") return askItem(item.ask)
               const message = item.message
-              const state = stateOfMessage(message, messages)
               const mine = message.role === "person"
+              // The person's own bubble says nothing of who wrote it or that it
+              // arrived: only a word that needs them, queued or failed.
+              const state = stateOfMessage(message, messages)
+              const flagged = state === "queued" || state === "failed" ? state : null
               return h.li
                 .key(message.id)
                 .class(bubble(mine), `msg-${message.role}`, !message.done && "msg-interim")
                 .children(
-                  (!mine || state !== null) &&
+                  (!mine || flagged !== null) &&
                     h.div.class(meta(mine)).children(
-                      !mine && who(),
+                      !mine && who,
                       // The person knows when they wrote; only the bot's replies carry a time.
                       !mine &&
                         h.span
                           .class("msg-time font-mono text-11 text-muted")
                           .attr("title", message.created_at)
                           .children(timeOf(message.created_at)),
-                      state !== null &&
-                        h.span.class(stateClass, state === "failed" && "text-bad").children(state),
+                      flagged !== null &&
+                        h.span
+                          .class(stateClass, flagged === "failed" && "text-bad")
+                          .children(flagged),
                       // An interim note says only that it is one: whether the bot works
                       // now is the activity row's to say, from its live status.
                       !mine &&
