@@ -38,6 +38,7 @@ import {
   MessageSquare,
   ListTodo,
   Maximize2,
+  Menu,
   Minimize2,
   Moon,
   PanelRight,
@@ -101,6 +102,8 @@ const icons = {
   park: Archive,
   pin: Pin,
   "close-agent": Power,
+  // An agent or bot header's menu: every action that is not its view.
+  menu: Menu,
   // A chat's code block copy button, and the mark claude.ai puts on an artifact link.
   copy: Copy,
   artifact: Files,

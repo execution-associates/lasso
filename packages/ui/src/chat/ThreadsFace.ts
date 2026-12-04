@@ -10,16 +10,10 @@ import {
   threadsOf,
   titleOfThread,
 } from "../domain/chat.ts"
-import { ago } from "../domain/time.ts"
-import { AppRoute, botRoute, href, threadRoute } from "../routes.ts"
-import { Mark } from "../bot/parts.ts"
-import { Icon } from "../icons.ts"
-import { RowMenu } from "../shell/Menu.ts"
+import { AppRoute, botRoute, href } from "../routes.ts"
 import { Button } from "../ui/Button.ts"
-import { Loading, Skeleton } from "../ui/Loading.ts"
-import { cx } from "../ui/cx.ts"
+import { Loading } from "../ui/Loading.ts"
 import { fieldClass, NameWithAi } from "../ui/Field.ts"
-import { List, Row } from "../ui/Row.ts"
 import { chatEvents } from "./stream.ts"
 import { ThreadPane } from "./ThreadPane.ts"
 import { FilesFace, OpenAsk } from "../files/FilesFace.ts"
@@ -35,16 +29,7 @@ export const SidebarOpFields = {
 export const ThreadsFaceMessage = UiSchema.TaggedEnum({
   SucceededListThreads: { threads: Schema.Array(Thread) },
   FailedListThreads: { reason: Schema.String },
-  ClickedNew: {},
-  SucceededCreateThread: { thread: Thread },
-  FailedCreateThread: { reason: Schema.String },
   ClickedRename: {},
-  /** A thread row's right click, at where it was pressed. */
-  OpenedThreadMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
-  ClosedThreadMenu: {},
-  ChoseThreadMenu: { value: Schema.String },
-  /** A thread row's title double-clicked: renamed in place. */
-  DoubleClickedThread: { id: Schema.String },
   SucceededNameThread: { thread: Thread },
   FailedNameThread: { id: Schema.String, reason: Schema.String },
   UpdatedRename: { value: Schema.String },
@@ -60,7 +45,6 @@ export const ThreadsFaceMessage = UiSchema.TaggedEnum({
   SucceededArchiveThread: { thread: Thread },
   FailedArchiveThread: { reason: Schema.String },
   ChangedThread: { thread: Thread },
-  ArrivedMessage: { thread: Schema.String, at: Schema.Number, text: Schema.String },
   OpenedStream: {},
   SettledAskPane: { ask: Ask },
   ClickedToggleThreads: {},
@@ -97,22 +81,6 @@ export const ListThreads = Command.make("threads/ListThreads", {}, () =>
       return ThreadsFaceMessage.FailedListThreads({ reason: "lasso's answer made no sense" })
     }
   }),
-)
-
-/** Opens a new thread with the bot; chat names it from what is said first. */
-export const CreateThread = Command.make(
-  "threads/CreateThread",
-  { args: { bot: Schema.String } },
-  ({ bot }) =>
-    Effect.promise(async () => {
-      const answer = await request("POST", "/api/chat/threads", { bot })
-      if (!answer.ok) return ThreadsFaceMessage.FailedCreateThread({ reason: answer.reason })
-      try {
-        return ThreadsFaceMessage.SucceededCreateThread(decodeThread(answer.body))
-      } catch {
-        return ThreadsFaceMessage.FailedCreateThread({ reason: "lasso's answer made no sense" })
-      }
-    }),
 )
 
 const patch = async (id: string, body: unknown) => {
@@ -171,14 +139,12 @@ const ThreadsFaceProps = Schema.Struct({
   thread: Schema.NullOr(Schema.String),
   /** The asks chat holds for the person, every bot's. */
   asks: Schema.Array(Ask),
-  /** Whether the drawer is open where the threads do not fit beside the chat. */
+  /** Whether its Files are open: docked beside the chat, or a phone's sheet. */
   threadsOpen: Schema.Boolean,
   running: Schema.Boolean,
-  now: Schema.Number,
-  /** The right sidebar: its width, whether its edge is being dragged, its tab. */
+  /** The right sidebar: its width, and whether its edge is being dragged. */
   width: Schema.Number,
   dragging: Schema.Boolean,
-  tab: Schema.Literals(["threads", "files"]),
   /** The bot's folder and machine, for its Files. */
   folder: Schema.String,
   machine: Schema.NullOr(Schema.String),
@@ -191,21 +157,9 @@ const ThreadsFaceProps = Schema.Struct({
 const ThreadsFaceModel = Schema.Struct({
   /** Null until chat has listed them. */
   threads: Schema.NullOr(Schema.Array(Thread)),
-  /** Each thread's newest message this page has seen: when, and its words. */
-  activity: Schema.Record(Schema.String, Schema.Struct({ at: Schema.Number, text: Schema.String })),
   error: Schema.NullOr(Schema.String),
-  /** A thread's title being changed, in the band over it or in its row, or null. */
-  renaming: Schema.NullOr(
-    Schema.Struct({
-      id: Schema.String,
-      title: Schema.String,
-      where: Schema.Literals(["head", "row"]),
-    }),
-  ),
-  /** A thread row's menu, where it was opened; `n` counts openings. */
-  menu: Schema.NullOr(
-    Schema.Struct({ id: Schema.String, x: Schema.Number, y: Schema.Number, n: Schema.Number }),
-  ),
+  /** A thread's title being changed in the band over it, or null. */
+  renaming: Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String })),
   /** Threads being named by the naming model. */
   naming: Schema.Array(Schema.String),
   /** The thread whose archiving waits for a second press. */
@@ -225,14 +179,6 @@ const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop
 /** The 36px band over the conversation and over the threads: a title, and 28px buttons. */
 const bandClass = "flex h-menu-item flex-none items-center gap-2 border-b border-line"
 
-/** A message's words on one line, with Markdown's marks taken out. */
-const plain = (text: string) =>
-  text
-    .replace(/\*\*|`|\*/g, "")
-    .replace(/^\s*[-\d.]+\s+/gm, "")
-    .replace(/\s+/g, " ")
-    .trim()
-
 /** The thread the URL names; none is the bot's own session. */
 export const openThreadOf = (
   threads: ReadonlyArray<Thread>,
@@ -240,8 +186,9 @@ export const openThreadOf = (
 ): Thread | undefined => (named === null ? undefined : threads.find((one) => one.id === named))
 
 /**
- * A bot's chat: the open thread fills the area, and its threads sit beside
- * it where the main area is wide, in a drawer where it is not.
+ * A bot's chat: its session, or the open thread, fills the area; its Files sit
+ * beside it where the main area is wide, in a drawer where it is not. Its
+ * threads are listed in the rail.
  */
 export const ThreadsFace = Html.component({
   name: "ThreadsFace",
@@ -257,10 +204,8 @@ export const ThreadsFace = Html.component({
   init: ($) =>
     $.set({
       threads: null,
-      activity: {},
       error: null,
       renaming: null,
-      menu: null,
       naming: [],
       archiving: null,
       busy: false,
@@ -268,57 +213,15 @@ export const ThreadsFace = Html.component({
   update: {
     SucceededListThreads: ($, { threads }) => $.evolve({ threads, error: null }),
     FailedListThreads: ($, { reason }) => $.evolve({ error: reason }),
-    ClickedNew: ($) =>
-      $.model.busy
-        ? $.model
-        : $.evolve({ busy: true, error: null, renaming: null, archiving: null }).run(
-            CreateThread.make({ bot: $.props.bot }),
-          ),
-    SucceededCreateThread: ($, { thread }) => {
-      const made = $.evolve({ busy: false, threads: (threads) => upsert(threads, thread) }).run(
-        go(threadRoute($.props.bot, thread.id)),
-      )
-      // The route change closes the phone's sheet; a docked panel stays open.
-      return made
-    },
-    FailedCreateThread: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     ClickedRename: ($) => {
       const open = openThreadOf(threadsOf($.model.threads ?? [], $.props.bot, {}), $.props.thread)
       return open
         ? $.evolve({
-            renaming: { id: open.id, title: open.title, where: "head" },
+            renaming: { id: open.id, title: open.title },
             archiving: null,
             error: null,
           })
         : $.model
-    },
-    OpenedThreadMenu: ($, { id, x, y }) =>
-      $.evolve({ menu: (menu) => ({ id, x, y, n: (menu?.n ?? 0) + 1 }) }),
-    ClosedThreadMenu: ($) => $.evolve({ menu: null }),
-    ChoseThreadMenu: ($, { value }) => {
-      const id = $.model.menu?.id
-      const thread = (($.model.threads ?? []) as ReadonlyArray<Thread>).find((one) => one.id === id)
-      const closed = $.evolve({ menu: null })
-      if (thread === undefined) return closed
-      if (value === "rename")
-        return closed.evolve({
-          renaming: { id: thread.id, title: thread.title, where: "row" },
-          archiving: null,
-          error: null,
-        })
-      if (value === "archive")
-        return $.model.busy
-          ? closed
-          : closed
-              .evolve({ busy: true, archiving: null, error: null })
-              .run(ArchiveThread.make({ id: thread.id }))
-      return closed
-    },
-    DoubleClickedThread: ($, { id }) => {
-      const thread = (($.model.threads ?? []) as ReadonlyArray<Thread>).find((one) => one.id === id)
-      return thread === undefined
-        ? $.model
-        : $.evolve({ renaming: { id, title: thread.title, where: "row" }, archiving: null })
     },
     SucceededNameThread: ($, { thread }) =>
       $.evolve({
@@ -370,8 +273,6 @@ export const ThreadsFace = Html.component({
     },
     FailedArchiveThread: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     ChangedThread: ($, { thread }) => $.evolve({ threads: (threads) => upsert(threads, thread) }),
-    ArrivedMessage: ($, { thread, at, text }) =>
-      $.evolve({ activity: (activity) => ({ ...activity, [thread]: { at, text } }) }),
     OpenedStream: ($) => $.run(ListThreads.make()),
     SettledAskPane: ($, { ask }) => $.emit(ThreadsFaceEvents.SettledAsk({ ask })),
     SidebarOp: ($, op) =>
@@ -386,28 +287,19 @@ export const ThreadsFace = Html.component({
         Stream.map((event) =>
           event.type === "thread"
             ? ThreadsFaceMessage.ChangedThread({ thread: event.thread })
-            : event.type === "message"
-              ? ThreadsFaceMessage.ArrivedMessage({
-                  thread: event.message.thread_id,
-                  at: Date.parse(event.message.created_at) || Date.now(),
-                  text: event.message.text,
-                })
-              : event.type === "hello"
-                ? ThreadsFaceMessage.OpenedStream()
-                : null,
+            : event.type === "hello"
+              ? ThreadsFaceMessage.OpenedStream()
+              : null,
         ),
         Stream.filter((message) => message !== null),
       ),
     ),
   ],
   view: (h, model) => {
-    const { bot, threadsOpen, running, now } = h.props
+    const { bot, threadsOpen, running } = h.props
     const asks = h.props.asks.filter((ask) => ask.bot === bot)
-    const at = Object.fromEntries(Object.entries(model.activity).map(([id, seen]) => [id, seen.at]))
-    const threads = model.threads === null ? [] : threadsOf(model.threads, bot, at)
+    const threads = model.threads === null ? [] : threadsOf(model.threads, bot, {})
     const open = openThreadOf(threads, h.props.thread)
-    const asking = (thread: Thread) =>
-      asks.find((ask) => ask.state === "open" && ask.thread_id === thread.id)
     const error =
       model.error !== null &&
       h.p
@@ -416,7 +308,7 @@ export const ThreadsFace = Html.component({
         .children(model.error)
 
     const head = (thread: Thread) => {
-      if (model.renaming?.id === thread.id && model.renaming.where === "head") {
+      if (model.renaming?.id === thread.id) {
         return h.form
           .class("chat-head chat-head-edit", bandClass, "px-4")
           .on("submit", ThreadsFaceMessage.SubmittedRename(), { preventDefault: true })
@@ -549,159 +441,32 @@ export const ThreadsFace = Html.component({
                           .children(`Back to ${bot}'s session`),
                       ]),
                 ),
-        // The threads: from a tablet up, docked beside the chat while open (the
-        // chat narrows, nothing dims); a whole sheet on a phone.
+        // Files beside the chat: from a tablet up, docked while open (the chat
+        // narrows, nothing dims); a whole sheet on a phone. The threads are the rail's.
         RightSidebar(h, {
           shown: threadsOpen,
-          label: `${bot}'s threads`,
+          label: `${bot}'s files`,
           hook: "threads-open",
-          tabs: [
-            { id: "threads", label: "Threads", icon: "threads" },
-            { id: "files", label: "Files", icon: "folder" },
-          ],
-          active: h.props.tab,
+          tabs: [{ id: "files", label: "Files", icon: "folder" }],
+          active: "files",
           width: h.props.width,
           dragging: h.props.dragging,
-          picked: (tab) =>
-            ThreadsFaceMessage.SidebarOp({
-              op: "tab",
-              tab: tab === "threads" ? "threads" : "files",
-              value: 0,
-            }),
+          picked: () => ThreadsFaceMessage.SidebarOp({ op: "tab", tab: "files", value: 0 }),
           close: ThreadsFaceMessage.ClickedToggleThreads(),
           dragStart: ThreadsFaceMessage.SidebarOp({ op: "start", tab: null, value: 0 }),
           dragTo: (width) => ThreadsFaceMessage.SidebarOp({ op: "drag", tab: null, value: width }),
           dragEnd: ThreadsFaceMessage.SidebarOp({ op: "end", tab: null, value: 0 }),
           reset: ThreadsFaceMessage.SidebarOp({ op: "reset", tab: null, value: 0 }),
           nudge: (by) => ThreadsFaceMessage.SidebarOp({ op: "nudge", tab: null, value: by }),
-          content:
-            h.props.tab === "files"
-              ? FilesFace(h, {
-                  key: `files-${bot}`,
-                  props: { host: h.props.machine, root: h.props.folder, request: h.props.file },
-                  onEmit: {
-                    OpenedImage: ({ src }) => ThreadsFaceMessage.ClickedFileImage({ src }),
-                    Showed: ({ path }) => ThreadsFaceMessage.ShowedFile({ path }),
-                  },
-                })
-              : h.div.class("threads-tab flex min-h-0 flex-1 flex-col").children(
-                  h.div.class("threads-head", bandClass, "gap-2 pl-2 pr-2").children(
-                    Button(h, {
-                      kind: "quiet",
-                      label: [Icon(h, "plus"), "New thread"],
-                      hook: "threads-new",
-                    })
-                      .attr("title", "New thread")
-                      .disabled(model.busy)
-                      .on("click", ThreadsFaceMessage.ClickedNew()),
-                  ),
-                  List(
-                    h,
-                    { divided: true, hook: "threads-list min-h-0 flex-1 overflow-y-auto" },
-                    threads.length === 0 &&
-                      (model.threads === null
-                        ? h.li
-                            .class("threads-loading px-page")
-                            .children(Skeleton(h, { label: "Loading the threads…", rows: 3 }))
-                        : h.li
-                            .class("threads-empty px-page py-3 text-13 text-muted")
-                            .children("No threads yet.")),
-                    ...threads.map((thread) => {
-                      const asked = asking(thread)
-                      const seen = model.activity[thread.id]
-                      const on = thread.id === open?.id
-                      const naming = model.naming.includes(thread.id)
-                      // Renamed in place: Enter saves, Escape puts it back.
-                      if (model.renaming?.id === thread.id && model.renaming.where === "row") {
-                        return h.li
-                          .key(thread.id)
-                          .class("row thread thread-renaming px-page py-1")
-                          .children(
-                            h.form
-                              .class("flex items-center")
-                              .on("submit", ThreadsFaceMessage.SubmittedRename(), {
-                                preventDefault: true,
-                              })
-                              .children(
-                                h.div.class("relative min-w-0 flex-1").children(
-                                  h.input
-                                    .class(fieldClass("thread-rename pr-9"))
-                                    .attr("aria-label", `New title for ${titleOfThread(thread)}`)
-                                    .attr("maxlength", "120")
-                                    .attr("autofocus", "")
-                                    .value(model.renaming.title)
-                                    .on("input", ({ value }) =>
-                                      ThreadsFaceMessage.UpdatedRename({ value }),
-                                    )
-                                    .on("keydown", ({ key }) =>
-                                      key === "Escape"
-                                        ? ThreadsFaceMessage.ClickedCancelRename()
-                                        : undefined,
-                                    ),
-                                  NameWithAi(h, titleOfThread(thread)).on(
-                                    "click",
-                                    ThreadsFaceMessage.ClickedNameWithAi(),
-                                  ),
-                                ),
-                              ),
-                          )
-                      }
-                      return Row(h, {
-                        context: (x, y) =>
-                          ThreadsFaceMessage.OpenedThreadMenu({ id: thread.id, x, y }),
-                        key: thread.id,
-                        href: href(threadRoute(bot, thread.id)),
-                        inset: "page",
-                        here: on,
-                        hook: cx(
-                          "thread",
-                          on && "thread-on",
-                          asked !== undefined && "thread-unread",
-                        ),
-                        ...(asked !== undefined ? { mark: Mark(h, "needs-you") } : {}),
-                        title: h.span
-                          .on("dblclick", ThreadsFaceMessage.DoubleClickedThread({ id: thread.id }))
-                          .children(titleOfThread(thread)),
-                        titleText: titleOfThread(thread),
-                        titleTone: on || asked !== undefined ? "strong" : "ink",
-                        second: h.span
-                          .class("thread-last")
-                          .attr("aria-busy", naming ? "true" : undefined)
-                          .children(
-                            naming
-                              ? h.span.class("thread-naming text-muted").children("Naming…")
-                              : asked !== undefined
-                                ? [
-                                    h.span.class("thread-asks text-accent").children("Asks you: "),
-                                    asked.question,
-                                  ]
-                                : seen !== undefined
-                                  ? plain(seen.text)
-                                  : "",
-                          ),
-                        secondTone: "muted",
-                        meta: h.span
-                          .class("thread-time")
-                          .children(ago(now, seen?.at ?? Date.parse(thread.created_at))),
-                      })
-                    }),
-                  ),
-                ),
-        }),
-        // A thread row's menu: rename it here (its field's AI button has the naming model name it), or archive it.
-        model.menu !== null &&
-          RowMenu(h, {
-            key: `thread-menu-${model.menu.n}`,
-            x: model.menu.x,
-            y: model.menu.y,
-            label: "Thread",
-            items: [
-              { id: "rename", label: "Rename…", danger: false },
-              { id: "archive", label: "Archive", danger: false, apart: true },
-            ],
-            onChose: (value) => ThreadsFaceMessage.ChoseThreadMenu({ value }),
-            onDismissed: ThreadsFaceMessage.ClosedThreadMenu(),
+          content: FilesFace(h, {
+            key: `files-${bot}`,
+            props: { host: h.props.machine, root: h.props.folder, request: h.props.file },
+            onEmit: {
+              OpenedImage: ({ src }) => ThreadsFaceMessage.ClickedFileImage({ src }),
+              Showed: ({ path }) => ThreadsFaceMessage.ShowedFile({ path }),
+            },
           }),
+        }),
       )
   },
 })

@@ -187,8 +187,8 @@ export const AppModel = Schema.Struct({
   promptOutOfView: Schema.Record(Schema.String, Schema.Boolean),
   /** The chat image open full size, by its URL; null when none is. */
   chatImage: Schema.NullOr(Schema.String),
-  /** The file each agent's Changes pane shows. */
-  files: Schema.Record(Schema.String, Schema.String),
+  /** The files whose diffs are unfolded in each agent's Changes, by agent. */
+  diffsOpen: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   /** Picks in a dialog of several questions, by `<agent>:<question>`. */
   picks: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   /** Cards answered here whose terminal has not yet moved on: hidden meanwhile, by address and the status they answered. */
@@ -239,7 +239,7 @@ export const AppModel = Schema.Struct({
   expanded: Schema.Record(Schema.String, Schema.Boolean),
   /** The threads drawer, where the main area is too narrow for the sidebar. */
   threadsOpen: Schema.Boolean,
-  /** Rail sections folded away: bots, agents, parked, and `kids:<address>`. Kept by lasso. */
+  /** Rail sections folded away: bots, agents, parked, and `kids:<address>`; `bot-threads:<name>` is a bot's threads shown. Kept by lasso. */
   folded: Schema.Record(Schema.String, Schema.Boolean),
   /** The keyboard shortcuts overlay. */
   help: Schema.Boolean,

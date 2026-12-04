@@ -14,11 +14,12 @@ import {
 import { AppMessage } from "../messages.ts"
 import { type AppModel, hasClaudeSession, viewOf } from "../model.ts"
 import { agentsRoute, type AgentTab, href } from "../routes.ts"
-import { Bar, MoreButton } from "../ui.ts"
+import { Bar } from "../ui.ts"
+import { Icon } from "../icons.ts"
 import { Tag } from "../ui/Badge.ts"
-import { Button, RemoteLink } from "../ui/Button.ts"
+import { Button, HeaderMenuButton, RemoteLink } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
-import { ModeMenu } from "../ui/ModeMenu.ts"
+import { Segmented } from "../ui/Segmented.ts"
 import { agentOverflow } from "../shell/header.ts"
 import { Counts, DiffTable } from "./Chat.ts"
 import { ModPanes } from "./ModPanes.ts"
@@ -78,13 +79,17 @@ export const fileChanges = (changes: FolderChanges): ReadonlyArray<FileChange> =
 /** One file's part of the diff, a line per row, its gutter saying + or − so hue is never the only cue. */
 const Diff = (h: Html.H<AppMessage>, change: FileChange) =>
   h.div
-    .class("diff min-h-0 flex-1 overflow-auto")
+    .class("diff overflow-x-auto")
     .attr("role", "region")
     .attr("aria-label", `Diff of ${change.path}`)
     .attr("tabindex", "0")
     .children(DiffTable(h, change.diff, "−"))
 
-/** The Changes tab: the files the agent changed, and the selected one's diff. */
+/**
+ * The Changes tab: the files the agent changed, each a row that unfolds its
+ * diff beneath it (several at once), as lasso 8 had them. They start folded;
+ * Expand all and Collapse all act on every one.
+ */
 export const Changes = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
   const id = idOf(terminal)
   const changes = model.world.changes[terminal.address]
@@ -97,110 +102,108 @@ export const Changes = (h: Html.H<AppMessage>, model: AppModel, terminal: Termin
   if (!changes.repository) return empty("Its folder is not in a git repository.")
   const files = fileChanges(changes)
   if (files.length === 0) return empty("No changes in its folder.")
-  // No file's path is empty, so that is the diff closed: only the list shows.
-  const closed = model.files[id] === ""
-  const picked = closed
-    ? undefined
-    : (files.find((file) => file.path === model.files[id]) ?? files[0]!)
+  const open = model.diffsOpen[id] ?? []
+  const allOpen = files.every((file) => open.includes(file.path))
   const added = files.reduce((sum, file) => sum + file.added, 0)
   const removed = files.reduce((sum, file) => sum + file.removed, 0)
-  return h.div.class("changes flex min-h-0 flex-1 flex-col bg-plate").children(
+  return h.div.class("changes flex min-h-0 flex-1 flex-col").children(
     h.div
-      .class(
-        "changes-files overflow-auto border-b border-line",
-        picked ? "max-h-1/3 flex-none" : "min-h-0 flex-1",
-      )
+      .class("changes-summary flex flex-none items-center gap-3 border-b border-line px-page py-2")
       .children(
-        h.div
-          .class("changes-summary flex items-center gap-3 border-b border-line px-page py-2")
+        h.span
+          .class("label flex-none font-label text-11 tracking-label whitespace-nowrap text-muted")
+          .children(`${files.length} files`),
+        h.span.class("flex flex-none gap-2").children(Counts(h, added, removed, "−")),
+        // The branch takes what room is left, cut short before Expand all.
+        h.span
+          .class("min-w-0 flex-1")
           .children(
-            h.span
-              .class("label font-label text-11 tracking-label text-muted")
-              .children(`${files.length} files`),
-            Counts(h, added, removed, "−"),
-            changes.branch !== null
-              ? Tag(h, changes.branch, { hook: "tag tag-quiet" }).class("ml-auto")
-              : false,
+            changes.branch !== null &&
+              Tag(h, changes.branch, { hook: "tag tag-quiet" })
+                .class("max-w-full truncate-1 align-middle")
+                .attr("title", changes.branch),
           ),
-        h.ul
-          .class("files")
-          .attr("role", "listbox")
-          .attr("aria-label", "Changed files")
-          .children(
-            files.map((file) =>
-              h.li.key(file.path).children(
-                h.button
-                  .class(
-                    "file flex w-full cursor-pointer items-baseline gap-3 border-b border-line px-page py-2 text-left font-mono text-12",
-                    file.path === picked?.path
-                      ? "file-on rounded-control bg-here text-strong"
-                      : "text-ink rounded-control hover:bg-hover",
-                  )
-                  .attr("type", "button")
-                  .attr("role", "option")
-                  .attr("aria-selected", file.path === picked?.path ? "true" : "false")
-                  // The open file's own row closes its diff again.
-                  .on(
-                    "click",
-                    AppMessage.PickedFile({
-                      id,
-                      path: file.path === picked?.path ? "" : file.path,
-                    }),
-                  )
-                  .children(
-                    h.span
-                      .class("file-status w-2 flex-none text-muted")
-                      .attr("title", file.status)
-                      .children(statusText[file.status]),
-                    h.span
-                      .class("file-path min-w-0 flex-1 wrap-anywhere")
-                      .children(
-                        h.span
-                          .class("file-dir text-muted")
-                          .children(
-                            file.path.includes("/")
-                              ? file.path.slice(0, file.path.lastIndexOf("/") + 1)
-                              : "",
-                          ),
-                        file.path.slice(file.path.lastIndexOf("/") + 1),
-                      ),
-                    h.span
-                      .class("file-counts flex flex-none gap-2")
-                      .children(Counts(h, file.added, file.removed, "−")),
-                  ),
-              ),
-            ),
+        Button(h, {
+          kind: "link",
+          label: allOpen ? "Collapse all" : "Expand all",
+          hook: "changes-all",
+        })
+          .class("flex-none")
+          .on(
+            "click",
+            AppMessage.SetDiffsOpen({ id, paths: allOpen ? [] : files.map((file) => file.path) }),
           ),
       ),
-    picked &&
-      h.div.class("changes-diff flex min-h-0 flex-1 flex-col bg-stage").children(
-        h.div
-          .class(
-            "changes-diff-head flex items-center gap-2 border-b border-line px-page py-2 text-strong",
-          )
-          .children(
-            h.span
-              .class("mono min-w-0 flex-1 font-mono text-12 wrap-anywhere")
-              .children(picked.path),
-            terminal.cwd &&
-              Button(h, { kind: "link", label: "Open in Files", hook: "changes-open-file" }).on(
-                "click",
-                AppMessage.OpenedChangeInFiles({
-                  path: picked.path.startsWith("/")
-                    ? picked.path
-                    : `${terminal.cwd.replace(/\/$/, "")}/${picked.path}`,
-                }),
-              ),
-            Button(h, {
-              kind: "icon",
-              icon: "close",
-              ariaLabel: "Close the diff",
-              hook: "changes-close-diff",
-            })
-              .attr("title", "Close the diff")
-              .on("click", AppMessage.PickedFile({ id, path: "" })),
-          ),
-        Diff(h, picked),
+    h.ul
+      .class("files changes-files min-h-0 flex-1 overflow-auto")
+      .attr("aria-label", "Changed files")
+      .children(
+        files.map((file) => {
+          const unfolded = open.includes(file.path)
+          return h.li
+            .key(file.path)
+            .class("border-b border-line")
+            .children(
+              h.button
+                .class(
+                  "file flex w-full cursor-pointer items-baseline gap-2 px-page py-2 text-left font-mono text-12 hover:bg-hover",
+                  unfolded ? "file-on text-strong" : "text-ink",
+                )
+                .attr("type", "button")
+                .attr("aria-expanded", unfolded ? "true" : "false")
+                .attr("title", unfolded ? "Fold its diff" : "Show its diff")
+                .on("click", AppMessage.ToggledDiff({ id, path: file.path }))
+                .children(
+                  h.span
+                    .class(
+                      // On the first line of a path that wraps, beside its start.
+                      "file-caret grid h-lh flex-none self-start place-items-center text-muted transition-transform [&_svg]:size-3",
+                      unfolded && "rotate-90",
+                    )
+                    .attr("aria-hidden", "true")
+                    .children(Icon(h, "chevron")),
+                  h.span
+                    .class("file-status w-2 flex-none text-muted")
+                    .attr("title", file.status)
+                    .children(statusText[file.status]),
+                  h.span
+                    .class("file-path min-w-0 flex-1 wrap-anywhere")
+                    .children(
+                      h.span
+                        .class("file-dir text-muted")
+                        .children(
+                          file.path.includes("/")
+                            ? file.path.slice(0, file.path.lastIndexOf("/") + 1)
+                            : "",
+                        ),
+                      file.path.slice(file.path.lastIndexOf("/") + 1),
+                    ),
+                  h.span
+                    .class("file-counts flex flex-none gap-2")
+                    .children(Counts(h, file.added, file.removed, "−")),
+                ),
+              // A diff is a file's contents: it sits on the solid ground the Files viewer has.
+              unfolded &&
+                h.div.class("changes-diff bg-surface-deep").children(
+                  Diff(h, file),
+                  terminal.cwd &&
+                    h.div.class("changes-diff-foot flex justify-end px-page py-1").children(
+                      Button(h, {
+                        kind: "link",
+                        label: "Open in Files",
+                        hook: "changes-open-file",
+                      }).on(
+                        "click",
+                        AppMessage.OpenedChangeInFiles({
+                          path: file.path.startsWith("/")
+                            ? file.path
+                            : `${terminal.cwd.replace(/\/$/, "")}/${file.path}`,
+                        }),
+                      ),
+                    ),
+                ),
+            )
+        }),
       ),
   )
 }
@@ -256,20 +259,14 @@ export const AgentView = (
         // A phone has the Chat only, so nothing to choose.
         !model.narrow &&
           hasClaudeSession(terminal) &&
-          ModeMenu(h, {
-            key: `mode-${id}`,
-            props: {
-              label: "Show",
-              current: viewOf(model, terminal),
-              items: [
-                { value: "chat", label: "Chat" },
-                { value: "terminal", label: "Terminal" },
-              ],
-            },
-            onEmit: {
-              Chose: ({ value }) =>
-                AppMessage.ToggledAgentView({ id, view: value === "chat" ? "chat" : "terminal" }),
-            },
+          Segmented(h, {
+            label: "Show",
+            hook: "mode-toggle",
+            items: (["chat", "terminal"] as const).map((view) => ({
+              label: view === "chat" ? "Chat" : "Terminal",
+              on: viewOf(model, terminal) === view,
+              message: AppMessage.ToggledAgentView({ id, view }),
+            })),
           }),
         !model.narrow &&
           !folded.includes("split") &&
@@ -336,9 +333,9 @@ export const AgentView = (
           })
             .attr("title", endLabel(terminal))
             .on("click", AppMessage.ChoseMenu({ target: `agent:${id}`, id: "close" })),
-        // The ⋯ only when the group did not fit, holding just what folded.
+        // The menu holds every action but the view.
         folded.length > 0 &&
-          MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) =>
+          HeaderMenuButton(h, `More for ${titleOf(terminal)}`, (x, y) =>
             // Its own target: a row's right click on this same agent opens the row's menu.
             AppMessage.OpenedMenu({ target: `agentf:${id}`, x, y }),
           ),

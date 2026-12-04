@@ -28,43 +28,59 @@ export const CardHead = <M>(
     readonly link: string | null
     readonly age: string
     readonly stay?: () => undefined
+    /** Left of the age, at the card's top right: an ask's Dismiss. */
+    readonly aside?: View.Input<M, never>
   },
 ) =>
-  h.header
-    .class("card-head flex h-6 min-w-0 items-center gap-2")
-    .children(
-      options.mark,
-      Tag(h, options.kind, { hook: "tag tag-kind", tone: "accent" }),
-      options.step
-        ? h.span
-            .class("card-step font-mono text-11 text-muted whitespace-nowrap")
-            .children(options.step)
-        : false,
-      options.link !== null
-        ? h.a
-            .class(
-              "card-who group/who flex min-w-0 flex-1 items-baseline gap-2 no-underline whitespace-nowrap",
-            )
-            .attr("href", options.link)
-            .attr("title", `${options.who} · ${options.where}`)
-            .children(
-              h.span
-                .class("card-who-name truncate-1 text-13 text-ink group-hover/who:text-accent")
-                .children(options.who),
-              h.span
-                .class("card-who-where truncate-1 font-mono text-11 text-muted max-md:hidden")
-                .children(options.where),
-            )
-        : h.span
-            .class("card-who flex min-w-0 flex-1")
-            .children(
-              h.span.class("card-who-name truncate-1 text-13 text-ink").children(options.who),
-            ),
+  h.header.class("card-head flex min-w-0 items-center gap-2").children(
+    // The head's line: mark, kind, step and who; then its corner.
+    h.span
+      .class("card-line flex h-6 min-w-0 flex-1 items-center gap-2")
+      .children(
+        options.mark,
+        Tag(h, options.kind, { hook: "tag tag-kind", tone: "accent" }),
+        options.step
+          ? h.span
+              .class("card-step font-mono text-11 text-muted whitespace-nowrap")
+              .children(options.step)
+          : false,
+        options.link !== null
+          ? h.a
+              .class(
+                "card-who group/who flex min-w-0 flex-1 items-baseline gap-2 no-underline whitespace-nowrap",
+              )
+              .attr("href", options.link)
+              .attr("title", `${options.who} · ${options.where}`)
+              .children(
+                h.span
+                  .class("card-who-name truncate-1 text-13 text-ink group-hover/who:text-accent")
+                  .children(options.who),
+                h.span
+                  .class("card-who-where truncate-1 font-mono text-11 text-muted max-md:hidden")
+                  .children(options.where),
+              )
+          : h.span
+              .class("card-who flex min-w-0 flex-1")
+              .children(
+                h.span.class("card-who-name truncate-1 text-13 text-ink").children(options.who),
+              ),
+      ),
+    CardCorner(
+      h,
       h.span
         .class("card-age font-mono text-11 text-muted whitespace-nowrap")
         .attr("title", "Waiting for")
         .children(options.age),
-    )
+      options.aside,
+    ),
+  )
+
+/** A card head's right end: what sits left of its age (an ask's Dismiss), then the age. */
+export const CardCorner = <M>(
+  h: Html.H<M>,
+  age: View.Input<M, never>,
+  aside?: View.Input<M, never>,
+) => h.span.class("card-corner flex h-6 flex-none items-center gap-3").children(aside ?? false, age)
 
 export const CardTitle = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
   h.h2.class("card-title min-w-0 wrap-anywhere text-16 font-medium text-strong").children(text)

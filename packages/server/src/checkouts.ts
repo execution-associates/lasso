@@ -149,22 +149,26 @@ export async function checkoutState(path: string, run: Run = spawn): Promise<Che
 }
 
 /**
- * Removes a worktree checkout and its branch, and only when it holds nothing:
- * no uncommitted change and no commit the main line lacks. Otherwise it says
- * what is in the way and removes nothing.
+ * Removes a worktree lasso made, and its branch when the main line has all of it.
+ * `force`: the folder goes even with uncommitted changes or commits the main line
+ * lacks (lost, the changes; the commits stay on its branch, which then is kept).
  */
 export async function removeCheckout(
   checkout: Pick<Checkout, "path" | "repo" | "branch">,
   run: Run = spawn,
+  force = false,
 ): Promise<{ removed: boolean; reason: string | null }> {
-  const state = await checkoutState(checkout.path, run)
+  const state = force ? { dirty: 0, ahead: 0 } : await checkoutState(checkout.path, run)
   if (state.dirty > 0) {
     return { removed: false, reason: `${state.dirty} uncommitted file(s)` }
   }
   if (state.ahead > 0) {
     return { removed: false, reason: `${state.ahead} commit(s) not on the main line` }
   }
-  const removed = await run(["git", "worktree", "remove", checkout.path], checkout.repo)
+  const removed = await run(
+    ["git", "worktree", "remove", ...(force ? ["--force"] : []), checkout.path],
+    checkout.repo,
+  )
   if (removed.code !== 0) {
     return { removed: false, reason: removed.stderr.trim().split("\n").at(-1) ?? "failed" }
   }

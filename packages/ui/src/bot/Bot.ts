@@ -17,11 +17,11 @@ import {
   stopBot,
 } from "./client.ts"
 import { Tag } from "../ui/Badge.ts"
-import { Button, ButtonLink, RemoteLink } from "../ui/Button.ts"
+import { Button, ButtonLink, HeaderMenuButton, RemoteLink } from "../ui/Button.ts"
 import { HeaderBar } from "../ui/HeaderBar.ts"
-import { ModeMenu } from "../ui/ModeMenu.ts"
+import { Segmented } from "../ui/Segmented.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
-import { emptyClass, errorClass, MoreButton } from "./parts.ts"
+import { emptyClass, errorClass } from "./parts.ts"
 import { BotSettings } from "./Settings.ts"
 import { updatedWords } from "../settings/ClaudeUpdatesPanel.ts"
 
@@ -175,7 +175,6 @@ const BotPageProps = Schema.Struct({
   /** The right sidebar's width, whether its edge is being dragged, and its tab. */
   sidebarWidth: Schema.Number,
   sidebarDrag: Schema.Boolean,
-  sidebarTab: Schema.Literals(["threads", "files"]),
   /** The file its Files show (open_file, or the person's), kept by the shell. */
   sidebarFile: Schema.NullOr(OpenAsk),
   now: Schema.Number,
@@ -204,7 +203,7 @@ const tabNames: Readonly<Record<BotTab, string>> = {
   terminal: "Terminal",
   setup: "Settings",
 }
-/** The bot's views in its dropdown: its chat and its terminal. Settings is the gear beside it. */
+/** The bot's views in its toggle group: its chat and its terminal. Settings is the gear beside it. */
 const tabs: ReadonlyArray<BotTab> = ["threads", "terminal"]
 
 /**
@@ -411,7 +410,7 @@ export const BotPage = Html.component({
               ],
         )
 
-    // The bot's chat, or its terminal, beside the right sidebar (Threads, Files).
+    // The bot's chat, or its terminal, beside the right sidebar (Files).
     const threadsFace = (view: "chat" | "terminal") =>
       // Inferring a slotted child's options against the page's whole message type
       // runs past TypeScript's instantiation depth (TS2589), as the App's BotPage does.
@@ -425,10 +424,8 @@ export const BotPage = Html.component({
           asks,
           threadsOpen,
           running,
-          now,
           width: h.props.sidebarWidth,
           dragging: h.props.sidebarDrag,
-          tab: h.props.sidebarTab,
           folder: bot.folder,
           machine: bot.machine,
           file: h.props.sidebarFile,
@@ -555,29 +552,27 @@ export const BotPage = Html.component({
           // One group: the views (Chat or Terminal, and the gear for Settings) never fold;
           // the actions fold into the ⋯ at its end, least used first, when they do not fit.
           !narrow &&
-            ModeMenu(h, {
-              key: "mode",
-              props: {
-                label: name,
-                current: tab === "terminal" ? "terminal" : "threads",
-                items: tabs.map((one) => ({ value: one, label: tabNames[one] })),
-              },
-              onEmit: {
-                Chose: ({ value }) => BotPageMessage.ChoseTab({ tab: value }),
-              },
+            Segmented(h, {
+              label: name,
+              hook: "mode-toggle",
+              items: tabs.map((one) => ({
+                label: tabNames[one],
+                on: one === (tab === "terminal" ? "terminal" : "threads"),
+                message: BotPageMessage.ChoseTab({ tab: one }),
+              })),
             }),
           // The sidebar's toggle is the footer's; a phone, with no footer toggle, keeps one here.
           narrow &&
             hasInbox &&
             Button(h, {
               kind: "icon",
-              icon: "threads",
-              ariaLabel: "Threads",
+              icon: "folder",
+              ariaLabel: "Files",
               pressed: threadsOpen,
               hook: "toggle threads-toggle",
             })
               .attr("aria-keyshortcuts", "Meta+Backslash Control+Backslash")
-              .attr("title", `${threadsOpen ? "Hide" : "Show"} the threads and files (⌘\\)`)
+              .attr("title", `${threadsOpen ? "Hide" : "Show"} its files (⌘\\)`)
               .attr("aria-expanded", threadsOpen ? "true" : "false")
               .on("click", BotPageMessage.ClickedToggleThreads()),
           // A shell beside its terminal, as an agent's Split; a phone has no terminal to split beside.
@@ -637,15 +632,16 @@ export const BotPage = Html.component({
               .attr("title", model.running === "restart" ? "Restarting" : "Restart")
               .disabled(model.running !== null)
               .on("click", BotPageMessage.ClickedRun({ run: "restart" })),
-          ButtonLink(h, href(botRoute(name, "setup")), {
-            kind: "icon",
-            icon: "gear",
-            ariaLabel: "Settings",
-            pressed: tab === "setup" || tab === "jobs",
-          }),
-          // The ⋯ only while something has folded into it, and only what has.
+          !folded.includes("settings") &&
+            ButtonLink(h, href(botRoute(name, "setup")), {
+              kind: "icon",
+              icon: "gear",
+              ariaLabel: "Settings",
+              pressed: tab === "setup" || tab === "jobs",
+            }),
+          // The menu holds every action but the view.
           folded.length > 0 &&
-            MoreButton(h, `More for ${name}`, (x, y) =>
+            HeaderMenuButton(h, `More for ${name}`, (x, y) =>
               // The header's ⋯ always: its own target, apart from the rail row's menu.
               BotPageMessage.ClickedMore({ x, y, folded: true }),
             ),

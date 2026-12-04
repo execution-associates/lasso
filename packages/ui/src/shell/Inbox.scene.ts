@@ -82,7 +82,7 @@ const scene = (asks = examples, route = nowRoute) =>
 
 describe("the Inbox", () => {
   it.effect(
-    "opens from the footer and pages one card at a time by button, key and swipe, and closes on a press outside",
+    "opens from the rail's header with its count and pages one card at a time by button, key and swipe, and closes on a press outside",
     () =>
       Effect.gen(function* () {
         const s = yield* scene()
@@ -102,7 +102,7 @@ describe("the Inbox", () => {
             },
           }),
         )
-        s.click(button("Inbox · ⌘J"))
+        s.click(button("Inbox, 3 need you · ⌘J"))
         s.expectMount(InboxCarousel({ index: 0 }))
         s.expect(Locator.text("1 of 3")).toExist()
         s.expect(HtmlLocator.role("heading", { name: /monthly isb budget/ })).toExist()
@@ -199,7 +199,7 @@ describe("the Inbox", () => {
           'fleet:"live"',
           AppMessage.ChangedFleet({ fleet: { core: "devbox", connected: true, terminals: [] } }),
         )
-        s.click(button("Inbox · ⌘J"))
+        s.click(button(/^Inbox, \d+ need you · ⌘J$/))
         s.expectMount(InboxCarousel({ index: 0 }))
         s.click(button("Next"))
         s.expect(HtmlLocator.role("heading", { name: "Archive aask_one?" })).toExist()

@@ -3,7 +3,15 @@ import type { View } from "@effect/ui"
 import { Icon, modeIcon } from "../icons.ts"
 import { Html } from "@effect/ui/html"
 import type { Bot, Terminal } from "@lasso/protocol"
-import { type Ask, askerOf, closedWords, openAsks, undoable } from "../domain/chat.ts"
+import {
+  type Ask,
+  askerOf,
+  closedWords,
+  openAsks,
+  threadsOf,
+  titleOfThread,
+  undoable,
+} from "../domain/chat.ts"
 import { doneItems, doneKey } from "../domain/done.ts"
 import {
   agents,
@@ -426,7 +434,14 @@ const Grip = (h: Html.H<AppMessage>, key: string) =>
     )
     .children(h.span.class("row-grip-dots font-mono text-11 leading-none").children("⋮⋮"))
 
-/** A bot's row: name, state, unread count; one that asks shows its ask beneath and its mark. */
+/** The fold key that shows a bot's threads in the rail. Unlike the other folds, true means shown: they start folded. */
+export const botThreadsKey = (name: string): string => `bot-threads:${name}`
+
+/**
+ * A bot's row: name, state, unread count; one that asks shows its ask beneath and its mark.
+ * In the rail, a bot with threads has a fold in its gutter that lists them beneath it,
+ * the one last opened first.
+ */
 const BotRow = (
   h: Html.H<AppMessage>,
   model: AppModel,
@@ -440,8 +455,16 @@ const BotRow = (
   const off = state === "stopped"
   const unread = unreadOf(model.world, bot.name)
   const ask = botAsk(model, bot)
-  const here = place.kind === "bot" && place.name === bot.name
   const target = `bot:${bot.name}`
+  const threads = inset === "rail" ? threadsOf(model.world.threads, bot.name, {}) : []
+  const foldKey = botThreadsKey(bot.name)
+  const open = threads.length > 0 && model.folded[foldKey] === true
+  // The bot's row is lit on its own page; on one of its threads, that thread's row is, when it shows.
+  const inThread = place.kind === "bot" && place.name === bot.name && place.thread !== null
+  const here =
+    place.kind === "bot" &&
+    place.name === bot.name &&
+    !(open && inThread && threads.some((one) => one.id === place.thread))
   // On a page, where it stays among the bots, a pinned one has a small pin after its name.
   const pinned = inset === "page" && model.pins.includes(botPin(bot.name))
   const row = Row(h, {
@@ -473,14 +496,68 @@ const BotRow = (
           ? h.span.class("row-time").children("stopped")
           : undefined,
     actions: [More(h, bot.name, target)],
-    gutter: pin ? { fold: pin.grip } : true,
+    gutter:
+      threads.length > 0
+        ? {
+            fold: h.button
+              .class(rowFoldClass)
+              .attr("type", "button")
+              .attr("aria-expanded", open ? "true" : "false")
+              .attr("aria-label", `${open ? "Hide" : "Show"} the threads of ${bot.name}`)
+              .on("click", AppMessage.ToggledRailSection({ section: foldKey }))
+              .children(Icon(h, "chevron")),
+          }
+        : pin
+          ? { fold: pin.grip }
+          : true,
     here,
     inset,
-    hook: cx(here && "row-here", ask !== undefined && "row-asks", pin && "row-pinned"),
+    hook: cx(
+      here && "row-here",
+      ask !== undefined && "row-asks",
+      pin && "row-pinned",
+      threads.length > 0 && "row-parent",
+    ),
     context: contextOf(target),
     ...(pin ? { movable: pin.movable } : {}),
   })
-  return pin ? row.on("pointerdown", pin.press) : row
+  const pressed = pin ? row.on("pointerdown", pin.press) : row
+  if (!open) return [pressed]
+  const asking = openAsks(model.world.asks)
+  return [
+    pressed,
+    ...threads.map((thread) => {
+      const title = titleOfThread(thread)
+      const threadHere = inThread && place.thread === thread.id
+      const asks = asking.some(
+        (one) => one.thread_id === thread.id || one.discussion_thread_id === thread.id,
+      )
+      const count = model.world.unread[thread.id] ?? 0
+      const threadTarget = `thread:${thread.id}`
+      return Row(h, {
+        key: `thread:${thread.id}`,
+        href: href(threadRoute(bot.name, thread.id)),
+        // Under the bot's name, past its picture (16px and the 8px gap).
+        title: h.span.class("block truncate-1 pl-6").children(title),
+        titleText: title,
+        titleTone: asks || threadHere ? "strong" : "muted",
+        mono: false,
+        meta:
+          count > 0
+            ? Badge(h, String(count), "accent", "row-count")
+            : asks
+              ? h.span.class("row-time text-accent").children("asks")
+              : undefined,
+        actions: [More(h, title, threadTarget)],
+        gutter: true,
+        child: true,
+        here: threadHere,
+        inset,
+        hook: cx("row-child row-thread", threadHere && "row-here", asks && "row-asks"),
+        context: contextOf(threadTarget),
+      })
+    }),
+  ]
 }
 
 /**
@@ -501,7 +578,7 @@ export const BotRows = (
   return List(
     h,
     { hook: "rows", label: "Bots" },
-    ...(inset === "rail" ? rest : [...pinned, ...rest]).map((bot) =>
+    ...(inset === "rail" ? rest : [...pinned, ...rest]).flatMap((bot) =>
       BotRow(h, model, bot, place, inset),
     ),
   )
@@ -543,7 +620,7 @@ export const PinnedRows = (h: Html.H<AppMessage>, model: AppModel, place: Place)
     { hook: "rows", label: "Pinned" },
     ...items.flatMap((one: Pinned) =>
       one.kind === "bot"
-        ? [BotRow(h, model, one.bot, place, "rail", pinOf(one.key))]
+        ? BotRow(h, model, one.bot, place, "rail", pinOf(one.key))
         : AgentRow(h, model, one.terminal, place, "rail", true, pinOf(one.key)),
     ),
   ).on("pointermove", ({ y }) => (drag !== null ? AppMessage.MovedPinDrag({ y }) : undefined))
@@ -708,17 +785,13 @@ const RailToggle = (h: Html.H<AppMessage>, open: boolean) =>
     )
 
 /**
- * Now, lasso's home, as an icon beside the rail's wordmark (and at the top
- * of the folded strip): in the rail its count beside it while anything needs
- * the person; lit while it is the page on screen.
+ * Now, lasso's home, as an icon at the top of the folded strip (in the rail,
+ * the wordmark is its link); lit while it is the page on screen.
  */
-const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean, hook: string) =>
+const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean) =>
   h.a
     .class(
-      hook,
-      hook === "strip-now"
-        ? "grid size-control flex-none place-items-center rounded-control no-underline"
-        : "flex h-control flex-none items-center gap-1 rounded-control px-1 no-underline",
+      "strip-now grid size-control flex-none place-items-center rounded-control no-underline",
       here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
     )
     .attr("href", href(nowRoute))
@@ -726,16 +799,10 @@ const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean, hook: stri
     .attr("title", "Now · ⌘U")
     .attr("aria-keyshortcuts", "Meta+U Control+U")
     .attr("aria-current", here ? "page" : undefined)
-    .children(
-      Icon(h, "now"),
-      // The strip is one icon wide: the count is the rail's alone (its label still says it).
-      needs > 0 &&
-        hook !== "strip-now" &&
-        Badge(h, String(needs), "accent", "row-count").attr("aria-hidden", "true"),
-    )
+    .children(Icon(h, "now"))
 
 /**
- * The left rail: the wordmark with Now beside it, what is pinned, the bots,
+ * The left rail: the wordmark (Now's link) with the Inbox at its right, what is pinned, the bots,
  * the agents by project, what is done, then the jump field, and the rail's
  * fold and Settings at the foot. The rail is a ground;
  * each of its bands is a plate.
@@ -773,21 +840,24 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     )
     .attr("aria-label", "Lasso")
     .children(
-      h.div
-        .class("rail-band flex flex-none flex-col bg-plate-deep")
-        .children(
-          h.div
-            .class("rail-top flex h-bar items-center gap-2 pl-4 pr-2")
-            .children(
-              h.a
-                .class(
-                  "wordmark font-display text-18 font-bold uppercase tracking-label text-strong no-underline",
-                )
-                .attr("href", href(nowRoute))
-                .children("Lasso"),
-              NowLink(h, needs, place.kind === "now", "rail-now"),
-            ),
+      h.div.class("rail-band flex flex-none flex-col bg-plate-deep").children(
+        h.div.class("rail-top flex h-bar items-center gap-2 pl-4 pr-2").children(
+          // The wordmark is Now's link, lasso's home.
+          h.a
+            .class(
+              "wordmark rail-now font-display text-18 font-bold uppercase tracking-label text-strong no-underline",
+            )
+            .attr("href", href(nowRoute))
+            .attr("aria-label", "Now")
+            .attr("title", "Now · ⌘U")
+            .attr("aria-keyshortcuts", "Meta+U Control+U")
+            .attr("aria-current", place.kind === "now" ? "page" : undefined)
+            .children("Lasso"),
+          h.span.class("flex-1").attr("aria-hidden", "true"),
+          // The Inbox at the header's right, its count beside it while anything waits.
+          InboxButton(h, focusedAsks(model), model.tip, "rail", needs),
         ),
+      ),
       h.div
         .class("rail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden")
         .children(
@@ -868,8 +938,6 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             .children(Icon(h, "gear")),
           AppearanceToggle(h, model),
           h.span.class("flex-1").attr("aria-hidden", "true"),
-          // The Inbox's door beside the +: lit while the one on screen asks.
-          InboxButton(h, focusedAsks(model), model.tip, "rail"),
           NewAgentButton(h, model.tip, "rail"),
         ),
     )
@@ -1023,7 +1091,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
     )
     .attr("aria-label", "Lasso")
     .children(
-      NowLink(h, needs, place.kind === "now", "strip-now"),
+      NowLink(h, needs, place.kind === "now"),
       pinned.length > 0 &&
         h.div
           .class(

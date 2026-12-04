@@ -283,6 +283,28 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       },
     }),
     action({
+      name: "list_remote_controls",
+      description:
+        "Every live agent's and bot's claude.ai page while its remote control is on, by terminal address: `{ remote: { [address]: url | null } }`. One read for all, so the headers' menus have their links before they open.",
+      method: "GET",
+      path: "terminals/remote",
+      input: S.Struct({}),
+      run: async () => {
+        const live = fleet().terminals.filter(
+          (one) =>
+            one.live &&
+            (one.labels["lasso.kind"] === "agent" || one.labels["lasso.kind"] === "bot"),
+        )
+        const found = await Promise.all(
+          live.map(async (one) => {
+            const session = await deps.transcripts.session(one.address).catch(() => undefined)
+            return [one.address, session?.remote ?? null] as const
+          }),
+        )
+        return { remote: Object.fromEntries(found) }
+      },
+    }),
+    action({
       name: "put_mod_pane",
       description:
         "The lasso mod's mirror of a pane another Claude Code mod drew in a session: its plugin, id, title and render tree (null when it closed). Lasso keeps the latest of each for that session's Chat.",

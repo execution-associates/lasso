@@ -735,14 +735,8 @@ select.field {
 }
 
 .app[data-backdrop="whole"]
-  :is(.rail, .rail-strip, .tabbar, .usage, .bar, .pane-strip, .pane-tabs) {
+  :is(.rail, .right-sidebar, .rail-strip, .tabbar, .usage, .bar, .pane-strip, .pane-tabs) {
   backdrop-filter: blur(4px);
-}
-
-/* A bot's threads are their own solid surface, over the chat or beside it,
-   never the see-through plate: the chat must not show through them. */
-.threads {
-  background-color: var(--ink-deep);
 }
 
 /* A chat is never wider than its column (agents, a bot's session, its
@@ -940,8 +934,8 @@ select.field {
   backdrop-filter: blur(12px);
 }
 
-/* The rail is one surface: its bands are not surfaces over it again. */
-.app[data-backdrop="whole"] .rail :is(.bg-plate-deep, .bg-plate) {
+/* The rail and the right sidebar are each one surface: their bands are not surfaces over it again. */
+.app[data-backdrop="whole"] :is(.rail, .right-sidebar) :is(.bg-plate-deep, .bg-plate) {
   background-color: transparent;
 }
 

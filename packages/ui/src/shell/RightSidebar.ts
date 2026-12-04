@@ -1,5 +1,5 @@
 // The right sidebar beside an agent or a bot, as today's lasso has one: a
-// strip of tabs (Files; a bot's Threads), a close in its corner, and a left
+// strip of tabs (Files; an agent's Changes), a close in its corner, and a left
 // edge that drags its width. Beside the work (which narrows, never covered)
 // from a tablet up, the whole screen on a phone. Its width and tab are lasso's to keep.
 import type { View } from "@effect/ui"
@@ -43,22 +43,13 @@ interface Sidebars {
 /** A bot's key among the pages' sidebars; an agent's is its id. */
 export const botPage = (name: string) => `bot:${name}`
 
-/**
- * A page's sidebar is its own. One that kept nothing starts closed beside an
- * agent, and open beside a bot, whose threads it lists.
- */
+/** A page's sidebar is its own. One that kept nothing starts closed. */
 export const pageOpen = (model: Sidebars, page: string): boolean =>
-  model.sidebars[page]?.open ?? page.startsWith("bot:")
+  model.sidebars[page]?.open ?? false
 
 /** An agent's tab: the one it kept, else Files. */
 export const agentTabOf = (model: Sidebars, page: string): "files" | "changes" =>
   model.sidebars[page]?.tab === "changes" ? "changes" : "files"
-
-/** A bot's tab: the one it kept, else Threads. */
-export const botTabOf = (model: Sidebars, page: string): "threads" | "files" => {
-  const tab = model.sidebars[page]?.tab
-  return tab === "files" ? tab : "threads"
-}
 
 export interface RightSidebarOptions<M, R = never> {
   readonly label: string
@@ -90,8 +81,9 @@ export const RightSidebar = <M, R = never>(h: Html.H<M>, o: RightSidebarOptions<
   h.aside
     .class(
       cx(
-        // Its own solid ground (app.css), never the see-through plate.
-        "right-sidebar threads relative flex min-h-0 max-w-full flex-none flex-col border-l border-line",
+        // The rail's surface: the theme's plate over its ground, so the backdrop shows
+        // through as it does in the rail. A phone's sheet covers the chat, so it is solid.
+        "right-sidebar ground relative flex min-h-0 max-w-full flex-none flex-col border-l border-line bg-plate-deep max-md:bg-surface-deep",
         // Beside the work from a tablet up (the work narrows); a phone: the whole screen.
         "max-md:absolute max-md:inset-0 max-md:z-20 max-md:w-full! max-md:max-w-full! max-md:border-l-0",
         o.dragging && "select-none",

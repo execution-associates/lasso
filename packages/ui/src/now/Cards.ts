@@ -80,6 +80,7 @@ const Head = (
     link: string | null
     age: string
     step?: string
+    aside?: View.Input<AppMessage, never>
   },
 ) => CardHead(h, { mark: Mark(h, "needs-you"), stay, ...options })
 
@@ -430,8 +431,19 @@ export const AskCard = (
         where: linked ? where : "",
         link: linked ? link : null,
         age: elapsed(model.now - Date.parse(ask.created_at)),
+        // Dismissed without an answer: the bot is told only once the Undo has run out.
+        aside: Button(h, {
+          kind: "link",
+          label: "Dismiss",
+          hook: "ask-drop text-12",
+          ariaLabel: `Dismiss ${who}'s question`,
+        })
+          .attr("aria-keyshortcuts", focused ? "x" : undefined)
+          .on("click", AppMessage.DroppedAsk({ ask: ask.id }))
+          .on("keydown", stay),
       }),
-      AskLabels(h, ask),
+      // Its labels filter the Inbox: on Now and in the Inbox, not inside a conversation.
+      linked && AskLabels(h, ask),
       Body(
         h,
         // The question is the way to whoever asked it, as the name above it is: on Now and in the Inbox.
@@ -479,22 +491,12 @@ export const AskCard = (
               ? machineOfAddress(agent.address)
               : (model.world.bots.find((one) => one.name === ask.bot)?.machine ?? ""),
           }),
-        // Dismissed without an answer: the bot is told only once the Undo has run out.
-        Button(h, {
-          kind: "link",
-          label: "Dismiss",
-          hook: "ask-drop ml-auto",
-          ariaLabel: `Dismiss ${who}'s question`,
-        })
-          .attr("aria-keyshortcuts", focused ? "x" : undefined)
-          .on("click", AppMessage.DroppedAsk({ ask: ask.id }))
-          .on("keydown", stay),
         // Talk it over in its own thread, made the first time; an agent has no threads.
         !agent &&
           Button(h, {
             kind: "link",
             label: "Open thread",
-            hook: "ask-thread",
+            hook: "ask-thread ml-auto",
             ariaLabel: `Open the thread for ${who}'s question`,
           }).on("click", AppMessage.OpenedAskThread({ ask: ask.id })),
       ),
@@ -580,7 +582,7 @@ export const waitingKey = (one: Waiting) =>
  * cannot drift apart. Every slide is as tall as the strip's tallest (or, in
  * the Inbox, the room the dialog has), and its card fills it: the room a short
  * card is given goes above its answers, so the choices, the own-words answer
- * and Dismiss sit at the card's foot on every card (app.css, `.card-slide`).
+ * sit at the card's foot on every card (app.css, `.card-slide`).
  * `refs` gives each card its j/k ref (Now); the classes add each place's own
  * layout to the strip and its slides.
  */

@@ -25,7 +25,8 @@ export const Tag = <M>(
   h.span
     .class(
       options.hook ?? "tag",
-      "inline-block flex-none rounded-chip border px-1 font-mono text-11 uppercase tracking-label whitespace-nowrap",
+      // As tall as the text beside it, not its line: the caps with a pixel above and below.
+      "inline-block flex-none rounded-chip border px-1 py-px font-mono text-11 leading-none uppercase tracking-label whitespace-nowrap",
       options.tone === "accent" ? "border-accent text-accent" : "border-faint text-muted",
     )
     .children(text)

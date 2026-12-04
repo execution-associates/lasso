@@ -21,6 +21,7 @@ import { type AppModel, inboxFilterOf, shownWorld } from "../model.ts"
 import { placeOf } from "../routes.ts"
 import { CardStrip, waitingKey } from "../now/Cards.ts"
 import { buttonClass } from "../ui/Button.ts"
+import { Badge } from "../ui/Badge.ts"
 import { Kicker } from "../ui/Kicker.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Modal } from "../ui/Modal.ts"
@@ -94,18 +95,19 @@ export const focusedAsks = (model: AppModel): number => {
 }
 
 /**
- * The Inbox's door, in the rail's foot beside the new agent's +, and in its
- * folded strip.
- * What waits in all is Now's count; this says whether the agent or bot on
- * screen has asks open: then its icon is the accent, heavier (app.css,
- * `.inbox-full`), and the Inbox opens on them. Hovering it says ⌘J opens the
- * Inbox too.
+ * The Inbox's door, at the right of the rail's header, and in its folded strip.
+ * `waiting` is everything in the Inbox: the rail shows it as a count beside
+ * the icon (the strip is one icon wide and leaves it to the label).
+ * `asks` says whether the agent or bot on screen has asks open: then its icon
+ * is the accent, heavier (app.css, `.inbox-full`), and the Inbox opens on
+ * them. Hovering it says ⌘J opens the Inbox too.
  */
 export const InboxButton = (
   h: Html.H<AppMessage>,
   asks: number,
   tip: string | null,
   place: string,
+  waiting = 0,
 ) =>
   Tip(h, {
     id: `inbox:${place}`,
@@ -117,18 +119,31 @@ export const InboxButton = (
         .trigger(
           // The icon button's shape without its ink colour, which would fight the accent.
           h.button.class(
-            "inbox-button relative inline-flex size-control flex-none cursor-pointer items-center justify-center rounded-control border border-faint p-0",
+            "inbox-button relative inline-flex flex-none cursor-pointer items-center justify-center gap-1 rounded-control p-0",
+            place === "rail" && waiting > 0 ? "h-control px-1" : "size-control",
+            place !== "rail" && "border border-faint",
             asks > 0 ? "inbox-full text-accent hover:text-strong" : "text-muted hover:text-strong",
+            place === "rail" && "hover:bg-hover",
           ),
         )
         .attr("type", "button")
         .attr(
           "aria-label",
-          `${asks === 0 ? "Inbox" : `Inbox: ${asks} ${asks === 1 ? "ask" : "asks"} from this one`} · ⌘J`,
+          [
+            waiting > 0 ? `Inbox, ${waiting} need you` : "Inbox",
+            asks > 0 && `${asks} ${asks === 1 ? "ask" : "asks"} from this one`,
+          ]
+            .filter(Boolean)
+            .join(": ") + " · ⌘J",
         )
         .attr("aria-keyshortcuts", "Meta+J Control+J")
         .on("click", AppMessage.OpenedInbox())
-        .children(Icon(h, "inbox")),
+        .children(
+          Icon(h, "inbox"),
+          waiting > 0 &&
+            place === "rail" &&
+            Badge(h, String(waiting), "accent", "row-count").attr("aria-hidden", "true"),
+        ),
     content: [
       asks > 0 ? `Inbox, ${asks} ${asks === 1 ? "ask" : "asks"} here · ` : "Inbox · ",
       h.kbd.children("⌘J"),

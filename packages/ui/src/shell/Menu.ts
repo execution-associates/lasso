@@ -8,30 +8,39 @@ import { Menu } from "@effect/ui-kit"
 import { Schema } from "effect"
 import { Icon, type IconName } from "../icons.ts"
 
+/** An item's icon before its label (one of icons.ts). */
+const MenuIcon = Schema.Literals([
+  "sun",
+  "moon",
+  "system",
+  "check",
+  "settings",
+  "threads",
+  "chevron",
+  "prompt",
+  "beside",
+  "below",
+  "folder-open",
+  "file",
+  "down",
+  "download",
+  "split",
+  "external",
+  "park",
+  "close-agent",
+  "start",
+  "stop",
+  "restart",
+  "gear",
+])
+
 /** One item of a row's menu. `danger` items are set apart. */
 export const MenuItem = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
   danger: Schema.Boolean,
   /** An icon before the label (one of icons.ts). */
-  icon: Schema.optional(
-    Schema.Literals([
-      "sun",
-      "moon",
-      "system",
-      "check",
-      "settings",
-      "threads",
-      "chevron",
-      "prompt",
-      "beside",
-      "below",
-      "folder-open",
-      "file",
-      "down",
-      "download",
-    ]),
-  ),
+  icon: Schema.optional(MenuIcon),
   /** Set on a group of choices: the item is a radio, with a check when it is the current one. */
   checked: Schema.optional(Schema.Boolean),
   /** Set the item apart with a rule above it, without the danger colour. */

@@ -8,7 +8,6 @@ import { terminal } from "../domain/fleet.fixtures.ts"
 import { ask, epoch } from "../domain/chat.fixtures.ts"
 import { ThreadsFace, ThreadsFaceEvents } from "../chat/ThreadsFace.ts"
 import { BotSettings, BotSettingsEvents } from "./Settings.ts"
-import { ModeMenu, ModeMenuEvents } from "../ui/ModeMenu.ts"
 import {
   BotPage,
   BotPageEvents,
@@ -53,7 +52,6 @@ const props = (fields: Partial<Props> = {}): Props => ({
   threadsOpen: false,
   sidebarWidth: 380,
   sidebarDrag: false,
-  sidebarTab: "threads" as const,
   sidebarFile: null,
   now: epoch,
   profiles: ["fast", "careful"],
@@ -147,10 +145,11 @@ describe("BotPage", () => {
         // On a desktop the sidebar's toggle is the footer's, not the header's.
         .expect(button(/Threads/))
         .toBeAbsent()
-      // The views are one dropdown, Chat, Terminal and Settings: a pick goes to that page.
-      s.childEmit(ModeMenu, "mode", ModeMenuEvents.Chose({ value: "terminal" })).expectExact(
-        Router.Push,
-      )
+      // The views are one toggle group, Chat and Terminal: a press goes to that page.
+      s.expect(HtmlLocator.role("radio", { name: "Chat" }))
+        .toHaveAttribute("aria-checked", "true")
+        .click(HtmlLocator.role("radio", { name: "Terminal" }))
+        .expectExact(Router.Push)
       s.resolve(Router.Push, "navigated" as never)
       // Jobs are a tab of its settings.
       s.props(props({ tab: "jobs" }))
