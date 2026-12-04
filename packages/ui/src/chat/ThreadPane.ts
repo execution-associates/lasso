@@ -657,10 +657,8 @@ export const ThreadPane = Html.component({
             },
           }),
         )
-    const who = (mine: boolean) =>
-      h.span
-        .class("msg-who text-12 font-medium", mine ? "text-muted" : "text-strong")
-        .children(mine ? "You" : bot)
+    // Only the bot's messages are signed: the person knows which are theirs.
+    const who = () => h.span.class("msg-who text-12 font-medium text-strong").children(bot)
     return h.div.class("chat-thread flex min-h-0 min-w-0 flex-1 flex-col").children(
       // Drawn from the bottom up, so the newest message is in view and an
       // older page arriving above moves nothing the person is reading.
@@ -699,25 +697,26 @@ export const ThreadPane = Html.component({
                 .key(message.id)
                 .class(bubble(mine), `msg-${message.role}`, !message.done && "msg-interim")
                 .children(
-                  h.div.class(meta(mine)).children(
-                    who(mine),
-                    // The person knows when they wrote; only the bot's replies carry a time.
-                    !mine &&
-                      h.span
-                        .class("msg-time font-mono text-11 text-muted")
-                        .attr("title", message.created_at)
-                        .children(timeOf(message.created_at)),
-                    state !== null &&
-                      h.span.class(stateClass, state === "failed" && "text-bad").children(state),
-                    // An interim note says only that it is one: whether the bot works
-                    // now is the activity row's to say, from its live status.
-                    !mine &&
-                      !message.done &&
-                      h.span
-                        .class(stateClass)
-                        .attr("title", "An interim note; the reply comes after it")
-                        .children("update"),
-                  ),
+                  (!mine || state !== null) &&
+                    h.div.class(meta(mine)).children(
+                      !mine && who(),
+                      // The person knows when they wrote; only the bot's replies carry a time.
+                      !mine &&
+                        h.span
+                          .class("msg-time font-mono text-11 text-muted")
+                          .attr("title", message.created_at)
+                          .children(timeOf(message.created_at)),
+                      state !== null &&
+                        h.span.class(stateClass, state === "failed" && "text-bad").children(state),
+                      // An interim note says only that it is one: whether the bot works
+                      // now is the activity row's to say, from its live status.
+                      !mine &&
+                        !message.done &&
+                        h.span
+                          .class(stateClass)
+                          .attr("title", "An interim note; the reply comes after it")
+                          .children("update"),
+                    ),
                   h.div
                     .class("msg-body min-w-0 text-14", message.done ? "text-ink" : "text-muted")
                     .children(
@@ -762,9 +761,7 @@ export const ThreadPane = Html.component({
                 .key(one.clientId)
                 .class(bubble(true), "msg-person msg-pending opacity-70")
                 .children(
-                  h.div
-                    .class(meta(true))
-                    .children(who(true), h.span.class(stateClass).children("sending…")),
+                  h.div.class(meta(true)).children(h.span.class(stateClass).children("sending…")),
                   one.text !== "" &&
                     h.div
                       .class("msg-body min-w-0 text-14 text-ink")
