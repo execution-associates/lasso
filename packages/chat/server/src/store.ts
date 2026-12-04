@@ -1123,13 +1123,18 @@ export class Store {
 
   // ---- the person stream -------------------------------------------------
 
-  /** Adds an event to a person's stream. `botId` is `""` for one about no bot. */
+  /**
+   * Adds an event to a person's stream and wakes their open streams, so it
+   * goes out now rather than on the stream's next tick. Inside a transaction
+   * that is still in time: a woken stream reads on a later turn, after the commit.
+   */
   emit(personId: string, botId: string, type: string, data: unknown): void {
     this.db
       .query(
         "INSERT INTO chat_events (person_id, bot_id, type, data, created_at) VALUES (?, ?, ?, ?, ?)",
       )
       .run(personId, botId, type, JSON.stringify(data), this.iso())
+    this.wake("person", personId)
   }
 
   eventsCursor(): string {

@@ -63,6 +63,20 @@ describe("GET /v1/stream", () => {
     resumed.close()
   })
 
+  test("an event goes out at once, not on the stream's next tick", async () => {
+    await h.close()
+    h = harness({ streamTickMs: 60_000 })
+    w = world(h)
+    const s = await openStream(h.url, w.annToken)
+    await s.next()
+    // Lasso's own asks reach the stream this way, with no bot behind them.
+    h.store.emit(w.ann.id, "", "ask", { ask: { id: "a1" } })
+    const e = await s.next(1000)
+    expect(e.event).toBe("ask")
+    expect(e.data.ask.id).toBe("a1")
+    s.close()
+  })
+
   test("a revoked device's stream is closed", async () => {
     const s = await openStream(h.url, w.annToken)
     await s.next()
