@@ -1197,9 +1197,7 @@ export const ChatView = (
               Stream(h, model, terminal, events, Boolean(transcript?.older), transcript?.base ?? 0),
               LiveTurn(h, model, terminal),
               blocked
-                ? h.div
-                    .class("chat-card mt-2 max-w-dialog")
-                    .children(AgentCard(h, model, terminal, false))
+                ? h.div.class("chat-card mt-2").children(AgentCard(h, model, terminal, false))
                 : false,
               // What it asked with ask_user, answerable here as in the Inbox. A
               // mirrored dialog is not repeated: the card above is that dialog.
@@ -1208,7 +1206,7 @@ export const ChatView = (
                 .map((ask) =>
                   h.div
                     .key(`ask-${ask.id}`)
-                    .class("chat-card chat-ask mt-2 max-w-dialog")
+                    .class("chat-card chat-ask mt-2")
                     .attr("data-ask", ask.id)
                     .children(AskCard(h, model, ask, false)),
                 ),
