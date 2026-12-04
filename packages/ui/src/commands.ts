@@ -296,6 +296,23 @@ export const ScrollChatToLatest = Command.make(
     }),
 )
 
+/** A chat scrolled to its last prompt, which its pinned strip names. */
+export const ScrollChatToPrompt = Command.make(
+  "app/ScrollChatToPrompt",
+  { args: { address: Schema.String } },
+  ({ address }) =>
+    Effect.sync(() => {
+      const node = document.querySelector<HTMLElement>(
+        `.chat-scroll[data-chat="${CSS.escape(address)}"]`,
+      )
+      const prompts = node?.querySelectorAll<HTMLElement>(".chat-user")
+      const last = prompts?.[prompts.length - 1]
+      const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
+      last?.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" })
+      return Component.noop
+    }),
+)
+
 /** The page before what a chat shows: it was scrolled to its top. */
 export const LoadOlderTranscript = Command.make(
   "app/LoadOlderTranscript",
