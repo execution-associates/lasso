@@ -834,9 +834,6 @@ const Prompt = (h: Html.H<AppMessage>, event: ChatEvent, index: number) =>
         .key(`p${index}`)
         .class("chat-prompt chat-user flex flex-col gap-1 rounded-surface bg-here px-4 py-3")
         .children(
-          h.span
-            .class("chat-prompt-who text-11 font-medium tracking-wide text-muted uppercase")
-            .children("You"),
           Thumbs(h, event.images),
           (event.text ?? "") !== ""
             ? h.p

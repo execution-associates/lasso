@@ -358,7 +358,7 @@ describe("the app on screen", () => {
             }),
           )
         const turn = HtmlLocator.role("region", { name: "Chat with Login fix" })
-        s.expect(turn).toHaveText(/You\s*Fix the login/)
+        s.expect(turn).toHaveText(/conversationFix the login/)
         s.expect(turn).toHaveText(/Fixed: the form posts/)
         // The work is one line, folded: its narration and calls are not on screen.
         const work = button(/Worked · ran 2 commands, read 1 file/)
@@ -429,7 +429,7 @@ describe("the app on screen", () => {
             }),
           )
         const turn = HtmlLocator.role("region", { name: "Chat with Login fix" })
-        s.expect(turn).toHaveText(/You\s*Same problem, different shape\./)
+        s.expect(turn).toHaveText(/conversationSame problem, different shape\./)
         const thumb = HtmlLocator.role("img", { name: "Image 1" })
         s.expect(thumb).toHaveAttribute("src", "/api/terminals/t1/transcript/image?ref=s%3A1%3A0")
         s.expect(thumb).toHaveAttribute("loading", "lazy")
