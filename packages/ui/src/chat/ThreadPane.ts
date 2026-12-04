@@ -24,7 +24,7 @@ import { cx } from "../ui/cx.ts"
 import { Prose } from "../ui/Prose.ts"
 import { AskCard } from "./AskCard.ts"
 import { chatEvents } from "./stream.ts"
-import { sendHint, sends } from "../domain/sendKey.ts"
+import { enterKeyHint, sends, withSendHint } from "../domain/sendKey.ts"
 
 /** Where this browser keeps what was typed and not sent, one per thread. */
 export const draftKey = (thread: string): string => `lasso.draft.${thread}`
@@ -815,10 +815,10 @@ export const ThreadPane = Html.component({
                 .attr(
                   "placeholder",
                   running
-                    ? `Message ${bot} · ${sendHint()}`
+                    ? withSendHint(`Message ${bot}`)
                     : `${bot} is stopped; it reads this when it starts`,
                 )
-                .attr("enterkeyhint", "send")
+                .attr("enterkeyhint", enterKeyHint())
                 .value(model.draft)
                 .on("input", ({ value }) => ThreadPaneMessage.UpdatedDraft({ value }))
                 .on(

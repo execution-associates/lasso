@@ -27,7 +27,7 @@ import { cx } from "../ui/cx.ts"
 import { Prose } from "../ui/Prose.ts"
 import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
 import { Orb } from "../ui/Orb.ts"
-import { sendHint, sends } from "../domain/sendKey.ts"
+import { enterKeyHint, sends, withSendHint } from "../domain/sendKey.ts"
 
 // An agent's session as a chat, after Orca's terminal-backed chat: the
 // session is still Claude Code's TUI in a herdr-core terminal; this view is
@@ -1197,9 +1197,7 @@ export const ChatView = (
               Stream(h, model, terminal, events, Boolean(transcript?.older), transcript?.base ?? 0),
               LiveTurn(h, model, terminal),
               blocked
-                ? h.div
-                    .class("chat-card mt-2 max-w-dialog")
-                    .children(AgentCard(h, model, terminal, false))
+                ? h.div.class("chat-card mt-2").children(AgentCard(h, model, terminal, false))
                 : false,
               // What it asked with ask_user, answerable here as in the Inbox. A
               // mirrored dialog is not repeated: the card above is that dialog.
@@ -1208,7 +1206,7 @@ export const ChatView = (
                 .map((ask) =>
                   h.div
                     .key(`ask-${ask.id}`)
-                    .class("chat-card chat-ask mt-2 max-w-dialog")
+                    .class("chat-card chat-ask mt-2")
                     .attr("data-ask", ask.id)
                     .children(AskCard(h, model, ask, false)),
                 ),
@@ -1376,9 +1374,12 @@ export const ChatView = (
                     : kind === "working"
                       ? "Queue a message · Esc interrupts"
                       : terminal.address.startsWith("parked:")
-                        ? `Message it to resume it · ${sendHint()}`
-                        : `Message ${botOf(terminal) ?? "the agent"} · / for commands · ${sendHint()}`,
+                        ? withSendHint("Message it to resume it")
+                        : withSendHint(
+                            `Message ${botOf(terminal) ?? "the agent"} · / for commands`,
+                          ),
                 )
+                .attr("enterkeyhint", enterKeyHint())
                 .disabled(blocked)
                 .value(draft)
                 .on("input", ({ value }) => AppMessage.UpdatedDraft({ key, value }))
