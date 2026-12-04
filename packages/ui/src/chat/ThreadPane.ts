@@ -701,10 +701,12 @@ export const ThreadPane = Html.component({
                 .children(
                   h.div.class(meta(mine)).children(
                     who(mine),
-                    h.span
-                      .class("msg-time font-mono text-11 text-muted")
-                      .attr("title", message.created_at)
-                      .children(timeOf(message.created_at)),
+                    // The person knows when they wrote; only the bot's replies carry a time.
+                    !mine &&
+                      h.span
+                        .class("msg-time font-mono text-11 text-muted")
+                        .attr("title", message.created_at)
+                        .children(timeOf(message.created_at)),
                     state !== null &&
                       h.span.class(stateClass, state === "failed" && "text-bad").children(state),
                     // An interim note says only that it is one: whether the bot works
