@@ -1554,13 +1554,28 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               "true when the agent archives itself: it is mid-turn, so it is archived though it is working.",
           }),
         ),
+        interrupt: optional(
+          S.Boolean.annotate({
+            description:
+              "true to archive it even mid-turn: its turn is interrupted first, as Escape does.",
+          }),
+        ),
       }),
       aliases: { terminal: "agent" },
-      run: async ({ agent, self }) => {
+      run: async ({ agent, self, interrupt }) => {
         const found = terminal(agent)
         if (!found?.live) throw new ActionError("no such terminal", 404)
         if (attention(found) === "working" && self !== true) {
-          throw new ActionError("it is working; archive it when it stops", 409)
+          if (interrupt !== true) {
+            throw new ActionError("it is working; archive it when it stops", 409)
+          }
+          // Stop the turn first, so its transcript ends where Escape would leave it.
+          // An SDK agent, or one that will not stop, ends with its terminal below.
+          if (!found.labels["lasso.sdk"]) {
+            await call("terminal.interrupt", { terminal: found.address, timeout: 5 }).catch(
+              () => undefined,
+            )
+          }
         }
         const session = await deps.terminals.transcripts
           .session(found.address)

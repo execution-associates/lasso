@@ -121,6 +121,7 @@ import {
   parentOf,
   endLabel,
   parkable,
+  archivable,
   permissionOf,
   projectOf,
   questionOf,
@@ -1143,10 +1144,14 @@ export const App = Html.component({
             agentView: { ...model.agentView, [id]: view },
             agentViewSaving: { ...model.agentViewSaving, [id]: true },
           }).run(SaveAgentView.make({ id, view }))
-    const park = (ids: ReadonlyArray<string>) => {
+    /** `midTurn`: the header's Archive, which interrupts a working agent's turn first. */
+    const park = (ids: ReadonlyArray<string>, midTurn = false) => {
       const terminals = ids
         .map((id) => agentById(world, id))
-        .filter((terminal): terminal is Terminal => terminal !== undefined && parkable(terminal))
+        .filter(
+          (terminal): terminal is Terminal =>
+            terminal !== undefined && (midTurn ? archivable(terminal) : parkable(terminal)),
+        )
       if (terminals.length === 0) return $.set(model)
       const text =
         terminals.length === 1
@@ -1647,7 +1652,7 @@ export const App = Html.component({
             case "open":
               return $.set(model).run(go(agentRoute(id)))
             case "park":
-              return park([id])
+              return park([id], raw === "agentf")
             case "rename": {
               const terminal = agentById(world, id)
               return terminal

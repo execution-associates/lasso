@@ -310,7 +310,11 @@ export const permissionOf = (terminal: Terminal): string | undefined =>
  * middle of a turn. A bot is kept running, and a foreign terminal is not lasso's to end.
  */
 export const parkable = (terminal: Terminal): boolean =>
-  terminal.live && terminal.labels[kindLabel] === "agent" && attention(terminal) !== "working"
+  archivable(terminal) && attention(terminal) !== "working"
+
+/** Whether the terminal can be archived at all: an agent lasso started, working or not (its header's Archive interrupts a turn). */
+export const archivable = (terminal: Terminal): boolean =>
+  terminal.live && terminal.labels[kindLabel] === "agent"
 
 /** How ending it reads: an agent is deleted (Archive keeps one), a shell is closed. */
 export const endLabel = (terminal: Terminal): "Delete" | "Close" =>

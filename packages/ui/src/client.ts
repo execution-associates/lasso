@@ -411,7 +411,9 @@ export const closeTerminal = async (terminal: string): Promise<Done<Closed>> => 
   }
 }
 
-export const parkTerminal = (terminal: string) => done("POST", "/api/terminals/park", { terminal })
+/** Archives an agent; one that is working has its turn interrupted first. */
+export const parkTerminal = (terminal: string) =>
+  done("POST", "/api/terminals/park", { terminal, interrupt: true })
 
 const resumedOf = Schema.decodeUnknownSync(
   Schema.Struct({ address: Schema.optional(Schema.NullOr(Schema.String)) }),
