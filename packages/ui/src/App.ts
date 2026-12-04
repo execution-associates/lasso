@@ -59,6 +59,7 @@ import {
   LoadOlderTranscript,
   LoadTranscript,
   ScrollChatToLatest,
+  ScrollChatToPrompt,
   FocusLanding,
   LoadUsage,
   LoadMeeting,
@@ -893,6 +894,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   sidebarPhone: false,
   sidebarSaving: false,
   chatAway: {},
+  promptOutOfView: {},
   chatImage: null,
   diffsOpen: {},
   picks: {},
@@ -3059,6 +3061,19 @@ export const App = Html.component({
         const events = world.transcripts[message.address]?.events.length ?? 0
         return $.set({ ...model, chatAway: { ...model.chatAway, [message.address]: events } })
       }
+      case "SawLastPrompt": {
+        const out = model.promptOutOfView[message.address] === true
+        if (out === !message.seen) return model
+        const { [message.address]: _, ...rest } = model.promptOutOfView
+        return $.set({
+          ...model,
+          promptOutOfView: message.seen
+            ? rest
+            : { ...model.promptOutOfView, [message.address]: true },
+        })
+      }
+      case "ClickedPinnedPrompt":
+        return $.set(model).run(ScrollChatToPrompt.make({ address: message.address }))
       case "ClickedLatest": {
         const { [message.address]: _, ...rest } = model.chatAway
         return $.set({ ...model, chatAway: rest }).run(

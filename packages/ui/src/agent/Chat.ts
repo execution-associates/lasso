@@ -842,6 +842,112 @@ const Prompt = (h: Html.H<AppMessage>, event: ChatEvent, index: number) =>
             : false,
         )
 
+/** How much of the last prompt the pinned strip carries: a long one is cut, then clamped to two lines. */
+const pinnedChars = 280
+
+/** The last thing the person sent, as the pinned strip shows it: its start, its images counted. */
+export const lastPrompt = (events: ReadonlyArray<ChatEvent>) => {
+  const last = events.findLast((event) => event.kind === "user")
+  if (!last) return undefined
+  const text = (last.text ?? "").replace(/\s+/g, " ").trim()
+  const images = last.images?.length ?? 0
+  const cut = text.length > pinnedChars ? `${text.slice(0, pinnedChars).trimEnd()}…` : text
+  if (cut !== "") return cut
+  return images > 0 ? (images === 1 ? "An image" : `${images} images`) : undefined
+}
+
+/**
+ * The last prompt, pinned over the chat's top while it is scrolled out of view,
+ * so the reader knows what they last asked. A sticky line of no height holds it
+ * (an agent's chat and a bot's scrolling session alike): showing it never moves
+ * the chat. Opaque, the theme's ink, since the chat scrolls under it.
+ */
+const PinnedPrompt = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  terminal: Terminal,
+  events: ReadonlyArray<ChatEvent>,
+) => {
+  const text = lastPrompt(events)
+  const shown = text !== undefined && model.promptOutOfView[terminal.address] === true
+  // The holder is always drawn, only its bar comes and goes: a child appearing
+  // in front of the scroller would draw the scroller anew, and the view's
+  // mounts would be left watching the one that was taken away.
+  return h.div.class("chat-pinned sticky top-0 z-10 h-0 flex-none").children(
+    !shown
+      ? false
+      : h.div
+          .class("chat-pinned-bar absolute inset-x-0 top-0 border-b border-line bg-surface")
+          .children(
+            h.button
+              .class(
+                "chat-column flex w-full cursor-pointer items-baseline gap-2 py-2 text-left hover:bg-here focus-visible:outline-2 focus-visible:outline-accent",
+              )
+              .attr("type", "button")
+              .attr("aria-label", `Your last message: ${text} (scroll to it)`)
+              .on("click", AppMessage.ClickedPinnedPrompt({ address: terminal.address }))
+              .children(
+                h.span.class("flex-none text-12 text-muted").children("You"),
+                h.p
+                  .class("chat-pinned-text min-w-0 line-clamp-2 text-13 text-strong wrap-anywhere")
+                  .children(text),
+              ),
+          ),
+  )
+}
+
+/**
+ * Whether the chat's last prompt is in view: said once each time it changes.
+ * In view is any of it below the pinned bar's reach at the scroller's top.
+ */
+export const LastPromptSeen = Mount.makeStream("ChatLastPromptSeen", {}, (node: HTMLElement) =>
+  EffectStream.callback<boolean>(
+    Effect.fnUntraced(function* (seen) {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          // Mounted on the chat view: its scroller is a bot's whole session
+          // around it, or its own inside it.
+          const scroller =
+            node.closest<HTMLElement>(".chat-session") ??
+            node.querySelector<HTMLElement>(".chat-scroll") ??
+            node
+          let was = true
+          let frame = 0
+          const check = () => {
+            frame = 0
+            const prompts = node.querySelectorAll(".chat-user")
+            const last = prompts[prompts.length - 1]
+            let now = true
+            if (last) {
+              const box = scroller.getBoundingClientRect()
+              const at = last.getBoundingClientRect()
+              now = at.bottom > box.top + 24 && at.top < box.bottom
+            }
+            if (now !== was) Queue.offerUnsafe(seen, now)
+            was = now
+          }
+          const soon = () => {
+            if (frame === 0) frame = requestAnimationFrame(check)
+          }
+          scroller.addEventListener("scroll", soon, { passive: true })
+          const changed = new MutationObserver(soon)
+          changed.observe(node, { childList: true, subtree: true })
+          const resized = new ResizeObserver(soon)
+          resized.observe(scroller)
+          soon()
+          return () => {
+            cancelAnimationFrame(frame)
+            scroller.removeEventListener("scroll", soon)
+            changed.disconnect()
+            resized.disconnect()
+          }
+        }),
+        (stop) => Effect.sync(stop),
+      )
+    }),
+  ),
+)
+
 /** A turn's work as one line, opened to the narration and the tool runs in order. */
 const Work = (
   h: Html.H<AppMessage>,
@@ -1107,7 +1213,13 @@ export const ChatView = (
   return h.section
     .class("chat-view flex min-h-0 min-w-0 flex-1 flex-col bg-plate")
     .attr("aria-label", `Chat with ${terminal.title}`)
+    .onMount(
+      LastPromptSeen().pipe(
+        Mount.map((seen) => AppMessage.SawLastPrompt({ address: terminal.address, seen })),
+      ),
+    )
     .children(
+      PinnedPrompt(h, model, terminal, events),
       h.div
         .class("chat-scroll flex min-h-0 flex-1 flex-col-reverse overflow-y-auto")
         .attr("data-chat", terminal.address)
