@@ -43,6 +43,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedMenu: { target: Schema.String, x: Schema.Number, y: Schema.Number },
   ChoseMenu: { target: Schema.String, id: Schema.String },
   DismissedMenu: { n: Schema.Number },
+  /** Every live agent's and bot's claude.ai link, read at once. */
+  TickedRemotes: {},
+  LoadedRemotes: { remote: Schema.Record(Schema.String, Schema.NullOr(Schema.String)) },
   /** A right click on a menu item that has an alt: it turns into that, the menu staying open. */
   SwappedMenuItem: { n: Schema.Number, id: Schema.String },
   ConfirmedClose: { id: Schema.String },

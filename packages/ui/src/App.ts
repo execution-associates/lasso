@@ -89,6 +89,7 @@ import {
   TrustFolder,
   agentOrderKey,
   LoadRemote,
+  LoadRemotes,
   LoadSdkStream,
   LoadUiState,
   OpenAskThread,
@@ -2377,6 +2378,16 @@ export const App = Html.component({
         return $.run(OpenAskThread.make({ ask: message.ask }))
       case "GotAskThread":
         return $.set({ ...model, inbox: false }).run(go(threadRoute(message.bot, message.thread)))
+      case "TickedRemotes":
+        return $.run(LoadRemotes.make())
+      case "LoadedRemotes": {
+        const changed = Object.entries(message.remote).some(
+          ([address, url]) => model.remote[address] !== url,
+        )
+        return changed
+          ? $.set({ ...model, remote: { ...model.remote, ...message.remote } })
+          : $.model
+      }
       case "LoadedRemote":
         return model.remote[message.address] === message.url
           ? $.model
@@ -4049,6 +4060,14 @@ export const App = Html.component({
     ),
     // A close or park still waiting for its Undo is sent if the page goes first.
     Subscription.make("held", JSON.stringify(model.held), () => keepHeld(model.held)),
+    // Every agent's and bot's claude.ai link, read at once from the start and every
+    // fifteen seconds after, so a header's menu has it before it is opened.
+    Subscription.make("remotes", "live", () =>
+      Stream.concat(
+        Stream.make(0, 1).pipe(Stream.schedule(Schedule.spaced("2 seconds"))),
+        Stream.tick("15 seconds"),
+      ).pipe(Stream.map(() => AppMessage.TickedRemotes())),
+    ),
     // Remote control is toggled in the session (/rc): its link is read again every five seconds.
     (placeOf(model.route).kind === "agent" || placeOf(model.route).kind === "bot") &&
       Subscription.make("remote", AppRoute.print(model.route), () =>
