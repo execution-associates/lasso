@@ -611,17 +611,16 @@ const claudeLink = (url: string | null | undefined) =>
       ]
     : []
 
-/** A header menu's Split: which way it goes, and how many shells it already has. */
-const splitItem = (model: AppModel, terminal: Terminal): MenuItem => {
+/** A header menu's Splits, right and down; the way it last went carries the open count. */
+const splitItems = (model: AppModel, terminal: Terminal): ReadonlyArray<MenuItem> => {
   const chosen = model.splits[idOf(terminal)]?.orientation
   const beside = chosen === undefined ? model.atLeast1024 : chosen === "beside"
   const kids = childrenOf(model.world, terminal.address).length
-  return {
-    id: "split",
-    label: kids > 0 ? `Split (${kids} open)` : beside ? "Split right" : "Split down",
-    danger: false,
-    icon: beside ? "beside" : "below",
-  }
+  const count = (current: boolean) => (current && kids > 0 ? ` · ${kids} open` : "")
+  return [
+    { id: "split:beside", label: `Split right${count(beside)}`, danger: false, icon: "beside" },
+    { id: "split:below", label: `Split down${count(!beside)}`, danger: false, icon: "below" },
+  ]
 }
 
 const menuItemsOf = (
@@ -734,7 +733,7 @@ const menuItemsOf = (
                           icon: "close-agent",
                         },
                       ]
-                    : [splitItem(model, terminal)],
+                    : splitItems(model, terminal),
             )
           : []),
         // A row's right click renames, parks and closes; the header has these as
@@ -819,7 +818,7 @@ const menuItemsOf = (
     items: onPage
       ? held.flatMap((one): ReadonlyArray<MenuItem> => {
           const terminal = terminalOfBot(model.world.terminals, bot.name)
-          if (one === "split") return terminal ? [splitItem(model, terminal)] : []
+          if (one === "split") return terminal ? splitItems(model, terminal) : []
           if (one === "remote")
             return claudeLink(terminal ? model.remote[terminal.address] : undefined)
           if (one === "settings")
@@ -1588,6 +1587,23 @@ export const App = Html.component({
       case "ChoseMenu": {
         const [raw = "", id = ""] = message.target.split(/:(.*)/s)
         const kind = raw === "agentf" || raw === "botf" ? raw.slice(0, -1) : raw
+        // A shell split from the terminal `host` (an agent's id, or a bot's terminal's), this way.
+        const splitTo = (host: string, orientation: "beside" | "below") => {
+          const next = arrange(model, host, { orientation })
+          const parent = splitHostById(world, host)
+          if (!parent || parentOf(parent) !== undefined) return $.set(next)
+          return $.set(next).run(
+            StartTerminal.make({
+              cwd: parent.cwd ?? "",
+              command: "",
+              title: "shell",
+              machine: parent.address.includes("/")
+                ? parent.address.slice(0, parent.address.lastIndexOf("/"))
+                : null,
+              parent: parent.address,
+            }),
+          )
+        }
         if (kind === "group") {
           if (message.id !== "close-all") return $.set(model)
           const group = groupOf(id)
@@ -1628,6 +1644,9 @@ export const App = Html.component({
             }
             case "split":
               return split(id)
+            case "split:beside":
+            case "split:below":
+              return splitTo(id, message.id === "split:beside" ? "beside" : "below")
             case "pin":
             case "unpin": {
               const terminal = agentById(world, id)
@@ -1649,23 +1668,7 @@ export const App = Html.component({
           }
         }
         if (kind === "park") return message.id === "close" ? close(id, false) : $.set(model)
-        if (kind === "split") {
-          const orientation = message.id === "beside" ? "beside" : "below"
-          const next = arrange(model, id, { orientation })
-          const parent = splitHostById(world, id)
-          if (!parent || parentOf(parent) !== undefined) return $.set(next)
-          return $.set(next).run(
-            StartTerminal.make({
-              cwd: parent.cwd ?? "",
-              command: "",
-              title: "shell",
-              machine: parent.address.includes("/")
-                ? parent.address.slice(0, parent.address.lastIndexOf("/"))
-                : null,
-              parent: parent.address,
-            }),
-          )
-        }
+        if (kind === "split") return splitTo(id, message.id === "beside" ? "beside" : "below")
         if (kind === "thread") {
           const thread = world.threads.find((one) => one.id === id)
           if (!thread) return $.set(model)
@@ -1706,9 +1709,11 @@ export const App = Html.component({
         }
         // A link item: its anchor opened the page; the menu only closes.
         if (message.id === "remote") return $.set(model)
-        if (message.id === "split") {
+        if (message.id === "split:beside" || message.id === "split:below") {
           const terminal = terminalOfBot(world.terminals, id)
-          return terminal ? split(idOf(terminal)) : $.set(model)
+          return terminal
+            ? splitTo(idOf(terminal), message.id === "split:beside" ? "beside" : "below")
+            : $.set(model)
         }
         switch (message.id) {
           case "open":
