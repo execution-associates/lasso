@@ -613,25 +613,16 @@ const claudeLink = (url: string | null | undefined) =>
       ]
     : []
 
-/** A header menu's Split: the way it goes and its open count; its right click picks the way. */
-const splitItem = (model: AppModel, terminal: Terminal): MenuItem => {
+/** A header menu's Splits, right and down; the way it last went carries the open count. */
+const splitItems = (model: AppModel, terminal: Terminal): ReadonlyArray<MenuItem> => {
   const chosen = model.splits[idOf(terminal)]?.orientation
   const beside = chosen === undefined ? model.atLeast1024 : chosen === "beside"
   const kids = childrenOf(model.world, terminal.address).length
-  const open = kids > 0 ? ` · ${kids} open` : ""
-  return {
-    id: beside ? "split:beside" : "split:below",
-    label: `${beside ? "Split right" : "Split down"}${open}`,
-    danger: false,
-    icon: beside ? "beside" : "below",
-    // Its right click turns it the other way.
-    alt: {
-      id: beside ? "split:below" : "split:beside",
-      label: `${beside ? "Split down" : "Split right"}${open}`,
-      danger: false,
-      icon: beside ? "below" : "beside",
-    },
-  }
+  const open = (current: boolean) => (current && kids > 0 ? ` · ${kids} open` : "")
+  return [
+    { id: "split:beside", label: `Split right${open(beside)}`, danger: false, icon: "beside" },
+    { id: "split:below", label: `Split down${open(!beside)}`, danger: false, icon: "below" },
+  ]
 }
 
 const menuItemsOf = (
@@ -740,13 +731,6 @@ const menuItemsOf = (
                         danger: false,
                         apart: true,
                         icon: "park",
-                        // Delete, which keeps nothing to resume, is its right click.
-                        alt: {
-                          id: "close",
-                          label: endLabel(terminal),
-                          danger: true,
-                          icon: "close-agent",
-                        },
                       },
                     ]
                   : one === "close"
@@ -755,11 +739,11 @@ const menuItemsOf = (
                           id: "close",
                           label: endLabel(terminal),
                           danger: true,
-                          apart: !parkable(terminal),
+                          apart: !archivable(terminal),
                           icon: "close-agent",
                         },
                       ]
-                    : [splitItem(model, terminal)],
+                    : splitItems(model, terminal),
             )
           : []),
         // A row's right click renames, parks and closes; the header has these as
@@ -844,7 +828,7 @@ const menuItemsOf = (
     items: onPage
       ? held.flatMap((one): ReadonlyArray<MenuItem> => {
           const terminal = terminalOfBot(model.world.terminals, bot.name)
-          if (one === "split") return terminal ? [splitItem(model, terminal)] : []
+          if (one === "split") return terminal ? splitItems(model, terminal) : []
           if (one === "remote")
             return claudeLink(terminal ? model.remote[terminal.address] : undefined)
           if (one === "settings")
@@ -1612,20 +1596,6 @@ export const App = Html.component({
           menu: { target: message.target, x: message.x, y: message.y, n: model.menus + 1 },
           menus: model.menus + 1,
         })
-      case "SwappedMenuItem": {
-        const menu = model.menu
-        if (menu?.n !== message.n) return model
-        const swapped = menu.swapped ?? []
-        return $.set({
-          ...model,
-          menu: {
-            ...menu,
-            swapped: swapped.includes(message.id)
-              ? swapped.filter((one) => one !== message.id)
-              : [...swapped, message.id],
-          },
-        })
-      }
       case "DismissedMenu":
         return model.menu?.n === message.n ? $.set({ ...model, menu: null }) : model
       case "ChoseMenu": {
@@ -4616,8 +4586,6 @@ export const App = Html.component({
             items: menuFor.items,
             onChose: (id) => AppMessage.ChoseMenu({ target: menu.target, id }),
             onDismissed: AppMessage.DismissedMenu({ n: menu.n }),
-            swapped: menu.swapped ?? [],
-            onSwap: (id) => AppMessage.SwappedMenuItem({ n: menu.n, id }),
           }),
         Help(h, model.help, model.helpQuery),
         Inbox(h, model),
@@ -4758,18 +4726,27 @@ export const App = Html.component({
                       .children(
                         `Its folder has uncommitted changes in ${confirmChanges} ${confirmChanges === 1 ? "file" : "files"}. Closing only ends the terminal; the folder stays as it is.`,
                       ),
-                  confirmChanges > 0 &&
-                    confirmCheckout &&
+                  // Deleting a worktree agent deletes its folder: say so, and what is lost with it.
+                  confirmCheckout &&
                     h.p
                       .class("confirm-text mt-2 text-13 wrap-anywhere")
                       .children(
-                        `Its worktree has uncommitted changes in ${confirmChanges} ${confirmChanges === 1 ? "file" : "files"}. Deleting ends the agent for good; a worktree that still holds work stays at `,
+                        "It ends for good, and its folder ",
                         h.span
                           .class("mono font-mono text-12")
                           .children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
-                        " so nothing is lost.",
+                        " is deleted.",
+                        confirmChanges > 0
+                          ? h.strong
+                              .class("text-bad font-medium")
+                              .children(
+                                ` Its ${confirmChanges} uncommitted ${confirmChanges === 1 ? "change is" : "changes are"} lost.`,
+                              )
+                          : "",
+                        " Commits not on main stay on its branch.",
                       ),
-                  confirmChanges === 0 &&
+                  !confirmCheckout &&
+                    confirmChanges === 0 &&
                     confirmKids.length === 0 &&
                     h.p
                       .class("confirm-text mt-2 text-13 wrap-anywhere")
@@ -4796,8 +4773,8 @@ export const App = Html.component({
                       .children(
                         confirmKids.length > 0
                           ? `${endLabel(confirming)} all`
-                          : confirmChanges > 0 && confirmCheckout
-                            ? "Delete, keep the worktree"
+                          : confirmCheckout
+                            ? "Delete with its folder"
                             : endLabel(confirming),
                       ),
                     confirmKids.length > 0 &&

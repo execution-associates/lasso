@@ -14,7 +14,11 @@ const send = (action: Held) => {
       method: "POST",
       keepalive: true,
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ terminal: action.terminal }),
+      body: JSON.stringify(
+        action.kind === "close"
+          ? { terminal: action.terminal, folder: "delete" }
+          : { terminal: action.terminal },
+      ),
     })
   } catch {
     // Nothing to tell anyone: the page is going.

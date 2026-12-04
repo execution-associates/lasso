@@ -393,8 +393,9 @@ export const renameTerminal = (terminal: string, title: string): Promise<Done> =
 export const nameTerminal = (terminal: string): Promise<Done> =>
   done("POST", "/api/terminals/name", { terminal })
 
+/** Deletes it, its worktree too (the person confirmed it in the Delete dialog). */
 export const closeTerminal = async (terminal: string): Promise<Done<Closed>> => {
-  const answer = await done("POST", "/api/terminals/close", { terminal })
+  const answer = await done("POST", "/api/terminals/close", { terminal, folder: "delete" })
   if (!answer.ok) return answer
   const checkout = (answer.value as { readonly checkout?: { removed?: unknown; reason?: unknown } })
     .checkout

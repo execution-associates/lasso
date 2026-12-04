@@ -51,18 +51,6 @@ export const MenuItem = Schema.Struct({
    * blocks (the home-screen app above all).
    */
   href: Schema.optional(Schema.String),
-  /**
-   * What the item's right click turns it into, in place, the menu staying open
-   * (Archive's: Delete); a second right click turns it back.
-   */
-  alt: Schema.optional(
-    Schema.Struct({
-      id: Schema.String,
-      label: Schema.String,
-      danger: Schema.Boolean,
-      icon: Schema.optional(MenuIcon),
-    }),
-  ),
   /** With `href`: the link saves what it points at rather than opening it in a new tab. */
   download: Schema.optional(Schema.Boolean),
 })
@@ -77,8 +65,6 @@ export const MenuAt = Schema.Struct({
   x: Schema.Number,
   y: Schema.Number,
   n: Schema.Number,
-  /** The items whose right click has turned them into their `alt`. */
-  swapped: Schema.optional(Schema.Array(Schema.String)),
 })
 export type MenuAt = typeof MenuAt.Type
 
@@ -91,9 +77,6 @@ export interface RowMenuOptions<Msg> {
   readonly items: ReadonlyArray<MenuItem>
   readonly onChose: (id: string) => Msg
   readonly onDismissed: Msg
-  /** The items turned into their `alt`, and an item's right click that turns it. */
-  readonly swapped?: ReadonlyArray<string>
-  readonly onSwap?: (id: string) => Msg
 }
 
 const itemClass = (item: MenuItem) => [
@@ -114,14 +97,7 @@ const runs = (items: ReadonlyArray<MenuItem>) =>
   }, [])
 
 export const RowMenu = <Msg>(h: Html.H<Msg>, options: RowMenuOptions<Msg>) => {
-  const { x, y, label } = options
-  const swapped = options.swapped ?? []
-  // An item turned by its right click shows its alt, under the item's own key.
-  const items = options.items.map((item) =>
-    item.alt !== undefined && swapped.includes(item.id)
-      ? { ...item, ...item.alt, alt: { ...item, alt: undefined }, turned: item.id }
-      : { ...item, turned: item.id },
-  )
+  const { x, y, label, items } = options
   // Opened from the keyboard there is no pointer: it hangs from the header's right end.
   const keyboard = x === 0 && y === 0
   const anchor = keyboard
@@ -164,17 +140,7 @@ export const RowMenu = <Msg>(h: Html.H<Msg>, options: RowMenuOptions<Msg>) => {
             runs(items).map((run) => {
               const draw = (item: MenuItem) => {
                 const radio = item.checked !== undefined
-                const turned = (item as { turned?: string }).turned ?? item.id
-                const element =
-                  item.alt !== undefined && options.onSwap !== undefined
-                    ? h.div
-                        .key(turned)
-                        .class(...itemClass(item))
-                        .attr("title", `Right-click: ${item.alt.label}`)
-                        .on("contextmenu", () => options.onSwap!(turned), {
-                          preventDefault: true,
-                        })
-                    : h.div.key(item.id).class(...itemClass(item))
+                const element = h.div.key(item.id).class(...itemClass(item))
                 return (
                   item.href !== undefined
                     ? menu.linkItem({

@@ -250,11 +250,9 @@ describe("the app on screen", () => {
         .expect(HtmlLocator.role("button", { name: "Split" }))
         .toBeAbsent()
       s.click(withClass("header-menu"))
-      // Archive's right click turns it into Delete, the menu staying open.
+      // Archive and Delete are items of their own; Delete asks first.
       s.expect(Locator.text("Archive")).toExist()
-      s.fire(Locator.text("Archive"), "contextmenu", { clientX: 10, clientY: 20 })
       s.expect(Locator.text("Delete")).toExist()
-      s.expect(Locator.text("Archive")).toBeAbsent()
       s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "close" }))
       s.expect(HtmlLocator.role("heading", { name: "Delete Login fix?" })).toExist()
       s.childEmit(Dialog, "confirm", { _tag: "RequestedClose", reason: "escape-key" })
