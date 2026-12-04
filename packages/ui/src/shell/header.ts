@@ -10,8 +10,9 @@ export const agentOverflow = (model: AppModel, terminal: Terminal): ReadonlyArra
   // A phone has no terminal, so nothing to split beside.
   ...(parentOf(terminal) === undefined && !model.narrow ? ["split"] : []),
   ...(typeof model.remote[terminal.address] === "string" ? ["remote"] : []),
-  ...(parkable(terminal) ? ["park"] : []),
-  "close",
+  // Archive is how an agent ends, Delete its right click; one that cannot archive now
+  // (mid-turn, or not an agent) shows Delete or Close instead.
+  ...(parkable(terminal) ? ["park"] : ["close"]),
 ]
 
 /** A bot header's actions in its menu, in the menu's order. */

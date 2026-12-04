@@ -611,16 +611,18 @@ const claudeLink = (url: string | null | undefined) =>
       ]
     : []
 
-/** A header menu's Splits, right and down; the way it last went carries the open count. */
-const splitItems = (model: AppModel, terminal: Terminal): ReadonlyArray<MenuItem> => {
+/** A header menu's Split: the way it goes and its open count; its right click picks the way. */
+const splitItem = (model: AppModel, terminal: Terminal): MenuItem => {
   const chosen = model.splits[idOf(terminal)]?.orientation
   const beside = chosen === undefined ? model.atLeast1024 : chosen === "beside"
   const kids = childrenOf(model.world, terminal.address).length
-  const count = (current: boolean) => (current && kids > 0 ? ` · ${kids} open` : "")
-  return [
-    { id: "split:beside", label: `Split right${count(beside)}`, danger: false, icon: "beside" },
-    { id: "split:below", label: `Split down${count(!beside)}`, danger: false, icon: "below" },
-  ]
+  return {
+    id: "split",
+    label: kids > 0 ? `Split · ${kids} open` : "Split",
+    danger: false,
+    icon: beside ? "beside" : "below",
+    more: `split:${idOf(terminal)}`,
+  }
 }
 
 const menuItemsOf = (
@@ -722,7 +724,17 @@ const menuItemsOf = (
               one === "remote"
                 ? claudeLink(model.remote[terminal.address])
                 : one === "park"
-                  ? [{ id: "park", label: "Archive", danger: false, apart: true, icon: "park" }]
+                  ? [
+                      {
+                        id: "park",
+                        label: "Archive",
+                        danger: false,
+                        apart: true,
+                        icon: "park",
+                        // Delete, which keeps nothing to resume, is its right click.
+                        more: `park:${id}`,
+                      },
+                    ]
                   : one === "close"
                     ? [
                         {
@@ -733,7 +745,7 @@ const menuItemsOf = (
                           icon: "close-agent",
                         },
                       ]
-                    : splitItems(model, terminal),
+                    : [splitItem(model, terminal)],
             )
           : []),
         // A row's right click renames, parks and closes; the header has these as
@@ -818,7 +830,7 @@ const menuItemsOf = (
     items: onPage
       ? held.flatMap((one): ReadonlyArray<MenuItem> => {
           const terminal = terminalOfBot(model.world.terminals, bot.name)
-          if (one === "split") return terminal ? splitItems(model, terminal) : []
+          if (one === "split") return terminal ? [splitItem(model, terminal)] : []
           if (one === "remote")
             return claudeLink(terminal ? model.remote[terminal.address] : undefined)
           if (one === "settings")
@@ -1644,9 +1656,6 @@ export const App = Html.component({
             }
             case "split":
               return split(id)
-            case "split:beside":
-            case "split:below":
-              return splitTo(id, message.id === "split:beside" ? "beside" : "below")
             case "pin":
             case "unpin": {
               const terminal = agentById(world, id)
@@ -1709,11 +1718,9 @@ export const App = Html.component({
         }
         // A link item: its anchor opened the page; the menu only closes.
         if (message.id === "remote") return $.set(model)
-        if (message.id === "split:beside" || message.id === "split:below") {
+        if (message.id === "split") {
           const terminal = terminalOfBot(world.terminals, id)
-          return terminal
-            ? splitTo(idOf(terminal), message.id === "split:beside" ? "beside" : "below")
-            : $.set(model)
+          return terminal ? split(idOf(terminal)) : $.set(model)
         }
         switch (message.id) {
           case "open":
@@ -4554,6 +4561,7 @@ export const App = Html.component({
             items: menuFor.items,
             onChose: (id) => AppMessage.ChoseMenu({ target: menu.target, id }),
             onDismissed: AppMessage.DismissedMenu({ n: menu.n }),
+            onMore: (target, x, y) => AppMessage.OpenedMenu({ target, x, y }),
           }),
         Help(h, model.help, model.helpQuery),
         Inbox(h, model),

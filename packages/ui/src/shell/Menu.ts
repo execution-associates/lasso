@@ -50,6 +50,8 @@ export const MenuItem = Schema.Struct({
    * blocks (the home-screen app above all).
    */
   href: Schema.optional(Schema.String),
+  /** The target of a menu its right click opens in this one's place (Archive's: Delete). */
+  more: Schema.optional(Schema.String),
   /** With `href`: the link saves what it points at rather than opening it in a new tab. */
   download: Schema.optional(Schema.Boolean),
 })
@@ -76,6 +78,8 @@ export interface RowMenuOptions<Msg> {
   readonly items: ReadonlyArray<MenuItem>
   readonly onChose: (id: string) => Msg
   readonly onDismissed: Msg
+  /** An item's right click, for an item with `more`: open that menu at the pointer. */
+  readonly onMore?: (target: string, x: number, y: number) => Msg
 }
 
 const itemClass = (item: MenuItem) => [
@@ -139,7 +143,17 @@ export const RowMenu = <Msg>(h: Html.H<Msg>, options: RowMenuOptions<Msg>) => {
             runs(items).map((run) => {
               const draw = (item: MenuItem) => {
                 const radio = item.checked !== undefined
-                const element = h.div.key(item.id).class(...itemClass(item))
+                const more = item.more
+                const element =
+                  more !== undefined && options.onMore !== undefined
+                    ? h.div
+                        .key(item.id)
+                        .class(...itemClass(item))
+                        .attr("title", "Right-click for more")
+                        .on("contextmenu", ({ x, y }) => options.onMore!(more, x, y), {
+                          preventDefault: true,
+                        })
+                    : h.div.key(item.id).class(...itemClass(item))
                 return (
                   item.href !== undefined
                     ? menu.linkItem({
