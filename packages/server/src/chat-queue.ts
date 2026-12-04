@@ -15,7 +15,7 @@
 // out once. The queue lives in `lasso.db` (`kv`, key `chat-queue`), so a
 // restart keeps it; the queue of a terminal that is gone is dropped.
 import type { Database } from "bun:sqlite"
-import type { QueuedMessage, Terminal } from "@lasso/protocol"
+import { onlyBackgroundShells, type QueuedMessage, type Terminal } from "@lasso/protocol"
 
 type Queues = Record<string, ReadonlyArray<QueuedMessage>>
 
@@ -124,6 +124,9 @@ export const queuedText = (messages: ReadonlyArray<QueuedMessage>): string =>
 /**
  * Types each idle terminal's queue into it, as one message. Idle is
  * herdr-core's word: neither working nor blocked on a dialog nor starting.
+ * A turn that has ended with only backgrounded shells left (a dev server)
+ * counts as idle: herdr-core keeps saying working, but no turn will come to
+ * take the message.
  * A send that fails puts the messages back, and that terminal is not tried
  * again for a few seconds.
  */
@@ -144,7 +147,8 @@ export class QueueDelivery {
       const terminal = byAddress.get(address)
       if (!terminal?.live) continue
       const state = terminal.status?.state
-      if (state === "working" || state === "blocked" || state === "starting") continue
+      if (state === "blocked" || state === "starting") continue
+      if (state === "working" && !onlyBackgroundShells(terminal)) continue
       if ((this.retryAt.get(address) ?? 0) > this.now()) continue
       const messages = this.queue.take(address)
       if (messages.length === 0) continue
