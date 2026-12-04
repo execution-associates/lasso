@@ -20,6 +20,7 @@ import { Failed, Loading, Skeleton } from "../ui/Loading.ts"
 import { Prose } from "../ui/Prose.ts"
 import { relativeTo } from "../ui/proseHtml.ts"
 import { RowMenu } from "../shell/Menu.ts"
+import { highlightLines } from "./highlight.ts"
 
 export const FileEntry = Schema.Struct({
   name: Schema.String,
@@ -835,7 +836,7 @@ const Viewer = (
                     ? h.div
                         .class("chat-text px-4 py-3")
                         .children(FileProse(h, host, open.path, content.text))
-                    : Lines(h, content.text, open.line),
+                    : Lines(h, open.path, content.text, open.line),
     ),
   )
 }
@@ -965,26 +966,44 @@ const Media = (
   }
 }
 
-/** A text file's lines, numbered; the line asked for is marked and scrolled to. */
-const Lines = (h: Html.H<typeof FilesFaceMessage.Type>, text: string, line: number | null) => {
-  const lines = text.replace(/\n$/, "").split("\n")
-  return h.pre.class("files-lines m-0 py-2 font-mono text-12 leading-normal").children(
-    ...lines.map((one, at) => {
-      const n = at + 1
-      const here = n === line
-      const row = h.span
-        .key(`l${n}`)
-        .class(cx("flex", here && "bg-here"))
-        .children(
-          h.span
-            .class("w-12 flex-none select-none pr-3 text-right text-muted")
-            .attr("aria-hidden", "true")
-            .children(String(n)),
-          h.span
-            .class("min-w-0 whitespace-pre-wrap break-all pr-3 text-ink")
-            .children(one === "" ? " " : one),
-        )
-      return here ? row.ref(lineRef) : row
-    }),
-  )
+/**
+ * A text file's lines, numbered and highlighted for its language; the line
+ * asked for is marked and scrolled to. The gutter is as wide as the last
+ * line's number, so short files do not carry an empty column.
+ */
+const Lines = (
+  h: Html.H<typeof FilesFaceMessage.Type>,
+  path: string,
+  text: string,
+  line: number | null,
+) => {
+  const lines = highlightLines(path, text)
+  return h.pre
+    .class("files-lines m-0 py-3 font-mono text-12 leading-normal")
+    .style({ "--files-gutter": `${String(lines.length).length}ch` })
+    .children(
+      ...lines.map((pieces, at) => {
+        const n = at + 1
+        const here = n === line
+        const row = h.span
+          .key(`l${n}`)
+          .class(cx("flex", here && "bg-here"))
+          .children(
+            h.span
+              .class("files-gutter flex-none select-none pl-4 pr-3 text-right text-muted")
+              .attr("aria-hidden", "true")
+              .children(String(n)),
+            h.span
+              .class("min-w-0 flex-1 whitespace-pre-wrap wrap-break-word pr-4 text-ink")
+              .children(
+                ...(pieces.length === 0
+                  ? [" "]
+                  : pieces.map((one) =>
+                      one.kind === null ? one.text : h.span.class(one.kind).children(one.text),
+                    )),
+              ),
+          )
+        return here ? row.ref(lineRef) : row
+      }),
+    )
 }
