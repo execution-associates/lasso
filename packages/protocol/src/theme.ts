@@ -508,7 +508,8 @@ export const ocaiTheme: ThemeFile = {
 /** Lasso's two built-in themes as files, by id. */
 export const builtInThemeFiles: ReadonlyArray<ThemeFile> = [exampleTheme, ocaiTheme]
 
-const mixHex = (a: string, b: string, t: number): string => {
+/** `a` moved toward `b` by `t` (0 to 1); `a` unchanged when either is not a #rrggbb hex. */
+export const mixHex = (a: string, b: string, t: number): string => {
   const ok = /^#[0-9a-f]{6}$/i
   if (!ok.test(a) || !ok.test(b)) return a
   const x = Number.parseInt(a.slice(1), 16)

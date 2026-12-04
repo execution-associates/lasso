@@ -34,7 +34,6 @@ import {
   ompHarness,
   type OmpCatalogModel,
   parseOmpCatalog,
-  ompPlanOverlay,
   ompOverlayText,
   ompPresetOverlay,
 } from "./harness.ts"
@@ -44,6 +43,7 @@ import { cdpAddress } from "./cdp.ts"
 import { agentBrowserConfig, agentBrowsersNote, browserNote } from "./handoff.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
 import { ClaudeTheme, lassoThemeName } from "./claude-theme.ts"
+import { OmpTheme, ompThemeName, ompThemePin } from "./omp-theme.ts"
 import { ThemeStore } from "./themes.ts"
 import { type TerminalDeps, terminalActions } from "./api-terminals.ts"
 import { classify, probe, sourcesOf } from "./botchannels.ts"
@@ -98,6 +98,8 @@ export interface ApiDeps {
    * (claude-theme.ts); absent, sessions get their theme only as they start.
    */
   readonly claudeHome?: string
+  /** ~/.omp/agent on this machine. Given, omp's theme follows lasso's too (omp-theme.ts). */
+  readonly ompHome?: string
   readonly bots: Bots
   readonly parked: ParkedAgents
   readonly seen: Seen
@@ -255,6 +257,27 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return made.stdout.trim()
   }
 
+  /** omp's theme, following the same scheme and lasso theme as Claude Code's (omp-theme.ts). */
+  const ompTheme =
+    deps.ompHome === undefined
+      ? undefined
+      : new OmpTheme({
+          home: deps.ompHome,
+          writeOn: async (machine, body) => {
+            const made = await shellOn(
+              machine,
+              [
+                "sh",
+                "-c",
+                'mkdir -p "$HOME/.omp/agent/themes" && cat > "$HOME/.omp/agent/themes/$1.$$" && mv -f "$HOME/.omp/agent/themes/$1.$$" "$HOME/.omp/agent/themes/$1"',
+                "sh",
+                `${ompThemeName}.json`,
+              ],
+              body,
+            )
+            if (made.code !== 0) throw new Error(`could not write omp's theme on ${machine}`)
+          },
+        })
   /** Claude Code's theme, following lasso's (claude-theme.ts); absent in tests that give no home. */
   const claudeTheme =
     deps.claudeHome === undefined
@@ -263,6 +286,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           store: deps.store,
           home: deps.claudeHome,
           themes: deps.settings?.themes ?? new ThemeStore(),
+          omp: ompTheme,
           writeOn: async (machine, body) => {
             const made = await shellOn(
               machine,
@@ -821,7 +845,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         }
         const handed = handBrowsers(machine, asked)
         const mod = !omp && !sdk && machine === null ? await deps.agentMod?.() : null
-        if (!omp && !sdk && args.scheme) await claudeTheme?.report(args.scheme)
+        if (!sdk && args.scheme) await claudeTheme?.report(args.scheme)
         const themed = !omp && !sdk ? await themeArgs(args.scheme, machine) : []
         // In launch mode, a `claude` typed in its shell later starts on the same theme.
         Object.assign(env, claudeTheme?.shellEnv(themed) ?? {})
@@ -856,34 +880,51 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           labels[archiveLabel] = "1"
         }
         /**
-         * omp's plan mode and model preset ride one config overlay merged for this
-         * run alone, written on the agent's machine. The preset resolves in its
-         * folder as omp's own would: the project's .omp/config.yml first.
+         * omp's theme pin, plan mode and model preset ride one config overlay
+         * merged for this run alone, written on the agent's machine. The preset
+         * resolves in its folder as omp's own would: the project's .omp/config.yml first.
          */
         const ompOverlay = async (cwd: string): Promise<string | undefined> => {
           if (!omp) return undefined
-          if (preset === "")
-            return args.planMode ? writeOmpOverlay(ompPlanOverlay, machine) : undefined
-          const read = (path: string) =>
-            shellOn(machine, ["sh", "-c", 'cat -- "$1"', "sh", path])
+          let keys: Record<string, unknown> = {}
+          const what: Array<string> = []
+          // Pinned only once lasso's theme file is there: omp falls back to its own on a missing one.
+          if (ompTheme) {
+            const ready = await ompTheme.prepare(machine).then(
+              () => true,
+              () => false,
+            )
+            if (ready) {
+              keys = { ...ompThemePin }
+              what.push("lasso's theme")
+            }
+          }
+          if (preset !== "") {
+            const read = (path: string) =>
+              shellOn(machine, ["sh", "-c", 'cat -- "$1"', "sh", path])
+                .then((one) => (one.code === 0 ? one.stdout : undefined))
+                .catch(() => undefined)
+            const global = await shellOn(machine, ["sh", "-c", 'cat "$HOME/.omp/agent/config.yml"'])
               .then((one) => (one.code === 0 ? one.stdout : undefined))
               .catch(() => undefined)
-          const global = await shellOn(machine, ["sh", "-c", 'cat "$HOME/.omp/agent/config.yml"'])
-            .then((one) => (one.code === 0 ? one.stdout : undefined))
-            .catch(() => undefined)
-          let keys: Record<string, unknown>
-          try {
-            keys = ompPresetOverlay(preset, global, await read(`${cwd}/.omp/config.yml`))
-          } catch (error) {
-            throw new ActionError(
-              error instanceof Error ? error.message : "no such omp model preset",
-            )
+            try {
+              keys = {
+                ...keys,
+                ...ompPresetOverlay(preset, global, await read(`${cwd}/.omp/config.yml`)),
+              }
+            } catch (error) {
+              throw new ActionError(
+                error instanceof Error ? error.message : "no such omp model preset",
+              )
+            }
+            what.push(`model preset ${preset}`)
           }
-          if (args.planMode) keys = { ...keys, plan: { enabled: true, defaultOnStartup: true } }
-          return writeOmpOverlay(
-            ompOverlayText(keys, `model preset ${preset}${args.planMode ? ", plan mode" : ""}`),
-            machine,
-          )
+          if (args.planMode) {
+            keys = { ...keys, plan: { enabled: true, defaultOnStartup: true } }
+            what.push("plan mode")
+          }
+          if (what.length === 0) return undefined
+          return writeOmpOverlay(ompOverlayText(keys, what.join(", ")), machine)
         }
         // The files it was handed, named after the prompt as today's lasso does.
         const told =

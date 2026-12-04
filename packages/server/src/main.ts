@@ -626,6 +626,8 @@ const deps: ApiDeps = {
   runProgram,
   // Claude Code's own folder here: its theme follows lasso's (claude-theme.ts).
   claudeHome: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+  // omp's agent folder here: its theme follows lasso's too (omp-theme.ts).
+  ompHome: process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"),
   agentMod: async () => {
     // Installed as a plugin, Claude Code loads it itself: no second copy.
     if (await modPlugin.installed()) return null

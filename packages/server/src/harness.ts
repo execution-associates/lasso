@@ -265,13 +265,6 @@ export const ompPresetOverlay = (
 export const ompOverlayText = (keys: Yaml, what: string): string =>
   `# lasso's omp overlay for this run: ${what}.\n${JSON.stringify(keys, null, 2)}\n`
 
-/** The plan-mode overlay: omp has no flag for it, so `--config` merges this over the user's config for one run. */
-export const ompPlanOverlay = `# lasso's omp overlay: start this session in plan mode (enabled gates defaultOnStartup).
-plan:
-  enabled: true
-  defaultOnStartup: true
-`
-
 /**
  * What an agent with no mod is told about asking the person: the command
  * (`scripts/lasso-ask`, on its PATH where lasso is installed) and how the

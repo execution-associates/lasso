@@ -29,6 +29,7 @@ import {
 import { dirname, join } from "node:path"
 import { builtInThemeFiles, claudeColoursOf, type ThemeFile } from "@lasso/protocol"
 import { promptBorders } from "./harness.ts"
+import type { OmpTheme } from "./omp-theme.ts"
 
 export type Scheme = "light" | "dark"
 export type ClaudeThemeChoice = "follow" | "launch"
@@ -71,6 +72,8 @@ export interface ClaudeThemeDeps {
   readonly writeOn: (machine: string, body: string) => Promise<void>
   /** The person's own themes by id (themes.ts); the built-ins need none. */
   readonly themes?: { readonly get: (id: string) => ThemeFile | undefined }
+  /** omp's theme, which follows the same scheme and lasso theme (omp-theme.ts). */
+  readonly omp?: OmpTheme | undefined
   readonly log?: (line: string) => void
 }
 
