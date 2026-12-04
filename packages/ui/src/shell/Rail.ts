@@ -1103,7 +1103,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
       // At the foot: search, the Inbox, then a new agent.
       h.button
         .class(
-          "strip-jump grid size-control cursor-pointer place-items-center border border-faint text-muted hover:border-accent hover:text-accent",
+          "strip-jump grid size-control cursor-pointer place-items-center rounded-control border border-faint text-muted hover:border-accent hover:text-accent",
         )
         .attr("type", "button")
         .attr("aria-label", "Jump to · ⌘K")
