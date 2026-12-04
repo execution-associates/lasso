@@ -241,7 +241,7 @@ describe("ThreadPane", () => {
   )
 
   it.effect(
-    "Enter is a new line and ⌘+Enter sends; the bot writes Markdown, the person plain text",
+    "Shift+Enter is a new line and Enter sends; the bot writes Markdown, the person plain text",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ThreadPane, {
@@ -259,7 +259,7 @@ describe("ThreadPane", () => {
           ]),
         )
           .expect(HtmlLocator.role("log"))
-          .toHaveText(/You.*answered.*Hi \*\*there\*\*.*stub.*update.*Working on it.*It is done\./s)
+          .toHaveText(/^Hi \*\*there\*\*.*stub.*update.*Working on it.*It is done\./s)
           .expect(Locator.tag("strong"))
           .toHaveText("done")
           // The thread's ask sits in the conversation, after its messages, as its card.
@@ -269,12 +269,10 @@ describe("ThreadPane", () => {
           .expectExact(RememberDraft)
         assert.deepStrictEqual(s.pending[0]?.command.args, { thread: "t_main", text: "one" })
         s.resolve(RememberDraft, Component.noop)
-        // Enter and Shift+Enter are new lines; ⌘/Ctrl+Enter sends (domain/sendKey.ts's default).
+        // Shift+Enter is a new line; Enter sends (domain/sendKey.ts's default).
         s.keydown(box, "Enter", { shift: true }).expectIgnored()
         assert.isFalse(s.defaultPrevented)
-        s.keydown(box, "Enter").expectIgnored()
-        assert.isFalse(s.defaultPrevented)
-        s.keydown(box, "Enter", { meta: true })
+        s.keydown(box, "Enter")
         assert.isTrue(s.defaultPrevented)
         s.resolve(RememberDraft, Component.noop)
           .expect(box)

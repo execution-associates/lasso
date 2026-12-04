@@ -3497,7 +3497,7 @@ export const App = Html.component({
         const { send: _was, ...rest } = model.appearance
         return restyle({
           ...model,
-          appearance: message.send === "enter" ? { ...rest, send: "enter" } : rest,
+          appearance: message.send === "mod-enter" ? { ...rest, send: "mod-enter" } : rest,
         })
       }
       case "PickedClaudeTheme": {
@@ -4025,9 +4025,7 @@ export const App = Html.component({
     // Files agents ask to show (open_file).
     Subscription.make("open-file", "live", () => openFileAsks),
     Subscription.make("themes", "live", () => themeChanges),
-    Subscription.make("send-key", model.appearance.send ?? "mod-enter", (send) =>
-      keepSendKey(send),
-    ),
+    Subscription.make("send-key", model.appearance.send ?? "enter", (send) => keepSendKey(send)),
     // A close or park still waiting for its Undo is sent if the page goes first.
     Subscription.make("held", JSON.stringify(model.held), () => keepHeld(model.held)),
     // Every agent's and bot's claude.ai link, read at once from the start and every

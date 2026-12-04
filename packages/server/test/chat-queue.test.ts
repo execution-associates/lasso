@@ -3,14 +3,19 @@ import { expect, test } from "bun:test"
 import { ChatQueue, QueueDelivery, queuedText } from "../src/chat-queue.ts"
 import { openStore } from "../src/store.ts"
 
-const terminal = (address: string, state: string | null, live = true): Terminal => ({
+const terminal = (
+  address: string,
+  state: string | null,
+  live = true,
+  msg: string | null = null,
+): Terminal => ({
   address,
   name: null,
   title: address,
   cwd: null,
   program: "claude",
   live,
-  status: state === null ? null : { state, kind: null, msg: null },
+  status: state === null ? null : { state, kind: null, msg },
   statusMs: null,
   turn: 0,
   labels: {},
@@ -99,4 +104,21 @@ test("a send that fails puts the messages back and waits before trying again", a
   delivery.fleetChanged([terminal("t1", "idle")])
   await Promise.resolve()
   expect(sent).toEqual(["hello"])
+})
+
+test("a turn that ended with only a backgrounded shell left gets its queue", async () => {
+  const queue = new ChatQueue(openStore(":memory:"))
+  const sent: Array<[string, string]> = []
+  const delivery = new QueueDelivery(queue, async (address, text) => {
+    sent.push([address, text])
+  })
+  queue.add("t1", "while the dev server runs")
+  queue.add("t2", "mid-turn")
+  delivery.fleetChanged([
+    terminal("t1", "working", true, "1 shell still running"),
+    terminal("t2", "working", true, "Running 2 shells still running"),
+  ])
+  await Promise.resolve()
+  expect(sent).toEqual([["t1", "while the dev server runs"]])
+  expect(Object.keys(queue.all())).toEqual(["t2"])
 })
