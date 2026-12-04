@@ -19,7 +19,7 @@ import { Icon } from "../icons.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Button, HeaderMenuButton, RemoteLink } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
-import { ModeMenu } from "../ui/ModeMenu.ts"
+import { Segmented } from "../ui/Segmented.ts"
 import { agentOverflow } from "../shell/header.ts"
 import { Counts, DiffTable } from "./Chat.ts"
 import { ModPanes } from "./ModPanes.ts"
@@ -259,20 +259,14 @@ export const AgentView = (
         // A phone has the Chat only, so nothing to choose.
         !model.narrow &&
           hasClaudeSession(terminal) &&
-          ModeMenu(h, {
-            key: `mode-${id}`,
-            props: {
-              label: "Show",
-              current: viewOf(model, terminal),
-              items: [
-                { value: "chat", label: "Chat" },
-                { value: "terminal", label: "Terminal" },
-              ],
-            },
-            onEmit: {
-              Chose: ({ value }) =>
-                AppMessage.ToggledAgentView({ id, view: value === "chat" ? "chat" : "terminal" }),
-            },
+          Segmented(h, {
+            label: "Show",
+            hook: "mode-toggle",
+            items: (["chat", "terminal"] as const).map((view) => ({
+              label: view === "chat" ? "Chat" : "Terminal",
+              on: viewOf(model, terminal) === view,
+              message: AppMessage.ToggledAgentView({ id, view }),
+            })),
           }),
         !model.narrow &&
           !folded.includes("split") &&
