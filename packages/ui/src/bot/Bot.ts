@@ -19,7 +19,7 @@ import {
 import { Tag } from "../ui/Badge.ts"
 import { Button, ButtonLink, HeaderMenuButton, RemoteLink } from "../ui/Button.ts"
 import { HeaderBar } from "../ui/HeaderBar.ts"
-import { ModeMenu } from "../ui/ModeMenu.ts"
+import { Segmented } from "../ui/Segmented.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
 import { emptyClass, errorClass } from "./parts.ts"
 import { BotSettings } from "./Settings.ts"
@@ -203,7 +203,7 @@ const tabNames: Readonly<Record<BotTab, string>> = {
   terminal: "Terminal",
   setup: "Settings",
 }
-/** The bot's views in its dropdown: its chat and its terminal. Settings is the gear beside it. */
+/** The bot's views in its toggle group: its chat and its terminal. Settings is the gear beside it. */
 const tabs: ReadonlyArray<BotTab> = ["threads", "terminal"]
 
 /**
@@ -552,16 +552,14 @@ export const BotPage = Html.component({
           // One group: the views (Chat or Terminal, and the gear for Settings) never fold;
           // the actions fold into the ⋯ at its end, least used first, when they do not fit.
           !narrow &&
-            ModeMenu(h, {
-              key: "mode",
-              props: {
-                label: name,
-                current: tab === "terminal" ? "terminal" : "threads",
-                items: tabs.map((one) => ({ value: one, label: tabNames[one] })),
-              },
-              onEmit: {
-                Chose: ({ value }) => BotPageMessage.ChoseTab({ tab: value }),
-              },
+            Segmented(h, {
+              label: name,
+              hook: "mode-toggle",
+              items: tabs.map((one) => ({
+                label: tabNames[one],
+                on: one === (tab === "terminal" ? "terminal" : "threads"),
+                message: BotPageMessage.ChoseTab({ tab: one }),
+              })),
             }),
           // The sidebar's toggle is the footer's; a phone, with no footer toggle, keeps one here.
           narrow &&
