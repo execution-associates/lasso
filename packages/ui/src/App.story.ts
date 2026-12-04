@@ -42,7 +42,7 @@ import {
   InterruptTerminal,
 } from "./commands.ts"
 import { blocked, bot, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
-import { type Fleet, waiting } from "./domain/fleet.ts"
+import { type Fleet, needsCount, waiting } from "./domain/fleet.ts"
 import { ask } from "./domain/chat.fixtures.ts"
 import { AppMessage } from "./messages.ts"
 import { SaveDraft } from "./now/Creator.ts"
@@ -158,6 +158,22 @@ describe("the app", () => {
       // Chat answered, so its threads are read too.
       s.resolve(LoadThreads, Component.noop)
       s.expectNone()
+    }),
+  )
+
+  it.effect("filtering the Inbox by a label leaves the rail's count at the total", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(
+        AppMessage.LoadedAsks({
+          asks: [ask("a1", 0, { labels: ["pr-84"] }), ask("a2", 0), ask("a3", 0)],
+          now: 0,
+        }),
+      )
+      s.resolve(LoadThreads, Component.noop)
+      s.send(AppMessage.FilteredInbox({ label: "pr-84", asker: null }))
+      assert.strictEqual(waiting(shownWorld(s.model)).length, 1)
+      assert.strictEqual(needsCount(shownWorld(s.model)), 3)
     }),
   )
 
