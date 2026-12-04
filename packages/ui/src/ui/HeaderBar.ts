@@ -60,7 +60,7 @@ export const HeaderBar = <M>(
     .class(
       "bar",
       options.hook ?? false,
-      "@container/bar sticky top-0 z-10 flex h-bar min-w-0 flex-none items-center gap-3 border-b border-line bg-plate pl-4 pr-3 max-md:pl-3",
+      "@container/bar sticky top-0 z-10 flex h-bar min-w-0 flex-none items-center gap-3 border-b border-line bg-plate-deep pl-4 pr-3 max-md:pl-3",
     )
     .children(
       options.back
@@ -154,5 +154,5 @@ export const FocusAndSelect = Mount.makeStream("FocusAndSelect", {}, (node: HTML
 
 /** A header band's plain class list, for headers that are not a view's (Now's sentence). */
 export const headerBandClass = cx(
-  "sticky top-0 z-10 flex min-w-0 items-center gap-3 border-b border-line bg-plate",
+  "sticky top-0 z-10 flex min-w-0 items-center gap-3 border-b border-line bg-plate-deep",
 )

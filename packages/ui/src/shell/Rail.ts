@@ -760,7 +760,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     const plate = atFoot ? h.section.ref(doneSection) : h.section
     return plate
       .class(
-        "rail-section border-t border-line bg-plate-deep pt-1",
+        "rail-section bg-plate-deep pt-1",
         folded && atFoot ? "pb-0" : "pb-2",
         atFoot && "mt-auto",
       )
@@ -768,9 +768,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       .children(head, folded ? false : body)
   }
   return h.nav
-    .class(
-      "rail ground flex h-full w-rail flex-none flex-col border-r border-line bg-plate-deep max-md:hidden",
-    )
+    .class("rail ground flex h-full w-rail flex-none flex-col bg-plate-deep max-md:hidden")
     .attr("aria-label", "Lasso")
     .children(
       h.div
@@ -839,7 +837,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         ),
       // The jump field, just above the foot.
       h.div
-        .class("rail-jump flex flex-none flex-col border-t border-line bg-plate-deep py-2")
+        .class("rail-jump flex flex-none flex-col bg-plate-deep py-2")
         .children(
           h.button
             .class(
@@ -851,9 +849,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             .children(h.span.children("Jump to"), h.kbd.children("⌘K")),
         ),
       h.div
-        .class(
-          "rail-foot flex h-footer flex-none items-center gap-2 border-t border-line bg-plate-deep px-2",
-        )
+        .class("rail-foot flex h-footer flex-none items-center gap-2 bg-plate-deep px-2")
         .children(
           // The rail's fold, first in its foot; folded, it is the strip's last icon.
           RailToggle(h, true),
@@ -1021,7 +1017,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
   const pinned = pinnedOf(model.world, model.pins)
   return h.nav
     .class(
-      "rail-strip ground flex h-full flex-none flex-col items-center gap-2 border-r border-line bg-plate-deep p-2 max-md:hidden",
+      "rail-strip ground flex h-full flex-none flex-col items-center gap-2 bg-plate-deep p-2 max-md:hidden",
     )
     .attr("aria-label", "Lasso")
     .children(
@@ -1029,7 +1025,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
       pinned.length > 0 &&
         h.div
           .class(
-            "strip-pins flex min-h-0 flex-col items-center gap-1 overflow-y-auto overflow-x-hidden border-t border-line pt-2",
+            "strip-pins flex min-h-0 flex-col items-center gap-1 overflow-y-auto overflow-x-hidden pt-2",
           )
           .attr("aria-label", "Pinned")
           .children(...pinned.map((one) => StripPin(h, model, one, place))),
