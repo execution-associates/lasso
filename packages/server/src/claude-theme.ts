@@ -137,6 +137,14 @@ export class ClaudeTheme {
   /** Brings this machine (and every machine written on) in line with the choice and scheme. */
   async sync(): Promise<void> {
     try {
+      const scheme = this.scheme()
+      await this.deps.omp?.sync(scheme, this.themeOn(scheme))
+    } catch (error) {
+      this.deps.log?.(
+        `omp theme: ${error instanceof Error ? error.message : "could not be written"}`,
+      )
+    }
+    try {
       if (this.choice() === "follow") {
         this.writeLocal()
         this.setGlobal(true)
