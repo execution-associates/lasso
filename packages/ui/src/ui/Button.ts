@@ -106,3 +106,14 @@ export const RemoteLink = <M>(h: Html.H<M>, url: string) =>
     .attr("aria-label", "Open in claude.ai")
     .attr("title", "Open in claude.ai")
     .children(Icon(h, "external"))
+
+/** An agent's or a bot's header menu: a boxed icon button that opens the menu at itself. */
+export const HeaderMenuButton = <M>(
+  h: Html.H<M>,
+  label: string,
+  open: (x: number, y: number) => M,
+) =>
+  Button(h, { kind: "icon", icon: "menu", hook: "more header-menu", ariaLabel: label })
+    .attr("aria-haspopup", "menu")
+    .attr("title", "Actions")
+    .on("click", ({ x, y }) => open(x, y))

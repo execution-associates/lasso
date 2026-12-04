@@ -1,50 +1,32 @@
-// A header's buttons as one group: what fits stays a button, the rest folds into
-// the ⋯ at its end, least used first. The rail's width and the window's decide
-// it, so the buttons drawn and the ⋯'s items are cut from one list and never
-// show one thing twice. The views (the dropdown, a bot's Settings) never fold.
+// An agent's or a bot's header shows its view (Chat or Terminal) and one menu
+// button; every other action is an item of that menu. The buttons drawn and
+// the menu's items are cut from one list, so nothing shows twice.
 import type { Terminal } from "@lasso/protocol"
 import { parentOf, parkable, terminalOfBot } from "../domain/fleet.ts"
 import type { AppModel } from "../model.ts"
 
-/**
- * How much of a header's button group fits: all of it, the less used actions
- * folded, or only the views (a phone). The rail's width and the window's say
- * it, so the buttons and the ⋯ that takes what they leave agree.
- */
-export type HeaderTier = "wide" | "medium" | "narrow"
+/** An agent header's actions in its menu, in the menu's order. */
+export const agentOverflow = (model: AppModel, terminal: Terminal): ReadonlyArray<string> => [
+  // A phone has no terminal, so nothing to split beside.
+  ...(parentOf(terminal) === undefined && !model.narrow ? ["split"] : []),
+  ...(typeof model.remote[terminal.address] === "string" ? ["remote"] : []),
+  ...(parkable(terminal) ? ["park"] : []),
+  "close",
+]
 
-export const headerTier = (model: AppModel): HeaderTier =>
-  model.narrow ? "narrow" : model.atLeast1248 || !model.railOpen ? "wide" : "medium"
-
-/** An agent header's buttons that fold into its ⋯ at this tier, least used first. */
-export const agentOverflow = (model: AppModel, terminal: Terminal): ReadonlyArray<string> => {
-  const order = [
-    ...(typeof model.remote[terminal.address] === "string" ? ["remote"] : []),
-    // A phone has no terminal, so nothing to split beside.
-    ...(parentOf(terminal) === undefined && !model.narrow ? ["split"] : []),
-    ...(parkable(terminal) ? ["park"] : []),
-    "close",
-  ]
-  // Every action is an icon, so all fit from a tablet up; a phone folds them into the ⋯.
-  const folds = { wide: [], medium: [], narrow: order }
-  return order.filter((one) => (folds[headerTier(model)] as ReadonlyArray<string>).includes(one))
-}
-
-/** A bot header's buttons that fold into its ⋯ at this tier, least used first. */
+/** A bot header's actions in its menu, in the menu's order. */
 export const botOverflow = (model: AppModel, name: string): ReadonlyArray<string> => {
   const terminal = terminalOfBot(model.world.terminals, name)
   const bot = model.world.bots.find((one) => one.name === name)
   const running = bot !== undefined && !bot.held && terminal !== undefined
-  const order = [
+  return [
     // A phone has no terminal, so nothing to split beside.
     ...(running && !model.narrow ? ["split"] : []),
-    ...(running ? ["restart"] : []),
     ...(terminal !== undefined && typeof model.remote[terminal.address] === "string"
       ? ["remote"]
       : []),
+    "settings",
     "run",
+    ...(running ? ["restart"] : []),
   ]
-  // Every action is an icon, so all fit from a tablet up; a phone folds them into the ⋯.
-  const folds = { wide: [], medium: [], narrow: order }
-  return order.filter((one) => (folds[headerTier(model)] as ReadonlyArray<string>).includes(one))
 }

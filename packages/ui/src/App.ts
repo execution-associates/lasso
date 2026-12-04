@@ -600,8 +600,29 @@ const groupOf = (json: string): { name: string; ids: ReadonlyArray<string> } => 
 /** "Open in claude.ai" as a link item, only for a claude.ai address. */
 const claudeLink = (url: string | null | undefined) =>
   typeof url === "string" && url.startsWith("https://claude.ai/")
-    ? [{ id: "remote", label: "Open in claude.ai", danger: false, href: url }]
+    ? [
+        {
+          id: "remote",
+          label: "Open in claude.ai",
+          danger: false,
+          href: url,
+          icon: "external" as const,
+        },
+      ]
     : []
+
+/** A header menu's Split: which way it goes, and how many shells it already has. */
+const splitItem = (model: AppModel, terminal: Terminal): MenuItem => {
+  const chosen = model.splits[idOf(terminal)]?.orientation
+  const beside = chosen === undefined ? model.atLeast1024 : chosen === "beside"
+  const kids = childrenOf(model.world, terminal.address).length
+  return {
+    id: "split",
+    label: kids > 0 ? `Split (${kids} open)` : beside ? "Split right" : "Split down",
+    danger: false,
+    icon: beside ? "beside" : "below",
+  }
+}
 
 const menuItemsOf = (
   model: AppModel,
@@ -698,14 +719,22 @@ const menuItemsOf = (
             ? [{ id: "unpin", label: "Unpin", danger: false }]
             : [{ id: "pin", label: "Pin", danger: false }]),
         ...(onPage
-          ? agentOverflow(model, terminal).flatMap((one) =>
+          ? agentOverflow(model, terminal).flatMap((one): ReadonlyArray<MenuItem> =>
               one === "remote"
                 ? claudeLink(model.remote[terminal.address])
                 : one === "park"
-                  ? [{ id: "park", label: "Archive", danger: false, apart: true }]
+                  ? [{ id: "park", label: "Archive", danger: false, apart: true, icon: "park" }]
                   : one === "close"
-                    ? [{ id: "close", label: endLabel(terminal), danger: true }]
-                    : [{ id: "split", label: "Split", danger: false }],
+                    ? [
+                        {
+                          id: "close",
+                          label: endLabel(terminal),
+                          danger: true,
+                          apart: !parkable(terminal),
+                          icon: "close-agent",
+                        },
+                      ]
+                    : [splitItem(model, terminal)],
             )
           : []),
         // A row's right click renames, parks and closes; the header has these as
@@ -788,16 +817,24 @@ const menuItemsOf = (
   return {
     label: bot.name,
     items: onPage
-      ? [
-          ...(held.includes("remote")
-            ? (() => {
-                const terminal = terminalOfBot(model.world.terminals, bot.name)
-                const url = terminal ? model.remote[terminal.address] : undefined
-                return claudeLink(url)
-              })()
-            : []),
-          ...actions.filter((one) => held.includes(one.id === "restart" ? "restart" : "run")),
-        ]
+      ? held.flatMap((one): ReadonlyArray<MenuItem> => {
+          const terminal = terminalOfBot(model.world.terminals, bot.name)
+          if (one === "split") return terminal ? [splitItem(model, terminal)] : []
+          if (one === "remote")
+            return claudeLink(terminal ? model.remote[terminal.address] : undefined)
+          if (one === "settings")
+            return [{ id: "nav:setup", label: "Settings", danger: false, icon: "gear" }]
+          const action = actions.find((item) => (item.id === "restart" ? "restart" : "run") === one)
+          return action
+            ? [
+                {
+                  ...action,
+                  icon: action.id as "start" | "stop" | "restart",
+                  apart: action.id !== "restart",
+                },
+              ]
+            : []
+        })
       : [
           { id: "nav:threads", label: "Open", danger: false },
           model.pins.includes(botPin(bot.name))
@@ -1669,6 +1706,10 @@ export const App = Html.component({
         }
         // A link item: its anchor opened the page; the menu only closes.
         if (message.id === "remote") return $.set(model)
+        if (message.id === "split") {
+          const terminal = terminalOfBot(world.terminals, id)
+          return terminal ? split(idOf(terminal)) : $.set(model)
+        }
         switch (message.id) {
           case "open":
             return $.set(model).run(go(botRoute(id)))
