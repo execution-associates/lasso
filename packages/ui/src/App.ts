@@ -617,12 +617,19 @@ const splitItem = (model: AppModel, terminal: Terminal): MenuItem => {
   const chosen = model.splits[idOf(terminal)]?.orientation
   const beside = chosen === undefined ? model.atLeast1024 : chosen === "beside"
   const kids = childrenOf(model.world, terminal.address).length
+  const open = kids > 0 ? ` · ${kids} open` : ""
   return {
-    id: "split",
-    label: kids > 0 ? `Split · ${kids} open` : "Split",
+    id: beside ? "split:beside" : "split:below",
+    label: `${beside ? "Split right" : "Split down"}${open}`,
     danger: false,
     icon: beside ? "beside" : "below",
-    more: `split:${idOf(terminal)}`,
+    // Its right click turns it the other way.
+    alt: {
+      id: beside ? "split:below" : "split:beside",
+      label: `${beside ? "Split down" : "Split right"}${open}`,
+      danger: false,
+      icon: beside ? "below" : "beside",
+    },
   }
 }
 
@@ -733,7 +740,12 @@ const menuItemsOf = (
                         apart: true,
                         icon: "park",
                         // Delete, which keeps nothing to resume, is its right click.
-                        more: `park:${id}`,
+                        alt: {
+                          id: "close",
+                          label: endLabel(terminal),
+                          danger: true,
+                          icon: "close-agent",
+                        },
                       },
                     ]
                   : one === "close"
@@ -1599,6 +1611,20 @@ export const App = Html.component({
           menu: { target: message.target, x: message.x, y: message.y, n: model.menus + 1 },
           menus: model.menus + 1,
         })
+      case "SwappedMenuItem": {
+        const menu = model.menu
+        if (menu?.n !== message.n) return model
+        const swapped = menu.swapped ?? []
+        return $.set({
+          ...model,
+          menu: {
+            ...menu,
+            swapped: swapped.includes(message.id)
+              ? swapped.filter((one) => one !== message.id)
+              : [...swapped, message.id],
+          },
+        })
+      }
       case "DismissedMenu":
         return model.menu?.n === message.n ? $.set({ ...model, menu: null }) : model
       case "ChoseMenu": {
@@ -1661,6 +1687,9 @@ export const App = Html.component({
             }
             case "split":
               return split(id)
+            case "split:beside":
+            case "split:below":
+              return splitTo(id, message.id === "split:beside" ? "beside" : "below")
             case "pin":
             case "unpin": {
               const terminal = agentById(world, id)
@@ -1723,9 +1752,11 @@ export const App = Html.component({
         }
         // A link item: its anchor opened the page; the menu only closes.
         if (message.id === "remote") return $.set(model)
-        if (message.id === "split") {
+        if (message.id === "split:beside" || message.id === "split:below") {
           const terminal = terminalOfBot(world.terminals, id)
-          return terminal ? split(idOf(terminal)) : $.set(model)
+          return terminal
+            ? splitTo(idOf(terminal), message.id === "split:beside" ? "beside" : "below")
+            : $.set(model)
         }
         switch (message.id) {
           case "open":
@@ -4566,7 +4597,8 @@ export const App = Html.component({
             items: menuFor.items,
             onChose: (id) => AppMessage.ChoseMenu({ target: menu.target, id }),
             onDismissed: AppMessage.DismissedMenu({ n: menu.n }),
-            onMore: (target, x, y) => AppMessage.OpenedMenu({ target, x, y }),
+            swapped: menu.swapped ?? [],
+            onSwap: (id) => AppMessage.SwappedMenuItem({ n: menu.n, id }),
           }),
         Help(h, model.help, model.helpQuery),
         Inbox(h, model),

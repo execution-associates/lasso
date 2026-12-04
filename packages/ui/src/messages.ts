@@ -43,6 +43,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedMenu: { target: Schema.String, x: Schema.Number, y: Schema.Number },
   ChoseMenu: { target: Schema.String, id: Schema.String },
   DismissedMenu: { n: Schema.Number },
+  /** A right click on a menu item that has an alt: it turns into that, the menu staying open. */
+  SwappedMenuItem: { n: Schema.Number, id: Schema.String },
   ConfirmedClose: { id: Schema.String },
   ConfirmedCloseOnly: { id: Schema.String },
   CancelledConfirm: {},
