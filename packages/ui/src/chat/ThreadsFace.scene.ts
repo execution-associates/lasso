@@ -2,15 +2,12 @@ import { Router } from "@effect/ui"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
-import { Menu, MenuEvents } from "@effect/ui-kit"
 import { Effect } from "effect"
-import { ask, at, epoch, thread } from "../domain/chat.fixtures.ts"
+import { ask, at, thread } from "../domain/chat.fixtures.ts"
 import type { Thread } from "../domain/chat.ts"
-import { AppRoute } from "../routes.ts"
 import { ThreadPane, ThreadPaneEvents } from "./ThreadPane.ts"
 import {
   ArchiveThread,
-  CreateThread,
   ListThreads,
   NameThread,
   RenameThread,
@@ -26,12 +23,10 @@ const props = {
   threadsOpen: false,
   width: 380,
   dragging: false,
-  tab: "threads" as const,
   folder: "/home/you/bots/eba",
   machine: null,
   file: null,
   running: true,
-  now: epoch + 3 * 3600_000,
 }
 
 const threads: ReadonlyArray<Thread> = [
@@ -42,10 +37,10 @@ const threads: ReadonlyArray<Thread> = [
 
 const listed = ThreadsFaceMessage.SucceededListThreads({ threads })
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
-const list = HtmlLocator.role("complementary", { name: "stub's threads" })
+const sidebar = HtmlLocator.role("complementary", { name: "stub's files" })
 
 describe("ThreadsFace", () => {
-  it.effect("opens on the bot's session with no asks drawn; the list holds only threads", () =>
+  it.effect("opens on the bot's session with no asks drawn; the sidebar holds only its Files", () =>
     Effect.gen(function* () {
       const asking = ask("a1", 5, { thread_id: "t_main", question: "Pay the $42.18 invoice?" })
       const s = yield* HtmlScene.make(
@@ -58,10 +53,14 @@ describe("ThreadsFace", () => {
       s.resolve(ListThreads, listed)
         .expect(HtmlLocator.role("region", { name: "stub's session" }))
         .toHaveText(/The session transcript/)
-        .expect(list)
-        .toHaveText(/Cloudflare invoice/)
-        // A session is not a thread: the list holds only threads.
-        .expect(HtmlLocator.role("link", { name: /Main|Session/ }))
+        // Its threads are the rail's: the sidebar is Files alone.
+        .expect(sidebar)
+        .toExist()
+        .expect(HtmlLocator.role("tab", { name: "Files" }))
+        .toHaveAttribute("aria-selected", "true")
+        .expect(HtmlLocator.role("tab", { name: "Threads" }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("link", { name: /Cloudflare invoice/ }))
         .toBeAbsent()
         // Its asks are the Inbox's, as an agent's are: neither the session nor the sidebar draws them.
         .expect(Locator.text("Pay the $42.18 invoice?"))
@@ -76,8 +75,6 @@ describe("ThreadsFace", () => {
       s.resolve(ListThreads, listed)
         .expect(HtmlLocator.role("region", { name: "Cloudflare invoice" }))
         .toExist()
-        .expect(HtmlLocator.role("link", { name: /Cloudflare invoice/ }))
-        .toHaveAttribute("aria-current", "page")
       s.childEmit(ThreadPane, "t_bills", ThreadPaneEvents.SettledAsk({ ask: asking })).emitted(
         ThreadsFaceEvents.SettledAsk({ ask: asking }),
       )
@@ -85,10 +82,9 @@ describe("ThreadsFace", () => {
   )
 
   it.effect(
-    "in the Terminal view the sidebar docks beside the terminal, and a thread picked is its chat",
+    "in the Terminal view the Files dock beside the terminal; a thread route is the chat",
     () =>
       Effect.gen(function* () {
-        const sidebar = HtmlLocator.role("complementary", { name: "stub's threads" })
         const s = yield* HtmlScene.make(
           ThreadsFace,
           { ...props, view: "terminal" as const, threadsOpen: true },
@@ -107,20 +103,13 @@ describe("ThreadsFace", () => {
           .toBeAbsent()
           .expect(sidebar)
           .toExist()
-          .expect(HtmlLocator.role("tab", { name: "Threads" }))
-          .toHaveAttribute("aria-selected", "true")
-          // A thread is a link to its route, which is the Chat view at that thread.
-          .expect(HtmlLocator.role("link", { name: /Cloudflare invoice/ }))
-          .toHaveAttribute("href", "/bot/stub/threads/t_bills")
-          .expect(HtmlLocator.role("link", { name: /Cloudflare invoice/ }))
-          .toHaveAttribute("aria-current", false)
           .click(button("Close the sidebar"))
           .emitted(ThreadsFaceEvents.ToggledThreads())
         // Closed as the shell keeps it: hidden (still mounted), the terminal has the width.
         s.props({ ...props, view: "terminal", threadsOpen: false })
           .expect(sidebar)
           .toHaveAttribute("class", /\bhidden\b/)
-        // That route: the same face shows the thread, the sidebar open beside it, the list not read again.
+        // A thread's route: the same face shows the thread, the list not read again.
         s.props({ ...props, view: "chat", thread: "t_bills", threadsOpen: true })
           .expect(HtmlLocator.role("region", { name: "Cloudflare invoice" }))
           .toExist()
@@ -128,81 +117,17 @@ describe("ThreadsFace", () => {
           .toBeAbsent()
           .expect(sidebar)
           .toExist()
-          .expect(HtmlLocator.role("link", { name: /Cloudflare invoice/ }))
-          .toHaveAttribute("aria-current", "page")
-        assert.deepStrictEqual(s.pending, [])
       }),
   )
 
-  it.effect("a newer message on the stream shows as the row's last line", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ThreadsFace, { ...props, thread: "t_bills" })
-      s.resolve(ListThreads, listed)
-        .subscription(
-          'chat:"live"',
-          ThreadsFaceMessage.ArrivedMessage({
-            thread: "t_bills",
-            at: epoch + 3 * 3600_000,
-            text: "It is **paid**.",
-          }),
-        )
-        .expect(list)
-        .toHaveText(/Cloudflare invoice.*now.*It is paid\./s)
-    }),
-  )
-
-  it.effect("New thread opens one at once and goes to it", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ThreadsFace, props)
-      s.resolve(ListThreads, listed).click(button("New thread")).expectExact(CreateThread)
-      assert.deepStrictEqual(s.pending[0]?.command.args, { bot: "stub" })
-      s.resolve(
-        CreateThread,
-        ThreadsFaceMessage.SucceededCreateThread({
-          thread: thread("t_new", { title: "New thread" }),
-        }),
-      ).expectExact(Router.Push)
-      assert.strictEqual(
-        AppRoute.print((s.pending[0]!.command.args as { route: AppRoute }).route),
-        "/bot/stub/threads/t_new",
-      )
-      s.resolve(Router.Push, "navigated")
-    }),
-  )
-
-  it.effect("the panel's Close asks the shell to toggle it", () =>
+  it.effect("the sidebar's edge nudged goes to the shell to keep", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true })
       s.resolve(ListThreads, listed)
-        .click(button("Close the sidebar"))
-        .emitted(ThreadsFaceEvents.ToggledThreads())
+      s.fire(HtmlLocator.role("separator", { name: "Resize the sidebar" }), "keydown", {
+        key: "ArrowLeft",
+      }).emitted(ThreadsFaceEvents.SidebarOp({ op: "nudge", tab: null, value: 24 }))
     }),
-  )
-
-  it.effect(
-    "the sidebar's tabs are Threads and Files; a tab picked or the edge nudged goes to the shell to keep",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true })
-        s.resolve(ListThreads, listed)
-        s.expect(HtmlLocator.role("tab", { name: "Threads" })).toHaveAttribute(
-          "aria-selected",
-          "true",
-        )
-        s.click(HtmlLocator.role("tab", { name: "Files" })).emitted(
-          ThreadsFaceEvents.SidebarOp({ op: "tab", tab: "files", value: 0 }),
-        )
-        s.fire(HtmlLocator.role("separator", { name: "Resize the sidebar" }), "keydown", {
-          key: "ArrowLeft",
-        }).emitted(ThreadsFaceEvents.SidebarOp({ op: "nudge", tab: null, value: 24 }))
-        // On the Files tab the threads list gives way to the bot's folder.
-        s.props({ ...props, threadsOpen: true, tab: "files" })
-        s.expect(button("New thread")).toBeAbsent()
-        s.expect(HtmlLocator.role("tab", { name: "Files" })).toHaveAttribute(
-          "aria-selected",
-          "true",
-        )
-      }),
   )
 
   it.effect("a thread other than the main one can be renamed and archived", () =>
@@ -228,14 +153,12 @@ describe("ThreadsFace", () => {
   )
 
   it.effect(
-    "a thread's right click renames it in its row, where an AI button has the naming model name it",
+    "a thread's Rename edits its title over it, where an AI button has the model name it",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true })
-        const row = HtmlLocator.role("link", { name: /Cloudflare invoice/ })
-        s.resolve(ListThreads, listed).fire(row, "contextmenu", { clientX: 40, clientY: 80 })
-        // Rename…: the row becomes its title's field; Enter saves.
-        s.childEmit(Menu, "thread-menu-1", MenuEvents.Picked({ value: "rename" }))
+        const s = yield* HtmlScene.make(ThreadsFace, { ...props, thread: "t_bills" })
+        const title = HtmlLocator.role("heading", { name: /Cloudflare/ })
+        s.resolve(ListThreads, listed).click(button("Rename Cloudflare invoice"))
         const field = HtmlLocator.role("textbox", { name: "New title for Cloudflare invoice" })
         s.type(field, "Invoices").fire(HtmlLocator.role("form"), "submit").expectExact(RenameThread)
         assert.deepStrictEqual(s.pending[0]?.command.args, { id: "t_bills", title: "Invoices" })
@@ -247,40 +170,20 @@ describe("ThreadsFace", () => {
         )
           .expect(field)
           .toBeAbsent()
-          .expect(list)
-          .toHaveText(/Invoices/)
-        // The rename field's AI button: the row says so while the model is asked, then takes its title.
-        s.fire(HtmlLocator.role("link", { name: /Invoices/ }), "contextmenu", {
-          clientX: 40,
-          clientY: 80,
-        })
-        s.childEmit(Menu, "thread-menu-1", MenuEvents.Picked({ value: "rename" }))
-        s.click(HtmlLocator.role("button", { name: "Name Invoices with AI" })).expectExact(
-          NameThread,
-        )
-        s.expect(list).toHaveText(/Naming…/)
+          .expect(HtmlLocator.role("heading", { name: "Invoices" }))
+          .toExist()
+        s.click(button("Rename Invoices"))
+          .click(HtmlLocator.role("button", { name: "Name Invoices with AI" }))
+          .expectExact(NameThread)
         s.resolve(
           NameThread,
           ThreadsFaceMessage.SucceededNameThread({
             thread: { ...threads[1]!, title: "Cloudflare billing" },
           }),
         )
-          .expect(list)
-          .toHaveText(/Cloudflare billing/)
-          .expect(Locator.text("Naming…"))
-          .toBeAbsent()
+          .expect(title)
+          .toHaveText("Cloudflare billing")
       }),
-  )
-
-  it.effect("a thread's title double-clicked is renamed in place; Escape puts it back", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true })
-      s.resolve(ListThreads, listed).fire(Locator.text("Cloudflare invoice"), "dblclick")
-      const field = HtmlLocator.role("textbox", { name: "New title for Cloudflare invoice" })
-      s.expect(field).toHaveValue("Cloudflare invoice")
-      s.fire(field, "keydown", { key: "Escape" }).expect(field).toBeAbsent()
-      assert.strictEqual(s.pending.length, 0)
-    }),
   )
 
   it.effect("a thread the URL names that is not here says so", () =>

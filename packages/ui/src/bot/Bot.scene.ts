@@ -53,7 +53,6 @@ const props = (fields: Partial<Props> = {}): Props => ({
   threadsOpen: false,
   sidebarWidth: 380,
   sidebarDrag: false,
-  sidebarTab: "threads" as const,
   sidebarFile: null,
   now: epoch,
   profiles: ["fast", "careful"],

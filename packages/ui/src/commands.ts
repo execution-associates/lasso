@@ -200,6 +200,23 @@ export const ChangeThread = Command.make(
     }),
 )
 
+/** Opens a new thread with a bot (its rail row's menu); chat names it from what is said first. */
+export const NewThread = Command.make(
+  "app/NewThread",
+  { args: { bot: Schema.String } },
+  ({ bot }) =>
+    Effect.promise(async () => {
+      const answer = await request("POST", "/api/chat/threads", { bot })
+      if (!answer.ok)
+        return AppMessage.Noticed({ text: `Could not open a thread: ${answer.reason}` })
+      try {
+        return AppMessage.OpenedThread({ thread: decodeThreadAnswer(answer.body).thread })
+      } catch {
+        return AppMessage.Noticed({ text: "lasso's answer made no sense" })
+      }
+    }),
+)
+
 const AppearanceAnswer = Schema.Struct({
   appearance: Appearance,
   /** Theme files (ThemeFile and the file each is in); read one by one, so one bad file costs only itself. */

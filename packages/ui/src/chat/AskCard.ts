@@ -26,6 +26,7 @@ import {
   CardTitle,
   cardClass,
   chipClass,
+  CardCorner,
 } from "../ui/Card.ts"
 import { fieldClass } from "../ui/Field.ts"
 
@@ -309,37 +310,52 @@ export const AskCard = Html.component({
       .class(cardClass(keyed, !linked), compact && "ask-compact")
       .attr("aria-label", `${kindLabel[ask.category]} from ${asker}: ${ask.question}`)
       .children(
-        h.header.class("card-head flex h-6 min-w-0 items-center gap-2").children(
-          Mark(h, "needs-you"),
-          Tag(h, kindLabel[ask.category], { hook: "tag tag-kind", tone: "accent" }),
-          compact
-            ? h.span.class("min-w-0 flex-1")
-            : linked
-              ? h.a
-                  .class(
-                    "card-who group/who flex min-w-0 flex-1 items-baseline gap-2 no-underline whitespace-nowrap",
-                  )
-                  .attr("href", href(askRoute(ask)))
-                  .attr("title", `Open ${asker}'s session`)
-                  .children(
-                    h.span
-                      .class(
-                        "card-who-name truncate-1 text-13 text-ink group-hover/who:text-accent",
-                      )
-                      .children(who),
-                  )
-              : h.span
-                  .class("card-who flex min-w-0 flex-1")
-                  .children(
-                    h.span.class("card-who-name truncate-1 text-13 text-ink").children(who),
-                  ),
-          h.span
-            .class("card-age font-mono text-11 text-muted whitespace-nowrap")
-            .attr("title", ask.deadline === undefined ? "Asked at" : "Asked at, and until")
-            .children(
-              timeOf(ask.created_at),
-              ask.deadline !== undefined && ` · until ${timeOf(ask.deadline)}`,
-            ),
+        h.header.class("card-head flex min-w-0 items-center gap-2").children(
+          // The head's line; then its corner, Dismiss left of the time.
+          h.span.class("card-line flex h-6 min-w-0 flex-1 items-center gap-2").children(
+            Mark(h, "needs-you"),
+            Tag(h, kindLabel[ask.category], { hook: "tag tag-kind", tone: "accent" }),
+            compact
+              ? h.span.class("min-w-0 flex-1")
+              : linked
+                ? h.a
+                    .class(
+                      "card-who group/who flex min-w-0 flex-1 items-baseline gap-2 no-underline whitespace-nowrap",
+                    )
+                    .attr("href", href(askRoute(ask)))
+                    .attr("title", `Open ${asker}'s session`)
+                    .children(
+                      h.span
+                        .class(
+                          "card-who-name truncate-1 text-13 text-ink group-hover/who:text-accent",
+                        )
+                        .children(who),
+                    )
+                : h.span
+                    .class("card-who flex min-w-0 flex-1")
+                    .children(
+                      h.span.class("card-who-name truncate-1 text-13 text-ink").children(who),
+                    ),
+          ),
+          CardCorner(
+            h,
+            h.span
+              .class("card-age font-mono text-11 text-muted whitespace-nowrap")
+              .attr("title", ask.deadline === undefined ? "Asked at" : "Asked at, and until")
+              .children(
+                timeOf(ask.created_at),
+                ask.deadline !== undefined && ` · until ${timeOf(ask.deadline)}`,
+              ),
+            // Dismissed without an answer: left of its time, at the card's top right.
+            Button(h, {
+              kind: "link",
+              label: "Dismiss",
+              hook: "ask-drop text-12",
+              ariaLabel: `Dismiss ${asker}'s question`,
+            })
+              .disabled(model.busy)
+              .on("click", AskCardMessage.ClickedDrop()),
+          ),
         ),
         compact
           ? // The question opens the ask whole, in the Inbox's carousel; Open thread is the way into its thread.
@@ -352,7 +368,9 @@ export const AskCard = Html.component({
               .on("click", AskCardMessage.ClickedQuestion())
               .children(ask.question)
           : CardTitle(h, ask.question),
-        (ask.labels ?? []).length > 0 &&
+        // Its labels filter the Inbox: shown where it is listed, not inside a conversation.
+        linked &&
+          (ask.labels ?? []).length > 0 &&
           h.div
             .class("ask-labels flex min-w-0 flex-wrap items-center gap-1")
             .children(
@@ -457,21 +475,13 @@ export const AskCard = Html.component({
                   pending: model.busy && model.other.trim() !== "",
                 }).disabled(model.busy || model.other.trim() === ""),
               ),
-          Button(h, {
-            kind: "link",
-            label: "Dismiss",
-            hook: "ask-drop ml-auto",
-            ariaLabel: `Dismiss ${asker}'s question`,
-          })
-            .disabled(model.busy)
-            .on("click", AskCardMessage.ClickedDrop()),
           // Talk it over in its own thread, made the first time; not from inside that thread.
           ask.agent === undefined &&
             (h.props.here === undefined || h.props.here !== ask.discussion_thread_id) &&
             Button(h, {
               kind: "link",
               label: "Open thread",
-              hook: "ask-thread",
+              hook: "ask-thread ml-auto",
               ariaLabel: `Open the thread for ${asker}'s question`,
             })
               .disabled(model.busy)

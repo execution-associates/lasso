@@ -4,7 +4,6 @@ import { ChatFont, chatSpec, chatVars, TerminalFont, terminalSpec } from "./doma
 import { PaintChrome } from "./shell/chrome.ts"
 import {
   botPage,
-  botTabOf,
   clampWidth,
   initialSidebar,
   pageOpen,
@@ -72,6 +71,7 @@ import {
   NameTerminal,
   RenameParked,
   ChangeThread,
+  NewThread,
   RenameTerminal,
   ParkTerminal,
   ReadThemeFile,
@@ -222,7 +222,7 @@ import { ParkedView, parkedAddress, parkedTerminal } from "./agent/Parked.ts"
 import { AgentsList, BotsList } from "./shell/Lists.ts"
 import { RowMenu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
-import { pinLink, doneSection, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
+import { botThreadsKey, pinLink, doneSection, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
 import { dragThreshold, dropOf, movedBy } from "./domain/pinOrder.ts"
 import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
@@ -741,7 +741,7 @@ const menuItemsOf = (
     }
   }
   if (kind === "thread") {
-    // Now's thread row: the same menu as the row in its bot's Threads.
+    // A thread's row, in the rail or Now.
     const thread = model.world.threads.find((one) => one.id === id)
     if (!thread) return { label: id, items: [] }
     return {
@@ -800,6 +800,7 @@ const menuItemsOf = (
         ]
       : [
           { id: "nav:threads", label: "Open", danger: false },
+          { id: "new-thread", label: "New thread", danger: false },
           model.pins.includes(botPin(bot.name))
             ? { id: "unpin", label: "Unpin", danger: false }
             : { id: "pin", label: "Pin", danger: false },
@@ -847,7 +848,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   sidebarSaving: false,
   chatAway: {},
   chatImage: null,
-  files: {},
+  diffsOpen: {},
   picks: {},
   answered: {},
   answeredAsks: {},
@@ -1635,7 +1636,7 @@ export const App = Html.component({
           if (message.id === "open") return $.set(model).run(go(threadRoute(thread.bot, thread.id)))
           if (message.id === "rename")
             return $.set({ ...model, renaming: { id: `thread:${thread.id}`, draft: thread.title } })
-          // Archived at once, as in the bot's Threads: it leaves Now's list.
+          // Archived at once: it leaves the rail and Now.
           if (message.id === "archive")
             return $.set(
               withWorld({
@@ -1679,6 +1680,8 @@ export const App = Html.component({
             return bot(id, "start")
           case "restart":
             return bot(id, "restart")
+          case "new-thread":
+            return $.set(model).run(NewThread.make({ bot: id }))
           case "delete":
             return askDelete(id)
           default:
@@ -2017,6 +2020,21 @@ export const App = Html.component({
       case "ChangedAsk": {
         const next = withWorld(asksWith(message.ask, message.now))
         return arrive(next, freshAsks(world.asks, next.world.asks))
+      }
+      case "OpenedThread": {
+        // Its bot's threads unfold in the rail, so the new one shows where it opens.
+        const key = botThreadsKey(message.thread.bot)
+        return $.set({
+          ...withWorld({
+            threads: [
+              ...world.threads.filter((one) => one.id !== message.thread.id),
+              message.thread,
+            ],
+          }),
+          folded: { ...model.folded, [key]: true },
+        })
+          .run(SaveUiState.make({ folded: { [key]: true } }))
+          .run(go(threadRoute(message.thread.bot, message.thread.id)))
       }
       case "ChangedThread":
         return $.set(
@@ -2700,9 +2718,7 @@ export const App = Html.component({
           open: true,
           tab:
             message.kind === "bot"
-              ? tab === "threads"
-                ? ("threads" as const)
-                : ("files" as const)
+              ? ("files" as const)
               : tab === "changes"
                 ? tab
                 : ("files" as const),
@@ -3188,8 +3204,20 @@ export const App = Html.component({
             : updated,
         )
       }
-      case "PickedFile":
-        return $.set({ ...model, files: { ...model.files, [message.id]: message.path } })
+      case "ToggledDiff": {
+        const open = model.diffsOpen[message.id] ?? []
+        return $.set({
+          ...model,
+          diffsOpen: {
+            ...model.diffsOpen,
+            [message.id]: open.includes(message.path)
+              ? open.filter((one) => one !== message.path)
+              : [...open, message.path],
+          },
+        })
+      }
+      case "SetDiffsOpen":
+        return $.set({ ...model, diffsOpen: { ...model.diffsOpen, [message.id]: message.paths } })
       case "ToggledQuiet":
         return $.set({ ...model, quietOpen: !model.quietOpen })
       case "ToggledDoneAll":
@@ -4326,11 +4354,10 @@ export const App = Html.component({
                 const terminal = terminalOfBot(world.terminals, bot.name)
                 return terminal ? (model.remote[terminal.address] ?? null) : null
               })(),
-              // Its sidebar (Threads, Files): a phone's sheet while asked for, a desktop's as kept.
+              // Its sidebar (Files): a phone's sheet while asked for, a desktop's as kept.
               threadsOpen: model.narrow ? model.sidebarPhone : pageOpen(model, botPage(bot.name)),
               sidebarWidth: model.sidebar.width,
               sidebarDrag: model.sidebarDrag,
-              sidebarTab: botTabOf(model, botPage(bot.name)),
               sidebarFile: model.sidebars[botPage(bot.name)]?.file ?? null,
               now: model.now,
               profiles: Object.keys(world.models?.profiles ?? {}),
@@ -4363,7 +4390,7 @@ export const App = Html.component({
               ToggledThreads: () => AppMessage.ToggledThreads(),
               SidebarOp: ({ op, tab, value }) =>
                 op === "tab"
-                  ? AppMessage.PickedSidebarTab({ kind: "bot", tab: tab ?? "threads" })
+                  ? AppMessage.PickedSidebarTab({ kind: "bot", tab: tab ?? "files" })
                   : op === "start"
                     ? AppMessage.StartedSidebarDrag()
                     : op === "drag"

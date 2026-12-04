@@ -48,7 +48,7 @@ import { AppMessage } from "./messages.ts"
 import { SaveDraft } from "./now/Creator.ts"
 import { hasClaudeSession, inboxFilterOf, shownWorld, viewOf } from "./model.ts"
 import { groupMenuTarget } from "./shell/Rail.ts"
-import { agentTabOf, botPage, botTabOf, pageOpen } from "./shell/RightSidebar.ts"
+import { agentTabOf, botPage, pageOpen } from "./shell/RightSidebar.ts"
 import {
   agentRoute,
   AppRoute,
@@ -635,7 +635,6 @@ describe("the app", () => {
         }),
       )
       // The bot's page is `bot:stub`, never its terminal's id, and it is on screen: no notice.
-      assert.strictEqual(botTabOf(s.model, "bot:stub"), "files")
       assert.strictEqual(s.model.sidebars["bot:stub"]?.file?.path, "/home/you/bots/stub/report.md")
       assert.strictEqual(s.model.sidebars["t5"], undefined)
       assert.strictEqual(s.model.notice?.text, undefined)
@@ -702,10 +701,8 @@ describe("the app", () => {
       assert.strictEqual(s.model.sidebars["t1"]?.file?.line, 3)
       assert.strictEqual(pageOpen(s.model, "t9"), false)
       assert.strictEqual(agentTabOf(s.model, "t9"), "files")
-      assert.strictEqual(botTabOf(s.model, botPage("stub")), "files")
-      assert.strictEqual(botTabOf(s.model, botPage("other")), "threads")
-      // A bot that kept nothing starts open, on its threads.
-      assert.strictEqual(pageOpen(s.model, botPage("other")), true)
+      // A bot that kept nothing starts closed too: its threads are the rail's.
+      assert.strictEqual(pageOpen(s.model, botPage("other")), false)
     }),
   )
 
