@@ -263,8 +263,11 @@ export const inboxFacets = (
   }
 }
 
-/** How many things need the person: open dialogs and open asks. */
-export const needsCount = (world: Asking): number => waiting(world).length
+/**
+ * How many things need the person: open dialogs and open asks, all of them.
+ * The Inbox's filter narrows what it shows, never this count.
+ */
+export const needsCount = (world: Asking): number => waiting({ ...world, filter: null }).length
 
 export const questionOf = (terminal: Terminal): Question | undefined =>
   attention(terminal) === "needs-you" && terminal.status?.kind === "question"
