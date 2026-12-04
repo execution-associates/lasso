@@ -1403,3 +1403,66 @@ html.keyboard-up .tabbar {
 .inbox-full .glyph {
   stroke-width: 2.75;
 }
+
+/* The file viewer's line numbers: as wide as the last line's number
+   (--files-gutter, set by FilesFace's Lines), plus their padding. */
+.files-gutter {
+  box-sizing: content-box;
+  width: var(--files-gutter, 2ch);
+}
+
+/* Syntax colours for the file viewer (files/highlight.ts gives highlight.js's
+   classes), from the theme's ANSI palette so every theme keeps them legible. */
+.files-lines .hljs-comment,
+.files-lines .hljs-quote {
+  color: var(--ansi-dim);
+  font-style: italic;
+}
+.files-lines .hljs-keyword,
+.files-lines .hljs-selector-tag,
+.files-lines .hljs-doctag,
+.files-lines .hljs-section {
+  color: var(--ansi-magenta);
+}
+.files-lines .hljs-string,
+.files-lines .hljs-regexp,
+.files-lines .hljs-addition,
+.files-lines .hljs-meta .hljs-string {
+  color: var(--ansi-green);
+}
+.files-lines .hljs-number,
+.files-lines .hljs-literal,
+.files-lines .hljs-symbol,
+.files-lines .hljs-bullet,
+.files-lines .hljs-type,
+.files-lines .hljs-built_in,
+.files-lines .hljs-variable.constant_ {
+  color: var(--ansi-yellow);
+}
+.files-lines .hljs-title,
+.files-lines .hljs-attr,
+.files-lines .hljs-attribute,
+.files-lines .hljs-property,
+.files-lines .hljs-selector-class,
+.files-lines .hljs-selector-id,
+.files-lines .hljs-link {
+  color: var(--ansi-blue);
+}
+.files-lines .hljs-name,
+.files-lines .hljs-tag,
+.files-lines .hljs-deletion,
+.files-lines .hljs-template-variable,
+.files-lines .hljs-variable.language_ {
+  color: var(--ansi-red);
+}
+.files-lines .hljs-meta,
+.files-lines .hljs-punctuation,
+.files-lines .hljs-subst {
+  color: var(--muted);
+}
+.files-lines .hljs-emphasis {
+  font-style: italic;
+}
+.files-lines .hljs-strong {
+  font-weight: 600;
+}
