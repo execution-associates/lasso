@@ -577,7 +577,7 @@ const withProject = (model: CreatorModel, path: string) => ({
   prefix: model.projectDefaults[path]?.prefix ?? "",
 })
 
-/** The two-way choices in the head: Agent or Terminal, Git or Scratch. */
+/** The choice in the head: a Git agent, a scratch agent or a terminal. */
 const KindToggle = ToggleGroup
 
 const touch = (model: CreatorModel, ...fields: ReadonlyArray<string>) => [
@@ -1820,9 +1820,7 @@ export const Creator = Html.component({
     const segment = (selected: boolean) =>
       cx(
         "creator-kind inline-flex min-w-0 cursor-pointer items-center gap-2 px-3 text-12 font-medium not-first:border-l not-first:border-faint",
-        selected
-          ? "creator-kind-on rounded-control bg-here text-strong"
-          : "text-muted hover:text-strong",
+        selected ? "creator-kind-on bg-here text-strong" : "text-muted hover:text-strong",
       )
     return Modal(h, {
       key: "creator",
@@ -1856,55 +1854,46 @@ export const Creator = Html.component({
                     ),
                   )
                   .children("New"),
-                // Agents (in Git or a scratch folder) are one group; a terminal stands apart.
-                h.div.class("creator-kinds flex flex-none items-start gap-3").children(
-                  h.div.class("creator-agent-group flex flex-col items-center gap-1").children(
-                    KindToggle(h, {
-                      key: "agent-kind",
-                      props: {
-                        value: terminal ? [] : [kind],
-                        items: [{ value: "git" }, { value: "scratch" }],
-                      },
-                      onEmit: ({ value }) =>
-                        value[0] === "git" || value[0] === "scratch"
-                          ? CreatorMessage.ClickedKind({ kind: value[0] })
-                          : undefined,
-                      view: (toggle) =>
+                // One choice: a Git agent, a scratch agent, or a terminal.
+                KindToggle(h, {
+                  key: "kind",
+                  props: {
+                    value: [terminal ? "terminal" : kind],
+                    items: [{ value: "git" }, { value: "scratch" }, { value: "terminal" }],
+                  },
+                  onEmit: ({ value }) =>
+                    value[0] === "git" || value[0] === "scratch" || value[0] === "terminal"
+                      ? CreatorMessage.ClickedKind({ kind: value[0] })
+                      : undefined,
+                  view: (toggle) =>
+                    toggle
+                      .root(
+                        h.div.class(
+                          "creator-kinds flex h-control flex-none overflow-hidden rounded-control border border-faint",
+                        ),
+                      )
+                      .attr("aria-label", "Kind")
+                      .children(
                         toggle
-                          .root(
-                            h.div.class("creator-agent-kinds flex h-control border border-faint"),
-                          )
-                          .attr("aria-label", "Agent")
-                          .children(
-                            toggle
-                              .item({
-                                element: h.button.class(segment(!terminal && git)),
-                                value: "git",
-                              })
-                              .children("Git", h.kbd.class("max-md:hidden").children("⌘O")),
-                            toggle
-                              .item({
-                                element: h.button.class(segment(!terminal && !git)),
-                                value: "scratch",
-                              })
-                              .children("Scratch", h.kbd.class("max-md:hidden").children("⌘⇧O")),
-                          ),
-                    }),
-                    h.span
-                      .class("creator-agent-caption text-11 text-muted")
-                      .attr("aria-hidden", "true")
-                      .children("Agent"),
-                  ),
-                  h.button
-                    .class(
-                      "creator-terminal flex h-control self-start border border-faint",
-                      segment(terminal),
-                    )
-                    .attr("type", "button")
-                    .attr("aria-pressed", terminal ? "true" : "false")
-                    .on("click", CreatorMessage.ClickedKind({ kind: "terminal" }))
-                    .children("Terminal", h.kbd.class("max-md:hidden").children("⌘I")),
-                ),
+                          .item({
+                            element: h.button.class(segment(!terminal && git)),
+                            value: "git",
+                          })
+                          .children("Git agent", h.kbd.class("max-md:hidden").children("⌘O")),
+                        toggle
+                          .item({
+                            element: h.button.class(segment(!terminal && !git)),
+                            value: "scratch",
+                          })
+                          .children("Scratch agent", h.kbd.class("max-md:hidden").children("⌘⇧O")),
+                        toggle
+                          .item({
+                            element: h.button.class(segment(terminal)),
+                            value: "terminal",
+                          })
+                          .children("Terminal", h.kbd.class("max-md:hidden").children("⌘I")),
+                      ),
+                }),
                 h.div.class("creator-close flex min-w-0 flex-1 justify-end").children(
                   dialog
                     .close(h.button.class(buttonClass("icon")))
