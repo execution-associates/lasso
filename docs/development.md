@@ -477,6 +477,13 @@ launch puts the person's own global theme back and gives each session its theme
 as it starts: agents through `--settings`, and `claude` typed in a terminal
 lasso started through a bash function in that shell's environment.
 
+omp follows the same scheme and lasso theme (`omp-theme.ts`): lasso keeps
+`~/.omp/agent/themes/lasso.json` coloured by the lasso theme on the scheme on
+screen, and names it in both of omp's slots (`theme.dark`, `theme.light`) in
+`~/.omp/agent/config.yml` and in the overlay of every omp agent it starts, so the
+pick by terminal ground cannot matter and a running omp repaints as the file
+changes. Agents on other machines get the file written there.
+
 A secret reference, for lasso's own secrets, is `op://vault/item/field` or
 `env:NAME`. A bot's environment is its folder's fnox store, set with
 `set_bot_env` (or `PUT /api/bots/<name>/env/<key>`); lasso keeps each bot's

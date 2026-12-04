@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Fleet, Terminal } from "@lasso/protocol"
+import { exampleTheme, type Fleet, ocaiTheme, type Terminal } from "@lasso/protocol"
 import { personActions } from "@lasso/chat-server"
 import {
   actionTools,
@@ -420,7 +420,9 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
     expect(made.error).toBeFalsy()
     const argv = runs[0]?.argv as Array<string>
     expect(argv.slice(0, 3)).toEqual(["omp", "--yolo", "--config"])
-    expect(readFileSync(argv[3]!, "utf8")).toContain("defaultOnStartup: true")
+    expect(Bun.YAML.parse(readFileSync(argv[3]!, "utf8"))).toEqual({
+      plan: { enabled: true, defaultOnStartup: true },
+    })
     expect(argv.slice(4)).toEqual(["--model", "@slow", "--thinking", "high", "--", "say hi"])
     expect(runs[0]).toMatchObject({ labels: { "lasso.harness": "omp" }, stay: true })
   } finally {
@@ -668,6 +670,43 @@ test("with Claude Code's home given, its theme follows lasso's: agents, the repo
   expect((runs.at(-1) as { env?: Record<string, string> }).env?.["BASH_FUNC_claude%%"]).toContain(
     "custom:lasso-look:dark",
   )
+})
+
+test("with omp's home given, its theme follows lasso's: one file, pinned in config.yml and in each agent's overlay", async () => {
+  const claudeHome = mkdtempSync(join(tmpdir(), "lasso-claude-home-"))
+  const ompHome = mkdtempSync(join(tmpdir(), "lasso-omp-agent-"))
+  // What an earlier lasso left: both slots on a light palette nothing rewrites.
+  writeFileSync(
+    join(ompHome, "config.yml"),
+    "defaultThinkingLevel: high\ntheme:\n  dark: herdr\n  light: herdr\ntodo:\n  enabled: true\n",
+  )
+  const { tool, runs } = world({ claudeHome, ompHome })
+  const ompFile = () =>
+    JSON.parse(readFileSync(join(ompHome, "themes", "lasso.json"), "utf8")) as {
+      colors: Record<string, string>
+    }
+  await tool("create_agent", {
+    project: "lasso",
+    prompt: "go",
+    checkout: "none",
+    harness: "omp",
+    scheme: "dark",
+  })
+  expect(ompFile().colors.text).toBe(exampleTheme.ui.text)
+  expect(ompFile().colors.userMessageBg).toBe(exampleTheme.ui.surfaceDim)
+  expect(Bun.YAML.parse(readFileSync(join(ompHome, "config.yml"), "utf8"))).toEqual({
+    defaultThinkingLevel: "high",
+    theme: { dark: "lasso", light: "lasso" },
+    todo: { enabled: true },
+  })
+  const argv = runs.at(-1)?.argv as Array<string>
+  expect(argv.slice(0, 3)).toEqual(["omp", "--yolo", "--config"])
+  expect(Bun.YAML.parse(readFileSync(argv[3]!, "utf8"))).toEqual({
+    theme: { dark: "lasso", light: "lasso" },
+  })
+  // The screen turns light: the same file, repainted, which a running omp rereads.
+  await tool("report_scheme", { scheme: "light" })
+  expect(ompFile().colors.text).toBe(ocaiTheme.ui.text)
 })
 
 test("the new-agent defaults are one record, set field by field and per project", async () => {
