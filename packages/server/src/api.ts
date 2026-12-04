@@ -401,7 +401,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return found[0]?.path ?? project
   }
 
-  const close = async (address: string) => {
+  const close = async (address: string, force = false) => {
     const found = terminal(address)
     if (!found) throw new ActionError("no such terminal", 404)
     // The fleet can lag a shell that just exited: herdr-core has already
@@ -413,16 +413,16 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     }
     await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
     deps.asks?.withdrawTerminal(found.address)
-    // Its worktree goes with it only when nothing would be lost; otherwise it
-    // stays and the answer says what it still holds.
+    // Its worktree goes with it only when nothing would be lost (or, forced, at
+    // all); otherwise it stays and the answer says what it still holds.
     const path = found.labels["lasso.checkout"]
     const repo = found.labels["lasso.repo"]
     if (!path || !repo) return { ok: true }
-    const checkout = await removeCheckout({
-      path,
-      repo,
-      branch: found.labels["lasso.branch"] ?? null,
-    }).catch((error: unknown) => ({
+    const checkout = await removeCheckout(
+      { path, repo, branch: found.labels["lasso.branch"] ?? null },
+      undefined,
+      force,
+    ).catch((error: unknown) => ({
       removed: false,
       reason: error instanceof Error ? error.message : "could not check the checkout",
     }))
@@ -1380,14 +1380,23 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "delete_agent",
       description:
-        "Delete an agent for good: its terminal ends, it does not go to Done and lasso cannot resume it. Its worktree is removed only when it holds no uncommitted change and no commit the main line lacks; otherwise it stays and the answer says what it still holds. To keep it resumable, use archive_agent instead.",
+        "Delete an agent for good: its terminal ends, it does not go to Done and lasso cannot resume it. Its worktree is removed only when it holds no uncommitted change and no commit the main line lacks; otherwise it stays and the answer says what it still holds, unless folder is delete. To keep it resumable, use archive_agent instead.",
       method: "POST",
       path: "terminals/close",
-      input: S.Struct({ ...agentArg, ...machineField }),
+      input: S.Struct({
+        ...agentArg,
+        ...machineField,
+        folder: optional(
+          S.Literals(["delete"]).annotate({
+            description:
+              "delete: its worktree goes too even if it holds work; uncommitted changes are lost, and commits the main line lacks stay on its branch. Only with the person's go-ahead.",
+          }),
+        ),
+      }),
       aliases: { terminal: "agent", pane_id: "agent", ...agentAliases },
-      run: async ({ agent, machine }) => {
+      run: async ({ agent, machine, folder }) => {
         const found = find(agent, machine)
-        const closed = await close(found.address)
+        const closed = await close(found.address, folder === "delete")
         return { ...closed, closed: found.address, title: agentEntry(found).title }
       },
     }),
@@ -1554,13 +1563,28 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               "true when the agent archives itself: it is mid-turn, so it is archived though it is working.",
           }),
         ),
+        interrupt: optional(
+          S.Boolean.annotate({
+            description:
+              "true to archive it even mid-turn: its turn is interrupted first, as Escape does.",
+          }),
+        ),
       }),
       aliases: { terminal: "agent" },
-      run: async ({ agent, self }) => {
+      run: async ({ agent, self, interrupt }) => {
         const found = terminal(agent)
         if (!found?.live) throw new ActionError("no such terminal", 404)
         if (attention(found) === "working" && self !== true) {
-          throw new ActionError("it is working; archive it when it stops", 409)
+          if (interrupt !== true) {
+            throw new ActionError("it is working; archive it when it stops", 409)
+          }
+          // Stop the turn first, so its transcript ends where Escape would leave it.
+          // An SDK agent, or one that will not stop, ends with its terminal below.
+          if (!found.labels["lasso.sdk"]) {
+            await call("terminal.interrupt", { terminal: found.address, timeout: 5 }).catch(
+              () => undefined,
+            )
+          }
         }
         const session = await deps.terminals.transcripts
           .session(found.address)

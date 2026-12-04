@@ -14,10 +14,10 @@ import {
 import { AppMessage } from "../messages.ts"
 import { type AppModel, hasClaudeSession, viewOf } from "../model.ts"
 import { agentsRoute, type AgentTab, href } from "../routes.ts"
-import { Bar, MoreButton } from "../ui.ts"
+import { Bar } from "../ui.ts"
 import { Icon } from "../icons.ts"
 import { Tag } from "../ui/Badge.ts"
-import { Button, RemoteLink } from "../ui/Button.ts"
+import { Button, HeaderMenuButton, RemoteLink } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
 import { agentOverflow } from "../shell/header.ts"
@@ -339,9 +339,9 @@ export const AgentView = (
           })
             .attr("title", endLabel(terminal))
             .on("click", AppMessage.ChoseMenu({ target: `agent:${id}`, id: "close" })),
-        // The ⋯ only when the group did not fit, holding just what folded.
+        // The menu holds every action but the view.
         folded.length > 0 &&
-          MoreButton(h, `More for ${titleOf(terminal)}`, (x, y) =>
+          HeaderMenuButton(h, `More for ${titleOf(terminal)}`, (x, y) =>
             // Its own target: a row's right click on this same agent opens the row's menu.
             AppMessage.OpenedMenu({ target: `agentf:${id}`, x, y }),
           ),

@@ -143,7 +143,11 @@ const settleLinks = (line: string, parked: Array<string>) =>
             const scheme = schemeOf(bare)
             if (scheme === "http" || scheme === "https") return match
             if (!bareSchemes.has(scheme ?? "") && !/^[^:]+:\/\//.test(bare)) return match
-            return bare.replace(/[*_~]/g, "\\$&")
+            // Emphasis closing right after it stays Markdown: "**Real data:** …" is a
+            // word before a colon, not a data: URL, and its `**` closes the bold.
+            const [, body = bare, tail = ""] = /^(.*?)([*_~]*)$/s.exec(bare) ?? []
+            if (body.endsWith(":")) return match
+            return body.replace(/[*_~]/g, "\\$&") + tail
           },
         ),
   )

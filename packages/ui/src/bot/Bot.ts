@@ -17,11 +17,11 @@ import {
   stopBot,
 } from "./client.ts"
 import { Tag } from "../ui/Badge.ts"
-import { Button, ButtonLink, RemoteLink } from "../ui/Button.ts"
+import { Button, ButtonLink, HeaderMenuButton, RemoteLink } from "../ui/Button.ts"
 import { HeaderBar } from "../ui/HeaderBar.ts"
 import { ModeMenu } from "../ui/ModeMenu.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
-import { emptyClass, errorClass, MoreButton } from "./parts.ts"
+import { emptyClass, errorClass } from "./parts.ts"
 import { BotSettings } from "./Settings.ts"
 import { updatedWords } from "../settings/ClaudeUpdatesPanel.ts"
 
@@ -634,15 +634,16 @@ export const BotPage = Html.component({
               .attr("title", model.running === "restart" ? "Restarting" : "Restart")
               .disabled(model.running !== null)
               .on("click", BotPageMessage.ClickedRun({ run: "restart" })),
-          ButtonLink(h, href(botRoute(name, "setup")), {
-            kind: "icon",
-            icon: "gear",
-            ariaLabel: "Settings",
-            pressed: tab === "setup" || tab === "jobs",
-          }),
-          // The ⋯ only while something has folded into it, and only what has.
+          !folded.includes("settings") &&
+            ButtonLink(h, href(botRoute(name, "setup")), {
+              kind: "icon",
+              icon: "gear",
+              ariaLabel: "Settings",
+              pressed: tab === "setup" || tab === "jobs",
+            }),
+          // The menu holds every action but the view.
           folded.length > 0 &&
-            MoreButton(h, `More for ${name}`, (x, y) =>
+            HeaderMenuButton(h, `More for ${name}`, (x, y) =>
               // The header's ⋯ always: its own target, apart from the rail row's menu.
               BotPageMessage.ClickedMore({ x, y, folded: true }),
             ),

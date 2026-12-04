@@ -43,6 +43,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedMenu: { target: Schema.String, x: Schema.Number, y: Schema.Number },
   ChoseMenu: { target: Schema.String, id: Schema.String },
   DismissedMenu: { n: Schema.Number },
+  /** Every live agent's and bot's claude.ai link, read at once. */
+  TickedRemotes: {},
+  LoadedRemotes: { remote: Schema.Record(Schema.String, Schema.NullOr(Schema.String)) },
   ConfirmedClose: { id: Schema.String },
   ConfirmedCloseOnly: { id: Schema.String },
   CancelledConfirm: {},

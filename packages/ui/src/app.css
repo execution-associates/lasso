@@ -974,7 +974,9 @@ select.field {
     );
 }
 
-.app[data-backdrop] .bar {
+/* The bar and the frame it is one with (the rail, the footer) blur alike, so no
+   seam shows where one ends. */
+.app[data-backdrop] :is(.bar, .rail, .rail-strip, .usage) {
   backdrop-filter: blur(10px);
 }
 

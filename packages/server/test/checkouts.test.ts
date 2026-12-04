@@ -76,6 +76,18 @@ test("a worktree checkout is a new branch in its own folder, removed only when e
   expect(await git(repo, "branch", "--list", "task-one")).toBe("")
 })
 
+test("forced, a worktree goes with its work; commits the main line lacks stay on its branch", async () => {
+  const made = await createCheckout("worktree", repo, "task-forced", undefined, root)
+  await writeFile(join(made.path, "c.txt"), "committed\n")
+  await git(made.path, "add", ".")
+  await git(made.path, "commit", "-q", "-m", "unmerged")
+  await writeFile(join(made.path, "d.txt"), "uncommitted\n")
+  expect(await removeCheckout(made, undefined, true)).toEqual({ removed: true, reason: null })
+  expect(await Bun.file(join(made.path, "c.txt")).exists()).toBe(false)
+  // git branch -d refuses an unmerged branch, so its commit survives.
+  expect(await git(repo, "branch", "--list", "task-forced")).toContain("task-forced")
+})
+
 test("a taken name and a folder that is no repository are refused", async () => {
   await createCheckout("worktree", repo, "twice", undefined, root)
   expect(createCheckout("worktree", repo, "twice", undefined, root)).rejects.toBeInstanceOf(
