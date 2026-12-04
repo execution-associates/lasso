@@ -1,6 +1,6 @@
 {
   "name": "lasso",
-  "version": "9.21.5",
+  "version": "9.21.6",
   "private": true,
   "workspaces": [
     "packages/protocol",
