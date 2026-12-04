@@ -802,7 +802,8 @@ const Viewer = (
               M.ClickedReload(),
             ),
         ),
-    h.div.class("files-body min-h-0 flex-1 overflow-auto").children(
+    // A file's contents sit on a solid ground; the sidebar around them is see-through.
+    h.div.class("files-body min-h-0 flex-1 overflow-auto bg-surface-deep").children(
       open.error !== null
         ? h.div.class("p-3").children(Failed(h, open.error, M.ClickedReload()))
         : content === null

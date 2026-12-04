@@ -112,6 +112,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedChatStream: {},
   ChangedAsk: { ask: Ask, now: Schema.Number },
   ChangedThread: { thread: Thread },
+  /** A thread the person just opened with a bot: it shows in the rail and opens. */
+  OpenedThread: { thread: Thread },
   LoadedAppearance: {
     appearance: Appearance,
     themes: Schema.Array(ThemeDef),
@@ -360,7 +362,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   UpdatedDraft: { key: Schema.String, value: Schema.String },
   /** A file pasted or dropped into a draft: starting to go, landed, or refused. */
   PastedAnswerFile: { key: Schema.String, event: AnswerFileEvent },
-  PickedFile: { id: Schema.String, path: Schema.String },
+  /** A changed file's row in Changes: its diff unfolds beneath it, or folds again. */
+  ToggledDiff: { id: Schema.String, path: Schema.String },
+  /** Changes' Expand all (every path) or Collapse all (none). */
+  SetDiffsOpen: { id: Schema.String, paths: Schema.Array(Schema.String) },
   ToggledQuiet: {},
   ToggledDoneAll: {},
   /** Now's Threads: every open thread, or the newest few again. */

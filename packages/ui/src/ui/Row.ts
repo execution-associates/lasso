@@ -17,6 +17,7 @@ export interface RowOptions<M> {
   /** The title as text, for the tooltip. */
   readonly titleText?: string
   readonly titleTone?: "strong" | "ink" | "muted"
+  /** A monospace title; a child's is, unless this is false. */
   readonly mono?: boolean
   readonly second?: View.Input<M, never>
   readonly secondTone?: "accent" | "muted"
@@ -79,9 +80,15 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
     h.span
       .class(
         "row-title truncate-1",
-        o.mono || o.child ? "font-mono text-12" : page ? "text-14" : "text-13",
+        o.mono === true || (o.child && o.mono !== false)
+          ? "font-mono text-12"
+          : o.child
+            ? "text-12"
+            : page
+              ? "text-14"
+              : "text-13",
         o.child
-          ? "flex items-center gap-1 text-muted"
+          ? cx("flex items-center gap-1", o.titleTone === "strong" ? "text-strong" : "text-muted")
           : o.titleTone === "strong"
             ? "font-medium text-strong"
             : o.titleTone === "muted"
@@ -164,9 +171,16 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
       link,
       gutter && typeof o.gutter === "object"
         ? h.span
-            // Centred on the row, and inside its tint when the rail's rows are inset.
+            // Centred on the title's line (on a one-line row, the row), and inside its
+            // tint when the rail's rows are inset. A phone's taller two-line row gives
+            // its first line 4px more.
             .class(
-              "row-fold-slot absolute top-1/2 -translate-y-1/2",
+              "row-fold-slot absolute",
+              !two
+                ? "top-1/2 -translate-y-1/2"
+                : page
+                  ? "top-1 max-md:top-2"
+                  : "top-0 max-md:top-1",
               page ? "left-1 md:left-2" : "left-row",
             )
             .children(o.gutter.fold)
@@ -206,4 +220,4 @@ export const List = <M>(
 
 /** A row's fold chevron: a 32 by 28px target over the 16px gutter, turned down when open. */
 export const rowFoldClass =
-  "row-fold grid h-control w-8 place-items-center text-muted hover:text-accent"
+  "row-fold grid h-control w-8 cursor-pointer place-items-center text-muted hover:text-accent"

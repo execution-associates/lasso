@@ -39,8 +39,11 @@ import {
   RenderTexture,
   SavePinOrder,
   SavePin,
+  SavePageSidebar,
   DeleteBot,
+  NewThread,
 } from "./commands.ts"
+import { thread } from "./domain/chat.fixtures.ts"
 import {
   blocked,
   bot as botTerminal,
@@ -54,11 +57,13 @@ import { AppMessage } from "./messages.ts"
 import {
   agentRoute,
   agentsRoute,
+  AppRoute,
   botRoute,
   botsRoute,
   href,
   nowRoute,
   settingsRoute,
+  threadRoute,
 } from "./routes.ts"
 
 const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
@@ -1026,5 +1031,167 @@ describe("a chat's attachments", () => {
       assert.deepStrictEqual(s.pending.at(-1)?.command.args, { terminal: "t1", text: "Just words" })
       s.resolve(SendToTerminal, Component.noop)
     }),
+  )
+})
+
+describe("a bot's threads in the rail", () => {
+  const stub: Bot = {
+    name: "stub",
+    folder: "/home/you/bots/stub",
+    machine: null,
+    model: null,
+    profile: null,
+    channel: null,
+    channels: [],
+    args: [],
+    ownMcpOnly: true,
+    autostart: false,
+    held: true,
+    terminal: null,
+    status: null,
+  }
+  const rows = HtmlLocator.role("list", { name: "Bots" })
+  const threads = AppMessage.LoadedThreads({
+    threads: [
+      thread("t_main", { kind: "main", title: "Main" }),
+      thread("t_bills", { title: "Cloudflare invoice" }),
+      thread("t_old", { title: "Old one", archived: true }),
+    ],
+  })
+
+  it.effect("a bot with threads folds them beneath it, folded at first and kept by lasso", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [stub])
+      // Chat's threads arrive (as the asks' first read brings them).
+      s.subscription('fleet:"live"', threads)
+      const fold = button("Show the threads of stub")
+      s.expect(fold).toExist()
+      s.expect(Locator.inside(rows, Locator.attr("title", "Cloudflare invoice"))).toBeAbsent()
+      s.click(fold).expectHas(SaveUiState)
+      assert.deepStrictEqual(
+        s.pending.find((run) => run.command.name === SaveUiState.name)?.command.args,
+        { folded: { "bot-threads:stub": true } },
+      )
+      s.resolve(SaveUiState, Component.noop)
+      // Only its open threads: never its main conversation, never an archived one.
+      s.expect(Locator.inside(rows, Locator.attr("title", "Cloudflare invoice")))
+        .toHaveAttribute("href", href(threadRoute("stub", "t_bills")))
+        .expect(Locator.inside(rows, Locator.attr("title", "Main")))
+        .toBeAbsent()
+        .expect(Locator.inside(rows, Locator.attr("title", "Old one")))
+        .toBeAbsent()
+      s.click(button("Hide the threads of stub")).resolve(SaveUiState, Component.noop)
+      s.expect(Locator.inside(rows, Locator.attr("title", "Cloudflare invoice"))).toBeAbsent()
+    }),
+  )
+
+  it.effect("a bot's row menu opens a new thread, unfolds its threads and goes to it", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [stub])
+      s.fire(Locator.inside(rows, Locator.attr("title", "stub")), "contextmenu", {
+        clientX: 40,
+        clientY: 80,
+      })
+      s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "new-thread" })).expectExact(NewThread)
+      assert.deepStrictEqual(s.pending[0]!.command.args, { bot: "stub" })
+      s.resolve(NewThread, AppMessage.OpenedThread({ thread: thread("t_new", { title: "" }) }))
+      // It goes to the new thread, and its bot's threads unfold (kept by lasso) to show it.
+      const go = s.pending.find(
+        (run) => (run.command.args as { route?: unknown } | undefined)?.route !== undefined,
+      )!
+      assert.strictEqual(
+        AppRoute.print((go.command.args as { route: AppRoute }).route),
+        "/bot/stub/threads/t_new",
+      )
+      assert.deepStrictEqual(
+        s.pending.find((run) => run.command.name === SaveUiState.name)?.command.args,
+        { folded: { "bot-threads:stub": true } },
+      )
+      s.resolve(SaveUiState, Component.noop).resolve(Router.Push, "navigated")
+      s.expect(Locator.inside(rows, Locator.attr("title", "Untitled"))).toExist()
+      s.expect(Locator.inside(rows, Locator.attr("title", "Untitled"))).toExist()
+    }),
+  )
+})
+
+/** A changed file's diff, unfolded in Changes. */
+const diffOf = (path: string) => HtmlLocator.role("region", { name: `Diff of ${path}` })
+
+describe("an agent's Changes", () => {
+  const changes = AppMessage.LoadedChanges({
+    address: "t1",
+    changes: {
+      repository: true,
+      branch: "fix-login",
+      files: [
+        { path: "src/a.ts", status: "modified" },
+        { path: "src/b.ts", status: "added" },
+      ],
+      diff: [
+        "diff --git a/src/a.ts b/src/a.ts",
+        "--- a/src/a.ts",
+        "+++ b/src/a.ts",
+        "@@ -1 +1 @@",
+        "-const a = 1",
+        "+const a = 2",
+        "diff --git a/src/b.ts b/src/b.ts",
+        "--- /dev/null",
+        "+++ b/src/b.ts",
+        "@@ -0,0 +1 @@",
+        "+export const b = 3",
+      ].join("\n"),
+      truncated: false,
+    },
+  })
+
+  it.effect(
+    "each file's row unfolds its diff beneath it, several at once, and all fold again",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene(agentRoute("t1"))
+        s.subscription(
+          'fleet:"live"',
+          AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1", { title: "Login fix" })) }),
+        )
+        if (s.pending.some((run) => run.command.name === MarkSeen.name))
+          s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 0 }))
+        if (s.pending.some((run) => run.command.name === LoadChanges.name))
+          s.resolve(LoadChanges, changes)
+        if (s.pending.some((run) => run.command.name === LoadTranscript.name))
+          s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: true }))
+        s.subscription(
+          'fleet:"live"',
+          AppMessage.PickedSidebarTab({ kind: "agent", tab: "changes" }),
+        )
+        s.resolve(SavePageSidebar, AppMessage.SavedSidebar({ ok: true }))
+        // They start folded: the list alone.
+        s.expect(diffOf("src/a.ts")).toBeAbsent().expect(diffOf("src/b.ts")).toBeAbsent()
+        s.click(button(/src\/a\.ts/))
+          .expect(diffOf("src/a.ts"))
+          .toHaveText(/const a = 2/)
+          .expect(diffOf("src/b.ts"))
+          .toBeAbsent()
+        s.click(button(/src\/b\.ts/))
+          .expect(diffOf("src/a.ts"))
+          .toExist()
+          .expect(diffOf("src/b.ts"))
+          .toHaveText(/export const b = 3/)
+        s.click(button("Collapse all"))
+          .expect(diffOf("src/a.ts"))
+          .toBeAbsent()
+          .expect(diffOf("src/b.ts"))
+          .toBeAbsent()
+        s.click(button("Expand all"))
+          .expect(diffOf("src/a.ts"))
+          .toExist()
+          .expect(diffOf("src/b.ts"))
+          .toExist()
+        // A row clicked again folds its own diff only.
+        s.click(button(/src\/a\.ts/))
+          .expect(diffOf("src/a.ts"))
+          .toBeAbsent()
+          .expect(diffOf("src/b.ts"))
+          .toExist()
+      }),
   )
 })

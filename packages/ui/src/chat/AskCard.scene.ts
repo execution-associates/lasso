@@ -18,6 +18,15 @@ import {
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 
+/** The card's head: its kind, who asks, Dismiss and its time. */
+const cardHead: Locator.Locator = {
+  description: "card-head",
+  all: (root) =>
+    Locator.elements(root).filter((one) =>
+      (one.attrs?.class ?? "").split(" ").includes("card-head"),
+    ),
+}
+
 const scene = (shown: Ask, keyed = false, linked = true) =>
   HtmlScene.make(AskCard, { ask: shown, first: true, keyed, linked })
 
@@ -42,6 +51,20 @@ describe("AskCard", () => {
         AskCardEvents.Settled({ ask: answered }),
       )
     }),
+  )
+
+  it.effect(
+    "its labels show where it is listed, not inside a conversation; Dismiss sits in its head, left of its time",
+    () =>
+      Effect.gen(function* () {
+        const labelled = ask("a1", 1, { labels: ["isb", "walkthrough"] })
+        const listed = yield* scene(labelled)
+        listed.expect(Locator.text("walkthrough")).toExist()
+        listed.expect(Locator.inside(cardHead, button("Dismiss stub's question"))).toExist()
+        const inline = yield* scene(labelled, false, false)
+        inline.expect(Locator.text("walkthrough")).toBeAbsent()
+        inline.expect(Locator.inside(cardHead, button("Dismiss stub's question"))).toExist()
+      }),
   )
 
   it.effect("the digits press the options of the keyed card only", () =>

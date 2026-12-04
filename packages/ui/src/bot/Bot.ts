@@ -175,7 +175,6 @@ const BotPageProps = Schema.Struct({
   /** The right sidebar's width, whether its edge is being dragged, and its tab. */
   sidebarWidth: Schema.Number,
   sidebarDrag: Schema.Boolean,
-  sidebarTab: Schema.Literals(["threads", "files"]),
   /** The file its Files show (open_file, or the person's), kept by the shell. */
   sidebarFile: Schema.NullOr(OpenAsk),
   now: Schema.Number,
@@ -411,7 +410,7 @@ export const BotPage = Html.component({
               ],
         )
 
-    // The bot's chat, or its terminal, beside the right sidebar (Threads, Files).
+    // The bot's chat, or its terminal, beside the right sidebar (Files).
     const threadsFace = (view: "chat" | "terminal") =>
       // Inferring a slotted child's options against the page's whole message type
       // runs past TypeScript's instantiation depth (TS2589), as the App's BotPage does.
@@ -425,10 +424,8 @@ export const BotPage = Html.component({
           asks,
           threadsOpen,
           running,
-          now,
           width: h.props.sidebarWidth,
           dragging: h.props.sidebarDrag,
-          tab: h.props.sidebarTab,
           folder: bot.folder,
           machine: bot.machine,
           file: h.props.sidebarFile,
@@ -571,13 +568,13 @@ export const BotPage = Html.component({
             hasInbox &&
             Button(h, {
               kind: "icon",
-              icon: "threads",
-              ariaLabel: "Threads",
+              icon: "folder",
+              ariaLabel: "Files",
               pressed: threadsOpen,
               hook: "toggle threads-toggle",
             })
               .attr("aria-keyshortcuts", "Meta+Backslash Control+Backslash")
-              .attr("title", `${threadsOpen ? "Hide" : "Show"} the threads and files (⌘\\)`)
+              .attr("title", `${threadsOpen ? "Hide" : "Show"} its files (⌘\\)`)
               .attr("aria-expanded", threadsOpen ? "true" : "false")
               .on("click", BotPageMessage.ClickedToggleThreads()),
           // A shell beside its terminal, as an agent's Split; a phone has no terminal to split beside.

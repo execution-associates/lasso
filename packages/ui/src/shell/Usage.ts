@@ -10,7 +10,7 @@ import { botPage, pageOpen } from "./RightSidebar.ts"
 /**
  * The right sidebar's toggle, at the footer's far right as in today's lasso:
  * one for the app, acting on the page's sidebar (an agent's or terminal's
- * Files and Changes, a bot's Threads and Files); none where a page has none.
+ * Files and Changes, a bot's Files); none where a page has none.
  */
 export const SidebarToggle = (h: Html.H<AppMessage>, model: AppModel) => {
   const place = placeOf(model.route)
