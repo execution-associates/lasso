@@ -1016,6 +1016,24 @@ export const LoadRemote = Command.make(
     }),
 )
 
+/** Every live agent's and bot's claude.ai page at once: `GET /api/terminals/remote`. */
+export const LoadRemotes = Command.make("app/LoadRemotes", {}, () =>
+  Effect.promise(async () => {
+    const answer = await request("GET", "/api/terminals/remote")
+    if (!answer.ok) return Component.noop
+    const remote = (answer.body as { remote?: unknown }).remote
+    if (remote === null || typeof remote !== "object") return Component.noop
+    return AppMessage.LoadedRemotes({
+      remote: Object.fromEntries(
+        Object.entries(remote).map(([address, url]) => [
+          address,
+          typeof url === "string" && url.startsWith("https://claude.ai/") ? url : null,
+        ]),
+      ),
+    })
+  }),
+)
+
 /** An Agent SDK agent's messages since `after`, partial ones included (read_sdk_stream). */
 export const LoadSdkStream = Command.make(
   "app/LoadSdkStream",

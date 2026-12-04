@@ -213,7 +213,9 @@ describe("the app on screen", () => {
           }),
         )
         s.expect(HtmlLocator.role("heading", { name: "Per-tab host" })).toExist()
-        s.expect(button(/Split/)).toExist()
+        // Split is in the header's menu, not a button of its own.
+        s.expect(button(/Split/)).toBeAbsent()
+        s.expect(withClass("header-menu")).toExist()
         if (s.pending.some((run) => run.command.name === MarkSeen.name))
           s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 0 }))
         if (s.pending.some((run) => run.command.name === LoadChanges.name))
@@ -223,58 +225,53 @@ describe("the app on screen", () => {
       }),
   )
 
-  it.effect(
-    "an agent's header: every action an icon, no ⋯ when they fit, and its title renamed in place",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* scene(agentRoute("t1"))
-        s.subscription(
-          'fleet:"live"',
-          AppMessage.ChangedFleet({
-            fleet: fleetOf(
-              terminal("t1", { title: "Login fix", program: "claude", labels: lassos }),
-            ),
-          }),
-        )
-        if (s.pending.some((run) => run.command.name === MarkSeen.name))
-          s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 0 }))
-        if (s.pending.some((run) => run.command.name === LoadChanges.name))
-          s.resolve(LoadChanges, Component.noop)
-        if (s.pending.some((run) => run.command.name === LoadTranscript.name))
-          s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
-        // The rail's row has its own ⋯; the header adds none while its icons fit.
-        s.expect(HtmlLocator.role("button", { name: "More for Login fix" }))
-          .toHaveCount(1)
-          // Archive ends an agent; Delete is only on its right click.
-          .expect(HtmlLocator.role("button", { name: "Archive" }))
-          .toExist()
-          .expect(HtmlLocator.role("button", { name: "Delete" }))
-          .toBeAbsent()
-          .expect(HtmlLocator.role("button", { name: "Split" }))
-          .toExist()
-        s.fire(HtmlLocator.role("button", { name: "Archive" }), "contextmenu", {
-          clientX: 10,
-          clientY: 20,
-        })
-        s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "close" }))
-        s.expect(HtmlLocator.role("heading", { name: "Delete Login fix?" })).toExist()
-        s.childEmit(Dialog, "confirm", { _tag: "RequestedClose", reason: "escape-key" })
-        s.fire(HtmlLocator.role("heading", { name: "Login fix" }), "dblclick").expectMount(
-          FocusAndSelect(),
-        )
-        s.expect(HtmlLocator.role("textbox", { name: "New name" })).toHaveValue("Login fix")
-        s.type(HtmlLocator.role("textbox", { name: "New name" }), "Login fix, round two")
-        s.keydown(HtmlLocator.role("textbox", { name: "New name" }), "Enter").expectExact(
-          RenameTerminal,
-        )
-        assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
-          terminal: "t1",
-          title: "Login fix, round two",
-        })
-        s.resolve(RenameTerminal, AppMessage.Noticed({ text: "Renamed." }))
-        // Saved: the title is a heading again.
-        s.expect(HtmlLocator.role("textbox", { name: "New name" })).toBeAbsent()
-      }),
+  it.effect("an agent's header: its actions in its menu, and its title renamed in place", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(agentRoute("t1"))
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "claude", labels: lassos })),
+        }),
+      )
+      if (s.pending.some((run) => run.command.name === MarkSeen.name))
+        s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 0 }))
+      if (s.pending.some((run) => run.command.name === LoadChanges.name))
+        s.resolve(LoadChanges, Component.noop)
+      if (s.pending.some((run) => run.command.name === LoadTranscript.name))
+        s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
+      // The rail's row has its ⋯, the header its menu; its actions are that menu's items.
+      s.expect(HtmlLocator.role("button", { name: "More for Login fix" }))
+        .toHaveCount(2)
+        .expect(HtmlLocator.role("button", { name: "Archive" }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("button", { name: "Delete" }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("button", { name: "Split" }))
+        .toBeAbsent()
+      s.click(withClass("header-menu"))
+      // Archive and Delete are items of their own; Delete asks first.
+      s.expect(Locator.text("Archive")).toExist()
+      s.expect(Locator.text("Delete")).toExist()
+      s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "close" }))
+      s.expect(HtmlLocator.role("heading", { name: "Delete Login fix?" })).toExist()
+      s.childEmit(Dialog, "confirm", { _tag: "RequestedClose", reason: "escape-key" })
+      s.fire(HtmlLocator.role("heading", { name: "Login fix" }), "dblclick").expectMount(
+        FocusAndSelect(),
+      )
+      s.expect(HtmlLocator.role("textbox", { name: "New name" })).toHaveValue("Login fix")
+      s.type(HtmlLocator.role("textbox", { name: "New name" }), "Login fix, round two")
+      s.keydown(HtmlLocator.role("textbox", { name: "New name" }), "Enter").expectExact(
+        RenameTerminal,
+      )
+      assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+        terminal: "t1",
+        title: "Login fix, round two",
+      })
+      s.resolve(RenameTerminal, AppMessage.Noticed({ text: "Renamed." }))
+      // Saved: the title is a heading again.
+      s.expect(HtmlLocator.role("textbox", { name: "New name" })).toBeAbsent()
+    }),
   )
 
   it.effect(

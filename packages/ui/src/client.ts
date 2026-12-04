@@ -393,8 +393,9 @@ export const renameTerminal = (terminal: string, title: string): Promise<Done> =
 export const nameTerminal = (terminal: string): Promise<Done> =>
   done("POST", "/api/terminals/name", { terminal })
 
+/** Deletes it, its worktree too (the person confirmed it in the Delete dialog). */
 export const closeTerminal = async (terminal: string): Promise<Done<Closed>> => {
-  const answer = await done("POST", "/api/terminals/close", { terminal })
+  const answer = await done("POST", "/api/terminals/close", { terminal, folder: "delete" })
   if (!answer.ok) return answer
   const checkout = (answer.value as { readonly checkout?: { removed?: unknown; reason?: unknown } })
     .checkout
@@ -411,7 +412,9 @@ export const closeTerminal = async (terminal: string): Promise<Done<Closed>> => 
   }
 }
 
-export const parkTerminal = (terminal: string) => done("POST", "/api/terminals/park", { terminal })
+/** Archives an agent; one that is working has its turn interrupted first. */
+export const parkTerminal = (terminal: string) =>
+  done("POST", "/api/terminals/park", { terminal, interrupt: true })
 
 const resumedOf = Schema.decodeUnknownSync(
   Schema.Struct({ address: Schema.optional(Schema.NullOr(Schema.String)) }),

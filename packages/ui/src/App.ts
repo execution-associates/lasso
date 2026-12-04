@@ -89,6 +89,7 @@ import {
   TrustFolder,
   agentOrderKey,
   LoadRemote,
+  LoadRemotes,
   LoadSdkStream,
   LoadUiState,
   OpenAskThread,
@@ -121,6 +122,7 @@ import {
   parentOf,
   endLabel,
   parkable,
+  archivable,
   permissionOf,
   projectOf,
   questionOf,
@@ -600,8 +602,28 @@ const groupOf = (json: string): { name: string; ids: ReadonlyArray<string> } => 
 /** "Open in claude.ai" as a link item, only for a claude.ai address. */
 const claudeLink = (url: string | null | undefined) =>
   typeof url === "string" && url.startsWith("https://claude.ai/")
-    ? [{ id: "remote", label: "Open in claude.ai", danger: false, href: url }]
+    ? [
+        {
+          id: "remote",
+          label: "Open in claude.ai",
+          danger: false,
+          href: url,
+          icon: "external" as const,
+        },
+      ]
     : []
+
+/** A header menu's Splits, right and down; the way it last went carries the open count. */
+const splitItems = (model: AppModel, terminal: Terminal): ReadonlyArray<MenuItem> => {
+  const chosen = model.splits[idOf(terminal)]?.orientation
+  const beside = chosen === undefined ? model.atLeast1024 : chosen === "beside"
+  const kids = childrenOf(model.world, terminal.address).length
+  const open = (current: boolean) => (current && kids > 0 ? ` · ${kids} open` : "")
+  return [
+    { id: "split:beside", label: `Split right${open(beside)}`, danger: false, icon: "beside" },
+    { id: "split:below", label: `Split down${open(!beside)}`, danger: false, icon: "below" },
+  ]
+}
 
 const menuItemsOf = (
   model: AppModel,
@@ -698,14 +720,30 @@ const menuItemsOf = (
             ? [{ id: "unpin", label: "Unpin", danger: false }]
             : [{ id: "pin", label: "Pin", danger: false }]),
         ...(onPage
-          ? agentOverflow(model, terminal).flatMap((one) =>
+          ? agentOverflow(model, terminal).flatMap((one): ReadonlyArray<MenuItem> =>
               one === "remote"
                 ? claudeLink(model.remote[terminal.address])
                 : one === "park"
-                  ? [{ id: "park", label: "Archive", danger: false, apart: true }]
+                  ? [
+                      {
+                        id: "park",
+                        label: "Archive",
+                        danger: false,
+                        apart: true,
+                        icon: "park",
+                      },
+                    ]
                   : one === "close"
-                    ? [{ id: "close", label: endLabel(terminal), danger: true }]
-                    : [{ id: "split", label: "Split", danger: false }],
+                    ? [
+                        {
+                          id: "close",
+                          label: endLabel(terminal),
+                          danger: true,
+                          apart: !archivable(terminal),
+                          icon: "close-agent",
+                        },
+                      ]
+                    : splitItems(model, terminal),
             )
           : []),
         // A row's right click renames, parks and closes; the header has these as
@@ -788,16 +826,24 @@ const menuItemsOf = (
   return {
     label: bot.name,
     items: onPage
-      ? [
-          ...(held.includes("remote")
-            ? (() => {
-                const terminal = terminalOfBot(model.world.terminals, bot.name)
-                const url = terminal ? model.remote[terminal.address] : undefined
-                return claudeLink(url)
-              })()
-            : []),
-          ...actions.filter((one) => held.includes(one.id === "restart" ? "restart" : "run")),
-        ]
+      ? held.flatMap((one): ReadonlyArray<MenuItem> => {
+          const terminal = terminalOfBot(model.world.terminals, bot.name)
+          if (one === "split") return terminal ? splitItems(model, terminal) : []
+          if (one === "remote")
+            return claudeLink(terminal ? model.remote[terminal.address] : undefined)
+          if (one === "settings")
+            return [{ id: "nav:setup", label: "Settings", danger: false, icon: "gear" }]
+          const action = actions.find((item) => (item.id === "restart" ? "restart" : "run") === one)
+          return action
+            ? [
+                {
+                  ...action,
+                  icon: action.id as "start" | "stop" | "restart",
+                  apart: action.id !== "restart",
+                },
+              ]
+            : []
+        })
       : [
           { id: "nav:threads", label: "Open", danger: false },
           model.pins.includes(botPin(bot.name))
@@ -1095,10 +1141,14 @@ export const App = Html.component({
             agentView: { ...model.agentView, [id]: view },
             agentViewSaving: { ...model.agentViewSaving, [id]: true },
           }).run(SaveAgentView.make({ id, view }))
-    const park = (ids: ReadonlyArray<string>) => {
+    /** `midTurn`: the header's Archive, which interrupts a working agent's turn first. */
+    const park = (ids: ReadonlyArray<string>, midTurn = false) => {
       const terminals = ids
         .map((id) => agentById(world, id))
-        .filter((terminal): terminal is Terminal => terminal !== undefined && parkable(terminal))
+        .filter(
+          (terminal): terminal is Terminal =>
+            terminal !== undefined && (midTurn ? archivable(terminal) : parkable(terminal)),
+        )
       if (terminals.length === 0) return $.set(model)
       const text =
         terminals.length === 1
@@ -1551,6 +1601,23 @@ export const App = Html.component({
       case "ChoseMenu": {
         const [raw = "", id = ""] = message.target.split(/:(.*)/s)
         const kind = raw === "agentf" || raw === "botf" ? raw.slice(0, -1) : raw
+        // A shell split from the terminal `host` (an agent's id, or a bot's terminal's), this way.
+        const splitTo = (host: string, orientation: "beside" | "below") => {
+          const next = arrange(model, host, { orientation })
+          const parent = splitHostById(world, host)
+          if (!parent || parentOf(parent) !== undefined) return $.set(next)
+          return $.set(next).run(
+            StartTerminal.make({
+              cwd: parent.cwd ?? "",
+              command: "",
+              title: "shell",
+              machine: parent.address.includes("/")
+                ? parent.address.slice(0, parent.address.lastIndexOf("/"))
+                : null,
+              parent: parent.address,
+            }),
+          )
+        }
         if (kind === "group") {
           if (message.id !== "close-all") return $.set(model)
           const group = groupOf(id)
@@ -1582,7 +1649,7 @@ export const App = Html.component({
             case "open":
               return $.set(model).run(go(agentRoute(id)))
             case "park":
-              return park([id])
+              return park([id], raw === "agentf")
             case "rename": {
               const terminal = agentById(world, id)
               return terminal
@@ -1591,6 +1658,9 @@ export const App = Html.component({
             }
             case "split":
               return split(id)
+            case "split:beside":
+            case "split:below":
+              return splitTo(id, message.id === "split:beside" ? "beside" : "below")
             case "pin":
             case "unpin": {
               const terminal = agentById(world, id)
@@ -1612,23 +1682,7 @@ export const App = Html.component({
           }
         }
         if (kind === "park") return message.id === "close" ? close(id, false) : $.set(model)
-        if (kind === "split") {
-          const orientation = message.id === "beside" ? "beside" : "below"
-          const next = arrange(model, id, { orientation })
-          const parent = splitHostById(world, id)
-          if (!parent || parentOf(parent) !== undefined) return $.set(next)
-          return $.set(next).run(
-            StartTerminal.make({
-              cwd: parent.cwd ?? "",
-              command: "",
-              title: "shell",
-              machine: parent.address.includes("/")
-                ? parent.address.slice(0, parent.address.lastIndexOf("/"))
-                : null,
-              parent: parent.address,
-            }),
-          )
-        }
+        if (kind === "split") return splitTo(id, message.id === "beside" ? "beside" : "below")
         if (kind === "thread") {
           const thread = world.threads.find((one) => one.id === id)
           if (!thread) return $.set(model)
@@ -1669,6 +1723,12 @@ export const App = Html.component({
         }
         // A link item: its anchor opened the page; the menu only closes.
         if (message.id === "remote") return $.set(model)
+        if (message.id === "split:beside" || message.id === "split:below") {
+          const terminal = terminalOfBot(world.terminals, id)
+          return terminal
+            ? splitTo(idOf(terminal), message.id === "split:beside" ? "beside" : "below")
+            : $.set(model)
+        }
         switch (message.id) {
           case "open":
             return $.set(model).run(go(botRoute(id)))
@@ -2288,6 +2348,16 @@ export const App = Html.component({
         return $.run(OpenAskThread.make({ ask: message.ask }))
       case "GotAskThread":
         return $.set({ ...model, inbox: false }).run(go(threadRoute(message.bot, message.thread)))
+      case "TickedRemotes":
+        return $.run(LoadRemotes.make())
+      case "LoadedRemotes": {
+        const changed = Object.entries(message.remote).some(
+          ([address, url]) => model.remote[address] !== url,
+        )
+        return changed
+          ? $.set({ ...model, remote: { ...model.remote, ...message.remote } })
+          : $.model
+      }
       case "LoadedRemote":
         return model.remote[message.address] === message.url
           ? $.model
@@ -3958,6 +4028,14 @@ export const App = Html.component({
     Subscription.make("send-key", model.appearance.send ?? "enter", (send) => keepSendKey(send)),
     // A close or park still waiting for its Undo is sent if the page goes first.
     Subscription.make("held", JSON.stringify(model.held), () => keepHeld(model.held)),
+    // Every agent's and bot's claude.ai link, read at once from the start and every
+    // fifteen seconds after, so a header's menu has it before it is opened.
+    Subscription.make("remotes", "live", () =>
+      Stream.concat(
+        Stream.make(0, 1).pipe(Stream.schedule(Schedule.spaced("2 seconds"))),
+        Stream.tick("15 seconds"),
+      ).pipe(Stream.map(() => AppMessage.TickedRemotes())),
+    ),
     // Remote control is toggled in the session (/rc): its link is read again every five seconds.
     (placeOf(model.route).kind === "agent" || placeOf(model.route).kind === "bot") &&
       Subscription.make("remote", AppRoute.print(model.route), () =>
@@ -4646,18 +4724,27 @@ export const App = Html.component({
                       .children(
                         `Its folder has uncommitted changes in ${confirmChanges} ${confirmChanges === 1 ? "file" : "files"}. Closing only ends the terminal; the folder stays as it is.`,
                       ),
-                  confirmChanges > 0 &&
-                    confirmCheckout &&
+                  // Deleting a worktree agent deletes its folder: say so, and what is lost with it.
+                  confirmCheckout &&
                     h.p
                       .class("confirm-text mt-2 text-13 wrap-anywhere")
                       .children(
-                        `Its worktree has uncommitted changes in ${confirmChanges} ${confirmChanges === 1 ? "file" : "files"}. Deleting ends the agent for good; a worktree that still holds work stays at `,
+                        "It ends for good, and its folder ",
                         h.span
                           .class("mono font-mono text-12")
                           .children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
-                        " so nothing is lost.",
+                        " is deleted.",
+                        confirmChanges > 0
+                          ? h.strong
+                              .class("text-bad font-medium")
+                              .children(
+                                ` Its ${confirmChanges} uncommitted ${confirmChanges === 1 ? "change is" : "changes are"} lost.`,
+                              )
+                          : "",
+                        " Commits not on main stay on its branch.",
                       ),
-                  confirmChanges === 0 &&
+                  !confirmCheckout &&
+                    confirmChanges === 0 &&
                     confirmKids.length === 0 &&
                     h.p
                       .class("confirm-text mt-2 text-13 wrap-anywhere")
@@ -4684,8 +4771,8 @@ export const App = Html.component({
                       .children(
                         confirmKids.length > 0
                           ? `${endLabel(confirming)} all`
-                          : confirmChanges > 0 && confirmCheckout
-                            ? "Delete, keep the worktree"
+                          : confirmCheckout
+                            ? "Delete with its folder"
                             : endLabel(confirming),
                       ),
                     confirmKids.length > 0 &&
