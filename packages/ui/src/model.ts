@@ -183,6 +183,8 @@ export const AppModel = Schema.Struct({
    * many events they held when the reader left, so the way back can say what is new.
    */
   chatAway: Schema.Record(Schema.String, Schema.Number),
+  /** Chats whose last prompt is scrolled out of view, by terminal address: they pin it at their top. */
+  promptOutOfView: Schema.Record(Schema.String, Schema.Boolean),
   /** The chat image open full size, by its URL; null when none is. */
   chatImage: Schema.NullOr(Schema.String),
   /** The files whose diffs are unfolded in each agent's Changes, by agent. */

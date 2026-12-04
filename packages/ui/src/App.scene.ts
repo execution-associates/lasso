@@ -1,4 +1,4 @@
-import { AwayFromLatest, ChatAttach, NearTop } from "./agent/Chat.ts"
+import { AwayFromLatest, LastPromptSeen, ChatAttach, NearTop } from "./agent/Chat.ts"
 import { AnswerPastes } from "./now/answerFiles.ts"
 import { FocusAndSelect } from "./ui/HeaderBar.ts"
 import { Component, Router } from "@effect/ui"
@@ -312,6 +312,7 @@ describe("the app on screen", () => {
         // Scrolled near its top, the chat asks for the page before.
         s.expectMount(NearTop())
           .expectMount(AwayFromLatest({ address: "t1" }))
+          .expectMount(LastPromptSeen())
           .expectMount(ChatAttach({ machine: "" }))
         // At the bottom there is no way back to offer; a screen up there is, and it brings you down.
         const latest = HtmlLocator.role("button", { name: "Scroll to latest" })
@@ -404,6 +405,7 @@ describe("the app on screen", () => {
         s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
         s.expectMount(NearTop())
           .expectMount(AwayFromLatest({ address: "t1" }))
+          .expectMount(LastPromptSeen())
           .expectMount(ChatAttach({ machine: "" }))
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         if (s.pending.some((run) => run.command.name === LoadTranscript.name))
@@ -883,6 +885,7 @@ describe("a chat whose session is not read", () => {
           s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
         s.expectMount(NearTop())
           .expectMount(AwayFromLatest({ address: "t1" }))
+          .expectMount(LastPromptSeen())
           .expectMount(ChatAttach({ machine: "" }))
         s.expect(nothing)
           .toBeAbsent()
@@ -950,6 +953,7 @@ describe("a chat's attachments", () => {
       )
       s.expectMount(NearTop())
         .expectMount(AwayFromLatest({ address: "t1" }))
+        .expectMount(LastPromptSeen())
         .expectMount(ChatAttach({ machine: "" }))
       return s
     })
