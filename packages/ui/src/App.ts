@@ -2935,10 +2935,12 @@ export const App = Html.component({
         const key = `chat:${message.id}`
         const files = model.chatFiles[message.id] ?? []
         if (files.some((one) => one.state === "sending")) return model
-        const text = [
-          draftOf(model, key).trim(),
-          ...files.flatMap((one) => (one.state === "landed" && one.path ? [one.path] : [])),
-        ]
+        const words = draftOf(model, key).trim()
+        const paths = files.flatMap((one) => (one.state === "landed" && one.path ? [one.path] : []))
+        // A file with no words gets some: Claude Code takes a paste that is one
+        // image's path alone as an [Image #1] and drops the Enter that follows,
+        // so the photo sat in the prompt unsent.
+        const text = [words === "" && paths.length > 0 ? "Attached:" : words, ...paths]
           .filter((part) => part !== "")
           .join(" ")
         const sent = {

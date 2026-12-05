@@ -353,7 +353,17 @@ export const SendToTerminal = Command.make(
   ({ terminal, text }) =>
     Effect.promise(async () => {
       const done = await client.sendToTerminal(terminal, text)
-      if (done.ok) return Component.noop
+      if (done.ok) {
+        // Typed, but the Enter did not start a turn: the words sit in its prompt
+        // unsent, and only its terminal shows them. Say so.
+        const started = (done.value as { started?: unknown } | null)?.started
+        return started === false
+          ? message(
+              "It is in the session's prompt but did not go: open its terminal and press Enter.",
+              true,
+            )
+          : Component.noop
+      }
       return message(
         done.absent
           ? "Sending from the chat is not available yet: type it in the terminal."

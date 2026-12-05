@@ -381,7 +381,8 @@ describe("ThreadPane", () => {
           .mounted(ThreadAttach, { ...shot, state: "landed", id: "att_aaaaaaaaaaaaaaaa" })
           .expect(Locator.attr("src", "/api/chat/attachments/att_aaaaaaaaaaaaaaaa"))
           .toExist()
-        // A file that failed is said, and stays out of the send.
+        // A file that failed is said, and holds the send until it is removed:
+        // a message never goes without a file it showed.
         s.mounted(ThreadAttach, { ...shot, key: "f2", name: "big.png", state: "sending" })
           .mounted(ThreadAttach, {
             ...shot,
@@ -391,8 +392,12 @@ describe("ThreadPane", () => {
             error: "too large",
           })
           .expect(HtmlLocator.role("alert"))
-          .toHaveText("Not attached: too large")
+          .toHaveText("Not attached: too large. Remove it to send without it.")
+          .expect(sendButton)
+          .toBeDisabled()
           .click(HtmlLocator.role("button", { name: "Remove big.png" }))
+          .expect(sendButton)
+          .toBeDisabled(false)
         // An image alone is a message.
         s.click(sendButton).expectExact(SendMessage, RememberDraft)
         const sent = s.pending.find((run) => run.command.name === SendMessage.name)!.command

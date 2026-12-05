@@ -17,6 +17,7 @@ import {
 import { Icon } from "../icons.ts"
 import { remember, remembered } from "../storage.ts"
 import { pastedFile } from "../terminal/clipboard.ts"
+import { filePicker, isHeic, uploadable, uploadFailure } from "../ui/filePicker.ts"
 import { Plus } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
@@ -219,6 +220,9 @@ const uploadToChat = async (file: File, name: string): Promise<string> => {
   const body = (await answer.json().catch(() => ({}))) as {
     attachment?: { id?: unknown }
   }
+  if (answer.status === 401) {
+    throw new Error("lasso's sign-in has lapsed: reload the page to sign in again")
+  }
   if (!answer.ok) throw new Error(reasonOf(body, answer.status))
   const id = body.attachment?.id
   if (typeof id !== "string") throw new Error("chat's answer made no sense")
@@ -241,7 +245,8 @@ export const ThreadAttach = Mount.makeStream("ThreadAttach", {}, (node: HTMLElem
           const send = (files: ReadonlyArray<File>) => {
             for (const file of files) {
               threadFiles += 1
-              const image = file.type.startsWith("image/")
+              // A HEIC shows only in Safari; it is a photo again once made a JPEG.
+              const image = file.type.startsWith("image/") && !isHeic(file)
               // A pasted screenshot comes as "image.png" or with no name at all.
               const name = file.name || (image ? "pasted-image.png" : "pasted-file")
               const base: ThreadFile = {
@@ -253,30 +258,35 @@ export const ThreadAttach = Mount.makeStream("ThreadAttach", {}, (node: HTMLElem
                 error: null,
               }
               Queue.offerUnsafe(queue, base)
-              uploadToChat(file, name).then(
-                (id) => Queue.offerUnsafe(queue, { ...base, state: "landed", id }),
-                (error: unknown) =>
-                  Queue.offerUnsafe(queue, {
-                    ...base,
-                    state: "failed",
-                    error: error instanceof Error ? error.message : String(error),
-                  }),
-              )
+              uploadable(file)
+                .then((ready) =>
+                  uploadToChat(ready, ready === file ? name : ready.name).then((id) => ({
+                    id,
+                    ready,
+                  })),
+                )
+                .then(
+                  ({ id, ready }) =>
+                    Queue.offerUnsafe(queue, {
+                      ...base,
+                      state: "landed",
+                      id,
+                      name: ready === file ? name : ready.name,
+                      image: ready === file ? image : true,
+                    }),
+                  (error: unknown) =>
+                    Queue.offerUnsafe(queue, {
+                      ...base,
+                      state: "failed",
+                      error: uploadFailure(error),
+                    }),
+                )
             }
           }
-          const picker = document.createElement("input")
-          picker.type = "file"
-          picker.multiple = true
-          const chose = () => {
-            const files = [...(picker.files ?? [])]
-            // Cleared, so the same file can be picked twice in a row.
-            picker.value = ""
-            send(files)
-          }
-          picker.addEventListener("change", chose)
+          const picker = filePicker(send)
           const onClick = (event: MouseEvent) => {
             const target = event.target as Element | null
-            if (target?.closest("[data-thread-attach]")) picker.click()
+            if (target?.closest("[data-thread-attach]")) picker.open()
           }
           const onPaste = (event: ClipboardEvent) => {
             const file = pastedFile(event.clipboardData)
@@ -298,7 +308,7 @@ export const ThreadAttach = Mount.makeStream("ThreadAttach", {}, (node: HTMLElem
           node.addEventListener("dragover", onDragOver)
           node.addEventListener("drop", onDrop)
           return () => {
-            picker.removeEventListener("change", chose)
+            picker.dispose()
             node.removeEventListener("click", onClick)
             node.removeEventListener("paste", onPaste)
             node.removeEventListener("dragover", onDragOver)
@@ -348,7 +358,9 @@ const Files = (h: Html.H<typeof ThreadPaneMessage.Type>, files: ReadonlyArray<Th
                   ? h.span
                       .class("text-11 text-bad")
                       .attr("role", "alert")
-                      .children(`Not attached: ${file.error ?? "it did not upload"}`)
+                      .children(
+                        `Not attached: ${file.error ?? "it did not upload"}. Remove it to send without it.`,
+                      )
                   : false,
             ),
             Button(h, {
@@ -418,8 +430,9 @@ const withNewest = (
  * send's name, so trying again is a retry and not a second message.
  */
 const sending = (model: ThreadPaneModel): Pending | null => {
-  // A file still on its way holds the send until it lands.
-  if (model.files.some((file) => file.state === "sending")) return null
+  // A file still on its way holds the send until it lands; one refused holds
+  // it until it is removed, so a message never goes without what it showed.
+  if (model.files.some((file) => file.state !== "landed")) return null
   const text = model.draft.trim()
   const files = model.files.filter((file) => file.state === "landed")
   if (text === "" && files.length === 0) return null

@@ -96,6 +96,37 @@ describe("what a file is", () => {
     expect(sniff(new TextEncoder().encode("\n\n  <svg/>")).kind).toBe("file")
   })
 
+  test("an iPhone's HEIC photo is named a HEIC, and kept a file", async () => {
+    const box = (brand: string) =>
+      new Uint8Array([
+        0,
+        0,
+        0,
+        24,
+        ...new TextEncoder().encode(`ftyp${brand}`),
+        0,
+        0,
+        0,
+        0,
+        1,
+        2,
+        3,
+        4,
+      ])
+    for (const brand of ["heic", "heix", "mif1"]) {
+      expect(sniff(box(brand))).toEqual({ type: "image/heic", kind: "file", ext: ["heic", "heif"] })
+    }
+    // Another ISO box, such as an MP4, is not a HEIC.
+    expect(sniff(box("isom")).type).toBe("application/octet-stream")
+    const up = await upload(box("heic"), "IMG_0001.HEIC")
+    expect(up.status).toBe(201)
+    expect(up.json.attachment).toMatchObject({
+      name: "IMG_0001.HEIC",
+      type: "image/heic",
+      kind: "file",
+    })
+  })
+
   test("a name is kept as a name: no folders, no dots in front, nothing odd", () => {
     expect(safeName("../../etc/passwd")).toBe("passwd")
     expect(safeName("..\\..\\boot.ini")).toBe("boot.ini")
