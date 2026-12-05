@@ -12,6 +12,7 @@ import {
   type Waiting,
 } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
+import { enterKeyHint, sends } from "../domain/sendKey.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
 import { agentRoute, askRoute, botRoute, href, threadRoute } from "../routes.ts"
@@ -107,8 +108,9 @@ const Code = (h: Html.H<AppMessage>, model: AppModel, key: string, text: string)
 }
 
 /**
- * The person's own words: AskUserQuestion always takes them. Enter or ⌘Enter
- * (Ctrl+Enter) sends, Shift+Enter starts a new line. A pasted or dropped image
+ * The person's own words: AskUserQuestion always takes them. The person's send
+ * key sends, as in a chat's reply box (sendKey.ts): Shift+Enter, or a phone's
+ * return, starts a new line. A pasted or dropped image
  * goes to the asker's machine and reads "[Image 1]" here, as in Claude Code;
  * the answer names its path there.
  */
@@ -133,13 +135,14 @@ const OwnAnswer = (
         .class(areaClass("own-field min-h-control flex-1 resize-none field-sizing-content"))
         .attr("rows", "1")
         .attr("aria-label", options.label)
-        .attr("aria-keyshortcuts", "Enter Meta+Enter Control+Enter")
         .attr("placeholder", options.placeholder ?? "Or answer in your own words · paste an image")
+        .attr("enterkeyhint", enterKeyHint())
         .value(options.value)
         .on("input", ({ value }) => AppMessage.UpdatedDraft({ key: options.key, value }))
         .on(
           "keydown",
-          ({ key: pressed, shift }) => (pressed === "Enter" && !shift ? options.send : undefined),
+          ({ key: pressed, shift, meta, ctrl, composing }) =>
+            sends({ key: pressed, shift, meta, ctrl, composing }) ? options.send : undefined,
           { preventDefault: true },
         )
         // The app's one AnswerPastes watcher takes a file pasted or dropped here.

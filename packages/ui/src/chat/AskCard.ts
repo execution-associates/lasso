@@ -28,7 +28,8 @@ import {
   chipClass,
   CardCorner,
 } from "../ui/Card.ts"
-import { fieldClass } from "../ui/Field.ts"
+import { areaClass } from "../ui/Field.ts"
+import { enterKeyHint, sends, withSendHint } from "../domain/sendKey.ts"
 
 export const AskCardMessage = UiSchema.TaggedEnum({
   ClickedOption: { choice: Schema.String },
@@ -461,23 +462,24 @@ export const AskCard = Html.component({
           ask.allow_other &&
             (!compact || model.answering) &&
             h.form
-              .class("own flex min-w-wrap flex-1 items-center gap-2")
+              .class("own flex min-w-wrap flex-1 items-end gap-2")
               .on("submit", AskCardMessage.SubmittedOther(), { preventDefault: true })
               .children(
-                h.input
-                  .class(fieldClass("own-field flex-1"))
-                  .attr("type", "text")
+                // A reply box like the thread's own: it grows, and the person's send key
+                // (sendKey.ts) sends, so Shift+Enter or a phone's return makes a new line.
+                h.textarea
+                  .class(areaClass("own-field flex-1 resize-none field-sizing-content"))
+                  .attr("rows", "1")
                   .attr("aria-label", `Answer ${asker} in your own words`)
-                  .attr("placeholder", "Or answer in your own words")
+                  .attr("placeholder", withSendHint("Or answer in your own words"))
+                  .attr("enterkeyhint", enterKeyHint())
                   .attr("autocomplete", "off")
-                  .attr("aria-keyshortcuts", "Enter Meta+Enter Control+Enter")
                   .value(model.other)
                   .on("input", ({ value }) => AskCardMessage.UpdatedOther({ value }))
-                  // A form sends on a bare Enter only; Cmd or Ctrl+Enter sends here too.
                   .on(
                     "keydown",
-                    ({ key, shift, composing }) =>
-                      key === "Enter" && !shift && !composing
+                    ({ key, shift, meta, ctrl, composing }) =>
+                      sends({ key, shift, meta, ctrl, composing })
                         ? AskCardMessage.SubmittedOther()
                         : undefined,
                     { preventDefault: true },
