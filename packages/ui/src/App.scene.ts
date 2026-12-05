@@ -1028,6 +1028,27 @@ describe("a chat's attachments", () => {
       }),
   )
 
+  it.effect(
+    "a photo sent with no words goes with some: a bare image path would sit in Claude Code's prompt unsent",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open()
+        s.mounted(ChatAttach, sending)
+        s.mounted(ChatAttach, {
+          ...sending,
+          state: "landed",
+          sent: 2048,
+          path: "/home/me/.lasso/uploads/dropped-files/2026-12-05-044117-image.jpeg",
+        })
+        s.click(button("Send")).expectExact(SendToTerminal)
+        assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+          terminal: "t1",
+          text: "Attached: /home/me/.lasso/uploads/dropped-files/2026-12-05-044117-image.jpeg",
+        })
+        s.resolve(SendToTerminal, Component.noop)
+      }),
+  )
+
   it.effect("a refused upload says why; a chip removed is not sent, even one still going", () =>
     Effect.gen(function* () {
       const s = yield* open()

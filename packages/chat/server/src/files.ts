@@ -33,10 +33,12 @@ const starts = (bytes: Uint8Array, sig: readonly number[], at = 0): boolean =>
   sig.every((b, i) => bytes[at + i] === b)
 const ascii = (text: string): number[] => [...text].map((c) => c.charCodeAt(0))
 
+const heifBrands = new Set(["heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"])
+
 /**
  * What the bytes are, read from the bytes alone: the file's name and the
  * type its sender claimed are never consulted. Only PNG, JPEG, GIF and WebP
- * are images. Anything that decodes as text is `text/plain`, so SVG and HTML
+ * are images; HEIC is named as such but kept a file. Anything that decodes as text is `text/plain`, so SVG and HTML
  * are text files here and never something a client would render.
  */
 export function sniff(bytes: Uint8Array): { type: string; kind: "image" | "file"; ext?: string[] } {
@@ -51,6 +53,14 @@ export function sniff(bytes: Uint8Array): { type: string; kind: "image" | "file"
   }
   if (starts(bytes, ascii("RIFF")) && starts(bytes, ascii("WEBP"), 8)) {
     return { type: "image/webp", kind: "image", ext: ["webp"] }
+  }
+  // HEIC/HEIF, an iPhone's photos: an ISO box whose type is ftyp and whose brand says so.
+  // Kept as a file: few browsers and no model read it.
+  if (
+    starts(bytes, ascii("ftyp"), 4) &&
+    heifBrands.has(String.fromCharCode(...bytes.slice(8, 12)))
+  ) {
+    return { type: "image/heic", kind: "file", ext: ["heic", "heif"] }
   }
   if (starts(bytes, ascii("%PDF-"))) return { type: "application/pdf", kind: "file", ext: ["pdf"] }
   if (starts(bytes, [0x50, 0x4b, 0x03, 0x04])) return { type: "application/zip", kind: "file" }

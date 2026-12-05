@@ -27,6 +27,7 @@ import { cx } from "../ui/cx.ts"
 import { Prose } from "../ui/Prose.ts"
 import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
 import { Orb } from "../ui/Orb.ts"
+import { filePicker, uploadable, uploadFailure } from "../ui/filePicker.ts"
 import { ChatSkeleton } from "./ChatSkeleton.ts"
 import { enterKeyHint, sends, withSendHint } from "../domain/sendKey.ts"
 
@@ -277,42 +278,37 @@ export const ChatAttach = Mount.makeStream(
                 }
                 Queue.offerUnsafe(queue, base)
                 let said = 0
-                uploadPasteWithProgress(file, machine, (sent, total) => {
-                  // A tenth at a time is enough to watch it go.
-                  if (sent < total && sent - said < total / 10) return
-                  said = sent
-                  Queue.offerUnsafe(queue, { ...base, sent, size: total })
-                }).then(
-                  (path) =>
-                    Queue.offerUnsafe(queue, {
-                      ...base,
-                      state: "landed",
-                      sent: file.size,
-                      path,
-                      name: file.name || (path.split("/").at(-1) ?? "file"),
+                uploadable(file)
+                  .then((ready) =>
+                    uploadPasteWithProgress(ready, machine, (sent, total) => {
+                      // A tenth at a time is enough to watch it go.
+                      if (sent < total && sent - said < total / 10) return
+                      said = sent
+                      Queue.offerUnsafe(queue, { ...base, sent, size: total })
                     }),
-                  (error: unknown) =>
-                    Queue.offerUnsafe(queue, {
-                      ...base,
-                      state: "failed",
-                      error: error instanceof Error ? error.message : String(error),
-                    }),
-                )
+                  )
+                  .then(
+                    (path) =>
+                      Queue.offerUnsafe(queue, {
+                        ...base,
+                        state: "landed",
+                        sent: base.size,
+                        path,
+                        name: file.name || (path.split("/").at(-1) ?? "file"),
+                      }),
+                    (error: unknown) =>
+                      Queue.offerUnsafe(queue, {
+                        ...base,
+                        state: "failed",
+                        error: uploadFailure(error),
+                      }),
+                  )
               }
             }
-            const picker = document.createElement("input")
-            picker.type = "file"
-            picker.multiple = true
-            const chose = () => {
-              const files = [...(picker.files ?? [])]
-              // Cleared, so the same file can be picked twice in a row.
-              picker.value = ""
-              send(files)
-            }
-            picker.addEventListener("change", chose)
+            const picker = filePicker(send)
             const onClick = (event: MouseEvent) => {
               const target = event.target as Element | null
-              if (target?.closest("[data-chat-attach]")) picker.click()
+              if (target?.closest("[data-chat-attach]")) picker.open()
             }
             const onPaste = (event: ClipboardEvent) => {
               const file = pastedFile(event.clipboardData)
@@ -334,7 +330,7 @@ export const ChatAttach = Mount.makeStream(
             node.addEventListener("dragover", onDragOver)
             node.addEventListener("drop", onDrop)
             return () => {
-              picker.removeEventListener("change", chose)
+              picker.dispose()
               node.removeEventListener("click", onClick)
               node.removeEventListener("paste", onPaste)
               node.removeEventListener("dragover", onDragOver)
