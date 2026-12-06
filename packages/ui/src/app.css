@@ -1312,13 +1312,6 @@ select.field {
   border-radius: 0.4em;
 }
 
-/* The Inbox's filter chips: about three rows, then they scroll, so a long
-   list of askers never pushes the card off the screen. */
-.inbox-filters {
-  max-height: 76px;
-  overflow-y: auto;
-}
-
 /* On a phone or tablet every field's text is 16px. iOS zooms the whole page in
    to a focused field with smaller text and stays zoomed after: the chat and
    the new-agent sheet then run off the right edge, and nothing pans them back.

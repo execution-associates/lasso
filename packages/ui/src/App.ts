@@ -185,7 +185,6 @@ import {
   type Held,
   prefsOf,
   seenOf,
-  inboxFilterOf,
   shownWorld,
   statusKey,
   hasClaudeSession,
@@ -943,7 +942,6 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   },
   lastKind: null,
   focusCard: 0,
-  inboxFilter: null,
   expanded: {},
   // Beside the chat by default; a phone starts with the sheet shut (ChangedNarrow).
   threadsOpen: true,
@@ -1079,8 +1077,7 @@ export const App = Html.component({
      * draws it inline already. The header's count says the rest are waiting.
      */
     const arrive = (next: AppModel, fresh: ReadonlyArray<Ask>) => {
-      // A filter lifted before these came stays lifted: a new ask from that asker does not bring it back.
-      let out: AppModel = { ...next, inboxFilter: inboxFilterOf(model) }
+      let out: AppModel = next
       for (const ask of fresh) {
         if (arrivalOf(out, ask) === "shown") continue
         out = {
@@ -1898,29 +1895,17 @@ export const App = Html.component({
       case "TickedToast":
       case "ClosedToast":
         return $.set({ ...model, toasts: model.toasts.filter((one) => one.n !== message.n) })
-      // A toast's Open: the ask in the Inbox's carousel. An agent's opens on that agent's
-      // asks alone (the filter lifts once they are answered); a bot's past a filter hiding it.
+      // A toast's Open: the Inbox's carousel at that ask.
       case "OpenedToast": {
         const toasts = model.toasts.filter((one) => one.n !== message.n)
-        const shown = shownWorld(model)
-        const ask = shown.asks.find((one) => one.id === message.ask)
-        const at = (filter: AppModel["inboxFilter"]) =>
-          waiting({ ...shown, filter }).findIndex(
-            (one) => one.kind === "ask" && one.ask.id === message.ask,
-          )
-        const mine = ask?.agent === undefined ? null : { asker: askerOf(ask) }
-        const filter =
-          mine !== null && at(mine) >= 0
-            ? mine
-            : at(model.inboxFilter) >= 0
-              ? model.inboxFilter
-              : null
+        const at = waiting(shownWorld(model)).findIndex(
+          (one) => one.kind === "ask" && one.ask.id === message.ask,
+        )
         return $.set({
           ...model,
           toasts,
-          inboxFilter: filter,
           inbox: true,
-          focusCard: Math.max(0, at(filter)),
+          focusCard: Math.max(0, at),
           help: false,
           palette: false,
           menu: null,
@@ -2282,26 +2267,22 @@ export const App = Html.component({
         })
       case "ChangedHelpQuery":
         return $.set({ ...model, helpQuery: message.value })
-      // On an agent's or a bot's page with asks waiting, the Inbox opens on its asks alone
-      // (the filter lifts once they are answered); anywhere else, on whatever filter it had.
+      // On an agent's or a bot's page with asks waiting, the Inbox opens at its first;
+      // anywhere else, at the first card.
       case "OpenedInbox": {
         const here = agentOnScreen(model)
         const place = placeOf(model.route)
-        const shown = shownWorld(model)
-        const theirs =
-          here !== undefined
-            ? shown.asks.find((one) => one.agent?.address === here.address)
-            : place.kind === "bot"
-              ? shown.asks.find((one) => one.agent === undefined && one.bot === place.name)
-              : undefined
-        const mine = theirs === undefined ? null : { asker: askerOf(theirs) }
-        const filter =
-          mine !== null && waiting({ ...shown, filter: mine }).length > 0 ? mine : model.inboxFilter
+        const theirs = waiting(shownWorld(model)).findIndex(
+          (one) =>
+            one.kind === "ask" &&
+            (here !== undefined
+              ? one.ask.agent?.address === here.address
+              : place.kind === "bot" && one.ask.agent === undefined && one.ask.bot === place.name),
+        )
         return $.set({
           ...model,
-          inboxFilter: filter,
           inbox: true,
-          focusCard: 0,
+          focusCard: Math.max(0, theirs),
           help: false,
           palette: false,
           menu: null,
@@ -2321,27 +2302,9 @@ export const App = Html.component({
         })
       }
       case "ClosedInbox":
-        return $.set({ ...model, inbox: false, inboxFilter: inboxFilterOf(model) })
+        return $.set({ ...model, inbox: false })
       case "PressedNowKey":
-        return $.set({ ...model, inbox: false, inboxFilter: inboxFilterOf(model) }).run(
-          go(nowRoute),
-        )
-      // An asker picked twice shows everything again; picking one opens the Inbox on it.
-      case "FilteredInbox": {
-        const filter =
-          message.asker === null || model.inboxFilter?.asker === message.asker
-            ? null
-            : { asker: message.asker }
-        return $.set({
-          ...model,
-          inboxFilter: filter,
-          inbox: filter === null ? model.inbox : true,
-          focusCard: 0,
-          help: false,
-          palette: false,
-          menu: null,
-        })
-      }
+        return $.set({ ...model, inbox: false }).run(go(nowRoute))
       case "MovedInbox":
       case "WentInbox": {
         const count = waiting(shownWorld(model)).length

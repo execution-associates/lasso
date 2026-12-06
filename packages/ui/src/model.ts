@@ -3,7 +3,6 @@ import { TextSettings } from "./domain/text.ts"
 import { SdkLive } from "./domain/sdk.ts"
 import { builtInThemes, Texture, ThemeDef, themeAgentTitle } from "./domain/themes.ts"
 import { World } from "./domain/world.ts"
-import { waiting } from "./domain/fleet.ts"
 import { AppRoute } from "./routes.ts"
 import { MenuAt } from "./shell/Menu.ts"
 import { DraftFile } from "./now/answerFiles.ts"
@@ -265,8 +264,6 @@ export const AppModel = Schema.Struct({
   inbox: Schema.Boolean,
   /** The next meeting's details, opened from Now. */
   meetingOpen: Schema.Boolean,
-  /** What the Inbox and Now's cards show: one asker's asks; null for all. */
-  inboxFilter: Schema.NullOr(Schema.Struct({ asker: Schema.String })),
   /**
    * How each agent's splits are arranged, by agent id: the agent's share of
    * the width or height, the child tab on top of a stack, and on a phone
@@ -523,20 +520,8 @@ export const shownWorld = (model: AppModel): World => {
         (ask.agent === undefined || !hidden.has(ask.agent.address)),
     ),
   }
-  const filter = liveFilter(shown, model.inboxFilter)
-  return filter === null ? shown : { ...shown, filter }
+  return shown
 }
-
-/**
- * The Inbox's filter as it applies: one asker's lifts once nothing of theirs
- * waits, so answering an agent's last ask goes on to everything else.
- */
-const liveFilter = (world: World, filter: AppModel["inboxFilter"]): AppModel["inboxFilter"] =>
-  filter === null || waiting({ ...world, filter }).length > 0 ? filter : null
-
-/** The Inbox's filter as it applies now (see `liveFilter`). */
-export const inboxFilterOf = (model: AppModel): AppModel["inboxFilter"] =>
-  shownWorld(model).filter ?? null
 
 /** What a blocked terminal's dialog is, to tell when it has moved on. */
 export const statusKey = (terminal: {

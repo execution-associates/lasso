@@ -153,14 +153,6 @@ export const askPath = (id: string): string =>
     ? `/api/agent-asks/${encodeURIComponent(id)}`
     : `/api/chat/asks/${encodeURIComponent(id)}`
 
-/** What the Inbox shows when it is not everything: one asker's asks. */
-export interface InboxFilter {
-  readonly asker: string
-}
-
-export const matchesFilter = (ask: Ask, filter: InboxFilter | null): boolean =>
-  filter === null || askerOf(ask) === filter.asker
-
 /** A bot as its owner holds it in chat. */
 export const BotInfo = Schema.Struct({
   name: Schema.String,

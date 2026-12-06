@@ -43,11 +43,11 @@ import {
   InterruptTerminal,
 } from "./commands.ts"
 import { blocked, bot, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
-import { type Fleet, needsCount, waiting } from "./domain/fleet.ts"
+import { type Fleet, waiting } from "./domain/fleet.ts"
 import { ask } from "./domain/chat.fixtures.ts"
 import { AppMessage } from "./messages.ts"
 import { SaveDraft } from "./now/Creator.ts"
-import { hasClaudeSession, inboxFilterOf, shownWorld, viewOf } from "./model.ts"
+import { hasClaudeSession, shownWorld, viewOf } from "./model.ts"
 import { groupMenuTarget } from "./shell/Rail.ts"
 import { agentTabOf, botPage, pageOpen } from "./shell/RightSidebar.ts"
 import {
@@ -162,56 +162,24 @@ describe("the app", () => {
     }),
   )
 
-  it.effect("filtering the Inbox by an asker leaves the rail's count at the total", () =>
+  it.effect("a toast's Open shows the Inbox at that ask, with every other ask still there", () =>
     Effect.gen(function* () {
       const s = yield* story()
-      s.send(
-        AppMessage.LoadedAsks({
-          asks: [ask("a1", 0, { bot: "kit" }), ask("a2", 0), ask("a3", 0)],
-          now: 0,
-        }),
-      )
+      const of = (id: string, title: string) =>
+        ask(id, 0, { bot: "", agent: { address: title, title, source: "tool" } })
+      s.send(AppMessage.LoadedAsks({ asks: [ask("b1", 0), of("t1a", "t1")], now: 0 }))
       s.resolve(LoadThreads, Component.noop)
-      s.send(AppMessage.FilteredInbox({ asker: "kit" }))
-      assert.strictEqual(waiting(shownWorld(s.model)).length, 1)
-      assert.strictEqual(needsCount(shownWorld(s.model)), 3)
+      s.send(AppMessage.ChangedAsk({ ask: of("t1b", "t1"), now: 0 }))
+      const toast = s.model.toasts.at(-1)!
+      s.send(AppMessage.OpenedToast({ n: toast.n, ask: "t1b" }))
+      const ids = waiting(shownWorld(s.model)).map((one) => (one.kind === "ask" ? one.ask.id : ""))
+      assert.strictEqual(ids.length, 3)
+      assert.strictEqual(ids[s.model.focusCard], "t1b")
     }),
   )
 
   it.effect(
-    "a toast for an agent's ask opens the Inbox on that agent's asks, and the filter lifts once they are answered",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* story()
-        const of = (id: string, title: string, state: "open" | "answered" = "open") =>
-          ask(id, 0, {
-            bot: "",
-            state,
-            revision: state === "open" ? 1 : 2,
-            agent: { address: title, title, source: "tool" },
-          })
-        s.send(AppMessage.LoadedAsks({ asks: [ask("b1", 0), of("t1a", "t1")], now: 0 }))
-        s.resolve(LoadThreads, Component.noop)
-        s.send(AppMessage.ChangedAsk({ ask: of("t1b", "t1"), now: 0 }))
-        const toast = s.model.toasts.at(-1)!
-        s.send(AppMessage.OpenedToast({ n: toast.n, ask: "t1b" }))
-        assert.deepStrictEqual(s.model.inboxFilter, { asker: "t1" })
-        assert.deepStrictEqual(
-          waiting(shownWorld(s.model)).map((one) => (one.kind === "ask" ? one.ask.id : "")),
-          ["t1a", "t1b"],
-        )
-        // Both answered: everything else shows, and a later ask of t1's does not bring the filter back.
-        s.send(AppMessage.ChangedAsk({ ask: of("t1a", "t1", "answered"), now: 0 }))
-        s.send(AppMessage.ChangedAsk({ ask: of("t1b", "t1", "answered"), now: 0 }))
-        assert.strictEqual(inboxFilterOf(s.model), null)
-        s.send(AppMessage.ChangedAsk({ ask: of("t1c", "t1"), now: 0 }))
-        assert.strictEqual(s.model.inboxFilter, null)
-        assert.strictEqual(waiting(shownWorld(s.model)).length, 2)
-      }),
-  )
-
-  it.effect(
-    "the Inbox opened on an agent's page shows that agent's asks; with none waiting, everything",
+    "the Inbox opened on an agent's page starts at that agent's ask; with none waiting, at the first",
     () =>
       Effect.gen(function* () {
         const of = (id: string, title: string) =>
@@ -237,29 +205,24 @@ describe("the app", () => {
           return s
         }
         const asked = yield* opened("t1")
-        assert.deepStrictEqual(asked.model.inboxFilter, { asker: "t1" })
-        assert.deepStrictEqual(
-          waiting(shownWorld(asked.model)).map((one) => (one.kind === "ask" ? one.ask.id : "")),
-          ["t1a"],
+        const ids = waiting(shownWorld(asked.model)).map((one) =>
+          one.kind === "ask" ? one.ask.id : "",
         )
-        // On a page whose agent asked nothing, the Inbox opens on everything.
+        assert.strictEqual(ids.filter((id) => id !== "").length, 3)
+        assert.strictEqual(ids[asked.model.focusCard], "t1a")
         const quiet = yield* opened("t3")
-        assert.strictEqual(inboxFilterOf(quiet.model), null)
-        assert.strictEqual(
-          waiting(shownWorld(quiet.model)).filter((one) => one.kind === "ask").length,
-          3,
-        )
+        assert.strictEqual(quiet.model.focusCard, 0)
       }),
   )
 
-  it.effect("the Inbox opened on a bot's page shows that bot's asks, as an agent's page does", () =>
+  it.effect("the Inbox opened on a bot's page starts at that bot's ask", () =>
     Effect.gen(function* () {
       const s = yield* story(botRoute("kit", "threads"))
       s.send(
         AppMessage.LoadedAsks({
           asks: [
-            ask("k1", 0, { bot: "kit" }),
             ask("o1", 0, { bot: "other" }),
+            ask("k1", 0, { bot: "kit" }),
             ask("t1a", 0, { bot: "", agent: { address: "t1", title: "t1", source: "tool" } }),
           ],
           now: 0,
@@ -267,11 +230,9 @@ describe("the app", () => {
       )
       s.resolve(LoadThreads, Component.noop)
       s.send(AppMessage.OpenedInbox())
-      assert.deepStrictEqual(s.model.inboxFilter, { asker: "kit" })
-      assert.deepStrictEqual(
-        waiting(shownWorld(s.model)).map((one) => (one.kind === "ask" ? one.ask.id : "")),
-        ["k1"],
-      )
+      const ids = waiting(shownWorld(s.model)).map((one) => (one.kind === "ask" ? one.ask.id : ""))
+      assert.strictEqual(ids.length, 3)
+      assert.strictEqual(ids[s.model.focusCard], "k1")
     }),
   )
 
