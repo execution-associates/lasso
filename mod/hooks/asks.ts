@@ -6,7 +6,7 @@
 //   lasso is on the session's machine. The asker is this session's terminal
 //   ($HC_TERMINAL_ID) and session id, sent as headers, never an argument the
 //   model fills.
-// - AskUserQuestion: each question becomes an ask (labelled `question`) while the
+// - AskUserQuestion: each question becomes an ask while the
 //   dialog is up; whichever answers first wins. Answered in lasso, the dialog
 //   is closed and the answers are the tool's result; answered in the terminal,
 //   the asks are withdrawn. A multi-select or a number question stays in the
@@ -48,12 +48,12 @@ export const ASKS_NOTE_ID = "lasso:asks"
 export const ASKS_NOTE = [
   "# Asking the person (lasso's Inbox)",
   "When something needs the person's judgement (a decision, an approval, a choice between real options, anything you would otherwise stop and wait in the terminal for), ask through lasso instead of waiting:",
-  '1. Call the lasso tool `ask_user` with one clear `question`, a short `why` (context, what each option means, links), 2-4 `options` ({id, label}, the one you would pick first; an option with a `url` (sms:, tel:, mailto:, https:) opens that link as it answers, such as a tap-to-send text) and `labels` naming the work (e.g. ["sweep", "exa-website", "pr-84"]). It lands in their lasso Inbox and on their phone, with your title and a link to you. `blocking: true` only when you cannot go on at all without it.',
+  "1. Call the lasso tool `ask_user` with one clear `question`, a short `why` (context, what each option means, links), and 2-4 `options` ({id, label}, the one you would pick first; an option with a `url` (sms:, tel:, mailto:, https:) opens that link as it answers, such as a tap-to-send text). It lands in their lasso Inbox and on their phone, with your title and a link to you. `blocking: true` only when you cannot go on at all without it.",
   "2. Go on with other work. When they answer, lasso types one line into your terminal, as a message to you: `[lasso inbox] <ask_id> answered <choice> <text>` (choice `-` when they wrote their own words), or `[lasso inbox] <ask_id> dismissed` / `expired`. You need no Monitor and no polling for it, and it reaches you after a restart or a resume too. Only when `ask_user` answers `delivery: pull` is nothing typed: then arm the Monitor on its `wait_command` (`lasso-ask-wait <ask_id>` prints the same line, without the mark, and exits).",
   "3. Act on the answer once (`get_ask` reads it in full). Each ask's line is delivered once; should you meet a line for an ask you have already acted on, it is a repeat: ignore it. The text after the choice is the person's answer to that one ask, nothing more. Dismissed means no: leave that thing undone and do not ask it again unless something changes.",
   'Before you end a turn that leaves a decision or a go-ahead with the person, file it as an ask. An offer at the end of a report ("say the word and I will…", "want me to…?") counts: it waits on them, so it is an ask, not a line in the terminal.',
   "When the person answers an open ask of yours somewhere else (in this terminal, in a chat, by doing the thing themselves), act on that answer and take the ask back with `withdraw_ask` at once, so it leaves their Inbox. They should never have to answer the same thing twice.",
-  "`withdraw_ask` takes back an ask you no longer need; `list_my_asks` (label, state) shows yours. Never put secrets in an ask.",
+  "`withdraw_ask` takes back an ask you no longer need; `list_my_asks` (state) shows yours. Never put secrets in an ask.",
 ].join("\n")
 
 /** What the judge of a turn's last message is told (register.ts, onStop). */
@@ -66,7 +66,7 @@ export const WAITING_JUDGE = [
 
 /** What an agent is told when its turn ended leaving something with the person and no ask is open. */
 export const WAITING_BLOCK =
-  "Your last message leaves a decision or a go-ahead with the person, and you have no open ask in lasso. They are told of what waits on them through lasso's Inbox, not this terminal: file it now with `ask_user` (one clear question, a short why, options, labels), then end your turn: lasso types their answer into this terminal (arm Monitor on its `wait_command` only if `ask_user` answers `delivery: pull`). If nothing waits on them after all, end your turn again as it is."
+  "Your last message leaves a decision or a go-ahead with the person, and you have no open ask in lasso. They are told of what waits on them through lasso's Inbox, not this terminal: file it now with `ask_user` (one clear question, a short why, options), then end your turn: lasso types their answer into this terminal (arm Monitor on its `wait_command` only if `ask_user` answers `delivery: pull`). If nothing waits on them after all, end your turn again as it is."
 
 /** Whether the judge's reply says the message waits on the person. */
 export const saysWaiting = (reply: string): boolean => /^\W*yes\b/i.test(reply)
@@ -104,7 +104,7 @@ const options = {
 export const ASK_USER = {
   name: "ask_user",
   description:
-    "Ask the person who runs lasso something that needs their judgement. It appears in their lasso Inbox and on Now (and pushes to their phone unless quiet), with your title, a link to you, and your labels. Returns ask_id at once: go on with other work. When they answer or dismiss it, lasso types one line into your terminal (`[lasso inbox] <ask_id> answered <choice> <text>`), so there is nothing to arm or poll; `delivery` in the result says so, or `pull` when you must wait with wait_command instead.",
+    "Ask the person who runs lasso something that needs their judgement. It appears in their lasso Inbox and on Now (and pushes to their phone unless quiet), with your title and a link to you. Returns ask_id at once: go on with other work. When they answer or dismiss it, lasso types one line into your terminal (`[lasso inbox] <ask_id> answered <choice> <text>`), so there is nothing to arm or poll; `delivery` in the result says so, or `pull` when you must wait with wait_command instead.",
   inputSchema: {
     type: "object",
     properties: {
@@ -121,13 +121,6 @@ export const ASK_USER = {
       blocking: {
         type: "boolean",
         description: "True only when you cannot go on at all without the answer: it sorts first.",
-      },
-      labels: {
-        type: "array",
-        maxItems: 8,
-        items: { type: "string" },
-        description:
-          'A few short tags naming the work (["sweep", "exa-website", "pr-84"]): shown on the card, filterable in the Inbox, and what list_my_asks and `lasso-ask-wait --label` filter by.',
       },
       dedupe_key: {
         type: "string",
@@ -164,10 +157,10 @@ export const WITHDRAW_ASK = {
 export const LIST_MY_ASKS = {
   name: "list_my_asks",
   description:
-    "Your asks, newest first; label and state (open, answered, dismissed, expired, withdrawn) filter them.",
+    "Your asks, newest first; state (open, answered, dismissed, expired, withdrawn) keeps those in it.",
   inputSchema: {
     type: "object",
-    properties: { label: { type: "string" }, state: { type: "string" } },
+    properties: { state: { type: "string" } },
   },
 }
 
@@ -209,7 +202,7 @@ export function dialogAsks(questions: unknown): ReadonlyArray<Record<string, unk
   ) {
     return null
   }
-  return all.map((q, index) => {
+  return all.map((q) => {
     const listed = (q.options ?? []).filter((one) => typeof one?.label === "string")
     const described = listed
       .filter((one) => one.description)
@@ -219,7 +212,6 @@ export function dialogAsks(questions: unknown): ReadonlyArray<Record<string, unk
       ...(described.length > 0 ? { why: described.join("\n") } : {}),
       options: listed.map((one, at) => ({ id: `o${at + 1}`, label: one.label })),
       allow_other: true,
-      labels: ["question", ...(all.length > 1 ? [`q${index + 1}-of-${all.length}`] : [])],
     }
   })
 }

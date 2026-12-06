@@ -14,7 +14,7 @@ import EmblaCarousel from "embla-carousel"
 import { WheelGesturesPlugin } from "embla-carousel-wheel-gestures"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { agentAsks } from "../domain/agentAsks.ts"
-import { agentById, inboxFacets, waiting } from "../domain/fleet.ts"
+import { agentById, inboxAskers, waiting } from "../domain/fleet.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, inboxFilterOf, shownWorld } from "../model.ts"
@@ -186,12 +186,7 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
               .children(
                 h.p
                   .class("flex items-center gap-2 text-16 text-strong")
-                  .children(
-                    Icon(h, "check"),
-                    inboxFilterOf(model) === null
-                      ? "Nothing is waiting on you."
-                      : "Nothing waiting under this filter.",
-                  ),
+                  .children(Icon(h, "check"), "Nothing is waiting on you."),
                 h.p
                   .class("text-13 text-muted")
                   .children(
@@ -260,14 +255,14 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
 }
 
 /**
- * A row of chips under the Inbox's head: each label the asks carry, and each
- * bot or agent that asked, a press showing only those (pressed again, everything).
- * Nothing when the asks carry no labels and come from one asker at most.
+ * A row of chips under the Inbox's head: each bot or agent that asked, a
+ * press showing only theirs (pressed again, everything). Nothing when the asks
+ * come from one asker at most.
  */
 const InboxFilters = (h: Html.H<AppMessage>, model: AppModel) => {
-  const facets = inboxFacets({ ...model.world, filter: null })
+  const askers = inboxAskers({ ...model.world, filter: null })
   const filter = inboxFilterOf(model)
-  if (facets.labels.length === 0 && facets.askers.length < 2 && filter === null) return false
+  if (askers.length < 2 && filter === null) return false
   const chip = (text: string, on: boolean, message: AppMessage, hook: string, title: string) =>
     h.button
       .key(`${hook}:${text}`)
@@ -291,26 +286,17 @@ const InboxFilters = (h: Html.H<AppMessage>, model: AppModel) => {
       chip(
         "all",
         filter === null,
-        AppMessage.FilteredInbox({ label: null, asker: null }),
+        AppMessage.FilteredInbox({ asker: null }),
         "inbox-filter-all",
         "Show everything",
       ),
-      ...facets.askers.map((asker) =>
+      ...askers.map((asker) =>
         chip(
           asker,
           filter?.asker === asker,
-          AppMessage.FilteredInbox({ label: null, asker }),
+          AppMessage.FilteredInbox({ asker }),
           "inbox-filter-asker",
           `Only what ${asker} asks`,
-        ),
-      ),
-      ...facets.labels.map((label) =>
-        chip(
-          `#${label}`,
-          filter?.label === label,
-          AppMessage.FilteredInbox({ label, asker: null }),
-          "inbox-filter-label",
-          `Only asks labelled ${label}`,
         ),
       ),
     )

@@ -58,7 +58,7 @@ const setup = (now = { ms: 1_000_000 }) => {
   return { asks, deps, filed, call, agent, now }
 }
 
-test("an agent's ask is filed as its terminal, with its title, page and labels, and read back by the agent", async () => {
+test("an agent's ask is filed as its terminal, with its title and page, and read back by the agent", async () => {
   const { call, agent, filed } = setup()
   const made = await call(
     "POST",
@@ -67,7 +67,6 @@ test("an agent's ask is filed as its terminal, with its title, page and labels, 
       question: "Archive the old exa-website agent?",
       why: "It has no unmerged work.",
       options: [{ id: "yes", label: "Archive it" }, { label: "Keep it" }],
-      labels: ["Sweep", "exa website", "pr-84"],
       blocking: true,
     },
     agent,
@@ -83,7 +82,6 @@ test("an agent's ask is filed as its terminal, with its title, page and labels, 
     page: "/agent/t7",
     source: "tool",
   })
-  expect(ask.labels).toEqual(["sweep", "exa-website", "pr-84"])
   expect(ask.options).toEqual([
     { id: "yes", label: "Archive it" },
     { id: "keep-it", label: "Keep it" },
@@ -130,31 +128,15 @@ test("answered: the wait prints one line, get_ask reads the choice, and the Inbo
   expect((await call("GET", `/api/agent-asks/${second}/wait?timeout=0`)).status).toBe(204)
 })
 
-test("own words, a dismissal that reads open until its undo has run out, and the label stream", async () => {
+test("own words, a dismissal that reads open until its undo has run out, and the stream of settled asks", async () => {
   const { call, agent, now } = setup()
-  const a = (
-    await call(
-      "POST",
-      "/api/agent-asks/mine",
-      { question: "Which name?", labels: ["sweep"] },
-      agent,
-    )
-  ).body.ask_id as string
+  const a = (await call("POST", "/api/agent-asks/mine", { question: "Which name?" }, agent)).body
+    .ask_id as string
   const b = (
-    await call(
-      "POST",
-      "/api/agent-asks/mine",
-      { question: "Delete?", options: ["Yes"], labels: ["sweep"] },
-      agent,
-    )
+    await call("POST", "/api/agent-asks/mine", { question: "Delete?", options: ["Yes"] }, agent)
   ).body.ask_id as string
   const c = (
-    await call(
-      "POST",
-      "/api/agent-asks/mine",
-      { question: "Other?", options: ["Ok"], labels: ["other"] },
-      agent,
-    )
+    await call("POST", "/api/agent-asks/mine", { question: "Other?", options: ["Ok"] }, agent)
   ).body.ask_id as string
   await call("POST", `/api/agent-asks/${a}/answer`, { other: "call it  lasso-two" })
   await call("POST", `/api/agent-asks/${c}/answer`, { choice: "ok" })
@@ -165,10 +147,10 @@ test("own words, a dismissal that reads open until its undo has run out, and the
   // Undo, and drop again.
   expect((await call("POST", `/api/agent-asks/${b}/reopen`)).body.ask.state).toBe("open")
   await call("POST", `/api/agent-asks/${b}/drop`)
-  const first = await call("GET", "/api/agent-asks/wait?terminal=t7&label=sweep&timeout=0")
-  expect(first.body).toBe(`${a} answered - call it lasso-two\n# cursor 2\n`)
+  const first = await call("GET", "/api/agent-asks/wait?terminal=t7&timeout=0")
+  expect(first.body).toBe(`${a} answered - call it lasso-two\n${c} answered ok Ok\n# cursor 2\n`)
   now.ms += 61_000
-  const later = await call("GET", "/api/agent-asks/wait?terminal=t7&label=sweep&after=2&timeout=0")
+  const later = await call("GET", "/api/agent-asks/wait?terminal=t7&after=2&timeout=0")
   expect(later.body).toBe(`${b} dismissed\n# cursor 3\n`)
   expect((await call("GET", `/api/agent-asks/mine/${b}`, undefined, agent)).body.state).toBe(
     "dismissed",
@@ -176,8 +158,8 @@ test("own words, a dismissal that reads open until its undo has run out, and the
   // `after=now` skips what is already settled.
   const fresh = await call("GET", "/api/agent-asks/wait?terminal=t7&after=now&timeout=0")
   expect(fresh.body).toBe("# cursor 3\n")
-  const mine = await call("GET", "/api/agent-asks/mine?label=sweep", undefined, agent)
-  expect(mine.body.asks.map((one: { ask_id: string }) => one.ask_id).sort()).toEqual([a, b].sort())
+  const mine = await call("GET", "/api/agent-asks/mine?state=answered", undefined, agent)
+  expect(mine.body.asks.map((one: { ask_id: string }) => one.ask_id).sort()).toEqual([a, c].sort())
 })
 
 test("dedupe_key returns the open ask; withdraw takes it back; an expired ask is settled", async () => {
@@ -223,7 +205,7 @@ test("a hook's ask stands for its terminal's dialog: one Inbox item, withdrawn w
   await call(
     "POST",
     "/api/agent-asks/mine",
-    { question: "Pick one", options: ["A", "B"], source: "hook", labels: ["question"] },
+    { question: "Pick one", options: ["A", "B"], source: "hook" },
     agent,
   )
   expect(

@@ -122,8 +122,6 @@ export const Ask = Schema.Struct({
       terminal_only: Schema.optionalKey(Schema.Boolean),
     }),
   ),
-  /** An agent's tags for it: shown on the card, and what the Inbox filters by. */
-  labels: Schema.optionalKey(Schema.Array(Schema.String)),
   /** The agent cannot go on without the answer. */
   blocking: Schema.optionalKey(Schema.Boolean),
   /** How the person answered it: an option (its id and label), or their own words. */
@@ -155,16 +153,13 @@ export const askPath = (id: string): string =>
     ? `/api/agent-asks/${encodeURIComponent(id)}`
     : `/api/chat/asks/${encodeURIComponent(id)}`
 
-/** What the Inbox shows: everything, or the asks with one label, or one asker's. */
+/** What the Inbox shows when it is not everything: one asker's asks. */
 export interface InboxFilter {
-  readonly label?: string | undefined
-  readonly asker?: string | undefined
+  readonly asker: string
 }
 
 export const matchesFilter = (ask: Ask, filter: InboxFilter | null): boolean =>
-  filter === null ||
-  ((filter.label === undefined || (ask.labels ?? []).includes(filter.label)) &&
-    (filter.asker === undefined || askerOf(ask) === filter.asker))
+  filter === null || askerOf(ask) === filter.asker
 
 /** A bot as its owner holds it in chat. */
 export const BotInfo = Schema.Struct({

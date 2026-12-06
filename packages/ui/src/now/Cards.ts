@@ -455,8 +455,6 @@ export const AskCard = (
             .on("keydown", stay),
         ),
       }),
-      // Its labels filter the Inbox: on Now and in the Inbox, not inside a conversation.
-      linked && AskLabels(h, ask),
       Body(
         h,
         // The question is the way to whoever asked it, as the name above it is: on Now and in the Inbox.
@@ -507,27 +505,6 @@ export const AskCard = (
       ),
     )
 }
-
-/**
- * An agent's labels for its ask, each a small tag that filters the Inbox to
- * the asks carrying it; nothing for an ask with none.
- */
-const AskLabels = (h: Html.H<AppMessage>, ask: Ask) =>
-  (ask.labels ?? []).length > 0 &&
-  h.div.class("ask-labels flex min-w-0 flex-wrap items-center gap-1").children(
-    ...(ask.labels ?? []).map((label) =>
-      h.button
-        .key(label)
-        .class(
-          "ask-label max-w-full truncate-1 cursor-pointer rounded-chip border border-faint px-1 font-mono text-11 text-muted hover:border-accent hover:text-accent",
-        )
-        .attr("type", "button")
-        .attr("title", `Show only asks labelled ${label}`)
-        .on("click", AppMessage.FilteredInbox({ label, asker: null }))
-        .on("keydown", stay)
-        .children(label),
-    ),
-  )
 
 /**
  * A bot whose outage was alerted: what is wrong with it, since when, and a

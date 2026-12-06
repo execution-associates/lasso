@@ -382,16 +382,6 @@ export const AskCard = Html.component({
               .on("click", AskCardMessage.ClickedQuestion())
               .children(ask.question)
           : CardTitle(h, ask.question),
-        // Its labels filter the Inbox: shown where it is listed, not inside a conversation.
-        linked &&
-          (ask.labels ?? []).length > 0 &&
-          h.div
-            .class("ask-labels flex min-w-0 flex-wrap items-center gap-1")
-            .children(
-              ...(ask.labels ?? []).map((label) =>
-                Tag(h, label, { hook: "ask-label max-w-full truncate-1" }),
-              ),
-            ),
         !compact && ask.why !== undefined && CardProse(h, ask.why),
         // The session's own words about the tool call: shown as text, in a
         // block that renders nothing.

@@ -154,10 +154,6 @@ test("lasso-ask files an ask as its terminal, whatever the question holds, and l
     "Yes, ship it",
     "--option",
     "No",
-    "--label",
-    "PR 15",
-    "--label",
-    "release",
     "--blocking",
     "--quiet",
     "--no-other",
@@ -179,7 +175,6 @@ test("lasso-ask files an ask as its terminal, whatever the question holds, and l
     ],
     allow_other: false,
     blocking: true,
-    labels: ["pr-15", "release"],
     agent: { address: "t5", source: "tool" },
   })
   expect(view.deadline).toBeDefined()
@@ -189,7 +184,7 @@ test("lasso-ask files an ask as its terminal, whatever the question holds, and l
   expect((await lassoAsk("t5", "Again?", "--key", "ship")).json.ask_id).toBe(id)
   // get, list and withdraw are the agent's own.
   expect((await lassoAsk("t5", "get", id)).json).toMatchObject({ ask_id: id, state: "open" })
-  const listed = await lassoAsk("t5", "list", "--label", "release", "--state", "open")
+  const listed = await lassoAsk("t5", "list", "--state", "open")
   expect(listed.json.asks.map((one: { ask_id: string }) => one.ask_id)).toEqual([id])
   expect((await lassoAsk("t5", "list", "--state", "answered")).json.asks).toEqual([])
   const other = await lassoAsk("t9", "get", id)

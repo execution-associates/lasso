@@ -265,13 +265,8 @@ export const AppModel = Schema.Struct({
   inbox: Schema.Boolean,
   /** The next meeting's details, opened from Now. */
   meetingOpen: Schema.Boolean,
-  /** What the Inbox and Now's cards show: asks with one label, or one asker's; null for all. */
-  inboxFilter: Schema.NullOr(
-    Schema.Struct({
-      label: Schema.optionalKey(Schema.String),
-      asker: Schema.optionalKey(Schema.String),
-    }),
-  ),
+  /** What the Inbox and Now's cards show: one asker's asks; null for all. */
+  inboxFilter: Schema.NullOr(Schema.Struct({ asker: Schema.String })),
   /**
    * How each agent's splits are arranged, by agent id: the agent's share of
    * the width or height, the child tab on top of a stack, and on a phone
@@ -534,11 +529,10 @@ export const shownWorld = (model: AppModel): World => {
 
 /**
  * The Inbox's filter as it applies: one asker's lifts once nothing of theirs
- * waits, so answering an agent's last ask goes on to everything else. A
- * label's stays, saying nothing waits under it.
+ * waits, so answering an agent's last ask goes on to everything else.
  */
 const liveFilter = (world: World, filter: AppModel["inboxFilter"]): AppModel["inboxFilter"] =>
-  filter?.asker === undefined || waiting({ ...world, filter }).length > 0 ? filter : null
+  filter === null || waiting({ ...world, filter }).length > 0 ? filter : null
 
 /** The Inbox's filter as it applies now (see `liveFilter`). */
 export const inboxFilterOf = (model: AppModel): AppModel["inboxFilter"] =>

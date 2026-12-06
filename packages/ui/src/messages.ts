@@ -212,7 +212,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** The Inbox carousel: opened, closed, moved by a button, a key or a swipe. */
   OpenedInbox: {},
   /** Shows only the asks with this label, or this asker's (and its dialogs); both null shows all. */
-  FilteredInbox: { label: Schema.NullOr(Schema.String), asker: Schema.NullOr(Schema.String) },
+  FilteredInbox: { asker: Schema.NullOr(Schema.String) },
   /** The Inbox's carousel opened at one ask (a compact card's question). */
   OpenedInboxAt: { ask: Schema.String },
   ClosedInbox: {},

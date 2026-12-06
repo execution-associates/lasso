@@ -162,7 +162,6 @@ const ASK_FIELDS = [
   "options",
   "allow_other",
   "blocking",
-  "labels",
   "dedupe_key",
   "expires_in_minutes",
   "quiet",
@@ -182,7 +181,6 @@ async function onAskTool($: EngineInterface, e: any) {
     }
     if (tool === "list_my_asks") {
       const query = new URLSearchParams()
-      if (typeof e.label === "string") query.set("label", e.label)
       if (typeof e.state === "string") query.set("state", e.state)
       const search = query.toString()
       const r = await askCall($, "GET", `/api/agent-asks/mine${search ? `?${search}` : ""}`)
@@ -566,7 +564,6 @@ async function onToolCheck($: EngineInterface, e: any, next: any) {
       why: "Claude Code is asking to run this. Answer it in that session's terminal.",
       options: [],
       allow_other: false,
-      labels: ["permission"],
     }
     const filed = door($)
       .then((through) => through?.file(ask, "permission"))

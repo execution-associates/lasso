@@ -12,10 +12,9 @@
 #       one line once that ask is settled, then exits:
 #       <ask_id> answered <choice> <text>   (choice is "-" for their own words)
 #       <ask_id> dismissed | expired | withdrawn
-#   lasso-ask-wait --label <label>
 #   lasso-ask-wait --mine
-#       keeps running: one line as each of this agent's asks (with that label)
-#       is settled, starting with any settled before and not yet delivered.
+#       keeps running: one line as each of this agent's asks is settled,
+#       starting with any settled before and not yet delivered.
 #       (--new is accepted and changes nothing: what was delivered is not
 #       printed again, and what was not is never skipped.)
 #
@@ -31,21 +30,16 @@ ack() {
 
 case ${1:-} in
 "" | -h | --help)
-  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
   ;;
---label | --mine)
-  label=""
-  if [ "$1" = --label ]; then
-    label=${2:?--label needs a label}
-    shift
-  fi
-  terminal=${HC_TERMINAL_ID:?lasso-ask-wait --label runs in the asking agent own terminal}
+--mine)
+  terminal=${HC_TERMINAL_ID:?lasso-ask-wait --mine runs in the asking agent own terminal}
   # Only a lasso that does not keep deliveries reads the cursor.
   after=0
   while :; do
     if out=$(curl -sf --max-time 70 -G "$base/api/agent-asks/wait" \
-      --data-urlencode "terminal=$terminal" --data-urlencode "label=$label" \
+      --data-urlencode "terminal=$terminal" \
       --data-urlencode "undelivered=1" --data-urlencode "after=$after" \
       --data-urlencode "timeout=50"); then
       printf '%s\n' "$out" | grep -v '^#' | grep -v '^$' | while IFS= read -r line; do

@@ -273,7 +273,7 @@ export const ompOverlayText = (keys: Yaml, what: string): string =>
 export const askCommandNote = [
   "# Asking the person (lasso's Inbox)",
   "When something needs the person's judgement (a decision, an approval, a choice between real options, anything you would otherwise stop and wait in the terminal for), ask through lasso instead of waiting. Run this in a shell:",
-  '  lasso-ask "<one clear question>" --why "<short context>" --option "<the answer you would pick>" --option "<another>" --label <tag>',
+  '  lasso-ask "<one clear question>" --why "<short context>" --option "<the answer you would pick>" --option "<another>"',
   "It prints the ask's id and returns at once: go on with other work. When they answer, lasso types one line into this terminal, as a message to you: `[lasso inbox] <ask_id> answered <choice> <text>` (choice `-` when they wrote their own words), or `[lasso inbox] <ask_id> dismissed` / `expired`. Act on it once; a line for an ask you have already acted on is a repeat. Dismissed means no.",
   "Before you end a turn that leaves a decision or a go-ahead with the person, file it as an ask. `lasso-ask withdraw <ask_id>` takes one back when they answered some other way; `lasso-ask --help` has the rest. Never put secrets in an ask.",
 ].join("\n")

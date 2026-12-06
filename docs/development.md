@@ -26,9 +26,8 @@ a door on lasso's server so its token never reaches a browser.
     person actions are tools too.
   - `agent-asks.ts`, `agent-asks-http.ts`: agents' asks, lasso's own (a bot's
     ask is chat's): a question any agent puts to the person, in the same Inbox
-    and on the same cards as a bot's, with its title, a link to it and its
-    labels. The asker is the terminal the mod names in `X-Lasso-Terminal`,
-    never an argument. An option may carry a `url` (agents' and bots' asks
+    and on the same cards as a bot's, with its title and a link to it. The asker
+    is the terminal the mod names in `X-Lasso-Terminal`, never an argument. An option may carry a `url` (agents' and bots' asks
     alike): one rule, `askUrlOf` in `packages/protocol/src/askurl.ts`, lets
     through sms:, tel:, mailto: and https: up to 4096 characters, on the server
     when an ask is filed and in the UI before it draws a link. The card draws
@@ -38,7 +37,7 @@ a door on lasso's server so its token never reaches a browser.
     agent, and three things hand it over, whichever is first: lasso's own push
     (`ask-delivery.ts`), a pull, or the agent reading its ask. The pulls are
     `GET /api/agent-asks/<id>/wait` and `GET
-    /api/agent-asks/wait?terminal=&label=&undelivered=1`, which hold up to 50 s
+    /api/agent-asks/wait?terminal=&undelivered=1`, which hold up to 50 s
     and answer one line per ask settled and not yet delivered;
     `scripts/lasso-ask-wait` (installed on agents' PATH by deploy.sh) loops on
     them and acknowledges each line it printed (`POST
