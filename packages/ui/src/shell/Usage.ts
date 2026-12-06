@@ -51,7 +51,7 @@ export const shortLabel = (label: string): string => {
   return label.toUpperCase()
 }
 
-const shortNames: Record<string, string> = { "Claude Code": "CLAUDE" }
+const shortNames: Record<string, string> = { "Claude Code": "CLAUDE", Codex: "CODEX" }
 
 /** How far through its window a limit is, read against the ticking clock. */
 const elapsedOf = (limit: UsageLimit, now: number): number => {
@@ -100,6 +100,8 @@ const narrowOnly = "hidden max-lg:inline"
 
 const Metric = (
   h: Html.H<AppMessage>,
+  /** Its provider's name: Claude Code and Codex both have a 5-Hour Block. */
+  provider: string,
   limit: UsageLimit,
   now: number,
   tip: string | null,
@@ -114,7 +116,7 @@ const Metric = (
   const reset = resetText(limit, now)
   const pace = paceText(limit, elapsed)
   const tone = level(limit.percent)
-  const id = `${where}:${limit.label}`
+  const id = `${where}:${provider}:${limit.label}`
   return Tip(h, {
     id,
     shown: tip,
@@ -193,16 +195,21 @@ const Provider = (
         ),
       provider.err
         ? h.span.class("text-muted").children("—")
-        : provider.limits.map((limit) => Metric(h, limit, now, tip, where)),
+        : provider.limits.map((limit) => Metric(h, provider.name, limit, now, tip, where)),
     )
 
-/** What the footer and the phone's strip show: Claude Code's quotas. */
-const providers = (model: AppModel): ReadonlyArray<UsageProvider> => [
-  model.world.usage.find((one) => one.name === "Claude Code") ?? {
-    name: "Claude Code",
+/** One provider's reading, or a dash until the server has one. */
+const reading = (model: AppModel, name: string): UsageProvider =>
+  model.world.usage.find((one) => one.name === name) ?? {
+    name,
     limits: [],
     err: "not available yet",
-  },
+  }
+
+/** What the footer and the phone's strip show: Claude Code's quotas, and Codex's when it is on. */
+const providers = (model: AppModel): ReadonlyArray<UsageProvider> => [
+  reading(model, "Claude Code"),
+  ...(model.appearance.codexUsage === true ? [reading(model, "Codex")] : []),
 ]
 
 /**
@@ -226,7 +233,7 @@ export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
                 .key(`${provider.name}:${limit.label}`)
                 .class("inline-flex")
                 .children(
-                  Metric(h, limit, model.now, model.tip, "strip", {
+                  Metric(h, provider.name, limit, model.now, model.tip, "strip", {
                     label: shortLabel(limit.label),
                   }),
                 ),
@@ -236,8 +243,9 @@ export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
 
 /**
  * The foot of the main view at desktop widths: usage on the left, and on the
- * right, when herdr-core is down, the warning. Only Claude Code's windows
- * show; when the server cannot read them the provider shows a dash.
+ * right, when herdr-core is down, the warning. Claude Code's windows show,
+ * and Codex's when Settings turns them on; a provider the server cannot read
+ * shows a dash.
  */
 export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
   h.footer
@@ -253,7 +261,7 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
       h.div
         .class("usage-metrics flex min-w-0 items-center justify-center gap-6 max-lg:gap-4")
         .children(
-          // Claude Code's quotas; a server that cannot read them shows a dash.
+          // Claude Code's quotas, and Codex's when on; one the server cannot read shows a dash.
           ...providers(model).map((one) => Provider(h, one, model.now, model.tip)),
         ),
       h.div
