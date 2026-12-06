@@ -7,6 +7,8 @@ Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`pa
 - Installs, checks, tests and builds run in this checkout's isb sandbox through the mise tasks (`mise run check`, `mise run test`, `mise run build`), never on the host. The server runs on the host, where herdr-core's socket is.
 - Each checkout has its own sandbox (`LASSO_SANDBOX`, from `scripts/lib/sandbox.sh`). A bare isb command is `scripts/isb.sh exec dev -- …`. A new checkout needs `mise run install` once.
 - The UI's tests are vitest (`cd packages/ui && bun run test`). `bun test` there runs them without their DOM and fails.
+- `mise run verify` is check and test together, each job at once (`scripts/verify-jobs.sh` lists them). A pass on a checkout with nothing uncommitted stamps that tree, and `scripts/deploy.sh` then builds it without running its typechecks and tests again.
+- `tsc` here is ts-rust (`typescript` in `package.json` is `@tsc-rs/typescript`, pinned), a Rust port of the TypeScript 7 compiler: the code is checked by TypeScript 7's rules.
 - `mise run check` must pass before a commit lands: tsc for each package, `packages/ui/scripts/classes.ts` (no arbitrary Tailwind values outside its documented exceptions), oxlint with no errors, oxfmt, gofmt and go vet.
 - Agent status (working, idle, blocked) comes only from herdr-core. Lasso never infers it from a screen.
 - A bot is Claude Code with one instructions file, CLAUDE.md.
@@ -14,7 +16,7 @@ Lasso: a Bun server (`packages/server`), an Effect UI built into its binary (`pa
 
 ## Deploying
 
-`scripts/deploy.sh` (`mise run deploy:script`) builds in the sandbox, installs into `~/.local/share/lasso` and restarts `lasso.service`. It holds this host's deploy lock while it installs, so a second deploy waits for the first. Check it with `systemctl show lasso -p ActiveEnterTimestamp` and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` is in `/etc/lasso.env`), which answers `ok`. Its state is `~/.lasso/state/lasso.db`.
+`scripts/deploy.sh` (`mise run deploy:script`) typechecks and tests in the sandbox unless `mise run verify` already passed on this tree, builds there, installs into `~/.local/share/lasso` and restarts `lasso.service`. It holds this host's deploy lock while it installs, so a second deploy waits for the first. Check it with `systemctl show lasso -p ActiveEnterTimestamp` and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` is in `/etc/lasso.env`), which answers `ok`. Its state is `~/.lasso/state/lasso.db`.
 
 ## Releasing
 

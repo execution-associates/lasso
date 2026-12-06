@@ -1,6 +1,6 @@
 ---
 name: wrap
-description: 'Wrap up a finished feature in a lasso checkout: take the wrap lock, merge main into the branch and verify, bump the version, merge to main, tag, wait for the GitHub Release, deploy it on this host, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
+description: 'Wrap up a finished feature in a lasso checkout: take the wrap lock, merge main into the branch, bump the version, verify, merge to main, tag, wait for the GitHub Release, deploy it on this host, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
 ---
 
 # wrap: land a finished feature, release it, deploy it, close out
@@ -23,19 +23,22 @@ Run this from inside a lasso agent whose checkout's branch holds a finished feat
 
    If another agent holds it: message it (`ListAgents`, `SendMessage`), wait for the directory to go away in a background `until [ ! -d "$LOCK" ]; do sleep 20; done`, then retry. Remove a lock only when its holder's terminal no longer exists (`list_agents`). Release it at the end, or as soon as you stop before step 3.
 
-## 1. Merge main in and verify
+## 1. Merge main in and bump
 
 ```bash
 git fetch origin
 git merge origin/main
-mise run check && mise run test
 ```
 
-Resolve conflicts here. If a check fails, fix it here. Never on main.
+Resolve conflicts here. Compute the next version from `package.json` and `$ARGUMENTS`. Write it into `package.json`, and add `docs/releases/v<version>.md` when the release needs notes of its own (a major always does). Commit `chore: release v<version>` on the feature branch.
 
-## 2. Bump
+## 2. Verify
 
-Compute the next version from `package.json` and `$ARGUMENTS`. Write it into `package.json`, and add `docs/releases/v<version>.md` when the release needs notes of its own (a major always does). Commit `chore: release v<version>` on the feature branch.
+```bash
+mise run verify
+```
+
+It runs every check and test at once and prints the output of the ones that fail. If one fails, fix it here, commit, and run it again. Never on main. It ends with `verified: tree <hash>` when it passed with nothing uncommitted: that is what lets step 5 build without running them a second time, so the bump is committed before this step and nothing is committed after it.
 
 ## 3. Merge to main and tag
 
@@ -58,7 +61,7 @@ A failed run means fixing forward: a fix on main, a new patch version and tag. N
 
 ## 5. Deploy
 
-From this checkout, now equal to main: `scripts/deploy.sh`. It builds in this checkout's own sandbox and waits its turn when another deploy is installing. Confirm `systemctl show lasso -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` from `/etc/lasso.env`) answers `ok`.
+From this checkout, now equal to main: `scripts/deploy.sh`. It says `this tree is verified` and builds in this checkout's own sandbox without running step 2's checks again (it runs them itself when the tree is not the one step 2 passed), and waits its turn when another deploy is installing. Confirm `systemctl show lasso -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` from `/etc/lasso.env`) answers `ok`.
 
 **On omp**, the script installs everything and then fails at its `sudo systemctl restart lasso` with `The "no new privileges" flag is set`. omp's bash tool puts a seccomp filter (which sets no-new-privileges) on the commands it starts, and the script's `sudo` inherits it. omp leaves the filter off a setuid program it starts itself, so run the restart as its own command, `sudo` first:
 

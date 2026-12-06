@@ -412,9 +412,6 @@ export const BotPage = Html.component({
 
     // The bot's chat, or its terminal, beside the right sidebar (Files).
     const threadsFace = (view: "chat" | "terminal") =>
-      // Inferring a slotted child's options against the page's whole message type
-      // runs past TypeScript's instantiation depth (TS2589), as the App's BotPage does.
-      // @ts-expect-error TS2589
       ThreadsFace(h, {
         key: name,
         props: {

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# The checks and the tests, each as a job of its own, all at once. Runs where
+# the dependencies are: in the sandbox (scripts/verify.sh puts it there).
+#
+#   scripts/verify-jobs.sh [check|test|all]
+#
+# A job's output is shown only when it fails. Exits non-zero when any job did.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+what=${1:-all}
+case "$what" in check | test | all) ;; *)
+  echo "usage: $0 [check|test|all]" >&2
+  exit 2
+  ;;
+esac
+
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+names=()
+
+# job <check|test> <name> <command>
+job() {
+  [ "$what" = all ] || [ "$what" = "$1" ] || return 0
+  local name=$2 command=$3
+  (
+    SECONDS=0
+    if bash -c "$command" >"$logs/$name.log" 2>&1; then state=ok; else state=FAILED; fi
+    echo "$state $SECONDS" >"$logs/$name.result"
+  ) &
+  names+=("$name")
+}
+
+job check tsc-server '(cd packages/server && bunx tsc -p .)'
+job check tsc-ui '(cd packages/ui && bunx tsc -p . && bun scripts/classes.ts)'
+job check tsc-chat '(cd packages/chat && bunx tsc -p .)'
+job check tsc-panes 'bunx tsc -p mod/skills/panes'
+job check lint 'bunx oxlint && bunx oxfmt --check && test -z "$(gofmt -l relay)" && (cd relay && go vet ./...)'
+job test test-server 'bun test packages/server'
+job test test-chat 'bun test packages/chat'
+job test test-panes 'bun test mod/skills/panes'
+job test test-relay '(cd relay && go vet ./... && go test ./...)'
+job test test-ui '(cd packages/ui && bun run test)'
+wait
+
+failed=()
+for name in "${names[@]}"; do
+  read -r state seconds <"$logs/$name.result"
+  printf '%-7s %-12s %ss\n' "$state" "$name" "$seconds"
+  [ "$state" = ok ] || failed+=("$name")
+done
+for name in "${failed[@]}"; do
+  printf '\n=== %s ===\n' "$name"
+  cat "$logs/$name.log"
+done
+[ ${#failed[@]} -eq 0 ]

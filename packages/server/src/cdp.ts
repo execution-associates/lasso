@@ -23,7 +23,7 @@ export interface CdpSocket {
     readonly release: () => void
   }
   remote?: WebSocket | undefined
-  early: Array<string | Buffer>
+  early: Array<string | Buffer<ArrayBuffer>>
 }
 
 export const cdpPrefix = "/cdp/b/"
@@ -189,8 +189,11 @@ export function cdpOpen(ws: ServerWebSocket<CdpSocket>): void {
 
 export function cdpMessage(ws: ServerWebSocket<CdpSocket>, message: string | Buffer): void {
   const remote = ws.data.remote
-  if (remote?.readyState === WebSocket.OPEN) remote.send(message)
-  else ws.data.early.push(message)
+  // A frame Bun hands over is never backed by shared memory, which is all that
+  // WebSocket.send's type refuses in a Buffer.
+  const frame = message as string | Buffer<ArrayBuffer>
+  if (remote?.readyState === WebSocket.OPEN) remote.send(frame)
+  else ws.data.early.push(frame)
 }
 
 export function cdpClose(ws: ServerWebSocket<CdpSocket>): void {

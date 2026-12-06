@@ -5,25 +5,37 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/lib/sandbox.sh
 source scripts/lib/deploy-lock.sh
+source scripts/lib/verified.sh
 
 dest="${LASSO_INSTALL_DIR:-$HOME/.local/share/lasso}"
+
+# The typechecks and the tests are skipped for a tree `mise run verify` has
+# already passed, and run here for any other.
+verified=no
+if lasso_verified; then
+  verified=yes
+  echo "deploy: this tree is verified, building without running its checks again" >&2
+fi
 
 isb up -d >/dev/null
 isb exec dev -- bash -lc '
   set -e
   bun install --frozen-lockfile >/dev/null
-  (cd packages/server && bunx tsc -p .)
-  (cd packages/ui && bunx tsc -p . && bunx vite build >/dev/null)
-  bun test packages/server >/dev/null
-  bun test packages/chat >/dev/null
-  (cd packages/ui && bun run test >/dev/null)
+  if [ "$1" != yes ]; then
+    (cd packages/server && bunx tsc -p .)
+    (cd packages/ui && bunx tsc -p .)
+    bun test packages/server >/dev/null
+    bun test packages/chat >/dev/null
+    (cd packages/ui && bun run test >/dev/null)
+  fi
+  (cd packages/ui && bunx vite build >/dev/null)
   mkdir -p dist
   cp packages/server/src/ui.generated.ts dist/ui.generated.ts.dev
   bun scripts/embed-ui.ts >/dev/null
   bun build --compile --minify packages/server/src/main.ts --outfile dist/lasso >/dev/null
   cp dist/ui.generated.ts.dev packages/server/src/ui.generated.ts
   (cd relay && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/lasso-chat-relay .)
-'
+' deploy "$verified"
 
 # One install at a time on this host. The build above is this checkout's own.
 deploy_lock

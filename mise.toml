@@ -13,11 +13,15 @@ run = "scripts/dev.sh"
 
 [tasks.check]
 description = "Typecheck, lint and format check"
-run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bash -lc '(cd packages/server && bunx tsc -p .) && (cd packages/ui && bunx tsc -p . && bun scripts/classes.ts) && (cd packages/chat && bunx tsc -p .) && bunx tsc -p mod/skills/panes && bunx oxlint && bunx oxfmt --check && test -z \"$(gofmt -l relay)\" && (cd relay && go vet ./...)'"
+run = "scripts/verify.sh check"
 
 [tasks.test]
 description = "Run the tests: lasso's server, chat (its end-to-end suite builds and runs the relay), the mod's panes skill, the relay's own, and the UI's"
-run = "scripts/isb.sh up -d && scripts/isb.sh exec dev -- bash -lc 'bun test packages/server && bun test packages/chat && bun test mod/skills/panes && (cd relay && go vet ./... && go test ./...) && cd packages/ui && bun run test'"
+run = "scripts/verify.sh test"
+
+[tasks.verify]
+description = "The checks and the tests together, all at once; a pass on a checkout with nothing uncommitted lets scripts/deploy.sh build that tree without running them again"
+run = "scripts/verify.sh"
 
 [tasks.layout]
 description = "The layout check: a real lasso in the sandbox, every view at three widths (packages/ui/scripts/layout.sh)"

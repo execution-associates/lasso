@@ -241,6 +241,7 @@ checkouts that are gone expire by themselves; `isb prune -l lasso.checkout
 mise run install
 mise run check      # tsc, oxlint, oxfmt --check
 mise run test       # the server's, chat's (end-to-end through the relay), the relay's and the UI's
+mise run verify     # both at once; a pass on a checkout with nothing uncommitted lets deploy:script skip them
 mise run build      # the UI, then one binary with the UI inside: dist/lasso, and dist/lasso-chat-relay*
 mise run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the lasso on 127.0.0.1:8390
 mise run dev -- --server   # the same, plus this checkout's server with hot reload (bun --watch)
@@ -330,7 +331,7 @@ sudo deploy/host/install-host.sh --service   # also lasso.service itself, from d
 mise run deploy:rollback               # the previous release back, and a restart
 sudo /usr/local/lib/lasso/install-release.sh --force   # reinstall what current names
 journalctl -u lasso-release       # what the installer did
-mise run deploy:script                 # the direct path: build and install with no release
+mise run deploy:script                 # the direct path: build and install with no release; runs the typechecks and tests first unless `mise run verify` passed on this tree
 ```
 
 A host installed by lasso 9.0 to 9.2 has other names: `lasso-next.service`,

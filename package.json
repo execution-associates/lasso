@@ -1,6 +1,6 @@
 {
   "name": "lasso",
-  "version": "9.26.3",
+  "version": "9.26.4",
   "private": true,
   "workspaces": [
     "packages/protocol",
@@ -20,7 +20,7 @@
     "@types/bun": "latest",
     "oxfmt": "latest",
     "oxlint": "latest",
-    "typescript": "^5.9.0"
+    "typescript": "npm:@tsc-rs/typescript@0.8.0"
   },
   "overrides": {
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0"
