@@ -100,6 +100,8 @@ const narrowOnly = "hidden max-lg:inline"
 
 const Metric = (
   h: Html.H<AppMessage>,
+  /** Its provider's name: Claude Code and Codex both have a 5-Hour Block. */
+  provider: string,
   limit: UsageLimit,
   now: number,
   tip: string | null,
@@ -114,7 +116,7 @@ const Metric = (
   const reset = resetText(limit, now)
   const pace = paceText(limit, elapsed)
   const tone = level(limit.percent)
-  const id = `${where}:${limit.label}`
+  const id = `${where}:${provider}:${limit.label}`
   return Tip(h, {
     id,
     shown: tip,
@@ -193,7 +195,7 @@ const Provider = (
         ),
       provider.err
         ? h.span.class("text-muted").children("—")
-        : provider.limits.map((limit) => Metric(h, limit, now, tip, where)),
+        : provider.limits.map((limit) => Metric(h, provider.name, limit, now, tip, where)),
     )
 
 /** One provider's reading, or a dash until the server has one. */
@@ -231,7 +233,7 @@ export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
                 .key(`${provider.name}:${limit.label}`)
                 .class("inline-flex")
                 .children(
-                  Metric(h, limit, model.now, model.tip, "strip", {
+                  Metric(h, provider.name, limit, model.now, model.tip, "strip", {
                     label: shortLabel(limit.label),
                   }),
                 ),
