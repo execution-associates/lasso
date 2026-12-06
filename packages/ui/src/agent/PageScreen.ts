@@ -4,11 +4,7 @@
 // runs its script but reaches nothing of lasso's. Its ETag is polled, and the
 // frame loads again when the file changes, so an agent redraws a page by
 // rewriting the file.
-//
-// A page answers the agent with `parent.postMessage({lasso: "answer", form,
-// values}, "*")`. Only a message from this pane's own frame is taken; it goes
-// to the server, which appends it to answers.jsonl beside the page, and the
-// page is told `{lasso: "answered", ok}`.
+
 import { Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import type { Terminal } from "@lasso/protocol"
@@ -58,25 +54,6 @@ const PageFrame = Mount.makeStream(
             })
             .catch(() => undefined)
         }
-        const answer = (event: MessageEvent) => {
-          if (event.source !== frame.contentWindow || !address) return
-          const data = event.data as { lasso?: unknown; form?: unknown; values?: unknown } | null
-          if (!data || typeof data !== "object" || data.lasso !== "answer") return
-          const reply = (ok: boolean) =>
-            // The page's origin is opaque, so "*" is the only target that reaches it.
-            frame.contentWindow?.postMessage({ lasso: "answered", ok }, "*")
-          void fetch(`${url()}/answers`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ form: data.form, values: data.values }),
-          })
-            .then((done) => reply(done.ok))
-            .catch(() => reply(false))
-        }
-        yield* Effect.acquireRelease(
-          Effect.sync(() => window.addEventListener("message", answer)),
-          () => Effect.sync(() => window.removeEventListener("message", answer)),
-        )
         yield* Effect.acquireRelease(
           Effect.sync(() => setInterval(check, POLL_MS)),
           (timer) => Effect.sync(() => clearInterval(timer)),

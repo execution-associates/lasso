@@ -174,8 +174,8 @@ a door on lasso's server so its token never reaches a browser.
     `lasso.page` label `start_terminal`'s `page` sets) in a sandboxed frame
     instead of its screen: `/api/terminals/<address>/page` serves only that
     file, from the terminal's machine, under a CSP sandbox without
-    allow-same-origin, and `…/page/answers` appends what the page posted to
-    its parent (the UI's `PageScreen.ts`) to `answers.jsonl` beside it.
+    allow-same-origin (the UI's frame is `PageScreen.ts`). A page only
+    shows; what an agent needs from the person goes through `ask_user`.
   - `api-settings.ts`, `usage.ts`, `push.ts`, `cloudflare.ts`, `skills.ts`:
     the appearance, Claude Code's usage windows, the admin's Web Push devices
     and kinds (on chat's push system), Access (each bot's Cloudflare Access

@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { mkdtempSync, renameSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createAgent } from "../vendor/tui/dist/agent/index.js"
 import { createTestApp } from "../vendor/tui/dist/index.js"
-import { createCanvas, formHeight, formMin, type Spec } from "../src/canvas.ts"
+import { createCanvas, type Spec } from "../src/canvas.ts"
 import { demoSpec } from "../src/demo.ts"
 
 function pane(spec?: Spec | string) {
@@ -22,7 +21,7 @@ function put(dir: string, spec: Spec | string) {
 }
 
 function run(dir: string, columns = 80, rows = 30) {
-  const canvas = createCanvas({ dir, now: () => new Date("2026-12-06T12:00:00Z") })
+  const canvas = createCanvas({ dir })
   const app = createTestApp({ columns, rows, mouse: true, view: canvas.view })
   // What main.ts does when spec.json changes: reread it, then draw.
   const reload = () => {
@@ -101,69 +100,6 @@ test("it redraws on load, and a broken spec keeps the last good one and says why
   expect(screen()).not.toContain("spec error")
 })
 
-const form = {
-  type: "form",
-  id: "promote",
-  label: "Promote?",
-  submit: "Send",
-  fields: [
-    { id: "strategy", type: "select", label: "Strategy", options: ["Canary", "Blue/green"] },
-    { id: "regions", type: "multi", label: "Regions", options: ["iad1", "sfo1", "fra1"] },
-    { id: "note", type: "text", label: "Note", placeholder: "optional" },
-  ],
-}
-
-test("an agent fills a form by its refs, and the answer lands in answers.jsonl", () => {
-  const dir = pane({ widgets: [{ type: "heading", text: "Ship it" }, form] })
-  const { app, screen } = run(dir)
-  const agent = createAgent(app)
-  const refs = agent.snapshot().components.map((component) => component.ref)
-  expect(refs).toEqual(
-    expect.arrayContaining([
-      "promote.strategy",
-      "promote.regions",
-      "promote.note",
-      "promote.submit",
-    ]),
-  )
-  const result = agent.act({
-    steps: [
-      { ref: "promote.strategy", action: "select", args: ["Blue/green"] },
-      { ref: "promote.regions", action: "toggle", args: ["sfo1"] },
-      { ref: "promote.note", action: "type", args: ["after lunch"] },
-      { ref: "promote.submit", action: "select", args: ["submit"] },
-    ],
-  })
-  expect(result.ok).toBe(true)
-  const lines = readFileSync(join(dir, "answers.jsonl"), "utf8").trim().split("\n")
-  expect(lines).toHaveLength(1)
-  expect(JSON.parse(lines[0] ?? "")).toEqual({
-    form: "promote",
-    values: { strategy: "Blue/green", regions: ["sfo1"], note: "after lunch" },
-    at: "2026-12-06T12:00:00.000Z",
-  })
-  expect(screen()).toContain("✓ sent")
-  expect(screen()).toContain("Submit again")
-})
-
-test("in a short pane the widgets above a form go, and the form turns compact, so it all shows", () => {
-  const widgets = [
-    { type: "heading", text: "context" },
-    { type: "markdown", text: "Some **prose**\n\nabove the form." },
-    form,
-  ]
-  const rows = formMin(form) + 3
-  expect(rows).toBeLessThan(formHeight(form))
-  const dir = pane({ widgets })
-  const { app, screen } = run(dir, 80, rows)
-  expect(screen()).not.toContain("context")
-  const refs = createAgent(app)
-    .snapshot()
-    .components.map((component) => component.ref)
-  expect(refs).toContain("promote.submit")
-  expect(screen()).toContain("Send")
-})
-
 test("a shader draws a preset with its caption, and a broken expression says so", () => {
   const dir = pane({ widgets: [{ type: "shader", preset: "torus", height: 6 }] })
   const { canvas, reload, screen } = run(dir)
@@ -187,6 +123,6 @@ test("the demo spec draws whole at any moment of its cycle", () => {
     const dir = pane(demoSpec(t))
     const shown = run(dir, 100, 60).screen()
     expect(shown).not.toContain("unknown widget")
-    expect(shown).toContain("Promote this build?")
+    expect(shown).toContain("plasma")
   }
 })
