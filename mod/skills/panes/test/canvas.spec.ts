@@ -2,7 +2,6 @@ import { expect, test } from "bun:test"
 import { mkdtempSync, renameSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createAgent } from "../vendor/tui/dist/agent/index.js"
 import { createTestApp } from "../vendor/tui/dist/index.js"
 import { createCanvas, type Spec } from "../src/canvas.ts"
 import { demoSpec } from "../src/demo.ts"
@@ -126,11 +125,4 @@ test("the demo spec draws whole at any moment of its cycle", () => {
     expect(shown).not.toContain("unknown widget")
     expect(shown).toContain("plasma")
   }
-})
-
-test("an agent reads a running canvas through tui's agent protocol", () => {
-  const dir = pane({ widgets: [{ type: "heading", text: "deploy storefront" }] })
-  const { app } = run(dir)
-  const snapshot = createAgent(app).snapshot()
-  expect(snapshot.screen.join("\n")).toContain("deploy storefront")
 })

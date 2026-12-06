@@ -96,25 +96,19 @@ A `shader` without a `height` takes the rest of the pane. `expr` is a JavaScript
 channels 0..1; `sin`, `cos`, `hypot` and `PI` are in scope. Example: `"rgb(x / w, y / h, 0.5 + 0.5 * sin(t))"`.
 A pane whose spec has a shader when it starts draws at 30 frames a second, any other at 15.
 
-## Reading and driving a pane: tui's MCP
+## Reading a pane, and your own tui app
 
-Every running canvas serves [tui](https://github.com/vercel-labs/tui)'s agent protocol on a socket
-only its user can open. That is how you check what the person sees, and drive a pane by its parts
-rather than by keystrokes:
+A pane is a terminal like any other: `hc read <address>` prints what it shows, and `hc keys` or
+`hc send` type into it. Use them to check what the person sees.
 
-```sh
-<skill dir>/pane snapshot build    # every drawn component with its ref, state and actions, and the screen as text
-<skill dir>/pane act build '[{"ref":"…","action":"…","args":[…]}]'
-```
+When a spec isn't enough (something to navigate, a layout of your own), write a
+[tui](https://github.com/vercel-labs/tui) app and run it in a pane. tui is vendored at
+`<skill dir>/vendor/tui/dist`: import `runApp` and its components from `index.js` (the `*.d.ts`
+files beside it list them), and open the app through `start_terminal` with
+`command: "bun /abs/path/app.ts"` (or `node`, 22.18 and newer).
 
-`act` answers `ok`, an `error`, what changed and a fresh snapshot. The same two tools are an MCP
-server, `<skill dir>/pane mcp <pane>` (stdio), for when you want them as tools.
-
-### Your own tui app
-
-When a spec isn't enough (something you navigate, a layout of your own, a game), write a tui app
-and run it in a pane. tui is vendored at `<skill dir>/vendor/tui/dist`: import `runApp` and its
-components from `index.js`, and give `runApp` an `agent` so you can drive it:
+To drive it by its parts rather than by keys, give `runApp` an agent: while the app runs in its pane,
+`bun /abs/path/app.ts mcp` is tui's MCP server for it (stdio), with `snapshot` and `act` tools:
 
 ```ts
 import { agentServer } from "<skill dir>/vendor/tui/dist/agent/index.js"
@@ -124,17 +118,12 @@ runApp({
   view: (frame) => {
     /* draw */
   },
-  agent: agentServer({ name: "lasso-pane-explorer", allow: () => true }),
+  agent: agentServer({ name: "explorer", allow: () => true }),
 })
 ```
 
-Name the agent `lasso-pane-<pane>` and `pane snapshot`, `pane act` and `pane mcp` drive it as
-`<pane>` (here `explorer`). Open it the same way as a canvas, through `start_terminal` with
-`command: "bun /abs/path/app.ts"` (or `node`, 22.18 and newer). Read `vendor/tui/dist/*.d.ts` for
-the components.
-
-An app you build is for showing things and for you to drive. It is not a way to ask the person
-anything: put every question in `ask_user`, even when the app could take input.
+A pane, or an app you build, is for showing things and for you to drive. It is never a way to ask
+the person anything: put every question in `ask_user`, even when the app could take input.
 
 ## Page panes: HTML and artifacts
 

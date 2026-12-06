@@ -2,23 +2,16 @@
 //
 //   pane canvas <pane>          draw <pane>/spec.json, redrawn as it changes
 //   pane dir <pane>             print the pane's folder (made if missing)
-//   pane snapshot <pane>        what a running canvas shows an agent: components, refs, screen
-//   pane act <pane> <steps>     act on a running canvas: a JSON array of steps, or {steps}
-//   pane mcp <pane>             an MCP server (snapshot, act) for a running canvas
 //   pane demo [pane]            a canvas fed a live demo spec (default pane: demo)
 //
-// snapshot, act and mcp are for the agent: they read and drive a running canvas, or any tui app
-// that serves its agent as lasso-pane-<pane>. Nothing here asks the person anything: that is
-// lasso's ask_user.
+// A pane only shows. Anything an agent needs from the person goes through lasso's ask_user.
 import { renameSync, watchFile, writeFileSync } from "node:fs"
-import { agentServer } from "../vendor/tui/dist/agent/index.js"
 import { matchesShortcut, runApp } from "../vendor/tui/dist/index.js"
 import { createCanvas } from "./canvas.ts"
-import { agentName, request, stepsInput } from "./client.ts"
 import { demoSpec } from "./demo.ts"
-import { files, paneDir, paneName } from "./paths.ts"
+import { files, paneDir } from "./paths.ts"
 
-const USAGE = `usage: pane canvas|dir|snapshot|act|mcp|demo <pane> [steps]
+const USAGE = `usage: pane canvas|dir|demo <pane>
   <pane> is a name (a folder under $LASSO_PANES_DIR, default ~/.cache/lasso/panes) or a path`
 
 function canvas(dir: string, feed?: (dir: string) => void) {
@@ -29,7 +22,6 @@ function canvas(dir: string, feed?: (dir: string) => void) {
     fps: pane.fps(),
     mouse: true,
     view: pane.view,
-    agent: agentServer({ name: agentName(pane.name), allow: () => true }),
     keys: (key) => {
       if (matchesShortcut(key, "ctrl+c")) {
         process.exit(0)
@@ -53,7 +45,7 @@ function put(dir: string, spec: unknown) {
 }
 
 async function main(argv: string[]) {
-  const [command, target, extra] = argv
+  const [command, target] = argv
   if (!command || command === "help" || command === "--help") {
     process.stdout.write(`${USAGE}\n`)
     return
@@ -77,21 +69,6 @@ async function main(argv: string[]) {
       return
     case "dir":
       process.stdout.write(`${dir}\n`)
-      return
-    case "mcp":
-      // tui's MCP server: it reads `mcp` as the first argument, which this command is.
-      agentServer({ name: agentName(paneName(dir)), allow: () => true }).serve()
-      return
-    case "snapshot":
-      process.stdout.write(`${JSON.stringify(await request(paneName(dir), "snapshot"), null, 2)}\n`)
-      return
-    case "act":
-      if (!extra) {
-        throw new Error('pane act <pane> \'[{"ref":"…","action":"…","args":[…]}]\'')
-      }
-      process.stdout.write(
-        `${JSON.stringify(await request(paneName(dir), "act", stepsInput(extra)), null, 2)}\n`,
-      )
       return
     default:
       throw new Error(USAGE)
