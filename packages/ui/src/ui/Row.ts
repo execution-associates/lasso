@@ -31,6 +31,8 @@ export interface RowOptions<M> {
   /** Names for tests and hooks; no style. */
   readonly hook?: string
   readonly context?: (x: number, y: number) => M
+  /** Sent as its link is clicked, beside the link's own navigation. */
+  readonly press?: M
   /** A row the person can move in its list: Alt+↑/↓ on its link, and how a drag shows it. */
   readonly movable?: Movable<M>
   /**
@@ -125,9 +127,10 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
         .children(...cells)
     : undefined
   const movable = o.movable
-  const link = anchor
+  const pressed = anchor && o.press !== undefined ? anchor.on("click", o.press) : anchor
+  const link = pressed
     ? movable
-      ? anchor
+      ? pressed
           .ref(movable.ref)
           // A link's own drag (its address) would take the press from the list's.
           .attr("draggable", "false")
@@ -140,7 +143,7 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
                 : undefined,
             { preventDefault: true },
           )
-      : anchor
+      : pressed
     : h.div
         .class(linkClass)
         .attr("title", o.titleText)

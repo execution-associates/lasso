@@ -1602,7 +1602,9 @@ export const App = Html.component({
           const place = placeOf(route)
           const key =
             place.kind === "agent" ? place.id : place.kind === "bot" ? `bot:${place.name}` : null
-          return key === null || model.narrow ? landed : landed.run(FocusLanding.make({ key }))
+          return key === null || model.narrow
+            ? landed
+            : landed.run(FocusLanding.make({ key, pane: null }))
         }
         switch (kind) {
           case "agent":
@@ -3355,6 +3357,24 @@ export const App = Html.component({
         const arrangement = model.splits[message.id]
         const groups = groupsOf(kids, arrangement?.groups, arrangement?.tab)
         return $.set(arrange(model, message.id, { groups: pickTab(groups, message.address) }))
+      }
+      case "OpenedChild": {
+        // The row's link goes to the parent's page; this shows the child there.
+        const host = splitHostById(world, message.id)
+        if (!host) return model
+        const kids = childrenOf(world, host.address).map((one) => one.address)
+        const at = kids.indexOf(message.address)
+        if (at < 0) return model
+        if (model.narrow) return $.set(arrange(model, message.id, { pane: at + 1 }))
+        const arrangement = model.splits[message.id]
+        const groups = groupsOf(kids, arrangement?.groups, arrangement?.tab)
+        const expanded = arrangement?.expanded ?? null
+        return $.set(
+          arrange(model, message.id, {
+            groups: pickTab(groups, message.address),
+            expanded: expanded === null || expanded === message.address ? expanded : null,
+          }),
+        ).run(FocusLanding.make({ key: message.id, pane: message.address }))
       }
       case "PickedPane":
         return $.set(arrange(model, message.id, { pane: message.pane }))
