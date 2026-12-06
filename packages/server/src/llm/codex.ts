@@ -283,6 +283,18 @@ export async function codexHeaders(
   return headers
 }
 
+/** The headers of a plain read (the usage windows), as Codex CLI sends one. */
+export async function codexReadHeaders(
+  token: string,
+  account: string,
+  options: CodexOptions = {},
+): Promise<Headers> {
+  const headers = new Headers({ authorization: `Bearer ${token}`, accept: "application/json" })
+  if (account !== "") headers.set("chatgpt-account-id", account)
+  clientHeaders(headers, await codexVersion(options))
+  return headers
+}
+
 // ---------------------------------------------------------------- models
 
 interface CodexModel {

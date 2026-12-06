@@ -4,6 +4,8 @@ import { xtermTheme } from "../domain/themes.ts"
 import type { AppMessage } from "../messages.ts"
 import { activeTheme, type AppModel } from "../model.ts"
 import { TerminalPane } from "../terminal/TerminalPane.ts"
+import { isPage } from "../domain/fleet.ts"
+import { PageScreen } from "./PageScreen.ts"
 
 /**
  * A terminal on the page: xterm over its attach stream, taken over at this
@@ -12,15 +14,17 @@ import { TerminalPane } from "../terminal/TerminalPane.ts"
  * fit only ever shrinks to it.
  */
 export const Screen = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) =>
-  h.div.class("term flex min-h-0 min-w-0 flex-1 cursor-text flex-col bg-stage").children(
-    TerminalPane(h, {
-      key: terminal.address,
-      props: {
-        address: terminal.address,
-        watching: false,
-        cols: 0,
-        rows: 0,
-        painting: xtermTheme(activeTheme(model), model.appearance.text),
-      },
-    }),
-  )
+  isPage(terminal)
+    ? PageScreen(h, terminal)
+    : h.div.class("term flex min-h-0 min-w-0 flex-1 cursor-text flex-col bg-stage").children(
+        TerminalPane(h, {
+          key: terminal.address,
+          props: {
+            address: terminal.address,
+            watching: false,
+            cols: 0,
+            rows: 0,
+            painting: xtermTheme(activeTheme(model), model.appearance.text),
+          },
+        }),
+      )

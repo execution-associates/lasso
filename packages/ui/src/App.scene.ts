@@ -53,6 +53,7 @@ import {
   working,
 } from "./domain/fleet.fixtures.ts"
 import type { Fleet } from "./domain/fleet.ts"
+import type { UsageProvider } from "./domain/world.ts"
 import { AppMessage } from "./messages.ts"
 import {
   agentRoute,
@@ -84,6 +85,7 @@ const scene = (
   bots: ReadonlyArray<Bot> = [],
   pins: ReadonlyArray<string> = [],
   meeting?: Meeting,
+  usage?: ReadonlyArray<UsageProvider>,
 ) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, { route, now: 0 })
@@ -96,7 +98,12 @@ const scene = (
       .resolve(LoadModels, Component.noop)
       .resolve(LoadProviders, Component.noop)
       .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
-      .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
+      .resolve(
+        LoadUsage,
+        usage === undefined
+          ? AppMessage.LostUsage({ absent: true })
+          : AppMessage.LoadedUsage({ usage }),
+      )
       .resolve(
         LoadMeeting,
         meeting === undefined
@@ -124,6 +131,26 @@ describe("Settings › Appearance › Text", () => {
         .toHaveValue("72")
         .expect(button("Reset terminal text"))
         .toExist()
+    }),
+  )
+})
+
+describe("Settings › Appearance › Footer", () => {
+  it.effect("Codex's usage joins the footer beside Claude Code's, the same windows and all", () =>
+    Effect.gen(function* () {
+      const windows = [
+        { label: "5-Hour Block", percent: 10, elapsedPct: 20, countdown: true },
+        { label: "7-Day Rolling", percent: 40, elapsedPct: 60 },
+      ]
+      const s = yield* scene(settingsRoute("appearance"), [], [], undefined, [
+        { name: "Claude Code", limits: windows },
+        { name: "Codex", plan: "Plus", limits: windows },
+      ])
+      s.click(HtmlLocator.role("switch", { name: /Show Codex usage/ }))
+      s.expect(HtmlLocator.role("button", { name: /^5-Hour Block\. 10%/ }))
+        .toHaveCount(2)
+        .expect(withClass("usage-name-full"))
+        .toHaveCount(2)
     }),
   )
 })

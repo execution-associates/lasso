@@ -84,6 +84,10 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
   { path: "chat/attachments", why: "a file's bytes, up or down" },
   { path: "paste-file", why: "a pasted or dropped file's bytes in, its path out" },
   {
+    path: "terminals/:address/page",
+    why: "a page pane's HTML, a document for its frame, never JSON (page-pane.ts)",
+  },
+  {
     path: "terminals/:address/transcript/image",
     why: "one image of a chat, as bytes (also parked/:id/transcript/image)",
   },

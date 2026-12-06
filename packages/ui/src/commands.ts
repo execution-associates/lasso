@@ -276,6 +276,24 @@ export const SaveAppearance = Command.make(
     }),
 )
 
+/**
+ * The appearance saved, then usage read again: the server answers Codex's
+ * windows only once the appearance it keeps asks for them.
+ */
+export const SaveAppearanceThenUsage = Command.make(
+  "app/SaveAppearanceThenUsage",
+  { args: { appearance: Appearance, themes: Schema.Array(ThemeDef) } },
+  ({ appearance, themes }) =>
+    Effect.promise(async () => {
+      const answer = await client.request("PUT", "/api/appearance", { appearance, themes })
+      if (!answer.ok) return message(`Appearance not saved: ${answer.reason}`, true)
+      const read = await client.loadUsage()
+      return read.ok
+        ? AppMessage.LoadedUsage({ usage: read.value })
+        : AppMessage.LostUsage({ absent: read.absent })
+    }),
+)
+
 export const LoadTranscript = Command.make(
   "app/LoadTranscript",
   { args: { address: Schema.String, after: Schema.String } },
