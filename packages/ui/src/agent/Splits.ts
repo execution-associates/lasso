@@ -175,6 +175,8 @@ const Pane = (
 ) =>
   h.section
     .key(child.address)
+    // data-pane: where a child's sidebar row puts the keys (FocusLanding).
+    .attr("data-pane", child.address)
     .class(
       "pane flex min-h-0 min-w-0 flex-1 flex-col border-line",
       divided === "top" && "not-first:border-t",
@@ -399,12 +401,15 @@ export const AgentWork = (
                   !alone &&
                     h.div
                       .class(
-                        "pane-tabs flex h-control flex-none items-center gap-1 overflow-x-auto border-b border-line bg-surface-deep px-1",
+                        "pane-tabs flex h-control flex-none items-center gap-1 border-b border-line bg-surface-deep px-1",
                         expanded !== null && "hidden",
                       )
                       .children(
+                        // The tabs scroll on their own; the + stays put at the right, over nothing.
                         h.div
-                          .class("flex min-w-0 items-center gap-1")
+                          .class(
+                            "pane-tablist flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none",
+                          )
                           .attr("role", "tablist")
                           .attr("aria-label", "Child terminals")
                           .children(

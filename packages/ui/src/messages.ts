@@ -370,6 +370,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   NudgedSplit: { id: Schema.String, by: Schema.Number },
   /** A child's tab picked, by its terminal's address. */
   PickedSplitTab: { id: Schema.String, address: Schema.String },
+  /** A child's sidebar row pressed: its tab picked, nothing expanded over it, and the keys in it. */
+  OpenedChild: { id: Schema.String, address: Schema.String },
   /** On a phone one pane shows at a time: 0 is the agent, then its children. */
   PickedPane: { id: Schema.String, pane: Schema.Number },
   /** The children of an agent's page put beside it or below it. */

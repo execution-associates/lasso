@@ -1155,13 +1155,14 @@ const typable = (node: HTMLTextAreaElement | null): node is HTMLTextAreaElement 
 /**
  * Puts the keys in the input of the page marked data-landing=`key` (an agent's
  * id, or bot:<name>) once it is drawn: its chat's composer, else its terminal,
- * the main one before a split's. The page draws after the route changes and a
+ * the main one before a split's; given a child's address, that child's
+ * terminal (its pane marked data-pane). The page draws after the route changes and a
  * terminal opens after that, so it looks each frame for a while.
  */
 export const FocusLanding = Command.make(
   "app/FocusLanding",
-  { args: { key: Schema.String } },
-  ({ key }) =>
+  { args: { key: Schema.String, pane: Schema.NullOr(Schema.String) } },
+  ({ key, pane }) =>
     Effect.promise(
       () =>
         new Promise<typeof Component.noop>((resolve) => {
@@ -1170,13 +1171,19 @@ export const FocusLanding = Command.make(
           const look = () => {
             const page = document.querySelector<HTMLElement>(`[data-landing="${CSS.escape(key)}"]`)
             const input = page
-              ? [
-                  ...page.querySelectorAll<HTMLTextAreaElement>("textarea.compose-field"),
-                  ...page.querySelectorAll<HTMLTextAreaElement>(
-                    ".split-main .xterm-helper-textarea",
-                  ),
-                  ...page.querySelectorAll<HTMLTextAreaElement>(".xterm-helper-textarea"),
-                ].find(typable)
+              ? pane !== null
+                ? [
+                    page.querySelector<HTMLTextAreaElement>(
+                      `[data-pane="${CSS.escape(pane)}"] .xterm-helper-textarea`,
+                    ),
+                  ].find(typable)
+                : [
+                    ...page.querySelectorAll<HTMLTextAreaElement>("textarea.compose-field"),
+                    ...page.querySelectorAll<HTMLTextAreaElement>(
+                      ".split-main .xterm-helper-textarea",
+                    ),
+                    ...page.querySelectorAll<HTMLTextAreaElement>(".xterm-helper-textarea"),
+                  ].find(typable)
               : undefined
             // In another of the page's fields by now (a rename, a search): the
             // keys stay where they are. A field on the page left

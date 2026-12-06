@@ -199,6 +199,7 @@ export const AgentRow = (
         key: child.address,
         // A child opens as a split on its parent's page.
         href: href(agentRoute(id)),
+        press: AppMessage.OpenedChild({ id, address: child.address }),
         title: h.span
           .class("flex min-w-0 items-center gap-1")
           .children(
