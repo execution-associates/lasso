@@ -19,7 +19,7 @@ import {
   Terminal,
   trustMessage,
 } from "@lasso/protocol"
-import { type Ask, askerOf, type InboxFilter, matchesFilter, openAsks } from "./chat.ts"
+import { type Ask, openAsks } from "./chat.ts"
 import type { AskQuestion } from "./world.ts"
 
 export { agentPrograms, attention, Fleet, isBot, isTerminal, parentOf, Terminal, trustMessage }
@@ -38,8 +38,6 @@ export const answeredHere = (world: Fleetish, terminal: Terminal): boolean =>
 export interface Asking extends Fleetish {
   readonly asks: ReadonlyArray<Ask>
   readonly bots?: ReadonlyArray<Bot>
-  /** What the Inbox shows of it, when the person filtered it. */
-  readonly filter?: InboxFilter | null | undefined
 }
 
 /** The machine a terminal is on, from its address (`laptop/t7`), or null for this one. */
@@ -232,35 +230,10 @@ export type Waiting = InboxItem<Ask, Bot>
  * the rule the server's notifications obey too.
  */
 export const waiting = (world: Asking): ReadonlyArray<Waiting> =>
-  inboxItems(world)
-    .filter((item) => item.kind !== "agent" || !answeredHere(world, item.terminal))
-    .filter((item) => passes(world.filter ?? null, item))
+  inboxItems(world).filter((item) => item.kind !== "agent" || !answeredHere(world, item.terminal))
 
-/**
- * Whether an item shows under the Inbox's filter: an asker keeps that bot's
- * or agent's asks and that agent's own dialog.
- */
-const passes = (filter: InboxFilter | null, item: Waiting): boolean =>
-  filter === null ||
-  (item.kind === "ask"
-    ? matchesFilter(item.ask, filter)
-    : item.kind === "agent" && titleOf(item.terminal) === filter.asker)
-
-/** The askers the Inbox can filter by: whoever its asks are from now. */
-export const inboxAskers = (world: Asking): ReadonlyArray<string> =>
-  [
-    ...new Set(
-      waiting({ ...world, filter: null })
-        .flatMap((one) => (one.kind === "ask" ? [askerOf(one.ask)] : []))
-        .filter((asker) => asker !== ""),
-    ),
-  ].toSorted()
-
-/**
- * How many things need the person: open dialogs and open asks, all of them.
- * The Inbox's filter narrows what it shows, never this count.
- */
-export const needsCount = (world: Asking): number => waiting({ ...world, filter: null }).length
+/** How many things need the person: open dialogs and open asks, all of them. */
+export const needsCount = (world: Asking): number => waiting(world).length
 
 export const questionOf = (terminal: Terminal): Question | undefined =>
   attention(terminal) === "needs-you" && terminal.status?.kind === "question"
