@@ -4,7 +4,8 @@ import { xtermTheme } from "../domain/themes.ts"
 import type { AppMessage } from "../messages.ts"
 import { activeTheme, type AppModel } from "../model.ts"
 import { TerminalPane } from "../terminal/TerminalPane.ts"
-import { isPage, PageScreen } from "./PageScreen.ts"
+import { isPage } from "../domain/fleet.ts"
+import { PageScreen } from "./PageScreen.ts"
 
 /**
  * A terminal on the page: xterm over its attach stream, taken over at this

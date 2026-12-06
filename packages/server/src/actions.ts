@@ -85,7 +85,7 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
   { path: "paste-file", why: "a pasted or dropped file's bytes in, its path out" },
   {
     path: "terminals/:address/page",
-    why: "a page pane's HTML, a document for its frame, never JSON (page-pane.ts)",
+    why: "a page pane's HTML, a document for its frame, never JSON; and page/answers, what the page posted, appended to a file beside it (page-pane.ts)",
   },
   {
     path: "terminals/:address/transcript/image",

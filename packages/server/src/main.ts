@@ -58,7 +58,7 @@ import { resolveRef } from "./secrets.ts"
 import { openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
 import { fileActions, Files, type OpenRequest } from "./files.ts"
-import { servePage } from "./page-pane.ts"
+import { servePage, servePageAnswer } from "./page-pane.ts"
 import { serveFileRaw } from "./file-media.ts"
 import { machineOf } from "./changes.ts"
 import { embedded } from "./ui.generated.ts"
@@ -985,7 +985,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       // A file's bytes for the Files viewer: pictures, video and sound with Range (file-media.ts).
       if (url.pathname === "/api/file/raw") return serveFileRaw(request, url, call)
       // A page pane's HTML, from the file its terminal names (page-pane.ts).
-      const paged = /^\/api\/terminals\/([^/]+)\/page$/.exec(url.pathname)
+      const paged = /^\/api\/terminals\/([^/]+)\/page(\/answers)?$/.exec(url.pathname)
       if (paged) {
         let which: string
         try {
@@ -994,7 +994,9 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
           return new Response("not found", { status: 404 })
         }
         const terminal = fleet.snapshot().terminals.find((one) => one.address === which)
-        return servePage(request, terminal, call)
+        return paged[2]
+          ? servePageAnswer(request, terminal, call)
+          : servePage(request, terminal, call)
       }
       // One image of a chat, by the ref its transcript page carries (transcript-image.ts).
       const imaged = /^\/api\/(terminals|parked)\/([^/]+)\/transcript\/image$/.exec(url.pathname)

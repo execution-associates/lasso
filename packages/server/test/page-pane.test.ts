@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Terminal } from "@lasso/protocol"
-import { pageLabel, servePage } from "../src/page-pane.ts"
+import { pageLabel, servePage, servePageAnswer } from "../src/page-pane.ts"
 
 const call = async <T>(): Promise<T> => {
   throw new Error("this machine's files are read from disk")
@@ -35,4 +35,27 @@ test("only a page pane's own file: no label, no terminal, no file is a 404", asy
   expect((await get(undefined)).status).toBe(404)
   expect((await get(terminal({ [pageLabel]: "/nowhere/page.html" }))).status).toBe(404)
   expect((await get(terminal({ [pageLabel]: "/x" }), {}, "POST")).status).toBe(405)
+})
+
+test("a page's answer is one line beside the page, like a pane form's", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lasso-page-"))
+  const path = join(dir, "page.html")
+  writeFileSync(path, "<form></form>")
+  const post = (body: string, one: Terminal | undefined = terminal({ [pageLabel]: path })) =>
+    servePageAnswer(
+      new Request("http://lasso/api/terminals/t9/page/answers", { method: "POST", body }),
+      one,
+      call,
+      () => new Date("2026-12-06T00:00:00Z"),
+    )
+  expect((await post(JSON.stringify({ form: "pick", values: { color: "red" } }))).status).toBe(200)
+  expect((await post(JSON.stringify({ values: { n: 2 } }))).status).toBe(200)
+  expect((await post("not json")).status).toBe(400)
+  expect((await post(JSON.stringify({ form: "x", values: [1] }))).status).toBe(400)
+  expect((await post(JSON.stringify({ values: {} }), terminal({}))).status).toBe(404)
+  const lines = readFileSync(join(dir, "answers.jsonl"), "utf8").trim().split("\n")
+  expect(lines.map((line) => JSON.parse(line))).toEqual([
+    { form: "pick", values: { color: "red" }, at: "2026-12-06T00:00:00.000Z" },
+    { form: "page", values: { n: 2 }, at: "2026-12-06T00:00:00.000Z" },
+  ])
 })
