@@ -1,0 +1,71 @@
+{
+  "name": "tui",
+  "version": "0.2.1",
+  "description": "A library of behaviors for people and agents to build the fastest terminal interfaces in TypeScript.",
+  "keywords": [
+    "terminal",
+    "tui",
+    "cli",
+    "typescript",
+    "scriptc",
+    "native",
+    "agents"
+  ],
+  "license": "Apache-2.0",
+  "author": "Vercel Labs",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "scriptc": "./scriptc/index.ts",
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    },
+    "./agent": {
+      "scriptc": "./scriptc/agent/index.ts",
+      "import": {
+        "types": "./dist/agent/index.d.ts",
+        "default": "./dist/agent/index.js"
+      }
+    },
+    "./prompt": {
+      "scriptc": "./scriptc/prompt/prompt.ts",
+      "import": {
+        "types": "./dist/prompt/prompt.d.ts",
+        "default": "./dist/prompt/prompt.js"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "scriptc"
+  ],
+  "scriptc": {
+    "source": true
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/prepare-dist.mjs",
+    "prepare": "npm run build",
+    "prepack": "npm run build",
+    "prepublishOnly": "cp ../../README.md ../../LICENSE ."
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vercel-labs/tui.git",
+    "directory": "packages/tui"
+  },
+  "homepage": "https://tui-sdk.dev",
+  "bugs": {
+    "url": "https://github.com/vercel-labs/tui/issues"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@scriptc/types": "0.5.0"
+  }
+}

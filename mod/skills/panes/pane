@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Runs src/main.ts with the first JavaScript runtime this machine has, so a pane needs nothing
+# installed: bun on the PATH, else lasso's own binary (a Bun build, which runs scripts as bun with
+# BUN_BE_BUN=1), else Node 22.18 or newer (which strips the types itself).
+#
+#   pane canvas|ask|dir|snapshot|act|mcp|demo <pane> [steps]
+set -euo pipefail
+
+main=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/src/main.ts
+
+if [[ ${LASSO_PANE_RUNTIME:-} != node ]]; then
+  if [[ ${LASSO_PANE_RUNTIME:-} != lasso ]] && command -v bun >/dev/null; then
+    exec bun "$main" "$@"
+  fi
+  # Another program can be called lasso too, so each one is asked to be bun first.
+  for lasso in "${LASSO_INSTALL_DIR:-$HOME/.local/share/lasso}/lasso" "$(command -v lasso || true)"; do
+    if [[ -n $lasso && -x $lasso ]] &&
+      [[ $(BUN_BE_BUN=1 "$lasso" -e 'process.stdout.write("bun")' 2>/dev/null) == bun ]]; then
+      BUN_BE_BUN=1 exec "$lasso" "$main" "$@"
+    fi
+  done
+fi
+
+if command -v node >/dev/null; then
+  version=$(node -p 'process.versions.node')
+  IFS=. read -r major minor _ <<<"$version"
+  if ((major > 22 || (major == 22 && minor >= 18))); then
+    exec node --disable-warning=ExperimentalWarning "$main" "$@"
+  fi
+  echo "pane: Node $version is too old (22.18 or newer runs TypeScript), and there is no bun or lasso here" >&2
+  exit 1
+fi
+echo "pane: no JavaScript runtime here: install bun (or Node 22.18+), or run it where lasso is installed" >&2
+exit 1

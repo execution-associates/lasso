@@ -1,5 +1,7 @@
 node_modules
 dist
+# a vendored package's published build is source here
+!/mod/skills/panes/vendor/tui/dist/
 *.tsbuildinfo
 .dev
 /releases/
