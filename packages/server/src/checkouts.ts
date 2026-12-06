@@ -175,3 +175,129 @@ export async function removeCheckout(
   if (checkout.branch) await run(["git", "branch", "-d", checkout.branch], checkout.repo)
   return { removed: true, reason: null }
 }
+
+export interface BranchStatus {
+  /** The local branch a new agent would start from. */
+  readonly branch: string
+  /** What it tracks (origin/main), null when it tracks nothing. */
+  readonly upstream: string | null
+  /** Commits the upstream has that the branch lacks, and the other way round. */
+  readonly behind: number
+  readonly ahead: number
+}
+
+const lastLine = (text: string, fallback: string) => text.trim().split("\n").at(-1) || fallback
+
+/** How long a fetch may take before the counts go on what was fetched last. */
+const FETCH_WAIT_MS = 10_000
+
+/**
+ * Where the local branch an agent starts from stands against its upstream:
+ * `base` when it names a local branch, else the branch the repository is on.
+ * The upstream is fetched first (offline, or past ten seconds, the counts are
+ * against what was fetched last). Null when the start is no local branch: a
+ * remote ref, a commit, or a detached HEAD.
+ */
+export async function branchStatus(
+  repo: string,
+  base?: string,
+  run: Run = spawn,
+  fetch = true,
+): Promise<BranchStatus | null> {
+  if (base !== undefined && !branchName(base)) return null
+  let branch = base
+  if (branch === undefined) {
+    const head = await run(["git", "symbolic-ref", "--quiet", "--short", "HEAD"], repo)
+    if (head.code !== 0) return null
+    branch = head.stdout.trim()
+  }
+  const local = await run(["git", "show-ref", "--verify", "--quiet", `refs/heads/${branch}`], repo)
+  if (local.code !== 0) return null
+  const tracked = await run(
+    ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", `${branch}@{upstream}`],
+    repo,
+  )
+  if (tracked.code !== 0) return { branch, upstream: null, behind: 0, ahead: 0 }
+  const upstream = tracked.stdout.trim()
+  if (fetch) {
+    const remote = (await run(["git", "config", `branch.${branch}.remote`], repo)).stdout.trim()
+    const merge = (await run(["git", "config", `branch.${branch}.merge`], repo)).stdout.trim()
+    // "." tracks a local branch: nothing to fetch.
+    if (remote !== "" && remote !== "." && merge !== "") {
+      await Promise.race([
+        run(["git", "fetch", "--quiet", "--no-write-fetch-head", remote, merge], repo),
+        Bun.sleep(FETCH_WAIT_MS),
+      ])
+    }
+  }
+  const counts = await run(
+    ["git", "rev-list", "--left-right", "--count", `${branch}...${upstream}`],
+    repo,
+  )
+  const [ahead = 0, behind = 0] = counts.stdout.trim().split(/\s+/).map(Number)
+  return { branch, upstream, behind: behind || 0, ahead: ahead || 0 }
+}
+
+/** Moves a branch no worktree has to its upstream, only if it is still an ancestor of it. */
+async function moveRef(repo: string, branch: string, upstream: string, run: Run) {
+  const sha = async (ref: string) =>
+    (await run(["git", "rev-parse", "--verify", ref], repo)).stdout.trim()
+  const [from, to] = [await sha(`refs/heads/${branch}`), await sha(upstream)]
+  const ancestor = await run(["git", "merge-base", "--is-ancestor", from, to], repo)
+  if (ancestor.code !== 0) return { code: 1, stdout: "", stderr: "it no longer fast-forwards" }
+  // The old value makes the move fail if the branch changed in between.
+  return run(
+    [
+      "git",
+      "update-ref",
+      "-m",
+      `lasso: fast-forward to ${upstream}`,
+      `refs/heads/${branch}`,
+      to,
+      from,
+    ],
+    repo,
+  )
+}
+
+/**
+ * Fast-forwards a local branch to its upstream, so an agent starts from what
+ * the remote has. Checked out somewhere, it is merged there (fast-forward
+ * only, so local changes in its way stop it); else its ref moves, but only
+ * from the commit it was on. Refuses a branch that has commits of its own.
+ * Returns the status it was brought to.
+ */
+export async function updateBranch(
+  repo: string,
+  base?: string,
+  run: Run = spawn,
+): Promise<BranchStatus> {
+  const status = await branchStatus(repo, base, run)
+  if (status === null) throw new CheckoutError(`${base ?? "HEAD"} is not a local branch`)
+  const { branch, upstream } = status
+  if (upstream === null) throw new CheckoutError(`${branch} tracks no upstream`)
+  if (status.behind === 0) return status
+  if (status.ahead > 0) {
+    throw new CheckoutError(
+      `${branch} has ${status.ahead} commit(s) ${upstream} lacks: it cannot fast-forward`,
+    )
+  }
+  const worktrees = await run(["git", "worktree", "list", "--porcelain"], repo)
+  let at: string | null = null
+  let path = ""
+  for (const line of worktrees.stdout.split("\n")) {
+    if (line.startsWith("worktree ")) path = line.slice("worktree ".length)
+    else if (line === `branch refs/heads/${branch}`) at = path
+  }
+  const moved =
+    at !== null
+      ? await run(
+          ["git", "-c", "core.hooksPath=/dev/null", "merge", "--ff-only", "--quiet", upstream],
+          at,
+        )
+      : await moveRef(repo, branch, upstream, run)
+  if (moved.code !== 0) {
+    throw new CheckoutError(`could not update ${branch}: ${lastLine(moved.stderr, "git failed")}`)
+  }
+  return { ...status, behind: 0 }
+}

@@ -12,6 +12,7 @@ import {
   CreatorMessage,
   LoadAgentDefaults,
   LoadBranches,
+  LoadBranchStatus,
   LoadBrowsers,
   LoadDraft,
   LoadHarnesses,
@@ -55,7 +56,10 @@ const defaults = {
 
 const open = () => HtmlScene.make(Creator, props)
 
-/** Settles each focus move the dialog makes, as the browser would, and answers its branch reads. */
+/**
+ * Settles each focus move the dialog makes, as the browser would, and answers
+ * its branch reads: the start's branch is main, `behind` its upstream.
+ */
 const settled = <
   S extends {
     pending: ReadonlyArray<{ command: { name: string; args?: unknown } }>
@@ -63,12 +67,14 @@ const settled = <
   },
 >(
   s: S,
+  behind = 0,
 ) => {
   for (;;) {
     const run = s.pending.find(
       (one) =>
         one.command.name === HtmlCommand.Focus.name ||
         one.command.name === LoadBranches.name ||
+        one.command.name === LoadBranchStatus.name ||
         one.command.name === LoadBrowsers.name ||
         one.command.name === LoadDraft.name ||
         one.command.name === SaveDraft.name ||
@@ -93,7 +99,20 @@ const settled = <
     else if (run.command.name === LoadDraft.name)
       s.resolve(LoadDraft, CreatorMessage.LoadedDraft({ draft: "" }))
     else if (run.command.name === SaveDraft.name) s.resolve(SaveDraft, Component.noop)
-    else if (run.command.name === LoadHarnesses.name) {
+    else if (run.command.name === LoadBranchStatus.name) {
+      const { project, base } = run.command.args as { project: string; base: string }
+      s.resolve(
+        LoadBranchStatus,
+        CreatorMessage.LoadedBranchStatus({
+          project,
+          base,
+          branch: "main",
+          upstream: "origin/main",
+          behind,
+          ahead: 0,
+        }),
+      )
+    } else if (run.command.name === LoadHarnesses.name) {
       const { machine } = run.command.args as { machine: string }
       s.resolve(
         LoadHarnesses,
@@ -122,6 +141,56 @@ const settled = <
 const field = (name: string) => HtmlLocator.role("textbox", { name })
 
 describe("the new-agent dialog", () => {
+  it.effect(
+    "a base behind its upstream holds Create until it is updated with it or kept as it is",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open()
+        const local = { ...defaults, projects: { "/w/lasso": { prefix: "you" } } }
+        settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults: local })), 2)
+        // Said as soon as it is known, with the offer to bring it up to date.
+        s.expect(HtmlLocator.role("button", { name: "Update main and create" })).toExist()
+        s.expect(HtmlLocator.role("alert")).toHaveCount(0)
+        s.type(field("Prompt (optional)"), "Say hi")
+        // Create asks first: nothing goes until one of the two is picked.
+        settled(s.click(HtmlLocator.role("button", { name: "Create agent" })), 2)
+        s.expect(HtmlLocator.role("alert")).toHaveText(/main is 2 commits behind/)
+        const made = (updateBase: boolean) =>
+          CreatorEvents.Created({
+            kind: "git",
+            title: "Say hi",
+            prompt: "Say hi",
+            project: "lasso",
+            cwd: "/w/lasso",
+            branch: "you/say-hi-0001",
+            base: "",
+            worktree: true,
+            machine: "laptop",
+            profile: "",
+            command: "",
+            prefix: "you",
+            pickedProfile: "",
+            browser: "",
+            harness: "claude",
+            model: "",
+            effort: "",
+            preset: "",
+            planMode: false,
+            archiveWhenFinished: false,
+            autoTitle: null,
+            named: false,
+            extraArgs: "",
+            attachments: [],
+            openAfter: true,
+            updateBase,
+          })
+        s.click(HtmlLocator.role("button", { name: "Update main and create" }))
+        s.emitted(made(true))
+        s.click(HtmlLocator.role("button", { name: "Create anyway" }))
+        s.emitted(made(false))
+      }),
+  )
+
   it.effect("with Go to off it stays for the next one: the same picks, a fresh prompt", () =>
     Effect.gen(function* () {
       const s = yield* open()
@@ -157,6 +226,7 @@ describe("the new-agent dialog", () => {
           extraArgs: "",
           attachments: [],
           openAfter: false,
+          updateBase: false,
         }),
       )
       // It started: the App counts it up and moves the names' suffix on.
@@ -195,6 +265,7 @@ describe("the new-agent dialog", () => {
           extraArgs: "",
           attachments: [],
           openAfter: false,
+          updateBase: false,
         }),
       )
     }),
@@ -259,6 +330,7 @@ describe("the new-agent dialog", () => {
           extraArgs: "",
           attachments: [],
           openAfter: true,
+          updateBase: false,
         }),
       )
     }),
@@ -310,6 +382,7 @@ describe("the new-agent dialog", () => {
           extraArgs: "",
           attachments: [],
           openAfter: true,
+          updateBase: false,
         }),
       )
     }),
@@ -353,6 +426,7 @@ describe("the new-agent dialog", () => {
           extraArgs: "",
           attachments: [],
           openAfter: true,
+          updateBase: false,
         }),
       )
     }),
@@ -391,6 +465,7 @@ describe("the new-agent dialog", () => {
           extraArgs: "",
           attachments: [],
           openAfter: true,
+          updateBase: false,
         }),
       )
     }),
@@ -419,7 +494,7 @@ describe("the new-agent dialog", () => {
         AttachPicker({ machine: "laptop" }),
       )
       s.expect(field("Branch prefix")).toHaveValue("api")
-      s.childEmit(PickerField, "base", PickerEvents.Chose({ value: "origin/release-2" }))
+      settled(s.childEmit(PickerField, "base", PickerEvents.Chose({ value: "origin/release-2" })))
       s.type(field("Prompt (optional)"), "Fix login")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(
@@ -449,6 +524,7 @@ describe("the new-agent dialog", () => {
           extraArgs: "",
           attachments: [],
           openAfter: true,
+          updateBase: false,
         }),
       )
     }),
@@ -503,6 +579,7 @@ describe("the new-agent dialog", () => {
             extraArgs: "--verbose",
             attachments: ["/u/a.png"],
             openAfter: true,
+            updateBase: false,
           }),
         )
       }),
