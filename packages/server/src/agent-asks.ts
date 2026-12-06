@@ -206,11 +206,20 @@ export interface AgentAsksOptions {
   readonly ackMs?: number
 }
 
+/** A pull waiting now: for one ask by its id, or for an agent's asks by its terminal and session. */
+interface Pull {
+  readonly id?: string
+  readonly terminal?: string
+  readonly session?: string | undefined
+}
+
 export class AgentAsks {
   private readonly now: () => number
   private readonly undoMs: number
   private readonly ackMs: number
   private readonly waiters = new Set<() => void>()
+  /** The pulls waiting now: for one ask by its id, or for an agent's asks by its terminal and session. */
+  private readonly pulls = new Set<Pull>()
 
   constructor(
     readonly db: Database,
@@ -775,6 +784,27 @@ export class AgentAsks {
 
   // ---- waiting
 
+  /** Whether a pull waiting now would be handed this ask: the push then gives it a moment to. */
+  pulling(ask: Pick<PushableAsk, "ask_id" | "terminal" | "session">): boolean {
+    for (const pull of this.pulls) {
+      if (pull.id !== undefined ? pull.id === ask.ask_id : pull.terminal === ask.terminal)
+        return true
+      if (pull.session !== undefined && pull.session !== "" && pull.session === ask.session)
+        return true
+    }
+    return false
+  }
+
+  /** Runs a pull, known as waiting while it does. */
+  private async pull<T>(pull: Pull, wait: () => Promise<T>): Promise<T> {
+    this.pulls.add(pull)
+    try {
+      return await wait()
+    } finally {
+      this.pulls.delete(pull)
+    }
+  }
+
   /** Resolves when something changes here, or after `ms`. */
   private changeOrTimeout(ms: number, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
@@ -803,6 +833,15 @@ export class AgentAsks {
     /** `acks`: the caller acknowledges the line (`delivered`), so it is only held for it. */
     options: { acks?: boolean } = {},
   ): Promise<AgentAskStatus | undefined> {
+    return this.pull({ id }, () => this.waitingOne(id, ms, signal, options))
+  }
+
+  private async waitingOne(
+    id: string,
+    ms: number,
+    signal: AbortSignal | undefined,
+    options: { acks?: boolean },
+  ): Promise<AgentAskStatus | undefined> {
     const until = this.now() + ms
     for (;;) {
       this.sweep()
@@ -827,6 +866,15 @@ export class AgentAsks {
    * are left out.
    */
   async waitMine(
+    terminal: string,
+    filter: { after: number },
+    ms: number,
+    signal?: AbortSignal,
+  ): Promise<{ cursor: number; asks: AgentAskStatus[] }> {
+    return this.pull({ terminal }, () => this.waitingMine(terminal, filter, ms, signal))
+  }
+
+  private async waitingMine(
     terminal: string,
     filter: { after: number },
     ms: number,
@@ -864,6 +912,16 @@ export class AgentAsks {
    * were filed from another terminal).
    */
   async waitUndelivered(
+    who: { terminal: string; session?: string | undefined },
+    ms: number,
+    signal?: AbortSignal,
+  ): Promise<AgentAskStatus[]> {
+    return this.pull({ terminal: who.terminal, session: who.session }, () =>
+      this.waitingUndelivered(who, ms, signal),
+    )
+  }
+
+  private async waitingUndelivered(
     who: { terminal: string; session?: string | undefined },
     ms: number,
     signal?: AbortSignal,

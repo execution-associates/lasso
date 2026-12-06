@@ -30,6 +30,12 @@
 // - A hook's mirror of a dialog and a prompt answered in the terminal are
 //   never pushed (agent-asks.ts `pushable`).
 //
+// A settlement starts a pass at once. Only when a pull (`lasso-ask-wait`,
+// get_ask waiting) is waiting for the ask does the push give it a moment to
+// take the line first. Each asking session's asks go out on their own, in the
+// order they settled, so one held up (a person's draft, a slow machine) holds
+// up no other agent's.
+//
 // A send that fails is tried again; one whose outcome lasso cannot know (it
 // died mid-send) is typed again after its hold runs out, so in that one case
 // the agent may read the same line twice. The line names its ask, which is
@@ -48,7 +54,7 @@ export interface AskDeliveryDeps {
   readonly active?: () => boolean
   readonly now?: () => number
   readonly log?: (line: string) => void
-  /** How long after a settlement the push waits, so a pull already waiting takes it instead. */
+  /** How long the push waits after a settlement while a pull is waiting for that ask, so the pull takes it instead. */
   readonly delayMs?: number
   /** How long a send may take before another deliverer may have the ask. */
   readonly sendMs?: number
@@ -107,9 +113,13 @@ export class AskDelivery {
   /** How many times in a row each ask's session was found in no terminal. */
   private readonly looks = new Map<string, number>()
   private readonly sessions = new Map<string, { at: number; id: string | undefined }>()
+  /** When each owed ask was first seen owed: a waiting pull has `delayMs` from then. */
+  private readonly seen = new Map<string, number>()
+  /** Sessions whose asks are being pushed now, and those owed another pass when that ends. */
+  private readonly busy = new Set<string>()
+  private readonly rerun = new Set<string>()
   private timer: ReturnType<typeof setTimeout> | undefined
-  private running: Promise<void> | undefined
-  private again = false
+  private later: { at: number; timer: ReturnType<typeof setTimeout> } | undefined
   private mark = ""
 
   constructor(private readonly deps: AskDeliveryDeps) {
@@ -120,13 +130,27 @@ export class AskDelivery {
     this.sessionMs = deps.sessionMs ?? 300_000
   }
 
-  /** Something settled, or may have: a pass soon. */
+  /** Something settled, or may have: a pass now (kicks that come together make one). */
   kick(): void {
     if (this.timer) return
     this.timer = setTimeout(() => {
       this.timer = undefined
       void this.pass()
-    }, this.delayMs)
+    }, 0)
+  }
+
+  /** A pass in `ms`, unless one is already due sooner. */
+  private kickIn(ms: number): void {
+    const at = this.now() + ms
+    if (this.later && this.later.at <= at) return
+    if (this.later) clearTimeout(this.later.timer)
+    this.later = {
+      at,
+      timer: setTimeout(() => {
+        this.later = undefined
+        this.kick()
+      }, ms),
+    }
   }
 
   /** The fleet changed: when a terminal came, went or (un)blocked, what was held is tried again. */
@@ -142,23 +166,11 @@ export class AskDelivery {
     this.kick()
   }
 
-  /** Pushes every ask that can be pushed now. One pass at a time; a pass asked for meanwhile follows it. */
-  pass(): Promise<void> {
-    if (this.running) {
-      this.again = true
-      return this.running
-    }
-    this.running = this.run().finally(() => {
-      this.running = undefined
-      if (this.again) {
-        this.again = false
-        this.kick()
-      }
-    })
-    return this.running
-  }
-
-  private async run(): Promise<void> {
+  /**
+   * Pushes every ask that can be pushed now. A session whose asks are going
+   * out already is left to that push, which starts another pass when it ends.
+   */
+  async pass(): Promise<void> {
     if (this.deps.active && !this.deps.active()) return
     let owed: PushableAsk[]
     try {
@@ -166,21 +178,59 @@ export class AskDelivery {
     } catch {
       return
     }
+    const now = this.now()
     const ids = new Set(owed.map((one) => one.ask_id))
-    for (const id of this.waiting.keys()) if (!ids.has(id)) this.waiting.delete(id)
-    for (const id of this.looks.keys()) if (!ids.has(id)) this.looks.delete(id)
+    for (const map of [this.waiting, this.looks, this.seen])
+      for (const id of map.keys()) if (!ids.has(id)) map.delete(id)
+    // Nothing below waits, so two passes never take the same session.
+    const chains = new Map<string, PushableAsk[]>()
+    const deferred = new Set<string>()
     for (const ask of owed) {
-      if ((this.waiting.get(ask.ask_id) ?? 0) > this.now()) continue
-      const outcome = await this.push(ask).catch((): Outcome => "failed")
-      if (outcome !== "no-terminal") this.looks.delete(ask.ask_id)
-      if (outcome === "sent" || outcome === "held") {
-        this.waiting.delete(ask.ask_id)
+      const first = this.seen.get(ask.ask_id) ?? now
+      this.seen.set(ask.ask_id, first)
+      if (this.busy.has(ask.session)) {
+        this.rerun.add(ask.session)
         continue
       }
-      const looks = outcome === "no-terminal" ? (this.looks.get(ask.ask_id) ?? 0) : 0
-      if (outcome === "no-terminal") this.looks.set(ask.ask_id, looks + 1)
-      const wait = Math.min(retryAfter[outcome] * 2 ** Math.min(looks, 10), lookMax)
-      this.waiting.set(ask.ask_id, this.now() + wait)
+      // A later ask of a session waits behind an earlier one, so the lines keep their order.
+      if (deferred.has(ask.session)) continue
+      if ((this.waiting.get(ask.ask_id) ?? 0) > now) {
+        deferred.add(ask.session)
+        continue
+      }
+      if (now - first < this.delayMs && this.deps.asks.pulling(ask)) {
+        deferred.add(ask.session)
+        this.kickIn(first + this.delayMs - now)
+        continue
+      }
+      const chain = chains.get(ask.session)
+      if (chain) chain.push(ask)
+      else chains.set(ask.session, [ask])
+    }
+    await Promise.all([...chains].map(([session, asks]) => this.chain(session, asks)))
+  }
+
+  /** One session's asks, in the order they settled. */
+  private async chain(session: string, asks: ReadonlyArray<PushableAsk>): Promise<void> {
+    this.busy.add(session)
+    try {
+      for (const ask of asks) {
+        const outcome = await this.push(ask).catch((): Outcome => "failed")
+        if (outcome !== "no-terminal") this.looks.delete(ask.ask_id)
+        if (outcome === "sent" || outcome === "held") {
+          this.waiting.delete(ask.ask_id)
+          continue
+        }
+        const looks = outcome === "no-terminal" ? (this.looks.get(ask.ask_id) ?? 0) : 0
+        if (outcome === "no-terminal") this.looks.set(ask.ask_id, looks + 1)
+        const wait = Math.min(retryAfter[outcome] * 2 ** Math.min(looks, 10), lookMax)
+        this.waiting.set(ask.ask_id, this.now() + wait)
+        // What follows it from this session waits too, so its lines keep their order.
+        break
+      }
+    } finally {
+      this.busy.delete(session)
+      if (this.rerun.delete(session)) this.kick()
     }
   }
 
