@@ -4508,9 +4508,6 @@ export const App = Html.component({
           const session: View.Input<AppMessage, never> = BotSession(h, model, bot.name)
           const botTerminal = terminalOfBot(world.terminals, bot.name)
           const splitId = botTerminal ? idOf(botTerminal) : ""
-          // Inferring a slotted child's options against the App's whole message type
-          // runs past TypeScript's instantiation depth (TS2589); the call itself is sound.
-          // @ts-expect-error TS2589
           return BotPage(h, {
             key: bot.name,
             props: {
