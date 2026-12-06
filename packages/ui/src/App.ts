@@ -775,6 +775,19 @@ const menuItemsOf = (
       items: terminal ? [{ id: "close", label: endLabel(terminal), danger: true }] : [],
     }
   }
+  if (kind === "pane-tab") {
+    // A child's tab, right-clicked: its address after the colon.
+    const child = model.world.terminals.find((one) => one.address === id)
+    return {
+      label: child ? titleOf(child) : id,
+      items: child
+        ? [
+            { id: "rename", label: "Rename…", danger: false },
+            { id: "close", label: `Close ${titleOf(child)}`, danger: true, apart: true },
+          ]
+        : [],
+    }
+  }
   if (kind === "split") {
     // The Split button's right click: which way the new shell goes.
     return {
@@ -1322,6 +1335,24 @@ export const App = Html.component({
       )
     }
 
+    /** A child terminal closed from its pane (its ×, or its tab's right click), held for its Undo. */
+    const closeChild = (address: string) => {
+      const child = world.terminals.find((t) => t.address === address)
+      if (!child) return $.set({ ...model, menu: null })
+      const parent = world.terminals.find((t) => t.address === parentOf(child))
+      // Closing the expanded child brings the split back.
+      const restored =
+        parent && model.splits[idOf(parent)]?.expanded === child.address
+          ? arrange(model, idOf(parent), { expanded: null })
+          : model
+      // Closing the shell a split started undoes the way that split turned the others.
+      return hold(
+        unflip(restored, child.address),
+        [{ kind: "close", terminal: child.address, title: titleOf(child) }],
+        `Closed ${titleOf(child)}.`,
+      )
+    }
+
     /** The model with one agent's split arrangement changed. */
     const arrange = (
       base: AppModel,
@@ -1720,6 +1751,17 @@ export const App = Html.component({
         }
         if (kind === "park") return message.id === "close" ? close(id, false) : $.set(model)
         if (kind === "split") return splitTo(id, message.id === "beside" ? "beside" : "below")
+        if (kind === "pane-tab") {
+          const child = world.terminals.find((one) => one.address === id)
+          if (message.id === "close") return closeChild(id)
+          if (message.id === "rename" && child)
+            return $.set({
+              ...model,
+              menu: null,
+              renaming: { id: `child:${id}`, draft: titleOf(child) },
+            })
+          return $.set({ ...model, menu: null })
+        }
         if (kind === "thread") {
           const thread = world.threads.find((one) => one.id === id)
           if (!thread) return $.set(model)
@@ -1821,7 +1863,7 @@ export const App = Html.component({
           )
         if (renaming.id.startsWith("parked:"))
           return closed.run(NameParked.make({ id: Number(renaming.id.slice("parked:".length)) }))
-        const terminal = agentById(world, renaming.id)
+        const terminal = renameTarget(world, renaming.id)
         return terminal ? closed.run(NameTerminal.make({ terminal: terminal.address })) : closed
       }
       case "SubmittedRename": {
@@ -1842,7 +1884,7 @@ export const App = Html.component({
             RenameParked.make({ id: Number(renaming.id.slice("parked:".length)), title }),
           )
         }
-        const terminal = renaming ? agentById(world, renaming.id) : undefined
+        const terminal = renaming ? renameTarget(world, renaming.id) : undefined
         if (!renaming || !terminal) return $.set({ ...model, renaming: null })
         return $.set({ ...model, renaming: null }).run(
           RenameTerminal.make({ terminal: terminal.address, title: renaming.draft.trim() }),
@@ -3224,22 +3266,8 @@ export const App = Html.component({
             : undefined
         return terminal ? split(idOf(terminal)) : model
       }
-      case "ClosedChild": {
-        const child = world.terminals.find((t) => t.address === message.address)
-        if (!child) return model
-        const parent = world.terminals.find((t) => t.address === parentOf(child))
-        // Closing the expanded child brings the split back.
-        const restored =
-          parent && model.splits[idOf(parent)]?.expanded === child.address
-            ? arrange(model, idOf(parent), { expanded: null })
-            : model
-        // Closing the shell a split started undoes the way that split turned the others.
-        return hold(
-          unflip(restored, child.address),
-          [{ kind: "close", terminal: child.address, title: titleOf(child) }],
-          `Closed ${titleOf(child)}.`,
-        )
-      }
+      case "ClosedChild":
+        return closeChild(message.address)
       case "ToggledPaneExpand": {
         const current = model.splits[message.id]?.expanded ?? null
         return $.set(
@@ -4403,7 +4431,7 @@ export const App = Html.component({
               )
               return parked ? parkedTerminal(parked) : undefined
             })()
-          : agentById(world, model.renaming.id)
+          : renameTarget(world, model.renaming.id)
     // A thread renamed from Now's row menu: the same dialog, named by its title.
     const renamingThread = model.renaming?.id.startsWith("thread:")
       ? world.threads.find((one) => `thread:${one.id}` === model.renaming?.id)
@@ -5018,6 +5046,12 @@ const shellPlaced = (base: AppModel, parent: string, shell: string): AppModel =>
   delete next.adding
   return { ...base, splits: { ...base.splits, [id]: next } }
 }
+
+/** What a rename names: an agent by its id, or a child terminal (`child:` and its address). */
+const renameTarget = (world: AppModel["world"], id: string): Terminal | undefined =>
+  id.startsWith("child:")
+    ? world.terminals.find((one) => one.live && one.address === id.slice("child:".length))
+    : agentById(world, id)
 
 const shownDefault = (model: AppModel): number => {
   const place = placeOf(model.route)

@@ -419,6 +419,20 @@ export const AgentWork = (
                                       .attr("role", "tab")
                                       .attr("aria-selected", address === shown ? "true" : "false")
                                       .on("click", AppMessage.PickedSplitTab({ id, address }))
+                                      .on(
+                                        "contextmenu",
+                                        ({ x, y }) =>
+                                          AppMessage.OpenedMenu({
+                                            target: `pane-tab:${address}`,
+                                            x,
+                                            y,
+                                          }),
+                                        { preventDefault: true },
+                                      )
+                                      .attr(
+                                        "title",
+                                        `${titleOf(tab)} · right-click to rename or close`,
+                                      )
                                       .children(titleOf(tab)),
                                   ]
                                 : []

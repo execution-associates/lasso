@@ -29,6 +29,7 @@ import {
   MarkSeen,
   ParkTerminal,
   RenderTexture,
+  RenameTerminal,
   ReopenAskNow,
   StartAgent,
   StartTerminal,
@@ -826,6 +827,43 @@ describe("the app", () => {
         assert.isUndefined(s.model.splits["t1"]?.adding)
         s.send(AppMessage.PickedSplitTab({ id: "t1", address: "t3" }))
         assert.strictEqual(s.model.splits["t1"]?.groups?.[0]?.on, "t3")
+      }),
+    )
+
+    it.effect("a tab's right click closes its terminal, held for its Undo", () =>
+      Effect.gen(function* () {
+        const s = yield* story(agentRoute("t1"))
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
+        s.resolve(LoadChanges, Component.noop)
+        const target = "pane-tab:t3"
+        s.send(AppMessage.OpenedMenu({ target, x: 10, y: 10 }))
+        s.send(AppMessage.ChoseMenu({ target, id: "close" })).keepPending(Hold)
+        assert.strictEqual(s.model.notice?.text, "Closed t3.")
+        assert.strictEqual(s.model.menu, null)
+        assert.isFalse(shownWorld(s.model).terminals.some((one) => one.address === "t3"))
+        s.send(AppMessage.ClickedUndo())
+        for (const run of s.pending.filter((one) => one.command.name === Hold.name))
+          s.resolve(Hold, AppMessage.ElapsedHold({ id: (run.command.args as { id: number }).id }))
+      }),
+    )
+
+    it.effect("a tab's right click renames its terminal", () =>
+      Effect.gen(function* () {
+        const s = yield* story(agentRoute("t1"))
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
+        s.resolve(LoadChanges, Component.noop)
+        const target = "pane-tab:t3"
+        s.send(AppMessage.OpenedMenu({ target, x: 10, y: 10 }))
+        s.send(AppMessage.ChoseMenu({ target, id: "rename" }))
+        assert.deepStrictEqual(s.model.renaming, { id: "child:t3", draft: "t3" })
+        s.send(AppMessage.TypedRename({ text: "logs" }))
+        s.send(AppMessage.SubmittedRename())
+        assert.deepInclude(
+          s.pending.find((one) => one.command.name === RenameTerminal.name)?.command.args as object,
+          { terminal: "t3", title: "logs" },
+        )
+        s.resolve(RenameTerminal, AppMessage.Noticed({ text: "Renamed to logs" }))
+        assert.isNull(s.model.renaming)
       }),
     )
 
