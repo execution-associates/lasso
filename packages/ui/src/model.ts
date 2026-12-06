@@ -63,6 +63,8 @@ export const Appearance = Schema.Struct({
   claude: Schema.optionalKey(Schema.Literals(["follow", "launch"])),
   /** How a chat's reply box sends (domain/sendKey.ts): Enter (absent) or ⌘/Ctrl+Enter. */
   send: Schema.optionalKey(Schema.Literals(["mod-enter", "enter"])),
+  /** Codex's usage windows in the footer beside Claude Code's: off when absent. */
+  codexUsage: Schema.optionalKey(Schema.Boolean),
 })
 export type Appearance = typeof Appearance.Type
 

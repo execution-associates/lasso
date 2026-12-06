@@ -130,19 +130,27 @@ const offNames = ["off", "none", "disabled"]
 /**
  * The provider's `reasoning_effort` for what the request asked of thinking,
  * chosen only from the efforts the model lists. No thinking asked is the
- * list's off value; a level the list lacks becomes the nearest it has, the
- * higher of two equally near. A model with no list gets no field.
+ * list's off value; on a list without one it is the effort the request names
+ * (Claude Code's --effort), else the list's lowest, so the model does not
+ * think at its own default, which may be higher. A level the list lacks
+ * becomes the nearest it has, the higher of two equally near. A model with no
+ * list gets no field.
  */
 export function reasoningEffort(body: Json, model: ProviderModel): string | undefined {
   const efforts = model.reasoningEfforts ?? []
   if (efforts.length === 0) return undefined
   const thinking = isObject(body.thinking) ? body.thinking : {}
-  if (thinking.type !== "enabled" && thinking.type !== "adaptive") {
-    return efforts.find((effort) => offNames.includes(effort))
-  }
   const asked = isObject(body.output_config) ? str(body.output_config.effort) : ""
-  const budget = num(thinking.budget_tokens)
   let want = scale.includes(asked) ? asked : "high"
+  if (thinking.type !== "enabled" && thinking.type !== "adaptive") {
+    const off = efforts.find((effort) => offNames.includes(effort))
+    if (off !== undefined) return off
+    if (!scale.includes(asked)) {
+      const listed = efforts.filter((effort) => scale.includes(effort))
+      return listed.sort((a, b) => scale.indexOf(a) - scale.indexOf(b))[0]
+    }
+  }
+  const budget = num(thinking.budget_tokens)
   if (thinking.type === "enabled" && budget !== undefined) {
     want = budget <= 2048 ? "low" : budget <= 10_000 ? "medium" : budget <= 32_000 ? "high" : "max"
   }

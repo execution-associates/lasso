@@ -222,10 +222,13 @@ test("thinking becomes a reasoning effort only from the model's own list", () =>
   )
   expect(effort({ thinking: { type: "adaptive" }, output_config: { effort: "xhigh" } })).toBe("max")
   expect(effort({ thinking: { type: "adaptive" }, output_config: { effort: "max" } })).toBe("max")
-  // No list, no field; a list with no off value says nothing when thinking is off.
+  // No list, no field. With thinking off, a list with no off value gives the
+  // effort asked, else its lowest: never the model's own default.
   expect(effort({ thinking: { type: "enabled", budget_tokens: 9000 } }, plain)).toBeUndefined()
-  const noOff: ProviderModel = { id: "m", reasoningEfforts: ["low", "medium", "high"] }
-  expect(effort({}, noOff)).toBeUndefined()
+  const noOff: ProviderModel = { id: "m", reasoningEfforts: ["medium", "low", "high"] }
+  expect(effort({}, noOff)).toBe("low")
+  expect(effort({ output_config: { effort: "high" } }, noOff)).toBe("high")
+  expect(effort({ output_config: { effort: "low" } })).toBe("off")
   expect(effort({ thinking: { type: "enabled", budget_tokens: 64_000 } }, noOff)).toBe("high")
   expect(
     toChatRequest({ messages: [], thinking: { type: "enabled", budget_tokens: 9000 } }, plain, mark)

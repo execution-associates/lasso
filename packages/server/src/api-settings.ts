@@ -68,6 +68,8 @@ const Appearance = S.Struct({
   claude: S.optional(S.Literals(["follow", "launch"])),
   /** How a chat's reply box sends: Enter (absent; Shift+Enter is a new line) or ⌘/Ctrl+Enter. */
   send: S.optional(S.Literals(["mod-enter", "enter"])),
+  /** Codex's usage windows in the footer beside Claude Code's: off when absent. */
+  codexUsage: S.optional(S.Boolean),
 })
 
 /** A theme of the person's own: the UI's ThemeDef, kept as the UI sent it. */
@@ -451,13 +453,23 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_usage",
       description:
-        "Claude Code's usage windows on this machine's sign-in: the 5-hour block, the 7-day window and a model's weekly limit, each with its percent used, when it resets and how far through it is.",
+        "Claude Code's usage windows on this machine's sign-in: the 5-hour block, the 7-day window and a model's weekly limit, each with its percent used, when it resets and how far through it is. With Codex usage on (Settings › Appearance › Footer), Codex's 5-hour and weekly windows on this machine's ChatGPT login too.",
       method: "GET",
       path: "usage",
       run: async () => {
-        const providers = await deps.usage.read()
-        const credits = await creditsNow()
-        return { providers: credits ? [...providers, creditsProvider(credits)] : providers }
+        const appearance = readStoredAppearance(store, themeStore) as { codexUsage?: unknown }
+        const [providers, codex, credits] = await Promise.all([
+          deps.usage.read(),
+          appearance.codexUsage === true ? deps.usage.readCodex() : undefined,
+          creditsNow(),
+        ])
+        return {
+          providers: [
+            ...providers,
+            ...(codex ? [codex] : []),
+            ...(credits ? [creditsProvider(credits)] : []),
+          ],
+        }
       },
     }),
 

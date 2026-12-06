@@ -62,6 +62,7 @@ import {
   ScrollChatToPrompt,
   FocusLanding,
   LoadUsage,
+  SaveAppearanceThenUsage,
   LoadMeeting,
   InterruptTerminal,
   QueueToTerminal,
@@ -3651,6 +3652,18 @@ export const App = Html.component({
           ...model,
           appearance: { ...model.appearance, whole: model.appearance.whole === false },
         })
+      case "ToggledCodexUsage": {
+        const { codexUsage: was, ...rest } = model.appearance
+        const next = { ...model, appearance: was === true ? rest : { ...rest, codexUsage: true } }
+        return next.appearanceStored === "present"
+          ? $.set(next).run(
+              SaveAppearanceThenUsage.make({
+                appearance: next.appearance,
+                themes: next.customThemes,
+              }),
+            )
+          : $.set(next)
+      }
       case "PickedSendKey": {
         const { send: _was, ...rest } = model.appearance
         return restyle({
