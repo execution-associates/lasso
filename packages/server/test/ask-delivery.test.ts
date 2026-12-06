@@ -569,3 +569,73 @@ test("only the lasso holding the runner lease types, an old settlement is left t
   const pulled = await call("GET", "/api/agent-asks/wait?terminal=t7&undelivered=1&timeout=0")
   expect(pulled.text).toBe(`${old} answered no No\n# undelivered\n`)
 })
+
+test("an answer is pushed at once; only a pull waiting for it gets a moment to take it first", async () => {
+  const { asks, ask, world, now } = setup()
+  const pusher = new AskDelivery({
+    asks,
+    terminals: () => world.terminals,
+    session: async (address) => world.sessions[address],
+    send: async (address, text) => {
+      world.sent.push({ address, text })
+    },
+    now: () => now.ms,
+    delayMs: 1500,
+  })
+  const quick = ask()
+  asks.answer(quick, { choice: "yes" })
+  await pusher.pass()
+  expect(world.sent).toEqual([{ address: "t7", text: `${PUSH_PREFIX} ${quick} answered yes Yes` }])
+  // `lasso-ask-wait <id>` is waiting: the push leaves the answer to it, and it takes it.
+  const waited = ask()
+  const stop = new AbortController()
+  const pull = asks.waitOne(waited, 60_000, stop.signal)
+  expect(asks.pulling({ ask_id: waited, terminal: "t7", session: SESSION })).toBe(true)
+  asks.answer(waited, { choice: "no" })
+  await pusher.pass()
+  expect((await pull)?.state).toBe("answered")
+  expect(asks.pulling({ ask_id: waited, terminal: "t7", session: SESSION })).toBe(false)
+  now.ms += 2000
+  await pusher.pass()
+  expect(world.sent.length).toBe(1)
+  expect(asks.deliveryOf(waited)?.via).toBe("pull")
+})
+
+test("one agent's send held up (a person's draft) holds up no other agent's", async () => {
+  const { asks, ask, world, now } = setup()
+  world.terminals = [terminal("t7"), terminal("t8")]
+  world.sessions.t8 = { id: OTHER }
+  let release = () => {}
+  const draft = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const pusher = new AskDelivery({
+    asks,
+    terminals: () => world.terminals,
+    session: async (address) => world.sessions[address],
+    send: async (address, text) => {
+      if (address === "t7") await draft
+      world.sent.push({ address, text })
+    },
+    now: () => now.ms,
+    delayMs: 0,
+  })
+  const first = ask()
+  const second = ask()
+  asks.answer(first, { choice: "yes" })
+  const slow = pusher.pass()
+  // t7's second answer comes while its first is still going in: it waits its turn.
+  asks.answer(second, { choice: "no" })
+  const other = ask({ address: "t8", title: "Other", session: OTHER })
+  asks.answer(other, { choice: "yes" })
+  await pusher.pass()
+  expect(world.sent).toEqual([{ address: "t8", text: `${PUSH_PREFIX} ${other} answered yes Yes` }])
+  release()
+  await slow
+  await pusher.pass()
+  expect(world.sent.map((one) => one.text)).toEqual([
+    `${PUSH_PREFIX} ${other} answered yes Yes`,
+    `${PUSH_PREFIX} ${first} answered yes Yes`,
+    `${PUSH_PREFIX} ${second} answered no No`,
+  ])
+})
