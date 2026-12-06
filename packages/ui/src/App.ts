@@ -1317,6 +1317,7 @@ export const App = Html.component({
         pane: number
         expanded: string | null
         orientation: "beside" | "below"
+        flipped: { orientation?: "beside" | "below"; shell: string | null }
       }>,
     ): AppModel => ({
       ...base,
@@ -1611,9 +1612,20 @@ export const App = Html.component({
         const kind = raw === "agentf" || raw === "botf" ? raw.slice(0, -1) : raw
         // A shell split from the terminal `host` (an agent's id, or a bot's terminal's), this way.
         const splitTo = (host: string, orientation: "beside" | "below") => {
-          const next = arrange(model, host, { orientation })
           const parent = splitHostById(world, host)
-          if (!parent || parentOf(parent) !== undefined) return $.set(next)
+          if (!parent || parentOf(parent) !== undefined)
+            return $.set(arrange(model, host, { orientation }))
+          // Turned the other way, the split remembers how they sat: closing its
+          // shell turns them back (see unflip).
+          const was = model.splits[host]?.orientation
+          const shown = was ?? (model.atLeast1024 ? "beside" : "below")
+          const next =
+            shown === orientation
+              ? arrange(model, host, { orientation })
+              : arrange(model, host, {
+                  orientation,
+                  flipped: { ...(was === undefined ? {} : { orientation: was }), shell: null },
+                })
           return $.set(next).run(
             StartTerminal.make({
               cwd: parent.cwd ?? "",
@@ -1901,8 +1913,15 @@ export const App = Html.component({
       // The server, read.
       case "ChangedFleet": {
         const fleet = message.fleet
+        // A split's shell that exited on its own undoes its split as closing it does.
+        const unflipped = (fleet.connected ? world.terminals : [])
+          .filter(
+            (one) =>
+              one.live && !fleet.terminals.some((now) => now.live && now.address === one.address),
+          )
+          .reduce((base, gone) => unflip(base, gone.address), model)
         const next: AppModel = {
-          ...model,
+          ...unflipped,
           world: {
             ...world,
             connected: fleet.connected,
@@ -2719,8 +2738,13 @@ export const App = Html.component({
         // What was made opens at once, as a history entry; a notice over it
         // would only repeat what is on screen. One that does not open says so.
         const going = !stay && message.address !== null && (picks !== null || message.open)
+        // A split's shell: the split that turned its terminals waits for this one.
+        const known =
+          message.parent !== undefined && message.address !== null
+            ? shellStarted(model, message.parent, message.address)
+            : model
         const settled = {
-          ...model,
+          ...known,
           creator: stay
             ? {
                 ...model.creator,
@@ -3183,8 +3207,9 @@ export const App = Html.component({
           parent && model.splits[idOf(parent)]?.expanded === child.address
             ? arrange(model, idOf(parent), { expanded: null })
             : model
+        // Closing the shell a split started undoes the way that split turned the others.
         return hold(
-          restored,
+          unflip(restored, child.address),
           [{ kind: "close", terminal: child.address, title: titleOf(child) }],
           `Closed ${titleOf(child)}.`,
         )
@@ -3200,7 +3225,10 @@ export const App = Html.component({
       case "RestoredSplit":
         return $.set(arrange(model, message.id, { expanded: null }))
       case "FlippedSplit":
-        return $.set(arrange(model, message.id, { orientation: message.orientation }))
+        // Chosen outright: no split's shell turns it back any more.
+        return $.set(
+          forgetFlip(arrange(model, message.id, { orientation: message.orientation }), message.id),
+        )
       case "FocusedPane":
         return model.focusedPane === message.address
           ? model
@@ -4893,6 +4921,52 @@ export const App = Html.component({
 })
 
 /** The split size an agent shows before it is moved: the same rule the view draws by (Splits.ts). */
+/**
+ * The split whose shell `shell` turned its terminals the other way, back the
+ * way they sat before, with its record gone. Unchanged when no split waits on it.
+ */
+const unflip = (base: AppModel, shell: string): AppModel => {
+  const entry = Object.entries(base.splits).find(([, one]) => one.flipped?.shell === shell)
+  if (!entry) return base
+  const [id, arrangement] = entry
+  const back = { ...arrangement }
+  delete back.flipped
+  delete back.orientation
+  const was = arrangement.flipped?.orientation
+  return {
+    ...base,
+    splits: { ...base.splits, [id]: was === undefined ? back : { ...back, orientation: was } },
+  }
+}
+
+/** The split's record of a turn, dropped: nothing turns it back. */
+const forgetFlip = (base: AppModel, id: string): AppModel => {
+  const arrangement = base.splits[id]
+  if (arrangement?.flipped === undefined) return base
+  const kept = { ...arrangement }
+  delete kept.flipped
+  return { ...base, splits: { ...base.splits, [id]: kept } }
+}
+
+/** A split that turned its terminals, told the address of the shell it started from `parent`. */
+const shellStarted = (base: AppModel, parent: string, shell: string): AppModel => {
+  const host = base.world.terminals.find((one) => one.address === parent)
+  if (!host) return base
+  // Keyed as splitHostById finds it: by its id, or by its address.
+  const id = [idOf(host), host.address.replaceAll("/", "~")].find(
+    (key) => base.splits[key]?.flipped?.shell === null,
+  )
+  const arrangement = id === undefined ? undefined : base.splits[id]
+  if (id === undefined || arrangement?.flipped === undefined) return base
+  return {
+    ...base,
+    splits: {
+      ...base.splits,
+      [id]: { ...arrangement, flipped: { ...arrangement.flipped, shell } },
+    },
+  }
+}
+
 const shownDefault = (model: AppModel): number => {
   const place = placeOf(model.route)
   const beside =

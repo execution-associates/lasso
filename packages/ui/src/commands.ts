@@ -686,6 +686,7 @@ export const StartTerminal = Command.make(
           address: read.value.address,
           title: args.title,
           open: args.parent === null,
+          ...(args.parent === null ? {} : { parent: args.parent }),
         })
       return args.parent === null
         ? AppMessage.FailedStart({ reason: read.reason })

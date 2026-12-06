@@ -263,29 +263,44 @@ export const AgentWork = (
           .style({ flexBasis: parentExpanded ? "100%" : `${size}%` })
           .on("focusin", () => AppMessage.FocusedPane({ address: terminal.address }))
           .children(
-            parentExpanded &&
-              h.div
-                .class(stripClass)
-                .on("dblclick", AppMessage.RestoredSplit({ id }))
-                .on("keydown", ({ key }) =>
-                  key === "Escape" ? AppMessage.RestoredSplit({ id }) : undefined,
-                )
-                .children(
-                  h.span.class(stripTitleClass).children(titleOf(terminal)),
+            // The agent's own strip, as its children have: its expand, or, expanded, the way back.
+            h.div
+              .class(stripClass, "pane-strip-main")
+              .on(
+                "dblclick",
+                parentExpanded
+                  ? AppMessage.RestoredSplit({ id })
+                  : AppMessage.ToggledPaneExpand({ id, address: terminal.address }),
+              )
+              .on("keydown", ({ key }) =>
+                key === "Escape" && parentExpanded ? AppMessage.RestoredSplit({ id }) : undefined,
+              )
+              .children(
+                h.span.class(stripTitleClass).children(titleOf(terminal)),
+                parentExpanded &&
                   h.span
                     .class(stripMetaClass)
                     .children(
                       `over ${kids.length === 1 ? "its terminal" : `its ${kids.length} terminals`}`,
                     ),
-                  h.button
-                    .class("pane-close pane-expand", stripButtonClass, "max-md:hidden")
-                    .attr("type", "button")
-                    .attr("aria-label", "Restore split")
-                    .attr("aria-keyshortcuts", "Meta+Shift+Enter Control+Shift+Enter")
-                    .attr("title", "Restore split (⌘⇧Enter)")
-                    .on("click", AppMessage.RestoredSplit({ id }))
-                    .children(ExpandGlyph(h, true)),
-                ),
+                h.button
+                  .class("pane-close pane-expand ml-auto", stripButtonClass, "max-md:hidden")
+                  .attr("type", "button")
+                  .attr(
+                    "aria-label",
+                    parentExpanded ? "Restore split" : `Expand ${titleOf(terminal)}`,
+                  )
+                  .attr("aria-pressed", parentExpanded ? "true" : "false")
+                  .attr("aria-keyshortcuts", "Meta+Shift+Enter Control+Shift+Enter")
+                  .attr("title", `${parentExpanded ? "Restore split" : "Expand"} (⌘⇧Enter)`)
+                  .on(
+                    "click",
+                    parentExpanded
+                      ? AppMessage.RestoredSplit({ id })
+                      : AppMessage.ToggledPaneExpand({ id, address: terminal.address }),
+                  )
+                  .children(ExpandGlyph(h, parentExpanded)),
+              ),
             main,
           ),
         // A 1px hairline; its ::before widens the grip to 9px for the pointer.

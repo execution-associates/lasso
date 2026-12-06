@@ -746,6 +746,82 @@ describe("the app", () => {
     }),
   )
 
+  describe("a split that turned the terminals the other way", () => {
+    // An agent with three child terminals, tabbed beside it as a wide screen puts them.
+    const kid = (address: string, createdMs: number) =>
+      terminal(address, { program: "zsh", createdMs, labels: { "lasso.parent": "t1" } })
+    const kids = [kid("t2", 1), kid("t3", 2), kid("t4", 3)]
+    const shell = kid("t5", 4)
+    const split = (s: Effect.Success<ReturnType<typeof story>>, target: string, id: string) => {
+      s.send(AppMessage.OpenedMenu({ target, x: 10, y: 10 }))
+      s.send(AppMessage.ChoseMenu({ target, id }))
+      s.resolve(
+        StartTerminal,
+        AppMessage.Started({ address: "t5", title: "shell", open: false, parent: "t1" }),
+      )
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids, shell) }))
+    }
+
+    it.effect("turns them back when its shell is closed (the Split button's right click)", () =>
+      Effect.gen(function* () {
+        const s = yield* story(agentRoute("t1"))
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
+        s.resolve(LoadChanges, Component.noop)
+        assert.isUndefined(s.model.splits["t1"]?.orientation)
+        // The same menu opens from the agent's header and from a child's strip.
+        split(s, "split:t1", "below")
+        assert.strictEqual(s.model.splits["t1"]?.orientation, "below")
+        s.send(AppMessage.ClosedChild({ address: "t5" })).keepPending(Hold)
+        // Beside again, by the width as before; nothing left to undo.
+        assert.isUndefined(s.model.splits["t1"]?.orientation)
+        assert.isUndefined(s.model.splits["t1"]?.flipped)
+        s.send(AppMessage.ClickedUndo())
+        for (const run of s.pending.filter((one) => one.command.name === Hold.name))
+          s.resolve(Hold, AppMessage.ElapsedHold({ id: (run.command.args as { id: number }).id }))
+      }),
+    )
+
+    it.effect(
+      "turns them back the way the person chose when its shell exits (the header's menu)",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* story(agentRoute("t1"))
+          s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
+          s.resolve(LoadChanges, Component.noop)
+          s.send(AppMessage.FlippedSplit({ id: "t1", orientation: "beside" }))
+          split(s, "agent:t1", "split:below")
+          assert.strictEqual(s.model.splits["t1"]?.orientation, "below")
+          // The shell left (exit, ctrl+d): the fleet no longer has it.
+          s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
+          assert.strictEqual(s.model.splits["t1"]?.orientation, "beside")
+          assert.isUndefined(s.model.splits["t1"]?.flipped)
+        }),
+    )
+
+    it.effect("leaves the way alone for another child's close, or a split the same way", () =>
+      Effect.gen(function* () {
+        const s = yield* story(agentRoute("t1"))
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
+        s.resolve(LoadChanges, Component.noop)
+        split(s, "split:t1", "beside")
+        assert.isUndefined(s.model.splits["t1"]?.flipped)
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
+        split(s, "split:t1", "below")
+        s.send(AppMessage.ClosedChild({ address: "t2" })).keepPending(Hold)
+        assert.strictEqual(s.model.splits["t1"]?.orientation, "below")
+        // Chosen outright, the way stays even once the shell goes.
+        s.send(AppMessage.FlippedSplit({ id: "t1", orientation: "below" }))
+        s.send(AppMessage.ClosedChild({ address: "t5" })).keepPending(Hold)
+        assert.strictEqual(s.model.splits["t1"]?.orientation, "below")
+        s.send(AppMessage.ClickedUndo())
+        for (const run of s.pending.filter((one) => one.command.name === Hold.name))
+          s.resolve(Hold, AppMessage.ElapsedHold({ id: (run.command.args as { id: number }).id }))
+        // t2's Undo had run out by then: its close goes.
+        s.resolve(CloseTerminal, AppMessage.ClosedTerminal({ title: "t2", kept: null }))
+      }),
+    )
+  })
+
   it.effect("holds a close for its Undo, and sends it only when the Undo runs out", () =>
     Effect.gen(function* () {
       const s = yield* story()

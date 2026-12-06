@@ -230,6 +230,29 @@ describe("the app on screen", () => {
       }),
   )
 
+  it.effect("an agent split with a terminal expands from its own strip, as the terminal does", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(agentRoute("t1"))
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(
+            terminal("t1", { title: "Login fix", program: "zsh" }),
+            terminal("t2", { title: "build", program: "zsh", labels: { "lasso.parent": "t1" } }),
+          ),
+        }),
+      )
+      for (const command of [MarkSeen, LoadChanges, LoadTranscript] as const)
+        if (s.pending.some((run) => run.command.name === command.name))
+          s.resolve(command as typeof LoadChanges, Component.noop)
+      s.expect(button("Expand build")).toExist().expect(button("Expand Login fix")).toExist()
+      s.click(button("Expand Login fix"))
+      s.expect(button("Restore split")).toExist().expect(button("Expand Login fix")).toBeAbsent()
+      s.click(button("Restore split"))
+      s.expect(button("Expand Login fix")).toExist()
+    }),
+  )
+
   it.effect("an agent's header: its actions in its menu, and its title renamed in place", () =>
     Effect.gen(function* () {
       const s = yield* scene(agentRoute("t1"))

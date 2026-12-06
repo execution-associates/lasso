@@ -290,7 +290,13 @@ export const AppMessage = UiSchema.TaggedEnum({
     attachments: Schema.Array(Schema.String),
     openAfter: Schema.Boolean,
   },
-  Started: { address: Schema.NullOr(Schema.String), title: Schema.String, open: Schema.Boolean },
+  Started: {
+    address: Schema.NullOr(Schema.String),
+    title: Schema.String,
+    open: Schema.Boolean,
+    /** The terminal it was split from, for a split's shell. */
+    parent: Schema.optionalKey(Schema.String),
+  },
   FailedStart: { reason: Schema.String },
 
   // An agent as a chat of its session.
