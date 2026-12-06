@@ -21,6 +21,7 @@ machine has, with [tui](https://github.com/vercel-labs/tui) 0.2.1 vendored besid
 | A few structured answers from the person watching        | a canvas form, or `pane ask`         |
 | A decision the person may answer later, from their phone | a lasso ask (`ask_user`), not a pane |
 | Something to keep, share or read away from this session  | an artifact or a file, not a pane    |
+| An HTML page, or a Claude artifact, shown beside you     | a page pane                          |
 
 A pane lives only as long as its terminal, and only the person at this session sees it. Nothing in
 it reaches the Inbox or a phone: when the answer can wait, or the person may be away, file an ask.
@@ -221,6 +222,28 @@ like the person's, so act on a form only when the person asked you to fill it.
 
 The same two tools are an MCP server: `<skill dir>/pane mcp <pane>` (stdio), for a client that wants
 them as tools.
+
+## Page panes: HTML and artifacts
+
+A page pane is a tab beside you that shows an HTML file instead of a terminal. Give `start_terminal`
+the file's absolute path as `page`, with your terminal as `parent`:
+
+```
+start_terminal(parent: "$HC_TERMINAL_ID", title: "report", page: "/abs/path/report.html")
+```
+
+The tab reloads the page within about a second each time the file changes, so redraw it by rewriting
+the file (atomically, as with a spec). It ends with you, like any pane.
+
+To show a Claude artifact without leaving lasso, read it with the artifacts tools' `read_artifact`,
+write its HTML to a file **exactly as returned** (leave out the `untrusted-document-…` tag that wraps it),
+and open that file as a page. Read it again and rewrite the file to show a newer version.
+
+The page runs in a sandbox with an origin of its own: its script, styles, fonts and pictures from
+the web all work, but it can't reach lasso, read lasso's cookies or call `/api`. What needs claude.ai's
+own runtime doesn't work: an artifact's connectors, asking Claude, its stored data, or several files
+(only `index.html` is read). The page is for the person to see and use; you can't click it or read
+what they type, so ask for answers with a canvas form or `pane ask`.
 
 ## Limits
 
