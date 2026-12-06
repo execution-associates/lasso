@@ -2326,20 +2326,12 @@ export const App = Html.component({
         return $.set({ ...model, inbox: false, inboxFilter: inboxFilterOf(model) }).run(
           go(nowRoute),
         )
-      // A label or an asker picked twice shows everything again; picking one opens the Inbox on it.
+      // An asker picked twice shows everything again; picking one opens the Inbox on it.
       case "FilteredInbox": {
-        const before = model.inboxFilter
-        const same =
-          before !== null &&
-          (before.label ?? null) === message.label &&
-          (before.asker ?? null) === message.asker
         const filter =
-          same || (message.label === null && message.asker === null)
+          message.asker === null || model.inboxFilter?.asker === message.asker
             ? null
-            : {
-                ...(message.label === null ? {} : { label: message.label }),
-                ...(message.asker === null ? {} : { asker: message.asker }),
-              }
+            : { asker: message.asker }
         return $.set({
           ...model,
           inboxFilter: filter,

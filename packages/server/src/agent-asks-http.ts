@@ -105,7 +105,7 @@ export async function withSession(asker: Asker, deps: AgentAskDeps): Promise<Ask
 
 /**
  * An ask's fields from a form (`lasso-ask`, a shell's curl, which has no JSON
- * to write): `option` and `label` repeat, the flags are 1 or 0.
+ * to write): `option` repeats, the flags are 1 or 0.
  */
 export function formAsk(text: string): Record<string, unknown> {
   const form = new URLSearchParams(text)
@@ -127,7 +127,6 @@ export function formAsk(text: string): Record<string, unknown> {
       },
     )
   }
-  if (form.has("label")) out.labels = form.getAll("label")
   for (const name of ["allow_other", "blocking", "quiet"]) {
     const value = form.get(name)
     if (value === null) continue
@@ -170,10 +169,6 @@ export function newAskOf(raw: Record<string, unknown>): NewAsk {
   if (options !== undefined && options !== null && !Array.isArray(options)) {
     throw new AskError("options is a list of {id, label}")
   }
-  const labels = raw.labels
-  if (labels !== undefined && labels !== null && !Array.isArray(labels)) {
-    throw new AskError("labels is a list of short strings")
-  }
   const bool = (value: unknown, name: string): boolean | undefined => {
     if (value === undefined || value === null) return undefined
     if (typeof value !== "boolean") throw new AskError(`${name} is true or false`)
@@ -203,7 +198,6 @@ export function newAskOf(raw: Record<string, unknown>): NewAsk {
     blocking: bool(raw.blocking, "blocking"),
     quiet: bool(raw.quiet, "quiet"),
     dedupe_key: optionalString(raw.dedupe_key, "dedupe_key"),
-    labels: ((labels as unknown[] | undefined) ?? []).map(String),
     expires_in_minutes: (minutes as number | undefined) ?? undefined,
   }
 }
@@ -271,31 +265,20 @@ export async function serveAgentAsks(
     if (parts.length === 1 && parts[0] === "wait" && method === "GET") {
       const terminal = url.searchParams.get("terminal") ?? ""
       if (terminal === "") throw new AskError("terminal is the asking agent's $HC_TERMINAL_ID")
-      const label = url.searchParams.get("label") ?? undefined
       const wait = seconds(url.searchParams.get("timeout"), WAIT_MAX_S) * 1000
       // What is settled and not yet delivered: lasso keeps the place, the caller acknowledges.
       if (url.searchParams.get("undelivered") === "1") {
         const session = terminalRule.test(terminal)
           ? await deps.session?.(terminal).catch(() => undefined)
           : undefined
-        const got = await asks.waitUndelivered(
-          { terminal, session },
-          { label: label === "" ? undefined : label },
-          wait,
-          request.signal,
-        )
+        const got = await asks.waitUndelivered({ terminal, session }, wait, request.signal)
         const lines = [...got.map(lineOf), "# undelivered"]
         return new Response(`${lines.join("\n")}\n`, { headers: { "content-type": "text/plain" } })
       }
       const afterRaw = url.searchParams.get("after") ?? "0"
       const after = afterRaw === "now" ? asks.cursorNow() : Number(afterRaw)
       if (!Number.isInteger(after) || after < 0) throw new AskError("after is a cursor or now")
-      const got = await asks.waitMine(
-        terminal,
-        { label: label === "" ? undefined : label, after },
-        wait,
-        request.signal,
-      )
+      const got = await asks.waitMine(terminal, { after }, wait, request.signal)
       // The cursor is the last line, so a loop can carry it to its next call.
       const lines = [...got.asks.map(lineOf), `# cursor ${got.cursor}`]
       return new Response(`${lines.join("\n")}\n`, { headers: { "content-type": "text/plain" } })
@@ -338,7 +321,6 @@ export async function serveAgentAsks(
     if (parts.length === 1 && method === "GET") {
       return json({
         asks: asks.listMine(asker, {
-          label: url.searchParams.get("label") ?? undefined,
           state: url.searchParams.get("state") ?? undefined,
         }),
       })
@@ -441,13 +423,6 @@ export const askUserSchema = {
       type: "boolean",
       description:
         "True when you cannot go on without the answer: the card says so and sorts first.",
-    },
-    labels: {
-      type: "array",
-      maxItems: 8,
-      items: { type: "string" },
-      description:
-        'A few short tags (e.g. ["sweep", "exa-website", "pr-84"]): shown on the card, filterable in the Inbox, and what lasso-ask-wait --label and list_my_asks filter by.',
     },
     dedupe_key: {
       type: "string",
@@ -554,11 +529,10 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
     },
     {
       name: "list_my_asks",
-      description: "Your asks, newest first; label and state filter them.",
+      description: "Your asks, newest first; state keeps those in it.",
       inputSchema: {
         type: "object",
         properties: {
-          label: { type: "string" },
           state: { type: "string" },
           session: sessionSchema,
         },
@@ -567,7 +541,6 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
       run: async (args) =>
         text({
           asks: deps.asks.listMine(mcpAsker(args, caller()), {
-            label: args.label === undefined ? undefined : String(args.label),
             state: args.state === undefined ? undefined : String(args.state),
           }),
         }),

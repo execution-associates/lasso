@@ -1313,7 +1313,7 @@ select.field {
 }
 
 /* The Inbox's filter chips: about three rows, then they scroll, so a long
-   list of labels never pushes the card off the screen. */
+   list of askers never pushes the card off the screen. */
 .inbox-filters {
   max-height: 76px;
   overflow-y: auto;

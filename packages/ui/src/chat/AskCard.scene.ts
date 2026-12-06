@@ -54,15 +54,13 @@ describe("AskCard", () => {
   )
 
   it.effect(
-    "its labels show where it is listed, not inside a conversation; Dismiss sits in its head, left of its time",
+    "Dismiss sits in its head, left of its time, where it is listed and inside a conversation",
     () =>
       Effect.gen(function* () {
-        const labelled = ask("a1", 1, { labels: ["isb", "walkthrough"] })
-        const listed = yield* scene(labelled)
-        listed.expect(Locator.text("walkthrough")).toExist()
+        const one = ask("a1", 1)
+        const listed = yield* scene(one)
         listed.expect(Locator.inside(cardHead, button("Dismiss stub's question"))).toExist()
-        const inline = yield* scene(labelled, false, false)
-        inline.expect(Locator.text("walkthrough")).toBeAbsent()
+        const inline = yield* scene(one, false, false)
         inline.expect(Locator.inside(cardHead, button("Dismiss stub's question"))).toExist()
       }),
   )
@@ -222,18 +220,17 @@ describe("AskCard", () => {
   )
 
   it.effect(
-    "an agent's ask names the agent, links to it, shows its labels, has no thread, and dismisses through lasso",
+    "an agent's ask names the agent, links to it, has no thread, and dismisses through lasso",
     () =>
       Effect.gen(function* () {
         const shown = ask("aask_x1", 1, {
           bot: "",
           thread_id: "",
           agent: { address: "t7", title: "Sweep old agents", page: "/agent/t7", source: "tool" },
-          labels: ["sweep", "pr-84"],
         })
         const s = yield* scene(shown)
         s.expect(HtmlLocator.role("article"))
-          .toHaveText(/Sweep old agents.*Question aask_x1\?.*sweep.*pr-84/s)
+          .toHaveText(/Sweep old agents.*Question aask_x1\?/s)
           .expect(HtmlLocator.role("link", { name: "Sweep old agents" }))
           .toHaveAttribute("href", "/agent/t7")
           .expect(button(/Open the thread/))
@@ -292,7 +289,6 @@ describe("AskCard", () => {
       Effect.gen(function* () {
         const s = yield* scene(
           ask("a1", 1, {
-            labels: ["sweep-agent-with-a-label-far-too-long-for-one-card-at-phone-width"],
             options: [
               {
                 id: "merge",
@@ -315,8 +311,6 @@ describe("AskCard", () => {
           .toHaveAttribute("class", /\bmin-w-0\b/)
           .expect(button(/Merge with lending/))
           .toHaveAttribute("class", /^(?!.*\bwhitespace-nowrap\b)/)
-          .expect(Locator.text("sweep-agent-with-a-label-far-too-long-for-one-card-at-phone-width"))
-          .toHaveAttribute("class", /\btruncate-1\b/)
         s.expect(HtmlLocator.role("link", { name: "#91" }))
           .toHaveAttribute("href", "https://github.com/example/site/pull/91")
           .expect(Locator.tag("strong"))

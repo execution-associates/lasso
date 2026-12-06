@@ -13,7 +13,7 @@
 // (`delivered_via`). Three things hand it over, and whichever is first counts:
 // - push: lasso types one line into the asking session's terminal
 //   (ask-delivery.ts), for an ask a Claude Code or omp session filed itself;
-// - pull: `GET /api/agent-asks/wait?terminal=&label=&undelivered=1` answers one
+// - pull: `GET /api/agent-asks/wait?terminal=&undelivered=1` answers one
 //   line per ask of that agent settled and not yet delivered, and
 //   `GET /api/agent-asks/<id>/wait` one line once that ask is settled.
 //   `lasso-ask-wait` (scripts/lasso-ask-wait) wraps both and acknowledges each
@@ -58,7 +58,6 @@ export interface NewAsk {
   readonly allow_other?: boolean | undefined
   readonly blocking?: boolean | undefined
   readonly dedupe_key?: string | undefined
-  readonly labels?: ReadonlyArray<string> | undefined
   /** File it without a push notification. */
   readonly quiet?: boolean | undefined
   /** How long it stays open before it expires, in minutes. */
@@ -84,7 +83,6 @@ interface Row {
   why: string | null
   options: string
   allow_other: number
-  labels: string
   dedupe_key: string | null
   blocking: number
   quiet: number
@@ -131,7 +129,6 @@ export interface AgentAskStatus {
   readonly ask_id: string
   readonly state: "open" | "answered" | "dismissed" | "expired" | "withdrawn"
   readonly question: string
-  readonly labels: ReadonlyArray<string>
   /** The option picked, by its id. */
   readonly choice: string | null
   /** The option's label, or the person's own words. */
@@ -142,7 +139,7 @@ export interface AgentAskStatus {
   readonly created_at: string
 }
 
-/** An ask as the UI reads it: the shape of a bot's ask, with who asked and its labels. */
+/** An ask as the UI reads it: the shape of a bot's ask, with who asked. */
 export interface AgentAskView {
   readonly id: string
   readonly bot: ""
@@ -167,7 +164,6 @@ export interface AgentAskView {
     readonly source: "tool" | "hook"
     readonly terminal_only?: boolean
   }
-  readonly labels: ReadonlyArray<string>
   readonly blocking?: boolean
   readonly answer?: { readonly choice?: string; readonly label?: string; readonly other?: string }
 }
@@ -181,20 +177,9 @@ export class AskError extends Error {
   }
 }
 
-const LIMITS = { question: 2000, why: 8000, option: 200, options: 9, label: 32, labels: 8 }
+const LIMITS = { question: 2000, why: 8000, option: 200, options: 9 }
 
 const clean = (text: string, max: number): string => text.replace(/\0/g, "").trim().slice(0, max)
-
-/** A label: short, lower case, letters, digits, `.`, `_`, `-`, `:` and `/`. */
-export const labelOf = (raw: string): string | null => {
-  const one = raw
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, "-")
-    .replace(/[^a-z0-9._:/-]/g, "")
-    .slice(0, LIMITS.label)
-  return one === "" ? null : one
-}
 
 const optionId = (label: string, index: number, taken: Set<string>): string => {
   let id =
@@ -245,7 +230,6 @@ export class AgentAsks {
         why           TEXT,
         options       TEXT NOT NULL DEFAULT '[]',
         allow_other   INTEGER NOT NULL DEFAULT 1,
-        labels        TEXT NOT NULL DEFAULT '[]',
         dedupe_key    TEXT,
         blocking      INTEGER NOT NULL DEFAULT 0,
         quiet         INTEGER NOT NULL DEFAULT 0,
@@ -325,7 +309,6 @@ export class AgentAsks {
         source: row.source === "hook" ? "hook" : "tool",
         ...(row.terminal_only === 1 ? { terminal_only: true } : {}),
       },
-      labels: JSON.parse(row.labels) as string[],
       ...(row.blocking === 1 ? { blocking: true } : {}),
       ...(answer
         ? {
@@ -354,7 +337,6 @@ export class AgentAsks {
       ask_id: row.id,
       state,
       question: row.question,
-      labels: JSON.parse(row.labels) as string[],
       choice: state === "answered" ? (answer?.choice ?? null) : null,
       text: state === "answered" ? (answer?.label ?? answer?.text ?? null) : null,
       ...(state === "answered" && answer?.url ? { url: answer.url } : {}),
@@ -572,11 +554,6 @@ export class AgentAsks {
     if (options.length === 0 && !allowOther && input.terminal_only !== true) {
       throw new AskError("give options, or let the person answer in their own words")
     }
-    const labels = [
-      ...new Set(
-        (input.labels ?? []).map((one) => labelOf(String(one))).filter((one) => one !== null),
-      ),
-    ].slice(0, LIMITS.labels) as string[]
     const dedupe = input.dedupe_key === undefined ? "" : clean(input.dedupe_key, 200)
     if (dedupe !== "") {
       const open = this.db
@@ -595,8 +572,8 @@ export class AgentAsks {
     this.db
       .query(
         `INSERT INTO agent_asks (id, terminal, session, title, page, question, why, options, allow_other,
-          labels, dedupe_key, blocking, quiet, source, terminal_only, state, created_ms, updated_ms, deadline_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+          dedupe_key, blocking, quiet, source, terminal_only, state, created_ms, updated_ms, deadline_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
       )
       .run(
         id,
@@ -608,7 +585,6 @@ export class AgentAsks {
         why === "" ? null : why,
         JSON.stringify(options),
         allowOther ? 1 : 0,
-        JSON.stringify(labels),
         dedupe === "" ? null : dedupe,
         input.blocking ? 1 : 0,
         input.quiet ? 1 : 0,
@@ -636,24 +612,21 @@ export class AgentAsks {
     return this.status(row)
   }
 
-  /** The agent's own asks, newest first; `label` keeps those that carry it, `state` those in it. */
+  /** The agent's own asks, newest first; `state` keeps those in it. */
   listMine(
     asker: Asker,
     filter: {
-      label?: string | undefined
       state?: string | undefined
       limit?: number | undefined
     } = {},
   ): AgentAskStatus[] {
     this.sweep()
-    const label = filter.label === undefined ? null : labelOf(filter.label)
     const shown = this.db
       .query<Row, [string, string, number]>(
         "SELECT * FROM agent_asks WHERE terminal = ? OR (session IS NOT NULL AND session = ?) ORDER BY created_ms DESC, id LIMIT ?",
       )
       .all(asker.address, asker.session ?? "", Math.min(Math.max(filter.limit ?? 50, 1), 200))
       .map((row) => ({ row, status: this.status(row) }))
-      .filter((one) => label === null || one.status.labels.includes(label))
       .filter((one) => filter.state === undefined || one.status.state === filter.state)
     // What the agent is shown settled has reached it.
     for (const one of shown) if (this.settled(one.row)) this.delivered(one.row.id, "read")
@@ -849,17 +822,16 @@ export class AgentAsks {
   }
 
   /**
-   * The agent's asks settled after `after` (a cursor this returns), carrying
-   * `label` when one is given, waiting up to `ms` for the first. Withdrawn
-   * ones are the agent's own doing and are left out.
+   * The agent's asks settled after `after` (a cursor this returns), waiting
+   * up to `ms` for the first. Withdrawn ones are the agent's own doing and
+   * are left out.
    */
   async waitMine(
     terminal: string,
-    filter: { label?: string | undefined; after: number },
+    filter: { after: number },
     ms: number,
     signal?: AbortSignal,
   ): Promise<{ cursor: number; asks: AgentAskStatus[] }> {
-    const label = filter.label === undefined ? null : labelOf(filter.label)
     const until = this.now() + ms
     for (;;) {
       this.sweep()
@@ -872,7 +844,6 @@ export class AgentAsks {
       const asks = rows
         .map((row) => this.status(row))
         .filter((one) => one.state !== "withdrawn" && one.state !== "open")
-        .filter((one) => label === null || one.labels.includes(label))
       const left = until - this.now()
       if (asks.length > 0 || left <= 0 || signal?.aborted) {
         // A cursor's caller acknowledges nothing: what it is handed has reached it.
@@ -885,9 +856,8 @@ export class AgentAsks {
   }
 
   /**
-   * The agent's asks that are settled and not yet delivered, carrying `label`
-   * when one is given, waiting up to `ms` for the first. No cursor: lasso
-   * holds what was handed over, so a caller that starts again misses nothing.
+   * The agent's asks that are settled and not yet delivered, waiting up
+   * to `ms` for the first. No cursor: lasso holds what was handed over, so a caller that starts again misses nothing.
    * Each ask returned is held for the caller until it acknowledges it
    * (`delivered`), and handed out again when it does not. The agent is its
    * terminal, and its session when the caller knows it (a resumed one's asks
@@ -895,11 +865,9 @@ export class AgentAsks {
    */
   async waitUndelivered(
     who: { terminal: string; session?: string | undefined },
-    filter: { label?: string | undefined },
     ms: number,
     signal?: AbortSignal,
   ): Promise<AgentAskStatus[]> {
-    const label = filter.label === undefined ? null : labelOf(filter.label)
     const until = this.now() + ms
     for (;;) {
       this.sweep()
@@ -915,7 +883,6 @@ export class AgentAsks {
         .all(who.terminal, who.session ?? "", now)
         .filter((row) => this.settled(row))
         .map((row) => this.status(row))
-        .filter((one) => label === null || one.labels.includes(label))
         .filter((one) => this.hold(one.ask_id, this.ackMs))
       const left = until - this.now()
       if (asks.length > 0 || left <= 0 || signal?.aborted) return asks
@@ -953,6 +920,6 @@ export const PUSH_PREFIX = "[lasso inbox]"
  * The line lasso types into the asking session's terminal: its fixed mark,
  * then the line `lasso-ask-wait` prints. It carries the ask's id, its state,
  * and for an answer the option picked (its id and label) or the person's own
- * words: never the question, the `why` or a label of the ask.
+ * words: never the question or the `why`.
  */
 export const pushLine = (one: AgentAskStatus): string => `${PUSH_PREFIX} ${lineOf(one)}`

@@ -5,7 +5,7 @@
 # else this machine's.
 #
 #   lasso-ask "<question>" [--why <context>] [--option <label>]...
-#             [--option-url "<label>=<link>"]... [--label <tag>]...
+#             [--option-url "<label>=<link>"]...
 #             [--blocking] [--quiet] [--no-other] [--key <dedupe key>] [--expires <minutes>]
 #       files the ask and prints it (ask_id, delivery). Give the options you
 #       would pick first to last; --no-other takes away "in their own words".
@@ -15,7 +15,7 @@
 #       --blocking only when you cannot go on at all without the answer.
 #   lasso-ask get <ask_id>         the ask as it stands: state, choice, text
 #   lasso-ask withdraw <ask_id>    takes it back: it leaves the Inbox
-#   lasso-ask list [--label <tag>] [--state <state>]
+#   lasso-ask list [--state <state>]
 #
 # There is nothing to wait on: once the person answers, lasso types one line
 # into this terminal, "[lasso inbox] <ask_id> answered <choice> <text>" (choice
@@ -60,7 +60,6 @@ list)
   left=$#
   while [ "$left" -gt 0 ]; do
     case $1 in
-    --label) set -- "$@" --data-urlencode "label=${2:?--label needs a tag}" ;;
     --state) set -- "$@" --data-urlencode "state=${2:?--state needs a state}" ;;
     *)
       echo "lasso-ask list: unknown argument $1" >&2
@@ -83,7 +82,6 @@ list)
     --why) set -- "$@" --data-urlencode "why=${2:?--why needs its text}" ;;
     --option) set -- "$@" --data-urlencode "option=${2:?--option needs a label}" ;;
     --option-url) set -- "$@" --data-urlencode "option_url=${2:?--option-url needs <label>=<link>}" ;;
-    --label) set -- "$@" --data-urlencode "label=${2:?--label needs a tag}" ;;
     --key) set -- "$@" --data-urlencode "dedupe_key=${2:?--key needs a key}" ;;
     --expires) set -- "$@" --data-urlencode "expires_in_minutes=${2:?--expires needs minutes}" ;;
     --blocking) takes=1 && set -- "$@" --data-urlencode "blocking=1" ;;

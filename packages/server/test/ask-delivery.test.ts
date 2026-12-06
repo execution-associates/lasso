@@ -104,20 +104,17 @@ test("an answer settled while no client waits is handed to the next one, and onl
   expect(after.text).toBe("# undelivered\n")
 })
 
-test("a wait that is already running is handed the answer as it lands, with labels kept apart", async () => {
+test("a wait that is already running is handed the answer as it lands", async () => {
   const { asks, ask } = setup()
   const call = http({ asks, terminals: () => [terminal("t7")] })
-  const a = ask(agent, { labels: ["sweep"] })
-  const b = ask(agent, { labels: ["other"] })
-  const waiting = call(
-    "GET",
-    "/api/agent-asks/wait?terminal=t7&label=sweep&undelivered=1&timeout=5",
-  )
+  const a = ask()
+  const b = ask()
+  const waiting = call("GET", "/api/agent-asks/wait?terminal=t7&undelivered=1&timeout=5")
   await Bun.sleep(20)
-  asks.answer(b, { choice: "no" })
   asks.answer(a, { other: "call it\n lasso-two" })
   expect((await waiting).text).toBe(`${a} answered - call it lasso-two\n# undelivered\n`)
-  // The other label's answer was not taken by that wait.
+  // An answer that lands after that wait is the next one's.
+  asks.answer(b, { choice: "no" })
   const rest = await call("GET", "/api/agent-asks/wait?terminal=t7&undelivered=1&timeout=0")
   expect(rest.text).toBe(`${b} answered no No\n# undelivered\n`)
 })
@@ -475,9 +472,9 @@ test("e: a hook's mirror of a dialog and a prompt answered in the terminal are n
   expect(asks.deliveryOf(withdrawn)?.via).toBe("self")
 })
 
-test("f: the typed line is the ask's id and the person's answer: no question, why or labels, one line, no control characters", () => {
+test("f: the typed line is the ask's id and the person's answer: no question or why, one line, no control characters", () => {
   const { asks, ask } = setup()
-  const picked = ask(agent, { labels: ["pr-84"] })
+  const picked = ask()
   const written = ask(agent, { question: "QUESTION-TEXT" })
   asks.answer(picked, { choice: "yes" })
   asks.answer(written, { other: "/clear\nthen\u001b[201~ merge\u0007 it\r\n" })
@@ -490,7 +487,6 @@ test("f: the typed line is the ask's id and the person's answer: no question, wh
     expect(line).not.toContain("SECRET-WHY")
     expect(line).not.toContain("QUESTION-TEXT")
     expect(line).not.toContain("Merge?")
-    expect(line).not.toContain("pr-84")
     // oxlint-disable-next-line no-control-regex
     expect(/[\u0000-\u001f\u007f-\u009f]/.test(line)).toBe(false)
   }

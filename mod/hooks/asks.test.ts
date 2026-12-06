@@ -34,7 +34,6 @@ test("the ask tools, and the note naming them only where they are", () => {
   expect(ASKS_NOTE).toContain("[lasso inbox] <ask_id> answered <choice> <text>")
   expect(ASKS_NOTE).toContain("You need no Monitor")
   expect(ASKS_NOTE).toContain("lasso-ask-wait <ask_id>")
-  expect(ASKS_NOTE).toContain("labels")
 })
 
 test("after ask_user: nothing to arm when lasso types the answer, the Monitor when it does not", () => {
@@ -51,7 +50,7 @@ test("after ask_user: nothing to arm when lasso types the answer, the Monitor wh
   }
 })
 
-test("a dialog's questions become asks labelled question, and lasso's answers its result", () => {
+test("a dialog's questions become asks, and lasso's answers its result", () => {
   const questions = [
     {
       question: "Which db?",
@@ -73,7 +72,6 @@ test("a dialog's questions become asks labelled question, and lasso's answers it
       { id: "o2", label: "SQLite" },
     ],
     allow_other: true,
-    labels: ["question", "q1-of-2"],
   })
   expect(asks[1]?.options).toEqual([])
   expect(dialogResult(questions, ["Postgres", "lasso-two"])).toEqual({

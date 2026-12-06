@@ -237,31 +237,24 @@ export const waiting = (world: Asking): ReadonlyArray<Waiting> =>
     .filter((item) => passes(world.filter ?? null, item))
 
 /**
- * Whether an item shows under the Inbox's filter: a label keeps the asks
- * carrying it; an asker keeps that bot's or agent's asks and that agent's
- * own dialog.
+ * Whether an item shows under the Inbox's filter: an asker keeps that bot's
+ * or agent's asks and that agent's own dialog.
  */
 const passes = (filter: InboxFilter | null, item: Waiting): boolean =>
   filter === null ||
   (item.kind === "ask"
     ? matchesFilter(item.ask, filter)
-    : item.kind === "agent" &&
-      filter.label === undefined &&
-      filter.asker !== undefined &&
-      titleOf(item.terminal) === filter.asker)
+    : item.kind === "agent" && titleOf(item.terminal) === filter.asker)
 
-/** The askers and labels the Inbox can filter by: what its asks carry now. */
-export const inboxFacets = (
-  world: Asking,
-): { readonly labels: ReadonlyArray<string>; readonly askers: ReadonlyArray<string> } => {
-  const asks = waiting({ ...world, filter: null }).flatMap((one) =>
-    one.kind === "ask" ? [one.ask] : [],
-  )
-  return {
-    labels: [...new Set(asks.flatMap((ask) => ask.labels ?? []))].toSorted(),
-    askers: [...new Set(asks.map(askerOf).filter((asker) => asker !== ""))].toSorted(),
-  }
-}
+/** The askers the Inbox can filter by: whoever its asks are from now. */
+export const inboxAskers = (world: Asking): ReadonlyArray<string> =>
+  [
+    ...new Set(
+      waiting({ ...world, filter: null })
+        .flatMap((one) => (one.kind === "ask" ? [askerOf(one.ask)] : []))
+        .filter((asker) => asker !== ""),
+    ),
+  ].toSorted()
 
 /**
  * How many things need the person: open dialogs and open asks, all of them.

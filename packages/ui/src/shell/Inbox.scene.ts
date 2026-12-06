@@ -167,21 +167,15 @@ describe("the Inbox", () => {
   )
 
   it.effect(
-    "an agent's ask shows who asked (linked to the agent) and its labels; a label filters the Inbox; it answers and dismisses through lasso's own asks",
+    "an agent's ask shows who asked (linked to the agent); an asker's chip filters the Inbox; it answers and dismisses through lasso's own asks",
     () =>
       Effect.gen(function* () {
-        const agentAsk = (
-          id: string,
-          seconds: number,
-          labels: ReadonlyArray<string>,
-          title: string,
-        ) =>
+        const agentAsk = (id: string, seconds: number, title: string) =>
           ask(id, seconds, {
             bot: "",
             thread_id: "",
             question: `Archive ${id}?`,
             agent: { address: "t7", title, page: "/agent/t7", source: "tool" },
-            labels,
             options: [
               { id: "archive", label: "Archive it" },
               { id: "keep", label: "Keep it" },
@@ -190,8 +184,8 @@ describe("the Inbox", () => {
         const s = yield* scene(
           [
             examples[0]!,
-            agentAsk("aask_one", 10, ["sweep", "pr-84"], "Sweep old agents"),
-            agentAsk("aask_two", 20, ["other"], "Docs agent"),
+            agentAsk("aask_one", 10, "Sweep old agents"),
+            agentAsk("aask_two", 20, "Docs agent"),
           ],
           agentsRoute,
         )
@@ -212,19 +206,16 @@ describe("the Inbox", () => {
           "href",
           "/agent/t7",
         )
-        s.expect(button("sweep")).toExist()
-        s.expect(button("pr-84")).toExist()
         // No thread to open: an agent has none.
         s.expect(
           HtmlLocator.role("button", { name: /Open the thread for Sweep old agents/ }),
         ).toBeAbsent()
-        // A label on the card keeps only the asks that carry it.
-        s.click(button("sweep"))
+        // An asker chip keeps that agent's, and "all" shows everything again.
+        s.click(button("Sweep old agents"))
         s.expect(Locator.text("1 of 1")).toExist()
         s.expect(HtmlLocator.role("heading", { name: "Archive aask_one?" })).toExist()
         s.click(button("all"))
         s.expect(Locator.text("1 of 3")).toExist()
-        // An asker chip keeps that agent's.
         s.click(button("Docs agent"))
         s.expect(Locator.text("1 of 1")).toExist()
         s.expect(HtmlLocator.role("heading", { name: "Archive aask_two?" })).toExist()
@@ -233,11 +224,10 @@ describe("the Inbox", () => {
         s.resolve(
           AnswerAsk,
           AppMessage.SettledAsk({
-            ask: { ...agentAsk("aask_two", 20, ["other"], "Docs agent"), state: "answered" },
+            ask: { ...agentAsk("aask_two", 20, "Docs agent"), state: "answered" },
           }),
         )
         // Answered, it leaves; that agent's last, the filter lifts on the rest.
-        s.expect(Locator.text("Nothing waiting under this filter.")).toBeAbsent()
         s.expect(Locator.text("1 of 2")).toExist()
         s.expect(button("all")).toHaveAttribute("aria-pressed", "true")
       }),

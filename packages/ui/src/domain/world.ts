@@ -136,14 +136,7 @@ export const World = Schema.Struct({
    */
   answering: Schema.optionalKey(Schema.Array(Schema.String)),
   /** The Inbox's filter, set on the world the screen draws (shownWorld), never stored. */
-  filter: Schema.optionalKey(
-    Schema.NullOr(
-      Schema.Struct({
-        label: Schema.optionalKey(Schema.String),
-        asker: Schema.optionalKey(Schema.String),
-      }),
-    ),
-  ),
+  filter: Schema.optionalKey(Schema.NullOr(Schema.Struct({ asker: Schema.String }))),
 })
 export type World = typeof World.Type
 

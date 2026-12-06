@@ -264,7 +264,6 @@ describe("AskUserQuestion, with a lasso on this machine", () => {
     const filed = w.sent.find((one) => one.method === "POST")
     expect(filed?.body).toMatchObject({
       question: "Which db?",
-      labels: ["question"],
       source: "hook",
     })
     expect(filed?.headers["x-lasso-session"]).toBe(SESSION)
@@ -382,7 +381,6 @@ describe("a permission prompt", () => {
       question: "Allow Bash: rm -rf build?",
       options: [],
       allow_other: false,
-      labels: ["permission"],
       source: "hook",
       terminal_only: true,
     })

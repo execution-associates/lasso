@@ -162,17 +162,17 @@ describe("the app", () => {
     }),
   )
 
-  it.effect("filtering the Inbox by a label leaves the rail's count at the total", () =>
+  it.effect("filtering the Inbox by an asker leaves the rail's count at the total", () =>
     Effect.gen(function* () {
       const s = yield* story()
       s.send(
         AppMessage.LoadedAsks({
-          asks: [ask("a1", 0, { labels: ["pr-84"] }), ask("a2", 0), ask("a3", 0)],
+          asks: [ask("a1", 0, { bot: "kit" }), ask("a2", 0), ask("a3", 0)],
           now: 0,
         }),
       )
       s.resolve(LoadThreads, Component.noop)
-      s.send(AppMessage.FilteredInbox({ label: "pr-84", asker: null }))
+      s.send(AppMessage.FilteredInbox({ asker: "kit" }))
       assert.strictEqual(waiting(shownWorld(s.model)).length, 1)
       assert.strictEqual(needsCount(shownWorld(s.model)), 3)
     }),
