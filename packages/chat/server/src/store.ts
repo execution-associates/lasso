@@ -1772,7 +1772,7 @@ export class Store {
     this.expireAsks()
     const out = this.tx(() => {
       const to = this.askAddressee(botId, req)
-      const threadId = this.ensureMainThread(to.id, botId)
+      const threadId = this.askFiledIn(botId, to.id, req.thread_id)
       const cleaned = options.map((o, index) => {
         const label = oneLine(o.label)
         if (o.url === undefined || o.url === "") return { id: o.id, label }
@@ -1786,6 +1786,7 @@ export class Store {
           .query<
             { id: string },
             [
+              string | null,
               string,
               string | null,
               string,
@@ -1798,12 +1799,14 @@ export class Store {
               string,
             ]
           >(
-            `UPDATE chat_asks SET question = ?, why = ?, category = ?, options = ?, allow_other = ?, deadline_at = ?,
+            `UPDATE chat_asks SET thread_id = COALESCE(?, thread_id), question = ?, why = ?, category = ?, options = ?, allow_other = ?, deadline_at = ?,
                revision = revision + 1, updated_at = ?
              WHERE person_id = ? AND bot_id = ? AND dedupe_key = ? AND state = 'open'
                AND category <> 'permission' RETURNING id`,
           )
           .get(
+            // Asked again without a thread, the ask stays where it is.
+            req.thread_id === undefined ? null : threadId,
             question,
             req.why ?? null,
             category,
@@ -1865,6 +1868,19 @@ export class Store {
       ask_id: ask.id,
       category: ask.category,
     })
+  }
+
+  /**
+   * Where an ask is filed: the thread the bot named, which must be one of its
+   * threads with that person, or else their main thread.
+   */
+  private askFiledIn(botId: string, personId: string, threadId: string | undefined): string {
+    if (threadId === undefined) return this.ensureMainThread(personId, botId)
+    const t = this.botThread(botId, threadId)
+    if (t.person_id !== personId) {
+      throw invalid("That thread is not with the person you are asking.")
+    }
+    return t.id
   }
 
   private askAddressee(botId: string, req: AskRequest): { id: string; name: string } {

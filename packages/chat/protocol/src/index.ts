@@ -6,7 +6,7 @@
  *
  * Nothing here names who is calling. Identity is the bearer token alone.
  */
-import { Option, Schema } from "effect"
+import { Option, Result, Schema } from "effect"
 
 // ---- limits ---------------------------------------------------------------
 
@@ -103,7 +103,7 @@ export const Message = Schema.Struct({
 export type Message = typeof Message.Type
 
 export const AskOption = Schema.Struct({
-  id: Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,31}$/)),
+  id: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/u)),
   label: text(Limits.optionLabel),
   /**
    * A link pressing the option opens as it answers: sms:, tel:, mailto: or
@@ -188,7 +188,7 @@ export const SendMessageRequest = Schema.Struct({
   /** May be empty only when the message has attachments. */
   text: Schema.String.check(Schema.isMaxLength(Limits.messageText)),
   /** Makes a send idempotent within the thread. */
-  client_id: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._-]{1,64}$/))),
+  client_id: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._-]{1,64}$/u))),
   /** Ids from `POST /v1/attachments`, the sender's own and not yet on a message. */
   attachments: Schema.optionalKey(Schema.Array(Id).check(Schema.isMaxLength(Limits.attachments))),
 })
@@ -198,7 +198,7 @@ export const AnswerAskRequest = Schema.Struct({
   other: Schema.optionalKey(text(Limits.other)),
 })
 
-const Clock = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/))
+const Clock = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/u))
 
 /** A daily window, on the person's own clock, in which nothing is pushed. */
 export const QuietHours = Schema.Struct({ start: Clock, end: Clock })
@@ -353,7 +353,7 @@ export type UpdateJobRequest = typeof UpdateJobRequest.Type
  */
 export const ImportWebhookRequest = Schema.Struct({
   path: Schema.String.check(
-    Schema.isPattern(/^\/hooks\/bots\/[A-Za-z0-9._-]{1,64}\/[A-Za-z0-9._-]{1,64}$/),
+    Schema.isPattern(/^\/hooks\/bots\/[A-Za-z0-9._-]{1,64}\/[A-Za-z0-9._-]{1,64}$/u),
   ).annotate({ description: "Its address on lasso 8: /hooks/bots/<bot>/<job>." }),
   key: Schema.String.check(Schema.isMinLength(16), Schema.isMaxLength(256)).annotate({
     description: "The key its callers send (?key= or a bearer token).",
@@ -558,6 +558,10 @@ export const AskRequest = Schema.Struct({
   to: Schema.optionalKey(Id).annotate({
     description: "A person_id. Omit it to ask your owner. Anyone else needs reply_token.",
   }),
+  thread_id: Schema.optionalKey(Id).annotate({
+    description:
+      "A thread_id of that person's, from a tag: the ask's card shows in that thread, and ask_resolve's note goes there. Omit it for their main thread.",
+  }),
   reply_token: Schema.optionalKey(Id).annotate({
     description:
       "The open reply_token of a message from the person named in `to`, when that person is not your owner.",
@@ -586,7 +590,7 @@ export const AskRequest = Schema.Struct({
     description: "Whether the person may answer in their own words (default true).",
   }),
   dedupe_key: Schema.optionalKey(
-    Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/)),
+    Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u)),
   ).annotate({
     description:
       "Your own name for this question. Asking again with the key of an open ask updates that ask instead of adding one.",
@@ -654,7 +658,7 @@ export const JobDeleteRequest = Schema.Struct({ job: JobRef })
  * channel hands it on. `request_id` is five letters a-z without `l`.
  */
 export const PermissionRequest = Schema.Struct({
-  request_id: Schema.String.check(Schema.isPattern(/^[a-km-z]{5}$/)),
+  request_id: Schema.String.check(Schema.isPattern(/^[a-km-z]{5}$/u)),
   tool_name: Schema.String,
   description: Schema.String,
   input_preview: Schema.String,
@@ -742,6 +746,22 @@ export function decode<S extends Schema.Top>(schema: S, input: unknown): S["Type
   // oxlint-disable-next-line typescript/no-explicit-any -- every wire schema here is context-free
   const out = Schema.decodeUnknownOption(schema as any)(input)
   return Option.isSome(out) ? (out.value as S["Type"]) : undefined
+}
+
+/**
+ * Decodes like `decode`, and on a refusal says which field failed and why, so
+ * a bot can fix its call instead of guessing.
+ */
+export function decodeExplained<S extends Schema.Top>(
+  schema: S,
+  input: unknown,
+):
+  | { readonly ok: true; readonly value: S["Type"] }
+  | { readonly ok: false; readonly reason: string } {
+  // oxlint-disable-next-line typescript/no-explicit-any -- every wire schema here is context-free
+  const out = Schema.decodeUnknownResult(schema as any)(input)
+  if (Result.isSuccess(out)) return { ok: true, value: out.success as S["Type"] }
+  return { ok: false, reason: out.failure.message.slice(0, 600) }
 }
 
 /** A tool input's JSON Schema (draft 2020-12), closed to unknown properties. */
