@@ -10,6 +10,7 @@ import { Combobox } from "@effect/ui-kit"
 import { Schema } from "effect"
 import { Icon } from "../icons.ts"
 import { fieldClass } from "./Field.ts"
+import { Glass } from "./Glass.ts"
 
 const PickerItem = Schema.Struct({
   value: Schema.String,
@@ -133,6 +134,7 @@ export const Picker = Html.component({
                 ),
               )
               .children(
+                Glass(h),
                 combobox
                   .input(
                     h.input.class(

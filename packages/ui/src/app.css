@@ -1466,3 +1466,58 @@ html.keyboard-up .tabbar {
 .files-lines .hljs-strong {
   font-weight: 600;
 }
+
+/* ----------------------------------------------------------- liquid glass */
+
+/* What floats over the page (dialogs, menus, lists, tips, notices) as liquid
+   glass (Appearance; .app carries data-glass): each holds a canvas first
+   among its children (ui/Glass.ts) that the glass is drawn into (src/glass/).
+   The canvas takes no room and sits behind the surface's content. */
+canvas.glass {
+  position: absolute;
+  z-index: -1;
+  width: 0;
+  height: 0;
+  max-width: none;
+  pointer-events: none;
+}
+
+/* A surface wearing glass: its content over the canvas, the theme's deep
+   surface colour as the glass's tint, and corners at least 14px round, since
+   glass bends at its rim. Its border goes: the canvas is clipped to the
+   padding box where the surface clips, and the glass draws its own edge.
+   Layered, so a surface's own position (a utility) still wins. */
+@layer components {
+  [data-glass-host] {
+    position: relative;
+    isolation: isolate;
+  }
+}
+[data-glass-host] {
+  --glass-tint: var(--ink-deep);
+  border-width: 0;
+  border-radius: max(var(--r-surface, 0px), 14px);
+}
+
+/* A list's rows run to its edges: they stop at the glass's round corners. */
+.menu[data-glass-host] {
+  overflow: clip;
+}
+
+/* Until the first frame is drawn the surface keeps its plate, with a line where its border was. */
+[data-glass-host]:not([data-glass-ready]) {
+  box-shadow:
+    inset 0 0 0 1px var(--faint),
+    var(--shadow);
+}
+
+/* The glass is drawn: the plate and its wash go. */
+[data-glass-host][data-glass-ready] {
+  background: transparent !important;
+  backdrop-filter: none !important;
+}
+
+/* A dialog's scrim stays light under glass, so the page still shows through it. */
+.app[data-glass] .modal-backdrop {
+  background-color: color-mix(in srgb, var(--ink-deep) 30%, transparent);
+}

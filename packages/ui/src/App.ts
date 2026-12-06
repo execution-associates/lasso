@@ -3652,6 +3652,11 @@ export const App = Html.component({
           ...model,
           appearance: { ...model.appearance, whole: model.appearance.whole === false },
         })
+      case "ToggledGlass":
+        return restyle({
+          ...model,
+          appearance: { ...model.appearance, glass: model.appearance.glass === false },
+        })
       case "ToggledCodexUsage": {
         const { codexUsage: was, ...rest } = model.appearance
         const next = { ...model, appearance: was === true ? rest : { ...rest, codexUsage: true } }
@@ -4661,6 +4666,7 @@ export const App = Html.component({
       .attr("data-scheme", theme.scheme)
       .attr("data-fx", prefs.texture === "off" || model.fx.grain === "" ? undefined : prefs.texture)
       .attr("data-backdrop", wallpaper ? (whole ? "whole" : "on") : undefined)
+      .attr("data-glass", model.appearance.glass === false ? undefined : "")
       .style({
         ...themeVars(theme),
         ...chatVars(model.appearance.text, theme.fonts.sans),

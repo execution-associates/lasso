@@ -11,6 +11,7 @@ import { AppMessage } from "../messages.ts"
 import { type AppModel, botViewOf, type Toast, viewOf } from "../model.ts"
 import { placeOf } from "../routes.ts"
 import { Button } from "../ui/Button.ts"
+import { Glass } from "../ui/Glass.ts"
 
 /** How long a toast stays while the page is in view. */
 export const toastFor = "8 seconds"
@@ -82,7 +83,7 @@ export const Toasts = (h: Html.H<AppMessage>, model: AppModel) => {
           )
           .attr("type", "button")
           .on("click", AppMessage.OpenedInbox())
-          .children(`${more} more in the Inbox`),
+          .children(Glass(h, "chip"), `${more} more in the Inbox`),
       ...shown.map(({ toast, ask }) =>
         h.div
           .key(`toast-${toast.n}`)
@@ -91,6 +92,7 @@ export const Toasts = (h: Html.H<AppMessage>, model: AppModel) => {
           )
           .attr("data-ask", ask.id)
           .children(
+            Glass(h, "chip"),
             h.span.class("flex-none pt-px text-accent").children(Icon(h, "asks")),
             h.button
               .class("toast-body flex min-w-0 flex-1 cursor-pointer flex-col items-start text-left")

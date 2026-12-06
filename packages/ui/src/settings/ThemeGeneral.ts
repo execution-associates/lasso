@@ -109,6 +109,16 @@ export const generalTab = (h: Html.H<AppMessage>, model: AppModel, card: ThemeDe
       ),
       FormRow(
         h,
+        { label: "Glass", hook: "glass-row" },
+        Switch(h, {
+          on: a.glass !== false,
+          label: "Liquid glass",
+          hint: "Dialogs, menus, lists, tips and notices are glass that frosts and bends the page behind them. For every theme.",
+          message: AppMessage.ToggledGlass(),
+        }),
+      ),
+      FormRow(
+        h,
         { label: "Surface opacity", for: "surface", hook: "surface-row" },
         h.input
           .id("surface")

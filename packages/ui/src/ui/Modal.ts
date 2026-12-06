@@ -7,6 +7,7 @@ import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Dialog } from "@effect/ui-kit"
 import { cx } from "./cx.ts"
+import { Glass } from "./Glass.ts"
 
 /** The parts a Dialog's view closure receives. */
 export type DialogParts = Parameters<Parameters<typeof Dialog>[1]["view"]>[0]
@@ -66,7 +67,7 @@ export const Modal = <Msg>(h: Html.H<Msg>, options: ModalOptions<Msg>) =>
             .children(
               dialog
                 .popup(h.div.class(cx("modal-popup", modalPopupClass, options.popupClass)))
-                .children(options.content(dialog) as View.Content<Msg, never>),
+                .children(Glass(h), options.content(dialog) as View.Content<Msg, never>),
             ),
         ),
       ),

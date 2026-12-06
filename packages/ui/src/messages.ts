@@ -432,6 +432,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedSchemeTheme: { scheme: Schema.Literals(["light", "dark"]), id: Schema.String },
   ChangedSystemDark: { dark: Schema.Boolean },
   ToggledWholeBackdrop: {},
+  ToggledGlass: {},
   ToggledCodexUsage: {},
   PickedClaudeTheme: { choice: Schema.Literals(["follow", "launch"]) },
   /** How a chat's reply box sends: ⌘/Ctrl+Enter or Enter. */
