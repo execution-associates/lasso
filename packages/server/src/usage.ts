@@ -4,9 +4,14 @@
 // cache for 25 s, since several browsers poll; after a 429 the endpoint is
 // left alone for five minutes and the last good reading is served. The
 // token is never logged and never leaves this module but in the request.
+//
+// Codex's windows come the same way when asked for (Settings › Appearance ›
+// Footer): from the endpoint Codex CLI reads, with its ChatGPT login
+// (llm/codex.ts), on a cache and cooldown of their own.
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { type CodexOptions, codexReadHeaders, codexToken } from "./llm/codex.ts"
 
 export interface UsageLimit {
   readonly label: string
@@ -35,6 +40,9 @@ export interface UsageProvider {
 export interface UsageOptions {
   readonly fetch?: typeof fetch
   readonly credentials?: () => Promise<string | undefined>
+  /** Codex's login: its token and account, or undefined when it has none. */
+  readonly codexCredentials?: () => Promise<{ token: string; account: string } | undefined>
+  readonly codex?: CodexOptions
   readonly now?: () => number
   /**
    * Keeps the last good reading across restarts (lasso.db), so a restart while
@@ -124,11 +132,53 @@ export function claudeLimits(root: Record<string, unknown>, now: number): Array<
   return limits
 }
 
+/** Codex's usage endpoint's answer as windows: `rate_limit`'s primary and secondary windows. */
+export function codexLimits(root: Record<string, unknown>, now: number): Array<UsageLimit> {
+  const rate = root.rate_limit as Record<string, unknown> | undefined
+  const limits: Array<UsageLimit> = []
+  const window = (key: string) => {
+    const block = rate?.[key] as Record<string, unknown> | undefined
+    const used = num(block?.used_percent)
+    const seconds = num(block?.limit_window_seconds)
+    if (!block || used === undefined || seconds === undefined || seconds <= 0) return
+    const windowMs = seconds * 1000
+    const resetAt = num(block.reset_at)
+    const resetsAt = resetAt === undefined ? undefined : new Date(resetAt * 1000).toISOString()
+    // Codex names its windows by length: five hours today, a week.
+    const label =
+      windowMs <= 6 * hour
+        ? "5-Hour Block"
+        : windowMs >= 6 * 24 * hour
+          ? "7-Day Rolling"
+          : `${Math.round(windowMs / hour)}-Hour Window`
+    limits.push({
+      label,
+      percent: Math.round(Math.max(0, used)),
+      ...(resetsAt ? { resetsAt } : {}),
+      ...(windowMs <= 24 * hour ? { countdown: true } : {}),
+      elapsedPct: elapsedPct(resetsAt, windowMs, now),
+      windowMs,
+    })
+  }
+  window("primary_window")
+  window("secondary_window")
+  return limits
+}
+
+const planName = (value: unknown): string | undefined =>
+  typeof value === "string" && value !== ""
+    ? value.charAt(0).toUpperCase() + value.slice(1)
+    : undefined
+
 export class Usage {
   private cached: { at: number; providers: ReadonlyArray<UsageProvider> } | undefined
   private lastGood: UsageProvider | undefined
   private quietUntil = 0
   private running: Promise<ReadonlyArray<UsageProvider>> | undefined
+  private codexCached: { at: number; provider: UsageProvider | undefined } | undefined
+  private codexGood: UsageProvider | undefined
+  private codexQuietUntil = 0
+  private codexRunning: Promise<UsageProvider | undefined> | undefined
 
   constructor(private readonly options: UsageOptions = {}) {
     this.lastGood = options.kept?.load()
@@ -152,6 +202,56 @@ export class Usage {
         this.running = undefined
       })
     return this.running
+  }
+
+  /** Codex's windows; undefined when this machine has no ChatGPT login for Codex. */
+  readCodex(): Promise<UsageProvider | undefined> {
+    if (this.codexCached && this.now() - this.codexCached.at < cacheMs)
+      return Promise.resolve(this.codexCached.provider)
+    this.codexRunning ??= this.fetchCodex()
+      .then((provider) => {
+        this.codexCached = { at: this.now(), provider }
+        return provider
+      })
+      .finally(() => {
+        this.codexRunning = undefined
+      })
+    return this.codexRunning
+  }
+
+  private async fetchCodex(): Promise<UsageProvider | undefined> {
+    const login = await (
+      this.options.codexCredentials ?? (() => codexToken(this.options.codex).catch(() => undefined))
+    )()
+    if (!login) return undefined
+    const failed = (err: string): UsageProvider =>
+      this.codexGood ?? { name: "Codex", limits: [], err }
+    if (this.now() < this.codexQuietUntil) return failed("cooldown")
+    let answer: Response
+    try {
+      answer = await (this.options.fetch ?? fetch)("https://chatgpt.com/backend-api/wham/usage", {
+        headers: await codexReadHeaders(login.token, login.account, this.options.codex),
+        signal: AbortSignal.timeout(12_000),
+      })
+    } catch {
+      return failed("request failed")
+    }
+    if (answer.status === 429) this.codexQuietUntil = this.now() + cooldownMs
+    if (!answer.ok) {
+      await answer.body?.cancel().catch(() => undefined)
+      return failed(`http ${answer.status}`)
+    }
+    let root: Record<string, unknown>
+    try {
+      root = (await answer.json()) as Record<string, unknown>
+    } catch {
+      return failed("bad response")
+    }
+    const limits = codexLimits(root ?? {}, this.now())
+    const plan = planName(root?.plan_type)
+    const provider: UsageProvider = { name: "Codex", ...(plan ? { plan } : {}), limits }
+    if (limits.length > 0) this.codexGood = provider
+    return provider
   }
 
   private async fetchClaude(): Promise<UsageProvider | undefined> {

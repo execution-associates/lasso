@@ -51,7 +51,7 @@ export const shortLabel = (label: string): string => {
   return label.toUpperCase()
 }
 
-const shortNames: Record<string, string> = { "Claude Code": "CLAUDE" }
+const shortNames: Record<string, string> = { "Claude Code": "CLAUDE", Codex: "CODEX" }
 
 /** How far through its window a limit is, read against the ticking clock. */
 const elapsedOf = (limit: UsageLimit, now: number): number => {
@@ -196,13 +196,18 @@ const Provider = (
         : provider.limits.map((limit) => Metric(h, limit, now, tip, where)),
     )
 
-/** What the footer and the phone's strip show: Claude Code's quotas. */
-const providers = (model: AppModel): ReadonlyArray<UsageProvider> => [
-  model.world.usage.find((one) => one.name === "Claude Code") ?? {
-    name: "Claude Code",
+/** One provider's reading, or a dash until the server has one. */
+const reading = (model: AppModel, name: string): UsageProvider =>
+  model.world.usage.find((one) => one.name === name) ?? {
+    name,
     limits: [],
     err: "not available yet",
-  },
+  }
+
+/** What the footer and the phone's strip show: Claude Code's quotas, and Codex's when it is on. */
+const providers = (model: AppModel): ReadonlyArray<UsageProvider> => [
+  reading(model, "Claude Code"),
+  ...(model.appearance.codexUsage === true ? [reading(model, "Codex")] : []),
 ]
 
 /**
@@ -236,8 +241,9 @@ export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
 
 /**
  * The foot of the main view at desktop widths: usage on the left, and on the
- * right, when herdr-core is down, the warning. Only Claude Code's windows
- * show; when the server cannot read them the provider shows a dash.
+ * right, when herdr-core is down, the warning. Claude Code's windows show,
+ * and Codex's when Settings turns them on; a provider the server cannot read
+ * shows a dash.
  */
 export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
   h.footer
@@ -253,7 +259,7 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
       h.div
         .class("usage-metrics flex min-w-0 items-center justify-center gap-6 max-lg:gap-4")
         .children(
-          // Claude Code's quotas; a server that cannot read them shows a dash.
+          // Claude Code's quotas, and Codex's when on; one the server cannot read shows a dash.
           ...providers(model).map((one) => Provider(h, one, model.now, model.tip)),
         ),
       h.div

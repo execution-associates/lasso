@@ -6,6 +6,7 @@ import { activeTheme, allThemes, type AppModel, draftOf, prefsOf, themeById } fr
 import { Button, buttonClass } from "../ui/Button.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
+import { Switch } from "../ui/Switch.ts"
 import { Intro, Panel, PanelStack } from "../ui/Panel.ts"
 import { TextPanel } from "./TextPanel.ts"
 import { ThemeEditor } from "./ThemeEditor.ts"
@@ -187,6 +188,16 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel) => {
               ? "Each session takes the scheme on screen as it starts: agents lasso starts, and claude typed in a terminal lasso opened. Your own Claude Code theme stays as it is everywhere else."
               : "Every Claude Code session on this machine repaints when the scheme changes, however it was started. Lasso sets your Claude Code theme to its own (~/.claude/themes/lasso.json); Set at launch puts yours back.",
           ),
+        ),
+        FormRow(
+          h,
+          { label: "Footer", hook: "codex-usage-row" },
+          Switch(h, {
+            on: a.codexUsage === true,
+            label: "Show Codex usage",
+            hint: "Codex's 5-hour and weekly windows beside Claude Code's, from this machine's ChatGPT login for Codex (~/.codex). A dash while it has none.",
+            message: AppMessage.ToggledCodexUsage(),
+          }),
         ),
       ),
     ),
