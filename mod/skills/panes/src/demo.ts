@@ -27,7 +27,7 @@ function series(t: number, count: number, wave: (at: number) => number) {
   })
 }
 
-/** The demo's spec at t seconds: a build that repeats every 26 seconds, metrics, and a form. */
+/** The demo's spec at t seconds: a build that repeats every 26 seconds, metrics, and a shader. */
 export function demoSpec(t: number): Spec {
   const cycle = t % 26
   const widgets: Widget[] = [{ type: "heading", text: "deploy storefront@a41c9e2 → production" }]
@@ -90,16 +90,6 @@ export function demoSpec(t: number): Spec {
       label: "output",
       height: 3,
       lines: LOG.slice(0, Math.min(LOG.length, Math.floor(cycle / 3) + 1)),
-    },
-    {
-      type: "form",
-      id: "promote",
-      label: "Promote this build?",
-      submit: "Send",
-      fields: [
-        { id: "strategy", type: "select", label: "Strategy", options: ["Canary", "Blue/green"] },
-        { id: "note", type: "text", label: "Note", placeholder: "optional" },
-      ],
     },
     { type: "shader", preset: "plasma", height: 3, label: "plasma" },
   )

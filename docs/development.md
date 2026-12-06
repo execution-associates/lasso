@@ -170,6 +170,12 @@ a door on lasso's server so its token never reaches a browser.
     `~/.claude/sessions/<pid>.json`, read through herdr-core on its machine),
     sending, interrupting, and answering its dialogs with keys
     (`docs/spikes/dialog-keys.md`); a dialog's questions on the fleet.
+  - `page-pane.ts`: a page pane, a split whose tab shows an HTML file (the
+    `lasso.page` label `start_terminal`'s `page` sets) in a sandboxed frame
+    instead of its screen: `/api/terminals/<address>/page` serves only that
+    file, from the terminal's machine, under a CSP sandbox without
+    allow-same-origin (the UI's frame is `PageScreen.ts`). A page only
+    shows; what an agent needs from the person goes through `ask_user`.
   - `api-settings.ts`, `usage.ts`, `push.ts`, `cloudflare.ts`, `skills.ts`:
     the appearance, Claude Code's usage windows, the admin's Web Push devices
     and kinds (on chat's push system), Access (each bot's Cloudflare Access

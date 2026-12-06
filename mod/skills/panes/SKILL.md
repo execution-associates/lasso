@@ -1,13 +1,16 @@
 ---
 name: panes
-description: Open a child terminal beside yourself in lasso that draws a live UI from a JSON file you write - progress bars, a metrics dashboard, charts, tables, a log tail, markdown, a form the person fills in, inline questions, or an animated shader. Use when work runs long enough that the person would like to watch it (a build, a migration, a batch job, a benchmark), when numbers read better as a chart or table than as chat text, when you need a few structured answers from the person who is watching the session (a choice, a checklist, a short text), or to show something visual. Needs a lasso terminal ($HC_TERMINAL_ID set) and lasso's start_terminal tool.
+description: Open a child terminal beside yourself in lasso that draws a live UI from a JSON file you write - progress bars, a metrics dashboard, charts, tables, a log tail, markdown, or an animated shader; or a tab that shows an HTML page or a Claude artifact without leaving lasso. Panes only show: anything you need from the person goes through lasso's ask_user, never a pane. Use when work runs long enough that the person would like to watch it (a build, a migration, a batch job, a benchmark), when numbers read better as a chart or table than as chat text, to show something visual, or to show the person an artifact or an HTML report or mockup. Needs a lasso terminal ($HC_TERMINAL_ID set) and lasso's start_terminal tool.
 ---
 
 # Panes
 
 A pane is a terminal tab beside you that draws what you describe. You write `spec.json` into the
-pane's folder; the pane redraws within about 150 ms. A form in it, or the inline asker, appends the
-person's answers to `answers.jsonl` in the same folder, where you read them back.
+pane's folder; the pane redraws within about 150 ms.
+
+**Panes only show. When you need anything from the person (a decision, a choice, an answer, a
+go-ahead), use lasso's `ask_user`, never a pane.** The ask reaches their Inbox and their phone, and
+its answer comes back to you; a pane reaches only whoever happens to be looking at this tab.
 
 Everything runs through `pane`, in this skill's folder (the base directory given above). It needs
 nothing installed: it runs on bun, lasso's own binary, or Node 22.18 and newer, whichever the
@@ -15,15 +18,14 @@ machine has, with [tui](https://github.com/vercel-labs/tui) 0.2.1 vendored besid
 
 ## When to use one
 
-| The need                                                 | Use                                  |
-| -------------------------------------------------------- | ------------------------------------ |
-| Show progress, live numbers or a log while you work      | a canvas                             |
-| A few structured answers from the person watching        | a canvas form, or `pane ask`         |
-| A decision the person may answer later, from their phone | a lasso ask (`ask_user`), not a pane |
-| Something to keep, share or read away from this session  | an artifact or a file, not a pane    |
+| The need                                                | Use                               |
+| ------------------------------------------------------- | --------------------------------- |
+| Show progress, live numbers or a log while you work     | a canvas                          |
+| An HTML page, or a Claude artifact, shown beside you    | a page pane                       |
+| Anything from the person: a decision, a choice, a reply | `ask_user`, never a pane          |
+| Something to keep, share or read away from this session | an artifact or a file, not a pane |
 
-A pane lives only as long as its terminal, and only the person at this session sees it. Nothing in
-it reaches the Inbox or a phone: when the answer can wait, or the person may be away, file an ask.
+A pane lives only as long as its terminal, and only the person at this session sees it.
 
 ## Opening a pane
 
@@ -39,8 +41,7 @@ Use the value of `$HC_TERMINAL_ID` (read it with `echo $HC_TERMINAL_ID`), and th
 machine, so the pane, its folder and you share one filesystem.
 
 - `pane canvas <pane>` draws `spec.json`.
-- `pane ask <pane>` asks `questions.json` inline, one question at a time.
-- `pane demo` draws a live demo of most widgets, with a form: a quick look at what a canvas does.
+- `pane demo` draws a live demo of most widgets: a quick look at what a canvas does.
 - `pane dir <pane>` prints the pane's folder, and makes it.
 
 `<pane>` is a name (its folder is `~/.cache/lasso/panes/<name>`, or under `$LASSO_PANES_DIR`) or a
@@ -85,146 +86,82 @@ Colors (`tone`, `color`) take `ok`, `warn`, `error`, `info`, `muted` or a `#rrgg
 | `table`     | `label`, `columns` (strings, or {`label`, `width`, `align`: "right"}), `rows` (arrays), `maxRows` |
 | `log`       | `label`, `height` (rows, 6), `lines`: the last ones show; error and warn lines are colored        |
 | `markdown`  | `text`                                                                                            |
-| `form`      | `id`, `label`, `submit` (button text), `fields`: see below                                        |
 | `shader`    | `preset` (`plasma`, `tunnel`, `torus`) or `expr`, `height`, `speed`, `label`                      |
 
 Give a widget an `id` when it should keep its state while widgets above it come and go: a chart's
-layout, a progress bar's easing, what the person has typed into a form. Without one it is keyed by
-its type and position.
+layout, a progress bar's easing. Without one it is keyed by its type and position.
 
 A `shader` without a `height` takes the rest of the pane. `expr` is a JavaScript expression over
 `x, y` (the pixel), `t` (seconds), `w, h` (the picture's size) that returns `rgb(r, g, b)` with
 channels 0..1; `sin`, `cos`, `hypot` and `PI` are in scope. Example: `"rgb(x / w, y / h, 0.5 + 0.5 * sin(t))"`.
 A pane whose spec has a shader when it starts draws at 30 frames a second, any other at 15.
 
-### Forms
+## Reading a pane, and your own tui app
 
-```json
-{
-  "type": "form",
-  "id": "promote",
-  "label": "Promote this build?",
-  "submit": "Send",
-  "fields": [
-    {
-      "id": "strategy",
-      "type": "select",
-      "label": "Strategy",
-      "options": ["Canary", "Blue/green"]
-    },
-    {
-      "id": "regions",
-      "type": "multi",
-      "label": "Regions",
-      "options": [{ "value": "iad1", "label": "Virginia" }, "sfo1"]
-    },
-    { "id": "note", "type": "text", "label": "Note", "placeholder": "optional", "value": "" }
-  ]
-}
+A pane is a terminal like any other: `hc read <address>` prints what it shows, and `hc keys` or
+`hc send` type into it. Use them to check what the person sees.
+
+When a spec isn't enough (something to navigate, a layout of your own), write a
+[tui](https://github.com/vercel-labs/tui) app and run it in a pane. tui is vendored at
+`<skill dir>/vendor/tui/dist`: import `runApp` and its components from `index.js` (the `*.d.ts`
+files beside it list them), and open the app through `start_terminal` with
+`command: "bun /abs/path/app.ts"` (or `node`, 22.18 and newer).
+
+To drive it by its parts rather than by keys, give `runApp` an agent: while the app runs in its pane,
+`bun /abs/path/app.ts mcp` is tui's MCP server for it (stdio), with `snapshot` and `act` tools:
+
+```ts
+import { agentServer } from "<skill dir>/vendor/tui/dist/agent/index.js"
+import { runApp } from "<skill dir>/vendor/tui/dist/index.js"
+
+runApp({
+  view: (frame) => {
+    /* draw */
+  },
+  agent: agentServer({ name: "explorer", allow: () => true }),
+})
 ```
 
-Field types are `text`, `select` (one of `options`) and `multi` (any of them). `value` sets the
-starting answer. The person moves with Tab, picks with Enter or Space, or clicks. Each submit
-appends one line to `answers.jsonl`:
+A pane, or an app you build, is for showing things and for you to drive. It is never a way to ask
+the person anything: put every question in `ask_user`, even when the app could take input.
 
-```json
-{
-  "form": "promote",
-  "values": { "strategy": "Blue/green", "regions": ["sfo1"], "note": "" },
-  "at": "2026-12-06T12:00:00.000Z"
-}
+## Page panes: HTML and artifacts
+
+A page pane is a tab beside you that shows an HTML file instead of a terminal: a report, a mockup,
+a chart in the browser's own drawing, or a Claude artifact. Give `start_terminal` the file's
+absolute path as `page`, with your terminal as `parent`:
+
+```
+start_terminal(parent: "$HC_TERMINAL_ID", title: "report", page: "/abs/path/report.html")
 ```
 
-Only what is drawn can be answered, so in a short pane the widgets above a form are dropped, first
-to last, and the form packs tighter until it fits. Put the form first, or keep what is above it
-short, when the pane is small.
+Put the file in a pane's folder (`pane dir <name>`). The tab loads the page again within about a second each time the file changes, so redraw it by rewriting the file
+(atomically, as with a spec). It ends with you, like any pane.
 
-## Asking inline: `pane ask`
+### Showing a Claude artifact
 
-The asker shows one question at a time below the cursor and keeps the answers in its scrollback.
-Write `questions.json` the same atomic way:
+To show a Claude artifact without leaving lasso:
 
-```json
-{
-  "id": "setup-1",
-  "questions": [
-    {
-      "id": "name",
-      "type": "text",
-      "message": "Project name?",
-      "placeholder": "my-app",
-      "pattern": "^[a-z-]+$",
-      "hint": "lowercase and dashes"
-    },
-    {
-      "id": "env",
-      "type": "select",
-      "message": "Deploy where?",
-      "items": ["staging", "production"],
-      "default": "staging"
-    },
-    {
-      "id": "checks",
-      "type": "multiselect",
-      "message": "Run which checks?",
-      "items": ["lint", "test"],
-      "default": ["test"],
-      "required": true
-    },
-    { "id": "go", "type": "confirm", "message": "Start now?", "default": true }
-  ],
-  "then": { "message": "Setting up", "seconds": 3, "done": "Ready" }
-}
-```
+1. Read it with the artifacts tools' `read_artifact`.
+2. Write its HTML to `index.html` in a pane folder, **exactly as returned**. Leave out the
+   `untrusted-document-…` tag that wraps it.
+3. Open that file as a page.
 
-Types are `text` (`placeholder`, `default`, and `pattern`, a regex the answer must match, with
-`hint` said when it doesn't), `select`, `multiselect` (`required`: at least one) and `confirm`.
-`items` are strings or {`value`, `label`}. `then`, optional, shows a bar for `seconds` after the
-answers go. Each set appends one line, then the asker waits for the next `questions.json` (a newer
-file; give each set its own `id`):
+What you see is a copy. To show a newer version, read the artifact again and rewrite the file.
 
-```json
-{
-  "set": "setup-1",
-  "values": { "name": "shop", "env": "staging", "checks": ["test"], "go": true },
-  "cancelled": false,
-  "at": "…"
-}
-```
+### What a page can't do
 
-Esc or Ctrl+C on a question cancels the rest of the set: the line has `"cancelled": true` and the
-answers given before it.
+The page runs in a sandbox with an origin of its own. Its script, styles, fonts and pictures from
+the web all work, but it can't reach lasso, read lasso's cookies or call `/api`.
 
-## Reading answers
+Anything that needs claude.ai's own runtime doesn't work: an artifact's connectors, asking Claude,
+its stored data, or a second file (only `index.html` is read).
 
-`answers.jsonl` only grows, one JSON object a line. Remember how many lines you have read and take
-the new ones; `tail -n +<next line> "$d/answers.jsonl"`. To wait for one, use Claude Code's Monitor
-with a condition on the file (its line count passing what you had), not a loop of sleeps.
-
-## Driving a canvas yourself: snapshot and act
-
-Every running canvas answers tui's agent protocol on a socket only its user can open. Use it to
-check what the person sees, or to fill a form by its parts rather than by keystrokes:
-
-```sh
-<skill dir>/pane snapshot build      # every drawn component with its ref, state, items, actions, and the screen as text
-<skill dir>/pane act build '[{"ref":"promote.strategy","action":"select","args":["Blue/green"]},
-                            {"ref":"promote.note","action":"setValue","args":["after lunch"]},
-                            {"ref":"promote.submit","action":"select","args":["submit"]}]'
-```
-
-A form's refs are `<form id>.<field id>` and `<form id>.submit`. `select` picks in a `select` field
-or presses submit; `toggle` flips one option of a `multi` field; `setValue` sets a `text` field
-(`type` types it a key at a time). The snapshot lists each component's own actions. `act` answers
-`ok`, an `error`, what changed and a fresh snapshot. A submit made this way lands in `answers.jsonl`
-like the person's, so act on a form only when the person asked you to fill it.
-
-The same two tools are an MCP server: `<skill dir>/pane mcp <pane>` (stdio), for a client that wants
-them as tools.
+You can't click the page or read its screen, and the page can't send you anything. Ask the person
+with `ask_user`, not with a form in the page.
 
 ## Limits
 
 - tui's API is experimental; this skill pins 0.2.1, and the spec formats here are this skill's own.
 - On a machine with neither bun, lasso, nor Node 22.18+, `pane` says so and stops.
-- A pane is drawn only in its terminal. Lasso's web terminal passes the mouse through, so clicks and
-  hover work there as in a desktop terminal.
+- A canvas is drawn only in its terminal, and a page only in lasso's tab.

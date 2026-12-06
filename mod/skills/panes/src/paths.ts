@@ -33,6 +33,4 @@ export const paneName = (dir: string) => basename(dir)
 
 export const files = (dir: string) => ({
   spec: join(dir, "spec.json"),
-  questions: join(dir, "questions.json"),
-  answers: join(dir, "answers.jsonl"),
 })

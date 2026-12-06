@@ -1,9 +1,7 @@
 // The canvas: draws whatever an agent describes in <pane>/spec.json, and redraws when the file
-// changes. A form appends the person's answers to <pane>/answers.jsonl, where the agent that wrote
-// the spec reads them back.
-import { appendFileSync, readFileSync } from "node:fs"
+// changes. It only shows: anything an agent needs from the person goes through lasso's ask_user.
+import { readFileSync } from "node:fs"
 import {
-  CheckboxGroup,
   createChart,
   createMarkdown,
   drawBox,
@@ -12,8 +10,6 @@ import {
   drawShader,
   drawSparkline,
   type Frame,
-  Input,
-  Listbox,
   type Rect,
   Table,
   text,
@@ -28,12 +24,6 @@ export interface Spec {
   title?: string
   widgets?: Widget[]
 }
-export interface Answer {
-  form: string
-  values: Record<string, unknown>
-  at: string
-}
-
 const PALETTE: Hex[] = ["#5fafff", "#ff87d7", "#5fd75f", "#ffaf00", "#af87ff", "#ff5f5f"]
 const TONE: Record<string, Hex> = {
   ok: "#5fd75f",
@@ -42,7 +32,6 @@ const TONE: Record<string, Hex> = {
   info: "#5fafff",
   muted: "#808080",
 }
-const FOCUS = { fg: "#5fafff" as Hex, bold: true }
 const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 /** The column a progress bar, a sparkline and their labels share. */
 const LABEL = 16
@@ -52,48 +41,18 @@ const color = (value: unknown, fallback: Hex): Hex =>
     ? (TONE[value] ?? (value.startsWith("#") ? (value as Hex) : fallback))
     : fallback
 
-const optionsOf = (field: Widget) =>
-  ((field.options ?? []) as unknown[]).map((one) =>
-    typeof one === "object" && one !== null
-      ? {
-          value: String((one as Widget).value),
-          label: String((one as Widget).label ?? (one as Widget).value),
-        }
-      : { value: String(one), label: String(one) },
-  )
-
 const keyOf = (widget: Widget, index: number) => String(widget.id ?? `${widget.type}-${index}`)
-
-/** The rows a form takes laid out loosely: a blank row between fields, a text box under its label. */
-export function formHeight(widget: Widget) {
-  let rows = 2
-  for (const field of widget.fields ?? []) {
-    rows += (field.type === "text" ? 2 : 1 + optionsOf(field).length) + 1
-  }
-  return rows + 1
-}
-
-/** The rows a compact form takes: no blank rows, a text box beside its label. */
-export function formMin(widget: Widget) {
-  let rows = 2
-  for (const field of widget.fields ?? []) {
-    rows += field.type === "text" ? 1 : 1 + optionsOf(field).length
-  }
-  return rows
-}
 
 export interface CanvasOptions {
   /** The pane's folder. */
   dir: string
-  /** The clock answers are stamped with; tests pass a fixed one. */
-  now?: () => Date
 }
 
 /**
  * A canvas for one pane: tui app options (`view`) and `load`, which rereads the spec. The caller
  * runs it (`runApp`, or `createTestApp` in tests) and calls `load` when spec.json changes.
  */
-export function createCanvas({ dir, now = () => new Date() }: CanvasOptions) {
+export function createCanvas({ dir }: CanvasOptions) {
   const name = paneName(dir)
   const paths = files(dir)
   let spec: Spec = {
@@ -103,10 +62,9 @@ export function createCanvas({ dir, now = () => new Date() }: CanvasOptions) {
   let problem = ""
 
   // Per-widget state that outlives a frame: charts keep their layout, bars ease toward their
-  // value, forms keep what the person has entered.
+  // value.
   const charts = new Map<string, ReturnType<typeof createChart>>()
   const eased = new Map<string, number>()
-  const forms = new Map<string, { values: Record<string, unknown>; sent: string }>()
   const shaders = new Map<string, { expr: string; shade: ReturnType<typeof compile> } | Error>()
   let markdown: ReturnType<typeof createMarkdown> | undefined
 
@@ -148,8 +106,6 @@ export function createCanvas({ dir, now = () => new Date() }: CanvasOptions) {
         return widget.height ? widget.height + 1 : 9999
       case "markdown":
         return markdown ? markdown.lines(String(widget.text ?? ""), columns).length : 1
-      case "form":
-        return formHeight(widget)
       default:
         return 1
     }
@@ -166,22 +122,7 @@ export function createCanvas({ dir, now = () => new Date() }: CanvasOptions) {
     const width = inner.columns - 2
     const bottom = inner.y + inner.rows
 
-    // tui shows agents only what is drawn, so in a short pane the widgets above a form go, first
-    // to last, until the form fits, rather than the form being cut off.
-    let widgets = (spec.widgets ?? []).map((widget, index) => ({ widget, index }))
-    const hasForm = widgets.some(({ widget }) => widget.type === "form")
-    const total = () =>
-      widgets.reduce(
-        (sum, { widget }) =>
-          sum + (widget.type === "form" ? formMin(widget) : heightOf(widget, width)) + 1,
-        0,
-      )
-    if (hasForm) {
-      while (total() > inner.rows && widgets.length > 1 && widgets[0]?.widget.type !== "form") {
-        widgets = widgets.slice(1)
-      }
-    }
-
+    const widgets = (spec.widgets ?? []).map((widget, index) => ({ widget, index }))
     let y = inner.y
     for (const { widget, index } of widgets) {
       const room = bottom - y
@@ -331,9 +272,6 @@ export function createCanvas({ dir, now = () => new Date() }: CanvasOptions) {
           drawLines(frame, rect, markdown.lines(String(widget.text ?? ""), rect.columns))
         }
         return
-      case "form":
-        drawForm(frame, widget, key, rect)
-        return
       case "shader":
         drawShaderWidget(frame, widget, key, rect)
         return
@@ -410,156 +348,6 @@ export function createCanvas({ dir, now = () => new Date() }: CanvasOptions) {
     drawShader(frame, stage, shade)
     const caption = `${widget.label ?? label} · ${stage.columns}×${stage.rows * 2} px · ${frame.fps} fps`
     text(frame, rect.x, rect.y, caption.slice(0, rect.columns), frame.theme.muted)
-  }
-
-  function drawForm(frame: Frame, widget: Widget, key: string, rect: Rect) {
-    const muted = frame.theme.muted
-    const fields: Widget[] = widget.fields ?? []
-    let form = forms.get(key)
-    if (!form) {
-      const values: Record<string, unknown> = {}
-      for (const field of fields) {
-        values[field.id] =
-          field.value ??
-          (field.type === "multi"
-            ? []
-            : field.type === "select"
-              ? (optionsOf(field)[0]?.value ?? "")
-              : "")
-      }
-      form = { values, sent: "" }
-      forms.set(key, form)
-    }
-    const state = form
-    const tight = rect.rows < formHeight(widget)
-    const gap = tight ? 0 : 1
-    text(frame, rect.x, rect.y, String(widget.label ?? "Form"), { bold: true, fg: "#ffaf00" })
-    const hint = "tab: next field · enter: pick"
-    text(frame, rect.x + rect.columns - hint.length, rect.y, hint, muted)
-    let y = rect.y + 1 + gap
-    const bottom = rect.y + rect.rows
-    for (const field of fields) {
-      if (y >= bottom) {
-        break
-      }
-      const items = optionsOf(field)
-      const label = String(field.label ?? field.id)
-      const id = `${key}.${field.id}`
-      const heading = (focused: boolean, suffix = "") =>
-        text(frame, rect.x, y, `${focused ? "▸ " : ""}${label}${suffix}`, focused ? FOCUS : {})
-      if (field.type === "text") {
-        Input.Root(
-          frame,
-          {
-            id,
-            label,
-            value: String(state.values[field.id] ?? ""),
-            placeholder: field.placeholder,
-            onValueChange: (value) => {
-              state.values[field.id] = value
-            },
-          },
-          (root) => {
-            heading(root.focusWithin)
-            const fx = tight ? rect.x + label.length + 3 : rect.x
-            const fy = tight ? y : y + 1
-            text(frame, fx, fy, "›", muted)
-            Input.Field(root, {
-              x: fx + 2,
-              y: fy,
-              columns: Math.min(48, rect.columns - (fx - rect.x) - 2),
-              rows: 1,
-            })
-          },
-        )
-        y += (tight ? 1 : 2) + gap
-      } else if (field.type === "select") {
-        Listbox.Root(
-          frame,
-          {
-            id,
-            label,
-            items,
-            value: String(state.values[field.id] ?? ""),
-            activation: "automatic",
-            onValueChange: (value) => {
-              state.values[field.id] = value
-            },
-          },
-          (root) => {
-            heading(root.focusWithin)
-            Listbox.Content(root, {
-              x: rect.x + 4,
-              y: y + 1,
-              columns: Math.min(40, rect.columns - 4),
-              rows: items.length,
-            })
-            // Radio marks: the list highlights the pick in color, which a plain-text read loses.
-            items.forEach((item, at) => {
-              const on = item.value === state.values[field.id]
-              text(frame, rect.x + 2, y + 1 + at, on ? "●" : "○", on ? { fg: "#5fafff" } : muted)
-            })
-          },
-        )
-        y += 1 + gap + items.length
-      } else if (field.type === "multi") {
-        CheckboxGroup.Root(
-          frame,
-          {
-            id,
-            label,
-            items,
-            value: (state.values[field.id] as string[] | undefined) ?? [],
-            onValueChange: (value) => {
-              state.values[field.id] = [...value]
-            },
-          },
-          (root) => {
-            heading(root.focusWithin, "  (space toggles)")
-            CheckboxGroup.Content(root, {
-              x: rect.x + 2,
-              y: y + 1,
-              columns: Math.min(40, rect.columns - 2),
-              rows: items.length,
-            })
-          },
-        )
-        y += 1 + gap + items.length
-      }
-    }
-    if (y >= bottom) {
-      return
-    }
-    // A one-item list is the submit button: Enter (or a click) on it sends the form.
-    Listbox.Root(
-      frame,
-      {
-        id: `${key}.submit`,
-        label: "Submit",
-        items: [
-          {
-            value: "submit",
-            label: state.sent ? "Submit again" : String(widget.submit ?? "Submit"),
-          },
-        ],
-        value: "",
-        onValueChange: () => {
-          const at = now()
-          const answer: Answer = { form: key, values: state.values, at: at.toISOString() }
-          appendFileSync(paths.answers, `${JSON.stringify(answer)}\n`)
-          state.sent = at.toLocaleTimeString()
-        },
-      },
-      (root) => {
-        Listbox.Content(root, { x: rect.x + 2, y, columns: 20, rows: 1 })
-        if (root.focusWithin) {
-          text(frame, rect.x, y, "▸", FOCUS)
-        }
-      },
-    )
-    if (state.sent) {
-      text(frame, rect.x + 22, y, `✓ sent ${state.sent}`, { fg: "#5fd75f" })
-    }
   }
 
   load()
