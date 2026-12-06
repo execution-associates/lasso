@@ -798,6 +798,37 @@ describe("the app", () => {
         }),
     )
 
+    it.effect("a pane's + adds a tab to it; its split adds a pane of its own after it", () =>
+      Effect.gen(function* () {
+        const s = yield* story(agentRoute("t1"))
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
+        s.resolve(LoadChanges, Component.noop)
+        // The three are tabs of one pane; its + starts a shell there.
+        s.send(AppMessage.ClickedSplit({ id: "t1", group: 0, as: "tab" }))
+        s.resolve(
+          StartTerminal,
+          AppMessage.Started({ address: "t5", title: "shell", open: false, parent: "t1" }),
+        )
+        assert.deepStrictEqual(s.model.splits["t1"]?.groups, [
+          { kids: ["t2", "t3", "t4", "t5"], on: "t5" },
+        ])
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids, shell) }))
+        // The split button starts one in a pane below it.
+        s.send(AppMessage.ClickedSplit({ id: "t1", group: 0, as: "split" }))
+        s.resolve(
+          StartTerminal,
+          AppMessage.Started({ address: "t6", title: "shell", open: false, parent: "t1" }),
+        )
+        assert.deepStrictEqual(s.model.splits["t1"]?.groups, [
+          { kids: ["t2", "t3", "t4", "t5"], on: "t5" },
+          { kids: ["t6"], on: "t6" },
+        ])
+        assert.isUndefined(s.model.splits["t1"]?.adding)
+        s.send(AppMessage.PickedSplitTab({ id: "t1", address: "t3" }))
+        assert.strictEqual(s.model.splits["t1"]?.groups?.[0]?.on, "t3")
+      }),
+    )
+
     it.effect("leaves the way alone for another child's close, or a split the same way", () =>
       Effect.gen(function* () {
         const s = yield* story(agentRoute("t1"))

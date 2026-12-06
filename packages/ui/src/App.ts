@@ -140,6 +140,7 @@ import {
   whereOf,
   reachOf,
 } from "./domain/fleet.ts"
+import { type Adding, type Group, groupsOf, pickTab, placeShell } from "./domain/splitGroups.ts"
 import { ago } from "./domain/time.ts"
 import {
   type Ask,
@@ -1290,11 +1291,25 @@ export const App = Html.component({
         .run(LoadMachines.make())
     }
 
-    /** A shell beside the agent, in its folder: the server starts it as the agent's child. */
-    const split = (id: string) => {
+    /**
+     * A shell beside the agent, in its folder: the server starts it as the
+     * agent's child. `adding` says which pane it goes to once it is there.
+     */
+    const split = (id: string, adding?: Adding) => {
       const parent = splitHostById(world, id)
       if (!parent || parentOf(parent) !== undefined) return $.set({ ...model, menu: null })
-      return $.set({ ...model, menu: null }).run(
+      // A shell that never came (its start failed) leaves nothing waiting for the next.
+      const kept = model.splits[id]
+      const unasked =
+        kept?.adding === undefined
+          ? model
+          : (() => {
+              const next = { ...kept }
+              delete next.adding
+              return { ...model, splits: { ...model.splits, [id]: next } }
+            })()
+      const base = adding === undefined ? unasked : arrange(model, id, { adding })
+      return $.set({ ...base, menu: null }).run(
         StartTerminal.make({
           cwd: parent.cwd ?? "",
           command: "",
@@ -1316,8 +1331,10 @@ export const App = Html.component({
         tab: number
         pane: number
         expanded: string | null
+        groups: ReadonlyArray<Group>
         orientation: "beside" | "below"
         flipped: { orientation?: "beside" | "below"; shell: string | null }
+        adding: Adding
       }>,
     ): AppModel => ({
       ...base,
@@ -2741,7 +2758,11 @@ export const App = Html.component({
         // A split's shell: the split that turned its terminals waits for this one.
         const known =
           message.parent !== undefined && message.address !== null
-            ? shellStarted(model, message.parent, message.address)
+            ? shellPlaced(
+                shellStarted(model, message.parent, message.address),
+                message.parent,
+                message.address,
+              )
             : model
         const settled = {
           ...known,
@@ -3187,7 +3208,12 @@ export const App = Html.component({
 
       // Splits.
       case "ClickedSplit":
-        return split(message.id)
+        return split(
+          message.id,
+          message.group === undefined
+            ? undefined
+            : { group: message.group, as: message.as ?? "tab" },
+        )
       case "PressedSplit": {
         const place = placeOf(model.route)
         if (place.kind === "agent") return split(place.id)
@@ -3294,8 +3320,14 @@ export const App = Html.component({
         const current = model.splits[message.id]?.size ?? shownDefault(model)
         return $.set(arrange(model, message.id, { size: clampSplit(current + message.by) }))
       }
-      case "PickedSplitTab":
-        return $.set(arrange(model, message.id, { tab: message.tab }))
+      case "PickedSplitTab": {
+        const host = splitHostById(world, message.id)
+        if (!host) return model
+        const kids = childrenOf(world, host.address).map((one) => one.address)
+        const arrangement = model.splits[message.id]
+        const groups = groupsOf(kids, arrangement?.groups, arrangement?.tab)
+        return $.set(arrange(model, message.id, { groups: pickTab(groups, message.address) }))
+      }
       case "PickedPane":
         return $.set(arrange(model, message.id, { pane: message.pane }))
       case "UpdatedDraft":
@@ -4965,6 +4997,26 @@ const shellStarted = (base: AppModel, parent: string, shell: string): AppModel =
       [id]: { ...arrangement, flipped: { ...arrangement.flipped, shell } },
     },
   }
+}
+
+/** A shell asked for as a pane's tab or a pane of its own, put there now that it has an address. */
+const shellPlaced = (base: AppModel, parent: string, shell: string): AppModel => {
+  const host = base.world.terminals.find((one) => one.address === parent)
+  if (!host) return base
+  const id = [idOf(host), host.address.replaceAll("/", "~")].find(
+    (key) => base.splits[key]?.adding !== undefined,
+  )
+  const arrangement = id === undefined ? undefined : base.splits[id]
+  if (id === undefined || arrangement?.adding === undefined) return base
+  const kids = childrenOf(base.world, host.address).map((one) => one.address)
+  const groups = placeShell(
+    groupsOf(kids, arrangement.groups, arrangement.tab),
+    shell,
+    arrangement.adding,
+  )
+  const next = { ...arrangement, groups }
+  delete next.adding
+  return { ...base, splits: { ...base.splits, [id]: next } }
 }
 
 const shownDefault = (model: AppModel): number => {

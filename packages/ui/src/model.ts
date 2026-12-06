@@ -294,6 +294,19 @@ export const AppModel = Schema.Struct({
           shell: Schema.NullOr(Schema.String),
         }),
       ),
+      /**
+       * The children as the person grouped them: each group a pane, its
+       * terminals its tabs, `on` the tab showing. Absent: as groupsOf deals them.
+       */
+      groups: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({ kids: Schema.Array(Schema.String), on: Schema.NullOr(Schema.String) }),
+        ),
+      ),
+      /** Where the shell on its way goes: a tab of that group, or a group of its own after it. */
+      adding: Schema.optionalKey(
+        Schema.Struct({ group: Schema.Number, as: Schema.Literals(["tab", "split"]) }),
+      ),
     }),
   ),
   /** The pane of an agent's page that last held focus, by terminal address: what ⌘⇧Enter expands. */
