@@ -290,7 +290,13 @@ export const AppMessage = UiSchema.TaggedEnum({
     attachments: Schema.Array(Schema.String),
     openAfter: Schema.Boolean,
   },
-  Started: { address: Schema.NullOr(Schema.String), title: Schema.String, open: Schema.Boolean },
+  Started: {
+    address: Schema.NullOr(Schema.String),
+    title: Schema.String,
+    open: Schema.Boolean,
+    /** The terminal it was split from, for a split's shell. */
+    parent: Schema.optionalKey(Schema.String),
+  },
   FailedStart: { reason: Schema.String },
 
   // An agent as a chat of its session.
@@ -337,7 +343,15 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
 
   // Splits: an agent's child terminals beside it.
-  ClickedSplit: { id: Schema.String },
+  /**
+   * A new shell from the agent `id`. From a group of its children (by index):
+   * as a tab of that group, or split off as a group of its own after it.
+   */
+  ClickedSplit: {
+    id: Schema.String,
+    group: Schema.optionalKey(Schema.Number),
+    as: Schema.optionalKey(Schema.Literals(["tab", "split"])),
+  },
   /** A double or right click on an agent's title: rename it in place. */
   StartedRename: { id: Schema.String },
   PressedSplit: {},
@@ -354,7 +368,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   DraggedSplit: { x: Schema.Number, y: Schema.Number },
   EndedDrag: {},
   NudgedSplit: { id: Schema.String, by: Schema.Number },
-  PickedSplitTab: { id: Schema.String, tab: Schema.Number },
+  /** A child's tab picked, by its terminal's address. */
+  PickedSplitTab: { id: Schema.String, address: Schema.String },
   /** On a phone one pane shows at a time: 0 is the agent, then its children. */
   PickedPane: { id: Schema.String, pane: Schema.Number },
   /** The children of an agent's page put beside it or below it. */

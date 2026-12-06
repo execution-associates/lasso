@@ -283,6 +283,30 @@ export const AppModel = Schema.Struct({
       expanded: Schema.NullOr(Schema.String),
       /** Where the children sit, as the person last chose: beside the agent or below it. Absent: by the width. */
       orientation: Schema.optionalKey(Schema.Literals(["beside", "below"])),
+      /**
+       * A split that turned the children the other way, kept until the shell it
+       * started goes: the way they sat before it (absent: by the width), and
+       * that shell's address once the server names it. Its going turns them back.
+       */
+      flipped: Schema.optionalKey(
+        Schema.Struct({
+          orientation: Schema.optionalKey(Schema.Literals(["beside", "below"])),
+          shell: Schema.NullOr(Schema.String),
+        }),
+      ),
+      /**
+       * The children as the person grouped them: each group a pane, its
+       * terminals its tabs, `on` the tab showing. Absent: as groupsOf deals them.
+       */
+      groups: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({ kids: Schema.Array(Schema.String), on: Schema.NullOr(Schema.String) }),
+        ),
+      ),
+      /** Where the shell on its way goes: a tab of that group, or a group of its own after it. */
+      adding: Schema.optionalKey(
+        Schema.Struct({ group: Schema.Number, as: Schema.Literals(["tab", "split"]) }),
+      ),
     }),
   ),
   /** The pane of an agent's page that last held focus, by terminal address: what ⌘⇧Enter expands. */

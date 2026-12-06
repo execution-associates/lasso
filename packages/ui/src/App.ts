@@ -140,6 +140,7 @@ import {
   whereOf,
   reachOf,
 } from "./domain/fleet.ts"
+import { type Adding, type Group, groupsOf, pickTab, placeShell } from "./domain/splitGroups.ts"
 import { ago } from "./domain/time.ts"
 import {
   type Ask,
@@ -774,6 +775,19 @@ const menuItemsOf = (
       items: terminal ? [{ id: "close", label: endLabel(terminal), danger: true }] : [],
     }
   }
+  if (kind === "pane-tab") {
+    // A child's tab, right-clicked: its address after the colon.
+    const child = model.world.terminals.find((one) => one.address === id)
+    return {
+      label: child ? titleOf(child) : id,
+      items: child
+        ? [
+            { id: "rename", label: "Rename…", danger: false },
+            { id: "close", label: `Close ${titleOf(child)}`, danger: true, apart: true },
+          ]
+        : [],
+    }
+  }
   if (kind === "split") {
     // The Split button's right click: which way the new shell goes.
     return {
@@ -1290,11 +1304,25 @@ export const App = Html.component({
         .run(LoadMachines.make())
     }
 
-    /** A shell beside the agent, in its folder: the server starts it as the agent's child. */
-    const split = (id: string) => {
+    /**
+     * A shell beside the agent, in its folder: the server starts it as the
+     * agent's child. `adding` says which pane it goes to once it is there.
+     */
+    const split = (id: string, adding?: Adding) => {
       const parent = splitHostById(world, id)
       if (!parent || parentOf(parent) !== undefined) return $.set({ ...model, menu: null })
-      return $.set({ ...model, menu: null }).run(
+      // A shell that never came (its start failed) leaves nothing waiting for the next.
+      const kept = model.splits[id]
+      const unasked =
+        kept?.adding === undefined
+          ? model
+          : (() => {
+              const next = { ...kept }
+              delete next.adding
+              return { ...model, splits: { ...model.splits, [id]: next } }
+            })()
+      const base = adding === undefined ? unasked : arrange(model, id, { adding })
+      return $.set({ ...base, menu: null }).run(
         StartTerminal.make({
           cwd: parent.cwd ?? "",
           command: "",
@@ -1307,6 +1335,24 @@ export const App = Html.component({
       )
     }
 
+    /** A child terminal closed from its pane (its ×, or its tab's right click), held for its Undo. */
+    const closeChild = (address: string) => {
+      const child = world.terminals.find((t) => t.address === address)
+      if (!child) return $.set({ ...model, menu: null })
+      const parent = world.terminals.find((t) => t.address === parentOf(child))
+      // Closing the expanded child brings the split back.
+      const restored =
+        parent && model.splits[idOf(parent)]?.expanded === child.address
+          ? arrange(model, idOf(parent), { expanded: null })
+          : model
+      // Closing the shell a split started undoes the way that split turned the others.
+      return hold(
+        unflip(restored, child.address),
+        [{ kind: "close", terminal: child.address, title: titleOf(child) }],
+        `Closed ${titleOf(child)}.`,
+      )
+    }
+
     /** The model with one agent's split arrangement changed. */
     const arrange = (
       base: AppModel,
@@ -1316,7 +1362,10 @@ export const App = Html.component({
         tab: number
         pane: number
         expanded: string | null
+        groups: ReadonlyArray<Group>
         orientation: "beside" | "below"
+        flipped: { orientation?: "beside" | "below"; shell: string | null }
+        adding: Adding
       }>,
     ): AppModel => ({
       ...base,
@@ -1611,9 +1660,20 @@ export const App = Html.component({
         const kind = raw === "agentf" || raw === "botf" ? raw.slice(0, -1) : raw
         // A shell split from the terminal `host` (an agent's id, or a bot's terminal's), this way.
         const splitTo = (host: string, orientation: "beside" | "below") => {
-          const next = arrange(model, host, { orientation })
           const parent = splitHostById(world, host)
-          if (!parent || parentOf(parent) !== undefined) return $.set(next)
+          if (!parent || parentOf(parent) !== undefined)
+            return $.set(arrange(model, host, { orientation }))
+          // Turned the other way, the split remembers how they sat: closing its
+          // shell turns them back (see unflip).
+          const was = model.splits[host]?.orientation
+          const shown = was ?? (model.atLeast1024 ? "beside" : "below")
+          const next =
+            shown === orientation
+              ? arrange(model, host, { orientation })
+              : arrange(model, host, {
+                  orientation,
+                  flipped: { ...(was === undefined ? {} : { orientation: was }), shell: null },
+                })
           return $.set(next).run(
             StartTerminal.make({
               cwd: parent.cwd ?? "",
@@ -1691,6 +1751,17 @@ export const App = Html.component({
         }
         if (kind === "park") return message.id === "close" ? close(id, false) : $.set(model)
         if (kind === "split") return splitTo(id, message.id === "beside" ? "beside" : "below")
+        if (kind === "pane-tab") {
+          const child = world.terminals.find((one) => one.address === id)
+          if (message.id === "close") return closeChild(id)
+          if (message.id === "rename" && child)
+            return $.set({
+              ...model,
+              menu: null,
+              renaming: { id: `child:${id}`, draft: titleOf(child) },
+            })
+          return $.set({ ...model, menu: null })
+        }
         if (kind === "thread") {
           const thread = world.threads.find((one) => one.id === id)
           if (!thread) return $.set(model)
@@ -1792,7 +1863,7 @@ export const App = Html.component({
           )
         if (renaming.id.startsWith("parked:"))
           return closed.run(NameParked.make({ id: Number(renaming.id.slice("parked:".length)) }))
-        const terminal = agentById(world, renaming.id)
+        const terminal = renameTarget(world, renaming.id)
         return terminal ? closed.run(NameTerminal.make({ terminal: terminal.address })) : closed
       }
       case "SubmittedRename": {
@@ -1813,7 +1884,7 @@ export const App = Html.component({
             RenameParked.make({ id: Number(renaming.id.slice("parked:".length)), title }),
           )
         }
-        const terminal = renaming ? agentById(world, renaming.id) : undefined
+        const terminal = renaming ? renameTarget(world, renaming.id) : undefined
         if (!renaming || !terminal) return $.set({ ...model, renaming: null })
         return $.set({ ...model, renaming: null }).run(
           RenameTerminal.make({ terminal: terminal.address, title: renaming.draft.trim() }),
@@ -1901,8 +1972,15 @@ export const App = Html.component({
       // The server, read.
       case "ChangedFleet": {
         const fleet = message.fleet
+        // A split's shell that exited on its own undoes its split as closing it does.
+        const unflipped = (fleet.connected ? world.terminals : [])
+          .filter(
+            (one) =>
+              one.live && !fleet.terminals.some((now) => now.live && now.address === one.address),
+          )
+          .reduce((base, gone) => unflip(base, gone.address), model)
         const next: AppModel = {
-          ...model,
+          ...unflipped,
           world: {
             ...world,
             connected: fleet.connected,
@@ -2719,8 +2797,17 @@ export const App = Html.component({
         // What was made opens at once, as a history entry; a notice over it
         // would only repeat what is on screen. One that does not open says so.
         const going = !stay && message.address !== null && (picks !== null || message.open)
+        // A split's shell: the split that turned its terminals waits for this one.
+        const known =
+          message.parent !== undefined && message.address !== null
+            ? shellPlaced(
+                shellStarted(model, message.parent, message.address),
+                message.parent,
+                message.address,
+              )
+            : model
         const settled = {
-          ...model,
+          ...known,
           creator: stay
             ? {
                 ...model.creator,
@@ -3163,7 +3250,12 @@ export const App = Html.component({
 
       // Splits.
       case "ClickedSplit":
-        return split(message.id)
+        return split(
+          message.id,
+          message.group === undefined
+            ? undefined
+            : { group: message.group, as: message.as ?? "tab" },
+        )
       case "PressedSplit": {
         const place = placeOf(model.route)
         if (place.kind === "agent") return split(place.id)
@@ -3174,21 +3266,8 @@ export const App = Html.component({
             : undefined
         return terminal ? split(idOf(terminal)) : model
       }
-      case "ClosedChild": {
-        const child = world.terminals.find((t) => t.address === message.address)
-        if (!child) return model
-        const parent = world.terminals.find((t) => t.address === parentOf(child))
-        // Closing the expanded child brings the split back.
-        const restored =
-          parent && model.splits[idOf(parent)]?.expanded === child.address
-            ? arrange(model, idOf(parent), { expanded: null })
-            : model
-        return hold(
-          restored,
-          [{ kind: "close", terminal: child.address, title: titleOf(child) }],
-          `Closed ${titleOf(child)}.`,
-        )
-      }
+      case "ClosedChild":
+        return closeChild(message.address)
       case "ToggledPaneExpand": {
         const current = model.splits[message.id]?.expanded ?? null
         return $.set(
@@ -3200,7 +3279,10 @@ export const App = Html.component({
       case "RestoredSplit":
         return $.set(arrange(model, message.id, { expanded: null }))
       case "FlippedSplit":
-        return $.set(arrange(model, message.id, { orientation: message.orientation }))
+        // Chosen outright: no split's shell turns it back any more.
+        return $.set(
+          forgetFlip(arrange(model, message.id, { orientation: message.orientation }), message.id),
+        )
       case "FocusedPane":
         return model.focusedPane === message.address
           ? model
@@ -3266,8 +3348,14 @@ export const App = Html.component({
         const current = model.splits[message.id]?.size ?? shownDefault(model)
         return $.set(arrange(model, message.id, { size: clampSplit(current + message.by) }))
       }
-      case "PickedSplitTab":
-        return $.set(arrange(model, message.id, { tab: message.tab }))
+      case "PickedSplitTab": {
+        const host = splitHostById(world, message.id)
+        if (!host) return model
+        const kids = childrenOf(world, host.address).map((one) => one.address)
+        const arrangement = model.splits[message.id]
+        const groups = groupsOf(kids, arrangement?.groups, arrangement?.tab)
+        return $.set(arrange(model, message.id, { groups: pickTab(groups, message.address) }))
+      }
       case "PickedPane":
         return $.set(arrange(model, message.id, { pane: message.pane }))
       case "UpdatedDraft":
@@ -4343,7 +4431,7 @@ export const App = Html.component({
               )
               return parked ? parkedTerminal(parked) : undefined
             })()
-          : agentById(world, model.renaming.id)
+          : renameTarget(world, model.renaming.id)
     // A thread renamed from Now's row menu: the same dialog, named by its title.
     const renamingThread = model.renaming?.id.startsWith("thread:")
       ? world.threads.find((one) => `thread:${one.id}` === model.renaming?.id)
@@ -4893,6 +4981,78 @@ export const App = Html.component({
 })
 
 /** The split size an agent shows before it is moved: the same rule the view draws by (Splits.ts). */
+/**
+ * The split whose shell `shell` turned its terminals the other way, back the
+ * way they sat before, with its record gone. Unchanged when no split waits on it.
+ */
+const unflip = (base: AppModel, shell: string): AppModel => {
+  const entry = Object.entries(base.splits).find(([, one]) => one.flipped?.shell === shell)
+  if (!entry) return base
+  const [id, arrangement] = entry
+  const back = { ...arrangement }
+  delete back.flipped
+  delete back.orientation
+  const was = arrangement.flipped?.orientation
+  return {
+    ...base,
+    splits: { ...base.splits, [id]: was === undefined ? back : { ...back, orientation: was } },
+  }
+}
+
+/** The split's record of a turn, dropped: nothing turns it back. */
+const forgetFlip = (base: AppModel, id: string): AppModel => {
+  const arrangement = base.splits[id]
+  if (arrangement?.flipped === undefined) return base
+  const kept = { ...arrangement }
+  delete kept.flipped
+  return { ...base, splits: { ...base.splits, [id]: kept } }
+}
+
+/** A split that turned its terminals, told the address of the shell it started from `parent`. */
+const shellStarted = (base: AppModel, parent: string, shell: string): AppModel => {
+  const host = base.world.terminals.find((one) => one.address === parent)
+  if (!host) return base
+  // Keyed as splitHostById finds it: by its id, or by its address.
+  const id = [idOf(host), host.address.replaceAll("/", "~")].find(
+    (key) => base.splits[key]?.flipped?.shell === null,
+  )
+  const arrangement = id === undefined ? undefined : base.splits[id]
+  if (id === undefined || arrangement?.flipped === undefined) return base
+  return {
+    ...base,
+    splits: {
+      ...base.splits,
+      [id]: { ...arrangement, flipped: { ...arrangement.flipped, shell } },
+    },
+  }
+}
+
+/** A shell asked for as a pane's tab or a pane of its own, put there now that it has an address. */
+const shellPlaced = (base: AppModel, parent: string, shell: string): AppModel => {
+  const host = base.world.terminals.find((one) => one.address === parent)
+  if (!host) return base
+  const id = [idOf(host), host.address.replaceAll("/", "~")].find(
+    (key) => base.splits[key]?.adding !== undefined,
+  )
+  const arrangement = id === undefined ? undefined : base.splits[id]
+  if (id === undefined || arrangement?.adding === undefined) return base
+  const kids = childrenOf(base.world, host.address).map((one) => one.address)
+  const groups = placeShell(
+    groupsOf(kids, arrangement.groups, arrangement.tab),
+    shell,
+    arrangement.adding,
+  )
+  const next = { ...arrangement, groups }
+  delete next.adding
+  return { ...base, splits: { ...base.splits, [id]: next } }
+}
+
+/** What a rename names: an agent by its id, or a child terminal (`child:` and its address). */
+const renameTarget = (world: AppModel["world"], id: string): Terminal | undefined =>
+  id.startsWith("child:")
+    ? world.terminals.find((one) => one.live && one.address === id.slice("child:".length))
+    : agentById(world, id)
+
 const shownDefault = (model: AppModel): number => {
   const place = placeOf(model.route)
   const beside =
