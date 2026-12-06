@@ -14,10 +14,10 @@ import EmblaCarousel from "embla-carousel"
 import { WheelGesturesPlugin } from "embla-carousel-wheel-gestures"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { agentAsks } from "../domain/agentAsks.ts"
-import { agentById, inboxAskers, waiting } from "../domain/fleet.ts"
+import { agentById, waiting } from "../domain/fleet.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel, inboxFilterOf, shownWorld } from "../model.ts"
+import { type AppModel, shownWorld } from "../model.ts"
 import { placeOf } from "../routes.ts"
 import { CardStrip, waitingKey } from "../now/Cards.ts"
 import { buttonClass } from "../ui/Button.ts"
@@ -175,7 +175,6 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
               .children(`${at + 1} of ${count}`),
           dialog.close(h.button.class("inbox-close", buttonClass("quiet"))).children("Close"),
         ),
-      InboxFilters(h, model),
       count === 0 && loading
         ? h.div
             .class("inbox-loading px-4 py-8")
@@ -252,52 +251,4 @@ export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
           ),
     ],
   })
-}
-
-/**
- * A row of chips under the Inbox's head: each bot or agent that asked, a
- * press showing only theirs (pressed again, everything). Nothing when the asks
- * come from one asker at most.
- */
-const InboxFilters = (h: Html.H<AppMessage>, model: AppModel) => {
-  const askers = inboxAskers({ ...model.world, filter: null })
-  const filter = inboxFilterOf(model)
-  if (askers.length < 2 && filter === null) return false
-  const chip = (text: string, on: boolean, message: AppMessage, hook: string, title: string) =>
-    h.button
-      .key(`${hook}:${text}`)
-      .class(
-        hook,
-        "cursor-pointer border px-1 font-mono text-11 whitespace-nowrap",
-        on ? "border-accent bg-accent text-surface" : "border-faint text-muted hover:text-accent",
-      )
-      .attr("type", "button")
-      .attr("aria-pressed", on ? "true" : "false")
-      .attr("title", title)
-      .on("click", message)
-      .children(text)
-  return h.div
-    .class(
-      "inbox-filters flex flex-none flex-wrap items-center gap-1 border-b border-line px-4 py-1",
-    )
-    .attr("role", "toolbar")
-    .attr("aria-label", "Filter the Inbox")
-    .children(
-      chip(
-        "all",
-        filter === null,
-        AppMessage.FilteredInbox({ asker: null }),
-        "inbox-filter-all",
-        "Show everything",
-      ),
-      ...askers.map((asker) =>
-        chip(
-          asker,
-          filter?.asker === asker,
-          AppMessage.FilteredInbox({ asker }),
-          "inbox-filter-asker",
-          `Only what ${asker} asks`,
-        ),
-      ),
-    )
 }

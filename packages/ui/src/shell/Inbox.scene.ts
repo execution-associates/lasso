@@ -167,7 +167,7 @@ describe("the Inbox", () => {
   )
 
   it.effect(
-    "an agent's ask shows who asked (linked to the agent); an asker's chip filters the Inbox; it answers and dismisses through lasso's own asks",
+    "an agent's ask shows who asked (linked to the agent); no chips filter it; it answers and dismisses through lasso's own asks",
     () =>
       Effect.gen(function* () {
         const agentAsk = (id: string, seconds: number, title: string) =>
@@ -210,16 +210,12 @@ describe("the Inbox", () => {
         s.expect(
           HtmlLocator.role("button", { name: /Open the thread for Sweep old agents/ }),
         ).toBeAbsent()
-        // An asker chip keeps that agent's, and "all" shows everything again.
-        s.click(button("Sweep old agents"))
-        s.expect(Locator.text("1 of 1")).toExist()
-        s.expect(HtmlLocator.role("heading", { name: "Archive aask_one?" })).toExist()
-        s.click(button("all"))
-        s.expect(Locator.text("1 of 3")).toExist()
-        s.click(button("Docs agent"))
-        s.expect(Locator.text("1 of 1")).toExist()
+        // Every ask shows, with no chips to filter them.
+        s.expect(Locator.text("2 of 3")).toExist()
+        s.expect(button("all")).toBeAbsent()
+        s.expect(button("Docs agent")).toBeAbsent()
+        s.click(button("Next"))
         s.expect(HtmlLocator.role("heading", { name: "Archive aask_two?" })).toExist()
-        s.expectMount(InboxCarousel({ index: 0 }))
         s.click(button(/Archive it/)).expectHas(AnswerAsk)
         s.resolve(
           AnswerAsk,
@@ -227,9 +223,8 @@ describe("the Inbox", () => {
             ask: { ...agentAsk("aask_two", 20, "Docs agent"), state: "answered" },
           }),
         )
-        // Answered, it leaves; that agent's last, the filter lifts on the rest.
-        s.expect(Locator.text("1 of 2")).toExist()
-        s.expect(button("all")).toHaveAttribute("aria-pressed", "true")
+        // Answered, it leaves the rest.
+        s.expect(Locator.text("2 of 2")).toExist()
       }),
   )
 
