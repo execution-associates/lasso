@@ -37,12 +37,14 @@ fi
 mkdir -p "$dest"
 install -m 755 dist/lasso "$dest/lasso.new"
 mv "$dest/lasso.new" "$dest/lasso"
+# On the PATH, as install.sh links it.
+mkdir -p "$HOME/.local/bin"
+ln -sf "$dest/lasso" "$HOME/.local/bin/lasso"
 # The relay a bot's .mcp.json runs; lasso finds it beside its binary.
 install -m 755 dist/lasso-chat-relay "$dest/lasso-chat-relay.new"
 mv "$dest/lasso-chat-relay.new" "$dest/lasso-chat-relay"
 # The command an agent's Monitor waits on its ask with (agent-asks.ts), on agents' PATH.
 install -m 755 scripts/lasso-ask-wait "$dest/lasso-ask-wait"
-mkdir -p "$HOME/.local/bin"
 ln -sf "$dest/lasso-ask-wait" "$HOME/.local/bin/lasso-ask-wait"
 # The command an agent or bot on any harness asks the person with.
 install -m 755 scripts/lasso-ask "$dest/lasso-ask"
