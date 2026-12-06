@@ -7,6 +7,7 @@
 import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Tooltip } from "@effect/ui-kit"
+import { Glass } from "./Glass.ts"
 
 export type TooltipParts = Parameters<Parameters<typeof Tooltip>[1]["view"]>[0]
 
@@ -55,7 +56,7 @@ export const Tip = <Msg>(h: Html.H<Msg>, options: TipOptions<Msg>) =>
             .children(
               tooltip
                 .popup(h.div.class(tipPopupClass, options.popupClass ?? false))
-                .children(options.content),
+                .children(Glass(h, "chip"), options.content),
             ),
         ),
   })

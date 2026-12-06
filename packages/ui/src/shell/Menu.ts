@@ -7,6 +7,7 @@ import type { Html } from "@effect/ui/html"
 import { Menu } from "@effect/ui-kit"
 import { Schema } from "effect"
 import { Icon, type IconName } from "../icons.ts"
+import { Glass } from "../ui/Glass.ts"
 
 /** An item's icon before its label (one of icons.ts). */
 const MenuIcon = Schema.Literals([
@@ -137,6 +138,7 @@ export const RowMenu = <Msg>(h: Html.H<Msg>, options: RowMenuOptions<Msg>) => {
           )
           .attr("aria-label", label)
           .children(
+            Glass(h),
             runs(items).map((run) => {
               const draw = (item: MenuItem) => {
                 const radio = item.checked !== undefined

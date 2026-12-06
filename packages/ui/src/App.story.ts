@@ -1506,6 +1506,21 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("liquid glass is on until switched off, for every theme", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      assert.notStrictEqual(s.model.appearance.glass, false)
+      s.send(AppMessage.ToggledGlass())
+      assert.strictEqual(s.model.appearance.glass, false)
+      for (const _ of s.pending.filter((one) => one.command.name === RenderTexture.name))
+        s.resolve(RenderTexture, Component.noop)
+      s.send(AppMessage.ToggledGlass())
+      assert.strictEqual(s.model.appearance.glass, true)
+      for (const _ of s.pending.filter((one) => one.command.name === RenderTexture.name))
+        s.resolve(RenderTexture, Component.noop)
+    }),
+  )
+
   it.effect("answers a bot's ask and keeps it hidden until chat says what became of it", () =>
     Effect.gen(function* () {
       const s = yield* story()
