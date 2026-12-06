@@ -441,12 +441,12 @@ const fileFor = (model: AppModel, page: string, path: string, line: number | nul
 })
 
 /** Where a waiting thing is answered: its agent, its bot's chat, or the bot that is down. */
-const waitingRoute = (one: Waiting): AppRoute =>
+const waitingRoute = (one: Waiting, world: World): AppRoute =>
   one.kind === "agent"
     ? agentRoute(idOf(one.terminal))
     : one.kind === "bot"
       ? botRoute(one.bot.name)
-      : askRoute(one.ask)
+      : askRoute(one.ask, world.threads)
 
 /** Every agent, bot and section the palette can reach, and its actions. */
 export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
@@ -1618,7 +1618,7 @@ export const App = Html.component({
             return $.set(closed).run(go(settingsRoute(rest as SettingsSection)))
           case "ask": {
             const ask = world.asks.find((one) => one.id === rest)
-            return ask ? land(askRoute(ask)) : $.set(closed)
+            return ask ? land(askRoute(ask, world.threads)) : $.set(closed)
           }
           case "thread": {
             const thread = world.threads.find((one) => one.id === rest)
@@ -1648,7 +1648,7 @@ export const App = Html.component({
               : place.kind === "bot" && place.thread === one.ask.thread_id,
         )
         const next = all[(at + 1) % all.length]!
-        return $.run(go(waitingRoute(next)))
+        return $.run(go(waitingRoute(next, shownWorld(model))))
       }
       case "OpenedMenu":
         return $.set({
@@ -2269,7 +2269,7 @@ export const App = Html.component({
       case "PressedOpenFocused": {
         const one = waiting(shownWorld(model))[model.focusCard]
         if (!one) return model
-        return $.run(go(waitingRoute(one)))
+        return $.run(go(waitingRoute(one, shownWorld(model))))
       }
       case "OpenedHelp":
         return $.set({

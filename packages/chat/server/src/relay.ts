@@ -25,6 +25,7 @@ import {
   BotTools,
   CreateJobRequest,
   decode,
+  decodeExplained,
   JobDeleteRequest,
   JobUpdateRequest,
   PermissionRequest,
@@ -542,10 +543,14 @@ export function createRelay(store: Store, options: RelayOptions = {}): Relay {
         if (typeof name !== "string" || !Object.hasOwn(BotTools, name)) {
           return toolText(`Unknown tool: ${String(name).slice(0, 80)}`, true)
         }
-        const input = decode(BotTools[name as BotToolName].input, params.arguments ?? {})
-        if (input === undefined) {
-          return toolText(`The arguments do not fit ${name}'s input schema.`, true)
+        const decoded = decodeExplained(BotTools[name as BotToolName].input, params.arguments ?? {})
+        if (!decoded.ok) {
+          return toolText(
+            `The arguments do not fit ${name}'s input schema: ${decoded.reason}`,
+            true,
+          )
         }
+        const input = decoded.value
         try {
           return toolText(JSON.stringify(await callTool(s, name as BotToolName, input)))
         } catch (err) {

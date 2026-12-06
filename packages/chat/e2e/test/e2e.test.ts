@@ -97,6 +97,13 @@ describe("the channel, end to end", () => {
     const jobCreate = tools.find((t) => t.name === "job_create")
     expect(JSON.stringify(jobCreate?.inputSchema)).toContain("Required: there is no default")
     expect(tools.find((t) => t.name === "job_list")?.inputSchema.type).toBe("object")
+    // What the server checks, the bot is shown: an option id's pattern, the ask's thread.
+    const askSchema = tools.find((t) => t.name === "ask")?.inputSchema as any
+    expect(askSchema.properties.options.items.properties.id.pattern).toBe(
+      "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+    )
+    expect(askSchema.properties.dedupe_key.pattern).toBeString()
+    expect(Object.keys(askSchema.properties)).toContain("thread_id")
     // Every tool stays loaded: a deferred reply tool is a bot that answers its terminal.
     for (const t of tools) expect(t["_meta"]).toEqual({ "anthropic/alwaysLoad": true })
   })
@@ -325,6 +332,13 @@ describe("the channel, end to end", () => {
     // Arguments that do not fit a tool's schema never reach the server.
     const bad = await c.tool("reply", { thread_id: thread, text: "no key" })
     expect(bad.isError).toBe(true)
+    // The refusal names what to fix.
+    const badOption = await c.tool("ask", {
+      question: "Which?",
+      options: [{ id: "post it", label: "Post it" }],
+    })
+    expect(badOption.isError).toBe(true)
+    expect(badOption.text).toContain("options")
     const unknown = await c.tool("end_the_world", {})
     expect(unknown.isError).toBe(true)
   })

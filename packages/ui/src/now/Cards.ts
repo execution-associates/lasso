@@ -15,7 +15,7 @@ import { elapsed } from "../domain/time.ts"
 import { enterKeyHint, sends } from "../domain/sendKey.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
-import { agentRoute, askRoute, botRoute, href, threadRoute } from "../routes.ts"
+import { agentRoute, askRoute, botRoute, href } from "../routes.ts"
 import { Mark } from "../ui.ts"
 import { machineOfAddress } from "../terminal/clipboard.ts"
 import { Icon } from "../icons.ts"
@@ -409,15 +409,13 @@ export const AskCard = (
     : thread && thread.kind !== "main"
       ? thread.title
       : "Chat"
-  const link = agent
-    ? agent.page
-      ? agent.page
-      : null
-    : href(thread && thread.kind !== "main" ? threadRoute(ask.bot, thread.id) : askRoute(ask))
+  const link = agent ? (agent.page ? agent.page : null) : href(askRoute(ask, model.world.threads))
   return CardShell(
     h,
     index,
-    linked && (!agent || agent.page) ? AppMessage.ClickedGo({ route: askRoute(ask) }) : null,
+    linked && (!agent || agent.page)
+      ? AppMessage.ClickedGo({ route: askRoute(ask, model.world.threads) })
+      : null,
   )
     .key(ask.id)
     .class(cardClass(focused, !linked), "focus:outline-none")

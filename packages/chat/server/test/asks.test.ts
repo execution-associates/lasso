@@ -230,3 +230,67 @@ describe("an option that opens a link", () => {
     }
   })
 })
+
+describe("an ask in a named thread", () => {
+  test("the card goes to the thread the bot names, and the resolve note follows it", async () => {
+    const main = await w.mainThread(w.annToken, "jess")
+    const posts = (
+      await h.call(w.annToken, "POST", "/v1/threads", { bot: "jess", title: "Daily posts" })
+    ).json.thread.id
+    const made = await ask({ thread_id: posts, dedupe_key: "post-today" })
+    expect(made.status).toBe(200)
+    const [one] = await openAsks()
+    expect(one.thread_id).toBe(posts)
+
+    // Asked again under the key without a thread, it stays where it is.
+    await ask({ dedupe_key: "post-today", question: "Post B instead?" })
+    expect((await openAsks())[0].thread_id).toBe(posts)
+    // Named elsewhere, it moves.
+    await ask({ dedupe_key: "post-today", thread_id: main })
+    expect((await openAsks())[0].thread_id).toBe(main)
+    await ask({ dedupe_key: "post-today", thread_id: posts })
+
+    await answer(one.id, { choice: "send" })
+    await h.call(w.jess.token, "POST", "/bot/v1/ask_resolve", { ask_id: one.id, note: "Posted." })
+    const read = await h.call(w.annToken, "GET", `/v1/threads/${posts}/messages`)
+    expect(read.json.messages.map((m: any) => [m.text, m.ask_id])).toContainEqual([
+      "Posted.",
+      one.id,
+    ])
+    // With no thread, an ask goes to the main thread, as before.
+    const plainMade = await ask()
+    expect(plainMade.status).toBe(200)
+    const plain = plainMade.json.ask_id
+    const row = h.store.db
+      .query<{ thread_id: string }, [string]>("SELECT thread_id FROM chat_asks WHERE id = ?")
+      .get(plain)
+    expect(row?.thread_id).toBe(main)
+  })
+
+  test("a thread that is not the addressee's, or not the bot's, is refused", async () => {
+    const bobs = (await h.call(w.bobToken, "POST", "/v1/threads", { bot: "jess" })).json.thread.id
+    expect((await ask({ thread_id: bobs })).status).toBe(400)
+    const others = (await h.call(w.bobToken, "POST", "/v1/threads", { bot: "other" })).json.thread
+      .id
+    expect((await ask({ thread_id: others })).status).toBe(404)
+    expect((await ask({ thread_id: "t_nope" })).status).toBe(404)
+    expect(await openAsks()).toHaveLength(0)
+  })
+})
+
+describe("option ids", () => {
+  test("capitals are an id, and a bad id is refused naming the field", async () => {
+    const made = await ask({
+      options: [
+        { id: "A", label: "A: three things" },
+        { id: "B", label: "B: adoption" },
+      ],
+    })
+    expect(made.status).toBe(200)
+    const [one] = await openAsks()
+    const answered = await answer(one.id, { choice: "B" })
+    expect(answered.json.ask.answer.choice).toBe("B")
+    const refused = await ask({ options: [{ id: "post it", label: "Post it" }] })
+    expect(refused.status).toBe(400)
+  })
+})
