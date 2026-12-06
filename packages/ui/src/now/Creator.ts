@@ -80,6 +80,36 @@ export const LoadBranches = Command.make(
     }),
 )
 
+const BranchStatus = Schema.Struct({
+  branch: Schema.NullOr(Schema.String),
+  upstream: Schema.NullOr(Schema.String),
+  behind: Schema.Number,
+  ahead: Schema.Number,
+})
+
+/**
+ * Where the local branch a new agent starts from stands against its upstream
+ * (the server fetches it first): `base` empty is the branch the repository is on.
+ */
+export const LoadBranchStatus = Command.make(
+  "creator/LoadBranchStatus",
+  { args: { project: Schema.String, base: Schema.String } },
+  ({ project, base }) =>
+    Effect.promise(async () => {
+      const answer = await request(
+        "GET",
+        `/api/projects/branch-status?project=${encodeURIComponent(project)}${base === "" ? "" : `&base=${encodeURIComponent(base)}`}`,
+      )
+      if (!answer.ok) return Component.noop
+      try {
+        const status = Schema.decodeUnknownSync(BranchStatus)(answer.body)
+        return CreatorMessage.LoadedBranchStatus({ project, base, ...status })
+      } catch {
+        return Component.noop
+      }
+    }),
+)
+
 const BrowsersAnswer = Schema.Struct({
   browsers: Schema.Array(
     Schema.Struct({
@@ -264,6 +294,12 @@ const CreatorModel = Schema.Struct({
   /** The picked project's branches, newest first, and the one it is on. */
   branches: Schema.Array(Schema.String),
   current: Schema.String,
+  /** The start's local branch against its upstream, for the project and base it was asked for. */
+  status: Schema.NullOr(
+    Schema.Struct({ project: Schema.String, base: Schema.String, ...BranchStatus.fields }),
+  ),
+  /** Create was pressed with that branch behind: it waits for Update first or Create anyway. */
+  asking: Schema.Boolean,
   /**
    * The browsers granted to agents and lasso's default for them. Not a field:
    * every agent gets them all and is told one by name; the default rides along
@@ -378,6 +414,9 @@ export const CreatorMessage = UiSchema.TaggedEnum({
     current: Schema.String,
     branches: Schema.Array(Schema.String),
   },
+  LoadedBranchStatus: { project: Schema.String, base: Schema.String, ...BranchStatus.fields },
+  /** The answer to a behind branch: bring it up to its upstream first, or start from it as it is. */
+  ChoseUpdate: { update: Schema.Boolean },
 })
 
 export const CreatorEvents = UiSchema.TaggedEnum({
@@ -425,6 +464,8 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     attachments: Schema.Array(Schema.String),
     /** Go to it once it starts; off keeps the dialog open for the next one, with a notice to open this. */
     openAfter: Schema.Boolean,
+    /** Fast-forward the local branch it starts from to its upstream first. */
+    updateBase: Schema.Boolean,
   },
 })
 
@@ -543,6 +584,7 @@ const TerminalTab = Html.ref("Creator.terminal", "button")
 const Picker = Html.ref("Creator.project", "input")
 const GitTab = Html.ref("Creator.git", "button")
 const ScratchTab = Html.ref("Creator.scratch", "button")
+const UpdateButton = Html.ref("Creator.update", "button")
 
 const choicesOf = (projects: ReadonlyArray<Project>, filter: string) =>
   projects
@@ -576,6 +618,30 @@ const withProject = (model: CreatorModel, path: string) => ({
   base: model.projectDefaults[path]?.base ?? "",
   prefix: model.projectDefaults[path]?.prefix ?? "",
 })
+
+/** The base whose branch status matters: a worktree's, or empty for the branch the repository is on. */
+const statusBase = (model: Pick<CreatorModel, "worktree" | "base">) =>
+  model.worktree ? model.base.trim() : ""
+
+/** Asks where the start's local branch stands, for the project and base given. */
+const loadStatus = (model: Pick<CreatorModel, "worktree" | "base">, project: string) =>
+  LoadBranchStatus.make({ project, base: statusBase(model) })
+
+/** The branch status for what is picked now; null while it loads, or when it is for another pick. */
+const statusNow = (model: CreatorModel) =>
+  model.status !== null &&
+  model.status.project === model.project &&
+  model.status.base === statusBase(model) &&
+  model.status.branch !== null &&
+  model.status.upstream !== null
+    ? model.status
+    : null
+
+/** Behind its upstream and nothing of its own: a fast-forward would bring it up to date. */
+const behindOnly = (model: CreatorModel) => {
+  const status = statusNow(model)
+  return status !== null && status.behind > 0 && status.ahead === 0 ? status : null
+}
 
 /** The choice in the head: a Git agent, a scratch agent or a terminal. */
 const KindToggle = ToggleGroup
@@ -627,6 +693,53 @@ const changesOf = (
     ...(git && has("prefix") ? { prefix: empty(model.prefix.trim()) } : {}),
   }
   return Object.keys(out).length === 0 ? null : (out as client.AgentDefaultsChange)
+}
+
+/** A Git or scratch agent's Create, as the dialog stands: `updateBase` fast-forwards its base first. */
+const agentCreated = (
+  model: CreatorModel,
+  props: typeof CreatorProps.Type,
+  updateBase: boolean,
+) => {
+  const { kind, projects, opened } = props
+  const title = promptTitle(model.prompt) || "Untitled agent"
+  const name = generateName(title, suffixOf(opened)) || `agent-${suffixOf(opened)}`
+  const git = kind === "git"
+  const branch = git && model.worktree ? branchOf(model, opened) || name : null
+  const project = git ? nameOf(projects, model.project) : "scratch"
+  // The server makes the worktree (or the scratch folder) and says where it went.
+  const cwd = git ? model.project : name
+  return CreatorEvents.Created({
+    kind,
+    title,
+    prompt: model.prompt.trim(),
+    project,
+    cwd,
+    branch,
+    base: git ? model.base.trim() : "",
+    worktree: git && model.worktree,
+    machine: model.machine,
+    // A model profile is Claude Code's environment; omp brings its own providers,
+    // and an API-credits agent bills the Claude API key.
+    profile: model.harness === "claude" ? model.profile : "",
+    command: "",
+    prefix: git ? model.prefix.trim() : "",
+    pickedProfile: model.profile,
+    browser: model.browser,
+    harness: model.harness,
+    model: model.ompModel.trim(),
+    effort: model.ompEffort,
+    preset:
+      model.harness === "omp" && model.ompPresets.includes(model.ompPreset) ? model.ompPreset : "",
+    planMode: model.harness !== "claude-sdk" && model.planMode,
+    archiveWhenFinished: archivable(model, props.machines) && model.archiveWhenFinished,
+    autoTitle: model.autoTitle === model.autoTitleSetting ? null : model.autoTitle,
+    named: !model.autoTitle,
+    extraArgs: model.harness === "claude-sdk" ? "" : model.extraArgs.trim(),
+    attachments: [...model.attachments],
+    openAfter: model.openAfter,
+    updateBase,
+  })
 }
 
 /** Whether the prompt has changed since lasso last kept it as the draft. */
@@ -703,6 +816,8 @@ export const Creator = Html.component({
       uploading: 0,
       branches: [],
       current: "",
+      status: null,
+      asking: false,
       browsers: [],
       browser: "",
       draftLoaded: false,
@@ -724,7 +839,11 @@ export const Creator = Html.component({
           machine: machine === ($.props.machines[0]?.name ?? "") ? "" : machine,
         }),
       )
-    return project === "" ? focused : focused.run(LoadBranches.make({ project }))
+    return project === ""
+      ? focused
+      : focused
+          .run(LoadBranches.make({ project }))
+          .run(loadStatus({ worktree: true, base: "" }, project))
   },
   update: {
     // Closing keeps what was changed, typed fields too, as a Create would.
@@ -752,6 +871,10 @@ export const Creator = Html.component({
       }),
     LoadedBranches: ($, { project, current, branches }) =>
       project !== $.model.project ? $.model : $.evolve({ current, branches: [...branches] }),
+    LoadedBranchStatus: ($, status) =>
+      status.project !== $.model.project || status.base !== statusBase($.model)
+        ? $.model
+        : $.evolve({ status: { ...status } }),
     LoadedDefaults: ($, { defaults }) => {
       const model = $.model
       const { props } = $
@@ -824,7 +947,9 @@ export const Creator = Html.component({
       const told = follow ? next.emit(CreatorEvents.ChoseKind({ kind: defaults.kind! })) : next
       const branched =
         project !== "" && project !== model.project
-          ? told.run(LoadBranches.make({ project }))
+          ? told
+              .run(LoadBranches.make({ project }))
+              .run(loadStatus({ ...model, ...withProject(seeded, project) }, project))
           : told
       // Another machine: omp's models are that machine's.
       const moved =
@@ -894,7 +1019,9 @@ export const Creator = Html.component({
             problem: null,
             touched: touch($.model, "project"),
             changed: change($.model, "project"),
-          }).run(LoadBranches.make({ project: typed }))
+          })
+            .run(LoadBranches.make({ project: typed }))
+            .run(loadStatus({ ...$.model, ...withProject($.model, typed) }, typed))
         : $.evolve({ picking: false, filter: "" })
     },
     UpdatedFilter: ($, { value }) => $.evolve({ picking: true, filter: value, highlighted: 0 }),
@@ -928,6 +1055,7 @@ export const Creator = Html.component({
                 changed: change($.model, "project"),
               })
                 .run(LoadBranches.make({ project: choice.path }))
+                .run(loadStatus({ ...$.model, ...withProject($.model, choice.path) }, choice.path))
                 .run(HtmlCommand.focus(Prompt, () => Component.noop))
             : $.model
         }
@@ -950,9 +1078,16 @@ export const Creator = Html.component({
             changed: change($.model, "project"),
           })
             .run(LoadBranches.make({ project: path }))
+            .run(loadStatus({ ...$.model, ...withProject($.model, path) }, path))
             .run(HtmlCommand.focus(Prompt, () => Component.noop)),
-    PickedBase: ($, { value }) => $.evolve({ base: value, changed: change($.model, "base") }),
-    ToggledWorktree: ($, { on }) => $.evolve({ worktree: on }),
+    PickedBase: ($, { value }) =>
+      $.evolve({ base: value, asking: false, changed: change($.model, "base") }).run(
+        loadStatus({ ...$.model, base: value }, $.model.project),
+      ),
+    ToggledWorktree: ($, { on }) =>
+      $.evolve({ worktree: on, asking: false }).run(
+        loadStatus({ ...$.model, worktree: on }, $.model.project),
+      ),
     PickedMachine: ($, { value }) => {
       const model = {
         ...$.model,
@@ -1052,17 +1187,25 @@ export const Creator = Html.component({
     ToggledOpenAfter: ($) => $.evolve({ openAfter: (on) => !on }),
     ToggledArchiveWhenFinished: ($) => $.evolve({ archiveWhenFinished: (on) => !on }),
     // The same picks again, a new prompt: its attachments and a typed branch name went with the last.
-    Made: ($) =>
-      $.props.kind === "terminal"
-        ? $.evolve({ problem: null }).run(HtmlCommand.focus(CommandField, () => Component.noop))
-        : $.evolve({
-            prompt: "",
-            attachments: [],
-            branch: "",
-            pasteNote: null,
-            problem: null,
-            edits: (n) => n + 1,
-          }).run(HtmlCommand.focus(Prompt, () => Component.noop)),
+    // A Git one may have updated its base: where that stands is asked again.
+    Made: ($) => {
+      if ($.props.kind === "terminal")
+        return $.evolve({ problem: null }).run(
+          HtmlCommand.focus(CommandField, () => Component.noop),
+        )
+      const next = $.evolve({
+        prompt: "",
+        attachments: [],
+        branch: "",
+        pasteNote: null,
+        problem: null,
+        asking: false,
+        edits: (n) => n + 1,
+      }).run(HtmlCommand.focus(Prompt, () => Component.noop))
+      return $.props.kind === "git" && $.model.project !== ""
+        ? next.run(loadStatus($.model, $.model.project))
+        : next
+    },
     UpdatedExtraArgs: ($, { value }) =>
       $.evolve({
         extraArgs: value,
@@ -1097,7 +1240,7 @@ export const Creator = Html.component({
     Submitted: ($) => {
       // A file still uploading has no path in the prompt yet: the agent would start without it.
       if ($.props.busy || $.model.uploading > 0) return $.model
-      const { kind, projects, opened } = $.props
+      const { kind, projects } = $.props
       const model = $.model
       if (kind === "terminal") {
         const command = model.command.trim()
@@ -1130,6 +1273,7 @@ export const Creator = Html.component({
             extraArgs: "",
             attachments: [],
             openAfter: model.openAfter,
+            updateBase: false,
           }),
         )
       }
@@ -1138,48 +1282,16 @@ export const Creator = Html.component({
           HtmlCommand.focus(Picker, () => Component.noop),
         )
       }
-      const title = promptTitle(model.prompt) || "Untitled agent"
-      const name = generateName(title, suffixOf(opened)) || `agent-${suffixOf(opened)}`
-      const git = kind === "git"
-      const branch = git && model.worktree ? branchOf(model, opened) || name : null
-      const project = git ? nameOf(projects, model.project) : "scratch"
-      // The server makes the worktree (or the scratch folder) and says where it went.
-      const cwd = git ? model.project : name
+      // Behind its upstream and able to fast-forward: Create waits for the person's answer.
+      if (kind === "git" && behindOnly(model) !== null) {
+        return $.evolve({ asking: true }).run(HtmlCommand.focus(UpdateButton, () => Component.noop))
+      }
       // The draft stays until the agent starts (the App clears it then): a refused Create loses nothing.
-      return $.emit(
-        CreatorEvents.Created({
-          kind,
-          title,
-          prompt: model.prompt.trim(),
-          project,
-          cwd,
-          branch,
-          base: git ? model.base.trim() : "",
-          worktree: git && model.worktree,
-          machine: model.machine,
-          // A model profile is Claude Code's environment; omp brings its own providers,
-          // and an API-credits agent bills the Claude API key.
-          profile: model.harness === "claude" ? model.profile : "",
-          command: "",
-          prefix: git ? model.prefix.trim() : "",
-          pickedProfile: model.profile,
-          browser: model.browser,
-          harness: model.harness,
-          model: model.ompModel.trim(),
-          effort: model.ompEffort,
-          preset:
-            model.harness === "omp" && model.ompPresets.includes(model.ompPreset)
-              ? model.ompPreset
-              : "",
-          planMode: model.harness !== "claude-sdk" && model.planMode,
-          archiveWhenFinished: archivable(model, $.props.machines) && model.archiveWhenFinished,
-          autoTitle: model.autoTitle === model.autoTitleSetting ? null : model.autoTitle,
-          named: !model.autoTitle,
-          extraArgs: model.harness === "claude-sdk" ? "" : model.extraArgs.trim(),
-          attachments: [...model.attachments],
-          openAfter: model.openAfter,
-        }),
-      )
+      return $.emit(agentCreated(model, $.props, false))
+    },
+    ChoseUpdate: ($, { update }) => {
+      if ($.props.busy || $.model.uploading > 0) return $.model
+      return $.evolve({ asking: false }).emit(agentCreated($.model, $.props, update))
     },
   },
   // Each start with "Go to" off counts up `made`: a new key, so one Made for each.
@@ -1567,6 +1679,42 @@ export const Creator = Html.component({
         onEmit: { Chose: ({ value }) => CreatorMessage.PickedBase({ value }) },
       }),
     )
+    // The start's local branch is behind its upstream: say so, and offer to bring it up to
+    // date with the Create. Create pressed, it waits here for one of the two.
+    const status = statusNow(model)
+    const plural = (n: number) => `${n} commit${n === 1 ? "" : "s"}`
+    const behindNote =
+      status !== null &&
+      status.behind > 0 &&
+      h.div
+        .key("behind")
+        .class("creator-behind flex flex-wrap items-center gap-x-3 gap-y-2 text-12 text-warn")
+        .attr("role", model.asking ? "alert" : undefined)
+        .children(
+          h.p
+            .class("min-w-0 flex-1 max-md:basis-full")
+            .children(
+              status.ahead > 0
+                ? `${status.branch} has diverged from ${status.upstream}: ${plural(status.behind)} behind, ${plural(status.ahead)} ahead. It starts from the local ${status.branch}.`
+                : `${status.branch} is ${plural(status.behind)} behind ${status.upstream}.`,
+            ),
+          status.ahead === 0 &&
+            h.div.class("flex flex-wrap gap-2").children(
+              Button(h, {
+                kind: model.asking ? "primary" : "secondary",
+                label: `Update ${status.branch} and create`,
+              })
+                .ref(UpdateButton)
+                .disabled(h.props.busy)
+                .on("click", CreatorMessage.ChoseUpdate({ update: true })),
+              Button(h, {
+                kind: "quiet",
+                label: "Create anyway",
+              })
+                .disabled(h.props.busy)
+                .on("click", CreatorMessage.ChoseUpdate({ update: false })),
+            ),
+        )
     // Advanced, as today's lasso has it: the model profile (Claude Code's environment),
     // the worktree and its branch, and the browser, for a scratch agent too.
     const advanced =
@@ -1802,6 +1950,7 @@ export const Creator = Html.component({
                   ),
                 ),
             git ? grid(repositoryRow, baseRow) : false,
+            git && behindNote,
             !git &&
               model.problem !== null &&
               h.p

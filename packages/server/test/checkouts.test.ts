@@ -3,11 +3,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
+  branchStatus,
   CheckoutError,
   checkoutName,
   checkoutState,
   createCheckout,
   removeCheckout,
+  updateBranch,
 } from "../src/checkouts.ts"
 
 let dir = ""
@@ -119,4 +121,62 @@ test("a worktree whose base is a remote branch starts from what the remote has n
     "origin/main",
   )
   expect(await git(made.path, "log", "-1", "--format=%s")).toBe("second")
+})
+
+/** A remote with one more commit on main than its clone, which also has a branch of its own. */
+const behindClone = async () => {
+  const origin = join(dir, `origin-${Math.random().toString(36).slice(2)}`)
+  await git(dir, "clone", "-q", repo, origin)
+  const clone = `${origin}-clone`
+  await git(dir, "clone", "-q", origin, clone)
+  await git(clone, "branch", "--track", "side", "origin/main")
+  await writeFile(join(origin, "b.txt"), "two\n")
+  await git(origin, "add", ".")
+  await git(origin, "commit", "-q", "-m", "second")
+  return { origin, clone }
+}
+
+test("branch status fetches the upstream and counts what the local branch lacks", async () => {
+  const { clone } = await behindClone()
+  expect(await branchStatus(clone)).toEqual({
+    branch: "main",
+    upstream: "origin/main",
+    behind: 1,
+    ahead: 0,
+  })
+  expect((await branchStatus(clone, "side"))?.behind).toBe(1)
+  // A remote ref, an unknown branch or a commit is no local branch to update.
+  expect(await branchStatus(clone, "origin/main")).toBeNull()
+  expect(await branchStatus(clone, "nope")).toBeNull()
+  await git(clone, "branch", "--no-track", "loose")
+  expect(await branchStatus(clone, "loose")).toEqual({
+    branch: "loose",
+    upstream: null,
+    behind: 0,
+    ahead: 0,
+  })
+})
+
+test("updating fast-forwards the branch where it is checked out, or moves its ref", async () => {
+  const { origin, clone } = await behindClone()
+  const upstream = await git(origin, "rev-parse", "main")
+  // main is checked out in the clone: merged there, so its files follow.
+  expect((await updateBranch(clone)).behind).toBe(0)
+  expect(await git(clone, "rev-parse", "main")).toBe(upstream)
+  expect(await Bun.file(join(clone, "b.txt")).text()).toBe("two\n")
+  // side is checked out nowhere: only its ref moves.
+  await updateBranch(clone, "side")
+  expect(await git(clone, "rev-parse", "side")).toBe(upstream)
+  // Up to date already: nothing to do.
+  expect((await updateBranch(clone, "side")).behind).toBe(0)
+})
+
+test("a branch with commits of its own is not updated", async () => {
+  const { clone } = await behindClone()
+  await writeFile(join(clone, "c.txt"), "mine\n")
+  await git(clone, "add", ".")
+  await git(clone, "commit", "-q", "-m", "mine")
+  expect(await branchStatus(clone)).toMatchObject({ behind: 1, ahead: 1 })
+  await expect(updateBranch(clone)).rejects.toBeInstanceOf(CheckoutError)
+  await expect(updateBranch(clone, "origin/main")).rejects.toBeInstanceOf(CheckoutError)
 })

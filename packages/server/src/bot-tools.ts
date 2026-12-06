@@ -32,6 +32,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   delete_agent: "open",
   list_projects: "open",
   list_branches: "open",
+  branch_status: "open",
   list_harnesses: "open",
   list_omp_models: "open",
   get_agent: "open",

@@ -287,6 +287,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     extraArgs: Schema.String,
     attachments: Schema.Array(Schema.String),
     openAfter: Schema.Boolean,
+    /** Fast-forward the local branch it starts from to its upstream first. */
+    updateBase: Schema.Boolean,
   },
   Started: {
     address: Schema.NullOr(Schema.String),

@@ -2730,6 +2730,7 @@ export const App = Html.component({
             profile: message.profile === "" ? null : message.profile,
             branch: message.branch,
             base: message.base === "" ? null : message.base,
+            updateBase: message.updateBase,
             scratch: message.kind === "scratch",
             browser: message.browser === "" ? null : message.browser,
             harness: message.harness,

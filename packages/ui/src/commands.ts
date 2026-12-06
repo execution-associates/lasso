@@ -628,6 +628,8 @@ export const StartAgent = Command.make(
       profile: Schema.NullOr(Schema.String),
       branch: Schema.NullOr(Schema.String),
       base: Schema.NullOr(Schema.String),
+      /** Fast-forward the local branch it starts from to its upstream first. */
+      updateBase: Schema.Boolean,
       scratch: Schema.Boolean,
       browser: Schema.NullOr(Schema.String),
       /** What it runs, and its model and thinking effort (empty: the harness's own). */
@@ -652,6 +654,7 @@ export const StartAgent = Command.make(
     model,
     effort,
     preset,
+    updateBase,
     planMode,
     archiveWhenFinished,
     autoTitle,
@@ -673,6 +676,7 @@ export const StartAgent = Command.make(
         ...(model.trim() === "" ? {} : { model: model.trim() }),
         ...(effort === "" ? {} : { effort }),
         ...(preset === "" ? {} : { preset }),
+        ...(updateBase ? { updateBase } : {}),
         ...(planMode ? { planMode } : {}),
         ...(archiveWhenFinished ? { archiveWhenFinished } : {}),
         ...(autoTitle === null ? {} : { autoTitle }),

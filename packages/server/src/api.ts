@@ -54,8 +54,10 @@ import { readChanges } from "./changes.ts"
 import {
   branchName,
   CheckoutError,
+  branchStatus,
   checkoutName,
   createCheckout,
+  updateBranch,
   removeCheckout,
 } from "./checkouts.ts"
 import { FallbackError, FallbackState, writeFallbacks } from "./llm/fallbacks.ts"
@@ -621,6 +623,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         base: optional(
           S.NullOr(S.String.annotate({ description: "What the worktree's branch starts from." })),
         ),
+        updateBase: optional(
+          S.Boolean.annotate({
+            description:
+              "Fast-forward the local branch it starts from (base, or the branch the repository is on) to its upstream first, when it is behind (branch_status says). Refused when that branch has commits of its own.",
+          }),
+        ),
         scratch: optional(
           S.Boolean.annotate({
             description:
@@ -702,6 +710,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         agent: "harness",
         branch_name: "branch",
         base_branch: "base",
+        update_base: "updateBase",
         plan_mode: "planMode",
         archive_when_finished: "archiveWhenFinished",
         extra_args: "extraArgs",
@@ -1034,6 +1043,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           const made = checkoutName(title || prompt)
           const name = args.branch?.trim() || (prefix ? `${prefix}/${made}` : made)
           const base = args.base === undefined ? saved.base : args.base?.trim() || undefined
+          // The repository itself works on its own branch, whatever the base says.
+          if (args.updateBase === true)
+            await updateBranch(cwd, kind === "worktree" ? base : undefined)
           const checkout = await createCheckout(kind, cwd, name, undefined, undefined, base)
           labels["lasso.project"] = basename(checkout.repo)
           labels["lasso.repo"] = checkout.repo
@@ -1094,6 +1106,24 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...refs.filter(isRemote),
         ]
         return { current: current || null, branches }
+      },
+    }),
+    action({
+      name: "branch_status",
+      description:
+        "Whether the local branch a new agent would start from is behind its upstream: base when it names a local branch, else the branch the repository is on. The upstream is fetched first. branch is null when the start is no local branch (a remote ref, a commit); upstream is null when it tracks nothing. create_agent with updateBase fast-forwards it first.",
+      method: "GET",
+      path: "projects/branch-status",
+      input: S.Struct({
+        project: S.String.annotate({
+          description: "A name from list_projects, or a repository path.",
+        }),
+        base: optional(S.String.annotate({ description: "What the worktree would start from." })),
+      }),
+      run: async ({ project, base }) => {
+        const path = await projectPath(project)
+        const status = await branchStatus(path, base?.trim() || undefined)
+        return status ?? { branch: null, upstream: null, behind: 0, ahead: 0 }
       },
     }),
     action({

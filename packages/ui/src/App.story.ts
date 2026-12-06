@@ -1279,6 +1279,7 @@ describe("the app", () => {
         extraArgs: "",
         attachments: [],
         openAfter: true,
+        updateBase: false,
       })
       s.send(created)
       assert.strictEqual(s.model.creator.busy, true)
@@ -1376,6 +1377,7 @@ describe("the app", () => {
             extraArgs: "",
             attachments: [],
             openAfter: false,
+            updateBase: false,
           }),
         )
         s.resolve(StartTerminal, AppMessage.Started({ address: "t4", title: "htop", open: false }))
