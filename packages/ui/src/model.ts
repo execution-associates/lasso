@@ -146,6 +146,8 @@ export const AppModel = Schema.Struct({
   draftFiles: Schema.Record(Schema.String, Schema.Array(DraftFile)),
   /** Chat or Terminal, per agent: what its page shows. */
   agentView: Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
+  /** What an agent opens on until it is switched (Settings › Agents). */
+  newAgentView: Schema.Literals(["chat", "terminal"]),
   /** Open disclosures in a chat (thinking, tool calls, runs, tasks, the todo dock), by `<agent>:<event>`. */
   chatOpen: Schema.Record(Schema.String, Schema.Boolean),
   /** Files attached to a chat's next message, by agent id, in the order they were added. */
@@ -379,8 +381,8 @@ export const viewOf = (
     : (model.agentView[terminal.name ?? terminal.address.replaceAll("/", "~")] ??
       // An API-credits agent opens on its Chat everywhere: its terminal is a plain render.
       (isSdkAgent(terminal) ||
-      // A phone opens a Claude Code or omp agent on its Chat; a desktop on its Terminal.
-      (model.narrow &&
+      // A phone opens a Claude Code or omp agent on its Chat; a desktop on what Settings › Agents says.
+      ((model.narrow || model.newAgentView === "chat") &&
         chatPrograms.has(terminal.program ?? "") &&
         terminal.labels["lasso.kind"] !== "terminal" &&
         model.world.transcripts[terminal.address]?.state !== "absent")

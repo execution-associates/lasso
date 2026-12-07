@@ -1261,6 +1261,34 @@ describe("the app", () => {
   )
 
   it.effect(
+    "an agent opens on what Settings › Agents says until it is switched, a switched one on its own",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story()
+        s.send(
+          AppMessage.ChangedFleet({
+            fleet: fleetOf(
+              terminal("t1", { program: "claude" }),
+              terminal("t2", { program: "claude" }),
+            ),
+          }),
+        )
+        const [t1, t2] = [() => s.model.world.terminals[0]!, () => s.model.world.terminals[1]!]
+        assert.strictEqual(viewOf(s.model, t1()), "terminal")
+        s.send(
+          AppMessage.LoadedUiState({
+            folded: {},
+            agentOrder: "priority",
+            agentView: { t2: "terminal" },
+            newAgentView: "chat",
+          }),
+        )
+        assert.strictEqual(viewOf(s.model, t1()), "chat")
+        assert.strictEqual(viewOf(s.model, t2()), "terminal")
+      }),
+  )
+
+  it.effect(
     "each agent's Chat or Terminal is lasso's: restored on load, kept on a switch, not undone by a poll",
     () =>
       Effect.gen(function* () {
