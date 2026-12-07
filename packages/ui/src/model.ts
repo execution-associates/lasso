@@ -101,6 +101,8 @@ export const AppModel = Schema.Struct({
   /** Below 860px the rail is a tab bar and a list opens a full-screen view. */
   narrow: Schema.Boolean,
   railOpen: Schema.Boolean,
+  /** The page Settings was opened from: the footer's gear goes back to it. */
+  beforeSettings: Schema.NullOr(AppRoute),
   /** Whether the viewport is 1440px or 1248px wide: with the rail open or folded, a main area of 1200px. */
   atLeast1440: Schema.Boolean,
   atLeast1248: Schema.Boolean,

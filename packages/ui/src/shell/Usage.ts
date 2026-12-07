@@ -3,6 +3,9 @@ import type { UsageLimit, UsageProvider } from "../domain/world.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { Tip } from "../ui/Tip.ts"
+import { buttonClass } from "../ui/Button.ts"
+import { Icon } from "../icons.ts"
+import { href, nowRoute, type Place, settingsRoute } from "../routes.ts"
 
 // The usage line along the foot of the main view, ported from the current
 // app's components/UsageFooter.tsx: per provider, each quota window as
@@ -222,7 +225,7 @@ export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
  * and Codex's when Settings turns them on; a provider the server cannot read
  * shows a dash.
  */
-export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
+export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel, place: Place) =>
   h.footer
     .class(
       // Three columns, the two outer ones equal: the usage sits in the true middle
@@ -239,14 +242,28 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
           // Claude Code's quotas, and Codex's when on; one the server cannot read shows a dash.
           ...providers(model).map((one) => Provider(h, one, model.now, model.tip)),
         ),
-      h.div
-        .class("usage-end flex items-center justify-end gap-4")
-        .children(
-          model.world.fleetLoaded &&
-            !model.world.connected &&
-            h.span
-              .class("usage-down text-bad")
-              .attr("role", "status")
-              .children("herdr-core is not connected"),
-        ),
+      h.div.class("usage-end flex items-center justify-end gap-4").children(
+        model.world.fleetLoaded &&
+          !model.world.connected &&
+          h.span
+            .class("usage-down text-bad")
+            .attr("role", "status")
+            .children("herdr-core is not connected"),
+        // Settings, at the footer's far right.
+        h.a
+          .class(
+            "usage-settings",
+            buttonClass("icon"),
+            place.kind === "settings" ? "row-here bg-here text-strong" : "text-ink",
+          )
+          // On Settings, the gear closes it: back to the page it was opened from.
+          .attr(
+            "href",
+            href(place.kind === "settings" ? (model.beforeSettings ?? nowRoute) : settingsRoute()),
+          )
+          .attr("aria-label", place.kind === "settings" ? "Close Settings" : "Settings")
+          .attr("title", place.kind === "settings" ? "Close Settings" : "Settings")
+          .attr("aria-current", place.kind === "settings" ? "page" : undefined)
+          .children(Icon(h, "gear")),
+      ),
     )
