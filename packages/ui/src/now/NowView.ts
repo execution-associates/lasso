@@ -7,10 +7,10 @@ import {
   idOf,
   parkable,
   pinnedOf,
-  projectOf,
   quiet,
   statusLine,
   rowTitleOf,
+  besideTitleOf,
   waiting,
   type Waiting,
   working,
@@ -86,6 +86,7 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
   const since = terminal.statusMs ?? terminal.createdMs
   const time = kind === "working" ? elapsed(model.now - since) : ago(model.now, since)
   const title = rowTitleOf(terminal)
+  const beside = besideTitleOf(terminal, title)
   const park = done && parkable(terminal)
   const said = done ? (terminal.status?.msg ?? "Finished") : statusLine(terminal)
   // A shell's status is its command, often its title again; then it has one line.
@@ -95,13 +96,13 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
     key: terminal.address,
     hook: "line",
     href: href(agentRoute(id)),
-    titleText: `${title} · ${projectOf(terminal)}`,
+    titleText: `${title} · ${beside}`,
     mark: Mark(h, kind),
     title: [
       h.span.class("line-title font-medium text-strong").children(title),
       h.span
         .class("line-project ml-3 font-mono text-11 text-accent max-md:hidden")
-        .children(projectOf(terminal)),
+        .children(beside),
     ],
     secondTone: "muted",
     // On touch the actions take the title line's end, so the time moves to the second line's.
