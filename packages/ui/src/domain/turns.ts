@@ -73,6 +73,7 @@ export type ToolKind =
   | "subagent"
   | "todos"
   | "mcp"
+  | "skill"
   | "other"
 
 export interface ToolLabel {
@@ -103,6 +104,7 @@ const verbsOf: Record<ToolKind, readonly [present: string, past: string, tried: 
   subagent: ["Subagent", "Subagent", "Subagent failed"],
   todos: ["Updating todos", "Updated todos", "Tried to update todos"],
   mcp: ["Calling", "Called", "Tried to call"],
+  skill: ["Using skill", "Used skill", "Tried to use skill"],
   other: ["Using", "Used", "Tried to use"],
 }
 
@@ -118,6 +120,7 @@ const kindOf = (name: string): ToolKind => {
   if (name === "Task" || name === "Agent") return "subagent"
   if (name === "TodoWrite") return "todos"
   if (name.startsWith("mcp__")) return "mcp"
+  if (name === "Skill") return "skill"
   return "other"
 }
 
@@ -216,6 +219,13 @@ export const toolLabel = (event: ChatEvent): ToolLabel => {
       const [, server = "", tool = name] = name.split("__")
       return { ...base, target: tool, context: server, detail: "" }
     }
+    case "skill":
+      return {
+        ...base,
+        target: text(input.skill) || target || name,
+        context: "",
+        detail: text(input.args),
+      }
     default:
       return { ...base, target: target || name, context: kind === "other" ? name : "", detail: "" }
   }
@@ -246,6 +256,7 @@ export const countsOf = (events: ReadonlyArray<ChatEvent>): ReadonlyArray<string
     subagent: (n) => `started ${plural(n, "subagent", "subagents")}`,
     todos: (n) => `updated todos ${plural(n, "time", "times")}`,
     mcp: (n) => `made ${plural(n, "tool call", "tool calls")}`,
+    skill: (n) => `used ${plural(n, "skill", "skills")}`,
     other: (n) => `used ${plural(n, "tool", "tools")}`,
   }
   return [...counts].map(([kind, n]) => words[kind](n))
