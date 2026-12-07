@@ -958,7 +958,7 @@ const Media = (
         .class("files-media flex h-full min-h-0 flex-col")
         .children(
           h.iframe
-            .class("min-h-0 w-full flex-1 border-0 bg-white")
+            .class("min-h-0 w-full flex-1 border-0 bg-paper")
             .attr("src", src)
             .attr("title", name),
           foot,
