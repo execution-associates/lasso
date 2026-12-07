@@ -22,7 +22,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { readSdkEvents, sdkSpec, SdkUnreachable, sdkState, sendSdk } from "./sdk/agents.ts"
 import { machineOf, projectSlug, type Session, type Transcripts } from "./transcript.ts"
-import type { Tap } from "./tap.ts"
+import type { TapReader } from "./tap-client.ts"
 
 export interface TerminalDeps {
   readonly fleet: () => Fleet
@@ -47,7 +47,7 @@ export interface TerminalDeps {
   /** What agents' chats hold while they work (chat-queue.ts). */
   readonly queue?: ChatQueue
   /** Claude Code's replies as they stream, from the sessions lasso started on it (tap.ts). */
-  readonly tap?: Tap
+  readonly tap?: TapReader
   /** The environment of a shell lasso starts on a machine: Claude Code's theme in launch mode (claude-theme.ts). */
   readonly shellEnv?: (machine: string | null) => Promise<Record<string, string>>
 }
@@ -438,7 +438,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
           // Claude Code in its terminal, through the tap: its session's reply under way.
           const session = await sessionOf(found).catch(() => undefined)
           const read = session
-            ? deps.tap.read(session.id, Number.isFinite(offset) && offset >= 0 ? offset : 0)
+            ? await deps.tap.read(session.id, Number.isFinite(offset) && offset >= 0 ? offset : 0)
             : { events: [], next: 0 }
           return {
             ...read,

@@ -153,6 +153,22 @@ a door on lasso's server so its token never reaches a browser.
     asks them and count against the plan's Codex allowance; lasso reads
     Codex's token fresh each time and refreshes it only once it has expired,
     under Codex's `auth.lock`.
+  - `tap.ts`, `tap-proxy.ts`, `tap-client.ts`: the tap, so a Claude Code
+    agent's Chat streams its reply as it is written (its transcript has a
+    message only once it is whole). `lasso tap` is its own process under
+    `lasso-tap.service`: a proxy on `127.0.0.1:8380` (`LASSO_TAP_PORT`) that
+    decrypts CONNECTs to `api.anthropic.com` only, with a certificate from
+    lasso's own authority (name-constrained to that host; kept in
+    `LASSO_STATE_DIR/tap`), and tunnels every other host unread. A Claude
+    Code agent started or resumed on this machine while the tap answers on
+    `tap.sock` gets `HTTPS_PROXY`, `NO_PROXY` (loopback) and
+    `NODE_EXTRA_CA_CERTS`, and the label `lasso.tap`; its base URL stays
+    Anthropic's, which Remote Control needs. The tap keeps each session's
+    main thread (`x-claude-code-request-class: main`) as stream events,
+    which `read_sdk_stream` serves; nothing else of a request is kept. Every
+    process the agent runs goes out through it, so `scripts/deploy.sh`
+    restarts it only when its own code changed, and `LASSO_TAP=0` in lasso's
+    environment starts agents without it.
   - `server-settings.ts`, `api-server-settings.ts`: lasso's own settings in
     `lasso.db`, Settings › Server, and how they come in from the environment
     (Settings, below).
@@ -331,7 +347,7 @@ binary, the relay and the mod the way `scripts/deploy.sh` does, restarts
 ```sh
 sudo deploy/host/install-host.sh       # install the units and the installer, for the user who ran sudo; again after editing them
 sudo deploy/host/install-host.sh --drop "$LASSO_RELEASE_DROP"   # when deploy.env names another drop folder
-sudo deploy/host/install-host.sh --service   # also lasso.service itself, from deploy/host/lasso.service.in
+sudo deploy/host/install-host.sh --service   # also lasso.service itself and lasso-tap.service, from deploy/host/*.service.in
 /usr/local/lib/lasso/install-release.sh --status
 mise run deploy:rollback               # the previous release back, and a restart
 sudo /usr/local/lib/lasso/install-release.sh --force   # reinstall what current names

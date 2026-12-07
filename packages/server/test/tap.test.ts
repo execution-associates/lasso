@@ -102,9 +102,26 @@ test("a subagent's stream, a side call and an unnamed session are not kept", asy
   await (await ask(tap, {})).text()
   // Claude Code's title for the session streams too, as JSON, but offers no tools.
   await (await ask(tap, { "x-claude-code-session-id": "s1" }, '{"stream":true}')).text()
+  // Marked a side call, tools or not.
+  await (
+    await ask(tap, { "x-claude-code-session-id": "s1", "x-claude-code-request-class": "auxiliary" })
+  ).text()
   answer = () => Response.json({ content: [] })
   await (await ask(tap, { "x-claude-code-session-id": "s1" })).text()
   expect(tap.read("s1", 0)).toEqual({ events: [], next: 0 })
+})
+
+test("a turn Claude Code marks as the conversation's is kept, tools or not", async () => {
+  answer = streaming(sse(reply))
+  const tap = new Tap(`http://127.0.0.1:${fake.port}`)
+  await (
+    await ask(
+      tap,
+      { "x-claude-code-session-id": "s1", "x-claude-code-request-class": "main" },
+      '{"stream":true}',
+    )
+  ).text()
+  expect(tap.read("s1", 0).next).toBe(reply.length + 1)
 })
 
 test("a stream cut short ends as the turn's end, so its draft does not stand", async () => {

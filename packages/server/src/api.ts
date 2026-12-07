@@ -4,6 +4,7 @@
 // (`actions.ts`). The tools agents had before (list_agents, create_agent,
 // send_agent, read_agent, wait_agent, list_projects) keep their names and
 // arguments.
+import type { TapReader } from "./tap-client.ts"
 import type { Database } from "bun:sqlite"
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
@@ -117,6 +118,8 @@ export interface ApiDeps {
   readonly browsers?: BrowserDeps
   /** Lasso's model gateway as a session on this machine reaches it, `http://127.0.0.1:<port>/llm`. */
   readonly gatewayUrl?: string
+  /** The tap Claude Code agents here go out through, so their Chats stream (tap-client.ts). */
+  readonly tap?: TapReader
   /** Reads a profile's auth token reference; `resolveRef` when not given. */
   readonly resolve?: (reference: string) => Promise<string>
   /** How to start an SDK agent's runner: lasso's own binary and `sdk-run`, its folder after. */
@@ -412,24 +415,32 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       : {}
 
   /**
-   * Claude Code on this machine talks to Anthropic through lasso's tap
-   * (tap.ts), so its Chat streams; one on a profile's endpoint does not, nor
-   * one on another machine, which does not reach lasso's loopback.
+   * Claude Code on this machine goes out through lasso's tap (tap-proxy.ts),
+   * so its Chat streams, while the tap is up: a session started while it is
+   * down goes out directly, as it always did. Its base URL stays Anthropic's
+   * (Remote Control needs that). Not one on a profile's endpoint, nor one on
+   * another machine, which does not reach this one's loopback.
    */
-  const tapInto = (
+  const tapInto = async (
     machine: string | null,
     env: Record<string, string>,
     labels: Record<string, string>,
   ) => {
-    if (
-      machine === null &&
-      deps.gatewayUrl &&
-      env.ANTHROPIC_BASE_URL === undefined &&
-      process.env.LASSO_TAP !== "0"
-    ) {
-      env.ANTHROPIC_BASE_URL = `${deps.gatewayUrl.replace(/\/llm\/?$/, "")}/tap`
-      labels["lasso.tap"] = "1"
-    } else delete labels["lasso.tap"]
+    delete labels["lasso.tap"]
+    if (machine !== null || env.ANTHROPIC_BASE_URL !== undefined || !deps.tap) return
+    if (process.env.LASSO_TAP === "0") return
+    const tap = await deps.tap.status()
+    if (!tap) return
+    // Lasso's own listeners and anything else on loopback are reached directly.
+    const direct = "localhost,127.0.0.1,::1"
+    Object.assign(env, {
+      HTTPS_PROXY: tap.proxy,
+      https_proxy: tap.proxy,
+      NO_PROXY: direct,
+      no_proxy: direct,
+      NODE_EXTRA_CA_CERTS: tap.ca,
+    })
+    labels["lasso.tap"] = "1"
   }
 
   /** A project's repository path from its name in list_projects, or an absolute path as it is. */
@@ -892,7 +903,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...themed,
         ]
         if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
-        if (!omp && !sdk) tapInto(machine, env, labels)
+        if (!omp && !sdk) await tapInto(machine, env, labels)
         // Kept on the terminal, so a resume runs with the same model and effort.
         if (claudeModel !== "") labels["lasso.model"] = claudeModel
         if (claudeEffort !== "") labels["lasso.effort"] = claudeEffort
@@ -1742,7 +1753,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (handed.fallback !== null) labels["lasso.browser"] = handed.fallback
         else delete labels["lasso.browser"]
         if (named && !profile) delete labels["lasso.profile"]
-        tapInto(machine, env, labels)
+        await tapInto(machine, env, labels)
         const scheme = labels["lasso.scheme"]
         const themed = await themeArgs(
           scheme === "light" || scheme === "dark" ? scheme : undefined,

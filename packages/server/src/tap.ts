@@ -1,17 +1,19 @@
-// The tap: Claude Code's own Anthropic traffic, passed through lasso so its
-// Chat can show a reply as it is written. Claude Code in a terminal writes its
-// transcript a whole message at a time; lasso starts it with ANTHROPIC_BASE_URL
-// at /tap on its local listener, and the tap forwards every request to
-// Anthropic as it came, the session's own credentials included, and answers
-// with Anthropic's response as it came. On the way through it keeps the main
-// conversation's streamed events, per session, for the Chat to read
-// (read_live_stream), until the next message starts.
+// The tap: Claude Code's own Anthropic traffic, read on its way through so
+// its Chat can show a reply as it is written. Claude Code in a terminal writes
+// its transcript a whole message at a time. The tap's proxy (tap-proxy.ts)
+// hands it every request a session sends to api.anthropic.com; it forwards
+// each to Anthropic as it came, the session's own credentials included, and
+// answers with Anthropic's response as it came. On the way through it keeps
+// the main conversation's streamed events, per session, for the Chat to read
+// (read_sdk_stream), until the next message starts.
 //
 // Only the main thread is kept: a streamed /v1/messages request naming its
-// session (x-claude-code-session-id), no subagent (x-claude-code-agent-id),
-// and offering the session's tools. Claude Code's side calls name the
-// session too and some stream (the session's title, as JSON), but offer no
-// tools: they pass untouched.
+// session (x-claude-code-session-id), from no subagent
+// (x-claude-code-agent-id), that Claude Code marks as the conversation's
+// (x-claude-code-request-class: main). Its side calls name the session too,
+// and some stream (the session's title, as JSON), but are marked otherwise.
+// A Claude Code too old to mark them: a request offering the session's
+// tools, which every turn does and no side call.
 //
 // Nothing of a request is logged or kept but those events. The credentials go
 // to Anthropic and nowhere else.
@@ -41,8 +43,10 @@ export interface LiveRead {
   readonly next: number
 }
 
-/** A Messages request that offers tools: a turn of the conversation, not a side call. */
-function offersTools(body: ArrayBuffer | undefined): boolean {
+/** A turn of the conversation, not a side call: as Claude Code marks it, else one offering tools. */
+function mainThread(headers: Headers, body: ArrayBuffer | undefined): boolean {
+  const marked = headers.get("x-claude-code-request-class")
+  if (marked !== null) return marked === "main"
   if (body === undefined) return false
   try {
     const tools = (JSON.parse(new TextDecoder().decode(body)) as { tools?: unknown }).tools
@@ -69,7 +73,7 @@ export class Tap {
     return { events: held.events.slice(from - held.base), next: end }
   }
 
-  /** Forward one request (`path` is what follows /tap) and keep the main thread's events. */
+  /** Forward one request for `path` on Anthropic and keep the main thread's events. */
   async serve(request: Request, path: string): Promise<Response> {
     const url = new URL(request.url)
     const headers = new Headers(request.headers)
@@ -108,7 +112,7 @@ export class Tap {
       upstream.ok &&
       upstream.body !== null &&
       (upstream.headers.get("content-type") ?? "").includes("text/event-stream") &&
-      offersTools(body)
+      mainThread(request.headers, body)
     if (!main) return new Response(upstream.body, { status: upstream.status, headers: answer })
     this.sweep()
     const kept = this.keeper(session)

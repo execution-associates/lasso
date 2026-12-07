@@ -65,5 +65,13 @@ ln -sf "$dest/lasso-ask" "$HOME/.local/bin/lasso-ask"
 # installed it as a plugin. LASSO_MOD_DIR in the unit's environment names it.
 rsync -a --delete --exclude .claude-plugin/types mod/ "$dest/mod/"
 sudo systemctl restart lasso
+# The tap carries every running agent's traffic: restarted only when its own
+# code changed, never for the rest of lasso.
+tap_sum=$(cat packages/server/src/tap.ts packages/server/src/tap-proxy.ts | sha256sum | cut -d" " -f1)
+if systemctl cat lasso-tap.service >/dev/null 2>&1 &&
+  [ "$(cat "$dest/tap.sum" 2>/dev/null)" != "$tap_sum" ]; then
+  sudo systemctl restart lasso-tap
+  echo "$tap_sum" >"$dest/tap.sum"
+fi
 sleep 1
 systemctl is-active lasso
