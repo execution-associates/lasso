@@ -190,7 +190,7 @@ const settle = () => new Promise((resolve) => setTimeout(() => resolve(undefined
 const paths = (sent: Sent[]) => sent.map((one) => `${one.method} ${one.url}`)
 
 describe("finding lasso", () => {
-  test("nothing set: one question to the loopback at session start, and a lasso there gives the session open_file and the asks' note", async ($, on) => {
+  test("nothing set: one question to the loopback at session start, and a lasso there gives the session open_file, open_page and the asks' note", async ($, on) => {
     const w = world(on)
     await start($)
     await settle()
@@ -200,7 +200,7 @@ describe("finding lasso", () => {
       `GET ${LOOPBACK}/api/agent-asks/mine/open`,
     ])
     expect(w.connects).toEqual([])
-    expect(w.registered).toEqual(["open_file"])
+    expect(w.registered).toEqual(["open_file", "open_page"])
     const composed = await $.prompt.compose({
       model: "claude-haiku-5-5",
       promptModel: "claude-haiku-5-5",

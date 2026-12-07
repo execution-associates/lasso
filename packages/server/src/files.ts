@@ -1,4 +1,4 @@
-// The right sidebar's Files: a folder's entries, a file's text or picture, a
+// A page's Files tab: a folder's entries, a file's text or picture, a
 // save that never clobbers a newer copy, and `open_file`, by which an agent
 // shows the person a file. Everything goes through herdr-core (`machine.exec`,
 // `file.read`, `file.write`) with `on`, so an agent on another machine is read
@@ -46,8 +46,10 @@ export interface OpenRequest {
   readonly path: string
   readonly host: string | null
   readonly line: number | null
-  /** The terminal it came from, when lasso knows it: the page shows its sidebar. */
+  /** The terminal it came from, when lasso knows it: its page's pane shows it. */
   readonly terminal: string | null
+  /** An opened page (open_page), shown in its own tab, in place of the Files: a file, or an address (url). */
+  readonly page?: { readonly id: string; readonly title: string; readonly url?: string }
 }
 
 /** A file's version: the hash of its bytes, so a save can tell it changed. */
@@ -284,7 +286,7 @@ export function fileActions(deps: FileActionDeps): ReadonlyArray<LassoAction> {
     action({
       name: "read_file",
       description:
-        "A file on a machine as the Files sidebar shows it: its text (with a version to save against); for a picture, video, sound or PDF its kind, type and size (its bytes are at /api/file/raw?path=…&host=…, with Range); or that it is binary (with its size) or missing.",
+        "A file on a machine as the Files tab shows it: its text (with a version to save against); for a picture, video, sound or PDF its kind, type and size (its bytes are at /api/file/raw?path=…&host=…, with Range); or that it is binary (with its size) or missing.",
       method: "GET",
       path: "file",
       input: Schema.Struct({ path: Schema.String, host: Host }),
@@ -307,7 +309,7 @@ export function fileActions(deps: FileActionDeps): ReadonlyArray<LassoAction> {
     action({
       name: "open_file",
       description:
-        "Show the person a file in lasso's Files sidebar, opened (at a line, when given), on the page that shows your agent. Use it when the person should look at something you wrote or found: a report, a diff's file, a screenshot. A relative path is from the agent's folder. It never replaces edits the person has not saved: they are asked first. Answers how many open lasso pages took it (0: nobody is looking; tell them the path instead).",
+        "Show the person a file in lasso's Files tab, opened (at a line, when given), beside your agent on its page. Use it when the person should look at something you wrote or found: a report, a diff's file, a screenshot. A relative path is from the agent's folder. It never replaces edits the person has not saved: they are asked first. Answers how many open lasso pages took it (0: nobody is looking; tell them the path instead).",
       method: "POST",
       path: "open-file",
       input: Schema.Struct({

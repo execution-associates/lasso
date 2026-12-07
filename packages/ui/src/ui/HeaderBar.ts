@@ -83,6 +83,8 @@ export const HeaderBar = <M>(
                 options.rename.editing.ai !== undefined && "pr-9",
               )
               .attr("aria-label", "New name")
+              // Started empty (a shell's), the title it has now is the hint.
+              .attr("placeholder", text)
               .value(options.rename.editing.draft)
               .onMount(FocusAndSelect())
               .on("input", ({ value }) => options.rename!.editing!.typed(value))

@@ -1,11 +1,9 @@
-import { Command, Router, Subscription, UiSchema, type View } from "@effect/ui"
+import { Command, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Bot, BotSpec, Terminal } from "@lasso/protocol"
 import { Effect, Schema, Stream } from "effect"
-import { Ask, BotInfo } from "../domain/chat.ts"
+import { BotInfo } from "../domain/chat.ts"
 import { chatEvents } from "../chat/stream.ts"
-import { OpenAsk } from "../files/FilesFace.ts"
-import { SidebarOpFields, ThreadsFace } from "../chat/ThreadsFace.ts"
 import { AppRoute, BotTab, botRoute, botsRoute, href } from "../routes.ts"
 import {
   connectBot,
@@ -17,6 +15,7 @@ import {
   stopBot,
 } from "./client.ts"
 import { Tag } from "../ui/Badge.ts"
+import { PaneToggle } from "../ui/PaneToggle.ts"
 import { Button, ButtonLink, HeaderMenuButton, RemoteLink } from "../ui/Button.ts"
 import { HeaderBar } from "../ui/HeaderBar.ts"
 import { Segmented } from "../ui/Segmented.ts"
@@ -38,19 +37,12 @@ export const BotPageMessage = UiSchema.TaggedEnum({
   ClickedStart: {},
   CompletedStartBot: { reason: Schema.NullOr(Schema.String) },
   ClickedMore: { x: Schema.Number, y: Schema.Number, folded: Schema.Boolean },
-  ClickedToggleThreads: {},
-  ClickedSplit: {},
-  ClickedSplitMenu: { x: Schema.Number, y: Schema.Number },
+  ClickedPaneToggle: {},
   ToggledOwnMcp: { on: Schema.Boolean },
   ToggledAutostart: { on: Schema.Boolean },
   PickedProfile: { value: Schema.String },
   CompletedSaveBot: { text: Schema.String, reason: Schema.NullOr(Schema.String) },
   RequestedDeleteChild: {},
-  SettledAskThreads: { ask: Ask },
-  ToggledThreadsChat: {},
-  SidebarOpThreads: SidebarOpFields,
-  OpenedFileImage: { src: Schema.String },
-  ShowedFileChild: { path: Schema.NullOr(Schema.String) },
   ChoseTab: { tab: Schema.String },
   ChangedPictureChild: {},
   ClickedRun: { run: Schema.Literals(["stop", "restart"]) },
@@ -66,20 +58,8 @@ export const BotPageEvents = UiSchema.TaggedEnum({
   /** The ⋯ button, at where it was pressed: the shell draws the menu. */
   /** `folded`: the ⋯ shown when the header is too narrow for its toggle, which then carries Chat, Jobs, Terminal and Setup. */
   OpenedMenu: { x: Schema.Number, y: Schema.Number, folded: Schema.Boolean },
-  /** The Threads toggle, or the drawer's Close or scrim. */
-  ToggledThreads: {},
-  /** The Split button: a shell beside its terminal. */
-  Split: {},
-  /** The Split button's right click, at where it was pressed: which way the shell goes. */
-  SplitMenu: { x: Schema.Number, y: Schema.Number },
-  /** The sidebar's tab picked or its edge dragged. */
-  SidebarOp: SidebarOpFields,
-  /** A picture in the bot's Files, to show full size. */
-  OpenedImage: { src: Schema.String },
-  /** The file its Files show, or null for its tree: the shell's to keep. */
-  ShowedFile: { path: Schema.NullOr(Schema.String) },
-  /** Chat's word on an ask the person acted on here, so Now updates. */
-  SettledAsk: { ask: Ask },
+  /** The pane button: its side area put away, or shown again. */
+  ToggledPane: {},
   /** Settings' Delete bot…: the shell asks, in the dialog the rail's Delete… opens. */
   RequestedDelete: {},
   /** The bot was saved, started or restarted: the shell reads /api/bots again. */
@@ -154,8 +134,6 @@ const BotPageProps = Schema.Struct({
   thread: Schema.NullOr(Schema.String),
   /** The bot's live terminal, while it runs. */
   terminal: Schema.NullOr(Terminal),
-  /** The asks the shell holds: open, or dropped a moment ago. */
-  asks: Schema.Array(Ask),
   state: BotState,
   /** Where it runs, in words: its machine's name. */
   where: Schema.String,
@@ -167,16 +145,14 @@ const BotPageProps = Schema.Struct({
   remote: Schema.NullOr(Schema.String),
   /** Bumped when its picture changes, so the image is read again. */
   pictureRev: Schema.Number,
-  /** Its terminal's splits: how many are open and where a new one goes; null with no terminal to split. */
-  split: Schema.NullOr(Schema.Struct({ kids: Schema.Number, beside: Schema.Boolean })),
   /** The header's buttons that fold into its ⋯ at this width (header.ts botOverflow). */
   folded: Schema.Array(Schema.String),
-  threadsOpen: Schema.Boolean,
-  /** The right sidebar's width, whether its edge is being dragged, and its tab. */
-  sidebarWidth: Schema.Number,
-  sidebarDrag: Schema.Boolean,
-  /** The file its Files show (open_file, or the person's), kept by the shell. */
-  sidebarFile: Schema.NullOr(OpenAsk),
+  /** Whether its pane's side area shows. */
+  paneShown: Schema.Boolean,
+  /** How many tabs its side area has. */
+  paneTabs: Schema.Number,
+  /** Whether its side area sits beside it (else below). */
+  paneBeside: Schema.Boolean,
   now: Schema.Number,
   /** The model profiles the settings hold, by name. */
   profiles: Schema.Array(Schema.String),
@@ -219,9 +195,9 @@ export const BotPage = Html.component({
   events: BotPageEvents,
   restore: false,
   // The bot's own session as a chat, drawn by the App (an agent's Chat view).
-  // `activity`: the bot's live activity at the foot of the thread on screen.
-  // `terminal`: its terminal with the shells split beside it, drawn by the App as an agent's.
-  slots: ["session", "usage", "activity", "terminal"],
+  // `work`: its pane, drawn by the App as an agent's: its chat or its terminal, and the
+  // side area of tabs (its shells, its Files) beside it.
+  slots: ["session", "usage", "work"],
 }).make({
   init: ($) =>
     $.set({
@@ -280,15 +256,7 @@ export const BotPage = Html.component({
             .emit(BotPageEvents.Noticed({ text: `Starting ${$.props.bot.name}.` }))
         : $.evolve({ starting: false, error: reason }),
     ClickedMore: ($, { x, y, folded }) => $.emit(BotPageEvents.OpenedMenu({ x, y, folded })),
-    ClickedToggleThreads: ($) => $.emit(BotPageEvents.ToggledThreads()),
-    // The splits are drawn beside the terminal, so the Chat view goes there to show the new one.
-    ClickedSplit: ($) =>
-      $.props.tab === "terminal"
-        ? $.emit(BotPageEvents.Split())
-        : $.run(
-            Router.push(AppRoute, botRoute($.props.bot.name, "terminal")).pipe(Command.asNoop),
-          ).emit(BotPageEvents.Split()),
-    ClickedSplitMenu: ($, { x, y }) => $.emit(BotPageEvents.SplitMenu({ x, y })),
+    ClickedPaneToggle: ($) => $.emit(BotPageEvents.ToggledPane()),
     ToggledOwnMcp: ($, { on }) =>
       $.model.saving !== null
         ? $.model
@@ -335,12 +303,6 @@ export const BotPage = Html.component({
             .emit(BotPageEvents.Noticed({ text: `Saved: ${text}` }))
         : $.evolve({ saving: null, error: reason }),
     RequestedDeleteChild: ($) => $.emit(BotPageEvents.RequestedDelete()),
-    SettledAskThreads: ($, { ask }) => $.emit(BotPageEvents.SettledAsk({ ask })),
-    ToggledThreadsChat: ($) => $.emit(BotPageEvents.ToggledThreads()),
-    OpenedFileImage: ($, { src }) => $.emit(BotPageEvents.OpenedImage({ src })),
-    ShowedFileChild: ($, { path }) => $.emit(BotPageEvents.ShowedFile({ path })),
-    SidebarOpThreads: ($, op) =>
-      $.emit(BotPageEvents.SidebarOp({ op: op.op, tab: op.tab, value: op.value })),
     ClickedRun: ($, { run }) =>
       $.model.running !== null
         ? $.model
@@ -380,7 +342,7 @@ export const BotPage = Html.component({
       ),
   ],
   view: (h, model) => {
-    const { state, where, narrow, threadsOpen, now, asks, folded } = h.props
+    const { state, where, narrow, now, folded } = h.props
     // A phone shows a bot as its chat only: a terminal does not work well there.
     const tab = narrow && h.props.tab === "terminal" ? "threads" : h.props.tab
     const reach = h.props.reach ?? null
@@ -410,42 +372,11 @@ export const BotPage = Html.component({
               ],
         )
 
-    // The bot's chat, or its terminal, beside the right sidebar (Files).
-    const threadsFace = (view: "chat" | "terminal") =>
-      ThreadsFace(h, {
-        key: name,
-        props: {
-          view,
-          bot: name,
-          thread: h.props.thread,
-          asks,
-          threadsOpen,
-          running,
-          width: h.props.sidebarWidth,
-          dragging: h.props.sidebarDrag,
-          folder: bot.folder,
-          machine: bot.machine,
-          file: h.props.sidebarFile,
-        },
-        slots: {
-          session: view === "chat" ? h.slots.session : false,
-          terminal: view === "terminal" ? terminalWork() : false,
-          activity: h.slots.activity,
-        },
-        onEmit: {
-          SettledAsk: ({ ask }) => BotPageMessage.SettledAskThreads({ ask }),
-          ToggledThreads: () => BotPageMessage.ToggledThreadsChat(),
-          OpenedImage: ({ src }) => BotPageMessage.OpenedFileImage({ src }),
-          ShowedFile: ({ path }) => BotPageMessage.ShowedFileChild({ path }),
-          SidebarOp: (op) =>
-            BotPageMessage.SidebarOpThreads({ op: op.op, tab: op.tab, value: op.value }),
-        },
-      })
-
+    // The bot's chat or its terminal, with its tabs beside: the App's pane.
     const body =
       tab === "threads"
         ? hasInbox
-          ? threadsFace("chat")
+          ? h.slots.work
           : model.chat === "unknown"
             ? // Not known yet whether it has an inbox: its session, or the chat's shape waiting.
               h.div
@@ -457,27 +388,16 @@ export const BotPage = Html.component({
         : tab === "jobs" || tab === "setup"
           ? settings()
           : tab === "terminal"
-            ? hasInbox
-              ? // Docked beside the same sidebar as the chat: the terminal narrows and refits.
-                threadsFace("terminal")
-              : h.div
-                  .class("work bot-terminal relative flex min-h-0 min-w-0 flex-1 bg-plate")
-                  .children(terminalWork())
+            ? h.props.terminal !== null && running
+              ? h.slots.work
+              : h.p
+                  .class(emptyClass, "work-empty px-page py-6")
+                  .children(
+                    state === "starting"
+                      ? `${name} is starting. Its terminal shows here once it is up.`
+                      : `${name} is stopped. Start it to see its terminal.`,
+                  )
             : settings()
-
-    // The bot's live terminal, or why there is none.
-    function terminalWork(): View.Input<BotPageMessage, never> {
-      return h.props.terminal !== null && running
-        ? // The App's: the terminal and the shells split beside it.
-          h.slots.terminal
-        : h.p
-            .class(emptyClass, "work-empty px-page py-6")
-            .children(
-              state === "starting"
-                ? `${name} is starting. Its terminal shows here once it is up.`
-                : `${name} is stopped. Start it to see its terminal.`,
-            )
-    }
 
     // Settings, laid out as today's lasso: General, Connections, Jobs, People, Skills,
     // Environment, Launch. /bot/<name>/jobs opens it on Jobs; /setup on General.
@@ -558,42 +478,14 @@ export const BotPage = Html.component({
                 message: BotPageMessage.ChoseTab({ tab: one }),
               })),
             }),
-          // The sidebar's toggle is the footer's; a phone, with no footer toggle, keeps one here.
-          narrow &&
-            hasInbox &&
-            Button(h, {
-              kind: "icon",
-              icon: "folder",
-              ariaLabel: "Files",
-              pressed: threadsOpen,
-              hook: "toggle threads-toggle",
-            })
-              .attr("aria-keyshortcuts", "Meta+Backslash Control+Backslash")
-              .attr("title", `${threadsOpen ? "Hide" : "Show"} its files (⌘\\)`)
-              .attr("aria-expanded", threadsOpen ? "true" : "false")
-              .on("click", BotPageMessage.ClickedToggleThreads()),
-          // A shell beside its terminal, as an agent's Split; a phone has no terminal to split beside.
-          h.props.split !== null &&
-            running &&
-            !narrow &&
-            !folded.includes("split") &&
-            Button(h, {
-              // With shells open it carries their count, as an agent's does.
-              kind: h.props.split.kids > 0 ? "secondary" : "icon",
-              icon: h.props.split.beside ? "beside" : "below",
-              hook: "toggle split-toggle",
-              ariaLabel: h.props.split.kids > 0 ? `Split, ${h.props.split.kids} open` : "Split",
-              ...(h.props.split.kids > 0 ? { label: String(h.props.split.kids) } : {}),
-            })
-              .attr("aria-keyshortcuts", "Meta+D Control+D")
-              .attr(
-                "title",
-                `Split: a terminal ${h.props.split.beside ? "beside" : "below"} · right-click for more`,
-              )
-              .on("click", BotPageMessage.ClickedSplit())
-              .on("contextmenu", ({ x, y }) => BotPageMessage.ClickedSplitMenu({ x, y }), {
-                preventDefault: true,
-              }),
+          // Its pane: the side area put away, or shown again.
+          (tab === "threads" ? hasInbox : tab === "terminal" && running) &&
+            PaneToggle(h, {
+              shown: h.props.paneShown,
+              tabs: h.props.paneTabs,
+              beside: h.props.paneBeside,
+              message: BotPageMessage.ClickedPaneToggle(),
+            }),
           h.props.remote !== null && !folded.includes("remote") && RemoteLink(h, h.props.remote),
           !folded.includes("run") &&
             (stopped

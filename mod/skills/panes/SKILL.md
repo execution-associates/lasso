@@ -1,6 +1,6 @@
 ---
 name: panes
-description: Open a child terminal beside yourself in lasso that draws a live UI from a JSON file you write - progress bars, a metrics dashboard, charts, tables, a log tail, markdown, or an animated shader; or a tab that shows an HTML page or a Claude artifact without leaving lasso. Panes only show: anything you need from the person goes through lasso's ask_user, never a pane. Use when work runs long enough that the person would like to watch it (a build, a migration, a batch job, a benchmark), when numbers read better as a chart or table than as chat text, to show something visual, or to show the person an artifact or an HTML report or mockup. Needs a lasso terminal ($HC_TERMINAL_ID set) and lasso's start_terminal tool.
+description: Open a child terminal beside yourself in lasso that draws a live UI from a JSON file you write - progress bars, a metrics dashboard, charts, tables, a log tail, markdown, or an animated shader; or show an HTML page or a Claude artifact in a tab beside you with open_page, without leaving lasso. Panes only show: anything you need from the person goes through lasso's ask_user, never a pane. Use when work runs long enough that the person would like to watch it (a build, a migration, a batch job, a benchmark), when numbers read better as a chart or table than as chat text, to show something visual, or to show the person an artifact or an HTML report or mockup. Needs a lasso terminal ($HC_TERMINAL_ID set) and lasso's start_terminal and open_page tools.
 ---
 
 # Panes
@@ -21,24 +21,27 @@ machine has, with [tui](https://github.com/vercel-labs/tui) 0.2.1 vendored besid
 | The need                                                | Use                               |
 | ------------------------------------------------------- | --------------------------------- |
 | Show progress, live numbers or a log while you work     | a canvas                          |
-| An HTML page, or a Claude artifact, shown beside you    | a page pane                       |
+| An HTML page, or a Claude artifact, shown beside you    | `open_page` with `path`           |
+| A dev server you run, live, beside you                  | `open_page` with `url`            |
 | Anything from the person: a decision, a choice, a reply | `ask_user`, never a pane          |
 | Something to keep, share or read away from this session | an artifact or a file, not a pane |
 
-A pane lives only as long as its terminal, and only the person at this session sees it.
+A canvas lives only as long as its terminal. A page stays in its tab until the person closes it.
 
 ## Opening a pane
 
-Call lasso's `start_terminal` with your own terminal as the parent, so the pane opens as a tab in a
-split beside you and ends with you:
+Call lasso's `start_terminal` with your own terminal as the parent, so the pane opens as a tab beside
+you on your lasso page and ends with you:
 
 ```
 start_terminal(parent: "$HC_TERMINAL_ID", title: "build", command: "<skill dir>/pane canvas build")
 ```
 
 Use the value of `$HC_TERMINAL_ID` (read it with `echo $HC_TERMINAL_ID`), and the absolute path of
-`pane`. Every child of one parent is a tab in the same split. A split always runs on its parent's
-machine, so the pane, its folder and you share one filesystem.
+`pane`. Every child of one parent is a tab in the same side area, beside or below you as the person
+turned it, with your Files (which also show what changed in your folder) and the pages you opened
+among them; a tab you open is shown as it arrives. A child
+always runs on its parent's machine, so the pane, its folder and you share one filesystem.
 
 - `pane canvas <pane>` draws `spec.json`.
 - `pane demo` draws a live demo of most widgets: a quick look at what a canvas does.
@@ -125,18 +128,35 @@ runApp({
 A pane, or an app you build, is for showing things and for you to drive. It is never a way to ask
 the person anything: put every question in `ask_user`, even when the app could take input.
 
-## Page panes: HTML and artifacts
+## Pages: HTML and artifacts
 
-A page pane is a tab beside you that shows an HTML file instead of a terminal: a report, a mockup,
-a chart in the browser's own drawing, or a Claude artifact. Give `start_terminal` the file's
-absolute path as `page`, with your terminal as `parent`:
+A page is a tab beside you that shows an HTML file: a report, a mockup, a chart in the browser's
+own drawing, a small app, or a Claude artifact. Write one self-contained `.html` file (styles,
+script and pictures inline, or from the web) and open it with lasso's `open_page`:
 
 ```
-start_terminal(parent: "$HC_TERMINAL_ID", title: "report", page: "/abs/path/report.html")
+open_page(path: "/abs/path/report.html", title: "Report")
 ```
 
-Put the file in a pane's folder (`pane dir <name>`). The tab loads the page again within about a second each time the file changes, so redraw it by rewriting the file
-(atomically, as with a spec). It ends with you, like any pane.
+A relative path is from your working folder; the title is the file's name when left out. Put the
+file in a pane's folder (`pane dir <name>`) or anywhere of yours. The tab loads the page again
+within about a second each time the file changes, so redraw it by rewriting the file (atomically,
+as with a spec). Opening the same file again shows the same tab. The page is kept in your pane,
+so a person who opens lasso later still finds it; it closes when they close its tab.
+
+### Showing a dev server
+
+To show a site you are building as it reloads, serve it over https (on titan, `tailscale serve`
+gives a tailnet https address) and open the address:
+
+```
+open_page(url: "https://<host>.<tailnet>.ts.net:5173/", title: "App")
+```
+
+The person's browser loads it straight from there, so the dev server's own hot reload keeps it
+current; nothing is rewritten. Only `https://` addresses are taken. It shows only where their
+browser reaches it (a tailnet address: on a device on the tailnet), and a site that refuses to be
+framed shows blank: the strip over the tab opens it in a new tab.
 
 ### Showing a Claude artifact
 
@@ -145,20 +165,24 @@ To show a Claude artifact without leaving lasso:
 1. Read it with the artifacts tools' `read_artifact`.
 2. Write its HTML to `index.html` in a pane folder, **exactly as returned**. Leave out the
    `untrusted-document-…` tag that wraps it.
-3. Open that file as a page.
+3. Open that file with `open_page`.
 
 What you see is a copy. To show a newer version, read the artifact again and rewrite the file.
 
 ### What a page can't do
 
-The page runs in a sandbox with an origin of its own. Its script, styles, fonts and pictures from
-the web all work, but it can't reach lasso, read lasso's cookies or call `/api`.
+A file's page runs in a sandbox with an origin of its own. Its script, styles, fonts and pictures
+from the web all work, but it can't reach lasso, read lasso's cookies or call `/api`, and only the
+one file is read: a second file beside it (a script, a stylesheet) is not.
 
-Anything that needs claude.ai's own runtime doesn't work: an artifact's connectors, asking Claude,
-its stored data, or a second file (only `index.html` is read).
+Anything that needs claude.ai's own runtime doesn't work in it: an artifact's connectors, asking
+Claude, its stored data.
 
-You can't click the page or read its screen, and the page can't send you anything. Ask the person
-with `ask_user`, not with a form in the page.
+An address's page is its own site, loaded by the person's browser as it is; lasso never frames
+lasso's own address that way.
+
+Either way, you can't click the page or read its screen, and the page can't send you anything. Ask
+the person with `ask_user`, not with a form in the page.
 
 ## Limits
 

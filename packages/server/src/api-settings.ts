@@ -116,13 +116,12 @@ export interface UiState {
    * reload or a return to it opens it the same way. Oldest first, at most 500.
    */
   readonly agentView?: Readonly<Record<string, "chat" | "terminal">>
-  /** The right sidebar's width, the same on every page. */
-  readonly sidebar?: Sidebar
   /**
-   * Each page's own right sidebar, by an agent's stable id or `bot:<name>`:
-   * open or not, its tab, the file its Files show. Oldest first, at most 500.
+   * Each page's one pane, by an agent's stable id or `bot:<name>`: which way its
+   * side area sits, the agent's share, the side area's tabs and the one shown,
+   * and the file its Files show. Oldest first, at most 500.
    */
-  readonly sidebars?: Readonly<Record<string, PageSidebar>>
+  readonly panes?: Readonly<Record<string, PaneKept>>
   /**
    * The new-agent dialog's prompt, typed but not yet sent: kept so closing the
    * dialog, a reload or another device picks it up where it was. Absent when empty.
@@ -130,46 +129,110 @@ export interface UiState {
   readonly draft?: string
 }
 
-export interface PageSidebar {
-  readonly open?: boolean
-  readonly tab?: "files" | "changes" | "asks" | "threads"
+/** One page's pane as kept. */
+export interface PaneKept {
+  /** Where the side area sits; absent: as the window's width decides. */
+  readonly orientation?: "beside" | "below"
+  /** The agent's share of the pane, 0.3 to 0.8. */
+  readonly size?: number
+  /** The side area's tabs in order: files, `t:<address>` for a terminal, or `p:<id>` for a page. */
+  readonly tabs?: ReadonlyArray<string>
+  /** The tab shown; absent: the last. */
+  readonly selected?: string
+  /**
+   * The side area put away (true, its tabs kept and its terminals running) or
+   * shown (false), as last chosen; absent: shown while it holds more than its Files.
+   */
+  readonly hidden?: boolean
+  /** What its Files show: what changed in the folder; absent: its tree. */
+  readonly filesView?: "changes"
+  /** The pages an agent opened (open_page), by id, each a `p:<id>` tab. */
+  readonly pages?: Readonly<Record<string, PaneKeptPage>>
   /** The file open in its Files (at a line, when one was asked for); absent while the tree shows. */
   readonly file?: { readonly path: string; readonly line?: number }
 }
 
-export interface Sidebar {
-  /** Its width in px. */
-  readonly width?: number
+/**
+ * A page an agent opened beside itself, and its tab's title: an HTML file on a
+ * machine, or an https address (a dev server, say) the person's browser loads.
+ */
+export type PaneKeptPage =
+  | {
+      readonly path: string
+      /** The machine the file is on; absent: this one. */
+      readonly host?: string
+      readonly title: string
+    }
+  | { readonly url: string; readonly title: string }
+
+/** An address a page may show: https only, as lasso's own page is. */
+export const pageUrlOk = (url: string): boolean => {
+  if (url.length > 2048) return false
+  try {
+    return new URL(url).protocol === "https:"
+  } catch {
+    return false
+  }
 }
 
-export const sidebarWidth = { min: 260, max: 960 } as const
+export const paneShare = { min: 0.3, max: 0.8 } as const
+const tabsLimit = 32
+const pageId = /^[a-z0-9]{1,32}$/
+const isTab = (tab: unknown): tab is string =>
+  tab === "files" ||
+  (typeof tab === "string" && (/^t:.{1,256}$/.test(tab) || /^p:[a-z0-9]{1,32}$/.test(tab)))
+/** An older lasso's Changes tab is the Files tab, showing what changed. */
+const tabOf = (tab: unknown): unknown => (tab === "changes" ? "files" : tab)
 
-/** A sidebar as kept: only fields that make sense, the width within its range. */
-const keptSidebar = (raw: unknown): Sidebar | undefined => {
-  if (typeof raw !== "object" || raw === null) return undefined
-  const o = raw as Record<string, unknown>
-  const kept: Sidebar =
-    typeof o.width === "number" && Number.isFinite(o.width)
-      ? { width: Math.round(Math.min(sidebarWidth.max, Math.max(sidebarWidth.min, o.width))) }
-      : {}
-  return Object.keys(kept).length > 0 ? kept : undefined
+/** A pane's pages as kept: only those its tabs still hold, each with a path and a title. */
+const keptPages = (
+  raw: unknown,
+  tabs: ReadonlyArray<string>,
+): Readonly<Record<string, PaneKeptPage>> => {
+  if (typeof raw !== "object" || raw === null) return {}
+  return Object.fromEntries(
+    Object.entries(raw).flatMap(([id, one]): Array<[string, PaneKeptPage]> => {
+      if (!pageId.test(id) || !tabs.includes(`p:${id}`)) return []
+      if (typeof one !== "object" || one === null) return []
+      const o = one as Record<string, unknown>
+      const title = typeof o.title === "string" && o.title !== "" ? o.title.slice(0, 120) : "Page"
+      if (typeof o.url === "string") return pageUrlOk(o.url) ? [[id, { url: o.url, title }]] : []
+      if (typeof o.path !== "string" || !o.path.startsWith("/") || o.path.length > pathLimit)
+        return []
+      const host = typeof o.host === "string" && o.host !== "" ? { host: o.host } : {}
+      return [[id, { path: o.path, ...host, title }]]
+    }),
+  )
 }
 
-const withSidebar = (raw: unknown): { sidebar?: Sidebar } => {
-  const kept = keptSidebar(raw)
-  return kept ? { sidebar: kept } : {}
-}
-
-/** One page's sidebar as kept: only fields that make sense. */
-const keptPageSidebar = (raw: unknown): PageSidebar | undefined => {
+/** One page's pane as kept: only fields that make sense. */
+const keptPane = (raw: unknown): PaneKept | undefined => {
   if (typeof raw !== "object" || raw === null) return undefined
   const o = raw as Record<string, unknown>
   const file = o.file as { path?: unknown; line?: unknown } | null | undefined
-  const kept: PageSidebar = {
-    ...(typeof o.open === "boolean" ? { open: o.open } : {}),
-    ...(o.tab === "files" || o.tab === "changes" || o.tab === "asks" || o.tab === "threads"
-      ? { tab: o.tab }
+  const tabs = Array.isArray(o.tabs)
+    ? [...new Set(o.tabs.map(tabOf).filter(isTab))].slice(0, tabsLimit)
+    : []
+  const selected = tabOf(o.selected)
+  const changesShown =
+    o.filesView === "changes" || (o.selected === "changes" && o.filesView === undefined)
+  const kept: PaneKept = {
+    ...(o.orientation === "beside" || o.orientation === "below"
+      ? { orientation: o.orientation }
       : {}),
+    ...(typeof o.size === "number" && Number.isFinite(o.size)
+      ? {
+          size: Math.round(Math.min(paneShare.max, Math.max(paneShare.min, o.size)) * 1000) / 1000,
+        }
+      : {}),
+    ...(tabs.length > 0 ? { tabs } : {}),
+    ...(isTab(selected) ? { selected } : {}),
+    ...(changesShown ? { filesView: "changes" as const } : {}),
+    ...(typeof o.hidden === "boolean" ? { hidden: o.hidden } : {}),
+    ...(() => {
+      const pages = keptPages(o.pages, tabs)
+      return Object.keys(pages).length > 0 ? { pages } : {}
+    })(),
     ...(typeof file === "object" &&
     file !== null &&
     typeof file.path === "string" &&
@@ -188,16 +251,33 @@ const keptPageSidebar = (raw: unknown): PageSidebar | undefined => {
   return Object.keys(kept).length > 0 ? kept : undefined
 }
 
-const keptSidebars = (raw: unknown): ReadonlyArray<readonly [string, PageSidebar]> =>
+/**
+ * A page's right sidebar as an older lasso kept it, as its pane: an open
+ * sidebar is its tab in the side area, with the file its Files showed.
+ */
+const paneOfSidebar = (raw: unknown): PaneKept | undefined => {
+  if (typeof raw !== "object" || raw === null) return undefined
+  const o = raw as Record<string, unknown>
+  const tab = o.tab === "changes" ? "changes" : "files"
+  return keptPane({
+    ...(o.open === true ? { tabs: [tab], selected: tab } : {}),
+    file: o.file,
+  })
+}
+
+const keptPanes = (
+  raw: unknown,
+  keep: (one: unknown) => PaneKept | undefined = keptPane,
+): ReadonlyArray<readonly [string, PaneKept]> =>
   typeof raw !== "object" || raw === null
     ? []
     : Object.entries(raw).flatMap(([page, one]) => {
-        const kept = keptPageSidebar(one)
+        const kept = keep(one)
         return kept ? [[page, kept] as const] : []
       })
 
-/** How many pages' sidebars are kept; the least recently set go first. */
-export const sidebarsLimit = 500
+/** How many pages' panes are kept; the least recently set go first. */
+export const panesLimit = 500
 const pathLimit = 4096
 
 /** The longest draft prompt kept, in characters. */
@@ -208,13 +288,18 @@ export const agentViewLimit = 500
 
 const uiStateKey = "ui_state"
 
-const readUiState = (store: Database): UiState => {
+export const readUiState = (store: Database): UiState => {
   const row = store
     .query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?")
     .get(uiStateKey)
   if (!row) return { folded: {} }
   try {
-    const parsed = JSON.parse(row.value) as Partial<UiState>
+    const parsed = JSON.parse(row.value) as Partial<UiState> & { readonly sidebars?: unknown }
+    // Kept by an older lasso as right sidebars: read as panes until the next change writes them.
+    const panes =
+      parsed.panes === undefined
+        ? keptPanes(parsed.sidebars, paneOfSidebar)
+        : keptPanes(parsed.panes)
     return {
       folded: typeof parsed.folded === "object" && parsed.folded !== null ? parsed.folded : {},
       ...(parsed.agentOrder === "priority" || parsed.agentOrder === "grouped"
@@ -229,16 +314,52 @@ const readUiState = (store: Database): UiState => {
             ),
           }
         : {}),
-      ...withSidebar(parsed.sidebar),
-      ...(keptSidebars(parsed.sidebars).length > 0
-        ? { sidebars: Object.fromEntries(keptSidebars(parsed.sidebars)) }
-        : {}),
+      ...(panes.length > 0 ? { panes: Object.fromEntries(panes) } : {}),
       ...(typeof parsed.draft === "string" && parsed.draft !== "" ? { draft: parsed.draft } : {}),
     }
   } catch {
     return { folded: {} }
   }
 }
+const writeUiState = (store: Database, next: UiState): void => {
+  const value = JSON.stringify(next)
+  if (value.length > 64 * 1024 + draftLimit * 2)
+    throw new ActionError("the UI's state is too large to keep")
+  store
+    .query(
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .run(uiStateKey, value)
+}
+
+/**
+ * A page an agent opened (open_page), kept in its page's pane: its tab added
+ * (or the same file's again), shown, and the side area brought back if it was
+ * put away. Kept whether or not anyone is looking, so it is there when they do.
+ */
+export const keepOpenedPage = (
+  store: Database,
+  page: string,
+  id: string,
+  opened: PaneKeptPage,
+): void => {
+  const now = readUiState(store)
+  const panes = new Map(Object.entries(now.panes ?? {}))
+  const had = panes.get(page) ?? {}
+  panes.delete(page)
+  const tab = `p:${id}`
+  const tabs = had.tabs?.includes(tab) ? had.tabs : [...(had.tabs ?? []), tab]
+  const { hidden: _, ...rest } = had
+  const merged = keptPane({
+    ...rest,
+    tabs: tabs.slice(-tabsLimit),
+    selected: tab,
+    pages: { ...had.pages, [id]: opened },
+  })
+  if (merged) panes.set(page, merged)
+  writeUiState(store, { ...now, panes: Object.fromEntries([...panes].slice(-panesLimit)) })
+}
+
 const themesLimit = 64
 const storedLimit = 512 * 1024
 
@@ -554,7 +675,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_ui_state",
       description:
-        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section), how the agents are listed (agentOrder: priority or grouped), whether each agent shows its Chat or its Terminal (agentView, by agent id), the right sidebar's width (sidebar: width), each page's own right sidebar (sidebars, by agent id or bot:<name>: open, tab, the file its Files show; an agent that kept nothing starts closed on Files, a bot open on Threads), and the new-agent dialog's prompt typed but not yet sent (draft).",
+        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section), how the agents are listed (agentOrder: priority or grouped), whether each agent shows its Chat or its Terminal (agentView, by agent id), each page's pane (panes, by agent id or bot:<name>: orientation beside or below, absent as the window's width decides; size, the agent's share 0.3-0.8; tabs, the side area's tabs in order, files, t:<terminal address> or p:<page id>; selected, the tab shown; hidden, the side area put away (true, its tabs kept) or shown (false) as last chosen, absent shown while it holds more than its Files; filesView, changes when its Files show what changed; pages, the pages its agent opened (open_page) by id; file, the one its Files show; a page that kept nothing shows the agent alone), and the new-agent dialog's prompt typed but not yet sent (draft).",
       method: "GET",
       path: "ui-state",
       run: () => readUiState(store),
@@ -562,25 +683,24 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "update_ui_state",
       description:
-        "Change the UI's kept state: each folded entry replaces that section's (false unfolds it), agentOrder replaces the order, each agentView entry sets that agent's view (chat or terminal; null forgets it; the 500 most recently set are kept), sidebar's width sets the right sidebar's (px, 260-960), each sidebars entry sets fields of one page's own sidebar (by agent id or bot:<name>: open, tab, file as {path, line}; a null file closes it, a null entry forgets the page; the 500 most recently set are kept), draft replaces the new-agent dialog's unsent prompt (null or empty clears it; at most 65536 characters); what is not given stays. Returns the whole state.",
+        "Change the UI's kept state: each folded entry replaces that section's (false unfolds it), agentOrder replaces the order, each agentView entry sets that agent's view (chat or terminal; null forgets it; the 500 most recently set are kept), each panes entry sets fields of one page's pane (by agent id or bot:<name>: orientation, size, tabs, selected, hidden, filesView (tree or changes), file as {path, line}; a null field forgets it, a null entry forgets the page; the 500 most recently set are kept), draft replaces the new-agent dialog's unsent prompt (null or empty clears it; at most 65536 characters); what is not given stays. Returns the whole state.",
       method: "PATCH",
       path: "ui-state",
       input: S.Struct({
         folded: optional(S.Record(S.String, S.Boolean)),
         agentOrder: optional(S.Literals(["priority", "grouped"])),
         agentView: optional(S.Record(S.String, S.NullOr(S.Literals(["chat", "terminal"])))),
-        sidebar: optional(
-          S.Struct({
-            width: optional(S.Number),
-          }),
-        ),
-        sidebars: optional(
+        panes: optional(
           S.Record(
             S.String,
             S.NullOr(
               S.Struct({
-                open: optional(S.Boolean),
-                tab: optional(S.Literals(["files", "changes", "asks", "threads"])),
+                orientation: optional(S.NullOr(S.Literals(["beside", "below"]))),
+                size: optional(S.NullOr(S.Number)),
+                tabs: optional(S.NullOr(S.Array(S.String))),
+                selected: optional(S.NullOr(S.String)),
+                hidden: optional(S.NullOr(S.Boolean)),
+                filesView: optional(S.NullOr(S.Literals(["tree", "changes"]))),
                 file: optional(
                   S.NullOr(S.Struct({ path: S.String, line: optional(S.NullOr(S.Number)) })),
                 ),
@@ -590,7 +710,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
         ),
         draft: optional(S.NullOr(S.String)),
       }),
-      run: ({ folded, agentOrder, agentView, sidebar, sidebars, draft }) => {
+      run: ({ folded, agentOrder, agentView, panes, draft }) => {
         if (typeof draft === "string" && draft.length > draftLimit)
           throw new ActionError("the draft prompt is too long to keep")
         const now = readUiState(store)
@@ -601,25 +721,27 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
           if (view !== null) views.set(id, view)
         }
         const kept = [...views].slice(-agentViewLimit)
-        // A page's fields merge into what it had; a null file closes it, a null entry forgets the page.
-        const pages = new Map(Object.entries(now.sidebars ?? {}))
-        for (const [page, change] of Object.entries(sidebars ?? {})) {
+        // A page's fields merge into what it had; a null field forgets it, a null entry forgets the page.
+        const pages = new Map(Object.entries(now.panes ?? {}))
+        for (const [page, change] of Object.entries(panes ?? {})) {
           const had = pages.get(page)
           pages.delete(page)
           if (change === null) continue
-          const { file: _, ...rest } = had ?? {}
-          const merged = keptPageSidebar({ ...(change.file === null ? rest : had), ...change })
+          const merged = keptPane(
+            Object.fromEntries(
+              Object.entries({ ...had, ...change }).filter(([, value]) => value !== null),
+            ),
+          )
           if (merged) pages.set(page, merged)
         }
-        const keptPages = [...pages].slice(-sidebarsLimit)
+        const keptPages = [...pages].slice(-panesLimit)
         const next: UiState = {
           folded: Object.fromEntries(
             Object.entries({ ...now.folded, ...folded }).filter(([, on]) => on),
           ),
           ...((agentOrder ?? now.agentOrder) ? { agentOrder: agentOrder ?? now.agentOrder } : {}),
           ...(kept.length > 0 ? { agentView: Object.fromEntries(kept) } : {}),
-          ...withSidebar({ ...now.sidebar, ...sidebar }),
-          ...(keptPages.length > 0 ? { sidebars: Object.fromEntries(keptPages) } : {}),
+          ...(keptPages.length > 0 ? { panes: Object.fromEntries(keptPages) } : {}),
           ...(draft === undefined
             ? now.draft
               ? { draft: now.draft }
@@ -628,14 +750,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
               ? { draft }
               : {}),
         }
-        const value = JSON.stringify(next)
-        if (value.length > 64 * 1024 + draftLimit * 2)
-          throw new ActionError("the UI's state is too large to keep")
-        store
-          .query(
-            "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-          )
-          .run(uiStateKey, value)
+        writeUiState(store, next)
         return next
       },
     }),

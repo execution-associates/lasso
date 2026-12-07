@@ -36,7 +36,7 @@ import {
   TrustFolder,
   SaveAgentDefaults,
   SaveUiState,
-  SavePageSidebar,
+  SavePane,
   SaveAgentView,
   LoadSdkStream,
   LoadRemote,
@@ -49,7 +49,7 @@ import { AppMessage } from "./messages.ts"
 import { SaveDraft } from "./now/Creator.ts"
 import { hasClaudeSession, shownWorld, viewOf } from "./model.ts"
 import { groupMenuTarget } from "./shell/Rail.ts"
-import { agentTabOf, botPage, pageOpen } from "./shell/RightSidebar.ts"
+import { paneTabs } from "./agent/Pane.ts"
 import {
   agentRoute,
   AppRoute,
@@ -512,40 +512,49 @@ describe("the app", () => {
   )
 
   it.effect(
-    "the sidebar is read once at load; another tab's change never moves it here, and a gesture here saves for this agent alone",
+    "a pane is read once at load; another tab's change never moves it here, and a gesture here saves for this agent alone",
     () =>
       Effect.gen(function* () {
         const s = yield* story(agentRoute("t1"))
-        // The first read applied lasso's (none here: an agent's starts closed, 380px wide).
-        assert.strictEqual(pageOpen(s.model, "t1"), false)
-        // Another tab opened it and widened it: a later read changes nothing on this page.
+        // The first read applied lasso's (none here: an agent's starts with its Files, put away).
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files"])
+        // Another tab opened its Changes and turned it: a later read changes nothing on this page.
         s.send(
           AppMessage.LoadedUiState({
             folded: {},
             agentOrder: null,
-            sidebar: { width: 900 },
-            sidebars: { t1: { open: true, tab: "changes" } },
+            panes: { t1: { tabs: ["files"], selected: "files", orientation: "below" } },
           }),
         )
+        assert.deepStrictEqual(s.model.panes["t1"], undefined)
+        // This page's own ⌘\ wins and is kept, for this agent and no other: its Files shown.
+        s.send(AppMessage.PressedTogglePane())
+        assert.strictEqual(s.model.panes["t1"]?.hidden, false)
+        assert.strictEqual(s.model.panes["t2"], undefined)
+        const save = s.pending.find((run) => run.command.name === SavePane.name)!
+        assert.deepStrictEqual(save.command.args, { page: "t1", change: { hidden: false } })
+        s.resolve(SavePane, Component.noop)
+        // ⌘\ again puts the side area away, its tabs kept, and that is kept too.
+        s.send(AppMessage.PressedTogglePane())
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files"])
+        assert.strictEqual(s.model.panes["t1"]?.hidden, true)
         assert.deepStrictEqual(
-          {
-            open: pageOpen(s.model, "t1"),
-            width: s.model.sidebar.width,
-            tab: agentTabOf(s.model, "t1"),
-          },
-          { open: false, width: 380, tab: "files" },
+          s.pending.find((run) => run.command.name === SavePane.name)!.command.args,
+          { page: "t1", change: { hidden: true } },
         )
-        // This page's own toggle wins and is kept, for this agent and no other.
-        s.send(AppMessage.ToggledSidebar())
-        assert.strictEqual(pageOpen(s.model, "t1"), true)
-        assert.strictEqual(pageOpen(s.model, "t2"), false)
-        const save = s.pending.find((run) => run.command.name === SavePageSidebar.name)!
-        assert.deepStrictEqual(save.command.args, { page: "t1", change: { open: true } })
-        s.resolve(SavePageSidebar, AppMessage.SavedSidebar({ ok: true }))
+        s.resolve(SavePane, Component.noop)
+        // And again shows it as it was.
+        s.send(AppMessage.PressedTogglePane())
+        assert.strictEqual(s.model.panes["t1"]?.hidden, false)
+        assert.deepStrictEqual(
+          s.pending.find((run) => run.command.name === SavePane.name)!.command.args,
+          { page: "t1", change: { hidden: false } },
+        )
+        s.resolve(SavePane, Component.noop)
       }),
   )
 
-  it.effect("a file an agent asks to show opens that agent's sidebar, and no other agent's", () =>
+  it.effect("a file an agent asks to show opens that agent's Files, and no other agent's", () =>
     Effect.gen(function* () {
       const s = yield* story(agentRoute("t1"))
       s.send(AppMessage.ChangedFleet({ fleet: fleetOf(working("t1"), working("t2")) }))
@@ -555,10 +564,7 @@ describe("the app", () => {
             s.resolve(one, Component.noop)
       }
       settle()
-      // The agent on screen has its sidebar closed, as every agent starts.
-      assert.strictEqual(pageOpen(s.model, "t1"), false)
-      assert.strictEqual(pageOpen(s.model, "t2"), false)
-      // Another agent shows a file: its own sidebar opens on it, kept by lasso; this one stays closed.
+      // Another agent shows a file: its own Files open on it, kept by lasso; this one is left alone.
       s.send(
         AppMessage.AskedOpenFile({
           seq: 1,
@@ -568,30 +574,28 @@ describe("the app", () => {
           terminal: "t2",
         }),
       )
-      assert.strictEqual(pageOpen(s.model, "t1"), false)
-      assert.strictEqual(pageOpen(s.model, "t2"), true)
-      assert.strictEqual(agentTabOf(s.model, "t2"), "files")
-      assert.strictEqual(s.model.sidebars["t2"]?.file?.path, "/work/app/report.md")
-      assert.strictEqual(s.model.sidebars["t1"]?.file, undefined)
-      const save = s.pending.find((run) => run.command.name === SavePageSidebar.name)!
+      assert.strictEqual(s.model.panes["t1"], undefined)
+      assert.deepStrictEqual(paneTabs(s.model, "t2"), ["files"])
+      assert.strictEqual(s.model.panes["t2"]?.selected, "files")
+      assert.strictEqual(s.model.panes["t2"]?.hidden, false)
+      assert.strictEqual(s.model.panes["t2"]?.file?.path, "/work/app/report.md")
+      const save = s.pending.find((run) => run.command.name === SavePane.name)!
       assert.deepStrictEqual(save.command.args, {
         page: "t2",
-        change: { open: true, tab: "files", file: { path: "/work/app/report.md", line: 12 } },
+        change: {
+          tabs: ["files"],
+          selected: "files",
+          file: { path: "/work/app/report.md", line: 12 },
+          filesView: "tree",
+          hidden: false,
+        },
       })
-      s.resolve(SavePageSidebar, AppMessage.SavedSidebar({ ok: true }))
-      // Going to that agent finds it open on the file; coming back finds this one still closed.
-      s.send(AppMessage.ChangedRoute({ route: agentRoute("t2") }))
-      settle()
-      assert.strictEqual(pageOpen(s.model, "t2"), true)
-      s.send(AppMessage.ChangedRoute({ route: agentRoute("t1") }))
-      settle()
-      assert.strictEqual(pageOpen(s.model, "t1"), false)
+      s.resolve(SavePane, Component.noop)
       // A file the person opens in its Files is that agent's too.
-      s.send(AppMessage.ShowedSidebarFile({ id: "t1", path: "/work/app/a.ts" }))
-      assert.strictEqual(s.model.sidebars["t1"]?.file?.path, "/work/app/a.ts")
-      assert.strictEqual(s.model.sidebars["t2"]?.file?.path, "/work/app/report.md")
-      assert.strictEqual(pageOpen(s.model, "t1"), false)
-      s.resolve(SavePageSidebar, AppMessage.SavedSidebar({ ok: true }))
+      s.send(AppMessage.ShowedPaneFile({ page: "t1", path: "/work/app/a.ts" }))
+      assert.strictEqual(s.model.panes["t1"]?.file?.path, "/work/app/a.ts")
+      assert.strictEqual(s.model.panes["t2"]?.file?.path, "/work/app/report.md")
+      s.resolve(SavePane, Component.noop)
     }),
   )
 
@@ -613,19 +617,10 @@ describe("the app", () => {
         }),
       )
       // The bot's page is `bot:stub`, never its terminal's id, and it is on screen: no notice.
-      assert.strictEqual(s.model.sidebars["bot:stub"]?.file?.path, "/home/you/bots/stub/report.md")
-      assert.strictEqual(s.model.sidebars["t5"], undefined)
+      assert.strictEqual(s.model.panes["bot:stub"]?.file?.path, "/home/you/bots/stub/report.md")
+      assert.strictEqual(s.model.panes["t5"], undefined)
       assert.strictEqual(s.model.notice?.text, undefined)
-      const save = s.pending.find((run) => run.command.name === SavePageSidebar.name)!
-      assert.deepStrictEqual(save.command.args, {
-        page: "bot:stub",
-        change: {
-          open: true,
-          tab: "files",
-          file: { path: "/home/you/bots/stub/report.md", line: null },
-        },
-      })
-      s.resolve(SavePageSidebar, AppMessage.SavedSidebar({ ok: true }))
+      s.resolve(SavePane, Component.noop)
       // Away from its page, a notice offers to go there.
       s.send(AppMessage.ChangedRoute({ route: nowRoute }))
       s.send(
@@ -639,11 +634,11 @@ describe("the app", () => {
       )
       assert.strictEqual(s.model.notice?.text, "stub opened b.md")
       assert.strictEqual(s.model.notice?.open, "t5")
-      s.resolve(SavePageSidebar, AppMessage.SavedSidebar({ ok: true }))
+      s.resolve(SavePane, Component.noop)
     }),
   )
 
-  it.effect("a page loading reads the sidebar lasso kept", () =>
+  it.effect("a page loading reads the panes lasso kept", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(App, { route: nowRoute, now: 0 })
       s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen: {} }))
@@ -656,10 +651,15 @@ describe("the app", () => {
           AppMessage.LoadedUiState({
             folded: {},
             agentOrder: null,
-            sidebar: { width: 520 },
-            sidebars: {
-              t1: { open: true, tab: "files", file: { path: "/work/app/a.md", line: 3 } },
-              "bot:stub": { tab: "files" },
+            panes: {
+              t1: {
+                orientation: "below",
+                size: 0.7,
+                tabs: ["files"],
+                selected: "files",
+                file: { path: "/work/app/a.md", line: 3 },
+              },
+              "bot:stub": { tabs: ["files"] },
             },
           }),
         )
@@ -671,16 +671,85 @@ describe("the app", () => {
         .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
       if (s.pending.some((run) => run.command.name === RenderTexture.name))
         s.resolve(RenderTexture, Component.noop)
-      assert.deepStrictEqual(s.model.sidebar, { width: 520 })
-      // Each page's own, over what a page with nothing kept starts from.
-      assert.strictEqual(pageOpen(s.model, "t1"), true)
-      assert.strictEqual(agentTabOf(s.model, "t1"), "files")
-      assert.strictEqual(s.model.sidebars["t1"]?.file?.path, "/work/app/a.md")
-      assert.strictEqual(s.model.sidebars["t1"]?.file?.line, 3)
-      assert.strictEqual(pageOpen(s.model, "t9"), false)
-      assert.strictEqual(agentTabOf(s.model, "t9"), "files")
-      // A bot that kept nothing starts closed too: its threads are the rail's.
-      assert.strictEqual(pageOpen(s.model, botPage("other")), false)
+      assert.deepStrictEqual(s.model.panes["t1"], {
+        orientation: "below",
+        size: 0.7,
+        tabs: ["files"],
+        selected: "files",
+        file: { seq: 1, path: "/work/app/a.md", line: 3 },
+      })
+      assert.deepStrictEqual(s.model.panes["bot:stub"], { tabs: ["files"] })
+      assert.strictEqual(s.model.panes["t9"], undefined)
+    }),
+  )
+
+  it.effect(
+    "a page an agent opens is a tab of its own, beside it, and its Files stay as they were",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story(agentRoute("t1"))
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(working("t1")) }))
+        for (const one of [MarkSeen, LoadChanges, LoadTranscript])
+          while (s.pending.some((run) => run.command.name === one.name))
+            s.resolve(one, Component.noop)
+        s.send(
+          AppMessage.AskedOpenFile({
+            seq: 1,
+            path: "/w/report.html",
+            host: null,
+            line: null,
+            terminal: "t1",
+            page: { id: "abc123", title: "Report" },
+          }),
+        )
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "p:abc123"])
+        assert.strictEqual(s.model.panes["t1"]?.selected, "p:abc123")
+        assert.deepStrictEqual(s.model.panes["t1"]?.pages, {
+          abc123: { path: "/w/report.html", title: "Report" },
+        })
+        assert.strictEqual(s.model.panes["t1"]?.file, undefined)
+        s.resolve(SavePane, Component.noop)
+        // Its tab closed: nothing is held, nothing ends.
+        s.send(AppMessage.ClosedPaneTab({ page: "t1", tab: "p:abc123" }))
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files"])
+        assert.deepStrictEqual(s.model.held, {})
+        s.resolve(SavePane, Component.noop)
+      }),
+  )
+
+  it.effect("the Files tab's switch shows what changed, and is kept", () =>
+    Effect.gen(function* () {
+      const s = yield* story(agentRoute("t1"))
+      s.send(AppMessage.OpenedPaneView({ page: "t1", view: "files" }))
+      s.resolve(SavePane, Component.noop)
+      s.send(AppMessage.PickedFilesView({ page: "t1", view: "changes" }))
+      assert.strictEqual(s.model.panes["t1"]?.filesView, "changes")
+      const save = s.pending.find((run) => run.command.name === SavePane.name)!
+      assert.deepStrictEqual(save.command.args, { page: "t1", change: { filesView: "changes" } })
+      s.resolve(SavePane, Component.noop)
+      // Opening a file in Files goes back to the tree.
+      s.send(AppMessage.OpenedChangeInFiles({ path: "/w/a.ts" }))
+      assert.strictEqual(s.model.panes["t1"]?.filesView, "tree")
+      assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files"])
+      s.resolve(SavePane, Component.noop)
+    }),
+  )
+
+  it.effect("an old link to an agent's Changes opens its Files, on what changed", () =>
+    Effect.gen(function* () {
+      const s = yield* story(agentRoute("t1"))
+      s.send(AppMessage.ChangedRoute({ route: agentRoute("t1", "changes") }))
+      assert.deepStrictEqual(s.model.panes["t1"]?.tabs, ["files"])
+      assert.strictEqual(s.model.panes["t1"]?.selected, "files")
+      assert.strictEqual(s.model.panes["t1"]?.filesView, "changes")
+      const save = s.pending.find((run) => run.command.name === SavePane.name)!
+      assert.deepStrictEqual(save.command.args, {
+        page: "t1",
+        change: { tabs: ["files"], selected: "files", filesView: "changes", hidden: false },
+      })
+      s.resolve(SavePane, Component.noop)
+      // The address goes back to the agent's own.
+      assert.strictEqual(follow(s, Router.Replace), "/agent/t1")
     }),
   )
 
@@ -708,115 +777,202 @@ describe("the app", () => {
     }),
   )
 
-  describe("a split that turned the terminals the other way", () => {
-    // An agent with three child terminals, tabbed beside it as a wide screen puts them.
+  describe("an agent's pane", () => {
+    // An agent with three child terminals.
     const kid = (address: string, createdMs: number) =>
       terminal(address, { program: "zsh", createdMs, labels: { "lasso.parent": "t1" } })
     const kids = [kid("t2", 1), kid("t3", 2), kid("t4", 3)]
-    const shell = kid("t5", 4)
-    const split = (s: Effect.Success<ReturnType<typeof story>>, target: string, id: string) => {
-      s.send(AppMessage.OpenedMenu({ target, x: 10, y: 10 }))
-      s.send(AppMessage.ChoseMenu({ target, id }))
-      s.resolve(
-        StartTerminal,
-        AppMessage.Started({ address: "t5", title: "shell", open: false, parent: "t1" }),
-      )
-      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids, shell) }))
+    const opened = function* () {
+      const s = yield* story(agentRoute("t1"))
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
+      s.resolve(LoadChanges, Component.noop)
+      return s
     }
 
-    it.effect("turns them back when its shell is closed (the Split button's right click)", () =>
+    it.effect("has its Files, then its children as tabs, the last shown, until one is picked", () =>
       Effect.gen(function* () {
-        const s = yield* story(agentRoute("t1"))
-        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
-        s.resolve(LoadChanges, Component.noop)
-        assert.isUndefined(s.model.splits["t1"]?.orientation)
-        // The same menu opens from the agent's header and from a child's strip.
-        split(s, "split:t1", "below")
-        assert.strictEqual(s.model.splits["t1"]?.orientation, "below")
-        s.send(AppMessage.ClosedChild({ address: "t5" })).keepPending(Hold)
-        // Beside again, by the width as before; nothing left to undo.
-        assert.isUndefined(s.model.splits["t1"]?.orientation)
-        assert.isUndefined(s.model.splits["t1"]?.flipped)
-        s.send(AppMessage.ClickedUndo())
-        for (const run of s.pending.filter((one) => one.command.name === Hold.name))
-          s.resolve(Hold, AppMessage.ElapsedHold({ id: (run.command.args as { id: number }).id }))
+        const s = yield* opened()
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "t:t2", "t:t3", "t:t4"])
+        s.send(AppMessage.PickedPaneTab({ page: "t1", tab: "t:t3" }))
+        assert.strictEqual(s.model.panes["t1"]?.selected, "t:t3")
+        const save = s.pending.find((run) => run.command.name === SavePane.name)!
+        assert.deepStrictEqual(save.command.args, { page: "t1", change: { selected: "t:t3" } })
+        s.resolve(SavePane, Component.noop)
       }),
     )
 
-    it.effect(
-      "turns them back the way the person chose when its shell exits (the header's menu)",
-      () =>
-        Effect.gen(function* () {
-          const s = yield* story(agentRoute("t1"))
-          s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
-          s.resolve(LoadChanges, Component.noop)
-          s.send(AppMessage.FlippedSplit({ id: "t1", orientation: "beside" }))
-          split(s, "agent:t1", "split:below")
-          assert.strictEqual(s.model.splits["t1"]?.orientation, "below")
-          // The shell left (exit, ctrl+d): the fleet no longer has it.
-          s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
-          assert.strictEqual(s.model.splits["t1"]?.orientation, "beside")
-          assert.isUndefined(s.model.splits["t1"]?.flipped)
-        }),
-    )
-
-    it.effect("a pane's + adds a tab to it; its split adds a pane of its own after it", () =>
+    it.effect("a new terminal from the tab bar's + is a tab, shown once lasso names it", () =>
       Effect.gen(function* () {
-        const s = yield* story(agentRoute("t1"))
-        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
-        s.resolve(LoadChanges, Component.noop)
-        // The three are tabs of one pane; its + starts a shell there.
-        s.send(AppMessage.ClickedSplit({ id: "t1", group: 0, as: "tab" }))
+        const s = yield* opened()
+        s.send(AppMessage.ClickedNewTerminal({ page: "t1" }))
+        assert.deepInclude(
+          s.pending.find((one) => one.command.name === StartTerminal.name)?.command.args as object,
+          { parent: "t1" },
+        )
         s.resolve(
           StartTerminal,
           AppMessage.Started({ address: "t5", title: "shell", open: false, parent: "t1" }),
         )
-        assert.deepStrictEqual(s.model.splits["t1"]?.groups, [
-          { kids: ["t2", "t3", "t4", "t5"], on: "t5" },
-        ])
-        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids, shell) }))
-        // The split button starts one in a pane below it.
-        s.send(AppMessage.ClickedSplit({ id: "t1", group: 0, as: "split" }))
-        s.resolve(
-          StartTerminal,
-          AppMessage.Started({ address: "t6", title: "shell", open: false, parent: "t1" }),
-        )
-        assert.deepStrictEqual(s.model.splits["t1"]?.groups, [
-          { kids: ["t2", "t3", "t4", "t5"], on: "t5" },
-          { kids: ["t6"], on: "t6" },
-        ])
-        assert.isUndefined(s.model.splits["t1"]?.adding)
-        s.send(AppMessage.PickedSplitTab({ id: "t1", address: "t3" }))
-        assert.strictEqual(s.model.splits["t1"]?.groups?.[0]?.on, "t3")
+        assert.deepStrictEqual(s.model.panes["t1"]?.tabs, ["files", "t:t2", "t:t3", "t:t4", "t:t5"])
+        assert.strictEqual(s.model.panes["t1"]?.selected, "t:t5")
+        s.resolve(SavePane, Component.noop)
       }),
     )
 
-    it.effect("a tab's right click closes its terminal, held for its Undo", () =>
+    it.effect("a child its agent starts is shown as it arrives", () =>
       Effect.gen(function* () {
-        const s = yield* story(agentRoute("t1"))
-        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
-        s.resolve(LoadChanges, Component.noop)
-        const target = "pane-tab:t3"
-        s.send(AppMessage.OpenedMenu({ target, x: 10, y: 10 }))
-        s.send(AppMessage.ChoseMenu({ target, id: "close" })).keepPending(Hold)
+        const s = yield* opened()
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids, kid("t6", 6)) }))
+        assert.strictEqual(s.model.panes["t1"]?.selected, "t:t6")
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "t:t2", "t:t3", "t:t4", "t:t6"])
+      }),
+    )
+
+    it.effect("closing a terminal's tab holds its close for the Undo and shows its neighbour", () =>
+      Effect.gen(function* () {
+        const s = yield* opened()
+        s.send(AppMessage.PickedPaneTab({ page: "t1", tab: "t:t3" }))
+        s.resolve(SavePane, Component.noop)
+        s.send(AppMessage.ClosedPaneTab({ page: "t1", tab: "t:t3" })).keepPending(Hold)
         assert.strictEqual(s.model.notice?.text, "Closed t3.")
-        assert.strictEqual(s.model.menu, null)
+        assert.strictEqual(s.model.panes["t1"]?.selected, "t:t4")
         assert.isFalse(shownWorld(s.model).terminals.some((one) => one.address === "t3"))
+        s.resolve(SavePane, Component.noop)
         s.send(AppMessage.ClickedUndo())
         for (const run of s.pending.filter((one) => one.command.name === Hold.name))
           s.resolve(Hold, AppMessage.ElapsedHold({ id: (run.command.args as { id: number }).id }))
+      }),
+    )
+
+    it.effect("a tab dragged onto another moves before or after it, and its order is kept", () =>
+      Effect.gen(function* () {
+        const s = yield* opened()
+        s.send(AppMessage.DraggedPaneTab({ page: "t1", onto: "t:t2", after: false }))
+        assert.deepStrictEqual(s.model.tabDrop, { page: "t1", onto: "t:t2", after: false })
+        s.send(AppMessage.DroppedPaneTab({ page: "t1", tab: "t:t4", onto: "t:t2", after: false }))
+        assert.strictEqual(s.model.tabDrop, null)
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "t:t4", "t:t2", "t:t3"])
+        const save = s.pending.find((run) => run.command.name === SavePane.name)!
+        assert.deepStrictEqual(save.command.args, {
+          page: "t1",
+          change: { tabs: ["files", "t:t4", "t:t2", "t:t3"] },
+        })
+        s.resolve(SavePane, Component.noop)
+        // Dropped on itself: nothing moves, nothing is saved.
+        s.send(AppMessage.DroppedPaneTab({ page: "t1", tab: "t:t3", onto: "t:t3", after: true }))
+        assert.isFalse(s.pending.some((run) => run.command.name === SavePane.name))
+      }),
+    )
+
+    it.effect("put away, its tabs and terminals stay; a child its agent starts shows it here", () =>
+      Effect.gen(function* () {
+        const s = yield* opened()
+        s.send(AppMessage.ToggledPane({ page: "t1" }))
+        assert.strictEqual(s.model.panes["t1"]?.hidden, true)
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "t:t2", "t:t3", "t:t4"])
+        assert.deepStrictEqual(s.model.held, {})
+        s.resolve(SavePane, Component.noop)
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids, kid("t6", 6)) }))
+        assert.strictEqual(s.model.panes["t1"]?.hidden, false)
+        assert.strictEqual(s.model.panes["t1"]?.selected, "t:t6")
+      }),
+    )
+
+    it.effect("closing its last terminal leaves the side area open, on its Files", () =>
+      Effect.gen(function* () {
+        const s = yield* story(agentRoute("t1"))
+        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1")) }))
+        s.resolve(LoadChanges, Component.noop)
+        s.send(AppMessage.ClickedNewTerminal({ page: "t1" }))
+        s.resolve(
+          StartTerminal,
+          AppMessage.Started({ address: "t5", title: "shell", open: false, parent: "t1" }),
+        )
+        s.resolve(SavePane, Component.noop)
+        s.send(
+          AppMessage.ChangedFleet({
+            fleet: fleetOf(terminal("t1"), kid("t5", 5)),
+          }),
+        )
+        s.send(AppMessage.ClosedPaneTab({ page: "t1", tab: "t:t5" })).keepPending(Hold)
+        assert.deepStrictEqual(s.model.panes["t1"]?.tabs, ["files"])
+        assert.strictEqual(s.model.panes["t1"]?.hidden, false)
+        assert.strictEqual(s.model.panes["t1"]?.selected, "files")
+        s.resolve(SavePane, Component.noop)
+        for (const run of s.pending.filter((one) => one.command.name === Hold.name))
+          s.resolve(Hold, AppMessage.ElapsedHold({ id: (run.command.args as { id: number }).id }))
+        s.resolve(CloseTerminal, AppMessage.ClosedTerminal({ title: "t5", kept: null }))
+        // Gone for good: still open, on its Files.
+        assert.strictEqual(s.model.panes["t1"]?.hidden, false)
+      }),
+    )
+
+    it.effect("its Files never close: a close of their tab does nothing", () =>
+      Effect.gen(function* () {
+        const s = yield* opened()
+        s.send(AppMessage.OpenedPaneView({ page: "t1", view: "files" }))
+        assert.strictEqual(s.model.panes["t1"]?.selected, "files")
+        s.resolve(SavePane, Component.noop)
+        s.send(AppMessage.ClosedPaneTab({ page: "t1", tab: "files" }))
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "t:t2", "t:t3", "t:t4"])
+        assert.strictEqual(s.model.panes["t1"]?.selected, "files")
+        assert.deepStrictEqual(s.model.held, {})
+        assert.isFalse(s.pending.some((run) => run.command.name === SavePane.name))
+      }),
+    )
+
+    it.effect("turns beside or below, and keeps the way it was turned", () =>
+      Effect.gen(function* () {
+        const s = yield* opened()
+        s.send(AppMessage.TurnedPane({ page: "t1", orientation: "below" }))
+        assert.strictEqual(s.model.panes["t1"]?.orientation, "below")
+        const save = s.pending.find((run) => run.command.name === SavePane.name)!
+        assert.deepStrictEqual(save.command.args, {
+          page: "t1",
+          change: { orientation: "below" },
+        })
+        s.resolve(SavePane, Component.noop)
+        // ⌘⇧D turns the pane on screen the other way.
+        s.send(AppMessage.PressedTurnPane())
+        assert.strictEqual(s.model.panes["t1"]?.orientation, "beside")
+        s.resolve(SavePane, Component.noop)
+      }),
+    )
+
+    it.effect("the divider's arrows keep the agent's share within 30% and 80%", () =>
+      Effect.gen(function* () {
+        const s = yield* opened()
+        s.send(AppMessage.NudgedSplit({ id: "t1", by: 1 }))
+        assert.strictEqual(s.model.panes["t1"]?.size, 0.8)
+        s.resolve(SavePane, Component.noop)
+        s.send(AppMessage.ResetPaneSize({ page: "t1" }))
+        assert.isUndefined(s.model.panes["t1"]?.size)
+        const save = s.pending.find((run) => run.command.name === SavePane.name)!
+        assert.deepStrictEqual(save.command.args, { page: "t1", change: { size: null } })
+        s.resolve(SavePane, Component.noop)
+      }),
+    )
+
+    it.effect("a phone shows the agent or its tabs, one at a time", () =>
+      Effect.gen(function* () {
+        const s = yield* opened()
+        s.send(AppMessage.ChangedNarrow({ narrow: true }))
+        s.send(AppMessage.PickedPaneTab({ page: "t1", tab: "t:t2" }))
+        assert.strictEqual(s.model.panes["t1"]?.phone, "side")
+        s.resolve(SavePane, Component.noop)
+        s.send(AppMessage.PickedPaneTab({ page: "t1", tab: null }))
+        assert.strictEqual(s.model.panes["t1"]?.phone, "agent")
       }),
     )
 
     it.effect("a tab's right click renames its terminal", () =>
       Effect.gen(function* () {
-        const s = yield* story(agentRoute("t1"))
-        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
-        s.resolve(LoadChanges, Component.noop)
+        const s = yield* opened()
         const target = "pane-tab:t3"
         s.send(AppMessage.OpenedMenu({ target, x: 10, y: 10 }))
         s.send(AppMessage.ChoseMenu({ target, id: "rename" }))
-        assert.deepStrictEqual(s.model.renaming, { id: "child:t3", draft: "t3" })
+        // A shell's rename starts empty.
+        assert.deepStrictEqual(s.model.renaming, { id: "child:t3", draft: "" })
         s.send(AppMessage.TypedRename({ text: "logs" }))
         s.send(AppMessage.SubmittedRename())
         assert.deepInclude(
@@ -825,29 +981,6 @@ describe("the app", () => {
         )
         s.resolve(RenameTerminal, AppMessage.Noticed({ text: "Renamed to logs" }))
         assert.isNull(s.model.renaming)
-      }),
-    )
-
-    it.effect("leaves the way alone for another child's close, or a split the same way", () =>
-      Effect.gen(function* () {
-        const s = yield* story(agentRoute("t1"))
-        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
-        s.resolve(LoadChanges, Component.noop)
-        split(s, "split:t1", "beside")
-        assert.isUndefined(s.model.splits["t1"]?.flipped)
-        s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids) }))
-        split(s, "split:t1", "below")
-        s.send(AppMessage.ClosedChild({ address: "t2" })).keepPending(Hold)
-        assert.strictEqual(s.model.splits["t1"]?.orientation, "below")
-        // Chosen outright, the way stays even once the shell goes.
-        s.send(AppMessage.FlippedSplit({ id: "t1", orientation: "below" }))
-        s.send(AppMessage.ClosedChild({ address: "t5" })).keepPending(Hold)
-        assert.strictEqual(s.model.splits["t1"]?.orientation, "below")
-        s.send(AppMessage.ClickedUndo())
-        for (const run of s.pending.filter((one) => one.command.name === Hold.name))
-          s.resolve(Hold, AppMessage.ElapsedHold({ id: (run.command.args as { id: number }).id }))
-        // t2's Undo had run out by then: its close goes.
-        s.resolve(CloseTerminal, AppMessage.ClosedTerminal({ title: "t2", kept: null }))
       }),
     )
   })
