@@ -24,4 +24,8 @@ describe("lastPrompt", () => {
     expect(lastPrompt([user("", ["a", "b"])])).toBe("2 images")
     expect(lastPrompt([])).toBeUndefined()
   })
+  it("counts an image path as an image, not as words", () => {
+    expect(lastPrompt([user("/home/me/.lasso/uploads/dropped-files/shot.png")])).toBe("An image")
+    expect(lastPrompt([user("fix this /tmp/a.png")])).toBe("fix this")
+  })
 })

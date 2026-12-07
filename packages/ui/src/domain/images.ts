@@ -9,3 +9,13 @@ export const imagePaths = (text: string): ReadonlyArray<string> => [
 
 /** Whether a path is an image's, by its ending. */
 export const isImagePath = (path: string): boolean => /\.(?:png|jpe?g|gif|webp)$/i.test(path)
+
+/** The text with its image paths taken out, and the lines they leave empty. */
+export const withoutImagePaths = (text: string): string =>
+  text
+    .replace(imagePath, "")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]{2,}/g, " ").trimEnd())
+    .filter((line, at, lines) => line.trim() !== "" || (at > 0 && lines[at - 1]!.trim() !== ""))
+    .join("\n")
+    .trim()
