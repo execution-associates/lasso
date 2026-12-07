@@ -37,6 +37,7 @@ import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
 import { Orb } from "../ui/Orb.ts"
 import { filePicker, uploadable, uploadFailure } from "../ui/filePicker.ts"
 import { ChatSkeleton } from "./ChatSkeleton.ts"
+import { imagePaths, withoutImagePaths } from "../domain/images.ts"
 import { enterKeyHint, sends, withSendHint } from "../domain/sendKey.ts"
 
 // An agent's session as a chat, after Orca's terminal-backed chat: the
@@ -777,7 +778,9 @@ const Stream = (
       .attr("data-end", next ? String(next.index) : "")
       .class("chat-turn flex min-w-0 flex-col gap-3", at > 0 && "mt-8", live && "chat-turn-live")
       .children(
-        turn.prompt ? Prompt(h, model, turn.prompt, turn.index) : false,
+        turn.prompt
+          ? Prompt(h, model, turn.prompt, turn.index, machineOf(terminal.address))
+          : false,
         turn.work.length > 0
           ? Work(h, model, id, turn, live, cut && at === 0 && turn.prompt === undefined)
           : false,
@@ -887,9 +890,20 @@ const InboxAnswers = (
     )
 
 /** What the person asked, heading its turn. */
-const Prompt = (h: Html.H<AppMessage>, model: AppModel, event: ChatEvent, index: number) => {
+const Prompt = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  event: ChatEvent,
+  index: number,
+  machine: string | null,
+) => {
+  // A dropped or pasted picture reaches Claude Code as its path in the text:
+  // the bubble shows the picture in its place.
+  const paths = event.kind === "user" ? imagePaths(event.text ?? "") : []
+  const images = [...(event.images ?? []), ...paths.map((path) => fileSrc(machine, path))]
+  const text = paths.length > 0 ? withoutImagePaths(event.text ?? "") : (event.text ?? "")
   const inbox =
-    event.kind === "user" && !event.images?.length ? inboxLines(event.text ?? "") : undefined
+    event.kind === "user" && images.length === 0 ? inboxLines(event.text ?? "") : undefined
   if (inbox) return InboxAnswers(h, model, inbox, index)
   return event.kind === "note"
     ? h.p
@@ -900,11 +914,11 @@ const Prompt = (h: Html.H<AppMessage>, model: AppModel, event: ChatEvent, index:
         .key(`p${index}`)
         .class("chat-prompt chat-user flex flex-col gap-1 rounded-surface bg-here px-4 py-3")
         .children(
-          Thumbs(h, event.images),
-          (event.text ?? "") !== ""
+          Thumbs(h, images),
+          text !== ""
             ? h.p
                 .class("chat-user-text font-medium text-strong whitespace-pre-wrap wrap-anywhere")
-                .children(event.text ?? "")
+                .children(text)
             : false,
         )
 }
@@ -916,11 +930,14 @@ const pinnedChars = 280
 export const lastPrompt = (events: ReadonlyArray<ChatEvent>) => {
   const last = events.findLast((event) => event.kind === "user")
   if (!last) return undefined
-  const inbox = last.images?.length ? undefined : inboxLines(last.text ?? "")
+  const paths = imagePaths(last.text ?? "")
+  const images = (last.images?.length ?? 0) + paths.length
+  const inbox = images > 0 ? undefined : inboxLines(last.text ?? "")
   const text = inbox
     ? inbox.map(inboxSummary).join(" · ")
-    : (last.text ?? "").replace(/\s+/g, " ").trim()
-  const images = last.images?.length ?? 0
+    : withoutImagePaths(last.text ?? "")
+        .replace(/\s+/g, " ")
+        .trim()
   const cut = text.length > pinnedChars ? `${text.slice(0, pinnedChars).trimEnd()}…` : text
   if (cut !== "") return cut
   return images > 0 ? (images === 1 ? "An image" : `${images} images`) : undefined
