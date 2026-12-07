@@ -10,6 +10,7 @@
 // holds that very block of that very message (`onScreen`), so nothing
 // vanishes between the stream's end and the transcript's read.
 import { Schema } from "effect"
+import { TapMeta } from "./session.ts"
 
 export const LiveBlock = Schema.Struct({
   kind: Schema.Literals(["text", "thinking", "tool"]),
@@ -34,6 +35,8 @@ export const SdkLive = Schema.Struct({
   shown: Schema.Number,
   /** The session it is of: a live reply belongs to one conversation. */
   session: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** What its latest turn asked for, as the tap saw it: model, effort, window. */
+  meta: Schema.optionalKey(Schema.NullOr(TapMeta)),
 })
 export type SdkLive = typeof SdkLive.Type
 

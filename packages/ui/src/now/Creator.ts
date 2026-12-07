@@ -18,6 +18,7 @@ import { areaClass, fieldClass } from "../ui/Field.ts"
 import { fuzzy } from "../shell/Palette.ts"
 import { pastedFile, uploadPaste } from "../terminal/clipboard.ts"
 import { imagePaths, isImagePath } from "../domain/images.ts"
+import { effortLevels, modelAliases } from "../domain/session.ts"
 
 // The new-agent dialog, after today's components/NewDialog.tsx: Git or
 // Scratch (⌘O, ⌘⇧O), the prompt first and optional, then where it works
@@ -470,8 +471,8 @@ export const CreatorEvents = UiSchema.TaggedEnum({
 })
 
 /** Claude Code's model aliases (any id may be typed) and its thinking efforts, as today's lasso offers. */
-const claudeModels: ReadonlyArray<string> = ["fable", "opus", "sonnet", "haiku"]
-const claudeEfforts: ReadonlyArray<string> = ["low", "medium", "high", "xhigh", "max"]
+const claudeModels = modelAliases
+const claudeEfforts = effortLevels
 
 /** An API-credits agent's model aliases and effort levels: Claude Code's own. */
 const sdkModels: ReadonlyArray<string> = ["opus", "sonnet", "haiku"]
