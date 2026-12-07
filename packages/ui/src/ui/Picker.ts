@@ -130,7 +130,7 @@ export const Picker = Html.component({
             combobox
               .popup(
                 h.div.class(
-                  "picker-popup flex w-field max-w-full flex-col overflow-hidden border border-faint bg-surface-deep text-ink shadow-float outline-none",
+                  "picker-popup flex w-field max-w-full flex-col overflow-hidden rounded-surface border border-faint bg-surface-deep text-ink shadow-float outline-none",
                 ),
               )
               .children(

@@ -337,7 +337,9 @@ export const FallbacksPanel = Html.component({
                       model.steps.map((step, index) =>
                         h.li
                           .key(step)
-                          .class("chain-step flex items-center gap-2 border border-line px-2 py-1")
+                          .class(
+                            "chain-step flex items-center gap-2 rounded-control border border-line px-2 py-1",
+                          )
                           .children(
                             h.span.class("w-4 text-12 text-muted").children(String(index + 1)),
                             h.span

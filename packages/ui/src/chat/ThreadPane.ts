@@ -755,7 +755,7 @@ export const ThreadPane = Html.component({
                               .children(
                                 h.img
                                   .class(
-                                    "block h-auto max-h-80 w-auto max-w-full border border-line object-contain",
+                                    "block h-auto max-h-80 w-auto max-w-full rounded-surface border border-line object-contain",
                                   )
                                   .attr("src", fileHref(file.id))
                                   .attr("alt", file.name)
@@ -764,7 +764,7 @@ export const ThreadPane = Html.component({
                           : h.a
                               .key(file.id)
                               .class(
-                                "msg-file border border-line px-2 font-mono text-12 text-ink no-underline hover:text-accent",
+                                "msg-file rounded-chip border border-line px-2 font-mono text-12 text-ink no-underline hover:text-accent",
                               )
                               .attr("href", fileHref(file.id))
                               .attr("download", file.name)

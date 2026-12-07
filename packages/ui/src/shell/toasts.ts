@@ -79,7 +79,7 @@ export const Toasts = (h: Html.H<AppMessage>, model: AppModel) => {
       more > 0 &&
         h.button
           .class(
-            "toast-more pointer-events-auto cursor-pointer border border-faint bg-surface-deep px-3 py-1 text-12 text-muted shadow-float hover:text-strong",
+            "toast-more pointer-events-auto cursor-pointer rounded-control border border-faint bg-surface-deep px-3 py-1 text-12 text-muted shadow-float hover:text-strong",
           )
           .attr("type", "button")
           .on("click", AppMessage.OpenedInbox())
@@ -88,7 +88,7 @@ export const Toasts = (h: Html.H<AppMessage>, model: AppModel) => {
         h.div
           .key(`toast-${toast.n}`)
           .class(
-            "toast pointer-events-auto flex w-full items-start gap-3 border border-faint bg-surface-deep py-2 pl-3 pr-2 text-13 shadow-float",
+            "toast pointer-events-auto flex w-full items-start gap-3 rounded-surface border border-faint bg-surface-deep py-2 pl-3 pr-2 text-13 shadow-float",
           )
           .attr("data-ask", ask.id)
           .children(

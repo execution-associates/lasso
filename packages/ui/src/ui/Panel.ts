@@ -69,4 +69,4 @@ export const PanelStack = <M>(h: Html.H<M>, ...panels: View.Children<M, never>) 
 export const Intro = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
   h.p.class("section-intro max-w-prose text-13 text-muted").children(text)
 
-export const panelClass = cx("@container/panel min-w-0 border border-line bg-plate")
+export const panelClass = cx("@container/panel min-w-0 rounded-surface border border-line bg-plate")

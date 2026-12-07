@@ -266,7 +266,7 @@ export const AskCard = Html.component({
         if (h.props.closed !== true) return h.div.attr("hidden", "")
         return h.article
           .class(
-            "card ask-closed flex min-w-0 flex-col gap-1 border border-faint bg-plate-deep px-3 py-2 opacity-70",
+            "card ask-closed flex min-w-0 flex-col gap-1 rounded-surface border border-faint bg-plate-deep px-3 py-2 opacity-70",
           )
           .attr("aria-label", `${kindLabel[ask.category]} from ${asker}, closed: ${ask.question}`)
           .children(

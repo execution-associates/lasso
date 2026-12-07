@@ -163,16 +163,16 @@ export const BotConnections = Html.component({
         : h.props.connected && chatOn
           ? h.span
               .class(
-                "tag inline-block border border-good px-1 font-mono text-11 uppercase tracking-label text-good",
+                "tag inline-block rounded-chip border border-good px-1 font-mono text-11 uppercase tracking-label text-good",
               )
               .children("on")
           : h.span
               .class(
-                "tag inline-block border border-faint px-1 font-mono text-11 uppercase tracking-label text-muted",
+                "tag inline-block rounded-chip border border-faint px-1 font-mono text-11 uppercase tracking-label text-muted",
               )
               .children("not connected")
     const lassoChannel = h.section
-      .class("lasso-channel flex flex-col gap-3 border border-line p-4")
+      .class("lasso-channel flex flex-col gap-3 rounded-surface border border-line p-4")
       .attr("aria-label", "Lasso channel")
       .children(
         h.div
@@ -242,7 +242,7 @@ export const BotConnections = Html.component({
       return h.li
         .key(c.name)
         .class(
-          "connection-card flex min-w-0 flex-col gap-1 border border-line bg-plate p-3",
+          "connection-card flex min-w-0 flex-col gap-1 rounded-surface border border-line bg-plate p-3",
           s?.managed && "border-dashed",
         )
         .attr("aria-label", `${c.name}: ${on ? "channel" : channel ? "channel, off" : "tools"}`)
@@ -266,7 +266,7 @@ export const BotConnections = Html.component({
                   .attr("title", "Unsaved: reaches the bot at its next start"),
               h.span
                 .class(
-                  "connection-kind ml-auto flex-none border px-1 font-mono text-11 uppercase tracking-label",
+                  "connection-kind ml-auto flex-none rounded-chip border px-1 font-mono text-11 uppercase tracking-label",
                   on ? "border-accent text-accent" : "border-faint text-muted",
                 )
                 .children(on ? "channel" : channel ? "channel · off" : (s?.kind ?? "tools")),
@@ -337,7 +337,12 @@ export const BotConnections = Html.component({
       model.reading === "ready" &&
         (shown.length === 0
           ? h.p
-              .class(cx(emptyClass, "border border-dashed border-line px-3 py-6 text-center"))
+              .class(
+                cx(
+                  emptyClass,
+                  "rounded-surface border border-dashed border-line px-3 py-6 text-center",
+                ),
+              )
               .children(
                 model.filter === "channels"
                   ? "No channels yet. A channel is an MCP server that delivers messages to the bot."

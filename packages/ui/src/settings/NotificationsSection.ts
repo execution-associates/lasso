@@ -325,7 +325,7 @@ export const NotificationsSection = Html.component({
     const preview = (kind: KindDef) =>
       h.div
         .class(
-          "notif-preview flex max-w-field items-start gap-2 border border-faint bg-surface-deep px-3 py-2",
+          "notif-preview flex max-w-field items-start gap-2 rounded-surface border border-faint bg-surface-deep px-3 py-2",
         )
         .attr("aria-label", `Looks like: ${kind.preview.title}. ${kind.preview.body}`)
         .children(

@@ -602,7 +602,7 @@ export const ProvidersPanel = Html.component({
                   model.found.length > 0 &&
                   h.ul
                     .class(
-                      "provider-found flex max-h-64 flex-col gap-1 overflow-y-auto border border-line p-2",
+                      "provider-found flex max-h-64 flex-col gap-1 overflow-y-auto rounded-surface border border-line p-2",
                     )
                     .attr("aria-label", "Models the endpoint serves")
                     .children(

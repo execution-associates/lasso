@@ -295,7 +295,9 @@ export const BotPeople = Html.component({
               ),
             model.invited !== null &&
               h.div
-                .class("invite-link flex flex-col gap-2 border border-line bg-plate-deep p-3")
+                .class(
+                  "invite-link flex flex-col gap-2 rounded-surface border border-line bg-plate-deep p-3",
+                )
                 .attr("role", "status")
                 .children(
                   h.p
@@ -748,7 +750,7 @@ export const BotEnv = Html.component({
     const EnvFormView = (f: EnvForm) =>
       h.form
         .key(`form-${f.original}`)
-        .class("env-form flex flex-col gap-3 border border-faint bg-plate-deep p-3")
+        .class("env-form flex flex-col gap-3 rounded-surface border border-faint bg-plate-deep p-3")
         .attr("aria-label", f.original === "" ? "Add a variable" : `Edit ${f.original}`)
         .on("submit", BotEnvMessage.SubmittedForm(), { preventDefault: true })
         .on("keydown", ({ key }) => (key === "Escape" ? BotEnvMessage.ClickedCancel() : undefined))

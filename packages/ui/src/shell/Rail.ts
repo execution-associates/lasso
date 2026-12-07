@@ -781,7 +781,7 @@ const RailToggle = (h: Html.H<AppMessage>, open: boolean) =>
     .on("click", AppMessage.ToggledRail())
     .children(
       h.span
-        .class("rail-toggle-bars block h-3 w-3 border border-l-4 border-current")
+        .class("rail-toggle-bars block h-3 w-3 rounded-none border border-l-4 border-current")
         .attr("aria-hidden", "true"),
     )
 

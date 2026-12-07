@@ -103,7 +103,10 @@ export function drawNode(node: unknown): Node {
       return a
     }
     case "Button": {
-      const button = el("button", "mod-button border border-faint px-2 py-1 text-13 text-muted")
+      const button = el(
+        "button",
+        "mod-button rounded-control border border-faint px-2 py-1 text-13 text-muted",
+      )
       button.type = "button"
       button.disabled = true
       button.title = "Press it in the terminal"
@@ -124,7 +127,7 @@ export function drawNode(node: unknown): Node {
       return input
     }
     case "Select": {
-      const span = el("span", "mod-select border border-faint px-2 py-1 text-13")
+      const span = el("span", "mod-select rounded-input border border-faint px-2 py-1 text-13")
       const options = Array.isArray(props.options)
         ? (props.options as ReadonlyArray<{ value?: unknown; label?: unknown }>)
         : []

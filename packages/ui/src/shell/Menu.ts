@@ -135,7 +135,7 @@ export const RowMenu = <Msg>(h: Html.H<Msg>, options: RowMenuOptions<Msg>) => {
         menu
           .popup(
             h.div.class(
-              "menu min-w-menu border border-faint bg-surface-deep py-1 text-ink shadow-float outline-none",
+              "menu min-w-menu rounded-surface border border-faint bg-surface-deep py-1 text-ink shadow-float outline-none",
             ),
           )
           .attr("aria-label", label)

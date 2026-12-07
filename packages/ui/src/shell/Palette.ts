@@ -6,6 +6,7 @@ import { Mark, type MarkKind } from "../ui.ts"
 import { kickerClass } from "../ui/Kicker.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Modal } from "../ui/Modal.ts"
+import { SwitchPill } from "../ui/Switch.ts"
 
 export const paletteGroups = [
   "Needs you",
@@ -83,18 +84,25 @@ export const matchedAt = (query: string, text: string): ReadonlySet<number> => {
   return at
 }
 
+/** How many done things the Done-only search reaches: all of them, near enough. */
+const doneLimit = 500
+
 /**
  * The items a query shows. With nothing typed, everything live in its
  * groups' order (only the newest few threads) and Go to Now; typed, the
  * matches kept in their groups so each group reads together: asks, threads,
  * agents and bots first in that order, then the other groups, best first.
+ * Done only, it searches what is done and nothing else, newest first untyped.
  */
 export const matches = (
   items: ReadonlyArray<PaletteItem>,
   query: string,
-  limit = 40,
+  onlyDone = false,
+  limit = onlyDone ? doneLimit : 40,
 ): ReadonlyArray<PaletteItem> => {
+  if (onlyDone) items = items.filter((item) => item.group === "Done")
   if (query.trim() === "") {
+    if (onlyDone) return items.slice(0, limit)
     let threads = 0
     return items
       .filter((item) => browsing.has(item.group) || item.id === "now")
@@ -144,6 +152,7 @@ const PaletteMessage = UiSchema.TaggedEnum({
   PressedKey: { key: Schema.String },
   HoveredItem: { index: Schema.Number },
   ClickedItem: { id: Schema.String },
+  ToggledDone: {},
   Cancelled: {},
 })
 
@@ -157,7 +166,7 @@ const Field = Html.ref("Palette.field", "input")
 /**
  * ⌘K, and the search button: a field over everything live (what needs you,
  * threads, agents, bots, terminals, parked agents), every settings section and a few
- * actions, filtered as you type.
+ * actions, filtered as you type. The Done toggle searches only what is done.
  * The arrow keys move the highlight, Enter picks it, Escape closes.
  */
 export const Palette = Html.component({
@@ -167,16 +176,17 @@ export const Palette = Html.component({
     /** The fleet has not answered yet: "Nothing is running" would not be true yet. */
     loading: Schema.optionalKey(Schema.Boolean),
   }),
-  model: Schema.Struct({ query: Schema.String, index: Schema.Number }),
+  model: Schema.Struct({ query: Schema.String, index: Schema.Number, done: Schema.Boolean }),
   message: PaletteMessage,
   events: PaletteEvents,
   restore: false,
 }).make({
-  init: ($) => $.set({ query: "", index: 0 }).run(HtmlCommand.focus(Field, () => Component.noop)),
+  init: ($) =>
+    $.set({ query: "", index: 0, done: false }).run(HtmlCommand.focus(Field, () => Component.noop)),
   update: {
     UpdatedQuery: ($, { value }) => $.evolve({ query: value, index: 0 }),
     PressedKey: ($, { key }) => {
-      const shown = matches($.props.items, $.model.query)
+      const shown = matches($.props.items, $.model.query, $.model.done)
       const count = shown.length
       switch (key) {
         case "ArrowDown":
@@ -193,10 +203,12 @@ export const Palette = Html.component({
     },
     HoveredItem: ($, { index }) => $.evolve({ index }),
     ClickedItem: ($, { id }) => $.emit(PaletteEvents.Chose({ id })),
+    ToggledDone: ($) =>
+      $.evolve({ done: (on) => !on, index: 0 }).run(HtmlCommand.focus(Field, () => Component.noop)),
     Cancelled: ($) => $.emit(PaletteEvents.Dismissed()),
   },
   view: (h, model) => {
-    const shown = matches(h.props.items, model.query)
+    const shown = matches(h.props.items, model.query, model.done)
     let group = ""
     // The ui-kit's Dialog closes it on Escape, a press outside the panel, the
     // esc button and Android's back; the field takes focus as it opens.
@@ -224,7 +236,10 @@ export const Palette = Html.component({
               .attr("aria-activedescendant", shown.length > 0 ? h.id(`r${model.index}`) : undefined)
               .attr("autocomplete", "off")
               .attr("spellcheck", "false")
-              .attr("placeholder", "Agents, terminals, bots, settings…")
+              .attr(
+                "placeholder",
+                model.done ? "Search what is done…" : "Agents, terminals, bots, settings…",
+              )
               .value(model.query)
               .on("input", ({ value }) => PaletteMessage.UpdatedQuery({ value }))
               .on(
@@ -235,10 +250,20 @@ export const Palette = Html.component({
                     : undefined,
                 { preventDefault: true },
               ),
+            h.div
+              .class("palette-done flex-none")
+              .attr("title", "Search only the agents and asks that are done")
+              .children(
+                SwitchPill(h, {
+                  on: model.done,
+                  label: "Done",
+                  message: PaletteMessage.ToggledDone(),
+                }),
+              ),
             dialog
               .close(
                 h.button.class(
-                  "palette-esc flex-none cursor-pointer border border-faint px-2 font-mono text-11 text-muted hover:text-strong max-md:hidden",
+                  "palette-esc flex-none cursor-pointer rounded-control border border-faint px-2 font-mono text-11 text-muted hover:text-strong max-md:hidden",
                 ),
               )
               .attr("aria-label", "Close")
@@ -250,15 +275,22 @@ export const Palette = Html.component({
           .attr("role", "listbox")
           .attr("aria-label", "Results")
           .children(
-            shown.length === 0 && h.props.loading === true && model.query.trim() === ""
+            shown.length === 0 &&
+              h.props.loading === true &&
+              model.query.trim() === "" &&
+              !model.done
               ? h.li.class("palette-none px-4 py-6").children(Loading(h, "Loading the agents…"))
               : shown.length === 0
                 ? h.li
                     .class("palette-none px-4 py-6 text-14 text-muted")
                     .children(
                       model.query.trim() === ""
-                        ? "Nothing is running."
-                        : `Nothing matches “${model.query.trim()}”.`,
+                        ? model.done
+                          ? "Nothing is done yet."
+                          : "Nothing is running."
+                        : model.done
+                          ? `Nothing done matches “${model.query.trim()}”.`
+                          : `Nothing matches “${model.query.trim()}”.`,
                     )
                 : shown.flatMap((item, index) => {
                     const head =
