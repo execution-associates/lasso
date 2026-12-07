@@ -302,6 +302,13 @@ export const loadServerSettings = () => send(decodeServerSettings)("GET", "/api/
  * `PUT /api/server-settings/access` (set_access_settings), which only this
  * machine's own listener takes.
  */
+/**
+ * `POST /api/server-settings/access/connect` (connect_access): lasso finds or
+ * makes its own Access application, then sets the team, audience and port.
+ */
+export const connectAccess = () =>
+  send(decodeServerSettings)("POST", "/api/server-settings/access/connect", {})
+
 export const saveServerSettings = (access: boolean, settings: Readonly<Record<string, string>>) =>
   send(decodeServerSettings)(
     "PUT",

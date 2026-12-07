@@ -408,7 +408,14 @@ when lasso restarts. A secret is kept in the `secrets` table and never served:
 Settings shows only that one is set. The Access settings decide who reaches
 lasso, so they change only on the local listener (`set_access_settings`, `PUT
 /api/server-settings/access`): refused through Access and the bots listener, and
-never a tool behind Access.
+never a tool behind Access. So does `connect_access` (`POST
+/api/server-settings/access/connect`, Settings' "Set up with Cloudflare"): with
+lasso's Cloudflare token it adopts the self-hosted application at the public
+host name, or makes one (remembered in `kv` as `access_front_app`) whose one
+policy admits the admins and follows them when they change, then sets the team,
+adds the audience and sets the listener's port to 8096 when none is set
+(`Access.connectFrontDoor`, `cloudflare.ts`). An adopted application's policies
+are never changed.
 
 | setting                                  | section       | applies |                                                                                                                                       |
 | ---------------------------------------- | ------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------- |

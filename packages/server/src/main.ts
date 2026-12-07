@@ -723,6 +723,22 @@ const threadNamer = new ThreadNamer({
 })
 chat.store.onPersonMessage = (_person, thread) => void threadNamer.afterMessage(thread)
 // The Files tab's reads and saves, and open_file, by which an agent shows a file.
+const settingsWithListener = () => ({
+  ...settingsView(store, process.env),
+  accessListener: accessListener.status(),
+})
+const changeSettings = (change: Readonly<Record<string, string>>) => {
+  const names = setSettings(store, process.env, change)
+  // Access's team, audiences and service tokens: the verifier is made again,
+  // and the Access listener opens, moves or closes to match.
+  if (names.some((name) => accessNames.has(name))) {
+    access = accessFromEnv(process.env, () => frontDoor.admins())
+    reconcileAccess()
+  }
+  // The admins: lasso's own Access application and the bots' admit the new list.
+  if (names.includes("LASSO_ACCESS_EMAILS")) void frontDoor.adminsChanged()
+  return names
+}
 const files = new Files(call)
 const placeOf = (address: string) => {
   const found = fleet.snapshot().terminals.find((one) => one.address === address)
@@ -735,16 +751,23 @@ const actions: ReadonlyArray<LassoAction> = [
   ...alertActions(alerts),
   ...claudeUpdateActions(claudeUpdates),
   ...serverSettingActions({
-    view: () => ({ ...settingsView(store, process.env), accessListener: accessListener.status() }),
-    set: (change) => {
-      const names = setSettings(store, process.env, change)
-      // Access's team, audiences and service tokens: the verifier is made
-      // again, and the Access listener opens, moves or closes to match.
-      if (names.some((name) => accessNames.has(name))) {
-        access = accessFromEnv(process.env, () => frontDoor.admins())
-        reconcileAccess()
+    view: settingsWithListener,
+    set: changeSettings,
+    connect: async () => {
+      const door = await frontDoor.connectFrontDoor()
+      const audiences = (process.env.LASSO_ACCESS_AUD ?? "")
+        .split(",")
+        .map((one) => one.trim())
+        .filter((one) => one !== "")
+      const change: Record<string, string> = {
+        LASSO_ACCESS_TEAM: door.team,
+        LASSO_ACCESS_AUD: [...new Set([...audiences, door.aud])].join(","),
       }
-      return names
+      if (!process.env.LASSO_ACCESS_PORT && !process.env.LASSO_LISTEN_ACCESS) {
+        change.LASSO_ACCESS_PORT = "8096"
+      }
+      changeSettings(change)
+      return { connected: door, ...settingsWithListener() }
     },
   }),
   ...calendarActions({

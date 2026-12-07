@@ -174,18 +174,26 @@ it reaches the port.
 
 1. In Cloudflare Zero Trust, create a tunnel and run `cloudflared` on the
    machine lasso is on.
-2. Add a self-hosted Access application for the hostname you want
-   (`lasso.example.com`), with a policy that allows only your own email
-   addresses. Copy its Application Audience (AUD) tag.
-3. On the machine lasso runs on, open `http://127.0.0.1:8290`, go to
-   Settings › Server › Access, and fill in:
-   - **Admins:** your email addresses. Only they are admitted.
-   - **Access team:** the name in `your-team.cloudflareaccess.com`.
-   - **Application audiences:** the AUD tag.
-   - **Access listener port:** any free port, such as `8096`.
+2. On that machine, open `http://127.0.0.1:8290`, go to Settings › Server ›
+   Access, and set your **Admins** (your email addresses: only they are
+   admitted) and the **Public host name** (`lasso.example.com`). Save.
+3. Let lasso set up Access, or do it by hand:
+   - **With a Cloudflare API token:** make an account token with Access: Apps
+     and Policies Edit, put it and your account id in **Cloudflare API token**
+     and **Cloudflare account**, save, and press **Set up with Cloudflare**.
+     Lasso finds the self-hosted Access application at your host name, or
+     makes one whose one policy admits the admins (and keeps it in step when
+     they change). It then fills in the team, the application's audience and
+     the listener's port (`8096`). An application you made yourself is
+     adopted as it is: its policies stay yours.
+   - **By hand:** add a self-hosted Access application for your host name
+     with a policy that allows only your own email addresses, then fill in
+     **Access team** (the name in `your-team.cloudflareaccess.com`),
+     **Application audiences** (its AUD tag) and **Access listener port**
+     (any free port, such as `8096`), and save.
 
-   Save, and the Access listener opens at once, on loopback. The panel says
-   where it listens, or why it does not. These settings change only from this
+   The Access listener opens at once, on loopback, and the panel says where
+   it listens, or why it does not. These settings change only from this
    machine, never through Access.
 
 4. Point the tunnel's public hostname at `http://127.0.0.1:8096` (your port),

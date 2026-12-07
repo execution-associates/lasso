@@ -87,6 +87,7 @@ describe("who may change them", () => {
   const actions = serverSettingActions({
     view: () => settingsView(db, env),
     set: (change) => setSettings(db, env, change),
+    connect: async () => ({}),
   })
   const run = (name: string, input: unknown) =>
     (actions.find((one) => one.name === name)!.run as (input: unknown) => unknown)(input)
@@ -116,9 +117,16 @@ describe("who may change them", () => {
     expect(refusedOffLocal("access", "/api/server-settings/access/")).toBe(true)
     expect(refusedOffLocal("bots", "/api/server-settings/access")).toBe(true)
     expect(refusedOffLocal("access", "/api/server-settings")).toBe(false)
-    const tools = [{ name: "set_access_settings" }, { name: "set_server_settings" }]
+    expect(refusedOffLocal("access", "/api/server-settings/access/connect")).toBe(true)
+    expect(refusedOffLocal("local", "/api/server-settings/access/connect")).toBe(false)
+    const tools = [
+      { name: "set_access_settings" },
+      { name: "connect_access" },
+      { name: "set_server_settings" },
+    ]
     expect(toolsFor("local", tools).map((one) => one.name)).toEqual([
       "set_access_settings",
+      "connect_access",
       "set_server_settings",
     ])
     expect(toolsFor("access", tools).map((one) => one.name)).toEqual(["set_server_settings"])

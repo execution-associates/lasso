@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { SettingsSectionEvents } from "./events.ts"
 import {
+  ConnectAccess,
   LoadServerSettings,
   SaveServerSettings,
   ServerPanel,
@@ -145,6 +146,49 @@ describe("Settings › Server", () => {
         }),
       ).emitted(SettingsSectionEvents.Noticed({ text: "Saved the settings." }))
       s.expect(Locator.text("Port 8096 is in use by another program.")).toExist()
+    }),
+  )
+
+  it.effect("Set up with Cloudflare connects lasso's own application, once changes are saved", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ServerPanel, {})
+      s.resolve(LoadServerSettings, ServerPanelMessage.Loaded({ loaded }))
+      const connect = HtmlLocator.role("button", { name: "Set up with Cloudflare" })
+      // Unsaved changes first: it works from what is saved.
+      s.type(HtmlLocator.role("textbox", { name: "Admins" }), "you@example.com")
+      s.expect(connect).toHaveAttribute("disabled", "")
+      s.type(HtmlLocator.role("textbox", { name: "Admins" }), "me@example.com")
+      s.click(connect).expectExact(ConnectAccess)
+      s.resolve(
+        ConnectAccess,
+        ServerPanelMessage.FailedSave({
+          reason: "lasso has no public hostname: set the Public host name first",
+          section: "access",
+        }),
+      )
+      s.expect(
+        Locator.text("lasso has no public hostname: set the Public host name first"),
+      ).toExist()
+      s.click(connect).expectExact(ConnectAccess)
+      s.resolve(
+        ConnectAccess,
+        ServerPanelMessage.SucceededConnect({
+          loaded: {
+            ...loaded,
+            accessListener: {
+              address: "127.0.0.1:8096",
+              listening: true,
+              from: "settings",
+              problem: null,
+            },
+          },
+        }),
+      ).emitted(SettingsSectionEvents.Noticed({ text: "Connected lasso's Access application." }))
+      s.expect(
+        Locator.text(
+          "Listening for Cloudflare Access on 127.0.0.1:8096: point your tunnel's public hostname at http://127.0.0.1:8096.",
+        ),
+      ).toExist()
     }),
   )
 })

@@ -9,6 +9,7 @@ import { Panel, PanelStack } from "../ui/Panel.ts"
 import { Switch } from "../ui/Switch.ts"
 import {
   type AccessListenerStatus,
+  connectAccess,
   loadServerSettings,
   saveServerSettings,
   type ServerSetting,
@@ -27,6 +28,8 @@ export const ServerPanelMessage = UiSchema.TaggedEnum({
   Saved: { section: Section },
   SucceededSave: { loaded: ServerSettings, section: Section },
   FailedSave: { reason: Schema.String, section: Section },
+  Connected: {},
+  SucceededConnect: { loaded: ServerSettings },
 })
 const M = ServerPanelMessage
 
@@ -52,6 +55,15 @@ export const SaveServerSettings = Command.make(
         ? M.SucceededSave({ loaded: answer.value, section })
         : M.FailedSave({ reason: answer.reason, section })
     }),
+)
+
+export const ConnectAccess = Command.make("settings/ConnectAccess", {}, () =>
+  Effect.promise(async () => {
+    const answer = await connectAccess()
+    return answer.ok
+      ? M.SucceededConnect({ loaded: answer.value })
+      : M.FailedSave({ reason: answer.reason, section: "access" })
+  }),
 )
 
 const sections: ReadonlyArray<{
@@ -139,15 +151,23 @@ export const ServerPanel = Html.component({
     /** Why a section's save was refused, by section. */
     refused: Schema.Record(Schema.String, Schema.String),
     saving: Schema.NullOr(Section),
+    /** Setting up lasso's own Access application (connect_access). */
+    connecting: Schema.Boolean,
   }),
   message: ServerPanelMessage,
   events: SettingsSectionEvents,
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ loaded: null, drafts: {}, absent: false, error: null, refused: {}, saving: null }).run(
-      LoadServerSettings.make(),
-    ),
+    $.set({
+      loaded: null,
+      drafts: {},
+      absent: false,
+      error: null,
+      refused: {},
+      saving: null,
+      connecting: false,
+    }).run(LoadServerSettings.make()),
   update: {
     Loaded: ($, { loaded }) => $.evolve({ loaded, drafts: draftsOf(loaded), error: null }),
     FailedLoad: ($, { reason, absent }) => $.evolve({ absent, error: absent ? null : reason }),
@@ -182,7 +202,31 @@ export const ServerPanel = Html.component({
       )
     },
     FailedSave: ($, { reason, section }) =>
-      $.evolve({ saving: null, refused: (refused) => ({ ...refused, [section]: reason }) }),
+      $.evolve({
+        saving: null,
+        connecting: false,
+        refused: (refused) => ({ ...refused, [section]: reason }),
+      }),
+    Connected: ($) => {
+      if ($.model.loaded === null || $.model.connecting || $.model.saving !== null) return $.model
+      return $.evolve({
+        connecting: true,
+        refused: (refused) =>
+          Object.fromEntries(Object.entries(refused).filter(([key]) => key !== "access")),
+      }).run(ConnectAccess.make())
+    },
+    SucceededConnect: ($, { loaded }) => {
+      const fresh = draftsOf(loaded)
+      const drafts = Object.fromEntries(
+        loaded.settings.map((one) => [
+          one.name,
+          one.section === "access" ? (fresh[one.name] ?? "") : ($.model.drafts[one.name] ?? ""),
+        ]),
+      )
+      return $.evolve({ loaded, drafts, connecting: false }).emit(
+        SettingsSectionEvents.Noticed({ text: "Connected lasso's Access application." }),
+      )
+    },
   },
   view: (h, model) => {
     const loaded = model.loaded
@@ -263,7 +307,21 @@ export const ServerPanel = Html.component({
           })
             .attr("disabled", changed && !saving ? undefined : "")
             .on("click", M.Saved({ section: section.id })),
+          section.id === "access" &&
+            Button(h, {
+              kind: "secondary",
+              label: model.connecting ? "Connecting…" : "Set up with Cloudflare",
+              pending: model.connecting,
+            })
+              .attr("disabled", !changed && !model.connecting && !saving ? undefined : "")
+              .on("click", M.Connected()),
         ),
+        section.id === "access" &&
+          h.p
+            .class("hint text-12 text-muted")
+            .children(
+              "Set up with Cloudflare finds the Access application at the public host name, or makes one admitting the admins, with the Cloudflare token, then fills in the team, its audience and the listener's port. Save your changes first.",
+            ),
       )
     })
     return PanelStack(

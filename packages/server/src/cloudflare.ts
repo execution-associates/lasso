@@ -53,6 +53,15 @@ export interface AccessState {
   readonly reason?: string
 }
 
+/** What connecting lasso's own Access application found or made. */
+export interface FrontDoor {
+  readonly team: string
+  readonly aud: string
+  readonly app: string
+  /** Whether lasso made it (and so keeps its policy in step with the admins). */
+  readonly made: boolean
+}
+
 export interface Person {
   readonly email: string
   readonly invited_at: string
@@ -357,6 +366,82 @@ export class Access {
     for (const extra of rest) await this.cf("DELETE", `/access/apps/${app.id}/policies/${extra.id}`)
     if (app.aud) this.putKv(`access_aud:${bot}`, app.aud)
     return { app: app.name ?? body.name, drifted: false }
+  }
+
+  // ---- lasso's own application -------------------------------------------
+
+  /**
+   * Lasso's own Access application, at the public hostname itself: found and
+   * adopted when one is there, made otherwise. One lasso made is lasso's to keep
+   * in step (its one policy admits the admins); an adopted one's policies are
+   * the person's, never changed here. Answers what Settings needs to verify
+   * its assertions: the team and the application's audience.
+   */
+  async connectFrontDoor(): Promise<FrontDoor> {
+    const hostname = this.settings.hostname
+    if (!hostname) {
+      throw new AccessError("lasso has no public hostname: set the Public host name first", 409)
+    }
+    if (!this.configured) {
+      throw new AccessError(
+        "lasso has no Cloudflare API token: set the Cloudflare API token and account first",
+        409,
+      )
+    }
+    const admins = this.admins()
+    if (admins.length === 0) {
+      throw new AccessError("lasso has no admins: set the Admins first", 409)
+    }
+    const org = await this.cf<{ auth_domain?: string }>("GET", "/access/organizations")
+    const team = (org?.auth_domain ?? "").replace(/\.cloudflareaccess\.com$/i, "")
+    if (!team) throw new AccessError("Cloudflare named no Access team for this account", 502)
+    const found = (await this.apps()).get(hostname.toLowerCase())
+    let app: CfApp
+    let made: boolean
+    if (found) {
+      app = found
+      made = this.kv("access_front_app") === found.id
+    } else {
+      app = await this.cf<CfApp>("POST", "/access/apps", {
+        name: "lasso",
+        domain: hostname,
+        type: "self_hosted",
+        session_duration: "24h",
+        app_launcher_visible: false,
+      })
+      this.putKv("access_front_app", app.id)
+      made = true
+    }
+    if (made) await this.fixFrontDoorPolicy(app.id)
+    if (!app.aud) throw new AccessError("Cloudflare gave the application no audience tag", 502)
+    this.checked = false
+    return { team, aud: app.aud, app: app.name ?? "lasso", made }
+  }
+
+  /** The one policy of the application lasso made: allow the admins. */
+  private async fixFrontDoorPolicy(id: string): Promise<void> {
+    const policy = {
+      name: "lasso: the admins",
+      decision: "allow",
+      include: this.admins().map((email) => ({ email: { email } })),
+      precedence: 1,
+    }
+    const policies = await this.cf<ReadonlyArray<CfPolicy>>("GET", `/access/apps/${id}/policies`)
+    const [first, ...rest] = policies ?? []
+    if (first) await this.cf("PUT", `/access/apps/${id}/policies/${first.id}`, policy)
+    else await this.cf("POST", `/access/apps/${id}/policies`, policy)
+    for (const extra of rest) await this.cf("DELETE", `/access/apps/${id}/policies/${extra.id}`)
+  }
+
+  /**
+   * After the admins change: the application lasso made, and every bot's,
+   * admit the new list. Nothing happens without a token or an application.
+   */
+  async adminsChanged(): Promise<void> {
+    if (!this.configured || this.admins().length === 0) return
+    const id = this.kv("access_front_app")
+    if (id) await this.fixFrontDoorPolicy(id).catch(() => undefined)
+    await this.fixAll().catch(() => undefined)
   }
 
   /** Sets every bot's application back in step, after a change that reaches them all. */
