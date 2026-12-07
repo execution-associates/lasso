@@ -25,9 +25,29 @@ export const modelAliases: ReadonlyArray<string> = ["fable", "opus", "sonnet", "
 /** Claude Code's thinking efforts (`/effort`). */
 export const effortLevels: ReadonlyArray<string> = ["low", "medium", "high", "xhigh", "max"]
 
-/** A context window without the 1M beta. */
+/** The context window of Haiku 4.5 and older models without the 1M beta. */
 export const standardWindow = 200_000
 const millionWindow = 1_000_000
+
+/**
+ * A model's context window as Claude Code runs it: 1M for Fable and Mythos,
+ * Opus and Sonnet from 4.6, Haiku from 5, every alias (each names a current
+ * model) and any `[1m]` id; 200k for the older ones and for ids it cannot read.
+ */
+export function windowOf(model: string): number {
+  if (/\[1m\]/i.test(model)) return millionWindow
+  const bare = model.replace(/\[[^\]]*\]$/, "").toLowerCase()
+  if (modelAliases.includes(bare)) return millionWindow
+  const match = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(bare)
+  if (!match) return standardWindow
+  const family = match[1]!
+  const version = Number(match[2]) + Number(match[3] ?? 0) / 10
+  if (family === "fable" || family === "mythos") return millionWindow
+  if (family === "opus" || family === "sonnet")
+    return version >= 4.6 ? millionWindow : standardWindow
+  if (family === "haiku") return version >= 5 ? millionWindow : standardWindow
+  return standardWindow
+}
 
 export interface SessionSettings {
   /** As Claude Code names it: an id (claude-opus-5-5) or an alias just picked (opus). */
@@ -79,6 +99,7 @@ export function sessionSettingsOf(
   let pickedEffort: string | undefined
   let earlierEffort: string | undefined
   let replyModel: string | undefined
+  let replyEffort: string | undefined
   let used: number | undefined
   for (let at = records.length - 1; at >= 0; at--) {
     const record = records[at]
@@ -89,6 +110,8 @@ export function sessionSettingsOf(
       const model = message.model
       if (typeof model !== "string" || model === "<synthetic>") continue
       replyModel = model
+      // Claude Code records the effort each reply ran on beside its message.
+      if (typeof record.effort === "string" && record.effort !== "") replyEffort = record.effort
       if (isObject(message.usage)) used = tokens(message.usage)
       continue
     }
@@ -106,12 +129,13 @@ export function sessionSettingsOf(
   const model = pickedModel ?? meta?.model ?? replyModel ?? labels["lasso.model"]
   const configured = (efforts?.models[replyModel ?? model ?? ""] ?? efforts?.default) || undefined
   const effort =
-    pickedEffort ?? meta?.effort ?? earlierEffort ?? (labels["lasso.effort"] || configured)
+    pickedEffort ??
+    meta?.effort ??
+    replyEffort ??
+    earlierEffort ??
+    (labels["lasso.effort"] || configured)
   const window =
-    meta?.window ??
-    ((model ?? "").includes("[1m]") || (used ?? 0) > standardWindow
-      ? millionWindow
-      : standardWindow)
+    meta?.window ?? ((used ?? 0) > standardWindow ? millionWindow : windowOf(model ?? ""))
   return {
     model: model === undefined || model === "" ? undefined : model,
     effort: effort === undefined || effort === "" ? undefined : effort,
