@@ -279,8 +279,16 @@ export const ServerSetting = Schema.Struct({
   set: Schema.Boolean,
 })
 export type ServerSetting = typeof ServerSetting.Type
+export const AccessListenerStatus = Schema.Struct({
+  address: Schema.NullOr(Schema.String),
+  listening: Schema.Boolean,
+  from: Schema.NullOr(Schema.Literals(["environment", "settings"])),
+  problem: Schema.NullOr(Schema.String),
+})
+export type AccessListenerStatus = typeof AccessListenerStatus.Type
 export const ServerSettings = Schema.Struct({
   settings: Schema.Array(ServerSetting),
+  accessListener: Schema.optionalKey(AccessListenerStatus),
   process: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
 })
 export type ServerSettings = typeof ServerSettings.Type
@@ -294,6 +302,13 @@ export const loadServerSettings = () => send(decodeServerSettings)("GET", "/api/
  * `PUT /api/server-settings/access` (set_access_settings), which only this
  * machine's own listener takes.
  */
+/**
+ * `POST /api/server-settings/access/connect` (connect_access): lasso finds or
+ * makes its own Access application, then sets the team, audience and port.
+ */
+export const connectAccess = () =>
+  send(decodeServerSettings)("POST", "/api/server-settings/access/connect", {})
+
 export const saveServerSettings = (access: boolean, settings: Readonly<Record<string, string>>) =>
   send(decodeServerSettings)(
     "PUT",

@@ -207,3 +207,65 @@ test("the public hostname", () => {
   expect(publicHostname({ LASSO_HOSTNAMES: "a.example.com,b.example.com" })).toBe("a.example.com")
   expect(publicHostname({ LASSO_PUBLIC_HOSTNAME: "evil.com/x" })).toBe("")
 })
+
+test("lasso's own application: made at the public hostname, admitting the admins, and kept in step", async () => {
+  const admins = ["me@example.com"]
+  const w = world({ token: "cf-token", account: "acct-1", envAdmins: admins })
+  const door = await w.access.connectFrontDoor()
+  expect(door).toEqual({ team: "team", aud: "aud-1", app: "lasso", made: true })
+  const app = w.cf.apps.find((one) => one.domain === "lasso.example.com")
+  expect(app?.policies.map((one) => one.include)).toEqual([
+    [{ email: { email: "me@example.com" } }],
+  ])
+  // Again: the same application, not a second one.
+  expect((await w.access.connectFrontDoor()).aud).toBe("aud-1")
+  expect(w.cf.apps.filter((one) => one.domain === "lasso.example.com")).toHaveLength(1)
+  // A new admin: its one policy follows.
+  admins.push("you@example.com")
+  await w.access.adminsChanged()
+  expect(app?.policies).toHaveLength(1)
+  expect(app?.policies[0]?.include).toEqual([
+    { email: { email: "me@example.com" } },
+    { email: { email: "you@example.com" } },
+  ])
+})
+
+test("an application already at the public hostname is adopted, its policies left alone", async () => {
+  const w = world({ token: "cf-token", account: "acct-1" })
+  w.cf.apps.push({
+    id: "theirs",
+    name: "my lasso",
+    domain: "lasso.example.com",
+    aud: "aud-theirs",
+    session_duration: "24h",
+    policies: [
+      {
+        id: "p1",
+        name: "mine",
+        decision: "allow",
+        include: [{ email: { email: "x@example.com" } }],
+      },
+    ],
+  })
+  expect(await w.access.connectFrontDoor()).toEqual({
+    team: "team",
+    aud: "aud-theirs",
+    app: "my lasso",
+    made: false,
+  })
+  await w.access.adminsChanged()
+  expect(w.cf.apps[0]?.policies).toEqual([
+    { id: "p1", name: "mine", decision: "allow", include: [{ email: { email: "x@example.com" } }] },
+  ])
+  expect(w.cf.requests.some((one) => one.includes("/access/apps/theirs/policies"))).toBe(false)
+})
+
+test("lasso's own application needs a token, a hostname and admins", async () => {
+  await expect(world().access.connectFrontDoor()).rejects.toThrow("API token")
+  await expect(
+    world({ token: "cf-token", account: "acct-1", hostname: "" }).access.connectFrontDoor(),
+  ).rejects.toThrow("public hostname")
+  await expect(
+    world({ token: "cf-token", account: "acct-1", envAdmins: [] }).access.connectFrontDoor(),
+  ).rejects.toThrow("no admins")
+})

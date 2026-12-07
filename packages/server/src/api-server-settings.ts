@@ -4,6 +4,7 @@
 // person who reaches lasso through Access cannot widen who else does.
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
+import { AccessError } from "./cloudflare.ts"
 import { SettingError, serverSettings } from "./server-settings.ts"
 
 const S = Schema
@@ -12,22 +13,35 @@ export interface ServerSettingDeps {
   readonly view: () => unknown
   /** Changes settings (name → value, "" unsets); answers the names changed. */
   readonly set: (change: Readonly<Record<string, string>>) => ReadonlyArray<string>
+  /**
+   * Finds or makes lasso's own Access application through the Cloudflare API,
+   * then sets the team, its audience and (when none is set) the listener's port.
+   */
+  readonly connect: () => Promise<unknown>
 }
 
 /** The action that changes the Access settings: local listener only (main.ts). */
 export const accessSettingsPath = "server-settings/access"
 export const accessSettingsTool = "set_access_settings"
+export const connectAccessPath = `${accessSettingsPath}/connect`
+export const connectAccessTool = "connect_access"
+const localOnlyTools = new Set([accessSettingsTool, connectAccessTool])
 
 /** Whether a request on this listener is refused for touching the Access settings. */
-export const refusedOffLocal = (role: "local" | "access" | "bots", pathname: string): boolean =>
-  role !== "local" && pathname.replace(/\/+$/, "") === `/api/${accessSettingsPath}`
+export const refusedOffLocal = (role: "local" | "access" | "bots", pathname: string): boolean => {
+  const path = pathname.replace(/\/+$/, "")
+  return (
+    role !== "local" &&
+    (path === `/api/${accessSettingsPath}` || path === `/api/${connectAccessPath}`)
+  )
+}
 
-/** The tools a listener offers: behind Access, never the one that changes the Access settings. */
+/** The tools a listener offers: behind Access, never those that change the Access settings. */
 export const toolsFor = <T extends { readonly name: string }>(
   role: "local" | "access" | "bots",
   tools: ReadonlyArray<T>,
 ): ReadonlyArray<T> =>
-  role === "local" ? tools : tools.filter((tool) => tool.name !== accessSettingsTool)
+  role === "local" ? tools : tools.filter((tool) => !localOnlyTools.has(tool.name))
 
 const localOnly = new Set(serverSettings.filter((one) => one.localOnly).map((one) => one.name))
 
@@ -55,7 +69,7 @@ export function serverSettingActions(deps: ServerSettingDeps): ReadonlyArray<Las
     action({
       name: "get_server_settings",
       description:
-        "Lasso's own settings (Settings › Server), kept in lasso.db: each one's value (a secret's only as set or not), its section, and whether a change applies at once or when lasso restarts (live). Also the process's own, read-only: the port and the listeners, set in /etc/lasso.env.",
+        "Lasso's own settings (Settings › Server), kept in lasso.db: each one's value (a secret's only as set or not), its section, and whether a change applies at once or when lasso restarts (live). Also the Access listener's state (accessListener: its address, whether it listens, and why not), and the process's own, read-only: the port and the listeners set in /etc/lasso.env.",
       method: "GET",
       path: "server-settings",
       run: () => deps.view(),
@@ -72,11 +86,27 @@ export function serverSettingActions(deps: ServerSettingDeps): ReadonlyArray<Las
     action({
       name: accessSettingsTool,
       description:
-        'Change the Access settings, which decide who reaches lasso (admins, team, audiences, service tokens, host names, the Cloudflare token and account): settings maps a name to its value; "" unsets one. Only on this machine\'s local listener; refused through Access.',
+        "Change the Access settings, which decide who reaches lasso (admins, team, audiences, the Access listener's port, service tokens, host names, the Cloudflare token and account): settings maps a name to its value; \"\" unsets one. Only on this machine's local listener; refused through Access.",
       method: "PUT",
       path: accessSettingsPath,
       input,
       run: ({ settings }) => change(settings, true),
+    }),
+    action({
+      name: connectAccessTool,
+      description:
+        "Set up lasso's own Cloudflare Access application with lasso's Cloudflare API token: finds the self-hosted application at the public host name, or makes one whose one policy admits the admins (and keeps it in step with them), then sets the Access team, adds its audience, and sets the Access listener's port to 8096 when none is set. Needs the admins, the public host name, the token and the account. Only on this machine's local listener; refused through Access.",
+      method: "POST",
+      path: connectAccessPath,
+      run: async () => {
+        try {
+          return await deps.connect()
+        } catch (error) {
+          if (error instanceof AccessError) throw new ActionError(error.message, error.status)
+          if (error instanceof SettingError) throw new ActionError(error.message)
+          throw error
+        }
+      },
     }),
   ]
 }
