@@ -115,10 +115,12 @@ export const shellTitle = (title: string): string => {
 /**
  * The title a row shows. A shell sitting in its project's own folder has the
  * project for a title, which the row's group or project label already says,
- * so it reads as its program instead.
+ * so it reads as its program instead. An agent always keeps its name, even one
+ * named for its project: the name matters more than the harness.
  */
 export const rowTitleOf = (terminal: Terminal): string => {
   const title = titleOf(terminal)
+  if (!isTerminal(terminal)) return title
   const project = projectOf(terminal).split(" · ")[0] ?? ""
   const last =
     title
@@ -128,6 +130,17 @@ export const rowTitleOf = (terminal: Terminal): string => {
   return title === "~" || (project !== "" && last === project)
     ? (terminal.program ?? "shell")
     : title
+}
+
+/**
+ * What a row shows beside its title: the project, or, when the title already
+ * says the project, the agent's program (its harness) instead.
+ */
+export const besideTitleOf = (terminal: Terminal, title: string): string => {
+  const project = projectOf(terminal)
+  return project.split(" · ")[0] === title && !isTerminal(terminal)
+    ? (terminal.program ?? project)
+    : project
 }
 
 /** Who started a child: the person (lasso's split), or the agent itself. */

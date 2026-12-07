@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest"
 import { blocked, bot, done, lassos, terminal, working as busy } from "./fleet.fixtures.ts"
 import {
   agentById,
+  besideTitleOf,
+  rowTitleOf,
   agents,
   asksTrust,
   botState,
@@ -391,5 +393,24 @@ describe("groups by machine", () => {
       "lasso · sandbox",
       "~ · sandbox",
     ])
+  })
+})
+
+describe("rowTitleOf", () => {
+  const named = terminal("t1", {
+    title: "yup.bet",
+    cwd: "/work/yup.bet",
+    labels: { "lasso.project": "yup.bet" },
+  })
+
+  it("keeps an agent's name when it is its project's, with the harness beside it", () => {
+    expect(rowTitleOf(named)).toBe("yup.bet")
+    expect(besideTitleOf(named, "yup.bet")).toBe("claude")
+  })
+
+  it("shows a shell in its project's folder as its program, beside its project", () => {
+    const shell = { ...named, program: "bash", title: "me@box: /work/yup.bet" }
+    expect(rowTitleOf(shell)).toBe("bash")
+    expect(besideTitleOf(shell, "bash")).toBe(projectOf(shell))
   })
 })

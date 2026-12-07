@@ -30,9 +30,9 @@ import {
   statusLine,
   markOf,
   rowTitleOf,
+  besideTitleOf,
   byMachine,
   byPriority,
-  projectOf,
   runningAgents,
   shells,
   unreadOf,
@@ -124,7 +124,7 @@ export const AgentRow = (
   const here = place.kind === "agent" && place.id === id
   const asks = kind === "needs-you"
   const end = isTerminal(terminal) ? "" : timeOf(model, terminal)
-  const project = withProject ? projectOf(terminal) : ""
+  const project = withProject ? besideTitleOf(terminal, title) : ""
   // On a page, where it stays among its kind, a pinned one has a small pin after its title.
   const pinned = inset === "page" && model.pins.includes(terminal.address)
   const row = Row(h, {
