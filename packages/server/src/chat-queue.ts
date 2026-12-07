@@ -8,8 +8,11 @@
 //   `POST /api/chat-queue/mine/take`, and enters it into the running turn
 //   as the person's words: Claude Code's own mid-turn delivery, but editable
 //   right up to that step.
-// - Lasso types it into the terminal once the agent is idle (`deliverIdle`):
-//   an agent with no mod, another harness, or a turn that ended first.
+// - Lasso types it into the terminal once the agent is idle (`QueueDelivery`):
+//   an agent with no mod, another harness, or a turn that ended first. A
+//   turn that ended with background work still running (a subagent, a shell)
+//   leaves herdr-core saying working, so the mod says when its turn is over
+//   (`POST /api/chat-queue/mine/turn`) and that counts as idle too.
 //
 // Taking is atomic (one statement under SQLite's lock), so a message goes
 // out once. The queue lives in `lasso.db` (`kv`, key `chat-queue`), so a
@@ -124,14 +127,21 @@ export const queuedText = (messages: ReadonlyArray<QueuedMessage>): string =>
 /**
  * Types each idle terminal's queue into it, as one message. Idle is
  * herdr-core's word: neither working nor blocked on a dialog nor starting.
- * A turn that has ended with only backgrounded shells left (a dev server)
- * counts as idle: herdr-core keeps saying working, but no turn will come to
- * take the message.
+ * A turn that has ended with only background work left counts as idle:
+ * herdr-core keeps saying working, but no turn will come to take the
+ * message. herdr-core says so for backgrounded shells ("1 shell still
+ * running"); for a subagent it says nothing, so the mod reports its own
+ * turn's end (`turnOver`). That report only decides delivery and is never
+ * shown as status. It holds while herdr-core's turn count stays where it
+ * was and the terminal stays working, so a stale one cannot type into a
+ * later turn.
  * A send that fails puts the messages back, and that terminal is not tried
  * again for a few seconds.
  */
 export class QueueDelivery {
   private readonly retryAt = new Map<string, number>()
+  /** Terminals whose mod said its turn is over, with herdr-core's turn count then. */
+  private readonly over = new Map<string, number>()
 
   constructor(
     private readonly queue: ChatQueue,
@@ -141,17 +151,31 @@ export class QueueDelivery {
     private readonly retryMs = 5000,
   ) {}
 
+  /** The mod's word: its main turn is over (`turn` is herdr-core's count then), or a new one began. */
+  turnOver(address: string, over: boolean, turn: number | undefined): void {
+    if (over && turn !== undefined) this.over.set(address, turn)
+    else this.over.delete(address)
+  }
+
   fleetChanged(terminals: ReadonlyArray<Terminal>): void {
     const byAddress = new Map(terminals.map((one) => [one.address, one]))
+    for (const [address, turn] of this.over) {
+      const terminal = byAddress.get(address)
+      if (!terminal?.live || terminal.status?.state !== "working" || terminal.turn !== turn)
+        this.over.delete(address)
+    }
     for (const address of Object.keys(this.queue.all())) {
       const terminal = byAddress.get(address)
       if (!terminal?.live) continue
       const state = terminal.status?.state
       if (state === "blocked" || state === "starting") continue
-      if (state === "working" && !onlyBackgroundShells(terminal)) continue
+      if (state === "working" && !onlyBackgroundShells(terminal) && !this.over.has(address))
+        continue
       if ((this.retryAt.get(address) ?? 0) > this.now()) continue
       const messages = this.queue.take(address)
       if (messages.length === 0) continue
+      // What it is sent starts a turn: the mark is spent.
+      this.over.delete(address)
       this.send(address, queuedText(messages)).catch((error: unknown) => {
         this.log(
           `chat queue: ${address}: not sent, kept: ${error instanceof Error ? error.message : String(error)}`,
