@@ -1,6 +1,6 @@
 import { GroupName, Kicker } from "../ui/Kicker.ts"
 import type { View } from "@effect/ui"
-import { Icon, modeIcon } from "../icons.ts"
+import { Icon } from "../icons.ts"
 import { Html } from "@effect/ui/html"
 import type { Bot, Terminal } from "@lasso/protocol"
 import {
@@ -908,43 +908,17 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
               true,
             ),
         ),
-      // The jump field, just above the foot.
-      h.div
-        .class("rail-jump flex flex-none flex-col bg-plate-deep py-2")
-        .children(
-          h.button
-            .class(
-              "jump mx-2 flex h-control cursor-pointer items-center justify-between rounded-input border border-input bg-fill pl-3 pr-1 text-13 text-muted",
-              "hover:border-input-hover hover:text-ink",
-            )
-            .attr("type", "button")
-            .on("click", AppMessage.OpenedPalette())
-            .children(h.span.children("Jump to"), h.kbd.children("⌘K")),
-        ),
       h.div
         .class("rail-foot flex h-footer flex-none items-center gap-2 bg-plate-deep px-2")
         .children(
           // The rail's fold, first in its foot; folded, it is the strip's last icon.
           RailToggle(h, true),
-          h.a
-            .class(
-              "rail-settings",
-              buttonClass("icon"),
-              place.kind === "settings" ? "row-here bg-here text-strong" : "text-ink",
-            )
-            .attr("href", href(settingsRoute()))
-            .attr("aria-label", "Settings")
-            .attr("title", "Settings")
-            .attr("aria-current", place.kind === "settings" ? "page" : undefined)
-            .children(Icon(h, "gear")),
-          AppearanceToggle(h, model),
           h.span.class("flex-1").attr("aria-hidden", "true"),
+          JumpButton(h, model),
           NewAgentButton(h, model.tip, "rail"),
         ),
     )
 }
-
-const modeWords = { system: "System", light: "Light", dark: "Dark" } as const
 
 /** The keyboard shortcuts, beside the appearance in the rail's foot; ? and ⌘? open them too. */
 export const KeysButton = (h: Html.H<AppMessage>, model: AppModel) =>
@@ -964,50 +938,24 @@ export const KeysButton = (h: Html.H<AppMessage>, model: AppModel) =>
     content: ["Keyboard shortcuts · ", h.kbd.children("⌘?")],
   })
 
-/**
- * The appearance in the rail's foot: an icon of the mode it is in now (a sun,
- * a moon, a half-filled circle for System). A click opens the three choices
- * and the way to Settings; ⌘⇧L still steps through them.
- */
-export const AppearanceToggle = (h: Html.H<AppMessage>, model: AppModel) => {
-  const mode = model.appearance.mode
-  return Tip(h, {
-    id: "appearance",
-    shown: model.menu?.target === "appearance" ? null : model.tip,
-    onOpen: AppMessage.OpenedTip({ id: "appearance" }),
-    onClose: AppMessage.ClosedTip({ id: "appearance" }),
+/** Search, as ⌘K: an icon in the rail's foot, left of the new agent. */
+const JumpButton = (h: Html.H<AppMessage>, model: AppModel) =>
+  Tip(h, {
+    id: "jump",
+    shown: model.tip,
+    onOpen: AppMessage.OpenedTip({ id: "jump" }),
+    onClose: AppMessage.ClosedTip({ id: "jump" }),
+    align: "end",
     trigger: (tooltip) =>
       tooltip
-        .trigger(h.button.class("icon mode-toggle", buttonClass("icon")))
+        .trigger(h.button.class("jump", buttonClass("icon"), "text-ink"))
         .attr("type", "button")
-        .attr("data-mode", mode)
-        .attr(
-          "aria-label",
-          `Appearance: ${modeWords[mode]}. Click for the next, right-click for every choice · ⌘⇧L`,
-        )
-        .attr("aria-expanded", model.menu?.target === "appearance" ? "true" : "false")
-        .attr("aria-keyshortcuts", "Meta+Shift+L Control+Shift+L")
-        // A click steps System → Light → Dark; a right click (or the menu key)
-        // opens every choice and the way to Settings. From the keyboard there is
-        // no pointer: that menu rises from the foot's left end.
-        .on("click", () => AppMessage.CycledMode())
-        .on(
-          "contextmenu",
-          ({ x, y }) =>
-            AppMessage.OpenedMenu({
-              target: "appearance",
-              x: x === 0 && y === 0 ? 12 : x,
-              y: x === 0 && y === 0 ? 4000 : y,
-            }),
-          { preventDefault: true },
-        )
-        .children(Icon(h, modeIcon[mode])),
-    content: [
-      `${modeWords[mode]} · click for the next, right-click for all · `,
-      h.kbd.children("⌘⇧L"),
-    ],
+        .attr("aria-label", "Jump to · ⌘K")
+        .attr("aria-keyshortcuts", "Meta+K Control+K")
+        .on("click", AppMessage.OpenedPalette())
+        .children(Icon(h, "search")),
+    content: ["Jump to · ", h.kbd.children("⌘K")],
   })
-}
 
 /** What a pinned one's mark says in the strip: only what wants a look, so a calm strip stays calm. */
 const loudMarks: ReadonlyArray<string> = ["needs-you", "working", "starting", "error"]
