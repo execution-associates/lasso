@@ -24,17 +24,24 @@ const workKinds = new Set<ChatEvent["kind"]>(["tool", "thinking", "task", "spawn
 /** Events that end a turn after its answer. */
 const afterKinds = new Set<ChatEvent["kind"]>(["turnEnd", "interrupted"])
 
-/** The session as turns, oldest first: each starts at what the person said. */
-export const turnsOf = (events: ReadonlyArray<ChatEvent>): ReadonlyArray<Turn> => {
+/**
+ * The session as turns, oldest first: each starts at what the person said.
+ * A session that opens on a note (a summary, a command) starts its first turn
+ * there. Not so when the events are `cut`, with earlier ones still to read:
+ * a note that only happens to come first on a page is part of its turn's
+ * work, as it will be once the page before arrives, so the turn keeps one
+ * shape however the pages fall.
+ */
+export const turnsOf = (events: ReadonlyArray<ChatEvent>, cut = false): ReadonlyArray<Turn> => {
   const segments: Array<Array<{ event: ChatEvent; index: number }>> = []
   events.forEach((event, index) => {
-    const starts = event.kind === "user" || (event.kind === "note" && segments.length === 0)
-    if (starts || segments.length === 0) segments.push([])
+    if (event.kind === "user" || segments.length === 0) segments.push([])
     segments.at(-1)!.push({ event, index })
   })
   return segments.map((segment) => {
     const head = segment[0]!
-    const prompt = head.event.kind === "user" || head.event.kind === "note" ? head.event : undefined
+    const prompt =
+      head.event.kind === "user" || (head.event.kind === "note" && !cut) ? head.event : undefined
     const rest = prompt ? segment.slice(1) : segment
     // What ends the turn after its answer: trailing rollups and interruptions.
     let end = rest.length

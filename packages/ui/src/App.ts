@@ -759,30 +759,6 @@ const menuItemsOf = (
       ],
     }
   }
-  if (kind === "appearance") {
-    const mode = model.appearance.mode
-    return {
-      label: "Appearance",
-      items: [
-        {
-          id: "system",
-          label: "System",
-          danger: false,
-          icon: "system",
-          checked: mode === "system",
-        },
-        { id: "light", label: "Light", danger: false, icon: "sun", checked: mode === "light" },
-        { id: "dark", label: "Dark", danger: false, icon: "moon", checked: mode === "dark" },
-        {
-          id: "settings",
-          label: "Appearance settings…",
-          danger: false,
-          icon: "settings",
-          apart: true,
-        },
-      ],
-    }
-  }
   if (kind === "agent") {
     const terminal = agentById(model.world, id)
     if (!terminal) return { label: id, items: [] }
@@ -950,6 +926,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   now,
   narrow: false,
   railOpen: true,
+  beforeSettings: null,
   atLeast1440: false,
   atLeast1248: false,
   atLeast1024: true,
@@ -1544,6 +1521,12 @@ export const App = Html.component({
         const moved: AppModel = {
           ...model,
           route,
+          beforeSettings:
+            place.kind !== "settings"
+              ? null
+              : placeOf(model.route).kind === "settings"
+                ? model.beforeSettings
+                : model.route,
           menu: null,
           palette: false,
           help: false,
@@ -1581,6 +1564,13 @@ export const App = Html.component({
             ? $.set(moved)
             : $.set(moved).run(LoadTranscript.make({ address, after: transcript?.cursor ?? "" }))
         }
+        // A bot's session is read as it is opened, not at the next tick.
+        const session = botSessionOnScreen(moved)
+        const held = session && world.transcripts[session.address]
+        const read = (next: ReturnType<typeof $.set>) =>
+          session && held?.state !== "absent"
+            ? next.run(LoadTranscript.make({ address: session.address, after: held?.cursor ?? "" }))
+            : next
         // A bot's Chat or Terminal, once picked, is kept by lasso for every visit, reload and device.
         if (
           route._tag === "BotTab" &&
@@ -1590,14 +1580,16 @@ export const App = Html.component({
           const id = botViewKey(route.params.name)
           const view = route.params.tab === "terminal" ? "terminal" : "chat"
           if ((model.agentView[id] ?? "chat") !== view) {
-            return $.set({
-              ...moved,
-              agentView: { ...moved.agentView, [id]: view },
-              agentViewSaving: { ...moved.agentViewSaving, [id]: true },
-            }).run(SaveAgentView.make({ id, view }))
+            return read(
+              $.set({
+                ...moved,
+                agentView: { ...moved.agentView, [id]: view },
+                agentViewSaving: { ...moved.agentViewSaving, [id]: true },
+              }).run(SaveAgentView.make({ id, view })),
+            )
           }
         }
-        return $.set(moved)
+        return read($.set(moved))
       }
       case "ClickedGo":
         return $.run(go(message.route))
@@ -1715,12 +1707,6 @@ export const App = Html.component({
           return $.set({ ...model, menu: null }).run(
             ThemeMenuChoice.make({ id, choice: message.id }),
           )
-        if (kind === "appearance") {
-          if (message.id === "settings") return $.set(model).run(go(settingsRoute("appearance")))
-          return message.id === "system" || message.id === "light" || message.id === "dark"
-            ? restyle({ ...model, appearance: { ...model.appearance, mode: message.id } })
-            : $.set(model)
-        }
         if (kind === "agent") {
           switch (message.id) {
             case "open":
@@ -3159,7 +3145,7 @@ export const App = Html.component({
         const more =
           !message.failed &&
           before !== null &&
-          turnsOf(events)[0]?.prompt === undefined &&
+          turnsOf(events, true)[0]?.prompt === undefined &&
           chained < 12
         const next = $.set(
           withWorld({
@@ -3218,9 +3204,13 @@ export const App = Html.component({
       case "PickedPaneTab": {
         if (message.tab === null) return $.set(withPane(model, message.page, { phone: "agent" }))
         const change = { selected: message.tab }
+        // A tab picked while the agent fills the pane brings the tabs back.
+        const restored =
+          model.panes[message.page]?.expanded === "main" ? { expanded: undefined } : {}
         return $.set(
           withPane(model, message.page, {
             ...change,
+            ...restored,
             ...(model.narrow ? { phone: "side" as const } : {}),
           }),
         ).run(savePane(message.page, change))
@@ -3243,7 +3233,9 @@ export const App = Html.component({
       case "ToggledPaneExpand": {
         const current = model.panes[message.page]?.expanded
         return $.set(
-          withPane(model, message.page, { expanded: current === "side" ? undefined : "side" }),
+          withPane(model, message.page, {
+            expanded: current === message.part ? undefined : message.part,
+          }),
         )
       }
       // A tab dragged along the bar: where it would land, then moved there.
@@ -4424,7 +4416,9 @@ export const App = Html.component({
       HtmlSubscription.onDocument("pointerup", () => AppMessage.ReleasedPinDrag()),
     model.pinDrag !== null &&
       HtmlSubscription.onDocument("pointercancel", () => AppMessage.CancelledPinDrag()),
-    // The session on screen, read again every two seconds while its chat shows.
+    // The session on screen, read as its chat first shows (a page opened on
+    // it has no terminal to read until the fleet answers) and again every two
+    // seconds while it does.
     // A bot's thread while the bot works, too: its activity row reads the same session.
     // A done agent's kept session as well, so a read that failed is tried again.
     (placeOf(model.route).kind === "agent" ||
@@ -4433,10 +4427,7 @@ export const App = Html.component({
       botSessionOnScreen(model) !== undefined ||
       busyBotThreadOnScreen(model) !== undefined) &&
       Subscription.make("transcript", "2 seconds", (every) =>
-        Stream.tick(every).pipe(
-          Stream.drop(1),
-          Stream.map(() => AppMessage.TickedTranscript()),
-        ),
+        Stream.tick(every).pipe(Stream.map(() => AppMessage.TickedTranscript())),
       ),
     // What has left the Inbox goes from this device's notifications too, once
     // the fleet, chat and the bots have each answered (until then, nothing is known gone).
@@ -4760,7 +4751,7 @@ export const App = Html.component({
                       ),
                 ),
             ),
-            UsageFooter(h, model),
+            UsageFooter(h, model, place),
           ),
         TabBar(h, model, place),
         menu !== null &&

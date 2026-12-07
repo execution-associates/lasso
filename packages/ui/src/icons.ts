@@ -59,6 +59,9 @@ import {
   Wrench,
   X,
   PanelBottom,
+  PanelBottomClose,
+  PanelBottomOpen,
+  PanelRightClose,
 } from "lucide"
 
 /**
@@ -76,6 +79,8 @@ const icons = {
   chevron: ChevronRight,
   left: ChevronLeft,
   prompt: Terminal,
+  chat: MessageSquare,
+  terminal: SquareTerminal,
   inbox: Inbox,
   // Now, lasso's home: what needs the person.
   now: House,
@@ -90,6 +95,9 @@ const icons = {
   // An agent's or a bot's header: its pane shown or put away, the side area where it sits.
   "pane-beside": PanelRight,
   "pane-below": PanelBottom,
+  "tabs-below-close": PanelBottomClose,
+  "tabs-below-open": PanelBottomOpen,
+  "tabs-beside-close": PanelRightClose,
   search: Search,
   keys: Keyboard,
   // The headers' actions, one glyph each (their words are in the tooltip and the ⋯).

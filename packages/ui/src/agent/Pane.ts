@@ -95,9 +95,49 @@ const tabClass = (on: boolean) =>
 /** A phone's switch item: the shown one tinted like a segmented control's. */
 const switchClass = (on: boolean) =>
   cx(
-    "pane-switch-item flex-none truncate-1 border-r border-line cursor-pointer min-h-touch max-w-trunc px-4 text-13",
+    "pane-switch-item flex min-h-touch flex-none items-stretch border-r border-line text-13",
     on ? "pane-switch-on rounded-control bg-here text-strong" : "text-muted hover:text-strong",
   )
+
+/**
+ * One item of a phone's switch: the agent's side or a tab. The tab shown
+ * carries its ×, where it has one (its Files never close), as the side
+ * area's tab bar gives each tab.
+ */
+const SwitchItem = (
+  h: Html.H<AppMessage>,
+  o: {
+    readonly key: string
+    readonly label: string
+    readonly on: boolean
+    readonly pick: AppMessage
+    /** What its × sends and says; absent, it has none. */
+    readonly close?: { readonly message: AppMessage; readonly title: string }
+  },
+) => {
+  const closes = o.on && o.close !== undefined
+  return h.div
+    .key(o.key)
+    .class(switchClass(o.on))
+    .children(
+      h.button
+        .class("max-w-trunc cursor-pointer truncate-1 pl-4", closes ? "pr-1" : "pr-4")
+        .attr("type", "button")
+        .attr("aria-pressed", o.on ? "true" : "false")
+        .on("click", o.pick)
+        .children(o.label),
+      closes &&
+        h.button
+          .class(
+            "pane-switch-close grid flex-none cursor-pointer place-items-center px-3 text-muted hover:text-accent",
+          )
+          .attr("type", "button")
+          .attr("aria-label", `Close ${o.label}`)
+          .attr("title", o.close!.title)
+          .on("click", o.close!.message)
+          .children(Icon(h, "close")),
+    )
+}
 
 /**
  * The page's pane: the agent, and its side area when anything is open there.
@@ -123,7 +163,9 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   const sideShown = phone ? pane?.phone === "side" : sideOpen(pane, tabs)
   const expanded = sideShown && !phone ? (pane?.expanded ?? null) : null
   const mainShown = !sideShown || (phone ? pane?.phone !== "side" : expanded !== "side")
-  const both = sideShown && mainShown
+  // The agent expanded: the side area down to its tab bar, below it whichever way the pane turns.
+  const tucked = expanded === "main"
+  const both = sideShown && mainShown && !tucked
   const size = Math.round((pane?.size ?? paneShare.initial) * 1000) / 10
   const dragging = model.drag?.id === page
   const kidOf = (tab: string) => kids.find((kid) => kid.address === addressOf(tab))
@@ -138,31 +180,57 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
     .children(
       phone &&
         h.nav
-          .class("pane-switch flex flex-none overflow-x-auto border-b border-line bg-surface-deep")
+          .class("pane-switch flex flex-none border-b border-line bg-surface-deep")
           .attr("aria-label", "Agent and its tabs")
           .children(
-            h.button
-              .key("main")
-              .class(switchClass(!sideShown))
-              .attr("type", "button")
-              .attr("aria-pressed", sideShown ? "false" : "true")
-              .on("click", AppMessage.PickedPaneTab({ page, tab: null }))
-              .children(o.mainLabel),
-            ...tabs.map((tab) =>
+            // The tabs scroll on their own; + stays put at the right.
+            h.div
+              .class("pane-switch-tabs flex min-w-0 flex-1 overflow-x-auto scrollbar-none")
+              .children(
+                SwitchItem(h, {
+                  key: "main",
+                  label: o.mainLabel,
+                  on: !sideShown,
+                  pick: AppMessage.PickedPaneTab({ page, tab: null }),
+                }),
+                ...tabs.map((tab) => {
+                  const label = labelOf(tab)
+                  return SwitchItem(h, {
+                    key: tab,
+                    label,
+                    on: sideShown && tab === selected,
+                    pick: AppMessage.PickedPaneTab({ page, tab }),
+                    ...(tab !== "files"
+                      ? {
+                          close: {
+                            message: AppMessage.ClosedPaneTab({ page, tab }),
+                            title: kidOf(tab)
+                              ? `Close ${label}: ends its terminal`
+                              : `Close ${label}`,
+                          },
+                        }
+                      : {}),
+                  })
+                }),
+              ),
+            // Another shell under the agent, as the side area's + starts one.
+            o.host !== undefined &&
               h.button
-                .key(tab)
-                .class(switchClass(sideShown && tab === selected))
+                .key("add")
+                .class(
+                  "pane-switch-add grid min-h-touch flex-none px-4 cursor-pointer place-items-center border-l border-line text-muted hover:text-accent",
+                )
                 .attr("type", "button")
-                .attr("aria-pressed", sideShown && tab === selected ? "true" : "false")
-                .on("click", AppMessage.PickedPaneTab({ page, tab }))
-                .children(labelOf(tab)),
-            ),
+                .attr("aria-label", "New terminal")
+                .attr("title", "New terminal")
+                .on("click", AppMessage.ClickedNewTerminal({ page }))
+                .children(Icon(h, "plus")),
           ),
       h.div
         .ref(splitBox(page))
         .class(
           "split flex min-h-0 min-w-0 flex-1",
-          horizontal ? "split-row flex-row" : "split-column flex-col",
+          horizontal && !tucked ? "split-row flex-row" : "split-column flex-col",
           dragging && "split-dragging select-none",
           expanded !== null && "split-expanded",
         )
@@ -170,8 +238,8 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
           h.div
             .key("main")
             .class(
-              "split-main relative flex min-h-0 min-w-0 flex-col",
-              both ? "grow-0" : "flex-1",
+              "split-main relative flex min-h-0 min-w-0 flex-1 flex-col",
+              both && "grow-0",
               !mainShown && "hidden",
             )
             .style({ flexBasis: both ? `${size}%` : "auto" })
@@ -183,7 +251,8 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
           h.section
             .key("side")
             .class(
-              "pane-side flex min-h-0 min-w-0 flex-1 basis-0 flex-col bg-stage",
+              "pane-side flex min-h-0 min-w-0 flex-col bg-stage",
+              tucked ? "flex-none" : "flex-1 basis-0",
               both && (horizontal ? "min-w-side" : "min-h-side"),
               !sideShown && "hidden",
             )
@@ -203,7 +272,10 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                   drop: model.tabDrop?.page === page ? model.tabDrop : null,
                 }),
               h.div
-                .class("pane-body relative flex min-h-0 min-w-0 flex-1 flex-col")
+                .class(
+                  "pane-body relative flex min-h-0 min-w-0 flex-1 flex-col",
+                  tucked && "hidden",
+                )
                 .attr("role", "tabpanel")
                 .children(
                   // Each terminal stays drawn while another tab shows, hidden, so its screen is kept.
@@ -367,7 +439,8 @@ const tabType = "application/x-lasso-pane-tab"
 /**
  * The side area's 28px bar: its tabs (each with its ×, dragged along the bar
  * to reorder), then + for another terminal or a view, the turn (beside or
- * below), and expand. Esc restores.
+ * below), the agent expanded (the tabs down to this bar), and the tabs
+ * expanded. Esc restores.
  */
 const TabBar = (
   h: Html.H<AppMessage>,
@@ -378,7 +451,7 @@ const TabBar = (
     readonly labelOf: (tab: string) => string
     readonly kidOf: (tab: string) => Terminal | undefined
     readonly horizontal: boolean
-    readonly expanded: "side" | null
+    readonly expanded: "side" | "main" | null
     /** Whether a new terminal can start here (a stopped bot has none to hang from). */
     readonly canAdd: boolean
     /** Where a dragged tab would land on this bar. */
@@ -393,7 +466,7 @@ const TabBar = (
     .on("keydown", ({ key }) =>
       key === "Escape" && expanded !== null ? AppMessage.RestoredPane({ page }) : undefined,
     )
-    .on("dblclick", AppMessage.ToggledPaneExpand({ page }))
+    .on("dblclick", AppMessage.ToggledPaneExpand({ page, part: "side" }))
     .children(
       // The tabs scroll on their own; the bar's buttons stay put at the right.
       h.div
@@ -479,14 +552,41 @@ const TabBar = (
           .attr("title", "New terminal (⌘D)")
           .on("click", AppMessage.ClickedNewTerminal({ page }))
           .children(Icon(h, "plus")),
+      expanded !== "main" &&
+        h.button
+          .class("pane-turn", barButtonClass)
+          .attr("type", "button")
+          .attr("aria-label", horizontal ? "Put the tabs below" : "Put the tabs beside")
+          .attr("aria-keyshortcuts", "Meta+Shift+D Control+Shift+D")
+          .attr("title", `${horizontal ? "Put the tabs below" : "Put the tabs beside"} (⌘⇧D)`)
+          .on(
+            "click",
+            AppMessage.TurnedPane({ page, orientation: horizontal ? "below" : "beside" }),
+          )
+          .children(Icon(h, horizontal ? "below" : "beside")),
+      // The agent fills the pane, the tabs down to this bar; pressed again, or a tab picked, restores.
       h.button
-        .class("pane-turn", barButtonClass)
+        .class("pane-expand-main", barButtonClass)
         .attr("type", "button")
-        .attr("aria-label", horizontal ? "Put the tabs below" : "Put the tabs beside")
-        .attr("aria-keyshortcuts", "Meta+Shift+D Control+Shift+D")
-        .attr("title", `${horizontal ? "Put the tabs below" : "Put the tabs beside"} (⌘⇧D)`)
-        .on("click", AppMessage.TurnedPane({ page, orientation: horizontal ? "below" : "beside" }))
-        .children(Icon(h, horizontal ? "below" : "beside")),
+        .attr("aria-label", expanded === "main" ? "Restore the tabs" : "Expand the agent")
+        .attr("aria-pressed", expanded === "main" ? "true" : "false")
+        .attr("title", expanded === "main" ? "Restore the tabs" : "Expand the agent")
+        .on(
+          "click",
+          expanded === "main"
+            ? AppMessage.RestoredPane({ page })
+            : AppMessage.ToggledPaneExpand({ page, part: "main" }),
+        )
+        .children(
+          Icon(
+            h,
+            expanded === "main"
+              ? "tabs-below-open"
+              : horizontal
+                ? "tabs-beside-close"
+                : "tabs-below-close",
+          ),
+        ),
       h.button
         .class("pane-expand", barButtonClass)
         .attr("type", "button")
@@ -498,7 +598,7 @@ const TabBar = (
           "click",
           expanded === "side"
             ? AppMessage.RestoredPane({ page })
-            : AppMessage.ToggledPaneExpand({ page }),
+            : AppMessage.ToggledPaneExpand({ page, part: "side" }),
         )
         .children(Icon(h, expanded === "side" ? "restore" : "expand")),
     )

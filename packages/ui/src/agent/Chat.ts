@@ -149,7 +149,13 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
           // Also asked whenever the Load earlier row itself is that close to
           // the view, measured on screen: that holds in every browser, however
           // it counts a bottom-up scroller's scrollTop.
+          // `asked` is how tall the chat was when last looked at: a page that
+          // made it no taller (it only lengthened a long turn's folded work)
+          // asks for no other by itself, or a bot's day-long turn would be
+          // read back to its start, page after page, with nothing to show.
+          let asked = -1
           const check = () => {
+            asked = stream.scrollHeight
             const reach = scroller.clientHeight * 1.5
             const left =
               scroller.scrollHeight - scroller.clientHeight - Math.abs(scroller.scrollTop)
@@ -178,8 +184,16 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
           const changed = new MutationObserver(() => {
             hold()
             cancelAnimationFrame(frame)
-            frame = requestAnimationFrame(check)
+            frame = requestAnimationFrame(() => {
+              if (stream.scrollHeight !== asked) check()
+            })
           })
+          // A chat too short to scroll says nothing when the reader tries to:
+          // the wheel turned up there asks, as a scroll to the top would.
+          const wheeled = (event: WheelEvent) => {
+            if (event.deltaY < 0 && scroller.scrollHeight <= scroller.clientHeight) check()
+          }
+          scroller.addEventListener("wheel", wheeled, { passive: true })
           changed.observe(node, { childList: true, subtree: true, characterData: true })
           mark()
           // A chat can open on a newest page shorter than that reach, or too
@@ -188,6 +202,7 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
           frame = requestAnimationFrame(check)
           return () => {
             scroller.removeEventListener("scroll", scrolled)
+            scroller.removeEventListener("wheel", wheeled)
             changed.disconnect()
             cancelAnimationFrame(frame)
           }
@@ -761,7 +776,7 @@ const Stream = (
 ) => {
   const id = idOf(terminal)
   const working = attention(terminal) === "working"
-  const turns = turnsOf(events).map((turn) => fromBase(turn, base))
+  const turns = turnsOf(events, cut).map((turn) => fromBase(turn, base))
   return turns.map((turn, at) => {
     const live = working && at === turns.length - 1
     const answer = turn.answer.filter(({ event }) => (event.text ?? "").trim() !== "")
@@ -1402,7 +1417,14 @@ export const ChatView = (
     .children(
       PinnedPrompt(h, model, terminal, events),
       h.div
-        .class("chat-scroll flex min-h-0 flex-1 flex-col-reverse overflow-y-auto")
+        .class(
+          cx(
+            "chat-scroll flex min-h-0 flex-1 flex-col-reverse overflow-y-auto",
+            // Still being read, or with more above: what is shown sits at the
+            // foot (app.css), so a page arriving above it moves nothing.
+            (transcript === undefined || Boolean(transcript.older)) && "chat-more",
+          ),
+        )
         .attr("data-chat", terminal.address)
         .onMount(
           NearTop().pipe(Mount.map(() => AppMessage.ReachedChatTop({ address: terminal.address }))),
@@ -1422,7 +1444,8 @@ export const ChatView = (
                 ? h.div
                     .key("earlier")
                     .class(
-                      "chat-earlier flex items-center justify-center gap-2 self-center py-2 text-12 text-muted",
+                      // One height whether it loads or offers to: the chat under it never shifts.
+                      "chat-earlier flex h-8 flex-none items-center justify-center gap-2 self-center text-12 text-muted",
                     )
                     .children(
                       transcript.loadingOlder === true
@@ -1443,7 +1466,9 @@ export const ChatView = (
                 : transcript?.state === "present" && transcript.records.length > 0
                   ? h.p
                       .key("earlier")
-                      .class("chat-start self-center py-2 text-12 text-muted")
+                      .class(
+                        "chat-start flex h-8 flex-none items-center self-center text-12 text-muted",
+                      )
                       .children("Start of conversation")
                   : false,
               transcript?.state === "absent"

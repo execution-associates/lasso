@@ -938,6 +938,13 @@ select.field {
 .chat-session .chat-view {
   flex: 1 0 auto;
 }
+/* While its session is read, and while there is more of it above, what is
+   shown sits at the column's foot, over the composer: a page arriving above
+   (or the skeleton giving way) moves nothing the reader is looking at. A
+   conversation shown from its start reads from the top. */
+.chat-session .chat-scroll.chat-more {
+  flex: 1 0 auto;
+}
 .chat-session .chat-compose {
   position: sticky;
   /* Docked as it floats: its gap off the footer stays while the chat scrolls behind. */

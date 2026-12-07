@@ -161,8 +161,11 @@ describe("Settings › Appearance › Footer", () => {
         { name: "Codex", plan: "Plus", limits: windows },
       ])
       s.click(HtmlLocator.role("switch", { name: /Show Codex usage/ }))
-      s.expect(HtmlLocator.role("button", { name: /^5-Hour Block\. 10%/ }))
-        .toHaveCount(2)
+      // Each meter says whose it is.
+      s.expect(HtmlLocator.role("button", { name: /^Claude Code, 5-Hour Block\. 10%/ }))
+        .toExist()
+        .expect(HtmlLocator.role("button", { name: /^Codex, 5-Hour Block\. 10%/ }))
+        .toExist()
         .expect(withClass("usage-name-full"))
         .toHaveCount(2)
     }),
@@ -294,6 +297,15 @@ describe("the app on screen", () => {
       s.expect(button("Restore the pane")).toExist().expect(button("Expand the tabs")).toBeAbsent()
       s.click(button("Restore the pane"))
       s.expect(button("Expand the tabs")).toExist()
+      // The agent expands too, the tabs down to their bar; picking a tab brings them back.
+      s.click(button("Expand the agent"))
+      s.expect(button("Restore the tabs")).toExist().expect(button("Close build")).toExist()
+      s.click(button("Restore the tabs"))
+      s.expect(button("Expand the agent")).toExist()
+      s.click(button("Expand the agent"))
+      s.click(HtmlLocator.role("tab", { name: /build/ }))
+      s.resolve(SavePane, Component.noop)
+      s.expect(button("Expand the agent")).toExist()
       // The header's button puts the side area away, its terminal still there, and brings it back.
       s.click(button("Hide the pane"))
       s.resolve(SavePane, Component.noop)
