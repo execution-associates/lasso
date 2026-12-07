@@ -68,8 +68,8 @@ export const threadRoute = (name: string, thread: string): AppRoute =>
 
 /**
  * Where an ask is answered: the named thread a bot filed it in, where its card
- * is drawn; else its bot's session, where open asks are pinned (the main
- * thread, which the UI never shows); an agent's ask goes to that agent.
+ * is drawn; else its bot, in the view picked for it (Chat or Terminal), which
+ * the link leaves as picked; an agent's ask goes to that agent.
  */
 export const askRoute = (
   ask: {
@@ -85,7 +85,7 @@ export const askRoute = (
     return id === "" ? AppRoute.Agents() : agentRoute(id)
   }
   const named = threads.find((one) => one.id === ask.thread_id && one.kind !== "main")
-  return named ? threadRoute(ask.bot, named.id) : botRoute(ask.bot, "threads")
+  return named ? threadRoute(ask.bot, named.id) : botRoute(ask.bot)
 }
 
 export const settingsRoute = (section: SettingsSection = "models"): AppRoute =>

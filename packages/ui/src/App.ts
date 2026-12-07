@@ -759,30 +759,6 @@ const menuItemsOf = (
       ],
     }
   }
-  if (kind === "appearance") {
-    const mode = model.appearance.mode
-    return {
-      label: "Appearance",
-      items: [
-        {
-          id: "system",
-          label: "System",
-          danger: false,
-          icon: "system",
-          checked: mode === "system",
-        },
-        { id: "light", label: "Light", danger: false, icon: "sun", checked: mode === "light" },
-        { id: "dark", label: "Dark", danger: false, icon: "moon", checked: mode === "dark" },
-        {
-          id: "settings",
-          label: "Appearance settings…",
-          danger: false,
-          icon: "settings",
-          apart: true,
-        },
-      ],
-    }
-  }
   if (kind === "agent") {
     const terminal = agentById(model.world, id)
     if (!terminal) return { label: id, items: [] }
@@ -950,6 +926,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   now,
   narrow: false,
   railOpen: true,
+  beforeSettings: null,
   atLeast1440: false,
   atLeast1248: false,
   atLeast1024: true,
@@ -1544,6 +1521,12 @@ export const App = Html.component({
         const moved: AppModel = {
           ...model,
           route,
+          beforeSettings:
+            place.kind !== "settings"
+              ? null
+              : placeOf(model.route).kind === "settings"
+                ? model.beforeSettings
+                : model.route,
           menu: null,
           palette: false,
           help: false,
@@ -1715,12 +1698,6 @@ export const App = Html.component({
           return $.set({ ...model, menu: null }).run(
             ThemeMenuChoice.make({ id, choice: message.id }),
           )
-        if (kind === "appearance") {
-          if (message.id === "settings") return $.set(model).run(go(settingsRoute("appearance")))
-          return message.id === "system" || message.id === "light" || message.id === "dark"
-            ? restyle({ ...model, appearance: { ...model.appearance, mode: message.id } })
-            : $.set(model)
-        }
         if (kind === "agent") {
           switch (message.id) {
             case "open":
@@ -4760,7 +4737,7 @@ export const App = Html.component({
                       ),
                 ),
             ),
-            UsageFooter(h, model),
+            UsageFooter(h, model, place),
           ),
         TabBar(h, model, place),
         menu !== null &&
