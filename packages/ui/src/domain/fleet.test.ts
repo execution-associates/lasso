@@ -32,6 +32,7 @@ import {
   whereOf,
 } from "./fleet.ts"
 import { ask, at } from "./chat.fixtures.ts"
+import { becameAgent } from "@lasso/protocol"
 
 const world = (...terminals: Parameters<typeof agents>[0]["terminals"]) => ({ terminals, asks: [] })
 const addresses = (list: ReadonlyArray<{ readonly address: string }>) =>
@@ -180,6 +181,24 @@ describe("names and groups", () => {
   it("titles a terminal by its title, else its name or program", () => {
     expect(titleOf(terminal("t1", { title: "Per-tab host" }))).toBe("Per-tab host")
     expect(titleOf(terminal("t1", { title: "", name: "shell-1" }))).toBe("shell-1")
+  })
+
+  it("promotes a lasso shell that runs claude to an agent", () => {
+    const shell = { "lasso.kind": "terminal" }
+    expect(becameAgent(terminal("t1", { program: "claude", labels: shell }))).toBe(true)
+    expect(becameAgent(terminal("t1", { program: "omp", labels: shell }))).toBe(true)
+    expect(becameAgent(terminal("t1", { program: "bash", labels: shell }))).toBe(false)
+    expect(becameAgent(terminal("t1", { program: "claude", labels: shell, live: false }))).toBe(
+      false,
+    )
+    // Already an agent, a bot, or a terminal lasso did not start: nothing to relabel.
+    expect(
+      becameAgent(terminal("t1", { program: "claude", labels: { "lasso.kind": "agent" } })),
+    ).toBe(false)
+    expect(
+      becameAgent(terminal("t1", { program: "claude", labels: { "lasso.kind": "bot" } })),
+    ).toBe(false)
+    expect(becameAgent(terminal("t1", { program: "claude" }))).toBe(false)
   })
 
   it("tells a plain terminal from an agent", () => {

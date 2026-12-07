@@ -7,7 +7,7 @@ import { join, normalize } from "node:path"
 import { stat } from "node:fs/promises"
 import { dirname } from "node:path"
 import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@lasso/protocol"
-import { inboxItems, lassoAnswersTrust } from "@lasso/protocol"
+import { becameAgent, inboxItems, kindLabel, lassoAnswersTrust } from "@lasso/protocol"
 import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
 import { gateAccess, Health, serveHealth } from "./healthz.ts"
 import { actionTools, chatTools, type LassoAction, serveAction } from "./actions.ts"
@@ -885,6 +885,24 @@ fleet.watch((current) => {
         const still = fleet.snapshot().terminals.find((one) => one.address === terminal.address)
         if (still?.status?.msg === trustMessage) answer()
       }, 3000)
+    }
+  }
+})
+
+// A terminal lasso started as a shell becomes an agent once claude runs in it
+// (`claude -c` typed there): relabelled, it lists, archives and resumes as
+// one. Tried a few times per terminal, as a label call can fail.
+const promoteTries = new Map<string, number>()
+fleet.watch((current) => {
+  if (!runner.held()) return
+  for (const terminal of current.terminals) {
+    const tries = promoteTries.get(terminal.address) ?? 0
+    if (becameAgent(terminal) && tries < 3) {
+      promoteTries.set(terminal.address, tries + 1)
+      void call("terminal.label", {
+        terminal: terminal.address,
+        labels: { [kindLabel]: "agent" },
+      }).catch(() => undefined)
     }
   }
 })
