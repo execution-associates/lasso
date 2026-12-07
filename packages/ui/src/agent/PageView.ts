@@ -11,6 +11,12 @@
 // address on lasso's own origin is never framed that way, as it would reach
 // lasso. A strip above it names the address and opens it in a new tab, for a
 // site that refuses to be framed or a device that can't reach it.
+//
+// A tailnet or LAN address is a private one, and lasso's page usually is not
+// (it comes through Cloudflare): Chrome's Local Network Access lets a public
+// page load a private address in a frame only when the frame is allowed to
+// ask, so the frame delegates that permission (allow=) and Chrome asks the
+// person once. Without it Chrome aborts the load and the frame stays blank.
 
 import { Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
@@ -78,16 +84,28 @@ const PageFrame = Mount.makeStream(
 
 const addressSandbox = `${sandbox} allow-same-origin`
 
+// Local Network Access's policy names: "local-network-access" first, then split
+// into "local-network" (LAN, tailnet) and "loopback-network" (this device).
+// A browser ignores a name it doesn't know.
+const addressAllow = "local-network-access; local-network; loopback-network"
+
+/** The frame an address is loaded in: its own origin, allowed to reach a private network. */
+export const addressFrame = (): HTMLIFrameElement => {
+  const frame = document.createElement("iframe")
+  frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-white"
+  frame.setAttribute("sandbox", addressSandbox)
+  frame.setAttribute("allow", addressAllow)
+  frame.setAttribute("referrerpolicy", "no-referrer")
+  return frame
+}
+
 export const AddressFrame = Mount.makeStream(
   "AddressFrame",
   { args: { url: Schema.String } },
   (node: HTMLElement, _args, changes) =>
     Stream.callback<never>(
       Effect.fnUntraced(function* () {
-        const frame = document.createElement("iframe")
-        frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-white"
-        frame.setAttribute("sandbox", addressSandbox)
-        frame.setAttribute("referrerpolicy", "no-referrer")
+        const frame = addressFrame()
         const refused = document.createElement("p")
         refused.className = "page-missing p-4 text-13 text-muted"
         refused.hidden = true
