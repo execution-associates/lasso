@@ -60,7 +60,11 @@ a door on lasso's server so its token never reaches a browser.
     agent's next step (`POST /api/chat-queue/mine/take`, by its
     `X-Lasso-Terminal`), entered into the running turn as the person's words,
     or, with no mod (another harness), lasso types it in once the agent is
-    idle, by the lasso holding the runner lease. An Agent SDK agent's message,
+    idle, by the lasso holding the runner lease. A turn that ended with a
+    subagent or a shell still running counts as idle: herdr-core says
+    "N shells still running" for shells, and for a subagent the mod reports
+    its own turn's end and start (`POST /api/chat-queue/mine/turn`), used
+    only for delivery. An Agent SDK agent's message,
     and one to an agent on another machine (whose mod cannot reach this
     lasso), is sent at once: its runner, or Claude Code's own queue, takes it
     mid-turn.

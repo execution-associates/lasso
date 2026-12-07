@@ -1129,6 +1129,19 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         const taken = chatQueue.take(terminal)
         return json({ text: taken.length > 0 ? queuedText(taken) : null, count: taken.length })
       }
+      // The mod's word that its main turn ended or began: a turn that ended with a
+      // subagent still running leaves herdr-core saying working (chat-queue.ts).
+      if (url.pathname === "/api/chat-queue/mine/turn" && request.method === "POST") {
+        const terminal = request.headers.get("x-lasso-terminal") ?? ""
+        if (!/^t[0-9a-z]{1,32}$/.test(terminal))
+          return json({ error: "x-lasso-terminal is required" }, 400)
+        const body = (await request.json().catch(() => null)) as { over?: unknown } | null
+        if (typeof body?.over !== "boolean") return json({ error: "over is required" }, 400)
+        const turn = fleet.snapshot().terminals.find((one) => one.address === terminal)?.turn
+        queueDelivery.turnOver(terminal, body.over, turn)
+        fleet.refresh()
+        return json({ ok: true })
+      }
       // Agents' asks: the asking agent's side, the Monitor's waits and the person's (agent-asks-http.ts).
       if (url.pathname === "/api/agent-asks" || url.pathname.startsWith("/api/agent-asks/")) {
         return (

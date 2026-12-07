@@ -340,6 +340,7 @@ async function onPromptSubmit($: EngineInterface, e: any, next: any) {
 /** A bot's asks are settled in chat, which types nothing here: each turn's end looks again. */
 async function onTurnComplete($: EngineInterface, e: any, next: any) {
   if (local && shownAsks.length > 0) void reloadAsks($)
+  if (e.agentId === undefined) void tellTurn($, true)
   return next(e)
 }
 
@@ -580,6 +581,7 @@ async function onToolCheck($: EngineInterface, e: any, next: any) {
 async function onTurnStart($: EngineInterface, e: any, next: any) {
   // A dialog a hook mirrored is behind this session now.
   if (hookedOpen && e.agentId === undefined) void withdrawHooked($)
+  if (e.agentId === undefined) void tellTurn($, false)
   return next(e)
 }
 
@@ -608,6 +610,21 @@ async function takeQueued($: EngineInterface): Promise<void> {
     await $.prompt.submit({ text, asUser: true, wait: false })
   } catch {
     // Lasso keeps an untaken queue and types it in once the agent is idle.
+  }
+}
+
+/**
+ * Tells lasso this session's own turn ended or began. A turn that ends with
+ * a subagent still running leaves herdr-core saying working, and lasso types
+ * the chat's queue in only once the agent is between turns (the server's
+ * chat-queue.ts).
+ */
+async function tellTurn($: EngineInterface, over: boolean): Promise<void> {
+  try {
+    if (!local || !(await ownTerminal($))) return
+    await askCall($, "POST", "/api/chat-queue/mine/turn", { over })
+  } catch {
+    // Without it the queue waits for herdr-core to say idle, as before.
   }
 }
 
