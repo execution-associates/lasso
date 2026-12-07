@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { modelName, sessionSettingsOf, tokenCount } from "./session.ts"
+import { modelName, sessionSettingsOf, tokenCount, windowOf } from "./session.ts"
 
 const reply = (model: string, usage: Record<string, number> = {}) => ({
   type: "assistant",
@@ -32,7 +32,7 @@ describe("sessionSettingsOf", () => {
       model: "claude-opus-5-5",
       effort: undefined,
       used: 42_310,
-      window: 200_000,
+      window: 1_000_000,
     })
   })
 
@@ -84,6 +84,42 @@ describe("sessionSettingsOf", () => {
       sessionSettingsOf([reply("claude-opus-5-5", { cache_read_input_tokens: 250_000 })], null, {})
         .window,
     ).toBe(1_000_000)
+  })
+
+  it("reads the effort Claude Code recorded on the last reply, under the tap and a newer /effort", () => {
+    const records = [{ ...reply("claude-opus-5-5"), effort: "xhigh" }]
+    expect(sessionSettingsOf(records, null, { "lasso.effort": "max" }).effort).toBe("xhigh")
+    expect(sessionSettingsOf([typed("/effort", "low"), ...records], null, {}).effort).toBe("xhigh")
+    expect(
+      sessionSettingsOf(records, { model: null, effort: "high", window: null }, {}).effort,
+    ).toBe("high")
+    expect(sessionSettingsOf([...records, typed("/effort", "low")], null, {}).effort).toBe("low")
+  })
+})
+
+describe("windowOf", () => {
+  it("gives current models 1M and older ones 200k", () => {
+    for (const model of [
+      "claude-opus-5-5",
+      "claude-opus-4-6",
+      "claude-sonnet-5-5",
+      "claude-sonnet-4-6",
+      "claude-haiku-5-5",
+      "claude-fable-5-2",
+      "claude-mythos-5-2",
+      "opus",
+      "haiku",
+      "claude-sonnet-4-5[1m]",
+    ])
+      expect(windowOf(model)).toBe(1_000_000)
+    for (const model of [
+      "claude-haiku-4-5",
+      "claude-opus-4-5-20251101",
+      "claude-sonnet-4-5",
+      "claude-3-7-sonnet",
+      "gpt-5",
+    ])
+      expect(windowOf(model)).toBe(200_000)
   })
 })
 
