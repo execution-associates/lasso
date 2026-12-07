@@ -636,50 +636,85 @@ test("the new-agent dialog's draft prompt is kept until cleared, and other field
   expect((await w.http("PATCH", "ui-state", { draft: 3 })).status).toBe(400)
 })
 
-test("the right sidebar's width is kept, within its range", async () => {
-  const w = world()
-  await w.http("PATCH", "ui-state", { sidebar: { width: 420 } })
-  expect((await w.http("GET", "ui-state")).json.sidebar).toEqual({ width: 420 })
-  const after = await w.http("PATCH", "ui-state", { sidebar: { width: 5000 } })
-  expect(after.json.sidebar).toEqual({ width: 960 })
-  expect((await w.http("PATCH", "ui-state", { sidebar: { width: "wide" } })).status).toBe(400)
-  expect((await w.http("GET", "ui-state")).json.sidebar.width).toBe(960)
-})
-
-test("each page's right sidebar is its own: open, tab and file merged per page, a null file closes it, null forgets", async () => {
+test("each page's pane is its own: fields merged per page, its share clamped, a null field or entry forgets", async () => {
   const w = world()
   await w.http("PATCH", "ui-state", {
-    sidebars: { a1: { open: true, tab: "files", file: { path: "/w/a.md", line: 12 } } },
+    panes: {
+      a1: {
+        orientation: "below",
+        size: 0.62,
+        tabs: ["files", "t:t3"],
+        selected: "t:t3",
+        file: { path: "/w/a.md", line: 12 },
+      },
+    },
   })
-  const other = await w.http("PATCH", "ui-state", { sidebars: { a2: { open: false } } })
-  expect(other.json.sidebars).toEqual({
-    a1: { open: true, tab: "files", file: { path: "/w/a.md", line: 12 } },
-    a2: { open: false },
+  const other = await w.http("PATCH", "ui-state", { panes: { a2: { size: 5 } } })
+  expect(other.json.panes).toEqual({
+    a1: {
+      orientation: "below",
+      size: 0.62,
+      tabs: ["files", "t:t3"],
+      selected: "t:t3",
+      file: { path: "/w/a.md", line: 12 },
+    },
+    a2: { size: 0.8 },
   })
   // One field of one page: the rest of it, and every other page, stays.
-  const tab = await w.http("PATCH", "ui-state", { sidebars: { a1: { tab: "asks" } } })
-  expect(tab.json.sidebars.a1).toEqual({
-    open: true,
-    tab: "asks",
-    file: { path: "/w/a.md", line: 12 },
+  const picked = await w.http("PATCH", "ui-state", {
+    panes: { a1: { selected: "files", orientation: null, file: null } },
   })
-  expect(tab.json.sidebars.a2).toEqual({ open: false })
-  const closed = await w.http("PATCH", "ui-state", {
-    sidebars: { a1: { file: null }, "bot:fitty": { tab: "threads" } },
+  expect(picked.json.panes.a1).toEqual({ size: 0.62, tabs: ["files", "t:t3"], selected: "files" })
+  // Tabs it does not know are dropped, repeats kept once.
+  const tabs = await w.http("PATCH", "ui-state", {
+    panes: { "bot:fitty": { tabs: ["files", "sideways", "files", "changes", "t:t9"] } },
   })
-  expect(closed.json.sidebars.a1).toEqual({ open: true, tab: "asks" })
-  expect(closed.json.sidebars["bot:fitty"]).toEqual({ tab: "threads" })
-  const gone = await w.http("PATCH", "ui-state", { sidebars: { a2: null } })
-  expect(Object.keys(gone.json.sidebars)).toEqual(["a1", "bot:fitty"])
+  // An older lasso's Changes tab is the Files tab.
+  expect(tabs.json.panes["bot:fitty"]).toEqual({ tabs: ["files", "t:t9"] })
+  // Put away, its tabs kept; shown again, the flag goes.
+  const hidden = await w.http("PATCH", "ui-state", { panes: { "bot:fitty": { hidden: true } } })
+  expect(hidden.json.panes["bot:fitty"]).toEqual({ tabs: ["files", "t:t9"], hidden: true })
+  const shown = await w.http("PATCH", "ui-state", { panes: { "bot:fitty": { hidden: null } } })
+  expect(shown.json.panes["bot:fitty"]).toEqual({ tabs: ["files", "t:t9"] })
+  const gone = await w.http("PATCH", "ui-state", { panes: { a2: null } })
+  expect(Object.keys(gone.json.panes)).toEqual(["a1", "bot:fitty"])
   expect(
-    (await w.http("PATCH", "ui-state", { sidebars: { a1: { tab: "sideways" } } })).status,
+    (await w.http("PATCH", "ui-state", { panes: { a1: { orientation: "sideways" } } })).status,
   ).toBe(400)
-  // The shared sidebar (its width, what a new page starts from) is not theirs to move.
-  expect((await w.http("GET", "ui-state")).json.sidebar).toBeUndefined()
-  const many = Object.fromEntries(
-    Array.from({ length: 500 }, (_, at) => [`b${at}`, { open: true }]),
-  )
-  const capped = (await w.http("PATCH", "ui-state", { sidebars: many })).json.sidebars
+  const many = Object.fromEntries(Array.from({ length: 500 }, (_, at) => [`b${at}`, { size: 0.5 }]))
+  const capped = (await w.http("PATCH", "ui-state", { panes: many })).json.panes
   expect(Object.keys(capped).length).toBe(500)
   expect(capped.a1).toBeUndefined()
+})
+
+test("right sidebars kept by an older lasso are read as panes (Changes as the Files on what changed), and the next change keeps them so", async () => {
+  const w = world()
+  w.db.query("INSERT INTO kv (key, value) VALUES (?, ?)").run(
+    "ui_state",
+    JSON.stringify({
+      folded: {},
+      sidebar: { width: 420 },
+      sidebars: {
+        a1: { open: true, tab: "changes" },
+        a2: { open: false, file: { path: "/w/b.md", line: 3 } },
+        "bot:fitty": { open: true, tab: "threads" },
+        a3: { open: false },
+      },
+    }),
+  )
+  const read = (await w.http("GET", "ui-state")).json
+  expect(read.sidebar).toBeUndefined()
+  expect(read.sidebars).toBeUndefined()
+  expect(read.panes).toEqual({
+    a1: { tabs: ["files"], selected: "files", filesView: "changes" },
+    a2: { file: { path: "/w/b.md", line: 3 } },
+    "bot:fitty": { tabs: ["files"], selected: "files" },
+  })
+  await w.http("PATCH", "ui-state", { folded: { bots: true } })
+  const kept = JSON.parse(
+    w.db.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get("ui_state")!
+      .value,
+  )
+  expect(kept.sidebars).toBeUndefined()
+  expect(kept.panes.a1).toEqual({ tabs: ["files"], selected: "files", filesView: "changes" })
 })

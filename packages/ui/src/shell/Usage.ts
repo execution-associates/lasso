@@ -3,31 +3,6 @@ import type { UsageLimit, UsageProvider } from "../domain/world.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { Tip } from "../ui/Tip.ts"
-import { placeOf } from "../routes.ts"
-import { Button } from "../ui/Button.ts"
-import { botPage, pageOpen } from "./RightSidebar.ts"
-
-/**
- * The right sidebar's toggle, at the footer's far right as in today's lasso:
- * one for the app, acting on the page's sidebar (an agent's or terminal's
- * Files and Changes, a bot's Files); none where a page has none.
- */
-export const SidebarToggle = (h: Html.H<AppMessage>, model: AppModel) => {
-  const place = placeOf(model.route)
-  if (place.kind !== "agent" && place.kind !== "bot") return false
-  const page = place.kind === "agent" ? place.id : botPage(place.name)
-  const open = model.narrow ? model.sidebarPhone : pageOpen(model, page)
-  return Button(h, {
-    kind: "icon",
-    icon: "threads",
-    hook: "toggle sidebar-toggle",
-    ariaLabel: open ? "Hide the sidebar" : "Show the sidebar",
-    pressed: open,
-  })
-    .attr("aria-keyshortcuts", "Meta+Backslash Control+Backslash")
-    .attr("title", `${open ? "Hide" : "Show"} the sidebar (⌘\\)`)
-    .on("click", AppMessage.ToggledSidebar())
-}
 
 // The usage line along the foot of the main view, ported from the current
 // app's components/UsageFooter.tsx: per provider, each quota window as
@@ -273,6 +248,5 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
               .class("usage-down text-bad")
               .attr("role", "status")
               .children("herdr-core is not connected"),
-          SidebarToggle(h, model),
         ),
     )

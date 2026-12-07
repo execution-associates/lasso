@@ -1,3 +1,4 @@
+import { AddressFrame } from "./agent/PageView.ts"
 import { AwayFromLatest, LastPromptSeen, ChatAttach, NearTop } from "./agent/Chat.ts"
 import { AnswerPastes } from "./now/answerFiles.ts"
 import { FocusAndSelect } from "./ui/HeaderBar.ts"
@@ -39,7 +40,7 @@ import {
   RenderTexture,
   SavePinOrder,
   SavePin,
-  SavePageSidebar,
+  SavePane,
   DeleteBot,
   NewThread,
 } from "./commands.ts"
@@ -234,7 +235,7 @@ describe("the app on screen", () => {
   )
 
   it.effect(
-    "an agent's page is one row of header over its terminal, and Split asks the server for a shell",
+    "an agent's page is one row of header over its terminal, its New terminal in the header's menu",
     () =>
       Effect.gen(function* () {
         const s = yield* scene(agentRoute("t1"))
@@ -245,8 +246,10 @@ describe("the app on screen", () => {
           }),
         )
         s.expect(HtmlLocator.role("heading", { name: "Per-tab host" })).toExist()
-        // Split is in the header's menu, not a button of its own.
-        s.expect(button(/Split/)).toBeAbsent()
+        // New terminal, Files and Changes are in the header's menu; the pane has one button.
+        s.expect(button(/New terminal/)).toBeAbsent()
+        s.expect(button("Files")).toBeAbsent()
+        s.expect(button("Show the pane: its Files")).toExist()
         s.expect(withClass("header-menu")).toExist()
         if (s.pending.some((run) => run.command.name === MarkSeen.name))
           s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 0 }))
@@ -257,7 +260,7 @@ describe("the app on screen", () => {
       }),
   )
 
-  it.effect("an agent split with a terminal expands from its own strip, as the terminal does", () =>
+  it.effect("an agent's terminal is a tab beside it, and its tabs expand over the agent", () =>
     Effect.gen(function* () {
       const s = yield* scene(agentRoute("t1"))
       s.subscription(
@@ -272,11 +275,50 @@ describe("the app on screen", () => {
       for (const command of [MarkSeen, LoadChanges, LoadTranscript] as const)
         if (s.pending.some((run) => run.command.name === command.name))
           s.resolve(command as typeof LoadChanges, Component.noop)
-      s.expect(button("Expand build")).toExist().expect(button("Expand Login fix")).toExist()
-      s.click(button("Expand Login fix"))
-      s.expect(button("Restore split")).toExist().expect(button("Expand Login fix")).toBeAbsent()
-      s.click(button("Restore split"))
-      s.expect(button("Expand Login fix")).toExist()
+      s.expect(HtmlLocator.role("tab", { name: /build/ })).toExist()
+      s.expect(button("Close build")).toExist()
+      s.click(button("Expand the tabs"))
+      s.expect(button("Restore the pane")).toExist().expect(button("Expand the tabs")).toBeAbsent()
+      s.click(button("Restore the pane"))
+      s.expect(button("Expand the tabs")).toExist()
+      // The header's button puts the side area away, its terminal still there, and brings it back.
+      s.click(button("Hide the pane"))
+      s.resolve(SavePane, Component.noop)
+      s.expect(HtmlLocator.role("tab", { name: /build/ })).toBeAbsent()
+      s.click(button("Show the pane, 1 tab"))
+      s.resolve(SavePane, Component.noop)
+      s.expect(HtmlLocator.role("tab", { name: /build/ })).toExist()
+    }),
+  )
+
+  it.effect("a page an agent opens at an address shows in a tab of its own, framed", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(agentRoute("t1"))
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "zsh" })),
+        }),
+      )
+      for (const command of [MarkSeen, LoadChanges, LoadTranscript] as const)
+        if (s.pending.some((run) => run.command.name === command.name))
+          s.resolve(command as typeof LoadChanges, Component.noop)
+      s.subscription(
+        'open-file:"live"',
+        AppMessage.AskedOpenFile({
+          seq: 1,
+          path: "https://box.example.ts.net:8530/",
+          host: null,
+          line: null,
+          terminal: "t1",
+          page: { id: "8aec1881c53d", title: "Vite app", url: "https://box.example.ts.net:8530/" },
+        }),
+      )
+      s.resolve(SavePane, Component.noop)
+      // The address is framed as it is, not through lasso.
+      s.expectMount(AddressFrame({ url: "https://box.example.ts.net:8530/" }))
+      s.expect(HtmlLocator.role("tab", { name: /Vite app/ })).toExist()
+      s.expect(Locator.text("https://box.example.ts.net:8530/")).toExist()
     }),
   )
 
@@ -302,7 +344,7 @@ describe("the app on screen", () => {
         .toBeAbsent()
         .expect(HtmlLocator.role("button", { name: "Delete" }))
         .toBeAbsent()
-        .expect(HtmlLocator.role("button", { name: "Split" }))
+        .expect(HtmlLocator.role("button", { name: "New terminal" }))
         .toBeAbsent()
       s.click(withClass("header-menu"))
       // Archive and Delete are items of their own; Delete asks first.
@@ -1254,11 +1296,13 @@ describe("an agent's Changes", () => {
           s.resolve(LoadChanges, changes)
         if (s.pending.some((run) => run.command.name === LoadTranscript.name))
           s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: true }))
-        s.subscription(
-          'fleet:"live"',
-          AppMessage.PickedSidebarTab({ kind: "agent", tab: "changes" }),
-        )
-        s.resolve(SavePageSidebar, AppMessage.SavedSidebar({ ok: true }))
+        // The pane shown, its Files switched to what changed (the count is the switch's).
+        s.click(button("Show the pane: its Files"))
+        s.resolve(SavePane, Component.noop)
+        s.expect(button("Hide the pane")).toExist()
+        s.expect(HtmlLocator.role("radio", { name: /Changes\s*2/ })).toExist()
+        s.click(HtmlLocator.role("radio", { name: /Changes/ }))
+        s.resolve(SavePane, Component.noop)
         // They start folded: the list alone.
         s.expect(diffOf("src/a.ts")).toBeAbsent().expect(diffOf("src/b.ts")).toBeAbsent()
         s.click(button(/src\/a\.ts/))

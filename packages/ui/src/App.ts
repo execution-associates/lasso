@@ -2,14 +2,6 @@ import { Command, Component, Mount, Router, Subscription } from "@effect/ui"
 import { addFiles, AnswerPastes, dropFile, resolveFiles } from "./now/answerFiles.ts"
 import { ChatFont, chatSpec, chatVars, TerminalFont, terminalSpec } from "./domain/text.ts"
 import { PaintChrome } from "./shell/chrome.ts"
-import {
-  botPage,
-  clampWidth,
-  initialSidebar,
-  pageOpen,
-  type PageSidebar,
-  sidebarWidth,
-} from "./shell/RightSidebar.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import {
@@ -25,9 +17,10 @@ import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
 import { keepSendKey } from "./domain/sendKey.ts"
 import { AgentView } from "./agent/Agent.ts"
-import { AgentWork, clampSplit, splitBox, splitDefault, splitDefaultBelow } from "./agent/Splits.ts"
+import { paneTabs, PaneWork, splitBox } from "./agent/Pane.ts"
 import { Screen } from "./agent/Screen.ts"
 import { BotPage } from "./bot/Bot.ts"
+import { ThreadsFace } from "./chat/ThreadsFace.ts"
 import {
   AnswerAsk,
   OpenOptionLink,
@@ -98,8 +91,7 @@ import {
   SaveUiState,
   SaveAgentDefaults,
   SaveAgentView,
-  SaveSidebar,
-  SavePageSidebar,
+  SavePane,
   openFileAsks,
   themeChanges,
   CopyText,
@@ -108,7 +100,6 @@ import { remembered } from "./storage.ts"
 import { PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
 import {
   agentById,
-  splitHostById,
   botPin,
   pinnedOf,
   endedById,
@@ -140,8 +131,26 @@ import {
   type Waiting,
   whereOf,
   reachOf,
+  isTerminal,
 } from "./domain/fleet.ts"
-import { type Adding, type Group, groupsOf, pickTab, placeShell } from "./domain/splitGroups.ts"
+import {
+  addressOf,
+  botPage,
+  clampShare,
+  hostOf,
+  horizontalOf,
+  movedTab,
+  pageTab,
+  type Pane,
+  type PaneKept,
+  pageOf,
+  paneShare,
+  selectedOf,
+  sideOpen,
+  terminalTab,
+  withoutTab,
+  withTab,
+} from "./domain/pane.ts"
 import { ago } from "./domain/time.ts"
 import {
   type Ask,
@@ -405,36 +414,106 @@ const agentOnScreen = (model: AppModel): Terminal | undefined => {
   return place.kind === "agent" ? agentById(model.world, place.id) : undefined
 }
 
-/** The page on screen that has a right sidebar of its own: an agent's id, a bot's `bot:<name>`. */
-const sidebarPage = (model: AppModel): string | undefined => {
+/** The page on screen that has a pane: an agent's id, a bot's `bot:<name>`. */
+const panePage = (model: AppModel): string | undefined => {
   const place = placeOf(model.route)
   return place.kind === "agent" ? place.id : place.kind === "bot" ? botPage(place.name) : undefined
 }
 
-/** A page's own sidebar with a change made to it; no other page's moves. */
-const withPageSidebar = (model: AppModel, page: string, change: PageSidebar): AppModel => ({
-  ...model,
-  sidebars: { ...model.sidebars, [page]: { ...model.sidebars[page], ...change } },
-  sidebarSaving: true,
-})
+/** A change to a page's pane: a field set to undefined goes back to its default. */
+type PaneChange = { readonly [K in keyof Pane]?: Pane[K] | undefined }
 
-/** That change, kept by lasso for that page. */
-const savePageSidebar = (page: string, change: PageSidebar) => {
-  const { file, ...rest } = change
-  return SavePageSidebar.make({
+/** A page's pane with a change made to it; no other page's moves. */
+const withPane = (model: AppModel, page: string, change: PaneChange): AppModel => {
+  const merged: Record<string, unknown> = { ...model.panes[page], ...change }
+  for (const key of Object.keys(merged)) if (merged[key] === undefined) delete merged[key]
+  return { ...model, panes: { ...model.panes, [page]: merged as Pane } }
+}
+
+/** What of that change lasso keeps for the page (not what is this page's only). */
+const savePane = (page: string, change: PaneChange) =>
+  SavePane.make({
     page,
     change: {
-      ...rest,
-      ...(file === undefined
-        ? {}
-        : { file: file === null ? null : { path: file.path, line: file.line } }),
+      ...("orientation" in change ? { orientation: change.orientation ?? null } : {}),
+      ...("size" in change ? { size: change.size ?? null } : {}),
+      ...(change.tabs === undefined ? {} : { tabs: change.tabs }),
+      ...("selected" in change ? { selected: change.selected ?? null } : {}),
+      ...("hidden" in change ? { hidden: change.hidden ?? null } : {}),
+      ...("filesView" in change ? { filesView: change.filesView ?? null } : {}),
+      ...("file" in change
+        ? {
+            file:
+              change.file === null || change.file === undefined
+                ? null
+                : { path: change.file.path, line: change.file.line },
+          }
+        : {}),
     },
   })
+
+/**
+ * The page's pane with `tab` open and shown: brought back when it was put
+ * away, and on a phone the side area shown. `extra` rides along (a file for Files).
+ */
+const showTab = (
+  model: AppModel,
+  page: string,
+  tab: string,
+  extra: PaneChange = {},
+): { readonly next: AppModel; readonly kept: PaneChange } => {
+  const pane = model.panes[page]
+  const tabs = withTab(paneTabs(model, page), tab)
+  const kept: PaneChange = {
+    tabs,
+    selected: tab,
+    ...extra,
+    // Shown from here on, until the person puts it away: closing a tab never does.
+    ...(pane?.hidden === false ? {} : { hidden: false }),
+  }
+  const next = withPane(model, page, {
+    ...kept,
+    ...(model.narrow ? { phone: "side" as const } : {}),
+  })
+  return { next, kept }
+}
+
+/**
+ * The page's pane without `tab` (never its Files): its neighbour shown, and
+ * nothing left expanded once only its Files are left.
+ */
+const closeTab = (
+  model: AppModel,
+  page: string,
+  tab: string,
+): { readonly next: AppModel; readonly kept: PaneChange } => {
+  const tabs = paneTabs(model, page)
+  if (tab === "files" || !tabs.includes(tab)) return { next: model, kept: {} }
+  const pane = model.panes[page]
+  const after = withoutTab(tabs, tab, selectedOf(tabs, pane?.selected))
+  const bare = after.tabs.every((one) => one === "files")
+  const kept: PaneChange = {
+    tabs: after.tabs,
+    selected: after.selected,
+    // Shown, it stays shown with its Files: only the person puts it away.
+    ...(sideOpen(pane, tabs) && !sideOpen(pane, after.tabs) ? { hidden: false } : {}),
+  }
+  const next = withPane(model, page, {
+    ...kept,
+    ...(bare ? { expanded: undefined } : {}),
+  })
+  return { next, kept }
+}
+
+/** Whether a page's side area is on screen: shown (a phone: picked). */
+const paneShown = (model: AppModel, page: string): boolean => {
+  const pane = model.panes[page]
+  return model.narrow ? pane?.phone === "side" : sideOpen(pane, paneTabs(model, page))
 }
 
 /** A file for a page's Files to show: a sequence number newer than the page's last. */
 const fileFor = (model: AppModel, page: string, path: string, line: number | null) => ({
-  seq: Math.max(Date.now(), (model.sidebars[page]?.file?.seq ?? 0) + 1),
+  seq: Math.max(Date.now(), (model.panes[page]?.file?.seq ?? 0) + 1),
   path,
   line,
 })
@@ -620,16 +699,20 @@ const claudeLink = (url: string | null | undefined) =>
       ]
     : []
 
-/** A header menu's Splits, right and down; the way it last went carries the open count. */
-const splitItems = (model: AppModel, terminal: Terminal): ReadonlyArray<MenuItem> => {
-  const chosen = model.splits[idOf(terminal)]?.orientation
-  const beside = chosen === undefined ? model.atLeast1024 : chosen === "beside"
-  const kids = childrenOf(model.world, terminal.address).length
-  const open = (current: boolean) => (current && kids > 0 ? ` · ${kids} open` : "")
-  return [
-    { id: "split:beside", label: `Split right${open(beside)}`, danger: false, icon: "beside" },
-    { id: "split:below", label: `Split down${open(!beside)}`, danger: false, icon: "below" },
-  ]
+/** A page's pane items in its header's menu: a new terminal, a tab of its side area. */
+const paneItems = (model: AppModel, page: string): ReadonlyArray<MenuItem> => {
+  const host = hostOf(model.world, page)
+  const kids = host === undefined ? 0 : childrenOf(model.world, host.address).length
+  return host !== undefined && !model.narrow
+    ? [
+        {
+          id: "pane:terminal",
+          label: kids > 0 ? `New terminal · ${kids} open` : "New terminal",
+          danger: false,
+          icon: "prompt" as const,
+        },
+      ]
+    : []
 }
 
 const menuItemsOf = (
@@ -750,7 +833,7 @@ const menuItemsOf = (
                           icon: "close-agent",
                         },
                       ]
-                    : splitItems(model, terminal),
+                    : paneItems(model, idOf(terminal)),
             )
           : []),
         // A row's right click renames, parks and closes; the header has these as
@@ -786,16 +869,6 @@ const menuItemsOf = (
             { id: "close", label: `Close ${titleOf(child)}`, danger: true, apart: true },
           ]
         : [],
-    }
-  }
-  if (kind === "split") {
-    // The Split button's right click: which way the new shell goes.
-    return {
-      label: "Split",
-      items: [
-        { id: "beside", label: "Split right", danger: false, icon: "beside" },
-        { id: "below", label: "Split down", danger: false, icon: "below" },
-      ],
     }
   }
   if (kind === "thread") {
@@ -848,7 +921,7 @@ const menuItemsOf = (
     items: onPage
       ? held.flatMap((one): ReadonlyArray<MenuItem> => {
           const terminal = terminalOfBot(model.world.terminals, bot.name)
-          if (one === "split") return terminal ? splitItems(model, terminal) : []
+          if (one === "terminal") return paneItems(model, botPage(bot.name))
           if (one === "remote")
             return claudeLink(terminal ? model.remote[terminal.address] : undefined)
           if (one === "settings")
@@ -907,11 +980,6 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   chatOpen: {},
   chatFiles: {},
   agentViewSaving: {},
-  sidebar: initialSidebar,
-  sidebars: {},
-  sidebarDrag: false,
-  sidebarPhone: false,
-  sidebarSaving: false,
   chatAway: {},
   promptOutOfView: {},
   chatImage: null,
@@ -943,8 +1011,6 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   lastKind: null,
   focusCard: 0,
   expanded: {},
-  // Beside the chat by default; a phone starts with the sheet shut (ChangedNarrow).
-  threadsOpen: true,
   folded: {},
   help: false,
   helpQuery: "",
@@ -956,10 +1022,11 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   tip: null,
   inbox: false,
   meetingOpen: false,
-  splits: {},
+  panes: {},
   focusedPane: null,
   pinDrag: null,
   drag: null,
+  tabDrop: null,
   appearance: defaultAppearance,
   appearanceStored: "unknown",
   systemDark: true,
@@ -995,14 +1062,14 @@ export const App = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    // An old link to an agent's Changes view: the agent, its sidebar on Changes.
+    // An old link to an agent's Changes view: the agent, its Changes tab shown.
     const first = placeOf($.props.route)
     const fromChanges = first.kind === "agent" && first.tab === "changes"
     const plain = initialModel($.props.route, $.props.now)
-    const onChanges = { open: true, tab: "changes" as const }
-    const initial = fromChanges
-      ? { ...withPageSidebar(plain, first.id, onChanges), sidebarPhone: true }
-      : plain
+    const onChanges = fromChanges
+      ? showTab(plain, first.id, "files", { filesView: "changes" })
+      : null
+    const initial = onChanges?.next ?? plain
     const start = $.set(initial)
       .run(LoadSeen.make({ marks: 0 }))
       .run(LoadAsks.make())
@@ -1019,8 +1086,8 @@ export const App = Html.component({
     const draw = retexture(initial)
     const drawn = draw ? start.run(draw) : start
     const tag = $.props.route._tag
-    if (fromChanges) {
-      return drawn.run(savePageSidebar(first.id, onChanges)).run(replace(agentRoute(first.id)))
+    if (fromChanges && onChanges) {
+      return drawn.run(savePane(first.id, onChanges.kept)).run(replace(agentRoute(first.id)))
     }
     // A page opened on a done agent reads its kept session at once.
     if (first.kind === "parked") {
@@ -1303,24 +1370,13 @@ export const App = Html.component({
     }
 
     /**
-     * A shell beside the agent, in its folder: the server starts it as the
-     * agent's child. `adding` says which pane it goes to once it is there.
+     * A shell under the page's agent, in its folder: the server starts it as
+     * the agent's child, and it is shown as a tab once lasso names it (Started).
      */
-    const split = (id: string, adding?: Adding) => {
-      const parent = splitHostById(world, id)
+    const newTerminal = (page: string) => {
+      const parent = hostOf(world, page)
       if (!parent || parentOf(parent) !== undefined) return $.set({ ...model, menu: null })
-      // A shell that never came (its start failed) leaves nothing waiting for the next.
-      const kept = model.splits[id]
-      const unasked =
-        kept?.adding === undefined
-          ? model
-          : (() => {
-              const next = { ...kept }
-              delete next.adding
-              return { ...model, splits: { ...model.splits, [id]: next } }
-            })()
-      const base = adding === undefined ? unasked : arrange(model, id, { adding })
-      return $.set({ ...base, menu: null }).run(
+      return $.set({ ...model, menu: null }).run(
         StartTerminal.make({
           cwd: parent.cwd ?? "",
           command: "",
@@ -1333,52 +1389,56 @@ export const App = Html.component({
       )
     }
 
-    /** A child terminal closed from its pane (its ×, or its tab's right click), held for its Undo. */
+    /** A child terminal closed from its tab (its ×, or its right click), held for its Undo. */
     const closeChild = (address: string) => {
       const child = world.terminals.find((t) => t.address === address)
       if (!child) return $.set({ ...model, menu: null })
       const parent = world.terminals.find((t) => t.address === parentOf(child))
-      // Closing the expanded child brings the split back.
-      const restored =
-        parent && model.splits[idOf(parent)]?.expanded === child.address
-          ? arrange(model, idOf(parent), { expanded: null })
-          : model
-      // Closing the shell a split started undoes the way that split turned the others.
+      if (!parent) {
+        return hold(
+          model,
+          [{ kind: "close", terminal: child.address, title: titleOf(child) }],
+          `Closed ${titleOf(child)}.`,
+        )
+      }
+      const page = pageOf(parent)
+      const { next, kept } = closeTab(model, page, terminalTab(child.address))
       return hold(
-        unflip(restored, child.address),
+        next,
         [{ kind: "close", terminal: child.address, title: titleOf(child) }],
         `Closed ${titleOf(child)}.`,
+      ).run(savePane(page, kept))
+    }
+
+    /** A view's tab or a terminal's opened on a page, shown, and kept. */
+    const openTab = (page: string, tab: string, extra: PaneChange = {}) => {
+      const { next, kept } = showTab(model, page, tab, extra)
+      return $.set({ ...next, menu: null }).run(savePane(page, kept))
+    }
+
+    /**
+     * The page's side area put away, its tabs kept and its terminals running,
+     * or shown again. A phone switches to the agent or back, and keeps nothing.
+     */
+    const togglePane = (page: string) => {
+      const base = { ...model, menu: null }
+      if (model.narrow)
+        return $.set(withPane(base, page, { phone: paneShown(model, page) ? "agent" : "side" }))
+      const hidden = paneShown(model, page)
+      return $.set(withPane(base, page, { hidden, expanded: undefined })).run(
+        savePane(page, { hidden }),
       )
     }
 
-    /** The model with one agent's split arrangement changed. */
-    const arrange = (
-      base: AppModel,
-      id: string,
-      change: Partial<{
-        size: number
-        tab: number
-        pane: number
-        expanded: string | null
-        groups: ReadonlyArray<Group>
-        orientation: "beside" | "below"
-        flipped: { orientation?: "beside" | "below"; shell: string | null }
-        adding: Adding
-      }>,
-    ): AppModel => ({
-      ...base,
-      splits: {
-        ...base.splits,
-        [id]: {
-          size: shownDefault(base),
-          tab: 0,
-          pane: 0,
-          expanded: null,
-          ...base.splits[id],
-          ...change,
-        },
-      },
-    })
+    /** The page's side area put beside the agent or below it. */
+    const turn = (page: string, orientation: "beside" | "below") =>
+      $.set(withPane({ ...model, menu: null, drag: null }, page, { orientation })).run(
+        savePane(page, { orientation }),
+      )
+
+    /** A pick from a page's pane items in its header's menu: a new terminal. */
+    const paneChoice = (page: string, choice: string) =>
+      choice === "pane:terminal" ? newTerminal(page) : $.set({ ...model, menu: null })
 
     /** The appearance changed: redraw the texture, and keep it where the server can. */
     const restyle = (next: AppModel) => {
@@ -1498,21 +1558,14 @@ export const App = Html.component({
           route,
           menu: null,
           palette: false,
-          // Beside the chat the Threads panel stays as the person left it; on a
-          // phone it is a sheet over the chat, so picking a thread closes it.
-          threadsOpen: model.threadsOpen && !model.narrow,
-          sidebarPhone: false,
           help: false,
           inbox: false,
         }
-        // The Changes view moved into the right sidebar: an old link opens it there.
+        // An old link to an agent's Changes view: its Files, on what changed.
         if (place.kind === "agent" && place.tab === "changes") {
-          const onChanges = { open: true, tab: "changes" as const }
-          return $.set({
-            ...withPageSidebar(model, place.id, onChanges),
-            sidebarPhone: model.narrow,
-          })
-            .run(savePageSidebar(place.id, onChanges))
+          const { next, kept } = showTab(model, place.id, "files", { filesView: "changes" })
+          return $.set(next)
+            .run(savePane(place.id, kept))
             .run(replace(agentRoute(place.id)))
         }
         if (place.kind === "agent") {
@@ -1563,11 +1616,7 @@ export const App = Html.component({
       case "Ticked":
         return $.set({ ...model, now: message.now })
       case "ChangedNarrow":
-        return $.set({
-          ...model,
-          narrow: message.narrow,
-          threadsOpen: message.narrow ? false : model.threadsOpen,
-        })
+        return $.set({ ...model, narrow: message.narrow })
       case "ChangedWide":
         return $.set(
           message.at === "1440"
@@ -1658,34 +1707,6 @@ export const App = Html.component({
       case "ChoseMenu": {
         const [raw = "", id = ""] = message.target.split(/:(.*)/s)
         const kind = raw === "agentf" || raw === "botf" ? raw.slice(0, -1) : raw
-        // A shell split from the terminal `host` (an agent's id, or a bot's terminal's), this way.
-        const splitTo = (host: string, orientation: "beside" | "below") => {
-          const parent = splitHostById(world, host)
-          if (!parent || parentOf(parent) !== undefined)
-            return $.set(arrange(model, host, { orientation }))
-          // Turned the other way, the split remembers how they sat: closing its
-          // shell turns them back (see unflip).
-          const was = model.splits[host]?.orientation
-          const shown = was ?? (model.atLeast1024 ? "beside" : "below")
-          const next =
-            shown === orientation
-              ? arrange(model, host, { orientation })
-              : arrange(model, host, {
-                  orientation,
-                  flipped: { ...(was === undefined ? {} : { orientation: was }), shell: null },
-                })
-          return $.set(next).run(
-            StartTerminal.make({
-              cwd: parent.cwd ?? "",
-              command: "",
-              title: "shell",
-              machine: parent.address.includes("/")
-                ? parent.address.slice(0, parent.address.lastIndexOf("/"))
-                : null,
-              parent: parent.address,
-            }),
-          )
-        }
         if (kind === "group") {
           if (message.id !== "close-all") return $.set(model)
           const group = groupOf(id)
@@ -1721,14 +1742,15 @@ export const App = Html.component({
             case "rename": {
               const terminal = agentById(world, id)
               return terminal
-                ? $.set({ ...model, renaming: { id, draft: titleOf(terminal) } })
+                ? $.set({ ...model, renaming: { id, draft: renameDraft(terminal) } })
                 : $.set(model)
             }
-            case "split":
-              return split(id)
-            case "split:beside":
-            case "split:below":
-              return splitTo(id, message.id === "split:beside" ? "beside" : "below")
+            case "pane:terminal":
+            case "pane:files":
+            case "pane:changes":
+            case "pane:beside":
+            case "pane:below":
+              return paneChoice(id, message.id)
             case "pin":
             case "unpin": {
               const terminal = agentById(world, id)
@@ -1750,7 +1772,6 @@ export const App = Html.component({
           }
         }
         if (kind === "park") return message.id === "close" ? close(id, false) : $.set(model)
-        if (kind === "split") return splitTo(id, message.id === "beside" ? "beside" : "below")
         if (kind === "pane-tab") {
           const child = world.terminals.find((one) => one.address === id)
           if (message.id === "close") return closeChild(id)
@@ -1758,7 +1779,7 @@ export const App = Html.component({
             return $.set({
               ...model,
               menu: null,
-              renaming: { id: `child:${id}`, draft: titleOf(child) },
+              renaming: { id: `child:${id}`, draft: renameDraft(child) },
             })
           return $.set({ ...model, menu: null })
         }
@@ -1802,12 +1823,7 @@ export const App = Html.component({
         }
         // A link item: its anchor opened the page; the menu only closes.
         if (message.id === "remote") return $.set(model)
-        if (message.id === "split:beside" || message.id === "split:below") {
-          const terminal = terminalOfBot(world.terminals, id)
-          return terminal
-            ? splitTo(idOf(terminal), message.id === "split:beside" ? "beside" : "below")
-            : $.set(model)
-        }
+        if (message.id.startsWith("pane:")) return paneChoice(botPage(id), message.id)
         switch (message.id) {
           case "open":
             return $.set(model).run(go(botRoute(id)))
@@ -1837,7 +1853,7 @@ export const App = Html.component({
         return terminal
           ? $.set({
               ...model,
-              renaming: { id: message.id, draft: titleOf(terminal), inline: true },
+              renaming: { id: message.id, draft: renameDraft(terminal), inline: true },
             })
           : model
       }
@@ -1960,15 +1976,24 @@ export const App = Html.component({
       // The server, read.
       case "ChangedFleet": {
         const fleet = message.fleet
-        // A split's shell that exited on its own undoes its split as closing it does.
-        const unflipped = (fleet.connected ? world.terminals : [])
-          .filter(
-            (one) =>
-              one.live && !fleet.terminals.some((now) => now.live && now.address === one.address),
-          )
-          .reduce((base, gone) => unflip(base, gone.address), model)
+        // A child that came while the page was open (one its agent started) is shown at once.
+        const arrivals = world.fleetLoaded
+          ? fleet.terminals.filter(
+              (one) =>
+                one.live &&
+                parentOf(one) !== undefined &&
+                !world.terminals.some((was) => was.live && was.address === one.address),
+            )
+          : []
+        const shownKids = arrivals.reduce((base, kid) => {
+          const parent = fleet.terminals.find((one) => one.address === parentOf(kid))
+          if (!parent) return base
+          const page = pageOf(parent)
+          // The side area shows for it here; what lasso keeps stays as it was.
+          return withPane(base, page, { selected: terminalTab(kid.address), hidden: false })
+        }, model)
         const next: AppModel = {
-          ...unflipped,
+          ...shownKids,
           world: {
             ...world,
             connected: fleet.connected,
@@ -2445,35 +2470,10 @@ export const App = Html.component({
           folded: message.folded,
           agentOrder: message.agentOrder ?? "priority",
           agentView: { ...message.agentView, ...saving },
-          // lasso's sidebar, unless this page is changing it right now.
-          sidebar:
-            // Read once, when the page loads: after that only this tab's own
-            // gestures move it, so another tab or device never shifts it live.
-            model.uiStateRead ||
-            model.sidebarDrag ||
-            model.sidebarSaving ||
-            message.sidebar === undefined
-              ? model.sidebar
-              : {
-                  width: message.sidebar.width ?? model.sidebar.width,
-                },
-          // Each page's own, read once as well; one changed here before the read stays as changed.
-          sidebars: model.uiStateRead
-            ? model.sidebars
-            : {
-                ...Object.fromEntries(
-                  Object.entries(message.sidebars ?? {}).map(([page, kept]) => {
-                    const { file, ...rest } = kept
-                    return [
-                      page,
-                      file === undefined
-                        ? rest
-                        : { ...rest, file: { seq: 1, path: file.path, line: file.line ?? null } },
-                    ] as const
-                  }),
-                ),
-                ...model.sidebars,
-              },
+          // Each page's pane, read once when the page loads: after that only this
+          // tab's own gestures move it, so another tab or device never shifts it live.
+          // One changed here before the read stays as changed.
+          panes: model.uiStateRead ? model.panes : keptPanes(message.panes ?? {}, model.panes),
         }
         // A bot opened with no tab before the kept state came: now it moves to its kept view.
         return model.route._tag === "Bot"
@@ -2756,15 +2756,16 @@ export const App = Html.component({
         // What was made opens at once, as a history entry; a notice over it
         // would only repeat what is on screen. One that does not open says so.
         const going = !stay && message.address !== null && (picks !== null || message.open)
-        // A split's shell: the split that turned its terminals waits for this one.
-        const known =
-          message.parent !== undefined && message.address !== null
-            ? shellPlaced(
-                shellStarted(model, message.parent, message.address),
-                message.parent,
-                message.address,
-              )
-            : model
+        // A shell started under an agent: its tab, shown.
+        const host =
+          message.parent === undefined || message.address === null
+            ? undefined
+            : world.terminals.find((one) => one.address === message.parent)
+        const placed =
+          host !== undefined && message.address !== null
+            ? showTab(model, pageOf(host), terminalTab(message.address))
+            : null
+        const known = placed?.next ?? model
         const settled = {
           ...known,
           creator: stay
@@ -2783,8 +2784,9 @@ export const App = Html.component({
         const next = going
           ? settled
           : notice(settled, `Started ${message.title}`, { open: message.address })
-        const kept =
-          picks === null ? $.set(next) : $.set(next).run(SaveAgentDefaults.make({ change: picks }))
+        const shown =
+          placed && host ? $.set(next).run(savePane(pageOf(host), placed.kept)) : $.set(next)
+        const kept = picks === null ? shown : shown.run(SaveAgentDefaults.make({ change: picks }))
         // The dialog's prompt went with this agent: its draft is done.
         const saved =
           picks !== null && picks.kind !== "terminal"
@@ -2821,88 +2823,43 @@ export const App = Html.component({
         if (!terminal || !hasClaudeSession(terminal)) return model
         return keepView(idOf(terminal), viewOf(model, terminal) === "chat" ? "terminal" : "chat")
       }
-      // The right sidebar: shown or not, its width, its tab; each change kept by lasso.
-      // A bot's Threads toggle is its right sidebar's, the same as an agent's.
-      case "ToggledThreads":
-      case "ToggledSidebar": {
-        // A phone's sheet comes and goes with the page; a desktop's open state is kept.
-        if (model.narrow) return $.set({ ...model, sidebarPhone: !model.sidebarPhone })
-        // The page's own: another agent's, or a bot's, stays as it was left.
-        const page = sidebarPage(model)
-        if (page === undefined) return model
-        const change = { open: !pageOpen(model, page) }
-        return $.set(withPageSidebar(model, page, change)).run(savePageSidebar(page, change))
+      // A page's pane shown or put away, its Files opened or switched; each change kept by lasso.
+      case "ToggledPane":
+        return togglePane(message.page)
+      case "PressedTogglePane": {
+        const page = panePage(model)
+        return page === undefined ? model : togglePane(page)
       }
-      case "PickedSidebarTab": {
-        const tab = message.tab
-        const page = sidebarPage(model)
-        if (page === undefined) return model
-        const change = {
-          open: true,
-          tab:
-            message.kind === "bot"
-              ? ("files" as const)
-              : tab === "changes"
-                ? tab
-                : ("files" as const),
-        }
-        return $.set({
-          ...withPageSidebar(model, page, change),
-          sidebarPhone: model.narrow ? true : model.sidebarPhone,
-        }).run(savePageSidebar(page, change))
+      case "OpenedPaneView":
+        return openTab(message.page, "files", {
+          filesView: message.view === "changes" ? "changes" : "tree",
+        })
+      case "PickedFilesView": {
+        const change = { filesView: message.view }
+        return $.set(withPane(model, message.page, change)).run(savePane(message.page, change))
       }
       // A changed file's diff's "Open in Files": the file itself, in Files beside it.
       case "OpenedChangeInFiles": {
-        const page = sidebarPage(model)
+        const page = panePage(model)
         if (page === undefined) return model
-        const change = {
-          open: true,
-          tab: "files" as const,
+        return openTab(page, "files", {
           file: fileFor(model, page, message.path, null),
-        }
-        return $.set(withPageSidebar(model, page, change)).run(savePageSidebar(page, change))
+          filesView: "tree",
+        })
       }
-      // A file the person opened in an agent's Files, or its tree again: that agent's to keep.
-      case "ShowedSidebarFile": {
-        const had = model.sidebars[message.id]?.file ?? null
+      // A file the person opened in a page's Files, or its tree again: that page's to keep.
+      case "ShowedPaneFile": {
+        const had = model.panes[message.page]?.file ?? null
         if ((had?.path ?? null) === message.path) return model
         // The sequence number stays: the Files that told of it have it open already.
         const change = {
           file:
             message.path === null ? null : { seq: had?.seq ?? 1, path: message.path, line: null },
         }
-        return $.set(withPageSidebar(model, message.id, change)).run(
-          savePageSidebar(message.id, change),
-        )
+        return $.set(withPane(model, message.page, change)).run(savePane(message.page, change))
       }
-      case "StartedSidebarDrag":
-        return $.set({ ...model, sidebarDrag: true })
-      case "DraggedSidebar":
-        return model.sidebarDrag
-          ? $.set({ ...model, sidebar: { ...model.sidebar, width: clampWidth(message.width) } })
-          : model
-      case "EndedSidebarDrag":
-        return model.sidebarDrag
-          ? $.set({ ...model, sidebarDrag: false, sidebarSaving: true }).run(
-              SaveSidebar.make({ sidebar: { width: model.sidebar.width } }),
-            )
-          : model
-      case "ResetSidebarWidth":
-      case "NudgedSidebar": {
-        const width =
-          message._tag === "ResetSidebarWidth"
-            ? sidebarWidth.fallback
-            : clampWidth(model.sidebar.width + message.by)
-        return $.set({
-          ...model,
-          sidebar: { ...model.sidebar, width },
-          sidebarSaving: true,
-        }).run(SaveSidebar.make({ sidebar: { width } }))
-      }
-      case "SavedSidebar":
-        return $.set({ ...model, sidebarSaving: false })
-      // An agent's or a bot's open_file: its own sidebar opens on Files with the file,
-      // whatever page is on screen; no other page's sidebar moves. Away from its
+      // An agent's or a bot's open_file: its own pane shows Files with the file,
+      // whatever page is on screen; no other page's pane moves. Away from its
       // page a notice offers to go there (the page is never taken away).
       case "AskedOpenFile": {
         const place = placeOf(model.route)
@@ -2924,22 +2881,37 @@ export const App = Html.component({
             : parent === undefined
               ? from
               : (world.terminals.find((one) => one.address === parent) ?? from)
-        const name = message.path.slice(message.path.lastIndexOf("/") + 1)
+        const name = message.page?.title ?? message.path.slice(message.path.lastIndexOf("/") + 1)
         if (owner === undefined) {
           return $.set(notice(model, `An agent opened ${name}`, { open: null }))
         }
         // A bot's page is its name's (`bot:<name>`), and it is reached by its route.
         const bot = botOf(owner)
-        const page = bot === null ? idOf(owner) : botPage(bot)
-        const change = {
-          open: true,
-          tab: "files" as const,
-          file: fileFor(model, page, message.path, message.line),
-        }
-        const opened = withPageSidebar(model, page, change)
-        const save = savePageSidebar(page, change)
+        const page = pageOf(owner)
+        // A page (open_page) is a tab of its own; a file shows in the Files, on the tree.
+        const asked = message.page
+        const { next: opened, kept } =
+          asked === undefined
+            ? showTab(model, page, "files", {
+                file: fileFor(model, page, message.path, message.line),
+                filesView: "tree",
+              })
+            : showTab(model, page, pageTab(asked.id), {
+                pages: {
+                  ...model.panes[page]?.pages,
+                  [asked.id]:
+                    asked.url !== undefined
+                      ? { url: asked.url, title: asked.title }
+                      : {
+                          path: message.path,
+                          ...(message.host === null ? {} : { host: message.host }),
+                          title: asked.title,
+                        },
+                },
+              })
+        const save = savePane(page, kept)
         return here !== undefined && here.address === owner.address
-          ? $.set({ ...opened, sidebarPhone: model.narrow ? true : model.sidebarPhone }).run(save)
+          ? $.set(opened).run(save)
           : $.set(
               notice(opened, `${bot ?? titleOf(from ?? owner)} opened ${name}`, {
                 open: owner.address,
@@ -3207,64 +3179,94 @@ export const App = Html.component({
             )
           : model
 
-      // Splits.
-      case "ClickedSplit":
-        return split(
-          message.id,
-          message.group === undefined
-            ? undefined
-            : { group: message.group, as: message.as ?? "tab" },
-        )
-      case "PressedSplit": {
-        const place = placeOf(model.route)
-        if (place.kind === "agent") return split(place.id)
-        // A bot's terminal splits the same way; a phone has none to split beside.
-        const terminal =
-          place.kind === "bot" && !model.narrow
-            ? terminalOfBot(world.terminals, place.name)
-            : undefined
-        return terminal ? split(idOf(terminal)) : model
+      // A page's pane: its tabs, the way they sit, the divider.
+      case "ClickedNewTerminal":
+        return newTerminal(message.page)
+      case "PressedNewTerminal": {
+        // A phone has no terminal to start one beside.
+        const page = model.narrow ? undefined : panePage(model)
+        return page === undefined ? model : newTerminal(page)
       }
       case "ClosedChild":
         return closeChild(message.address)
-      case "ToggledPaneExpand": {
-        const current = model.splits[message.id]?.expanded ?? null
+      case "PickedPaneTab": {
+        if (message.tab === null) return $.set(withPane(model, message.page, { phone: "agent" }))
+        const change = { selected: message.tab }
         return $.set(
-          arrange(model, message.id, {
-            expanded: current === message.address ? null : message.address,
+          withPane(model, message.page, {
+            ...change,
+            ...(model.narrow ? { phone: "side" as const } : {}),
           }),
+        ).run(savePane(message.page, change))
+      }
+      case "ClosedPaneTab": {
+        const address = addressOf(message.tab)
+        if (address !== null) return closeChild(address)
+        // Its Files are always there.
+        if (message.tab === "files") return model
+        const { next, kept } = closeTab(model, message.page, message.tab)
+        return $.set(next).run(savePane(message.page, kept))
+      }
+      case "TurnedPane":
+        return turn(message.page, message.orientation)
+      case "PressedTurnPane": {
+        const page = model.narrow ? undefined : panePage(model)
+        if (page === undefined) return model
+        return turn(page, horizontalOf(model.panes[page], model.atLeast1024) ? "below" : "beside")
+      }
+      case "ToggledPaneExpand": {
+        const current = model.panes[message.page]?.expanded
+        return $.set(
+          withPane(model, message.page, { expanded: current === "side" ? undefined : "side" }),
         )
       }
-      case "RestoredSplit":
-        return $.set(arrange(model, message.id, { expanded: null }))
-      case "FlippedSplit":
-        // Chosen outright: no split's shell turns it back any more.
-        return $.set(
-          forgetFlip(arrange(model, message.id, { orientation: message.orientation }), message.id),
+      // A tab dragged along the bar: where it would land, then moved there.
+      case "DraggedPaneTab": {
+        const at = model.tabDrop
+        if (at?.page === message.page && at.onto === message.onto && at.after === message.after)
+          return model
+        return $.set({
+          ...model,
+          tabDrop: { page: message.page, onto: message.onto, after: message.after },
+        })
+      }
+      case "LeftPaneTab":
+        return model.tabDrop?.page === message.page && model.tabDrop.onto === message.onto
+          ? $.set({ ...model, tabDrop: null })
+          : model
+      case "EndedPaneTabDrag":
+        return model.tabDrop === null ? model : $.set({ ...model, tabDrop: null })
+      case "DroppedPaneTab": {
+        const tabs = paneTabs(model, message.page)
+        const moved = movedTab(tabs, message.tab, message.onto, message.after)
+        const settled = { ...model, tabDrop: null }
+        if (moved === tabs) return $.set(settled)
+        return $.set(withPane(settled, message.page, { tabs: moved })).run(
+          savePane(message.page, { tabs: moved }),
         )
+      }
+      case "RestoredPane":
+        return $.set(withPane(model, message.page, { expanded: undefined }))
       case "FocusedPane":
         return model.focusedPane === message.address
           ? model
           : $.set({ ...model, focusedPane: message.address })
       case "PressedExpand": {
-        const place = placeOf(model.route)
-        if (model.narrow) return model
-        // An agent's page, or a bot's: its terminal is what the split hangs from.
-        const parent =
-          place.kind === "agent"
-            ? agentById(world, place.id)
-            : place.kind === "bot"
-              ? terminalOfBot(world.terminals, place.name)
-              : undefined
-        if (!parent) return model
-        const id = idOf(parent)
-        const kids = childrenOf(world, parent.address)
-        if (kids.length === 0) return model
-        const expanded = model.splits[id]?.expanded ?? null
-        if (expanded !== null) return $.set(arrange(model, id, { expanded: null }))
+        const page = model.narrow ? undefined : panePage(model)
+        if (page === undefined) return model
+        if (model.panes[page]?.expanded !== undefined)
+          return $.set(withPane(model, page, { expanded: undefined }))
+        // The side area fills the pane when the keys are in one of its terminals;
+        // from the agent, the side area is put away (or shown again).
+        const host = hostOf(world, page)
         const focused = model.focusedPane
-        const target = kids.some((kid) => kid.address === focused) ? focused! : parent.address
-        return $.set(arrange(model, id, { expanded: target }))
+        const inSide =
+          host !== undefined &&
+          focused !== null &&
+          childrenOf(world, host.address).some((kid) => kid.address === focused)
+        return inSide && paneShown(model, page)
+          ? $.set(withPane(model, page, { expanded: "side" }))
+          : togglePane(page)
       }
       case "StartedDrag":
         return $.run(
@@ -3299,42 +3301,38 @@ export const App = Html.component({
         const share = drag.horizontal
           ? (message.x - drag.left) / drag.width
           : (message.y - drag.top) / drag.height
-        return $.set(arrange(model, drag.id, { size: clampSplit(share) }))
+        return $.set(withPane(model, drag.id, { size: clampShare(share) }))
       }
-      case "EndedDrag":
-        return model.drag === null ? model : $.set({ ...model, drag: null })
+      case "EndedDrag": {
+        const drag = model.drag
+        if (drag === null) return model
+        const size = model.panes[drag.id]?.size
+        const ended = $.set({ ...model, drag: null })
+        return size === undefined ? ended : ended.run(savePane(drag.id, { size }))
+      }
       case "NudgedSplit": {
-        const current = model.splits[message.id]?.size ?? shownDefault(model)
-        return $.set(arrange(model, message.id, { size: clampSplit(current + message.by) }))
+        const size = clampShare((model.panes[message.id]?.size ?? paneShare.initial) + message.by)
+        return $.set(withPane(model, message.id, { size })).run(savePane(message.id, { size }))
       }
-      case "PickedSplitTab": {
-        const host = splitHostById(world, message.id)
-        if (!host) return model
-        const kids = childrenOf(world, host.address).map((one) => one.address)
-        const arrangement = model.splits[message.id]
-        const groups = groupsOf(kids, arrangement?.groups, arrangement?.tab)
-        return $.set(arrange(model, message.id, { groups: pickTab(groups, message.address) }))
-      }
+      case "ResetPaneSize":
+        return $.set(withPane(model, message.page, { size: undefined })).run(
+          savePane(message.page, { size: undefined }),
+        )
       case "OpenedChild": {
-        // The row's link goes to the parent's page; this shows the child there.
-        const host = splitHostById(world, message.id)
-        if (!host) return model
-        const kids = childrenOf(world, host.address).map((one) => one.address)
-        const at = kids.indexOf(message.address)
-        if (at < 0) return model
-        if (model.narrow) return $.set(arrange(model, message.id, { pane: at + 1 }))
-        const arrangement = model.splits[message.id]
-        const groups = groupsOf(kids, arrangement?.groups, arrangement?.tab)
-        const expanded = arrangement?.expanded ?? null
-        return $.set(
-          arrange(model, message.id, {
-            groups: pickTab(groups, message.address),
-            expanded: expanded === null || expanded === message.address ? expanded : null,
-          }),
-        ).run(FocusLanding.make({ key: message.id, pane: message.address }))
+        // The row's link goes to the parent's page; this shows the child there, and the keys in it.
+        const host = hostOf(world, message.id)
+        if (
+          !host ||
+          !childrenOf(world, host.address).some((kid) => kid.address === message.address)
+        )
+          return model
+        const page = pageOf(host)
+        const { next, kept } = showTab(model, page, terminalTab(message.address))
+        const run = $.set(next).run(savePane(page, kept))
+        return model.narrow
+          ? run
+          : run.run(FocusLanding.make({ key: message.id, pane: message.address }))
       }
-      case "PickedPane":
-        return $.set(arrange(model, message.id, { pane: message.pane }))
       case "UpdatedDraft":
         return $.set({ ...model, drafts: { ...model.drafts, [message.key]: message.value } })
       case "PastedAnswerFile": {
@@ -4264,7 +4262,7 @@ export const App = Html.component({
         whileModal: true,
         message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }),
       },
-      // ⌘I is "New terminal…"; ⌘D splits the agent on screen.
+      // ⌘I is "New terminal…"; ⌘D a new terminal beside the agent on screen, ⌘⇧D turns its tabs.
       {
         key: "i",
         mod: true,
@@ -4272,7 +4270,27 @@ export const App = Html.component({
         whileModal: true,
         message: AppMessage.OpenedCreator({ kind: "terminal", path: "" }),
       },
-      { key: "d", mod: true, whileTyping: true, message: AppMessage.PressedSplit() },
+      {
+        key: "d",
+        mod: true,
+        shift: false,
+        whileTyping: true,
+        message: AppMessage.PressedNewTerminal(),
+      },
+      {
+        key: "d",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        message: AppMessage.PressedTurnPane(),
+      },
+      {
+        key: "D",
+        mod: true,
+        shift: true,
+        whileTyping: true,
+        message: AppMessage.PressedTurnPane(),
+      },
       { key: "l", mod: true, shift: true, whileTyping: true, message: AppMessage.CycledMode() },
       { key: "L", mod: true, shift: true, whileTyping: true, message: AppMessage.CycledMode() },
       {
@@ -4306,8 +4324,13 @@ export const App = Html.component({
         whileModal: true,
         message: AppMessage.PressedNowKey(),
       },
-      // ⌘\ shows or hides the right sidebar, as in today's lasso.
-      { key: "\\", mod: true, whileTyping: true, message: AppMessage.ToggledSidebar() },
+      // ⌘\ puts the pane on screen away, or shows it again.
+      {
+        key: "\\",
+        mod: true,
+        whileTyping: true,
+        message: AppMessage.PressedTogglePane(),
+      },
       {
         key: "J",
         mod: true,
@@ -4508,7 +4531,45 @@ export const App = Html.component({
                   .children(Loading(h, "Loading the bot…"))
           const session: View.Input<AppMessage, never> = BotSession(h, model, bot.name)
           const botTerminal = terminalOfBot(world.terminals, bot.name)
-          const splitId = botTerminal ? idOf(botTerminal) : ""
+          const page = botPage(bot.name)
+          const state = botState(world, bot)
+          // A phone shows a bot as its chat only.
+          const onTerminal = place.tab === "terminal" && !model.narrow
+          // Its pane: its chat or its terminal, and its tabs beside (its shells, its Files).
+          const work =
+            place.tab === "threads" || place.tab === "terminal"
+              ? PaneWork(h, model, {
+                  page,
+                  host: botTerminal,
+                  mainLabel: onTerminal ? "Terminal" : "Chat",
+                  main:
+                    onTerminal && botTerminal
+                      ? Screen(h, model, botTerminal)
+                      : ThreadsFace(h, {
+                          key: `threads-${bot.name}`,
+                          props: {
+                            bot: bot.name,
+                            thread: place.thread,
+                            // The settled ones too: a thread draws each where it was, closed.
+                            asks: [
+                              ...world.asks,
+                              ...world.closedAsks.filter(
+                                (ask) =>
+                                  ask.bot === bot.name &&
+                                  !world.asks.some((one) => one.id === ask.id),
+                              ),
+                            ],
+                            running: state !== "stopped" && state !== "starting",
+                          },
+                          slots: {
+                            session,
+                            activity: BotThreadActivity(h, model, bot.name, place.thread),
+                          },
+                          onEmit: { SettledAsk: ({ ask }) => AppMessage.SettledAsk({ ask }) },
+                        }),
+                  files: { host: bot.machine ?? null, root: bot.folder },
+                })
+              : false
           return BotPage(h, {
             key: bot.name,
             props: {
@@ -4516,14 +4577,7 @@ export const App = Html.component({
               tab: place.tab,
               thread: place.thread,
               terminal: terminalOfBot(world.terminals, bot.name) ?? null,
-              // The settled ones too: a thread draws each where it was, closed.
-              asks: [
-                ...world.asks,
-                ...world.closedAsks.filter(
-                  (ask) => ask.bot === bot.name && !world.asks.some((one) => one.id === ask.id),
-                ),
-              ],
-              state: botState(world, bot),
+              state,
               where: whereOf(bot, world.core),
               reach: reachOf(bot.machine, world.machines),
               narrow: model.narrow,
@@ -4533,56 +4587,21 @@ export const App = Html.component({
                 const terminal = terminalOfBot(world.terminals, bot.name)
                 return terminal ? (model.remote[terminal.address] ?? null) : null
               })(),
-              // Its sidebar (Files): a phone's sheet while asked for, a desktop's as kept.
-              threadsOpen: model.narrow ? model.sidebarPhone : pageOpen(model, botPage(bot.name)),
-              sidebarWidth: model.sidebar.width,
-              sidebarDrag: model.sidebarDrag,
-              sidebarFile: model.sidebars[botPage(bot.name)]?.file ?? null,
+              paneShown: paneShown(model, page),
+              paneTabs: paneTabs(model, page).filter((tab) => tab !== "files").length,
+              paneBeside: horizontalOf(model.panes[page], model.atLeast1024),
               now: model.now,
               profiles: Object.keys(world.models?.profiles ?? {}),
-              split: botTerminal
-                ? {
-                    kids: childrenOf(world, botTerminal.address).length,
-                    // Where AgentWork puts them: as chosen, else beside from a laptop up.
-                    beside:
-                      model.splits[splitId]?.orientation === undefined
-                        ? model.atLeast1024
-                        : model.splits[splitId]?.orientation === "beside",
-                  }
-                : null,
             },
             slots: {
               session,
-              // Its terminal, and the shells split from it beside it, as an agent's page draws them.
-              terminal: botTerminal
-                ? AgentWork(h, model, botTerminal, Screen(h, model, botTerminal))
-                : false,
               usage: model.narrow ? UsageStrip(h, model) : false,
-              activity: BotThreadActivity(h, model, bot.name, place.thread),
+              work,
             },
             onEmit: {
-              // The button shows only while it has a terminal, so its id is there.
-              Split: () => AppMessage.ClickedSplit({ id: splitId }),
-              SplitMenu: ({ x, y }) => AppMessage.OpenedMenu({ target: `split:${splitId}`, x, y }),
               OpenedMenu: ({ x, y, folded }) =>
                 AppMessage.OpenedMenu({ target: `${folded ? "botf" : "bot"}:${bot.name}`, x, y }),
-              ToggledThreads: () => AppMessage.ToggledThreads(),
-              SidebarOp: ({ op, tab, value }) =>
-                op === "tab"
-                  ? AppMessage.PickedSidebarTab({ kind: "bot", tab: tab ?? "files" })
-                  : op === "start"
-                    ? AppMessage.StartedSidebarDrag()
-                    : op === "drag"
-                      ? AppMessage.DraggedSidebar({ width: value })
-                      : op === "end"
-                        ? AppMessage.EndedSidebarDrag()
-                        : op === "reset"
-                          ? AppMessage.ResetSidebarWidth()
-                          : AppMessage.NudgedSidebar({ by: value }),
-              SettledAsk: ({ ask }) => AppMessage.SettledAsk({ ask }),
-              OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }),
-              ShowedFile: ({ path }) =>
-                AppMessage.ShowedSidebarFile({ id: botPage(bot.name), path }),
+              ToggledPane: () => AppMessage.ToggledPane({ page }),
               ChangedBot: () => AppMessage.ChangedBot(),
               Noticed: ({ text }) => AppMessage.Noticed({ text }),
               ChangedPicture: () => AppMessage.ChangedPicture({ bot: bot.name }),
@@ -4809,6 +4828,8 @@ export const App = Html.component({
                     .attr("aria-label", "Title")
                     .attr("maxlength", renamingThread !== undefined ? "120" : "80")
                     .attr("value", model.renaming?.draft ?? "")
+                    // A shell's starts empty: its name now, faint, as the hint.
+                    .attr("placeholder", renamingTitle ?? "")
                     .on("input", ({ value }) => AppMessage.TypedRename({ text: value })),
                   NameWithAi(h, renamingTitle ?? "it").on("click", AppMessage.NamedWithAi()),
                 ),
@@ -4972,87 +4993,37 @@ export const App = Html.component({
   },
 })
 
-/** The split size an agent shows before it is moved: the same rule the view draws by (Splits.ts). */
 /**
- * The split whose shell `shell` turned its terminals the other way, back the
- * way they sat before, with its record gone. Unchanged when no split waits on it.
+ * The panes lasso keeps, read as the page loads, each merged under what this
+ * page changed before the read came: its own changes stay as made.
  */
-const unflip = (base: AppModel, shell: string): AppModel => {
-  const entry = Object.entries(base.splits).find(([, one]) => one.flipped?.shell === shell)
-  if (!entry) return base
-  const [id, arrangement] = entry
-  const back = { ...arrangement }
-  delete back.flipped
-  delete back.orientation
-  const was = arrangement.flipped?.orientation
-  return {
-    ...base,
-    splits: { ...base.splits, [id]: was === undefined ? back : { ...back, orientation: was } },
+const keptPanes = (
+  kept: Readonly<Record<string, PaneKept>>,
+  here: Readonly<Record<string, Pane>>,
+): Record<string, Pane> => {
+  const read = (one: PaneKept): Pane => {
+    const { file, ...rest } = one
+    return file === undefined
+      ? rest
+      : { ...rest, file: { seq: 1, path: file.path, line: file.line ?? null } }
   }
+  const pages = new Set([...Object.keys(kept), ...Object.keys(here)])
+  return Object.fromEntries(
+    [...pages].map((page) => [
+      page,
+      { ...(kept[page] === undefined ? {} : read(kept[page])), ...here[page] },
+    ]),
+  )
 }
 
-/** The split's record of a turn, dropped: nothing turns it back. */
-const forgetFlip = (base: AppModel, id: string): AppModel => {
-  const arrangement = base.splits[id]
-  if (arrangement?.flipped === undefined) return base
-  const kept = { ...arrangement }
-  delete kept.flipped
-  return { ...base, splits: { ...base.splits, [id]: kept } }
-}
-
-/** A split that turned its terminals, told the address of the shell it started from `parent`. */
-const shellStarted = (base: AppModel, parent: string, shell: string): AppModel => {
-  const host = base.world.terminals.find((one) => one.address === parent)
-  if (!host) return base
-  // Keyed as splitHostById finds it: by its id, or by its address.
-  const id = [idOf(host), host.address.replaceAll("/", "~")].find(
-    (key) => base.splits[key]?.flipped?.shell === null,
-  )
-  const arrangement = id === undefined ? undefined : base.splits[id]
-  if (id === undefined || arrangement?.flipped === undefined) return base
-  return {
-    ...base,
-    splits: {
-      ...base.splits,
-      [id]: { ...arrangement, flipped: { ...arrangement.flipped, shell } },
-    },
-  }
-}
-
-/** A shell asked for as a pane's tab or a pane of its own, put there now that it has an address. */
-const shellPlaced = (base: AppModel, parent: string, shell: string): AppModel => {
-  const host = base.world.terminals.find((one) => one.address === parent)
-  if (!host) return base
-  const id = [idOf(host), host.address.replaceAll("/", "~")].find(
-    (key) => base.splits[key]?.adding !== undefined,
-  )
-  const arrangement = id === undefined ? undefined : base.splits[id]
-  if (id === undefined || arrangement?.adding === undefined) return base
-  const kids = childrenOf(base.world, host.address).map((one) => one.address)
-  const groups = placeShell(
-    groupsOf(kids, arrangement.groups, arrangement.tab),
-    shell,
-    arrangement.adding,
-  )
-  const next = { ...arrangement, groups }
-  delete next.adding
-  return { ...base, splits: { ...base.splits, [id]: next } }
-}
+/** What a rename starts from: a shell's nothing (its name is the hint), an agent's its title. */
+const renameDraft = (terminal: Terminal): string => (isTerminal(terminal) ? "" : titleOf(terminal))
 
 /** What a rename names: an agent by its id, or a child terminal (`child:` and its address). */
 const renameTarget = (world: AppModel["world"], id: string): Terminal | undefined =>
   id.startsWith("child:")
     ? world.terminals.find((one) => one.live && one.address === id.slice("child:".length))
     : agentById(world, id)
-
-const shownDefault = (model: AppModel): number => {
-  const place = placeOf(model.route)
-  const beside =
-    place.kind === "agent" &&
-    place.tab === "terminal" &&
-    (model.railOpen ? model.atLeast1440 : model.atLeast1248)
-  return beside ? splitDefault : splitDefaultBelow
-}
 
 const without = (marks: Readonly<Record<string, number>>, terminal: string, turn: number) =>
   marks[terminal] === turn

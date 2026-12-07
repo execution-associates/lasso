@@ -13,6 +13,7 @@ import {
 import { Schema } from "effect"
 import { AgentDefaultsChange } from "./client.ts"
 import { Ask, Thread } from "./domain/chat.ts"
+import { PaneKept } from "./domain/pane.ts"
 import { ThemeDef } from "./domain/themes.ts"
 import { UsageProvider } from "./domain/world.ts"
 import { Appearance, ChatFile } from "./model.ts"
@@ -145,51 +146,30 @@ export const AppMessage = UiSchema.TaggedEnum({
     agentView: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
     ),
-    sidebar: Schema.optionalKey(
-      Schema.Struct({
-        width: Schema.optionalKey(Schema.Number),
-      }),
-    ),
-    /** Each page's own sidebar as lasso keeps it, by agent id or `bot:<name>`. */
-    sidebars: Schema.optionalKey(
-      Schema.Record(
-        Schema.String,
-        Schema.Struct({
-          open: Schema.optionalKey(Schema.Boolean),
-          tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes"])),
-          file: Schema.optionalKey(
-            Schema.Struct({ path: Schema.String, line: Schema.optionalKey(Schema.Number) }),
-          ),
-        }),
-      ),
-    ),
+    /** Each page's pane as lasso keeps it, by agent id or `bot:<name>`. */
+    panes: Schema.optionalKey(Schema.Record(Schema.String, PaneKept)),
   },
   TickedUiState: {},
   /** An agent's view reached lasso (or did not): a poll may now take it over. */
   SavedAgentView: { id: Schema.String, ok: Schema.Boolean },
-  // The right sidebar.
-  ToggledSidebar: {},
-  PickedSidebarTab: {
-    kind: Schema.Literals(["agent", "bot"]),
-    tab: Schema.Literals(["files", "threads", "changes"]),
-  },
   /** A changed file opened in Files, from its diff in Changes. */
   OpenedChangeInFiles: { path: Schema.String },
-  StartedSidebarDrag: {},
-  DraggedSidebar: { width: Schema.Number },
-  EndedSidebarDrag: {},
-  ResetSidebarWidth: {},
-  NudgedSidebar: { by: Schema.Number },
-  SavedSidebar: { ok: Schema.Boolean },
-  /** The person opened a file in an agent's Files (or went back to its tree: null). */
-  ShowedSidebarFile: { id: Schema.String, path: Schema.NullOr(Schema.String) },
-  /** An agent asked to show the person a file (open_file). */
+  /** The person opened a file in a page's Files (or went back to its tree: null). */
+  ShowedPaneFile: { page: Schema.String, path: Schema.NullOr(Schema.String) },
+  /** An agent asked to show the person a file (open_file), or a page in a tab of its own (open_page). */
   AskedOpenFile: {
     seq: Schema.Number,
     path: Schema.String,
     host: Schema.NullOr(Schema.String),
     line: Schema.NullOr(Schema.Number),
     terminal: Schema.NullOr(Schema.String),
+    page: Schema.optionalKey(
+      Schema.Struct({
+        id: Schema.String,
+        title: Schema.String,
+        url: Schema.optionalKey(Schema.String),
+      }),
+    ),
   },
   TickedRemote: {},
   TickedSdkStream: {},
@@ -220,7 +200,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   MovedInbox: { by: Schema.Number },
   WentInbox: { to: Schema.Number },
   ToggledExpand: { key: Schema.String },
-  ToggledThreads: {},
   ToggledRailSection: { section: Schema.String },
   /** In a multi-question card: the person's own words become that question's answer. */
   CommittedAnswerText: { id: Schema.String, q: Schema.Number },
@@ -342,20 +321,46 @@ export const AppMessage = UiSchema.TaggedEnum({
     failed: Schema.Boolean,
   },
 
-  // Splits: an agent's child terminals beside it.
-  /**
-   * A new shell from the agent `id`. From a group of its children (by index):
-   * as a tab of that group, or split off as a group of its own after it.
-   */
-  ClickedSplit: {
-    id: Schema.String,
-    group: Schema.optionalKey(Schema.Number),
-    as: Schema.optionalKey(Schema.Literals(["tab", "split"])),
-  },
+  // An agent's or a bot's pane: the agent, and one side area of tabs beside or below it.
+  /** A new shell under the page's agent, a tab of its side area. */
+  ClickedNewTerminal: { page: Schema.String },
+  /** ⌘D: a new shell under the agent on screen. */
+  PressedNewTerminal: {},
   /** A double or right click on an agent's title: rename it in place. */
   StartedRename: { id: Schema.String },
-  PressedSplit: {},
   ClosedChild: { address: Schema.String },
+  /** The Files tab opened and shown, on the folder's tree or on what changed. */
+  OpenedPaneView: { page: Schema.String, view: Schema.Literals(["files", "changes"]) },
+  /** The Files tab's switch: the folder's tree, or what changed in it. */
+  PickedFilesView: { page: Schema.String, view: Schema.Literals(["tree", "changes"]) },
+  /** The header's pane button: the side area put away, or shown again (its Files when it has no tabs). */
+  ToggledPane: { page: Schema.String },
+  /** ⌘\: the pane on screen put away or shown again. */
+  PressedTogglePane: {},
+  /** A tab picked; null is the agent itself, on a phone. */
+  PickedPaneTab: { page: Schema.String, tab: Schema.NullOr(Schema.String) },
+  /** A tab's ×: a view's closes, a terminal's ends that terminal (with an Undo). */
+  ClosedPaneTab: { page: Schema.String, tab: Schema.String },
+  /** A dragged tab over another: it would land before that one, or after it. */
+  DraggedPaneTab: { page: Schema.String, onto: Schema.String, after: Schema.Boolean },
+  /** A dragged tab off the one it was over. */
+  LeftPaneTab: { page: Schema.String, onto: Schema.String },
+  /** A dragged tab dropped on another: moved before it, or after it. */
+  DroppedPaneTab: {
+    page: Schema.String,
+    tab: Schema.String,
+    onto: Schema.String,
+    after: Schema.Boolean,
+  },
+  /** A tab's drag over, dropped or not. */
+  EndedPaneTabDrag: {},
+  /** The side area put beside the agent or below it. */
+  TurnedPane: { page: Schema.String, orientation: Schema.Literals(["beside", "below"]) },
+  /** ⌘⇧D: the pane on screen turned the other way. */
+  PressedTurnPane: {},
+  /** The side area filling the pane, or the pane back as it was. */
+  ToggledPaneExpand: { page: Schema.String },
+  RestoredPane: { page: Schema.String },
   StartedDrag: { id: Schema.String, horizontal: Schema.Boolean },
   MeasuredSplit: {
     id: Schema.String,
@@ -368,16 +373,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   DraggedSplit: { x: Schema.Number, y: Schema.Number },
   EndedDrag: {},
   NudgedSplit: { id: Schema.String, by: Schema.Number },
-  /** A child's tab picked, by its terminal's address. */
-  PickedSplitTab: { id: Schema.String, address: Schema.String },
-  /** A child's sidebar row pressed: its tab picked, nothing expanded over it, and the keys in it. */
+  /** The divider double-clicked: the agent's share back to where it starts. */
+  ResetPaneSize: { page: Schema.String },
+  /** A child's row in the rail pressed: its tab shown, nothing expanded over it, and the keys in it. */
   OpenedChild: { id: Schema.String, address: Schema.String },
-  /** On a phone one pane shows at a time: 0 is the agent, then its children. */
-  PickedPane: { id: Schema.String, pane: Schema.Number },
-  /** The children of an agent's page put beside it or below it. */
-  FlippedSplit: { id: Schema.String, orientation: Schema.Literals(["beside", "below"]) },
-  ToggledPaneExpand: { id: Schema.String, address: Schema.String },
-  RestoredSplit: { id: Schema.String },
   FocusedPane: { address: Schema.String },
   PressedExpand: {},
   UpdatedDraft: { key: Schema.String, value: Schema.String },

@@ -165,16 +165,19 @@ a door on lasso's server so its token never reaches a browser.
     marks, a folder's changes, the project list, and the model settings the
     mod reads.
   - `api-terminals.ts`, `transcript.ts`, `dialogs.ts`: plain terminals and
-    splits, an agent's session as its transcript (found from Claude Code's
+    an agent's child terminals, an agent's session as its transcript (found from Claude Code's
     `~/.claude/sessions/<pid>.json`, read through herdr-core on its machine),
     sending, interrupting, and answering its dialogs with keys
     (`docs/spikes/dialog-keys.md`); a dialog's questions on the fleet.
-  - `page-pane.ts`: a page pane, a split whose tab shows an HTML file (the
-    `lasso.page` label `start_terminal`'s `page` sets) in a sandboxed frame
-    instead of its screen: `/api/terminals/<address>/page` serves only that
-    file, from the terminal's machine, under a CSP sandbox without
-    allow-same-origin (the UI's frame is `PageScreen.ts`). A page only
-    shows; what an agent needs from the person goes through `ask_user`.
+  - `pages.ts`: `open_page`, an agent's page in a tab of its pane: an HTML
+    file, or an https address such as a dev server. The page (its file and
+    machine, or its address, and its title) is kept in that pane's UI state
+    as a `p:<id>` tab, so it is there when the person looks later.
+    `/api/pages/<page>/<id>` serves only a file, from its machine, under a
+    CSP sandbox without allow-same-origin; an address is never fetched by
+    lasso: the person's browser frames it as its own origin, never lasso's
+    (the UI's frames are `PageView.ts`). A page only shows; what an agent
+    needs from the person goes through `ask_user`.
   - `api-settings.ts`, `usage.ts`, `push.ts`, `cloudflare.ts`, `skills.ts`:
     the appearance, Claude Code's usage windows, the admin's Web Push devices
     and kinds (on chat's push system), Access (each bot's Cloudflare Access
@@ -440,22 +443,42 @@ secret values before they are stored or logged. Each bot inherits the default
 channels, chooses its own, or routes nowhere (`set_bot_alerts`). The current
 lasso's email and Telegram channels are not here.
 
-### The right sidebar
+### An agent's pane
 
-Beside an agent (or a terminal) and a bot: Files, the folder of the agent or of
-its focused split terminal, on its machine through herdr-core (`list_files`,
-`find_path`, `read_file`, `write_file`, all behind `/api`'s door), and a bot's
-Threads as a tab of it. Files can go up from the agent's folder, and its path
-box takes a folder to show or a file to open (`~` is the home folder on that
-machine, a relative path is from the folder shown). A save goes over the version the file was read at and is refused
-(409) when the copy on disk changed meanwhile, or when the file or its folder
-is reached through a symlink. `open_file` shows a file in the Files of every
-open page that shows that agent (`/api/files/opened` streams the requests); a
+An agent's or a bot's page is one pane: the agent (its chat or its terminal)
+and, once anything is open beside it, one side area of tabs with a divider
+between them (`ui/src/agent/Pane.ts`, `ui/src/domain/pane.ts`). The side area
+sits beside the agent from 1024px wide, below it under that, until the person
+turns it (its tab bar's turn button or ⌘⇧D). Its tabs are its Files, always
+there and never closed, which show the folder's tree or, through a switch at
+their top where the folder is a repository, what changed in it (the switch
+carries the count); the agent's child terminals (a shell from the tab bar's +
+or ⌘D, a canvas the agent started; one the agent starts is shown as it
+arrives); and the pages it opened with `open_page`. Tabs drag along their bar
+to reorder. Closing a terminal's tab ends that terminal, with an Undo; closing
+a page ends nothing. The side area shows while it holds more than its Files,
+until the person chooses: the header's pane button (or ⌘\\) puts it away, its
+tabs kept and its terminals running, or shows it, and that choice is kept. ⌘⇧Enter from a
+tab's terminal expands the tabs over the agent, and the divider drags or takes
+the arrow keys (the agent keeps 30% to 80%). On a phone the page shows the
+agent or one tab at a time, picked from a bar over them. Each page's
+orientation, divider, tabs and their order, tab shown, whether it is shown,
+what its Files show and its pages are kept in the UI state (`panes`, by an
+agent's id or `bot:<name>`), read once as a page loads, so another tab or
+device never moves a pane live.
+
+Files is the folder of the agent or of its focused terminal tab (a bot's own
+folder), on its machine through herdr-core (`list_files`, `find_path`,
+`read_file`, `write_file`, all behind `/api`'s door). Files can go up from the
+agent's folder, and its path box takes a folder to show or a file to open (`~`
+is the home folder on that machine, a relative path is from the folder shown).
+A save goes over the version the file was read at and is refused (409) when the
+copy on disk changed meanwhile, or when the file or its folder is reached
+through a symlink. `open_file` opens and shows the Files tab with that file on
+the page of the agent that asked (`/api/files/opened` streams the requests); a
 page showing something else offers it in a notice, and unsaved edits are never
-replaced (the person is asked first). Its width (260–960px), whether it is open
-and each kind's last tab are kept in the UI state (`sidebar`); ⌘\\ shows or
-hides it; on a tablet it lies over the work, on a phone it is a sheet shown only
-when asked for.
+replaced (the person is asked first). `open_page` likewise shows a page an
+agent opened, on the same stream.
 
 ### Themes
 

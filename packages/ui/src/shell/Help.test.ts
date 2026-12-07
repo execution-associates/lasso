@@ -12,7 +12,8 @@ describe("the shortcuts' search", () => {
 
   it("finds a shortcut by what it does, any case, every word", () => {
     expect(keysOf("BOT terminal")).toEqual(["⌘⇧J"])
-    expect(keysOf("sidebar")).toEqual(["⌘B", "⌘\\"])
+    expect(keysOf("sidebar")).toEqual(["⌘B"])
+    expect(keysOf("hide pane")).toEqual(["⌘⇧Enter", "⌘\\"])
   })
 
   it("finds a shortcut by its keys spelled out", () => {
