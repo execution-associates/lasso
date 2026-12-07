@@ -112,6 +112,9 @@
   --color-ansi-magenta: var(--ansi-magenta);
   --color-ansi-yellow: var(--ansi-yellow);
   --color-ansi-blue: var(--ansi-blue);
+  /* A framed page's ground: a browser tab's white, whatever the theme, so a page
+     without a background of its own reads as it does in a tab. */
+  --color-paper: #fff;
   --color-transparent: transparent;
   --color-current: currentColor;
 }

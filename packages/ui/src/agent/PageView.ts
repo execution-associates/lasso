@@ -17,6 +17,9 @@
 // page load a private address in a frame only when the frame is allowed to
 // ask, so the frame delegates that permission (allow=) and Chrome asks the
 // person once. Without it Chrome aborts the load and the frame stays blank.
+// Until they answer, Chrome holds the load and the frame shows nothing, and
+// once they block it, it never loads: so a frame that hasn't loaded after a
+// moment says why under the strip, and loads again when the permission comes.
 
 import { Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
@@ -37,7 +40,7 @@ const PageFrame = Mount.makeStream(
     Stream.callback<never>(
       Effect.fnUntraced(function* () {
         const frame = document.createElement("iframe")
-        frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-white"
+        frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-paper"
         frame.setAttribute("sandbox", sandbox)
         frame.setAttribute("referrerpolicy", "no-referrer")
         const missing = document.createElement("p")
@@ -92,12 +95,35 @@ const addressAllow = "local-network-access; local-network; loopback-network"
 /** The frame an address is loaded in: its own origin, allowed to reach a private network. */
 export const addressFrame = (): HTMLIFrameElement => {
   const frame = document.createElement("iframe")
-  frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-white"
+  frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-paper"
   frame.setAttribute("sandbox", addressSandbox)
   frame.setAttribute("allow", addressAllow)
   frame.setAttribute("referrerpolicy", "no-referrer")
   return frame
 }
+
+/** How long an address may take to load before its tab says what might be holding it. */
+const HELD_MS = 3000
+
+/** Local Network Access's permission, as this browser names it, or undefined where it has none. */
+const localNetworkPermission = async (): Promise<PermissionStatus | undefined> => {
+  for (const name of ["local-network-access", "local-network"]) {
+    try {
+      return await navigator.permissions.query({ name: name as PermissionName })
+    } catch {
+      // Not a permission this browser knows: try the next name.
+    }
+  }
+  return undefined
+}
+
+/** What a tab whose address hasn't loaded says, by the local network permission's state. */
+export const heldNotice = (state: PermissionState | undefined): string =>
+  state === "denied"
+    ? "This browser blocks lasso from reaching your local network, so a tailnet or LAN address can't load here. Allow Local network access in this site's settings (beside the address bar), or open it in a new tab."
+    : state === "prompt"
+      ? "Not loaded yet. A tailnet or LAN address needs your browser's OK: if it asks to let this site access other devices on your local network, choose Allow. Or open it in a new tab."
+      : "Not loaded yet. If it stays blank, the site may refuse to be framed or this device may not reach it: open it in a new tab."
 
 export const AddressFrame = Mount.makeStream(
   "AddressFrame",
@@ -110,7 +136,41 @@ export const AddressFrame = Mount.makeStream(
         refused.className = "page-missing p-4 text-13 text-muted"
         refused.hidden = true
         refused.textContent = "Lasso doesn't show its own address in a tab; open it in a new tab."
-        node.append(frame, refused)
+        const held = document.createElement("p")
+        held.className = "page-held flex-none border-b border-line px-2 py-1 text-12 text-muted"
+        held.hidden = true
+        node.append(held, frame, refused)
+        let loaded = false
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let permission: PermissionStatus | undefined
+        const load = (url: string) => {
+          loaded = false
+          held.hidden = true
+          clearTimeout(timer)
+          frame.src = url
+          timer = setTimeout(() => {
+            if (loaded) return
+            held.textContent = heldNotice(permission?.state)
+            held.hidden = false
+          }, HELD_MS)
+        }
+        frame.addEventListener("load", () => {
+          if (!frame.getAttribute("src")) return
+          loaded = true
+          held.hidden = true
+        })
+        void localNetworkPermission().then((status) => {
+          permission = status
+          if (!status) return
+          status.addEventListener("change", () => {
+            const src = frame.getAttribute("src")
+            if (!src || loaded) return
+            // Allowed at last: Chrome may have dropped the held load, so load it again.
+            if (status.state === "granted") load(src)
+            else if (!held.hidden) held.textContent = heldNotice(status.state)
+          })
+        })
+        yield* Effect.addFinalizer(() => Effect.sync(() => clearTimeout(timer)))
         yield* Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
             const own = (() => {
@@ -122,8 +182,11 @@ export const AddressFrame = Mount.makeStream(
             })()
             frame.hidden = own
             refused.hidden = !own
-            if (own) frame.removeAttribute("src")
-            else if (frame.getAttribute("src") !== args.url) frame.src = args.url
+            if (own) {
+              clearTimeout(timer)
+              held.hidden = true
+              frame.removeAttribute("src")
+            } else if (frame.getAttribute("src") !== args.url) load(args.url)
           }),
         ).pipe(Effect.forkScoped)
       }),
