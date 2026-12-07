@@ -382,6 +382,9 @@ const categoryLabel: Record<Ask["category"], string> = {
   permission: "Permission",
 }
 
+/** Where `expanded` keeps an ask minimized in its agent's Chat. */
+export const askMinimizedKey = (id: string) => `ask-min:${id}`
+
 /**
  * A bot's ask from chat: its options, and its own words where the bot
  * takes them. `linked` names the bot and its thread, as Now does; inside the
@@ -394,7 +397,10 @@ export const AskCard = (
   linked: boolean,
   focused = false,
   index: number | null = null,
+  /** In an agent's Chat, where the card sits over the conversation: it can be put down to one line. */
+  minimizable = false,
 ) => {
+  const minimized = minimizable && model.expanded[askMinimizedKey(ask.id)] === true
   const thread = model.world.threads.find((one) => one.id === ask.thread_id)
   const who = askerOf(ask)
   const agent = ask.agent
@@ -421,6 +427,7 @@ export const AskCard = (
     .class(cardClass(focused, !linked), "focus:outline-none")
     .attr("aria-label", `${categoryLabel[ask.category]} from ${who}`)
     .attr("aria-current", focused ? "true" : undefined)
+    .attr("data-minimized", minimized ? "" : undefined)
     .children(
       Head(h, {
         kind: ask.blocking
@@ -433,6 +440,17 @@ export const AskCard = (
         link: linked ? link : null,
         age: elapsed(model.now - Date.parse(ask.created_at)),
         aside: h.span.class("flex items-center gap-3").children(
+          // Out of the way of the conversation under it, and back: the ask stays open either way.
+          minimizable &&
+            Button(h, {
+              kind: "link",
+              label: minimized ? "Expand" : "Minimize",
+              hook: "ask-minimize text-12",
+              ariaLabel: `${minimized ? "Expand" : "Minimize"} ${who}'s question`,
+            })
+              .attr("aria-expanded", minimized ? "false" : "true")
+              .on("click", AppMessage.ToggledExpand({ key: askMinimizedKey(ask.id) }))
+              .on("keydown", stay),
           // Talk it over in its own thread, made the first time; an agent has no threads.
           !agent &&
             Button(h, {
@@ -455,54 +473,61 @@ export const AskCard = (
             .on("keydown", stay),
         ),
       }),
-      Body(
-        h,
-        // The question is the way to whoever asked it, as the name above it is: on Now and in the Inbox.
-        CardTitle(
+      minimized &&
+        h.p
+          .class("ask-question truncate-1 min-w-0 text-13 font-medium text-strong")
+          .attr("title", ask.question)
+          .children(ask.question),
+      !minimized &&
+        Body(
           h,
-          linked && link !== null
-            ? h.a
-                .class("card-title-link text-inherit no-underline hover:text-accent")
-                .attr("href", link)
-                .attr("title", `Open ${who}`)
-                .children(ask.question)
-            : ask.question,
-        ),
-        ask.why ? CardProse(h, ask.why) : false,
-        ask.permission ? Code(h, model, `ask:${ask.id}`, ask.permission.input_preview) : false,
-        terminalOnly &&
-          CardDetail(
+          // The question is the way to whoever asked it, as the name above it is: on Now and in the Inbox.
+          CardTitle(
             h,
-            "Answer it in the agent's own terminal: this session is not one lasso can type into.",
+            linked && link !== null
+              ? h.a
+                  .class("card-title-link text-inherit no-underline hover:text-accent")
+                  .attr("href", link)
+                  .attr("title", `Open ${who}`)
+                  .children(ask.question)
+              : ask.question,
           ),
-      ),
-      CardActions(
-        h,
-        ...(terminalOnly ? [] : ask.options).map((option, index) => {
-          const key = keys(index)
-          const link = optionLink(option)
-          return Chip(h, {
-            label: option.label,
-            message: AppMessage.AnsweredAsk({ ask: ask.id, option: option.id }),
-            primary: index === 0,
-            ...(key ? { key } : {}),
-            live: focused,
-            ...(link ? { link } : {}),
-          })
-        }),
-        ask.allow_other &&
-          !terminalOnly &&
-          OwnAnswer(h, {
-            key: `ask:${ask.id}`,
-            label: `Answer ${who} in your own words`,
-            send: AppMessage.SentAskReply({ ask: ask.id }),
-            value: draftOf(model, `ask:${ask.id}`),
-            // The asker's machine: an agent's, or where the bot runs.
-            machine: agent
-              ? machineOfAddress(agent.address)
-              : (model.world.bots.find((one) => one.name === ask.bot)?.machine ?? ""),
+          ask.why ? CardProse(h, ask.why) : false,
+          ask.permission ? Code(h, model, `ask:${ask.id}`, ask.permission.input_preview) : false,
+          terminalOnly &&
+            CardDetail(
+              h,
+              "Answer it in the agent's own terminal: this session is not one lasso can type into.",
+            ),
+        ),
+      !minimized &&
+        CardActions(
+          h,
+          ...(terminalOnly ? [] : ask.options).map((option, index) => {
+            const key = keys(index)
+            const link = optionLink(option)
+            return Chip(h, {
+              label: option.label,
+              message: AppMessage.AnsweredAsk({ ask: ask.id, option: option.id }),
+              primary: index === 0,
+              ...(key ? { key } : {}),
+              live: focused,
+              ...(link ? { link } : {}),
+            })
           }),
-      ),
+          ask.allow_other &&
+            !terminalOnly &&
+            OwnAnswer(h, {
+              key: `ask:${ask.id}`,
+              label: `Answer ${who} in your own words`,
+              send: AppMessage.SentAskReply({ ask: ask.id }),
+              value: draftOf(model, `ask:${ask.id}`),
+              // The asker's machine: an agent's, or where the bot runs.
+              machine: agent
+                ? machineOfAddress(agent.address)
+                : (model.world.bots.find((one) => one.name === ask.bot)?.machine ?? ""),
+            }),
+        ),
     )
 }
 

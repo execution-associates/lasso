@@ -29,6 +29,7 @@ import {
   LoadProjects,
   LoadUiState,
   LoadSeen,
+  LoadThreads,
   LoadTranscript,
   RenameTerminal,
   ScrollChatToLatest,
@@ -44,7 +45,8 @@ import {
   DeleteBot,
   NewThread,
 } from "./commands.ts"
-import { thread } from "./domain/chat.fixtures.ts"
+import { ask, thread } from "./domain/chat.fixtures.ts"
+import type { Ask } from "./domain/chat.ts"
 import {
   blocked,
   bot as botTerminal,
@@ -87,11 +89,17 @@ const scene = (
   pins: ReadonlyArray<string> = [],
   meeting?: Meeting,
   usage?: ReadonlyArray<UsageProvider>,
+  asks?: ReadonlyArray<Ask>,
 ) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, { route, now: 0 })
     s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen: {}, pins, pinRev: 0 }))
-      .resolve(LoadAsks, AppMessage.LostAsks({ absent: true }))
+      .resolve(
+        LoadAsks,
+        asks === undefined
+          ? AppMessage.LostAsks({ absent: true })
+          : AppMessage.LoadedAsks({ asks, now: 0 }),
+      )
       .resolve(LoadBots, AppMessage.LoadedBots({ bots }))
       .resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
       .resolve(LoadProjects, AppMessage.LoadedProjects({ projects: [] }))
@@ -1349,6 +1357,61 @@ describe("an agent's Changes", () => {
           .toBeAbsent()
           .expect(diffOf("src/b.ts"))
           .toExist()
+      }),
+  )
+})
+
+describe("an ask in an agent's Chat", () => {
+  it.effect(
+    "Minimize puts it down to its question in one line, still open, and Expand brings it back",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* scene(agentRoute("t1"), [], [], undefined, undefined, [
+          ask("a1", 0, { bot: "", agent: { address: "t1", title: "t1", source: "tool" } }),
+        ])
+        if (s.pending.some((run) => run.command.name === LoadThreads.name))
+          s.resolve(LoadThreads, Component.noop)
+        s.subscription(
+          'fleet:"live"',
+          AppMessage.ChangedFleet({
+            fleet: fleetOf(
+              terminal("t1", { title: "Login fix", program: "claude", labels: lassos }),
+            ),
+          }),
+        )
+        const settle = () => {
+          const has = (name: string) => s.pending.some((run) => run.command.name === name)
+          if (has(MarkSeen.name))
+            s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 0 }))
+          if (has(LoadChanges.name)) s.resolve(LoadChanges, Component.noop)
+          if (has(LoadTranscript.name))
+            s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
+          if (has(LoadThreads.name)) s.resolve(LoadThreads, Component.noop)
+        }
+        settle()
+        s.subscription(
+          '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+          AppMessage.ChangedNarrow({ narrow: true }),
+        )
+        settle()
+        s.expectMount(ModPanes({ address: "t1" }))
+          .expectMount(NearTop())
+          .expectMount(AwayFromLatest({ address: "t1" }))
+          .expectMount(LastPromptSeen())
+          .expectMount(ChatAttach({ machine: "" }))
+        const card = Locator.attr("data-ask", "a1")
+        const yes = Locator.inside(card, button("Yes"))
+        s.expect(yes).toExist()
+        s.click(Locator.inside(card, button(/^Minimize .+ question$/)))
+        s.expect(yes)
+          .toBeAbsent()
+          .expect(card)
+          .toHaveText(/Question a1\?/)
+          // Dismiss stays in reach: the ask is as open as it was.
+          .expect(Locator.inside(card, button(/^Dismiss .+ question$/)))
+          .toExist()
+        s.click(Locator.inside(card, button(/^Expand .+ question$/)))
+        s.expect(yes).toExist()
       }),
   )
 })

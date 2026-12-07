@@ -213,7 +213,7 @@ export const AppModel = Schema.Struct({
   lastKind: Schema.NullOr(Schema.Literals(["git", "scratch", "terminal"])),
   /** The Now card the keyboard is on (j/k move it). */
   focusCard: Schema.Number,
-  /** Collapsed commands on cards that the person expanded, by card. */
+  /** Collapsed commands on cards that the person expanded, by card; `ask-min:<id>` is an ask minimized in its agent's Chat. */
   expanded: Schema.Record(Schema.String, Schema.Boolean),
   /** Rail sections folded away: bots, agents, parked, and `kids:<address>`; `bot-threads:<name>` is a bot's threads shown. Kept by lasso. */
   folded: Schema.Record(Schema.String, Schema.Boolean),
