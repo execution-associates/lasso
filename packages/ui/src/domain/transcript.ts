@@ -61,6 +61,8 @@ export const ChatEvent = Schema.Struct({
   failed: Schema.optionalKey(Schema.Boolean),
   /** Images the person pasted, or a tool's result carried (screenshots): where each one's bytes are. */
   images: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** What the person wrote while the agent worked, which Claude Code hands it inside the running turn. */
+  midTurn: Schema.optionalKey(Schema.Boolean),
 })
 export type ChatEvent = typeof ChatEvent.Type
 
@@ -194,6 +196,23 @@ export const taskNote = (record: Record<string, unknown>, text: string): string 
 }
 
 /**
+ * What the person sent while the agent was working: Claude Code records it
+ * as a `queued_command` attachment, absorbed into the running turn, never as
+ * a user turn of its own. Only their own words count: typed (`human`) or
+ * sent through a plugin as them (lasso's Chat composer); a channel's post, a
+ * peer's message or a task's notice is not theirs.
+ */
+const queuedPrompt = (record: Json): Json | undefined => {
+  if (record.type !== "attachment" || !isObject(record.attachment)) return undefined
+  const attachment = record.attachment
+  if (attachment.type !== "queued_command") return undefined
+  if (attachment.commandMode !== undefined && attachment.commandMode !== "prompt") return undefined
+  const origin = isObject(attachment.origin) ? attachment.origin : undefined
+  const own = origin?.kind === "human" || (origin?.kind === "plugin" && origin.asUser === true)
+  return own ? attachment : undefined
+}
+
+/**
  * The chat a session's records make, oldest first. A tool's result is joined
  * to its call; a subagent's own records (side chains) and Claude Code's meta
  * turns are left out.
@@ -217,6 +236,20 @@ export const chatOfRecords = (
         ...(Number.isFinite(stamp) ? { at: stamp } : {}),
         ...(said === undefined ? {} : { message: said }),
       })
+    const queued = queuedPrompt(record)
+    if (queued !== undefined) {
+      const prompt = queued.prompt
+      const text = ownWords(typeof prompt === "string" ? prompt : textOf(prompt))
+      const pasted = imagesOf(prompt, imageSrc)
+      if (text !== "" || pasted.length > 0)
+        push({
+          kind: "user",
+          text,
+          midTurn: true,
+          ...(pasted.length > 0 ? { images: pasted } : {}),
+        })
+      continue
+    }
     if (record.type === "user" && message) {
       const content = message.content
       const whole =
