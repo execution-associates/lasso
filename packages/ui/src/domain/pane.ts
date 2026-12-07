@@ -55,8 +55,11 @@ export const Pane = Schema.Struct({
   hidden: Schema.optionalKey(Schema.Boolean),
   /** The pages the agent opened, by id, each a `p:<id>` tab. */
   pages: Schema.optionalKey(Schema.Record(Schema.String, PanePage)),
-  /** This page's only: the side area filling the pane. */
-  expanded: Schema.optionalKey(Schema.Literal("side")),
+  /**
+   * This page's only: the side area filling the pane (side), or the agent
+   * filling it with the side area down to its tab bar (main).
+   */
+  expanded: Schema.optionalKey(Schema.Literals(["side", "main"])),
   /** This page's only: what a phone shows, the agent or the side area. */
   phone: Schema.optionalKey(Schema.Literals(["agent", "side"])),
 })

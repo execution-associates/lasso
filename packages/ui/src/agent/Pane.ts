@@ -123,7 +123,9 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   const sideShown = phone ? pane?.phone === "side" : sideOpen(pane, tabs)
   const expanded = sideShown && !phone ? (pane?.expanded ?? null) : null
   const mainShown = !sideShown || (phone ? pane?.phone !== "side" : expanded !== "side")
-  const both = sideShown && mainShown
+  // The agent expanded: the side area down to its tab bar, below it whichever way the pane turns.
+  const tucked = expanded === "main"
+  const both = sideShown && mainShown && !tucked
   const size = Math.round((pane?.size ?? paneShare.initial) * 1000) / 10
   const dragging = model.drag?.id === page
   const kidOf = (tab: string) => kids.find((kid) => kid.address === addressOf(tab))
@@ -162,7 +164,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
         .ref(splitBox(page))
         .class(
           "split flex min-h-0 min-w-0 flex-1",
-          horizontal ? "split-row flex-row" : "split-column flex-col",
+          horizontal && !tucked ? "split-row flex-row" : "split-column flex-col",
           dragging && "split-dragging select-none",
           expanded !== null && "split-expanded",
         )
@@ -170,8 +172,8 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
           h.div
             .key("main")
             .class(
-              "split-main relative flex min-h-0 min-w-0 flex-col",
-              both ? "grow-0" : "flex-1",
+              "split-main relative flex min-h-0 min-w-0 flex-1 flex-col",
+              both && "grow-0",
               !mainShown && "hidden",
             )
             .style({ flexBasis: both ? `${size}%` : "auto" })
@@ -183,7 +185,8 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
           h.section
             .key("side")
             .class(
-              "pane-side flex min-h-0 min-w-0 flex-1 basis-0 flex-col bg-stage",
+              "pane-side flex min-h-0 min-w-0 flex-col bg-stage",
+              tucked ? "flex-none" : "flex-1 basis-0",
               both && (horizontal ? "min-w-side" : "min-h-side"),
               !sideShown && "hidden",
             )
@@ -203,7 +206,10 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                   drop: model.tabDrop?.page === page ? model.tabDrop : null,
                 }),
               h.div
-                .class("pane-body relative flex min-h-0 min-w-0 flex-1 flex-col")
+                .class(
+                  "pane-body relative flex min-h-0 min-w-0 flex-1 flex-col",
+                  tucked && "hidden",
+                )
                 .attr("role", "tabpanel")
                 .children(
                   // Each terminal stays drawn while another tab shows, hidden, so its screen is kept.
@@ -367,7 +373,8 @@ const tabType = "application/x-lasso-pane-tab"
 /**
  * The side area's 28px bar: its tabs (each with its ×, dragged along the bar
  * to reorder), then + for another terminal or a view, the turn (beside or
- * below), and expand. Esc restores.
+ * below), the agent expanded (the tabs down to this bar), and the tabs
+ * expanded. Esc restores.
  */
 const TabBar = (
   h: Html.H<AppMessage>,
@@ -378,7 +385,7 @@ const TabBar = (
     readonly labelOf: (tab: string) => string
     readonly kidOf: (tab: string) => Terminal | undefined
     readonly horizontal: boolean
-    readonly expanded: "side" | null
+    readonly expanded: "side" | "main" | null
     /** Whether a new terminal can start here (a stopped bot has none to hang from). */
     readonly canAdd: boolean
     /** Where a dragged tab would land on this bar. */
@@ -393,7 +400,7 @@ const TabBar = (
     .on("keydown", ({ key }) =>
       key === "Escape" && expanded !== null ? AppMessage.RestoredPane({ page }) : undefined,
     )
-    .on("dblclick", AppMessage.ToggledPaneExpand({ page }))
+    .on("dblclick", AppMessage.ToggledPaneExpand({ page, part: "side" }))
     .children(
       // The tabs scroll on their own; the bar's buttons stay put at the right.
       h.div
@@ -479,14 +486,41 @@ const TabBar = (
           .attr("title", "New terminal (⌘D)")
           .on("click", AppMessage.ClickedNewTerminal({ page }))
           .children(Icon(h, "plus")),
+      expanded !== "main" &&
+        h.button
+          .class("pane-turn", barButtonClass)
+          .attr("type", "button")
+          .attr("aria-label", horizontal ? "Put the tabs below" : "Put the tabs beside")
+          .attr("aria-keyshortcuts", "Meta+Shift+D Control+Shift+D")
+          .attr("title", `${horizontal ? "Put the tabs below" : "Put the tabs beside"} (⌘⇧D)`)
+          .on(
+            "click",
+            AppMessage.TurnedPane({ page, orientation: horizontal ? "below" : "beside" }),
+          )
+          .children(Icon(h, horizontal ? "below" : "beside")),
+      // The agent fills the pane, the tabs down to this bar; pressed again, or a tab picked, restores.
       h.button
-        .class("pane-turn", barButtonClass)
+        .class("pane-expand-main", barButtonClass)
         .attr("type", "button")
-        .attr("aria-label", horizontal ? "Put the tabs below" : "Put the tabs beside")
-        .attr("aria-keyshortcuts", "Meta+Shift+D Control+Shift+D")
-        .attr("title", `${horizontal ? "Put the tabs below" : "Put the tabs beside"} (⌘⇧D)`)
-        .on("click", AppMessage.TurnedPane({ page, orientation: horizontal ? "below" : "beside" }))
-        .children(Icon(h, horizontal ? "below" : "beside")),
+        .attr("aria-label", expanded === "main" ? "Restore the tabs" : "Expand the agent")
+        .attr("aria-pressed", expanded === "main" ? "true" : "false")
+        .attr("title", expanded === "main" ? "Restore the tabs" : "Expand the agent")
+        .on(
+          "click",
+          expanded === "main"
+            ? AppMessage.RestoredPane({ page })
+            : AppMessage.ToggledPaneExpand({ page, part: "main" }),
+        )
+        .children(
+          Icon(
+            h,
+            expanded === "main"
+              ? "tabs-below-open"
+              : horizontal
+                ? "tabs-beside-close"
+                : "tabs-below-close",
+          ),
+        ),
       h.button
         .class("pane-expand", barButtonClass)
         .attr("type", "button")
@@ -498,7 +532,7 @@ const TabBar = (
           "click",
           expanded === "side"
             ? AppMessage.RestoredPane({ page })
-            : AppMessage.ToggledPaneExpand({ page }),
+            : AppMessage.ToggledPaneExpand({ page, part: "side" }),
         )
         .children(Icon(h, expanded === "side" ? "restore" : "expand")),
     )
