@@ -123,7 +123,9 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
       // On a wide touch screen the row keeps room for one action; Archive's width is held here so the title stops short of it.
       park &&
         h.span
-          .class("invisible hidden border px-3 text-12 font-medium md:pointer-coarse:inline-block")
+          .class(
+            "invisible hidden rounded-control border px-3 text-12 font-medium md:pointer-coarse:inline-block",
+          )
           .attr("aria-hidden", "true")
           .children("Archive"),
     ],

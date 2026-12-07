@@ -1397,7 +1397,7 @@ export const Creator = Html.component({
           model.picking &&
             h.ul
               .class(
-                "composer-list absolute top-full left-0 z-20 mt-1 w-full border border-faint bg-surface-deep py-1 shadow-float",
+                "composer-list absolute top-full left-0 z-20 mt-1 w-full rounded-surface border border-faint bg-surface-deep py-1 shadow-float",
               )
               .id(h.id("projects"))
               .attr("role", "listbox")
@@ -1935,7 +1935,7 @@ export const Creator = Html.component({
                     h.li
                       .key(path)
                       .class(
-                        "inline-flex min-w-0 max-w-full items-center gap-1 border border-line px-2 font-mono text-12 text-ink",
+                        "inline-flex min-w-0 max-w-full items-center gap-1 rounded-chip border border-line px-2 font-mono text-12 text-ink",
                       )
                       .children(
                         h.span

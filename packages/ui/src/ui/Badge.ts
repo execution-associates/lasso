@@ -9,7 +9,7 @@ export const badgeClass = (tone: BadgeTone = "neutral") =>
     "inline-block flex-none rounded-chip px-1 font-mono text-11 font-medium tabular whitespace-nowrap",
     tone === "accent" && "bg-accent text-surface",
     tone === "neutral" && "bg-badge text-strong",
-    tone === "outline" && "border border-faint text-muted",
+    tone === "outline" && "rounded-chip border border-faint text-muted",
   )
 
 /** A count or a word in the badge's shape. `hook` names it for tests and nothing else. */

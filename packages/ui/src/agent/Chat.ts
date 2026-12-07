@@ -521,7 +521,7 @@ export const Counts = (
 /** A diff as the Changes tab draws it, small, under its edit's line. */
 const DiffCard = (h: Html.H<AppMessage>, diff: string) =>
   h.div
-    .class("chat-diff mt-px mb-2 ml-4 overflow-x-auto border border-line bg-stage")
+    .class("chat-diff mt-px mb-2 ml-4 overflow-x-auto rounded-surface border border-line bg-stage")
     .children(DiffTable(h, diff, "-"))
 
 /** A folded body under its line: indented to the line's text, a hairline at its left. */
@@ -737,7 +737,7 @@ const TodoList = (h: Html.H<AppMessage>, todos: ReadonlyArray<Todo>) =>
           // The box: empty, filled when done, an accent square inside it while in progress.
           h.span
             .class(
-              "todo-box grid size-3 flex-none translate-y-px place-items-center border",
+              "todo-box grid size-3 flex-none translate-y-px place-items-center rounded-input border",
               todo.state === "done"
                 ? "border-muted bg-muted"
                 : todo.state === "active"
@@ -1237,7 +1237,7 @@ const After = (h: Html.H<AppMessage>, id: string, event: ChatEvent, index: numbe
     h.a
       .key(`e${index}`)
       .class(
-        "chat-rollup my-1 inline-flex items-baseline gap-3 self-start border border-faint bg-plate-deep px-3 py-2 text-13 text-ink no-underline hover:border-accent",
+        "chat-rollup my-1 inline-flex items-baseline gap-3 self-start rounded-control border border-faint bg-plate-deep px-3 py-2 text-13 text-ink no-underline hover:border-accent",
       )
       .attr("href", href(agentRoute(id, "changes")))
       // Opens the Changes tab beside it (an old link's route does the same).
@@ -1606,7 +1606,7 @@ export const ChatView = (
           slash.length > 0 &&
             h.ul
               .class(
-                "slash-list absolute right-4 bottom-full left-4 z-10 border border-faint bg-surface-deep py-1 shadow-float",
+                "slash-list absolute right-4 bottom-full left-4 z-10 rounded-surface border border-faint bg-surface-deep py-1 shadow-float",
               )
               .attr("role", "listbox")
               .attr("aria-label", "Slash commands")

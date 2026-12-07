@@ -668,6 +668,36 @@ select.field {
     transform: translateX(12px);
   }
 
+  /* A switch with its word inside the track (SwitchPill): the track grows to
+     fit it, the word sits opposite the knob and both cross when it flips. */
+  .switch-pill .switch-track {
+    display: inline-flex;
+    align-items: center;
+    width: auto;
+    height: 20px;
+    margin-top: 0;
+    padding: 0 8px 0 18px;
+    border-radius: min(calc(var(--r-control, 0px) * 10), 10px);
+    color: var(--muted);
+    transition: padding 0.12s;
+  }
+
+  .switch-pill .switch-track::after {
+    top: 4px;
+    left: 4px;
+    transition: left 0.12s;
+  }
+
+  .switch-pill .switch-input:checked + .switch-track {
+    padding: 0 18px 0 8px;
+    color: var(--ink);
+  }
+
+  .switch-pill .switch-input:checked + .switch-track::after {
+    left: calc(100% - 14px);
+    transform: none;
+  }
+
   .switch-input:focus-visible + .switch-track {
     outline: var(--ring, 2px) solid var(--peach);
     outline-offset: 2px;
