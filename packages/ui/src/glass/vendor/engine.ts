@@ -362,14 +362,14 @@ export function stepSpring(s: Spring, target: number, { omega, zeta }: { omega: 
  */
 export const GLOW = {
   /** One press, at the centre of the light. Presses that land before the last has faded add up, to `stack` presses at most. */
-  amount: 3.55,
-  stack: 3,
+  amount: 1.6,
+  stack: 2,
   /**
    * A choice made inside an open surface: this much of a press, and a light of its own size. It
    * is a wide, soft light around the choice (`selectReach` at first, `selectSpread` more as it
    * fades, both × the control's height) and it leaves as the surface starts back in.
    */
-  select: 0.45,
+  select: 0.25,
   selectReach: 1.6,
   selectSpread: 1.2,
   /** A choice's light is gone once the surface is this far back in (0–1 of the way open; higher = it leaves sooner). */
@@ -458,7 +458,7 @@ export const GLOW_SMALL: typeof GLOW = { ...GLOW, reach: 0.7, spread: 0.7, riseS
 export const GLOW_BRIEF = { hold: 0.05, riseSpeed: 90, fadeSpeed: 11, spreadSpeed: 10 }
 
 /** The light on a morphing control (Popover): GLOW's, staying longer and adding up a little further. */
-export const MORPH_GLOW: typeof GLOW = { ...GLOW, stack: 3.5, hold: 0.5 }
+export const MORPH_GLOW: typeof GLOW = { ...GLOW, stack: 2.5, hold: 0.5 }
 export const MORPH_GLOW_SMALL: typeof GLOW = { ...GLOW_SMALL, stack: MORPH_GLOW.stack, hold: MORPH_GLOW.hold }
 
 /**
@@ -476,8 +476,8 @@ export const MORPH_GLOW_SMALL: typeof GLOW = { ...GLOW_SMALL, stack: MORPH_GLOW.
 export const LIGHT = {
   on: true,
   /** How white the glass is under the pointer at full light (0–1): on a light page, and on a dark one. */
-  strength: 0.3,
-  strengthDark: 0.16,
+  strength: 0.15,
+  strengthDark: 0.08,
   /** How much of the full light a press brings. */
   press: 1,
   /** The light's radius: `size ×` the glass's longer side, between `sizeMin` and `sizeMax` px. */
