@@ -1274,17 +1274,18 @@ describe("the app", () => {
           }),
         )
         const [t1, t2] = [() => s.model.world.terminals[0]!, () => s.model.world.terminals[1]!]
-        assert.strictEqual(viewOf(s.model, t1()), "terminal")
+        // Until it is set, an agent opens on its Chat.
+        assert.strictEqual(viewOf(s.model, t1()), "chat")
         s.send(
           AppMessage.LoadedUiState({
             folded: {},
             agentOrder: "priority",
-            agentView: { t2: "terminal" },
-            newAgentView: "chat",
+            agentView: { t2: "chat" },
+            newAgentView: "terminal",
           }),
         )
-        assert.strictEqual(viewOf(s.model, t1()), "chat")
-        assert.strictEqual(viewOf(s.model, t2()), "terminal")
+        assert.strictEqual(viewOf(s.model, t1()), "terminal")
+        assert.strictEqual(viewOf(s.model, t2()), "chat")
       }),
   )
 
@@ -1412,8 +1413,8 @@ describe("the app", () => {
         s.model.world.transcripts.t1?.events.map((event) => event.text),
         ["Fix it", "Done."],
       )
-      assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "terminal")
-      // A phone opens it on its Chat; a desktop on its Terminal.
+      // A desktop opens it on its Chat until Settings says the Terminal; a phone always does.
+      assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "chat")
       s.send(AppMessage.ChangedNarrow({ narrow: true }))
       assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "chat")
     }),
@@ -1429,7 +1430,7 @@ describe("the app", () => {
       s.send(AppMessage.ChangedFleet({ fleet: fleetOf(omp) }))
       const shown = s.model.world.terminals[0]!
       assert.isTrue(hasClaudeSession(shown))
-      assert.strictEqual(viewOf(s.model, shown), "terminal")
+      assert.strictEqual(viewOf(s.model, shown), "chat")
       s.send(AppMessage.ChangedNarrow({ narrow: true }))
       assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "chat")
     }),
