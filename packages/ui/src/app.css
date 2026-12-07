@@ -816,6 +816,22 @@ select.field {
   }
 }
 
+/* A live reply's words (domain/sdk.ts reveals them a few at a time): each fades in as it is added. */
+.live-word {
+  animation: live-word-in 420ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-word {
+    animation: none;
+  }
+}
+@keyframes live-word-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+  }
+}
+
 /* A compact ask (the Threads panel's foot): tight, small chips, secondary to the list. */
 .ask-compact {
   gap: 0.375rem;

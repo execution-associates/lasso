@@ -7,6 +7,7 @@
 #   /etc/systemd/system/lasso-release.service runs the installer
 #
 #   /etc/systemd/system/lasso.service         lasso itself, with --service only
+#   /etc/systemd/system/lasso-tap.service     the proxy its agents go out through, with --service only
 #
 #   sudo deploy/host/install-host.sh [--drop DIR] [--user NAME] [--no-enable] [--service]
 #   sudo deploy/host/install-host.sh --uninstall
@@ -102,11 +103,16 @@ if [ "$service" = 1 ]; then
     "$here/lasso.service.in" >"$units/lasso.service.new"
   chmod 644 "$units/lasso.service.new"
   mv "$units/lasso.service.new" "$units/lasso.service"
-  verify+=("$units/lasso.service")
+  sed -e "s|@USER@|$user|g" -e "s|@HOME@|$home|g" \
+    "$here/lasso-tap.service.in" >"$units/lasso-tap.service.new"
+  chmod 644 "$units/lasso-tap.service.new"
+  mv "$units/lasso-tap.service.new" "$units/lasso-tap.service"
+  verify+=("$units/lasso.service" "$units/lasso-tap.service")
 fi
 systemd-analyze verify "${verify[@]}"
 systemctl daemon-reload
 if [ "$enable" = 1 ]; then
   systemctl enable --now lasso-release.path
+  [ "$service" = 1 ] && systemctl enable --now lasso-tap.service
 fi
 echo "installed: drop folder $drop, release user $user, path unit $(systemctl is-active lasso-release.path)"

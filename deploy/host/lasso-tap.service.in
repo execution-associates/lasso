@@ -1,0 +1,20 @@
+# The tap: the proxy Claude Code agents lasso starts go out through, so their
+# Chats stream (packages/server/src/tap-proxy.ts). The same binary as
+# lasso.service, `lasso tap`, under a unit of its own: a lasso restart or deploy
+# never cuts an agent's reply or its network. scripts/deploy.sh restarts it only
+# when the tap's own code changed. Rendered by install-host.sh --service.
+[Unit]
+Description=lasso tap: the proxy lasso's Claude Code agents go out through
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=@USER@
+Environment=HOME=@HOME@
+Environment=PATH=@HOME@/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=@HOME@/.local/share/lasso/lasso tap
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

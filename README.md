@@ -36,8 +36,9 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
   gets its own git worktree and branch, on the machine you choose. Claude Code
   and Oh My Pi both run here.
 - **The real terminal, plus a readable chat.** An agent's page is its actual
-  terminal. Switch to Chat to read the same session as a conversation. Its
-  files and every change it has made sit beside it.
+  terminal. Switch to Chat to read the same session as a conversation, its
+  reply coming in word by word as it is written. Its files and every change it
+  has made sit beside it.
 - **Threads keep the context straight.** A long chat buries the thing you were
   asked. So a bot has threads, one topic each, and every ask can open a thread
   of its own: you talk the decision over there, and the main chat stays where
@@ -132,6 +133,9 @@ is doing. Agents are your own Claude Code, on your own login.
 
 Lasso listens on loopback only, and that listener trusts whoever reaches it.
 To run it as a service, see [Deploying](docs/development.md#deploying).
+`lasso tap` beside it (its own service, `lasso-tap.service`) is the local proxy
+a Claude Code agent's traffic goes through so its Chat streams; without it, a
+Chat shows each reply once it is whole.
 
 ### Reaching it from anywhere
 

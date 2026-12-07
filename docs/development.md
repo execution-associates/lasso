@@ -153,6 +153,22 @@ a door on lasso's server so its token never reaches a browser.
     asks them and count against the plan's Codex allowance; lasso reads
     Codex's token fresh each time and refreshes it only once it has expired,
     under Codex's `auth.lock`.
+  - `tap.ts`, `tap-proxy.ts`, `tap-client.ts`: the tap, so a Claude Code
+    agent's Chat streams its reply as it is written (its transcript has a
+    message only once it is whole). `lasso tap` is its own process under
+    `lasso-tap.service`: a proxy on `127.0.0.1:8380` (`LASSO_TAP_PORT`) that
+    decrypts CONNECTs to `api.anthropic.com` only, with a certificate from
+    lasso's own authority (name-constrained to that host; kept in
+    `LASSO_STATE_DIR/tap`), and tunnels every other host unread. A Claude
+    Code agent started or resumed on this machine while the tap answers on
+    `tap.sock` gets `HTTPS_PROXY`, `NO_PROXY` (loopback) and
+    `NODE_EXTRA_CA_CERTS`, and the label `lasso.tap`; its base URL stays
+    Anthropic's, which Remote Control needs. The tap keeps each session's
+    main thread (`x-claude-code-request-class: main`) as stream events,
+    which `read_sdk_stream` serves; nothing else of a request is kept. Every
+    process the agent runs goes out through it, so `scripts/deploy.sh`
+    restarts it only when its own code changed, and `LASSO_TAP=0` in lasso's
+    environment starts agents without it.
   - `server-settings.ts`, `api-server-settings.ts`: lasso's own settings in
     `lasso.db`, Settings › Server, and how they come in from the environment
     (Settings, below).
@@ -172,7 +188,9 @@ a door on lasso's server so its token never reaches a browser.
   - `api-terminals.ts`, `transcript.ts`, `dialogs.ts`: plain terminals and
     an agent's child terminals, an agent's session as its transcript (found from Claude Code's
     `~/.claude/sessions/<pid>.json`, read through herdr-core on its machine),
-    sending, interrupting, and answering its dialogs with keys
+    sending, interrupting (and then clearing the prompt Claude Code puts
+    back in its input, which a Chat never shows), and answering its dialogs
+    with keys
     (`docs/spikes/dialog-keys.md`); a dialog's questions on the fleet.
   - `pages.ts`: `open_page`, an agent's page in a tab of its pane: an HTML
     file, or an https address such as a dev server. The page (its file and
@@ -278,7 +296,9 @@ It shares production's `lasso.db` and herdr-core, so it starts with
 runner lease (`packages/server/src/lease.ts`, a row in `lasso.db` renewed
 every 5 s, taken over 30 s after its holder goes quiet) — the bot supervisor,
 the admin's agent notifications and the trust dialog's answer — and chat's
-loops, which hold their own lock. It reads production's settings from that
+loops, which hold their own lock. It shares production's tap too (its
+socket is in the same state folder), so an agent it starts streams when
+`lasso-tap.service` runs; `lasso tap` from the checkout stands in for it. It reads production's settings from that
 `lasso.db` (Settings › Server), never bringing any in, and never takes its Access
 or bots listeners. Bots keep talking to production. A server change that production
 should run still needs a deploy.
@@ -334,7 +354,7 @@ binary, the relay and the mod the way `scripts/deploy.sh` does, restarts
 ```sh
 sudo deploy/host/install-host.sh       # install the units and the installer, for the user who ran sudo; again after editing them
 sudo deploy/host/install-host.sh --drop "$LASSO_RELEASE_DROP"   # when deploy.env names another drop folder
-sudo deploy/host/install-host.sh --service   # also lasso.service itself, from deploy/host/lasso.service.in
+sudo deploy/host/install-host.sh --service   # also lasso.service itself and lasso-tap.service, from deploy/host/*.service.in
 /usr/local/lib/lasso/install-release.sh --status
 mise run deploy:rollback               # the previous release back, and a restart
 sudo /usr/local/lib/lasso/install-release.sh --force   # reinstall what current names
@@ -414,6 +434,8 @@ never a tool behind Access.
 | `LASSO_MODELS_FILE`   | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                                                                           |
 | `LASSO_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                                                                           |
 | `LASSO_RELAY`         | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                                                                                 |
+| `LASSO_TAP`           | `0`: Claude Code agents start without the tap, even while it runs (their Chats then show each reply once it is whole)                                                                                      |
+| `LASSO_TAP_PORT`      | `lasso tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                      |
 | `LASSO_RUNNER`        | `0` for a lasso beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                              |
 | `LASSO_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                             |
 

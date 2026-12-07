@@ -32,6 +32,7 @@ import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
 import { ModPlugin } from "./modplugin.ts"
 import { serveLlm } from "./llm/gateway.ts"
+import { TapClient } from "./tap-client.ts"
 import { Lease } from "./lease.ts"
 import { Alerts } from "./alerts.ts"
 import { alertActions } from "./api-alerts.ts"
@@ -80,6 +81,13 @@ if (process.argv[2] === "--version" || process.argv[2] === "version") {
 if (process.argv[2] === "sdk-run") {
   const { runSdkAgent } = await import("./sdk/runner.ts")
   process.exit(await runSdkAgent(process.argv[3] ?? ""))
+}
+
+// `lasso tap`: the proxy Claude Code agents go out through, so their Chats
+// stream (tap-proxy.ts). Its own process, under its own unit.
+if (process.argv[2] === "tap") {
+  const { runTap } = await import("./tap-proxy.ts")
+  await runTap()
 }
 
 /** A terminal viewer's socket, or a browser's DevTools socket (cdp.ts). */
@@ -271,6 +279,8 @@ runner.hold()
 const profiles = new Profiles(store)
 /** Lasso's model gateway, as a session on this machine reaches it. */
 const gatewayUrl = `http://127.0.0.1:${port}/llm`
+/** The tap Claude Code agents go out through, its own process (`lasso tap`, tap-proxy.ts). */
+const tap = new TapClient()
 // Browsers for agents and bots (browsers.ts), reached at /cdp/b/<id>/<token>/.
 const browserStore = new BrowserStore(store)
 const browserTokens = new BrowserTokens(join(stateDir(), "browser-token.key"))
@@ -661,6 +671,7 @@ const deps: ApiDeps = {
     transcripts,
     annotate: (address, msg, questions) => fleet.annotate(address, msg, questions),
     queue: chatQueue,
+    tap,
   },
   settings: {
     themes: themeStore,
@@ -697,6 +708,7 @@ const deps: ApiDeps = {
     devtools: () => Bun.which("chrome-devtools-mcp"),
   },
   gatewayUrl,
+  tap,
   // The runner is this very program: the compiled binary, or bun with this file.
   sdkRunner: process.argv[1]?.startsWith("/$bunfs")
     ? [process.execPath, "sdk-run"]

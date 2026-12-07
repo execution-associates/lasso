@@ -173,6 +173,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   TickedRemote: {},
   TickedSdkStream: {},
+  TickedLiveReveal: { address: Schema.String },
   LoadedSdkStream: {
     address: Schema.String,
     from: Schema.Number,
@@ -180,6 +181,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     events: Schema.Array(Schema.Unknown),
     busy: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
+    /** The session it was read from: another one (after /clear) starts the live reply over. */
+    session: Schema.optionalKey(Schema.NullOr(Schema.String)),
   },
   OpenedAskThread: { ask: Schema.String },
   ChangedPicture: { bot: Schema.String },
