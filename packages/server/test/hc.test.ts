@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { createServer, type Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { HcClient, HcError, Kind } from "../src/hc.ts"
+import { HcClient, HcError, isFocusReport, Kind } from "../src/hc.ts"
 
 // A stand-in core: plain-mode hello, then frames.
 const dir = mkdtempSync(join(tmpdir(), "lasso-hc-"))
@@ -116,4 +116,14 @@ test("hello, calls, errors, streams and control frames", async () => {
   expect(dropped).toBe(true)
   expect(disconnected).toBe(true)
   expect(hc.call("terminal.list")).rejects.toThrow()
+})
+
+test("a viewer's focus reports are told from what a person types", () => {
+  const bytes = (text: string) => new TextEncoder().encode(text)
+  expect(isFocusReport(bytes("\x1b[I"))).toBe(true)
+  expect(isFocusReport(bytes("\x1b[O"))).toBe(true)
+  expect(isFocusReport(bytes("I"))).toBe(false)
+  expect(isFocusReport(bytes("\x1b[A"))).toBe(false)
+  expect(isFocusReport(bytes("\x1b[Ia"))).toBe(false)
+  expect(isFocusReport(bytes("\x1b"))).toBe(false)
 })
