@@ -139,3 +139,37 @@ describe("a tool call as a row", () => {
     expect(commandHead('cd "/a b" ; cd c && git status')).toBe("git status")
   })
 })
+
+describe("a message sent while the agent worked", () => {
+  it("starts its own turn, its reply read in full above the work that goes on", () => {
+    const turns = turnsOf([
+      { kind: "user", text: "Build it" },
+      tool("Bash", { command: "a" }),
+      { kind: "user", text: "document it in the README", midTurn: true },
+      { kind: "text", text: "Agreed. Adding a README section." },
+      tool("Bash", { command: "b" }),
+      { kind: "text", text: "Done." },
+    ])
+    expect(turns).toHaveLength(2)
+    const second = turns[1]!
+    expect(second.prompt?.text).toBe("document it in the README")
+    expect(second.lead.map(({ event }) => event.text)).toEqual(["Agreed. Adding a README section."])
+    expect(second.work.map(({ event }) => event.kind)).toEqual(["tool"])
+    expect(second.answer.map(({ event }) => event.text)).toEqual(["Done."])
+  })
+
+  it("a reply of text alone is the turn's answer, and a typed turn has no lead", () => {
+    const [alone] = turnsOf([
+      { kind: "user", text: "status?", midTurn: true },
+      { kind: "text", text: "Halfway." },
+    ])
+    expect(alone!.lead).toEqual([])
+    expect(alone!.answer.map(({ event }) => event.text)).toEqual(["Halfway."])
+    const [typed] = turnsOf([
+      { kind: "user", text: "Fix it" },
+      { kind: "text", text: "Looking." },
+      tool("Bash", { command: "a" }),
+    ])
+    expect(typed!.lead).toEqual([])
+  })
+})
