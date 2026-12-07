@@ -707,22 +707,6 @@ const claudeLink = (url: string | null | undefined) =>
       ]
     : []
 
-/** A page's pane items in its header's menu: a new terminal, a tab of its side area. */
-const paneItems = (model: AppModel, page: string): ReadonlyArray<MenuItem> => {
-  const host = hostOf(model.world, page)
-  const kids = host === undefined ? 0 : childrenOf(model.world, host.address).length
-  return host !== undefined && !model.narrow
-    ? [
-        {
-          id: "pane:terminal",
-          label: kids > 0 ? `New terminal · ${kids} open` : "New terminal",
-          danger: false,
-          icon: "prompt" as const,
-        },
-      ]
-    : []
-}
-
 const menuItemsOf = (
   model: AppModel,
   target: string,
@@ -841,7 +825,7 @@ const menuItemsOf = (
                           icon: "close-agent",
                         },
                       ]
-                    : paneItems(model, idOf(terminal)),
+                    : [],
             )
           : []),
         // A row's right click renames, parks and closes; the header has these as
@@ -929,7 +913,6 @@ const menuItemsOf = (
     items: onPage
       ? held.flatMap((one): ReadonlyArray<MenuItem> => {
           const terminal = terminalOfBot(model.world.terminals, bot.name)
-          if (one === "terminal") return paneItems(model, botPage(bot.name))
           if (one === "remote")
             return claudeLink(terminal ? model.remote[terminal.address] : undefined)
           if (one === "settings")
@@ -1445,10 +1428,6 @@ export const App = Html.component({
         savePane(page, { orientation }),
       )
 
-    /** A pick from a page's pane items in its header's menu: a new terminal. */
-    const paneChoice = (page: string, choice: string) =>
-      choice === "pane:terminal" ? newTerminal(page) : $.set({ ...model, menu: null })
-
     /** The appearance changed: redraw the texture, and keep it where the server can. */
     const restyle = (next: AppModel) => {
       const draw = retexture(next)
@@ -1754,12 +1733,6 @@ export const App = Html.component({
                 ? $.set({ ...model, renaming: { id, draft: renameDraft(terminal) } })
                 : $.set(model)
             }
-            case "pane:terminal":
-            case "pane:files":
-            case "pane:changes":
-            case "pane:beside":
-            case "pane:below":
-              return paneChoice(id, message.id)
             case "pin":
             case "unpin": {
               const terminal = agentById(world, id)
@@ -1832,7 +1805,6 @@ export const App = Html.component({
         }
         // A link item: its anchor opened the page; the menu only closes.
         if (message.id === "remote") return $.set(model)
-        if (message.id.startsWith("pane:")) return paneChoice(botPage(id), message.id)
         switch (message.id) {
           case "open":
             return $.set(model).run(go(botRoute(id)))
