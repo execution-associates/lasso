@@ -2,6 +2,7 @@ import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { loadNewAgentView, setNewAgentView } from "../client.ts"
+import { Form, FormRow } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
@@ -81,16 +82,27 @@ export const NewAgentViewPanel = Html.component({
       model.error !== null && ErrorLine(h, model.error),
       model.view === null && model.error === null
         ? Loading(h, "Loading…")
-        : Segmented(h, {
-            label: "What an agent opens on",
-            items: [
-              {
-                label: "Terminal",
-                on: model.view === "terminal",
-                message: M.Picked({ view: "terminal" }),
-              },
-              { label: "Chat", on: model.view === "chat", message: M.Picked({ view: "chat" }) },
-            ],
-          }),
+        : Form(
+            h,
+            FormRow(
+              h,
+              { label: "Agents open on" },
+              Segmented(h, {
+                label: "What an agent opens on",
+                items: [
+                  {
+                    label: "Terminal",
+                    on: model.view === "terminal",
+                    message: M.Picked({ view: "terminal" }),
+                  },
+                  {
+                    label: "Chat",
+                    on: model.view === "chat",
+                    message: M.Picked({ view: "chat" }),
+                  },
+                ],
+              }),
+            ),
+          ),
     ),
 })
