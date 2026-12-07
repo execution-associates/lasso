@@ -188,7 +188,7 @@ import {
   shownWorld,
   statusKey,
   hasClaudeSession,
-  isSdkAgent,
+  streamsLive,
   themeById,
   viewOf,
   botViewKey,
@@ -2356,7 +2356,7 @@ export const App = Html.component({
       // The session on screen: its claude.ai page, while its remote control is on.
       case "TickedSdkStream": {
         const terminal = agentOnScreen(model)
-        if (!terminal || !isSdkAgent(terminal)) return model
+        if (!terminal || !streamsLive(terminal)) return model
         return $.run(
           LoadSdkStream.make({
             address: terminal.address,
@@ -4177,11 +4177,11 @@ export const App = Html.component({
           Stream.tick("5 seconds"),
         ).pipe(Stream.map(() => AppMessage.TickedRemote())),
       ),
-    // An Agent SDK agent's reply streams in while its chat shows: read twice a second.
+    // An agent's reply streams in while its chat shows: read twice a second.
     (() => {
       const terminal = agentOnScreen(model)
       return terminal !== undefined &&
-        isSdkAgent(terminal) &&
+        streamsLive(terminal) &&
         viewOf(model, terminal) === "chat" &&
         model.visible
         ? Subscription.make("sdk-stream", terminal.address, () =>

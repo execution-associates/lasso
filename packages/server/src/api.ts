@@ -411,6 +411,27 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       ? { LASSO_URL: deps.gatewayUrl.replace(/\/llm\/?$/, "") }
       : {}
 
+  /**
+   * Claude Code on this machine talks to Anthropic through lasso's tap
+   * (tap.ts), so its Chat streams; one on a profile's endpoint does not, nor
+   * one on another machine, which does not reach lasso's loopback.
+   */
+  const tapInto = (
+    machine: string | null,
+    env: Record<string, string>,
+    labels: Record<string, string>,
+  ) => {
+    if (
+      machine === null &&
+      deps.gatewayUrl &&
+      env.ANTHROPIC_BASE_URL === undefined &&
+      process.env.LASSO_TAP !== "0"
+    ) {
+      env.ANTHROPIC_BASE_URL = `${deps.gatewayUrl.replace(/\/llm\/?$/, "")}/tap`
+      labels["lasso.tap"] = "1"
+    } else delete labels["lasso.tap"]
+  }
+
   /** A project's repository path from its name in list_projects, or an absolute path as it is. */
   const projectPath = async (project: string): Promise<string> => {
     if (isAbsolute(project)) return project
@@ -871,6 +892,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...themed,
         ]
         if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
+        if (!omp && !sdk) tapInto(machine, env, labels)
         // Kept on the terminal, so a resume runs with the same model and effort.
         if (claudeModel !== "") labels["lasso.model"] = claudeModel
         if (claudeEffort !== "") labels["lasso.effort"] = claudeEffort
@@ -1720,6 +1742,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (handed.fallback !== null) labels["lasso.browser"] = handed.fallback
         else delete labels["lasso.browser"]
         if (named && !profile) delete labels["lasso.profile"]
+        tapInto(machine, env, labels)
         const scheme = labels["lasso.scheme"]
         const themed = await themeArgs(
           scheme === "light" || scheme === "dark" ? scheme : undefined,

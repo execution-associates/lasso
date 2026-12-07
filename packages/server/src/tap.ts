@@ -1,0 +1,175 @@
+// The tap: Claude Code's own Anthropic traffic, passed through lasso so its
+// Chat can show a reply as it is written. Claude Code in a terminal writes its
+// transcript a whole message at a time; lasso starts it with ANTHROPIC_BASE_URL
+// at /tap on its local listener, and the tap forwards every request to
+// Anthropic as it came, the session's own credentials included, and answers
+// with Anthropic's response as it came. On the way through it keeps the main
+// conversation's streamed events, per session, for the Chat to read
+// (read_live_stream), until the next message starts.
+//
+// Only the main thread is kept: a streamed /v1/messages request naming its
+// session (x-claude-code-session-id) and no subagent (x-claude-code-agent-id).
+// Side calls (titles, summaries) do not stream and pass untouched.
+//
+// Nothing of a request is logged or kept but those events. The credentials go
+// to Anthropic and nowhere else.
+
+/** Where the tap sends what it is given; a test points it elsewhere. */
+export const anthropicUpstream = "https://api.anthropic.com"
+
+/** A session's buffer is dropped after this long without a request. */
+const idleMs = 30 * 60_000
+
+/** Request headers that belong to this hop, not to Anthropic. */
+const hopHeaders = ["host", "connection", "content-length", "accept-encoding", "transfer-encoding"]
+/** Response headers that no longer hold once the body is passed on as read. */
+const spentHeaders = ["content-encoding", "content-length", "transfer-encoding", "connection"]
+
+interface Buffer {
+  /** The number of events before `events[0]`. */
+  base: number
+  /** The message under way, from its message_start. */
+  events: Array<unknown>
+  at: number
+}
+
+export interface LiveRead {
+  readonly events: ReadonlyArray<unknown>
+  /** Where the next read starts. */
+  readonly next: number
+}
+
+export class Tap {
+  private readonly sessions = new Map<string, Buffer>()
+
+  constructor(
+    private readonly upstream: string = anthropicUpstream,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** A session's events after `after`: from its current message's start when `after` is gone or ahead. */
+  read(session: string, after: number): LiveRead {
+    const held = this.sessions.get(session)
+    if (!held) return { events: [], next: 0 }
+    const end = held.base + held.events.length
+    const from = after >= held.base && after <= end ? after : held.base
+    return { events: held.events.slice(from - held.base), next: end }
+  }
+
+  /** Forward one request (`path` is what follows /tap) and keep the main thread's events. */
+  async serve(request: Request, path: string): Promise<Response> {
+    const url = new URL(request.url)
+    const headers = new Headers(request.headers)
+    for (const name of hopHeaders) headers.delete(name)
+    const body =
+      request.method === "GET" || request.method === "HEAD"
+        ? undefined
+        : await request.arrayBuffer()
+    let upstream: Response
+    try {
+      upstream = await fetch(this.upstream + path + url.search, {
+        method: request.method,
+        headers,
+        ...(body === undefined ? {} : { body }),
+        redirect: "manual",
+      })
+    } catch {
+      // Claude Code retries an overloaded API; the next try may get through.
+      return Response.json(
+        {
+          type: "error",
+          error: { type: "overloaded_error", message: "lasso's tap could not reach Anthropic" },
+        },
+        { status: 529 },
+      )
+    }
+    const answer = new Headers(upstream.headers)
+    for (const name of spentHeaders) answer.delete(name)
+    const session = request.headers.get("x-claude-code-session-id")
+    const main =
+      session !== null &&
+      /^[A-Za-z0-9-]{1,64}$/.test(session) &&
+      request.headers.get("x-claude-code-agent-id") === null &&
+      path.startsWith("/v1/messages") &&
+      !path.startsWith("/v1/messages/") &&
+      upstream.ok &&
+      upstream.body !== null &&
+      (upstream.headers.get("content-type") ?? "").includes("text/event-stream")
+    if (!main) return new Response(upstream.body, { status: upstream.status, headers: answer })
+    this.sweep()
+    const kept = this.keeper(session)
+    let stopped = false
+    const keep = (event: unknown) => {
+      if ((event as { type?: unknown }).type === "message_stop") stopped = true
+      kept(event)
+    }
+    const decoder = new TextDecoder()
+    let pending = ""
+    const take = (text: string) => {
+      pending += text
+      // An SSE event ends at a blank line; only its data line matters here.
+      let cut = pending.indexOf("\n\n")
+      while (cut >= 0) {
+        const frame = pending.slice(0, cut)
+        pending = pending.slice(cut + 2)
+        const data = frame
+          .split("\n")
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trimStart())
+          .join("\n")
+        if (data !== "") {
+          try {
+            keep(JSON.parse(data))
+          } catch {
+            // Not an event the Chat can draw: the client still gets it.
+          }
+        }
+        cut = pending.indexOf("\n\n")
+      }
+    }
+    const tee = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, out) {
+        out.enqueue(chunk)
+        take(decoder.decode(chunk, { stream: true }).replaceAll("\r\n", "\n"))
+      },
+      flush() {
+        take(decoder.decode() + "\n\n")
+        // Cut short: what it wrote is dropped, not left standing as if still written.
+        if (!stopped) kept({ type: "message_stop" })
+      },
+    })
+    return new Response(upstream.body!.pipeThrough(tee), {
+      status: upstream.status,
+      headers: answer,
+    })
+  }
+
+  /** Keeps one stream's events in its session's buffer, as Agent SDK stream messages. */
+  private keeper(session: string): (event: unknown) => void {
+    return (event) => {
+      const type = (event as { type?: unknown }).type
+      if (typeof type !== "string") return
+      let held = this.sessions.get(session)
+      if (!held) {
+        held = { base: 0, events: [], at: this.now() }
+        this.sessions.set(session, held)
+      }
+      held.at = this.now()
+      // A new message: the one before is the transcript's now.
+      if (type === "message_start") {
+        held.base += held.events.length
+        held.events = []
+      }
+      held.events.push({ type: "stream_event", parent_tool_use_id: null, event })
+      // Whole: the transcript takes it from here.
+      if (type === "message_stop") held.events.push({ type: "assistant", parent_tool_use_id: null })
+    }
+  }
+
+  private sweep() {
+    const now = this.now()
+    for (const [session, held] of this.sessions) {
+      if (now - held.at > idleMs) this.sessions.delete(session)
+    }
+  }
+}

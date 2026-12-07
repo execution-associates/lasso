@@ -22,6 +22,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { readSdkEvents, sdkSpec, SdkUnreachable, sdkState, sendSdk } from "./sdk/agents.ts"
 import { machineOf, projectSlug, type Session, type Transcripts } from "./transcript.ts"
+import type { Tap } from "./tap.ts"
 
 export interface TerminalDeps {
   readonly fleet: () => Fleet
@@ -45,6 +46,8 @@ export interface TerminalDeps {
   }
   /** What agents' chats hold while they work (chat-queue.ts). */
   readonly queue?: ChatQueue
+  /** Claude Code's replies as they stream, from the sessions lasso started on it (tap.ts). */
+  readonly tap?: Tap
   /** The environment of a shell lasso starts on a machine: Claude Code's theme in launch mode (claude-theme.ts). */
   readonly shellEnv?: (machine: string | null) => Promise<Record<string, string>>
 }
@@ -420,15 +423,28 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "read_sdk_stream",
       description:
-        "An Agent SDK agent's messages as they stream, partial ones included (text and thinking deltas, tool calls building up), after a byte offset; with whether a turn is running and the session it is in. The finished conversation is read_transcript's.",
+        "An agent's reply as it streams, partial messages included (text and thinking deltas, tool calls building up), after an offset: an Agent SDK agent's, or a Claude Code agent's that lasso started through its tap. With whether a turn is running and the session it is in. The finished conversation is read_transcript's.",
       method: "GET",
       path: "terminals/:address/stream",
       input: S.Struct({ address: S.String, after: optional(S.String) }),
       run: async ({ address, after }) => {
         const found = find(address)
         const sdkId = found?.labels["lasso.sdk"]
-        if (!found || !sdkId) throw new ActionError("no Agent SDK agent there", 404)
         const offset = Number(after ?? "0")
+        if (found && !sdkId && found.labels["lasso.tap"] && deps.tap) {
+          // Claude Code in its terminal, through the tap: its session's reply under way.
+          const session = await sessionOf(found).catch(() => undefined)
+          const read = session
+            ? deps.tap.read(session.id, Number.isFinite(offset) && offset >= 0 ? offset : 0)
+            : { events: [], next: 0 }
+          return {
+            ...read,
+            busy: found.status?.state === "working",
+            session: session?.id ?? null,
+            error: null,
+          }
+        }
+        if (!found || !sdkId) throw new ActionError("no streaming agent there", 404)
         const read = await readSdkEvents(sdkId, Number.isFinite(offset) && offset >= 0 ? offset : 0)
         const state = await sdkState(sdkId)
         return {

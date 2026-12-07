@@ -32,6 +32,7 @@ import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
 import { ModPlugin } from "./modplugin.ts"
 import { serveLlm } from "./llm/gateway.ts"
+import { Tap } from "./tap.ts"
 import { Lease } from "./lease.ts"
 import { Alerts } from "./alerts.ts"
 import { alertActions } from "./api-alerts.ts"
@@ -271,6 +272,8 @@ runner.hold()
 const profiles = new Profiles(store)
 /** Lasso's model gateway, as a session on this machine reaches it. */
 const gatewayUrl = `http://127.0.0.1:${port}/llm`
+/** Claude Code's own traffic, passed through so a Chat streams (tap.ts). */
+const tap = new Tap(process.env.LASSO_TAP_UPSTREAM || undefined)
 // Browsers for agents and bots (browsers.ts), reached at /cdp/b/<id>/<token>/.
 const browserStore = new BrowserStore(store)
 const browserTokens = new BrowserTokens(join(stateDir(), "browser-token.key"))
@@ -661,6 +664,7 @@ const deps: ApiDeps = {
     transcripts,
     annotate: (address, msg, questions) => fleet.annotate(address, msg, questions),
     queue: chatQueue,
+    tap,
   },
   settings: {
     themes: themeStore,
@@ -1096,6 +1100,13 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (url.pathname === "/api/themes/stream") return themeStream(request)
       // The model gateway: a session's requests for a model that is not
       // Anthropic's. Local only, like every door that spends a provider's key.
+      // The tap: a Claude Code session's own requests to Anthropic, passed
+      // through with its own credentials. Local only: agents here reach it.
+      if (url.pathname.startsWith("/tap/")) {
+        return role === "local"
+          ? tap.serve(request, url.pathname.slice(4))
+          : new Response("not found", { status: 404 })
+      }
       if (url.pathname.startsWith("/llm/")) {
         return role === "local"
           ? serveLlm(request, url.pathname.slice(4), { db: store })

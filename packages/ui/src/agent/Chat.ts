@@ -1145,13 +1145,15 @@ const After = (h: Html.H<AppMessage>, id: string, event: ChatEvent, index: numbe
  * docked above the composer, and the composer, which types into the terminal.
  */
 /**
- * An Agent SDK agent's reply as it streams: text in as it is written, its
+ * An agent's reply as it streams (an SDK agent's, or Claude Code's through
+ * lasso's tap): text in as it is written, its
  * thinking folded under a line, a tool call with its input building up. The
  * transcript takes over once each message is whole.
  */
 const LiveTurn = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
   const live = model.sdkLive[terminal.address]
-  if (!live) return false
+  // A reply cut short (Escape) leaves no end behind: once the turn is over, so is its draft.
+  if (!live || (!live.busy && live.error === null)) return false
   return h.div.class("chat-live flex flex-col gap-2").children(
     live.blocks.map((block, index) =>
       block.kind === "text"

@@ -472,6 +472,10 @@ const agentLike = (terminal: {
 export const isSdkAgent = (terminal: { readonly labels: Readonly<Record<string, string>> }) =>
   terminal.labels["lasso.sdk"] !== undefined
 
+/** An agent whose reply streams into its Chat: an SDK agent, or Claude Code lasso started through its tap. */
+export const streamsLive = (terminal: { readonly labels: Readonly<Record<string, string>> }) =>
+  isSdkAgent(terminal) || terminal.labels["lasso.tap"] === "1"
+
 /** A terminal whose conversation lasso can read as a chat: `claude`, `omp`, or an SDK agent. */
 export const hasClaudeSession = (terminal: {
   readonly program: string | null
