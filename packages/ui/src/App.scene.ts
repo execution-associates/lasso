@@ -95,7 +95,12 @@ const scene = (
       .resolve(LoadBots, AppMessage.LoadedBots({ bots }))
       .resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
       .resolve(LoadProjects, AppMessage.LoadedProjects({ projects: [] }))
-      .resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null }))
+      // A desktop here opens agents on their Terminal, as a person who set it does;
+      // a scene goes narrow to show the Chat.
+      .resolve(
+        LoadUiState,
+        AppMessage.LoadedUiState({ folded: {}, agentOrder: null, newAgentView: "terminal" }),
+      )
       .resolve(LoadModels, Component.noop)
       .resolve(LoadProviders, Component.noop)
       .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
