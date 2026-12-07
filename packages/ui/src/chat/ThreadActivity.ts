@@ -164,6 +164,7 @@ export const ThreadActivity = Html.component({
     const turn: Turn = {
       index: 0,
       prompt: { kind: "user", at: props.since },
+      lead: [],
       work: props.work.map((event, index) => ({ event, index })),
       answer: [],
       after: [],

@@ -797,6 +797,12 @@ const Stream = (
         turn.prompt
           ? Prompt(h, model, turn.prompt, turn.index, machineOf(terminal.address))
           : false,
+        turn.lead.map(({ event, index }) =>
+          h.div
+            .key(`l${index}`)
+            .class("chat-text chat-answer text-ink")
+            .children(Rich(h, event.text ?? "")),
+        ),
         turn.work.length > 0
           ? Work(h, model, id, turn, live, cut && at === 0 && turn.prompt === undefined)
           : false,
@@ -843,6 +849,7 @@ const fromBase = (turn: Turn, base: number): Turn =>
     : {
         ...turn,
         index: turn.index - base,
+        lead: turn.lead.map((one) => ({ ...one, index: one.index - base })),
         work: turn.work.map((one) => ({ ...one, index: one.index - base })),
         answer: turn.answer.map((one) => ({ ...one, index: one.index - base })),
         after: turn.after.map((one) => ({ ...one, index: one.index - base })),
