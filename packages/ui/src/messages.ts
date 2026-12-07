@@ -146,6 +146,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     agentView: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
     ),
+    /** What an agent opens on until it is switched (Settings › Agents). */
+    newAgentView: Schema.optionalKey(Schema.Literals(["chat", "terminal"])),
     /** Each page's pane as lasso keeps it, by agent id or `bot:<name>`. */
     panes: Schema.optionalKey(Schema.Record(Schema.String, PaneKept)),
   },

@@ -472,8 +472,10 @@ lasso's email and Telegram channels are not here.
 
 ### An agent's pane
 
-An agent's or a bot's page is one pane: the agent (its chat or its terminal)
-and, once anything is open beside it, one side area of tabs with a divider
+An agent's or a bot's page is one pane: the agent (its chat or its terminal:
+the one last switched to, kept in lasso's UI state, else what Settings ›
+Agents › Opens on says, the Terminal unless set; a phone always shows the
+chat) and, once anything is open beside it, one side area of tabs with a divider
 between them (`ui/src/agent/Pane.ts`, `ui/src/domain/pane.ts`). The side area
 sits beside the agent from 1024px wide, below it under that, until the person
 turns it (its tab bar's turn button or ⌘⇧D). Its tabs are its Files, always

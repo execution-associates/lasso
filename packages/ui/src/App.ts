@@ -985,6 +985,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   drafts: {},
   draftFiles: {},
   agentView: {},
+  newAgentView: "terminal",
   chatOpen: {},
   chatFiles: {},
   agentViewSaving: {},
@@ -2507,6 +2508,7 @@ export const App = Html.component({
           folded: message.folded,
           agentOrder: message.agentOrder ?? "priority",
           agentView: { ...message.agentView, ...saving },
+          newAgentView: message.newAgentView ?? "terminal",
           // Each page's pane, read once when the page loads: after that only this
           // tab's own gestures move it, so another tab or device never shifts it live.
           // One changed here before the read stays as changed.
