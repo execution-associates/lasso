@@ -109,9 +109,9 @@ describe("BotPage", () => {
       s.props(props({ paneShown: false, paneTabs: 2 }))
         .expect(button("Show the pane, 2 tabs"))
         .toExist()
-      // A phone has it too, on its chat.
+      // A phone has none: the switch under its header shows the pane's tabs.
       const phone = yield* page({ narrow: true })
-      phone.expect(button("Show the pane: its Files")).toExist()
+      phone.expect(button("Show the pane: its Files")).toBeAbsent()
       // A stopped bot's Terminal has no pane.
       const stopped = yield* page({ tab: "terminal", state: "stopped", terminal: null })
       stopped.expect(button("Show the pane: its Files")).toBeAbsent()

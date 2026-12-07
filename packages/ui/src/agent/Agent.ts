@@ -263,14 +263,15 @@ export const AgentView = (
               message: AppMessage.ToggledAgentView({ id, view }),
             })),
           }),
-        // Its pane: the side area put away, or shown again.
-        PaneToggle(h, {
-          shown: paneOpen,
-          // What waits there besides its Files.
-          tabs: tabs.filter((tab) => tab !== "files").length,
-          beside: horizontalOf(pane, model.atLeast1024),
-          message: AppMessage.ToggledPane({ page: id }),
-        }),
+        // Its pane: the side area put away, or shown again. A phone's switch under the header does that.
+        !model.narrow &&
+          PaneToggle(h, {
+            shown: paneOpen,
+            // What waits there besides its Files.
+            tabs: tabs.filter((tab) => tab !== "files").length,
+            beside: horizontalOf(pane, model.atLeast1024),
+            message: AppMessage.ToggledPane({ page: id }),
+          }),
         // Remote control on: the session's own page on claude.ai.
         typeof model.remote[terminal.address] === "string" &&
           !folded.includes("remote") &&
