@@ -109,6 +109,22 @@ describe("a tool call as a row", () => {
       target: "list_agents",
       context: "lasso",
     })
+    expect(toolLabel(tool("Skill", { skill: "wrap", args: "minor" }))).toMatchObject({
+      kind: "skill",
+      verb: "Used skill",
+      target: "wrap",
+      context: "",
+      detail: "minor",
+    })
+    expect(countsOf([tool("Skill", { skill: "wrap" })])).toEqual(["used skill wrap"])
+    expect(
+      runLine([
+        tool("Skill", { skill: "wrap" }),
+        tool("Bash", { command: "a" }),
+        tool("Skill", { skill: "run" }),
+        tool("Skill", { skill: "wrap" }),
+      ]),
+    ).toBe("Used skills wrap, run · Ran 1 command")
   })
 
   it("a run of calls reads as counts by kind", () => {

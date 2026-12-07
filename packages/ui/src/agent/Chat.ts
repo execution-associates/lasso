@@ -575,6 +575,7 @@ export const toolIcon: Record<ToolKind, IconName> = {
   subagent: "tool-subagent",
   todos: "tool-todos",
   mcp: "tool-mcp",
+  skill: "tool-other",
   other: "tool-other",
 }
 
