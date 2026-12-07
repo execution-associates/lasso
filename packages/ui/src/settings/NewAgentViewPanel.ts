@@ -40,7 +40,7 @@ export const SaveNewAgentView = Command.make(
 
 /**
  * Settings › Agents › Opens on: whether an agent's page shows its Chat or its
- * Terminal until it is switched there. Kept in lasso, so every browser and
+ * Terminal until it is switched there, the Chat until it is set. Kept in lasso, so every browser and
  * device opens agents the same way. A phone always shows the Chat.
  */
 export const NewAgentViewPanel = Html.component({
@@ -77,7 +77,7 @@ export const NewAgentViewPanel = Html.component({
         title: "Opens on",
         hook: "new-agent-view",
         description:
-          "What an agent's page shows until you switch it: its Chat or its Terminal. An agent you have switched keeps your choice; a phone always shows the Chat.",
+          "What an agent's page shows until you switch it: its Chat or its Terminal, the Chat until you set it. An agent you have switched keeps your choice; a phone always shows the Chat.",
       },
       model.error !== null && ErrorLine(h, model.error),
       model.view === null && model.error === null
@@ -91,14 +91,14 @@ export const NewAgentViewPanel = Html.component({
                 label: "What an agent opens on",
                 items: [
                   {
-                    label: "Terminal",
-                    on: model.view === "terminal",
-                    message: M.Picked({ view: "terminal" }),
-                  },
-                  {
                     label: "Chat",
                     on: model.view === "chat",
                     message: M.Picked({ view: "chat" }),
+                  },
+                  {
+                    label: "Terminal",
+                    on: model.view === "terminal",
+                    message: M.Picked({ view: "terminal" }),
                   },
                 ],
               }),
