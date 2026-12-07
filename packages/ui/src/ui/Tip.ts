@@ -28,7 +28,7 @@ export interface TipOptions<Msg> {
 }
 
 export const tipPopupClass =
-  "tip-popup flex items-center gap-2 border border-faint bg-surface-deep px-2 py-1 font-sans text-12 font-normal normal-case tracking-normal whitespace-nowrap text-ink shadow-float"
+  "tip-popup flex items-center gap-2 rounded-control border border-faint bg-surface-deep px-2 py-1 font-sans text-12 font-normal normal-case tracking-normal whitespace-nowrap text-ink shadow-float"
 
 export const Tip = <Msg>(h: Html.H<Msg>, options: TipOptions<Msg>) =>
   Tooltip(h, {

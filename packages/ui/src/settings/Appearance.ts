@@ -37,7 +37,7 @@ const Preview = (h: Html.H<AppMessage>, model: AppModel, theme: ThemeDef) => {
   const scrim = `color-mix(in srgb, ${theme.ui.panelBg} ${Math.round(prefs.dim * 100)}%, transparent)`
   return h.div
     .class(
-      "preview grid overflow-hidden border border-line bg-surface bg-cover bg-center text-ink",
+      "preview grid overflow-hidden rounded-surface border border-line bg-surface bg-cover bg-center text-ink",
       live && "preview-live ground",
     )
     .attr("aria-hidden", "true")
@@ -70,19 +70,29 @@ const Preview = (h: Html.H<AppMessage>, model: AppModel, theme: ThemeDef) => {
             )
             .children("Two things need you."),
           h.div
-            .class("preview-card flex flex-col gap-1 border border-faint bg-surface-deep p-1")
+            .class(
+              "preview-card flex flex-col gap-1 rounded-surface border border-faint bg-surface-deep p-1",
+            )
             .children(
               bar(h, "preview-line", "bg-outline", "100%", "4px"),
               bar(h, "preview-line preview-line-short", "bg-muted/70", "60%", "4px"),
               h.span
                 .class("preview-chips flex gap-1")
                 .children(
-                  bar(h, "preview-chip-primary", "border border-outline bg-strong", "26px", "8px"),
-                  bar(h, "preview-chip", "border border-outline", "26px", "8px"),
+                  bar(
+                    h,
+                    "preview-chip-primary",
+                    "rounded-chip border border-outline bg-strong",
+                    "26px",
+                    "8px",
+                  ),
+                  bar(h, "preview-chip", "rounded-chip border border-outline", "26px", "8px"),
                 ),
             ),
           h.div
-            .class("preview-term mt-auto flex gap-1 border border-line bg-stage p-1")
+            .class(
+              "preview-term mt-auto flex gap-1 rounded-surface border border-line bg-stage p-1",
+            )
             .children(
               [
                 theme.ansi.green,

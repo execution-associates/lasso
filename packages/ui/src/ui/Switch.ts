@@ -48,3 +48,27 @@ export const SwitchBare = <M>(
         .on("change", options.message),
       h.span.class("switch-track").attr("aria-hidden", "true"),
     )
+
+/**
+ * A short label drawn inside the track, opposite the knob, for a switch
+ * tucked beside a field (the palette's Done). The word swaps sides with it.
+ */
+export const SwitchPill = <M>(
+  h: Html.H<M>,
+  options: { readonly on: boolean; readonly label: string; readonly message: M },
+) =>
+  h.label
+    .class("switch switch-pill relative inline-flex flex-none cursor-pointer")
+    .children(
+      h.input
+        .attr("type", "checkbox")
+        .attr("role", "switch")
+        .attr("aria-label", options.label)
+        .class("switch-input peer absolute size-full opacity-0")
+        .checked(options.on)
+        .on("change", options.message),
+      h.span
+        .class("switch-track font-sans text-11 font-medium")
+        .attr("aria-hidden", "true")
+        .children(options.label),
+    )

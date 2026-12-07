@@ -16,6 +16,7 @@ import { Effect, Schedule, Schema, Stream } from "effect"
 import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
 import { keepSendKey } from "./domain/sendKey.ts"
+import { doneItems } from "./domain/done.ts"
 import { AgentView } from "./agent/Agent.ts"
 import { paneTabs, PaneWork, splitBox } from "./agent/Pane.ts"
 import { Screen } from "./agent/Screen.ts"
@@ -243,7 +244,15 @@ import { ParkedView, parkedAddress, parkedTerminal } from "./agent/Parked.ts"
 import { AgentsList, BotsList } from "./shell/Lists.ts"
 import { RowMenu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
-import { botThreadsKey, pinLink, doneSection, Rail, RailStrip, TabBar } from "./shell/Rail.ts"
+import {
+  botThreadsKey,
+  doneAskRoute,
+  pinLink,
+  doneSection,
+  Rail,
+  RailStrip,
+  TabBar,
+} from "./shell/Rail.ts"
 import { dragThreshold, dropOf, movedBy } from "./domain/pinOrder.ts"
 import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
@@ -619,15 +628,27 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       group: "Terminals",
     })
   }
-  for (const parked of world.parked) {
-    items.push({
-      id: `parked:${parked.id}`,
-      label: parked.title,
-      hint: parked.summary ?? "",
-      meta: `done ${ago(model.now, parked.parkedMs)}`,
-      mark: "quiet",
-      group: "Done",
-    })
+  // Done, newest first: the agents marked done and the settled asks.
+  for (const item of doneItems(world)) {
+    if (item.kind === "agent") {
+      items.push({
+        id: `parked:${item.parked.id}`,
+        label: item.parked.title,
+        hint: item.parked.summary ?? "",
+        meta: `done ${ago(model.now, item.ms)}`,
+        mark: "quiet",
+        group: "Done",
+      })
+    } else {
+      items.push({
+        id: `done-ask:${item.ask.id}`,
+        label: item.ask.question,
+        hint: `${askerOf(item.ask)} asked`,
+        meta: `done ${ago(model.now, item.ms)}`,
+        mark: "ask",
+        group: "Done",
+      })
+    }
   }
   const sections: ReadonlyArray<[SettingsSection, string]> = [
     ["models", "Models: providers, profiles, subagents and fallbacks"],
@@ -1640,6 +1661,12 @@ export const App = Html.component({
             return land(botRoute(rest))
           case "parked":
             return $.set(closed).run(go(parkedRoute(Number(rest))))
+          case "done-ask": {
+            const ask = doneItems(world).find((one) => one.kind === "ask" && one.ask.id === rest)
+            return ask?.kind === "ask"
+              ? $.set(closed).run(go(doneAskRoute(ask.ask)))
+              : $.set(closed)
+          }
           case "settings":
             return $.set(closed).run(go(settingsRoute(rest as SettingsSection)))
           case "ask": {
@@ -4513,7 +4540,7 @@ export const App = Html.component({
         .children(
           h.div
             .class(
-              "gone flex max-w-field flex-col items-start gap-3 border border-line bg-plate p-6",
+              "gone flex max-w-field flex-col items-start gap-3 rounded-surface border border-line bg-plate p-6",
             )
             .children(
               h.h1.class("view-title text-22 font-medium text-strong").children(`${what} is gone`),
@@ -4719,7 +4746,7 @@ export const App = Html.component({
                   model.notice !== null &&
                     h.div
                       .class(
-                        "notice pointer-events-auto flex min-w-0 max-w-dialog items-center gap-4 border bg-surface-deep py-1 pl-3 pr-2 text-13 shadow-float",
+                        "notice pointer-events-auto flex min-w-0 max-w-dialog items-center gap-4 rounded-surface border bg-surface-deep py-1 pl-3 pr-2 text-13 shadow-float",
                         model.notice.error
                           ? "notice-error border-bad text-bad"
                           : "border-faint text-strong",

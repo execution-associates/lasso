@@ -597,14 +597,14 @@ export const TerminalPane = Html.component({
         model.stream === "reconnecting" &&
           h.div
             .class(
-              "xterm-note absolute right-4 bottom-3 border border-line bg-surface-deep px-2 py-1 text-12 text-muted",
+              "xterm-note absolute right-4 bottom-3 rounded-control border border-line bg-surface-deep px-2 py-1 text-12 text-muted",
             )
             .attr("role", "status")
             .children("Reconnecting…"),
         model.stream === "ended" &&
           h.div
             .class(
-              "xterm-note absolute right-4 bottom-3 border border-line bg-surface-deep px-2 py-1 text-12 text-muted",
+              "xterm-note absolute right-4 bottom-3 rounded-control border border-line bg-surface-deep px-2 py-1 text-12 text-muted",
             )
             .attr("role", "status")
             .children(`Ended: ${model.reason}`),

@@ -121,7 +121,7 @@ export const InboxButton = (
           h.button.class(
             "inbox-button relative inline-flex flex-none cursor-pointer items-center justify-center gap-1 rounded-control p-0",
             place === "rail" && waiting > 0 ? "h-control px-1" : "size-control",
-            place !== "rail" && "border border-faint",
+            place !== "rail" && "rounded-control border border-faint",
             asks > 0 ? "inbox-full text-accent hover:text-strong" : "text-muted hover:text-strong",
             place === "rail" && "hover:bg-hover",
           ),

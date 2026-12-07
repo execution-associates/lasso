@@ -30,7 +30,7 @@ export const generalTab = (h: Html.H<AppMessage>, model: AppModel, card: ThemeDe
   const prefs = prefsOf(model, card)
   const backdrop = (on: boolean) =>
     cx(
-      "backdrop flex-none border bg-fill bg-cover bg-center text-12 text-muted cursor-pointer hover:border-outline",
+      "backdrop flex-none rounded-control border bg-fill bg-cover bg-center text-12 text-muted cursor-pointer hover:border-outline",
       on ? "backdrop-on border-accent outline-2 outline-offset-2 outline-accent" : "border-faint",
     )
   const swatchSize = { width: "96px", height: "60px" }

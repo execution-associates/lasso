@@ -78,7 +78,7 @@ export const ExitedView = (h: Html.H<AppMessage>, terminal: Terminal) => {
         ),
       h.pre
         .class(
-          "exited-screen min-h-0 flex-1 overflow-auto border border-line bg-plate p-3 font-mono text-12 whitespace-pre text-ink",
+          "exited-screen min-h-0 flex-1 overflow-auto rounded-surface border border-line bg-plate p-3 font-mono text-12 whitespace-pre text-ink",
         )
         .attr("aria-label", "Its last screen")
         .onMount(LastScreen({ address: terminal.address }))

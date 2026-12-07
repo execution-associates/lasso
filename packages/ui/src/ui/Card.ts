@@ -144,5 +144,5 @@ export const chipClass = (primary: boolean, pressed: boolean) =>
 
 /** A command or a path on a card: one mono line on the stage colour. */
 export const codeClass =
-  "code flex min-w-0 items-baseline gap-3 border border-line bg-stage px-2 py-1"
+  "code flex min-w-0 items-baseline gap-3 rounded-control border border-line bg-stage px-2 py-1"
 export const codeTextClass = "code-text min-w-0 flex-1 truncate-1 font-mono text-12 text-ink"

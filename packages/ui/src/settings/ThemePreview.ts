@@ -68,7 +68,7 @@ const Home = (h: H, phone: boolean) =>
           h.div.class("px-2").children(label(h, "Agents")),
           railRow(h, "bg-working", "fix-login", "4m"),
           railRow(h, "bg-good", "theme-editor", "1m"),
-          railRow(h, "border border-faint", "deploy", "1d"),
+          railRow(h, "rounded-none border border-faint", "deploy", "1d"),
           h.div.class("px-2").children(label(h, "Bots")),
           railRow(h, "bg-bad", "olivia", "down"),
         ),
@@ -157,7 +157,9 @@ const Chat = (h: H) =>
         .class("text-14 text-ink")
         .children(
           "Done. I raised ",
-          h.code.class("border border-line bg-fill px-1 font-mono text-12").children("surface0"),
+          h.code
+            .class("rounded-chip border border-line bg-fill px-1 font-mono text-12")
+            .children("surface0"),
           " one step and turned on ",
           h.strong.class("text-strong").children("lifted"),
           " shadows. ",
@@ -172,7 +174,9 @@ const Chat = (h: H) =>
           h.span.class("text-diff-add").children("+2"),
           h.span.class("text-diff-del").children("-1"),
         ),
-      h.div.class("overflow-x-auto border border-line").children(DiffTable(h, diff, "−")),
+      h.div
+        .class("overflow-x-auto rounded-surface border border-line")
+        .children(DiffTable(h, diff, "−")),
       h.div
         .class("flex items-end gap-2")
         .children(
@@ -347,7 +351,7 @@ const Terminal = (h: H, theme: ThemeDef) => {
           ).map((key) =>
             h.span
               .key(key)
-              .class("block h-3 border border-line")
+              .class("block h-3 rounded-control border border-line")
               .attr("title", key)
               .style({ background: a[key] }),
           ),
@@ -389,7 +393,7 @@ const ClaudeCode = (h: H, theme: ThemeDef) => {
         ),
       h.div
         .key("ask")
-        .class("my-1 flex flex-col gap-1 border px-2 py-1")
+        .class("my-1 flex flex-col gap-1 rounded-surface border px-2 py-1")
         .style({ borderColor: c.permission })
         .children(
           h.span.style({ color: c.permission, fontWeight: "700" }).children("Bash command"),
@@ -439,28 +443,33 @@ const Screen = (h: H, theme: ThemeDef, screen: PreviewScreen, phone: boolean, ca
     .style(phone ? { maxWidth: "390px" } : {})
     .children(
       caption !== undefined && h.figcaption.class("text-11 text-muted").children(caption),
-      h.div.class("theme-preview-frame relative overflow-hidden border border-line").children(
-        h.div
-          .class("app theme-preview-screen @container/panel min-w-0 text-14")
-          .attr("aria-hidden", "true")
-          .style({ ...themeVars(theme), "--muted": legibleMuted(theme) } as Record<string, string>)
-          .children(
-            screen === "home"
-              ? Home(h, phone)
-              : screen === "chat"
-                ? Chat(h)
-                : screen === "settings"
-                  ? Settings(h)
-                  : screen === "terminal"
-                    ? Terminal(h, theme)
-                    : ClaudeCode(h, theme),
-          ),
-        // Inert screens: a click picks the colour under it instead of acting.
-        h.div
-          .class("theme-preview-pick absolute inset-0 cursor-crosshair")
-          .attr("title", "Click a colour to edit it")
-          .on("click", ({ x, y }) => AppMessage.PickedInPreview({ x, y, id: theme.id })),
-      ),
+      h.div
+        .class("theme-preview-frame relative overflow-hidden rounded-surface border border-line")
+        .children(
+          h.div
+            .class("app theme-preview-screen @container/panel min-w-0 text-14")
+            .attr("aria-hidden", "true")
+            .style({ ...themeVars(theme), "--muted": legibleMuted(theme) } as Record<
+              string,
+              string
+            >)
+            .children(
+              screen === "home"
+                ? Home(h, phone)
+                : screen === "chat"
+                  ? Chat(h)
+                  : screen === "settings"
+                    ? Settings(h)
+                    : screen === "terminal"
+                      ? Terminal(h, theme)
+                      : ClaudeCode(h, theme),
+            ),
+          // Inert screens: a click picks the colour under it instead of acting.
+          h.div
+            .class("theme-preview-pick absolute inset-0 cursor-crosshair")
+            .attr("title", "Click a colour to edit it")
+            .on("click", ({ x, y }) => AppMessage.PickedInPreview({ x, y, id: theme.id })),
+        ),
     )
 
 /** The preview column: which screen, on what device, alone or before and after. */
