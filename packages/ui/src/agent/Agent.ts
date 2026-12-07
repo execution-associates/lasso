@@ -258,6 +258,7 @@ export const AgentView = (
             hook: "mode-toggle",
             items: (["chat", "terminal"] as const).map((view) => ({
               label: view === "chat" ? "Chat" : "Terminal",
+              icon: view,
               on: viewOf(model, terminal) === view,
               message: AppMessage.ToggledAgentView({ id, view }),
             })),

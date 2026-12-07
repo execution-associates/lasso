@@ -76,6 +76,8 @@ const icons = {
   chevron: ChevronRight,
   left: ChevronLeft,
   prompt: Terminal,
+  chat: MessageSquare,
+  terminal: SquareTerminal,
   inbox: Inbox,
   // Now, lasso's home: what needs the person.
   now: House,
