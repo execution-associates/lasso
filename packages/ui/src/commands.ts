@@ -913,6 +913,7 @@ const UiState = Schema.Struct({
   agentView: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
   ),
+  newAgentView: Schema.optionalKey(Schema.Literals(["chat", "terminal"])),
   panes: Schema.optionalKey(Schema.Record(Schema.String, PaneKept)),
 })
 const decodeUiState = Schema.decodeUnknownSync(UiState)
@@ -928,6 +929,7 @@ export const LoadUiState = Command.make("app/LoadUiState", {}, () =>
         folded: state.folded,
         agentOrder: state.agentOrder ?? null,
         agentView: state.agentView ?? {},
+        ...(state.newAgentView ? { newAgentView: state.newAgentView } : {}),
         ...(state.panes ? { panes: state.panes } : {}),
       })
     } catch {

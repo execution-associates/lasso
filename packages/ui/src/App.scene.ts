@@ -235,7 +235,7 @@ describe("the app on screen", () => {
   )
 
   it.effect(
-    "an agent's page is one row of header over its terminal, its New terminal in the header's menu",
+    "an agent's page is one row of header over its terminal, a new terminal only from its pane",
     () =>
       Effect.gen(function* () {
         const s = yield* scene(agentRoute("t1"))
@@ -246,7 +246,7 @@ describe("the app on screen", () => {
           }),
         )
         s.expect(HtmlLocator.role("heading", { name: "Per-tab host" })).toExist()
-        // New terminal, Files and Changes are in the header's menu; the pane has one button.
+        // The header has one pane button; a new terminal comes from the pane's tab bar.
         s.expect(button(/New terminal/)).toBeAbsent()
         s.expect(button("Files")).toBeAbsent()
         s.expect(button("Show the pane: its Files")).toExist()
@@ -350,6 +350,7 @@ describe("the app on screen", () => {
       // Archive and Delete are items of their own; Delete asks first.
       s.expect(Locator.text("Archive")).toExist()
       s.expect(Locator.text("Delete")).toExist()
+      s.expect(Locator.text("New terminal")).toBeAbsent()
       s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "close" }))
       s.expect(HtmlLocator.role("heading", { name: "Delete Login fix?" })).toExist()
       s.childEmit(Dialog, "confirm", { _tag: "RequestedClose", reason: "escape-key" })

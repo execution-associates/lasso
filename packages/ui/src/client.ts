@@ -477,3 +477,10 @@ const rootsOf = (body: unknown) =>
 export const loadProjectRoots = () => read(rootsOf)("GET", "/api/projects/roots")
 export const setProjectRoots = (roots: ReadonlyArray<string>) =>
   read(rootsOf)("PUT", "/api/projects/roots", { roots })
+
+const newAgentViewOf = (body: unknown): "chat" | "terminal" =>
+  (body as { newAgentView?: unknown }).newAgentView === "chat" ? "chat" : "terminal"
+/** What an agent opens on until it is switched (Settings › Agents), kept in lasso's UI state. */
+export const loadNewAgentView = () => read(newAgentViewOf)("GET", "/api/ui-state")
+export const setNewAgentView = (view: "chat" | "terminal") =>
+  read(newAgentViewOf)("PATCH", "/api/ui-state", { newAgentView: view })
