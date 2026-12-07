@@ -58,6 +58,7 @@ import {
   Video,
   Wrench,
   X,
+  PanelBottom,
 } from "lucide"
 
 /**
@@ -86,6 +87,9 @@ const icons = {
   close: X,
   beside: Columns2,
   below: Rows2,
+  // An agent's or a bot's header: its pane shown or put away, the side area where it sits.
+  "pane-beside": PanelRight,
+  "pane-below": PanelBottom,
   search: Search,
   keys: Keyboard,
   // The headers' actions, one glyph each (their words are in the tooltip and the ⋯).

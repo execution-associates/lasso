@@ -67,7 +67,7 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
       <b>Now</b>: what needs you is at the top
     </td>
     <td width="50%" valign="top">
-      <a href="docs/assets/readme/agent.jpg"><img src="docs/assets/readme/agent.jpg" alt="An agent's page: Claude Code in its terminal writing tests, with the Changes sidebar showing the diff of the file it edited"></a><br>
+      <a href="docs/assets/readme/agent.jpg"><img src="docs/assets/readme/agent.jpg" alt="An agent's page: Claude Code in its terminal writing tests, with what changed in its folder beside it, showing the diff of the file it edited"></a><br>
       <b>An agent</b>: its terminal, its files, its changes
     </td>
   </tr>

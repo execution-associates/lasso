@@ -5,7 +5,7 @@
 //
 // - A lasso on this machine: the address lasso gave the session it started
 //   (LASSO_URL), else lasso's loopback, asked once at session start. Such a
-//   session has the asks' tools, /asks, archive_self, delete_self, open_file and the pane mirror.
+//   session has the asks' tools, /asks, archive_self, delete_self, open_file, open_page and the pane mirror.
 // - Anywhere else: the person's lasso connector (`claude.ai lasso`), called with
 //   the engine's own connection when a dialog comes up, and never before. Such
 //   a session's dialogs are asks in lasso's Inbox; its tools are the connector's.
@@ -729,11 +729,11 @@ async function onArchiveSelf($: EngineInterface) {
   }
 }
 
-// open_file: show the person a file in lasso's Files sidebar, as today's lasso's tool does.
+// open_file: show the person a file in lasso's Files tab, as lasso's own tool does.
 const OPEN_FILE = {
   name: "open_file",
   description:
-    "Show the person a file in lasso's Files sidebar (the panel beside your agent in lasso's web UI), opened at a line when you give one. Use it when they should look at something: a report or plan you wrote, a file you changed, a screenshot or picture. A relative path is from your working folder. It never replaces edits they have not saved (they are asked first). It answers how many lasso pages took it; 0 means nobody is looking, so give them the path in your reply instead.",
+    "Show the person a file in lasso's Files tab (beside your agent on its page in lasso's web UI), opened at a line when you give one. Use it when they should look at something: a report or plan you wrote, a file you changed, a screenshot or picture. A relative path is from your working folder. It never replaces edits they have not saved (they are asked first). It answers how many lasso pages took it; 0 means nobody is looking, so give them the path in your reply instead.",
   inputSchema: {
     type: "object",
     properties: {
@@ -776,8 +776,74 @@ async function onOpenFile($: EngineInterface, e: any) {
     return {
       result:
         got.shown > 0
-          ? `Opened ${got.path} in lasso's Files sidebar.`
+          ? `Opened ${got.path} in lasso's Files tab.`
           : `Nobody has lasso open right now, so nothing was shown. Give them the path: ${got.path}`,
+    }
+  } catch {
+    return { result: text }
+  }
+}
+
+// open_page: show the person an HTML page in a tab beside the agent, as lasso's own tool does.
+const OPEN_PAGE = {
+  name: "open_page",
+  description:
+    "Show the person a page in a tab beside your agent on its lasso page. Either path: one self-contained .html file you wrote (styles, script and pictures inline, or from the web; relative to your working folder), drawn again each time the file changes, in a sandbox that can't reach lasso: a report, a mockup, a chart, a Claude artifact. Or url: an https address their browser loads as it is, such as a dev server served over tailscale https, which its own hot reload keeps current (it shows only where their browser reaches it). The same file or address again is the same tab. Their clicks don't reach you, so ask with ask_user. It stays in your pane, so it is there when they look.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      path: {
+        type: "string",
+        description:
+          "The .html file: absolute, or relative to your working folder. Give this or url.",
+      },
+      url: {
+        type: "string",
+        description: "An https address to show as it is, such as a dev server. Give this or path.",
+      },
+      title: {
+        type: "string",
+        description: "The tab's name; the file's, or the address's host, when left out.",
+      },
+    },
+  },
+}
+
+async function onOpenPage($: EngineInterface, e: any) {
+  if (!local) return { deny: "no lasso answers on this machine" }
+  // The session finds its agent wherever it runs; its own terminal only when it has none.
+  const session = await $.session.id().catch(() => "")
+  const terminal = session ? null : await ownTerminal($)
+  const body = JSON.stringify({
+    ...(typeof e.path === "string" && e.path !== "" ? { path: e.path } : {}),
+    ...(typeof e.url === "string" && e.url !== "" ? { url: e.url } : {}),
+    ...(typeof e.title === "string" && e.title !== "" ? { title: e.title } : {}),
+    ...(session ? { session } : terminal ? { terminal } : {}),
+  })
+  let status = 0
+  let text = ""
+  try {
+    const r = await $.http.fetch(`${local}/api/open-page`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    })
+    status = r.status
+    text = r.text
+  } catch (err) {
+    return { deny: `lasso did not answer: ${message(err)}` }
+  }
+  if (status < 200 || status > 299) {
+    return { deny: `lasso did not open it: ${text || `status ${status}`}` }
+  }
+  try {
+    const got = JSON.parse(text) as { path?: string; url?: string; shown: number }
+    const what = got.url ?? got.path
+    return {
+      result:
+        got.shown > 0
+          ? `Opened ${what} in a tab beside you in lasso.`
+          : `Kept ${what} in a tab beside you; nobody has lasso open right now, so it shows when they do.`,
     }
   } catch {
     return { result: text }
@@ -861,6 +927,7 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
   local = await localLasso($).catch(() => null)
   if (local) {
     await $.tool.register(OPEN_FILE).catch(() => {})
+    await $.tool.register(OPEN_PAGE).catch(() => {})
     await $.command
       .register({
         name: ASKS_COMMAND,
@@ -890,6 +957,7 @@ export const register: Register = (on) => {
   on("ui.render", { component: "Pane", plugin: "*" }, onAnyPane)
   on("ui.close", onPaneClose)
   on("tool.run", { tool: "mcp__lasso__open_file" }, onOpenFile)
+  on("tool.run", { tool: "mcp__lasso__open_page" }, onOpenPage)
   on("tool.list", onToolList)
   on("tool.run", { tool: /^archive_self$/ }, onArchiveSelf)
   on("tool.run", { tool: /^delete_self$/ }, onDeleteSelf)

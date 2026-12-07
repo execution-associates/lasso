@@ -20,12 +20,6 @@ const props = {
   bot: "stub",
   thread: null,
   asks: [],
-  threadsOpen: false,
-  width: 380,
-  dragging: false,
-  folder: "/home/you/bots/eba",
-  machine: null,
-  file: null,
   running: true,
 }
 
@@ -37,15 +31,14 @@ const threads: ReadonlyArray<Thread> = [
 
 const listed = ThreadsFaceMessage.SucceededListThreads({ threads })
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
-const sidebar = HtmlLocator.role("complementary", { name: "stub's files" })
 
 describe("ThreadsFace", () => {
-  it.effect("opens on the bot's session with no asks drawn; the sidebar holds only its Files", () =>
+  it.effect("opens on the bot's session with no asks drawn, its threads left to the rail", () =>
     Effect.gen(function* () {
       const asking = ask("a1", 5, { thread_id: "t_main", question: "Pay the $42.18 invoice?" })
       const s = yield* HtmlScene.make(
         ThreadsFace,
-        { ...props, threadsOpen: true, asks: [asking] },
+        { ...props, asks: [asking] },
         {
           slots: (h) => ({ session: h.p.children("The session transcript") }),
         },
@@ -53,16 +46,10 @@ describe("ThreadsFace", () => {
       s.resolve(ListThreads, listed)
         .expect(HtmlLocator.role("region", { name: "stub's session" }))
         .toHaveText(/The session transcript/)
-        // Its threads are the rail's: the sidebar is Files alone.
-        .expect(sidebar)
-        .toExist()
-        .expect(HtmlLocator.role("tab", { name: "Files" }))
-        .toHaveAttribute("aria-selected", "true")
-        .expect(HtmlLocator.role("tab", { name: "Threads" }))
-        .toBeAbsent()
+        // Its threads are the rail's.
         .expect(HtmlLocator.role("link", { name: /Cloudflare invoice/ }))
         .toBeAbsent()
-        // Its asks are the Inbox's, as an agent's are: neither the session nor the sidebar draws them.
+        // Its asks are the Inbox's, as an agent's are: the session does not draw them.
         .expect(Locator.text("Pay the $42.18 invoice?"))
         .toBeAbsent()
     }),
@@ -78,55 +65,6 @@ describe("ThreadsFace", () => {
       s.childEmit(ThreadPane, "t_bills", ThreadPaneEvents.SettledAsk({ ask: asking })).emitted(
         ThreadsFaceEvents.SettledAsk({ ask: asking }),
       )
-    }),
-  )
-
-  it.effect(
-    "in the Terminal view the Files dock beside the terminal; a thread route is the chat",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* HtmlScene.make(
-          ThreadsFace,
-          { ...props, view: "terminal" as const, threadsOpen: true },
-          {
-            slots: (h) => ({
-              session: h.p.children("The session transcript"),
-              terminal: h.div.attr("role", "region").attr("aria-label", "terminal").children("$ _"),
-            }),
-          },
-        )
-        // The terminal fills the work and the sidebar sits beside it: no session, no thread.
-        s.resolve(ListThreads, listed)
-          .expect(HtmlLocator.role("region", { name: "terminal" }))
-          .toExist()
-          .expect(HtmlLocator.role("region", { name: "stub's session" }))
-          .toBeAbsent()
-          .expect(sidebar)
-          .toExist()
-          .click(button("Close the sidebar"))
-          .emitted(ThreadsFaceEvents.ToggledThreads())
-        // Closed as the shell keeps it: hidden (still mounted), the terminal has the width.
-        s.props({ ...props, view: "terminal", threadsOpen: false })
-          .expect(sidebar)
-          .toHaveAttribute("class", /\bhidden\b/)
-        // A thread's route: the same face shows the thread, the list not read again.
-        s.props({ ...props, view: "chat", thread: "t_bills", threadsOpen: true })
-          .expect(HtmlLocator.role("region", { name: "Cloudflare invoice" }))
-          .toExist()
-          .expect(HtmlLocator.role("region", { name: "terminal" }))
-          .toBeAbsent()
-          .expect(sidebar)
-          .toExist()
-      }),
-  )
-
-  it.effect("the sidebar's edge nudged goes to the shell to keep", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ThreadsFace, { ...props, threadsOpen: true })
-      s.resolve(ListThreads, listed)
-      s.fire(HtmlLocator.role("separator", { name: "Resize the sidebar" }), "keydown", {
-        key: "ArrowLeft",
-      }).emitted(ThreadsFaceEvents.SidebarOp({ op: "nudge", tab: null, value: 24 }))
     }),
   )
 

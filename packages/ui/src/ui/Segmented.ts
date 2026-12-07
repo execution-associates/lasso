@@ -47,7 +47,10 @@ export const Segmented = <M>(
           .attr("role", "radio")
           .attr("aria-checked", item.on ? "true" : "false")
           .on("click", item.message as M)
-          .children(item.label),
+          .children(
+            item.label,
+            item.count !== undefined && item.count > 0 ? Badge(h, String(item.count)) : false,
+          ),
   )
   return links
     ? h.nav

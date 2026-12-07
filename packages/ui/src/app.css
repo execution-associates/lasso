@@ -259,6 +259,15 @@
   min-width: 24ch;
 }
 
+/* A pane's side area keeps room for Files and Changes, however far the agent is dragged. */
+@utility min-w-side {
+  min-width: 280px;
+}
+
+@utility min-h-side {
+  min-height: 160px;
+}
+
 @utility min-w-menu {
   min-width: 11rem;
 }
@@ -729,13 +738,12 @@ select.field {
   --stage: transparent;
 }
 
-/* The bars over a split (its strip, tabs and switch) are surfaces like the rail. */
-.app[data-backdrop="whole"] :is(.pane-strip, .pane-tabs, .pane-switch) {
+/* The bars over a pane (its tabs, a phone's switch) are surfaces like the rail. */
+.app[data-backdrop="whole"] :is(.pane-tabs, .pane-switch) {
   background-color: var(--plate-deep);
 }
 
-.app[data-backdrop="whole"]
-  :is(.rail, .right-sidebar, .rail-strip, .tabbar, .usage, .bar, .pane-strip, .pane-tabs) {
+.app[data-backdrop="whole"] :is(.rail, .rail-strip, .tabbar, .usage, .bar, .pane-tabs) {
   backdrop-filter: blur(4px);
 }
 
@@ -934,8 +942,8 @@ select.field {
   backdrop-filter: blur(12px);
 }
 
-/* The rail and the right sidebar are each one surface: their bands are not surfaces over it again. */
-.app[data-backdrop="whole"] :is(.rail, .right-sidebar) :is(.bg-plate-deep, .bg-plate) {
+/* The rail is one surface: its bands are not surfaces over it again. */
+.app[data-backdrop="whole"] .rail :is(.bg-plate-deep, .bg-plate) {
   background-color: transparent;
 }
 

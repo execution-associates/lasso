@@ -1191,8 +1191,8 @@ const After = (h: Html.H<AppMessage>, id: string, event: ChatEvent, index: numbe
         "chat-rollup my-1 inline-flex items-baseline gap-3 self-start border border-faint bg-plate-deep px-3 py-2 text-13 text-ink no-underline hover:border-accent",
       )
       .attr("href", href(agentRoute(id, "changes")))
-      // Opens the Changes tab of the sidebar beside it (an old link's route does the same).
-      .on("click", AppMessage.PickedSidebarTab({ kind: "agent", tab: "changes" }), {
+      // Opens the Changes tab beside it (an old link's route does the same).
+      .on("click", AppMessage.OpenedPaneView({ page: id, view: "changes" }), {
         preventDefault: true,
       })
       .children(

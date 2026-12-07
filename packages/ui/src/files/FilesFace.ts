@@ -1,4 +1,4 @@
-// The right sidebar's Files: a folder's tree, read a level at a time, and the
+// A page's Files tab: a folder's tree, read a level at a time, and the
 // file picked from it, shown (text with its lines, Markdown read, a picture)
 // and edited in place. As in today's lasso, a save goes over the version the
 // file was read at (a newer copy on disk is never overwritten), and a file an

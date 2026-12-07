@@ -16,7 +16,6 @@ import {
 } from "./dialogs.ts"
 import type { ChatQueue } from "./chat-queue.ts"
 import { ModPaneError, ModPanes } from "./mod-panes.ts"
-import { pageLabel } from "./page-pane.ts"
 import { nameable, trivialCommand } from "./naming.ts"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -170,7 +169,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "start_terminal",
       description:
-        "Start a plain terminal: a login shell, or a command run in one (the shell stays at its prompt when the command ends), in a folder, on this machine or another. Leaving the shell (exit) removes the terminal. With parent, it is a split beside that terminal, ending with it. With parent and page, the tab shows that HTML file instead of the terminal.",
+        "Start a plain terminal: a login shell, or a command run in one (the shell stays at its prompt when the command ends), in a folder, on this machine or another. Leaving the shell (exit) removes the terminal. With parent, it is that terminal's child, a tab beside it on its lasso page, ending with it.",
       method: "POST",
       path: "terminals",
       input: S.Struct({
@@ -186,13 +185,11 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         title: optional(S.String),
         machine: optional(S.NullOr(S.String)),
         parent: optional(
-          S.NullOr(S.String.annotate({ description: "The terminal to split beside, by address." })),
-        ),
-        page: optional(
-          S.String.annotate({
-            description:
-              "With parent: an absolute path to an HTML file, on the parent's machine, that the tab shows in a sandboxed frame instead of the terminal's screen, again each time the file changes.",
-          }),
+          S.NullOr(
+            S.String.annotate({
+              description: "The terminal it is a child of (a tab beside it), by address.",
+            }),
+          ),
         ),
       }),
       run: async (args) => {
@@ -206,12 +203,6 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         const labels: Record<string, string> = { "lasso.kind": "terminal", "lasso.by": "you" }
         if (command !== "") labels["lasso.command"] = command
         if (title !== "") labels["lasso.title"] = title
-        const page = (args.page ?? "").trim()
-        if (page !== "") {
-          if (!args.parent) throw new ActionError("a page opens beside a terminal: give parent")
-          if (!page.startsWith("/")) throw new ActionError("the page must be an absolute path")
-          labels[pageLabel] = page
-        }
         // No title: a trivial command is its own name, any other is named in
         // the background once it runs.
         const naming = title === "" && deps.naming?.settings().terminals ? deps.naming : undefined
@@ -220,7 +211,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         const params: Record<string, unknown> = { labels }
         if (args.parent) {
           const parent = find(args.parent)
-          if (!parent?.live) throw new ActionError("no such terminal to split beside", 404)
+          if (!parent?.live) throw new ActionError("no such terminal to start a child of", 404)
           const parentMachine = machineOf(parent.address)
           if (args.machine !== undefined && machine !== parentMachine) {
             throw new ActionError("a split runs on its parent's machine")

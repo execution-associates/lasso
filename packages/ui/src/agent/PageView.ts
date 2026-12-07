@@ -1,0 +1,146 @@
+// A page an agent opened (open_page), as a tab of its pane, in a frame.
+//
+// A file: the HTML its pane keeps (the server's pages.ts), served from lasso's
+// origin, so the frame is a sandbox without allow-same-origin, as the page's
+// own header is: it runs its script but reaches nothing of lasso's. Its ETag
+// is polled, and the frame loads again when the file changes, so an agent
+// redraws a page by rewriting the file.
+//
+// An address (a dev server, say): the person's browser loads it from where it
+// is. It is another origin, so it keeps its own (its hot reload needs it); an
+// address on lasso's own origin is never framed that way, as it would reach
+// lasso. A strip above it names the address and opens it in a new tab, for a
+// site that refuses to be framed or a device that can't reach it.
+
+import { Mount } from "@effect/ui"
+import type { Html } from "@effect/ui/html"
+import { Effect, Schema, Stream } from "effect"
+import type { PanePage } from "../domain/pane.ts"
+import { Icon } from "../icons.ts"
+import type { AppMessage } from "../messages.ts"
+
+const POLL_MS = 1000
+
+const sandbox =
+  "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
+
+const PageFrame = Mount.makeStream(
+  "PageFrame",
+  { args: { url: Schema.String } },
+  (node: HTMLElement, _args, changes) =>
+    Stream.callback<never>(
+      Effect.fnUntraced(function* () {
+        const frame = document.createElement("iframe")
+        frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-white"
+        frame.setAttribute("sandbox", sandbox)
+        frame.setAttribute("referrerpolicy", "no-referrer")
+        const missing = document.createElement("p")
+        missing.className = "page-missing p-4 text-13 text-muted"
+        missing.hidden = true
+        node.append(frame, missing)
+        let url = ""
+        let shown = ""
+        const check = () => {
+          if (!url) return
+          void fetch(url, { method: "HEAD", cache: "no-store" })
+            .then((answer) => {
+              if (!answer.ok) {
+                frame.hidden = true
+                missing.hidden = false
+                missing.textContent =
+                  answer.status === 404 ? "The page's file is missing." : "The page can't be shown."
+                shown = ""
+                return
+              }
+              const tag = answer.headers.get("etag") ?? ""
+              frame.hidden = false
+              missing.hidden = true
+              if (tag === shown) return
+              shown = tag
+              frame.src = `${url}?v=${encodeURIComponent(tag)}`
+            })
+            .catch(() => undefined)
+        }
+        yield* Effect.acquireRelease(
+          Effect.sync(() => setInterval(check, POLL_MS)),
+          (timer) => Effect.sync(() => clearInterval(timer)),
+        )
+        yield* Stream.runForEach(changes, (args) =>
+          Effect.sync(() => {
+            url = args.url
+            shown = ""
+            check()
+          }),
+        ).pipe(Effect.forkScoped)
+      }),
+    ),
+)
+
+const addressSandbox = `${sandbox} allow-same-origin`
+
+export const AddressFrame = Mount.makeStream(
+  "AddressFrame",
+  { args: { url: Schema.String } },
+  (node: HTMLElement, _args, changes) =>
+    Stream.callback<never>(
+      Effect.fnUntraced(function* () {
+        const frame = document.createElement("iframe")
+        frame.className = "page-frame min-h-0 w-full flex-1 border-0 bg-white"
+        frame.setAttribute("sandbox", addressSandbox)
+        frame.setAttribute("referrerpolicy", "no-referrer")
+        const refused = document.createElement("p")
+        refused.className = "page-missing p-4 text-13 text-muted"
+        refused.hidden = true
+        refused.textContent = "Lasso doesn't show its own address in a tab; open it in a new tab."
+        node.append(frame, refused)
+        yield* Stream.runForEach(changes, (args) =>
+          Effect.sync(() => {
+            const own = (() => {
+              try {
+                return new URL(args.url).origin === window.location.origin
+              } catch {
+                return true
+              }
+            })()
+            frame.hidden = own
+            refused.hidden = !own
+            if (own) frame.removeAttribute("src")
+            else if (frame.getAttribute("src") !== args.url) frame.src = args.url
+          }),
+        ).pipe(Effect.forkScoped)
+      }),
+    ),
+)
+
+/** Where an opened page is read from: its pane's page, and its id there. */
+export const pageUrl = (page: string, id: string): string =>
+  `/api/pages/${encodeURIComponent(page)}/${id}`
+
+/** An opened page's frame, filling its tab: its file's, or its address's under a strip naming it. */
+export const PageView = (h: Html.H<AppMessage>, page: string, id: string, opened: PanePage) =>
+  opened.url === undefined
+    ? h.div
+        .class("page flex min-h-0 min-w-0 flex-1 flex-col bg-stage")
+        .onMount(PageFrame({ url: pageUrl(page, id) }))
+    : h.div
+        .class("page flex min-h-0 min-w-0 flex-1 flex-col bg-stage")
+        .children(
+          h.div
+            .class(
+              "page-address flex h-6 flex-none items-center gap-2 border-b border-line bg-surface-deep px-2 text-12 text-muted",
+            )
+            .children(
+              h.span.class("min-w-0 flex-1 truncate-1 font-mono text-11").children(opened.url),
+              h.a
+                .class("page-open grid size-5 flex-none place-items-center hover:text-accent")
+                .attr("href", opened.url)
+                .attr("target", "_blank")
+                .attr("rel", "noopener noreferrer")
+                .attr("aria-label", "Open in a new tab")
+                .attr("title", "Open in a new tab")
+                .children(Icon(h, "external")),
+            ),
+          h.div
+            .class("flex min-h-0 min-w-0 flex-1 flex-col")
+            .onMount(AddressFrame({ url: opened.url })),
+        )
