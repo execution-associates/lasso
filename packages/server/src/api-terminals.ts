@@ -113,6 +113,9 @@ export async function terminalSession(
   }
 }
 
+/** ctrl+u presses that clear a restored prompt of up to 31 lines. */
+const clearPresses = 64
+
 export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> {
   const { call, fleet } = deps
   const find = (address: string) => fleet().terminals.find((one) => one.address === address)
@@ -476,6 +479,17 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
           terminal: address,
           timeout: 5,
         })
+        // Claude Code puts the prompt it was stopped on back in its input,
+        // where a Chat never shows it and its next message would be typed on
+        // after it. Each ctrl+u clears a line, and one more the line break
+        // before it (a long paste is one line, its placeholder); ctrl+y in
+        // the terminal brings it back.
+        if (done.outcome === "stopped" && found.program === "claude") {
+          await call("terminal.keys", {
+            terminal: address,
+            keys: Array.from({ length: clearPresses }, () => "ctrl+u"),
+          }).catch(() => undefined)
+        }
         return { ok: true, outcome: done.outcome ?? null }
       },
     }),

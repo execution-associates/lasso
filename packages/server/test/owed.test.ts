@@ -214,6 +214,10 @@ test("send pastes and submits; refused while a dialog is up. Interrupt only whil
   expect(await w.http("POST", "terminals/t1/interrupt")).toMatchObject({
     json: { outcome: "stopped" },
   })
+  // The prompt Claude Code puts back in its input is cleared, so the Chat's next message goes alone.
+  const cleared = w.calls.at(-1)
+  expect(cleared?.method).toBe("terminal.keys")
+  expect(cleared?.params.keys).toEqual(Array.from({ length: 64 }, () => "ctrl+u"))
   // A terminal on another machine is one path segment, its slash escaped.
   expect(
     (await w.http("POST", `terminals/${encodeURIComponent("box/t2")}/send`, { text: "x" })).status,
