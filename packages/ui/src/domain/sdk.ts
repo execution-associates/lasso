@@ -32,6 +32,8 @@ export const SdkLive = Schema.Struct({
   done: Schema.Boolean,
   /** How much of its text blocks, in order, is revealed. */
   shown: Schema.Number,
+  /** The session it is of: a live reply belongs to one conversation. */
+  session: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
 export type SdkLive = typeof SdkLive.Type
 

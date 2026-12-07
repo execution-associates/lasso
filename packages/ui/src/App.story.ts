@@ -494,6 +494,32 @@ describe("the app", () => {
         )
         assert.deepStrictEqual(s.model.sdkLive["t5"]?.blocks, [{ kind: "text", text: "Hi" }])
         assert.isTrue(s.model.sdkLive["t5"]?.done)
+        // Its session read, then another (after /clear): the last one's reply is gone.
+        s.send(
+          AppMessage.LoadedSdkStream({
+            address: "t5",
+            from: 160,
+            next: 160,
+            busy: false,
+            error: null,
+            events: [],
+            session: "s1",
+          }),
+        )
+        assert.deepStrictEqual(s.model.sdkLive["t5"]?.blocks, [{ kind: "text", text: "Hi" }])
+        s.send(
+          AppMessage.LoadedSdkStream({
+            address: "t5",
+            from: 160,
+            next: 0,
+            busy: false,
+            error: null,
+            events: [],
+            session: "s2",
+          }),
+        )
+        assert.deepStrictEqual(s.model.sdkLive["t5"]?.blocks, [])
+        assert.strictEqual(s.model.sdkLive["t5"]?.session, "s2")
         while (s.pending.some((run) => run.command.name === LoadChanges.name))
           s.resolve(LoadChanges, Component.noop)
       }),

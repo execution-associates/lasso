@@ -1117,8 +1117,10 @@ export const LoadSdkStream = Command.make(
         next?: number
         busy?: boolean
         error?: string | null
+        session?: string | null
       }
       return AppMessage.LoadedSdkStream({
+        session: typeof body.session === "string" ? body.session : null,
         address,
         from: after,
         next: typeof body.next === "number" ? body.next : after,

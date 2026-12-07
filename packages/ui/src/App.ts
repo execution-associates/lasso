@@ -2373,9 +2373,13 @@ export const App = Html.component({
         )
       }
       case "LoadedSdkStream": {
-        const held = model.sdkLive[message.address] ?? emptyLive
+        const kept = model.sdkLive[message.address] ?? emptyLive
         // A read from an offset that has moved on since is a repeat.
-        if (held.next !== message.from) return model
+        if (kept.next !== message.from) return model
+        // Another session (/clear, a resume): the last one's reply is not this one's.
+        const moved =
+          message.session != null && kept.session != null && message.session !== kept.session
+        const held = moved ? emptyLive : kept
         const folded = foldSdkEvents(held, message.events)
         const next = {
           ...folded,
@@ -2384,6 +2388,7 @@ export const App = Html.component({
           error: message.error,
           // A new message is revealed from its start.
           shown: folded.message === held.message ? held.shown : 0,
+          session: message.session ?? held.session ?? null,
         }
         return $.set({ ...model, sdkLive: { ...model.sdkLive, [message.address]: next } })
       }
