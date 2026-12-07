@@ -1498,7 +1498,7 @@ export const ChatView = (
                     .key(`ask-${ask.id}`)
                     .class("chat-card chat-ask mt-2")
                     .attr("data-ask", ask.id)
-                    .children(AskCard(h, model, ask, false)),
+                    .children(AskCard(h, model, ask, false, false, null, true)),
                 ),
               kind === "working"
                 ? h.p
