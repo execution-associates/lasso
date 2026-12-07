@@ -8,8 +8,10 @@
 // (read_live_stream), until the next message starts.
 //
 // Only the main thread is kept: a streamed /v1/messages request naming its
-// session (x-claude-code-session-id) and no subagent (x-claude-code-agent-id).
-// Side calls (titles, summaries) do not stream and pass untouched.
+// session (x-claude-code-session-id), no subagent (x-claude-code-agent-id),
+// and offering the session's tools. Claude Code's side calls name the
+// session too and some stream (the session's title, as JSON), but offer no
+// tools: they pass untouched.
 //
 // Nothing of a request is logged or kept but those events. The credentials go
 // to Anthropic and nowhere else.
@@ -37,6 +39,17 @@ export interface LiveRead {
   readonly events: ReadonlyArray<unknown>
   /** Where the next read starts. */
   readonly next: number
+}
+
+/** A Messages request that offers tools: a turn of the conversation, not a side call. */
+function offersTools(body: ArrayBuffer | undefined): boolean {
+  if (body === undefined) return false
+  try {
+    const tools = (JSON.parse(new TextDecoder().decode(body)) as { tools?: unknown }).tools
+    return Array.isArray(tools) && tools.length > 0
+  } catch {
+    return false
+  }
 }
 
 export class Tap {
@@ -94,7 +107,8 @@ export class Tap {
       !path.startsWith("/v1/messages/") &&
       upstream.ok &&
       upstream.body !== null &&
-      (upstream.headers.get("content-type") ?? "").includes("text/event-stream")
+      (upstream.headers.get("content-type") ?? "").includes("text/event-stream") &&
+      offersTools(body)
     if (!main) return new Response(upstream.body, { status: upstream.status, headers: answer })
     this.sweep()
     const kept = this.keeper(session)

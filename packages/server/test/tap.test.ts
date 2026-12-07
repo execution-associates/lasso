@@ -38,12 +38,14 @@ const reply = [
 const streaming = (body: string) => () =>
   new Response(body, { headers: { "content-type": "text/event-stream" } })
 
-const ask = (tap: Tap, headers: Record<string, string>) =>
+const turn = '{"stream":true,"tools":[{"name":"Bash"}]}'
+
+const ask = (tap: Tap, headers: Record<string, string>, body = turn) =>
   tap.serve(
     new Request("http://127.0.0.1/tap/v1/messages?beta=true", {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
-      body: '{"stream":true}',
+      body,
     }),
     "/v1/messages",
   )
@@ -61,7 +63,7 @@ test("passes a request through as it came, credentials included, and the answer 
   expect(seen[0]?.path).toBe("/v1/messages?beta=true")
   expect(seen[0]?.headers.authorization).toBe("Bearer oauth-token")
   expect(seen[0]?.headers["anthropic-beta"]).toBe("oauth-2025-04-20")
-  expect(seen[0]?.body).toBe('{"stream":true}')
+  expect(seen[0]?.body).toBe(turn)
 })
 
 test("keeps the main thread's events for its session, ending in the message's end", async () => {
@@ -98,6 +100,8 @@ test("a subagent's stream, a side call and an unnamed session are not kept", asy
     await ask(tap, { "x-claude-code-session-id": "s1", "x-claude-code-agent-id": "a1" })
   ).text()
   await (await ask(tap, {})).text()
+  // Claude Code's title for the session streams too, as JSON, but offers no tools.
+  await (await ask(tap, { "x-claude-code-session-id": "s1" }, '{"stream":true}')).text()
   answer = () => Response.json({ content: [] })
   await (await ask(tap, { "x-claude-code-session-id": "s1" })).text()
   expect(tap.read("s1", 0)).toEqual({ events: [], next: 0 })
