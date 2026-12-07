@@ -15,7 +15,8 @@
 // A Claude Code too old to mark them: a request offering the session's
 // tools, which every turn does and no side call.
 //
-// Nothing of a request is logged or kept but those events. The credentials go
+// Nothing of a request is logged or kept but those events and the main
+// turn's model, effort and context window (for the Chat's session bar). The credentials go
 // to Anthropic and nowhere else.
 
 /** Where the tap sends what it is given; a test points it elsewhere. */
@@ -29,9 +30,18 @@ const hopHeaders = ["host", "connection", "content-length", "accept-encoding", "
 /** Response headers that no longer hold once the body is passed on as read. */
 const spentHeaders = ["content-encoding", "content-length", "transfer-encoding", "connection"]
 
+/** What a session's latest turn asked for: the model, its effort and its context window. */
+export interface TapMeta {
+  readonly model: string | null
+  readonly effort: string | null
+  /** In tokens, when the request says (a 1M context beta); else null. */
+  readonly window: number | null
+}
+
 interface Buffer {
   /** The number of events before `events[0]`. */
   base: number
+  meta?: TapMeta
   /** The message under way, from its message_start. */
   events: Array<unknown>
   at: number
@@ -41,6 +51,7 @@ export interface LiveRead {
   readonly events: ReadonlyArray<unknown>
   /** Where the next read starts. */
   readonly next: number
+  readonly meta?: TapMeta
 }
 
 /** A turn of the conversation, not a side call: as Claude Code marks it, else one offering tools. */
@@ -70,7 +81,11 @@ export class Tap {
     if (!held) return { events: [], next: 0 }
     const end = held.base + held.events.length
     const from = after >= held.base && after <= end ? after : held.base
-    return { events: held.events.slice(from - held.base), next: end }
+    return {
+      events: held.events.slice(from - held.base),
+      next: end,
+      ...(held.meta ? { meta: held.meta } : {}),
+    }
   }
 
   /** Forward one request for `path` on Anthropic and keep the main thread's events. */
@@ -115,6 +130,7 @@ export class Tap {
       mainThread(request.headers, body)
     if (!main) return new Response(upstream.body, { status: upstream.status, headers: answer })
     this.sweep()
+    this.noteMeta(session, request.headers, body)
     const kept = this.keeper(session)
     const cut = () => this.sessions.get(session)?.events.push({ type: "result" })
     let stopped = false
@@ -183,6 +199,30 @@ export class Tap {
       // Whole: the transcript takes it from here.
       if (type === "message_stop") held.events.push({ type: "assistant", parent_tool_use_id: null })
     }
+  }
+
+  /** The turn's model, effort and window, from its body and beta header; nothing else of it is kept. */
+  private noteMeta(session: string, headers: Headers, body: ArrayBuffer | undefined) {
+    let model: string | null = null
+    let effort: string | null = null
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(body)) as {
+        model?: unknown
+        output_config?: { effort?: unknown }
+      }
+      if (typeof parsed.model === "string") model = parsed.model.slice(0, 120)
+      const asked = parsed.output_config?.effort
+      if (typeof asked === "string") effort = asked.slice(0, 40)
+    } catch {
+      return
+    }
+    const window = /\bcontext-1m\b/.test(headers.get("anthropic-beta") ?? "") ? 1_000_000 : null
+    let held = this.sessions.get(session)
+    if (!held) {
+      held = { base: 0, events: [], at: this.now() }
+      this.sessions.set(session, held)
+    }
+    held.meta = { model, effort, window }
   }
 
   private sweep() {

@@ -165,7 +165,11 @@ a door on lasso's server so its token never reaches a browser.
     `NODE_EXTRA_CA_CERTS`, and the label `lasso.tap`; its base URL stays
     Anthropic's, which Remote Control needs. The tap keeps each session's
     main thread (`x-claude-code-request-class: main`) as stream events,
-    which `read_sdk_stream` serves; nothing else of a request is kept. Every
+    which `read_sdk_stream` serves, with the model, effort
+    (`output_config.effort`) and context window (a `context-1m` beta) its
+    latest turn asked for, which the Chat shows under its composer beside how
+    full the context is (`domain/session.ts`; picking another sends Claude
+    Code's own `/model` or `/effort`); nothing else of a request is kept. Every
     process the agent runs goes out through it, so `scripts/deploy.sh`
     restarts it only when its own code changed, and `LASSO_TAP=0` in lasso's
     environment starts agents without it.

@@ -25,6 +25,13 @@ import { Plus } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { onScreen } from "../domain/sdk.ts"
+import {
+  effortLevels,
+  modelAliases,
+  modelName,
+  sessionSettingsOf,
+  tokenCount,
+} from "../domain/session.ts"
 import { Prose } from "../ui/Prose.ts"
 import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
 import { Orb } from "../ui/Orb.ts"
@@ -1251,6 +1258,89 @@ const LiveTurn = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) =>
   )
 }
 
+/** One quiet select under the composer: the session's model or effort, switched with its slash command. */
+const SettingSelect = (
+  h: Html.H<AppMessage>,
+  id: string,
+  setting: "model" | "effort",
+  current: string | undefined,
+  choices: ReadonlyArray<string>,
+  name: (value: string) => string,
+) =>
+  h.select
+    .class(
+      `chat-${setting} h-6 max-w-40 cursor-pointer truncate rounded-control border-0 bg-transparent px-1 text-12 text-muted hover:bg-fill hover:text-strong focus-visible:bg-fill focus-visible:text-strong focus-visible:outline-none`,
+    )
+    .attr("aria-label", setting === "model" ? "Model" : "Thinking effort")
+    .attr(
+      "title",
+      setting === "model" ? "Switch the model (/model)" : "Switch the effort (/effort)",
+    )
+    .value(current ?? "")
+    .on("change", ({ value }) =>
+      value === "" || value === current
+        ? undefined
+        : AppMessage.PickedSessionSetting({ id, setting, value }),
+    )
+    .children(
+      current === undefined
+        ? h.option
+            .key("")
+            .attr("value", "")
+            .disabled(true)
+            .selected(true)
+            .children(setting === "model" ? "Model" : "Effort")
+        : false,
+      current !== undefined && !choices.includes(current)
+        ? h.option.key(current).attr("value", current).selected(true).children(name(current))
+        : false,
+      choices.map((one) =>
+        h.option
+          .key(one)
+          .attr("value", one)
+          .selected(one === current)
+          .children(name(one)),
+      ),
+    )
+
+/** A Claude Code session's model and effort, each switchable, and how full its context is. */
+const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, id: string) => {
+  const settings = sessionSettingsOf(
+    model.world.transcripts[terminal.address]?.records ?? [],
+    model.sdkLive[terminal.address]?.meta,
+    terminal.labels,
+    model.sdkLive[terminal.address]?.efforts,
+  )
+  const used = settings.used
+  const percent = used === undefined ? 0 : Math.min(100, Math.round((used / settings.window) * 100))
+  const tone = percent >= 85 ? "bg-bad" : percent >= 60 ? "bg-ansi-yellow" : "bg-accent"
+  return h.div.class("chat-session mt-1 flex min-w-0 items-center gap-1 px-1").children(
+    SettingSelect(h, id, "model", settings.model, modelAliases, modelName),
+    SettingSelect(h, id, "effort", settings.effort, effortLevels, (one) => one),
+    used !== undefined &&
+      h.span
+        .class(
+          "chat-context-use ml-auto flex flex-none items-center gap-2 font-mono text-11 text-muted",
+        )
+        .attr(
+          "aria-label",
+          `Context: ${tokenCount(used)} of ${tokenCount(settings.window)} tokens, ${percent}%`,
+        )
+        .attr("title", `${used.toLocaleString()} of ${settings.window.toLocaleString()} tokens`)
+        .children(
+          h.span
+            .class("relative inline-block h-1 w-12 overflow-hidden rounded-full bg-badge")
+            .attr("aria-hidden", "true")
+            .children(
+              h.span.class("absolute inset-y-0 left-0", tone).style({ width: `${percent}%` }),
+            ),
+          h.span
+            .attr("aria-hidden", "true")
+            .children(`${tokenCount(used)} / ${tokenCount(settings.window)}`),
+        ),
+  )
+}
+
 export const ChatView = (
   h: Html.H<AppMessage>,
   model: AppModel,
@@ -1583,6 +1673,9 @@ export const ChatView = (
                 label: "Send",
               }).disabled(!sendable),
             ),
+          terminal.program === "claude" &&
+            !terminal.labels["lasso.sdk"] &&
+            SessionBar(h, model, terminal, id),
         ),
     )
 }

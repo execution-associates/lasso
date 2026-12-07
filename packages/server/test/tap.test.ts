@@ -136,3 +136,34 @@ test("Anthropic out of reach answers overloaded, which Claude Code retries", asy
   const response = await ask(tap, { "x-claude-code-session-id": "s1" })
   expect(response.status).toBe(529)
 })
+
+test("keeps what a main turn asked for: its model, effort and a 1M window", async () => {
+  answer = streaming(sse(reply))
+  const tap = new Tap(`http://127.0.0.1:${fake.port}`)
+  const body =
+    '{"stream":true,"model":"claude-opus-5-5","output_config":{"effort":"xhigh"},"tools":[{"name":"Bash"}]}'
+  await (
+    await ask(
+      tap,
+      {
+        "x-claude-code-session-id": "s1",
+        "anthropic-beta": "oauth-2025-04-20,context-1m-2025-08-07",
+      },
+      body,
+    )
+  ).text()
+  expect(tap.read("s1", 0).meta).toEqual({
+    model: "claude-opus-5-5",
+    effort: "xhigh",
+    window: 1_000_000,
+  })
+  // A side call says nothing of the session's settings.
+  await (
+    await ask(
+      tap,
+      { "x-claude-code-session-id": "s2", "x-claude-code-request-class": "title" },
+      '{"model":"claude-haiku-4-5"}',
+    )
+  ).text()
+  expect(tap.read("s2", 0).meta).toBeUndefined()
+})

@@ -14,6 +14,7 @@ import { Schema } from "effect"
 import { AgentDefaultsChange } from "./client.ts"
 import { Ask, Thread } from "./domain/chat.ts"
 import { PaneKept } from "./domain/pane.ts"
+import { ClaudeEfforts, TapMeta } from "./domain/session.ts"
 import { ThemeDef } from "./domain/themes.ts"
 import { UsageProvider } from "./domain/world.ts"
 import { Appearance, ChatFile } from "./model.ts"
@@ -185,6 +186,14 @@ export const AppMessage = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String),
     /** The session it was read from: another one (after /clear) starts the live reply over. */
     session: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    meta: Schema.optionalKey(Schema.NullOr(TapMeta)),
+    efforts: Schema.optionalKey(Schema.NullOr(ClaudeEfforts)),
+  },
+  /** A Claude Code session's model or effort picked under its Chat: sent as /model or /effort. */
+  PickedSessionSetting: {
+    id: Schema.String,
+    setting: Schema.Literals(["model", "effort"]),
+    value: Schema.String,
   },
   OpenedAskThread: { ask: Schema.String },
   ChangedPicture: { bot: Schema.String },

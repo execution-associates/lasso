@@ -15,6 +15,7 @@ import {
   type DialogDeps,
 } from "./dialogs.ts"
 import type { ChatQueue } from "./chat-queue.ts"
+import { claudeEfforts } from "./claude-efforts.ts"
 import { ModPaneError, ModPanes } from "./mod-panes.ts"
 import { nameable, trivialCommand } from "./naming.ts"
 import { homedir } from "node:os"
@@ -436,6 +437,8 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
             busy: found.status?.state === "working",
             session: session?.id ?? null,
             error: null,
+            // What Claude Code here starts each model on, for when nothing newer says.
+            ...(address.includes("/") ? {} : { efforts: claudeEfforts() }),
           }
         }
         if (!found || !sdkId) throw new ActionError("no streaming agent there", 404)
