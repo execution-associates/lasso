@@ -62,6 +62,17 @@ export const isTerminal = (terminal: Terminal): boolean =>
     !(terminal.labels["lasso.harness"] === "claude-sdk" && !shellPrograms.has(terminal.program)) &&
     !isBot(terminal))
 
+/**
+ * A terminal lasso started as a shell that now runs an agent (`claude -c`
+ * typed into it): lasso relabels it an agent, so it lists, archives and
+ * resumes as one from then on.
+ */
+export const becameAgent = (terminal: Terminal): boolean =>
+  terminal.live &&
+  terminal.labels[kindLabel] === "terminal" &&
+  terminal.program !== null &&
+  agentPrograms.has(terminal.program)
+
 /** What a terminal is, by the rule every view lists by. */
 export const terminalKind = (terminal: Terminal): "bot" | "agent" | "terminal" =>
   isBot(terminal) ? "bot" : isTerminal(terminal) ? "terminal" : "agent"
