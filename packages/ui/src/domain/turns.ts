@@ -48,15 +48,36 @@ export const turnsOf = (events: ReadonlyArray<ChatEvent>, cut = false): Readonly
     while (end > 0 && afterKinds.has(rest[end - 1]!.event.kind)) end -= 1
     const body = rest.slice(0, end)
     const after = rest.slice(end)
-    // The answer: the text after the last piece of work.
+    // The answer: the text after the last piece of work, and any text before
+    // it that is output rather than narration. A reply often writes what was
+    // asked for, then calls a tool (an ask, a publish) and closes on one line:
+    // folding the work must not fold that output away with it.
     let lastWork = -1
     body.forEach(({ event }, at) => {
       if (workKinds.has(event.kind) || event.kind === "note") lastWork = at
     })
-    const answer = body.slice(lastWork + 1).filter(({ event }) => event.kind === "text")
-    const work = body.filter((item, at) => at <= lastWork || item.event.kind !== "text")
+    const kept = new Set(
+      body.filter(
+        ({ event }, at) => event.kind === "text" && (at > lastWork || isOutput(event.text ?? "")),
+      ),
+    )
+    const answer = body.filter((item) => kept.has(item))
+    const work = body.filter(
+      (item, at) => !kept.has(item) && (at <= lastWork || item.event.kind !== "text"),
+    )
     return { index: head.index, prompt, work, answer, after }
   })
+}
+
+/**
+ * Text written between tool calls that reads in full rather than folding as
+ * narration: a code block, several lines, or a long passage. Narration is a
+ * line or two ("Looking at the form.").
+ */
+export const isOutput = (text: string): boolean => {
+  if (text.includes("```")) return true
+  if (text.trim().length >= 400) return true
+  return text.split("\n").filter((line) => line.trim() !== "").length >= 4
 }
 
 // ---------------------------------------------------------------- tool rows

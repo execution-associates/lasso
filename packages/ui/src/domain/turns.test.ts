@@ -39,6 +39,22 @@ describe("a session as turns", () => {
     expect(second!.answer.map(({ event }) => event.text)).toEqual(["Any time."])
   })
 
+  it("output written before a last tool call reads in full, not folded as narration", () => {
+    const design = "Here are the screens.\n\n```\n+------+\n| 9:41 |\n+------+\n```"
+    const [turn] = turnsOf([
+      { kind: "user", text: "Design the views" },
+      { kind: "text", text: "Sketching them now." },
+      { kind: "text", text: design },
+      tool("mcp__lasso__ask_user", { question: "Which next?" }),
+      { kind: "text", text: "Waiting on your pick." },
+    ])
+    expect(turn!.work.map(({ event }) => event.text ?? event.kind)).toEqual([
+      "Sketching them now.",
+      "tool",
+    ])
+    expect(turn!.answer.map(({ event }) => event.text)).toEqual([design, "Waiting on your pick."])
+  })
+
   it("a note first on a page read back is its turn's work, not a turn's start", () => {
     const page: ReadonlyArray<ChatEvent> = [
       { kind: "note", text: "Earlier conversation summarized to free context" },
