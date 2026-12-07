@@ -153,8 +153,11 @@ describe("Settings › Appearance › Footer", () => {
         { name: "Codex", plan: "Plus", limits: windows },
       ])
       s.click(HtmlLocator.role("switch", { name: /Show Codex usage/ }))
-      s.expect(HtmlLocator.role("button", { name: /^5-Hour Block\. 10%/ }))
-        .toHaveCount(2)
+      // Each meter says whose it is.
+      s.expect(HtmlLocator.role("button", { name: /^Claude Code, 5-Hour Block\. 10%/ }))
+        .toExist()
+        .expect(HtmlLocator.role("button", { name: /^Codex, 5-Hour Block\. 10%/ }))
+        .toExist()
         .expect(withClass("usage-name-full"))
         .toHaveCount(2)
     }),

@@ -479,8 +479,9 @@ export const BotPage = Html.component({
                 message: BotPageMessage.ChoseTab({ tab: one }),
               })),
             }),
-          // Its pane: the side area put away, or shown again.
-          (tab === "threads" ? hasInbox : tab === "terminal" && running) &&
+          // Its pane: the side area put away, or shown again. A phone's switch under the header does that.
+          !narrow &&
+            (tab === "threads" ? hasInbox : tab === "terminal" && running) &&
             PaneToggle(h, {
               shown: h.props.paneShown,
               tabs: h.props.paneTabs,
