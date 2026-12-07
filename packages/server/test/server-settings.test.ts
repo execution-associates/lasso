@@ -73,6 +73,10 @@ describe("lasso's own settings", () => {
     ).toThrow("LASSO_BROWSER_MEM")
     expect(settingValue(db, "LASSO_BROWSER_CPU")).toBe("")
     expect(() => setSettings(db, env, { LASSO_ASK_PUSH: "maybe" })).toThrow('"1" or "0"')
+    expect(() => setSettings(db, env, { LASSO_ACCESS_PORT: "80" })).toThrow("1024 to 65535")
+    expect(() => setSettings(db, env, { LASSO_ACCESS_PORT: "0.0.0.0:8096" })).toThrow(
+      "1024 to 65535",
+    )
     expect(() => setSettings(db, env, { LASSO_PORT: "9000" })).toThrow("not a setting lasso keeps")
   })
 })

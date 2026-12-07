@@ -153,7 +153,8 @@ a door on lasso's server so its token never reaches a browser.
     asks them and count against the plan's Codex allowance; lasso reads
     Codex's token fresh each time and refreshes it only once it has expired,
     under Codex's `auth.lock`.
-  - `tap.ts`, `tap-proxy.ts`, `tap-client.ts`: the tap, so a Claude Code
+  - `tap.ts`, `tap-proxy.ts`, `tap-client.ts`: the tap (README, "Streaming
+    Chat: the tap", says what it does for a user), so a Claude Code
     agent's Chat streams its reply as it is written (its transcript has a
     message only once it is whole). `lasso tap` is its own process under
     `lasso-tap.service`: a proxy on `127.0.0.1:8380` (`LASSO_TAP_PORT`) that
@@ -385,7 +386,10 @@ Lasso's own settings live in `lasso.db` and are changed in Settings › Server
 (`server-settings.ts`, its actions in `api-server-settings.ts`). What tells one
 process where to listen and which state to open stays in that process's
 environment (`/etc/lasso.env` for the service), since a dev server sharing the
-database must not take production's ports.
+database must not take production's ports. The Access listener's port is the
+exception: it is a setting, so reaching lasso from anywhere is set up in
+Settings alone, and a dev server never opens it from the shared database
+(`access-listener.ts`).
 
 ### In lasso.db: Settings › Server
 
@@ -410,6 +414,7 @@ never a tool behind Access.
 | ---------------------------------------- | ------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `LASSO_ACCESS_EMAILS`                    | Access        | at once | the admins: only they are admitted, and no service token; `/mcp` there is served to them only                                         |
 | `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD`  | Access        | at once | the Access team and application audiences that are accepted                                                                           |
+| `LASSO_ACCESS_PORT`                      | Access        | at once | the Access listener's loopback port, for a tunnel; it opens once the team and an audience are set, and moves or closes with the port  |
 | `LASSO_ACCESS_SERVICE_TOKENS`            | Access        | at once | Access service tokens' client ids that are admitted (a secret)                                                                        |
 | `LASSO_HOSTNAMES`                        | Access        | at once | extra host names the local listener answers to, comma-separated                                                                       |
 | `LASSO_PUBLIC_HOSTNAME`                  | Access        | at once | the hostname bots are served under, `<hostname>/b/<bot>/` (default: the first of `LASSO_HOSTNAMES`)                                   |
@@ -426,22 +431,22 @@ never a tool behind Access.
 
 ### In the environment
 
-| variable              |                                                                                                                                                                                                            |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LASSO_PORT`          | the local listener's port (default 8290). It trusts loopback.                                                                                                                                              |
-| `LASSO_LISTEN_ACCESS` | a second loopback listener for a tunnel, where every request must carry a verified Cloudflare Access assertion, except `GET /healthz` (`ok`, or 503 when herdr-core does not answer) for an uptime monitor |
-| `LASSO_LISTEN_BOTS`   | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                          |
-| `LASSO_STATE_DIR`     | lasso's own state (default `~/.lasso/state`)                                                                                                                                                               |
-| `LASSO_SDK_DIR`       | where agents on the API credits keep their spec, events, socket and spend (default `~/.lasso/sdk`)                                                                                                         |
-| `LASSO_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                                                                                  |
-| `LASSO_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                  |
-| `LASSO_MODELS_FILE`   | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                                                                           |
-| `LASSO_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                                                                           |
-| `LASSO_RELAY`         | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                                                                                 |
-| `LASSO_TAP`           | `0`: Claude Code agents start without the tap, even while it runs (their Chats then show each reply once it is whole)                                                                                      |
-| `LASSO_TAP_PORT`      | `lasso tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                      |
-| `LASSO_RUNNER`        | `0` for a lasso beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                              |
-| `LASSO_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                             |
+| variable              |                                                                                                                                                                                                                 |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LASSO_PORT`          | the local listener's port (default 8290). It trusts loopback.                                                                                                                                                   |
+| `LASSO_LISTEN_ACCESS` | the Access listener's address, which wins over `LASSO_ACCESS_PORT`: every request there must carry a verified Cloudflare Access assertion, except `GET /healthz` (`ok`, or 503 when herdr-core does not answer) |
+| `LASSO_LISTEN_BOTS`   | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                               |
+| `LASSO_STATE_DIR`     | lasso's own state (default `~/.lasso/state`)                                                                                                                                                                    |
+| `LASSO_SDK_DIR`       | where agents on the API credits keep their spec, events, socket and spend (default `~/.lasso/sdk`)                                                                                                              |
+| `LASSO_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                                                                                       |
+| `LASSO_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                       |
+| `LASSO_MODELS_FILE`   | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                                                                                |
+| `LASSO_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                                                                                |
+| `LASSO_RELAY`         | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                                                                                      |
+| `LASSO_TAP`           | `0`: Claude Code agents start without the tap, even while it runs (their Chats then show each reply once it is whole)                                                                                           |
+| `LASSO_TAP_PORT`      | `lasso tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                           |
+| `LASSO_RUNNER`        | `0` for a lasso beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                   |
+| `LASSO_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                                  |
 
 ### Bot alerts
 

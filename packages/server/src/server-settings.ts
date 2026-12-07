@@ -2,9 +2,12 @@
 // setting that is a choice about this lasso. Settings › Server changes them;
 // a secret among them is kept in the `secrets` table (secrets.ts) and never
 // served. What tells one running process where to listen and which state to
-// open (the port, the listeners, LASSO_STATE_DIR, the dev and test knobs) is
-// not here: it stays in that process's environment, since a dev server
-// sharing this database must not take production's ports.
+// open (the port, the bots' listener, LASSO_STATE_DIR, the dev and test knobs)
+// is not here: it stays in that process's environment, since a dev server
+// sharing this database must not take production's ports. The Access
+// listener's port is the one listener kept here, so reaching lasso from
+// anywhere is set up in Settings alone; a dev server never opens it from here
+// (access-listener.ts).
 //
 // On start each setting comes into the database from the environment
 // (/etc/lasso.env, or a release that writes there) when its value there is
@@ -76,6 +79,21 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     localOnly: true,
     live: true,
     check: each(/^[a-f0-9]{16,128}$/i, "an audience tag"),
+  },
+  {
+    name: "LASSO_ACCESS_PORT",
+    section: "access",
+    label: "Access listener port",
+    hint: "The loopback port your Cloudflare Tunnel points at, e.g. 8096; empty: none. It opens once the team and an audience are set.",
+    kind: "text",
+    localOnly: true,
+    live: true,
+    check: (value) => {
+      const port = Number(value.trim())
+      return /^\d+$/.test(value.trim()) && port >= 1024 && port <= 65535
+        ? null
+        : "a port from 1024 to 65535"
+    },
   },
   {
     name: "LASSO_ACCESS_SERVICE_TOKENS",

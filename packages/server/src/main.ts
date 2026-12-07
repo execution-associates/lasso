@@ -9,6 +9,7 @@ import { dirname } from "node:path"
 import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@lasso/protocol"
 import { becameAgent, inboxItems, kindLabel, lassoAnswersTrust } from "@lasso/protocol"
 import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
+import { AccessListener, accessListenerWant, loopback } from "./access-listener.ts"
 import { gateAccess, Health, serveHealth } from "./healthz.ts"
 import { actionTools, chatTools, type LassoAction, serveAction } from "./actions.ts"
 import { AgentAsks } from "./agent-asks.ts"
@@ -734,12 +735,14 @@ const actions: ReadonlyArray<LassoAction> = [
   ...alertActions(alerts),
   ...claudeUpdateActions(claudeUpdates),
   ...serverSettingActions({
-    view: () => settingsView(store, process.env),
+    view: () => ({ ...settingsView(store, process.env), accessListener: accessListener.status() }),
     set: (change) => {
       const names = setSettings(store, process.env, change)
-      // Access's team, audiences and service tokens: the verifier is made again.
+      // Access's team, audiences and service tokens: the verifier is made
+      // again, and the Access listener opens, moves or closes to match.
       if (names.some((name) => accessNames.has(name))) {
         access = accessFromEnv(process.env, () => frontDoor.admins())
+        reconcileAccess()
       }
       return names
     },
@@ -1230,13 +1233,14 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
     },
   })
 
-const loopback = (address: string): { hostname: string; port: number } => {
-  const [hostname, portText] = address.includes(":") ? address.split(":") : ["127.0.0.1", address]
-  if (hostname !== "127.0.0.1" && hostname !== "localhost") {
-    throw new Error(`lasso listens on loopback only, not ${hostname}`)
-  }
-  return { hostname: "127.0.0.1", port: Number(portText) }
-}
+// The listener a tunnel points at: from LASSO_LISTEN_ACCESS, or the port in
+// Settings › Server (a dev server, LASSO_RUNNER=0, never takes that one).
+const accessListener = new AccessListener(
+  (hostname, at) => listen("access", hostname, at),
+  (line) => console.log(line),
+)
+const reconcileAccess = () =>
+  accessListener.reconcile(accessListenerWant(process.env, access !== undefined, runsLoops))
 
 const server = listen("local", "127.0.0.1", port)
 console.log(`lasso listening on http://${server.hostname}:${server.port}`)
@@ -1249,14 +1253,5 @@ if (botsServer) {
   console.log(`lasso listening for bots on http://${botsServer.hostname}:${botsServer.port}`)
 }
 
-const accessAddress = process.env.LASSO_LISTEN_ACCESS
-if (accessAddress) {
-  if (!access) {
-    throw new Error("LASSO_LISTEN_ACCESS needs LASSO_ACCESS_TEAM and LASSO_ACCESS_AUD")
-  }
-  const at = loopback(accessAddress)
-  const behindAccess = listen("access", at.hostname, at.port)
-  console.log(
-    `lasso listening for Cloudflare Access on http://${behindAccess.hostname}:${behindAccess.port}`,
-  )
-}
+const accessAtStart = reconcileAccess()
+if (accessAtStart.problem) console.log(`lasso's Access listener: ${accessAtStart.problem}`)

@@ -8,6 +8,7 @@ import { Loading } from "../ui/Loading.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { Switch } from "../ui/Switch.ts"
 import {
+  type AccessListenerStatus,
   loadServerSettings,
   saveServerSettings,
   type ServerSetting,
@@ -79,6 +80,26 @@ const draftsOf = (loaded: ServerSettings): Record<string, string> =>
   Object.fromEntries(
     loaded.settings.map((one) => [one.name, one.kind === "secret" ? "" : (one.value ?? "")]),
   )
+
+/** One line on where the Access listener stands, for the Access panel. */
+const listenerLine = (
+  status: AccessListenerStatus,
+): { readonly tone: "good" | "bad" | "muted"; readonly text: string } => {
+  const fromEnv =
+    status.from === "environment"
+      ? " Set by LASSO_LISTEN_ACCESS in /etc/lasso.env, which wins over the port here."
+      : ""
+  if (status.listening && status.address !== null)
+    return {
+      tone: "good",
+      text: `Listening for Cloudflare Access on ${status.address}: point your tunnel's public hostname at http://${status.address}.${fromEnv}`,
+    }
+  if (status.problem !== null) return { tone: "bad", text: `${status.problem}${fromEnv}` }
+  return {
+    tone: "muted",
+    text: "No Access listener: set its port to reach lasso through a Cloudflare Tunnel.",
+  }
+}
 
 /** A switch is on unless it is "0". */
 const isOn = (value: string) => value !== "0"
@@ -210,6 +231,17 @@ export const ServerPanel = Html.component({
         ),
       )
     }
+    const status = loaded.accessListener
+    const line = status === undefined ? null : listenerLine(status)
+    const listener =
+      line === null
+        ? null
+        : h.p
+            .class(
+              `hint text-12 ${line.tone === "good" ? "text-good" : line.tone === "bad" ? "text-bad" : "text-muted"}`,
+            )
+            .attr("role", "status")
+            .children(line.text)
     const panels = sections.map((section) => {
       const own = loaded.settings.filter((one) => one.section === section.id)
       const changed = Object.keys(changesOf(loaded, model.drafts, section.id)).length > 0
@@ -220,6 +252,7 @@ export const ServerPanel = Html.component({
         { title: section.title, hook: `server-${section.id}`, description: section.description },
         refused !== undefined &&
           h.p.class("hint text-12 text-bad").attr("role", "alert").children(refused),
+        section.id === "access" && listener !== null && listener,
         Form(h, ...own.filter((one) => one.kind !== "switch").map(field)),
         ...own.filter((one) => one.kind === "switch").map(field),
         h.div.class("flex gap-2").children(

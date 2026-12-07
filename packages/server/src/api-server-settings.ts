@@ -55,7 +55,7 @@ export function serverSettingActions(deps: ServerSettingDeps): ReadonlyArray<Las
     action({
       name: "get_server_settings",
       description:
-        "Lasso's own settings (Settings › Server), kept in lasso.db: each one's value (a secret's only as set or not), its section, and whether a change applies at once or when lasso restarts (live). Also the process's own, read-only: the port and the listeners, set in /etc/lasso.env.",
+        "Lasso's own settings (Settings › Server), kept in lasso.db: each one's value (a secret's only as set or not), its section, and whether a change applies at once or when lasso restarts (live). Also the Access listener's state (accessListener: its address, whether it listens, and why not), and the process's own, read-only: the port and the listeners set in /etc/lasso.env.",
       method: "GET",
       path: "server-settings",
       run: () => deps.view(),
@@ -72,7 +72,7 @@ export function serverSettingActions(deps: ServerSettingDeps): ReadonlyArray<Las
     action({
       name: accessSettingsTool,
       description:
-        'Change the Access settings, which decide who reaches lasso (admins, team, audiences, service tokens, host names, the Cloudflare token and account): settings maps a name to its value; "" unsets one. Only on this machine\'s local listener; refused through Access.',
+        "Change the Access settings, which decide who reaches lasso (admins, team, audiences, the Access listener's port, service tokens, host names, the Cloudflare token and account): settings maps a name to its value; \"\" unsets one. Only on this machine's local listener; refused through Access.",
       method: "PUT",
       path: accessSettingsPath,
       input,

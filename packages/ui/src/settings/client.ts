@@ -279,8 +279,16 @@ export const ServerSetting = Schema.Struct({
   set: Schema.Boolean,
 })
 export type ServerSetting = typeof ServerSetting.Type
+export const AccessListenerStatus = Schema.Struct({
+  address: Schema.NullOr(Schema.String),
+  listening: Schema.Boolean,
+  from: Schema.NullOr(Schema.Literals(["environment", "settings"])),
+  problem: Schema.NullOr(Schema.String),
+})
+export type AccessListenerStatus = typeof AccessListenerStatus.Type
 export const ServerSettings = Schema.Struct({
   settings: Schema.Array(ServerSetting),
+  accessListener: Schema.optionalKey(AccessListenerStatus),
   process: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
 })
 export type ServerSettings = typeof ServerSettings.Type

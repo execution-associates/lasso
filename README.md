@@ -133,9 +133,34 @@ is doing. Agents are your own Claude Code, on your own login.
 
 Lasso listens on loopback only, and that listener trusts whoever reaches it.
 To run it as a service, see [Deploying](docs/development.md#deploying).
-`lasso tap` beside it (its own service, `lasso-tap.service`) is the local proxy
-a Claude Code agent's traffic goes through so its Chat streams; without it, a
-Chat shows each reply once it is whole.
+For a Chat that streams, run `lasso tap` beside it ([below](#streaming-chat-the-tap)).
+
+### Streaming Chat: the tap
+
+Claude Code writes a reply to its transcript only once the reply is whole, so
+on its own a Chat shows each answer when it is finished. `lasso tap` lets the
+Chat show it as it is written. It is the same binary, run as its own process
+(`lasso-tap.service` when lasso runs as a service).
+
+- **What it is:** a proxy on `127.0.0.1:8380` (`LASSO_TAP_PORT`). A Claude
+  Code agent lasso starts or resumes while the tap runs gets `HTTPS_PROXY`
+  pointed at it, so the agent's traffic goes through the tap.
+- **What it reads:** only `api.anthropic.com`. For that one host it presents
+  a certificate from lasso's own certificate authority, which may sign for
+  that name and no other. It is kept in `~/.lasso/state/tap`, and only the
+  agents lasso starts are told to trust it (`NODE_EXTRA_CA_CERTS`). Every
+  other host is passed through encrypted and unread.
+- **What it keeps:** the streamed reply of each session's main thread, plus
+  the model, effort and context window its latest turn asked for, which the
+  Chat shows under its composer. Nothing else of a request is kept.
+- **What it leaves alone:** Claude Code still talks to Anthropic's own
+  address, so Remote Control and your login work as before.
+- **Turning it off:** stop the tap, or set `LASSO_TAP=0` in lasso's
+  environment. Agents started then go out directly. An agent already running
+  picks up the change when it is next started or resumed.
+
+Because every process an agent runs (its shell commands, its MCP servers)
+goes out through the tap, restarting or redeploying lasso never touches it.
 
 ### Reaching it from anywhere
 
@@ -152,27 +177,19 @@ it reaches the port.
 2. Add a self-hosted Access application for the hostname you want
    (`lasso.example.com`), with a policy that allows only your own email
    addresses. Copy its Application Audience (AUD) tag.
-3. Start lasso with the Access listener:
+3. On the machine lasso runs on, open `http://127.0.0.1:8290`, go to
+   Settings › Server › Access, and fill in:
+   - **Admins:** your email addresses. Only they are admitted.
+   - **Access team:** the name in `your-team.cloudflareaccess.com`.
+   - **Application audiences:** the AUD tag.
+   - **Access listener port:** any free port, such as `8096`.
 
-   ```sh
-   LASSO_LISTEN_ACCESS=127.0.0.1:8096 \
-   LASSO_ACCESS_TEAM=your-team \
-   LASSO_ACCESS_AUD=<the application's AUD tag> \
-   LASSO_ACCESS_EMAILS=you@example.com \
-   lasso
-   ```
+   Save, and the Access listener opens at once, on loopback. The panel says
+   where it listens, or why it does not. These settings change only from this
+   machine, never through Access.
 
-   The Access listener has no default: it is off until `LASSO_LISTEN_ACCESS`
-   names a loopback address, and any free port will do.
-   `LASSO_ACCESS_TEAM` is the name in `your-team.cloudflareaccess.com`.
-   `LASSO_ACCESS_EMAILS` names the admins: only they are admitted.
-
-   The team, the audience and the admins come into lasso's settings on that
-   first start: from then on they are changed in Settings › Server, on this
-   machine only, and only `LASSO_LISTEN_ACCESS` has to stay in the environment.
-
-4. Point the tunnel's public hostname at `http://127.0.0.1:8096`, the Access
-   listener, not at 8290.
+4. Point the tunnel's public hostname at `http://127.0.0.1:8096` (your port),
+   the Access listener, not at 8290.
 
 Open `https://lasso.example.com`, sign in through Access, and it is the same
 lasso. `GET /healthz` is the one path lasso answers without an assertion, so an
