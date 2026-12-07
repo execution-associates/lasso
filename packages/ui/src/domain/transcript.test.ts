@@ -212,3 +212,35 @@ describe("the person's words", () => {
     expect(chat).toEqual([{ kind: "user", text: "hello" }])
   })
 })
+
+describe("a message sent while the agent worked", () => {
+  const queued = (prompt: unknown, origin: Record<string, unknown>, commandMode = "prompt") => ({
+    type: "attachment",
+    attachment: { type: "queued_command", prompt, commandMode, origin },
+  })
+
+  it("reads as the person's words, typed or sent through lasso as them", () => {
+    const chat = chatOfRecords([
+      queued("use the README", { kind: "plugin", name: "lasso", asUser: true }),
+      queued("and close yourself after", { kind: "human" }),
+    ])
+    expect(chat).toEqual([
+      { kind: "user", text: "use the README", midTurn: true },
+      { kind: "user", text: "and close yourself after", midTurn: true },
+    ])
+  })
+
+  it("leaves out what is not theirs: a channel's post, a peer, a task's notice", () => {
+    const chat = chatOfRecords([
+      queued("<channel>hi</channel>", { kind: "channel", server: "mattermost" }),
+      queued("<cross-session-message>x</cross-session-message>", { kind: "peer" }),
+      queued(
+        "<task-notification>done</task-notification>",
+        { kind: "task-notification" },
+        "task-notification",
+      ),
+      queued("from a plugin", { kind: "plugin", name: "other" }),
+    ])
+    expect(chat).toEqual([])
+  })
+})
