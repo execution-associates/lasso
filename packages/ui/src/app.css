@@ -1386,6 +1386,29 @@ select.field {
   }
 }
 
+/* A card's answers on a phone (Now's and the Inbox's cards, not a compact
+   one): each choice a full-width row of one height, and the own-words field
+   and its Send that same height, so the field's 16px text no longer towers
+   over 13px chips of every width. */
+@media (pointer: coarse) {
+  .card:not(.ask-compact) .card-choices > .chip {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+    min-height: 2.5rem;
+    padding-inline: 0.75rem;
+    font-size: 15px;
+  }
+  .card:not(.ask-compact) .own-field {
+    min-height: 2.5rem;
+    padding: 0.4375rem 0.625rem;
+    line-height: 1.5rem;
+  }
+  .card:not(.ask-compact) .own > button {
+    height: 2.5rem;
+    font-size: 15px;
+  }
+}
+
 /* The on-screen keyboard is up (ui/keyboard.ts). iOS leaves the page its full
    height under the keyboard, so the app, and a full-screen sheet, take only
    the part still visible (--vvh), following it as iOS pans (--vv-top): the
