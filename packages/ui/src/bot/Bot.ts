@@ -474,6 +474,7 @@ export const BotPage = Html.component({
               hook: "mode-toggle",
               items: tabs.map((one) => ({
                 label: tabNames[one],
+                icon: one === "terminal" ? "terminal" : "chat",
                 on: one === (tab === "terminal" ? "terminal" : "threads"),
                 message: BotPageMessage.ChoseTab({ tab: one }),
               })),

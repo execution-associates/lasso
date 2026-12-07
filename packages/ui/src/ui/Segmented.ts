@@ -1,5 +1,6 @@
 // The segmented control: one bordered strip of 28px items, the selected one tinted.
 import type { Html } from "@effect/ui/html"
+import { Icon, type IconName } from "../icons.ts"
 import { Badge } from "./Badge.ts"
 import { cx } from "./cx.ts"
 
@@ -12,6 +13,8 @@ export interface SegItem<M> {
   readonly message?: M
   readonly count?: number
   readonly key?: string
+  /** Drawn in the label's place; the label stays its accessible name and its tooltip. */
+  readonly icon?: IconName
 }
 
 const itemClass = (on: boolean) =>
@@ -47,8 +50,10 @@ export const Segmented = <M>(
           .attr("role", "radio")
           .attr("aria-checked", item.on ? "true" : "false")
           .on("click", item.message as M)
+          .attr("aria-label", item.icon ? item.label : undefined)
+          .attr("title", item.icon ? item.label : undefined)
           .children(
-            item.label,
+            item.icon ? Icon(h, item.icon) : item.label,
             item.count !== undefined && item.count > 0 ? Badge(h, String(item.count)) : false,
           ),
   )
