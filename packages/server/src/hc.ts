@@ -12,6 +12,20 @@ export const Kind = {
   Facts: 5,
 } as const
 
+/**
+ * A viewer's focus report (ESC [ I or ESC [ O), as xterm.js sends it on its own
+ * once the program turns focus reporting on (Claude Code does). The focus
+ * frame already has the core write that report to the program, and the core
+ * takes these bytes for a key a person pressed: each one starts the quiet
+ * pause `terminal.send` waits out, so a click to answer an ask in the Inbox
+ * gave the person's next keys room to hold the answer's line behind their draft.
+ */
+export const isFocusReport = (bytes: Uint8Array): boolean =>
+  bytes.length === 3 &&
+  bytes[0] === 0x1b &&
+  bytes[1] === 0x5b &&
+  (bytes[2] === 0x49 || bytes[2] === 0x4f)
+
 export interface StreamHandler {
   readonly onData: (bytes: Uint8Array) => void
   readonly onClose: (reason: unknown) => void

@@ -8,6 +8,7 @@ import { request } from "./api.ts"
 import * as client from "./client.ts"
 import { drawGlow, drawGrain } from "./domain/character.ts"
 import { openOptionLink, ThreadAnswer } from "./domain/chat.ts"
+import { PaneKept } from "./domain/pane.ts"
 import { fileTheme, ThemeDef } from "./domain/themes.ts"
 import { AppMessage } from "./messages.ts"
 import { Appearance } from "./model.ts"
@@ -905,38 +906,15 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
 /** Where this browser kept how the agents are listed, before lasso kept it: read once, to seed lasso's. */
 export const agentOrderKey = "lasso.agent-order"
 
-const SidebarPatch = Schema.Struct({
-  width: Schema.optionalKey(Schema.Number),
-})
-
-// A page may have kept "asks", a tab no page has: read, so the rest of its state decodes, then dropped.
-const PageSidebarKept = Schema.Struct({
-  open: Schema.optionalKey(Schema.Boolean),
-  tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes", "asks"])),
-  file: Schema.optionalKey(
-    Schema.Struct({ path: Schema.String, line: Schema.optionalKey(Schema.Number) }),
-  ),
-})
-
 const UiState = Schema.Struct({
   folded: Schema.Record(Schema.String, Schema.Boolean),
   agentOrder: Schema.optionalKey(Schema.Literals(["priority", "grouped"])),
   agentView: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
   ),
-  sidebar: Schema.optionalKey(SidebarPatch),
-  sidebars: Schema.optionalKey(Schema.Record(Schema.String, PageSidebarKept)),
+  panes: Schema.optionalKey(Schema.Record(Schema.String, PaneKept)),
 })
 const decodeUiState = Schema.decodeUnknownSync(UiState)
-
-/** The pages' kept sidebars, a tab no page has any more read as none (its page's default). */
-const keptSidebars = (sidebars: Readonly<Record<string, typeof PageSidebarKept.Type>>) =>
-  Object.fromEntries(
-    Object.entries(sidebars).map(([page, { tab, ...rest }]) => [
-      page,
-      tab === undefined || tab === "asks" ? rest : { ...rest, tab },
-    ]),
-  )
 
 /** The UI's state lasso keeps: the folded sidebar sections and how the agents are listed. */
 export const LoadUiState = Command.make("app/LoadUiState", {}, () =>
@@ -949,8 +927,7 @@ export const LoadUiState = Command.make("app/LoadUiState", {}, () =>
         folded: state.folded,
         agentOrder: state.agentOrder ?? null,
         agentView: state.agentView ?? {},
-        ...(state.sidebar ? { sidebar: state.sidebar } : {}),
-        ...(state.sidebars ? { sidebars: keptSidebars(state.sidebars) } : {}),
+        ...(state.panes ? { panes: state.panes } : {}),
       })
     } catch {
       return Component.noop
@@ -976,15 +953,22 @@ export const SaveUiState = Command.make(
     }),
 )
 
-/** One page's own sidebar (an agent's by its id, a bot's by `bot:<name>`): the fields that changed. */
-export const SavePageSidebar = Command.make(
-  "app/SavePageSidebar",
+/**
+ * One page's pane (an agent's by its id, a bot's by `bot:<name>`): the fields
+ * that changed; a null one is forgotten (its default again).
+ */
+export const SavePane = Command.make(
+  "app/SavePane",
   {
     args: {
       page: Schema.String,
       change: Schema.Struct({
-        open: Schema.optionalKey(Schema.Boolean),
-        tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes"])),
+        orientation: Schema.optionalKey(Schema.NullOr(Schema.Literals(["beside", "below"]))),
+        size: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+        tabs: Schema.optionalKey(Schema.Array(Schema.String)),
+        selected: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        hidden: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+        filesView: Schema.optionalKey(Schema.NullOr(Schema.Literals(["tree", "changes"]))),
         /** The file its Files show; null when they are back on the tree. */
         file: Schema.optionalKey(
           Schema.NullOr(Schema.Struct({ path: Schema.String, line: Schema.NullOr(Schema.Number) })),
@@ -994,19 +978,10 @@ export const SavePageSidebar = Command.make(
   },
   ({ page, change }) =>
     Effect.promise(async () => {
-      const answer = await request("PATCH", "/api/ui-state", { sidebars: { [page]: change } })
-      return AppMessage.SavedSidebar({ ok: answer.ok })
-    }),
-)
-
-/** The sidebar's width, the same on every page. */
-export const SaveSidebar = Command.make(
-  "app/SaveSidebar",
-  { args: { sidebar: SidebarPatch } },
-  ({ sidebar }) =>
-    Effect.promise(async () => {
-      const answer = await request("PATCH", "/api/ui-state", { sidebar })
-      return AppMessage.SavedSidebar({ ok: answer.ok })
+      const answer = await request("PATCH", "/api/ui-state", { panes: { [page]: change } })
+      return answer.ok
+        ? Component.noop
+        : AppMessage.Noticed({ text: `This page's layout was not kept: ${answer.reason}` })
     }),
 )
 
@@ -1016,6 +991,13 @@ const OpenAskWire = Schema.Struct({
   host: Schema.NullOr(Schema.String),
   line: Schema.NullOr(Schema.Number),
   terminal: Schema.NullOr(Schema.String),
+  page: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      url: Schema.optionalKey(Schema.String),
+    }),
+  ),
 })
 const decodeOpenAsk = Schema.decodeUnknownSync(OpenAskWire)
 

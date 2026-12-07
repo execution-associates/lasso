@@ -18,7 +18,7 @@ import { runLine, type ToolKind, toolLabel, type Turn, turnsOf, workLine } from 
 import { AppMessage } from "../messages.ts"
 import { type AppModel, type ChatFile, draftOf } from "../model.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
-import { agentAsks } from "../domain/agentAsks.ts"
+import { agentAsks, type InboxLine, inboxLines, inboxSummary } from "../domain/agentAsks.ts"
 import { type AppRoute, agentRoute, href } from "../routes.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { Plus } from "../ui.ts"
@@ -770,7 +770,7 @@ const Stream = (
       .attr("data-end", next ? String(next.index) : "")
       .class("chat-turn flex min-w-0 flex-col gap-3", at > 0 && "mt-8", live && "chat-turn-live")
       .children(
-        turn.prompt ? Prompt(h, turn.prompt, turn.index) : false,
+        turn.prompt ? Prompt(h, model, turn.prompt, turn.index) : false,
         turn.work.length > 0
           ? Work(h, model, id, turn, live, cut && at === 0 && turn.prompt === undefined)
           : false,
@@ -822,9 +822,69 @@ const fromBase = (turn: Turn, base: number): Turn =>
         after: turn.after.map((one) => ({ ...one, index: one.index - base })),
       }
 
+/** The question an ask put, while lasso still holds the ask. */
+const askQuestion = (model: AppModel, id: string): string | undefined =>
+  (
+    model.world.asks.find((ask) => ask.id === id) ??
+    model.world.closedAsks.find((ask) => ask.id === id)
+  )?.question
+
+/**
+ * An answer from lasso's Inbox, heading the turn it started: not a bubble of
+ * the person's words but a quiet line, what they chose first and the question
+ * under it. The agent reads the raw line; the person reads this.
+ */
+const InboxAnswers = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  lines: ReadonlyArray<InboxLine>,
+  index: number,
+) =>
+  h.div
+    .key(`p${index}`)
+    .class("chat-prompt chat-user chat-inbox flex flex-col gap-2")
+    .children(
+      lines.map((line) => {
+        const question = askQuestion(model, line.id)
+        const summary = inboxSummary(line)
+        const colon = summary.indexOf(": ")
+        return h.div
+          .key(line.id)
+          .class("flex min-w-0 items-start gap-2")
+          .attr("title", line.id)
+          .children(
+            Icon(h, "inbox").class("mt-1 size-3.5 flex-none text-accent"),
+            h.div
+              .class("flex min-w-0 flex-col gap-0.5")
+              .children(
+                h.p
+                  .class("min-w-0 text-muted wrap-anywhere")
+                  .children(
+                    colon < 0
+                      ? summary
+                      : [
+                          `${summary.slice(0, colon)} `,
+                          h.span
+                            .class("font-medium text-strong")
+                            .children(summary.slice(colon + 2)),
+                        ],
+                  ),
+                question !== undefined
+                  ? h.p
+                      .class("min-w-0 line-clamp-2 text-12 text-muted wrap-anywhere")
+                      .children(question)
+                  : false,
+              ),
+          )
+      }),
+    )
+
 /** What the person asked, heading its turn. */
-const Prompt = (h: Html.H<AppMessage>, event: ChatEvent, index: number) =>
-  event.kind === "note"
+const Prompt = (h: Html.H<AppMessage>, model: AppModel, event: ChatEvent, index: number) => {
+  const inbox =
+    event.kind === "user" && !event.images?.length ? inboxLines(event.text ?? "") : undefined
+  if (inbox) return InboxAnswers(h, model, inbox, index)
+  return event.kind === "note"
     ? h.p
         .key(`p${index}`)
         .class("chat-prompt chat-note font-mono text-12 text-muted")
@@ -840,6 +900,7 @@ const Prompt = (h: Html.H<AppMessage>, event: ChatEvent, index: number) =>
                 .children(event.text ?? "")
             : false,
         )
+}
 
 /** How much of the last prompt the pinned strip carries: a long one is cut, then clamped to two lines. */
 const pinnedChars = 280
@@ -848,7 +909,10 @@ const pinnedChars = 280
 export const lastPrompt = (events: ReadonlyArray<ChatEvent>) => {
   const last = events.findLast((event) => event.kind === "user")
   if (!last) return undefined
-  const text = (last.text ?? "").replace(/\s+/g, " ").trim()
+  const inbox = last.images?.length ? undefined : inboxLines(last.text ?? "")
+  const text = inbox
+    ? inbox.map(inboxSummary).join(" · ")
+    : (last.text ?? "").replace(/\s+/g, " ").trim()
   const images = last.images?.length ?? 0
   const cut = text.length > pinnedChars ? `${text.slice(0, pinnedChars).trimEnd()}…` : text
   if (cut !== "") return cut
@@ -1129,8 +1193,8 @@ const After = (h: Html.H<AppMessage>, id: string, event: ChatEvent, index: numbe
         "chat-rollup my-1 inline-flex items-baseline gap-3 self-start border border-faint bg-plate-deep px-3 py-2 text-13 text-ink no-underline hover:border-accent",
       )
       .attr("href", href(agentRoute(id, "changes")))
-      // Opens the Changes tab of the sidebar beside it (an old link's route does the same).
-      .on("click", AppMessage.PickedSidebarTab({ kind: "agent", tab: "changes" }), {
+      // Opens the Changes tab beside it (an old link's route does the same).
+      .on("click", AppMessage.OpenedPaneView({ page: id, view: "changes" }), {
         preventDefault: true,
       })
       .children(

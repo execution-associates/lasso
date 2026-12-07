@@ -5,8 +5,7 @@ import type { Bot } from "@lasso/protocol"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { terminal } from "../domain/fleet.fixtures.ts"
-import { ask, epoch } from "../domain/chat.fixtures.ts"
-import { ThreadsFace, ThreadsFaceEvents } from "../chat/ThreadsFace.ts"
+import { epoch } from "../domain/chat.fixtures.ts"
 import { BotSettings, BotSettingsEvents } from "./Settings.ts"
 import {
   BotPage,
@@ -41,18 +40,15 @@ const props = (fields: Partial<Props> = {}): Props => ({
   tab: "threads",
   thread: null,
   terminal: terminal("t5"),
-  asks: [],
   state: "running",
   where: "devbox",
   narrow: false,
   remote: null,
-  split: { kids: 0, beside: true },
   folded: [],
   pictureRev: 0,
-  threadsOpen: false,
-  sidebarWidth: 380,
-  sidebarDrag: false,
-  sidebarFile: null,
+  paneShown: false,
+  paneTabs: 0,
+  paneBeside: true,
   now: epoch,
   profiles: ["fast", "careful"],
   ...fields,
@@ -102,26 +98,23 @@ describe("BotPage", () => {
       }),
   )
 
-  it.effect("its Split puts a shell beside its terminal, as an agent's does", () =>
+  it.effect("its pane button shows its pane (its Files when it has no tabs), or hides it", () =>
     Effect.gen(function* () {
-      // On its Terminal: the split is drawn there, so it only asks.
-      const s = yield* page({ tab: "terminal" })
-      s.click(button("Split")).emitted(BotPageEvents.Split())
-      // With shells open it carries their count.
-      s.props(props({ tab: "terminal", split: { kids: 2, beside: true } }))
-        .expect(button("Split, 2 open"))
+      const s = yield* page()
+      s.click(button("Show the pane: its Files")).emitted(BotPageEvents.ToggledPane())
+      s.props(props({ paneShown: true, paneTabs: 1 }))
+        .expect(button("Hide the pane"))
         .toExist()
-      // From its Chat it goes to the Terminal too, where the new shell shows.
-      const chat = yield* page()
-      chat
-        .click(button("Split"))
-        .emitted(BotPageEvents.Split())
-        .resolve(Router.Push, "navigated" as never)
-      // No terminal to split, or a phone: no button.
-      const none = yield* page({ split: null })
-      none.expect(button("Split")).toBeAbsent()
+      // Put away with tabs, it says how many wait there.
+      s.props(props({ paneShown: false, paneTabs: 2 }))
+        .expect(button("Show the pane, 2 tabs"))
+        .toExist()
+      // A phone has it too, on its chat.
       const phone = yield* page({ narrow: true })
-      phone.expect(button("Split")).toBeAbsent()
+      phone.expect(button("Show the pane: its Files")).toExist()
+      // A stopped bot's Terminal has no pane.
+      const stopped = yield* page({ tab: "terminal", state: "stopped", terminal: null })
+      stopped.expect(button("Show the pane: its Files")).toBeAbsent()
     }),
   )
 
@@ -135,16 +128,7 @@ describe("BotPage", () => {
 
   it.effect("the tab is the shell's prop: chat, jobs, terminal and setup in turn", () =>
     Effect.gen(function* () {
-      const s = yield* page({ asks: [ask("a1", 1)] })
-      // The chat is the threads face, and what it settles about an ask goes up.
-      const answered = ask("a1", 1, { state: "answered", revision: 2 })
-      s.childEmit(ThreadsFace, "stub", ThreadsFaceEvents.SettledAsk({ ask: answered }))
-        .emitted(BotPageEvents.SettledAsk({ ask: answered }))
-        .childEmit(ThreadsFace, "stub", ThreadsFaceEvents.ToggledThreads())
-        .emitted(BotPageEvents.ToggledThreads())
-        // On a desktop the sidebar's toggle is the footer's, not the header's.
-        .expect(button(/Threads/))
-        .toBeAbsent()
+      const s = yield* page()
       // The views are one toggle group, Chat and Terminal: a press goes to that page.
       s.expect(HtmlLocator.role("radio", { name: "Chat" }))
         .toHaveAttribute("aria-checked", "true")
@@ -159,7 +143,6 @@ describe("BotPage", () => {
           BotSettingsEvents.Noticed({ text: "Added job brief." }),
         )
         .emitted(BotPageEvents.Noticed({ text: "Added job brief." }))
-      assert.throws(() => s.childEmit(ThreadsFace, "stub", ThreadsFaceEvents.ToggledThreads()))
       s.props(props({ tab: "terminal", state: "stopped", terminal: null }))
         .expect(Locator.text("stub is stopped. Start it to see its terminal."))
         .toExist()
@@ -172,37 +155,6 @@ describe("BotPage", () => {
         BotPageEvents.RequestedDelete(),
       )
     }),
-  )
-
-  it.effect(
-    "the Terminal view has the same sidebar as the chat: the threads face, its terminal beside it",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* page({
-          tab: "terminal",
-          state: "stopped",
-          terminal: null,
-          threadsOpen: true,
-        })
-        // The terminal fills the face's work; the face's sidebar ops reach the shell as the chat's do.
-        s.expect(Locator.text("stub is stopped. Start it to see its terminal."))
-          .toExist()
-          .childEmit(ThreadsFace, "stub", ThreadsFaceEvents.ToggledThreads())
-          .emitted(BotPageEvents.ToggledThreads())
-          .childEmit(
-            ThreadsFace,
-            "stub",
-            ThreadsFaceEvents.SidebarOp({ op: "drag", tab: null, value: 420 }),
-          )
-          .emitted(BotPageEvents.SidebarOp({ op: "drag", tab: null, value: 420 }))
-        // A bot with no inbox has no threads: its terminal alone, as its chat has none.
-        const lone = yield* page(
-          { tab: "terminal", state: "stopped", terminal: null, threadsOpen: true },
-          BotPageMessage.SucceededLoadChatBots({ bots: [] }),
-        )
-        lone.expect(Locator.text("stub is stopped. Start it to see its terminal.")).toExist()
-        assert.throws(() => lone.childEmit(ThreadsFace, "stub", ThreadsFaceEvents.ToggledThreads()))
-      }),
   )
 
   it.effect("on a phone the tabs leave the header for the ⋯ menu, and the way back is Bots", () =>
@@ -246,8 +198,8 @@ describe("BotPage", () => {
         )
         .expectExact(LoadChatBots)
         .resolve(LoadChatBots, inbox)
-        .childEmit(ThreadsFace, "stub", ThreadsFaceEvents.ToggledThreads())
-        .emitted(BotPageEvents.ToggledThreads())
+        .expect(Locator.text("stub is not connected to lasso's chat yet", { exact: false }))
+        .toBeAbsent()
     }),
   )
 

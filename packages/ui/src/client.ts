@@ -342,7 +342,7 @@ export const startAgent = (body: {
  * OWED: `POST /api/terminals {cwd, command, title?, machine?, parent?}`
  * starts a plain terminal (a login shell when `command` is empty), labelled
  * `lasso.kind=terminal`, `lasso.command`, and `lasso.parent` and `lasso.by=you`
- * when it is a split beside `parent`. Answers `{address}`.
+ * when it is a child of `parent`, a tab beside it. Answers `{address}`.
  */
 export const startTerminal = (body: {
   readonly cwd: string

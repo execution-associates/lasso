@@ -16,15 +16,6 @@ import { Loading } from "../ui/Loading.ts"
 import { fieldClass, NameWithAi } from "../ui/Field.ts"
 import { chatEvents } from "./stream.ts"
 import { ThreadPane } from "./ThreadPane.ts"
-import { FilesFace, OpenAsk } from "../files/FilesFace.ts"
-import { RightSidebar } from "../shell/RightSidebar.ts"
-
-/** The right sidebar's tab picked, or its edge pressed, dragged to a width, let go, reset or nudged. */
-export const SidebarOpFields = {
-  op: Schema.Literals(["tab", "start", "drag", "end", "reset", "nudge"]),
-  tab: Schema.NullOr(Schema.Literals(["threads", "files"])),
-  value: Schema.Number,
-}
 
 export const ThreadsFaceMessage = UiSchema.TaggedEnum({
   SucceededListThreads: { threads: Schema.Array(Thread) },
@@ -47,24 +38,11 @@ export const ThreadsFaceMessage = UiSchema.TaggedEnum({
   ChangedThread: { thread: Thread },
   OpenedStream: {},
   SettledAskPane: { ask: Ask },
-  ClickedToggleThreads: {},
-  /** The sidebar's tab picked or its edge dragged: the shell's to keep. */
-  SidebarOp: SidebarOpFields,
-  ClickedFileImage: { src: Schema.String },
-  ShowedFile: { path: Schema.NullOr(Schema.String) },
 })
 
 export const ThreadsFaceEvents = UiSchema.TaggedEnum({
   /** Chat's word on an ask the person acted on from inside a thread. */
   SettledAsk: { ask: Ask },
-  /** The drawer's Close, its scrim, or a thread picked in it: the shell toggles it. */
-  ToggledThreads: {},
-  /** The sidebar's tab picked or its edge dragged. */
-  SidebarOp: SidebarOpFields,
-  /** A picture in the bot's Files, to show full size. */
-  OpenedImage: { src: Schema.String },
-  /** The file the bot's Files show, or null for its tree: the shell's to keep. */
-  ShowedFile: { path: Schema.NullOr(Schema.String) },
 })
 
 const decodeThreads = Schema.decodeUnknownSync(ThreadsAnswer)
@@ -139,19 +117,7 @@ const ThreadsFaceProps = Schema.Struct({
   thread: Schema.NullOr(Schema.String),
   /** The asks chat holds for the person, every bot's. */
   asks: Schema.Array(Ask),
-  /** Whether its Files are open: docked beside the chat, or a phone's sheet. */
-  threadsOpen: Schema.Boolean,
   running: Schema.Boolean,
-  /** The right sidebar: its width, and whether its edge is being dragged. */
-  width: Schema.Number,
-  dragging: Schema.Boolean,
-  /** The bot's folder and machine, for its Files. */
-  folder: Schema.String,
-  machine: Schema.NullOr(Schema.String),
-  /** The file its Files show: one the bot asked to show (open_file) or the person opened. */
-  file: Schema.NullOr(OpenAsk),
-  /** What fills the work beside the sidebar: the chat, or the bot's terminal (the `terminal` slot). */
-  view: Schema.optionalKey(Schema.Literals(["chat", "terminal"])),
 })
 
 const ThreadsFaceModel = Schema.Struct({
@@ -186,9 +152,8 @@ export const openThreadOf = (
 ): Thread | undefined => (named === null ? undefined : threads.find((one) => one.id === named))
 
 /**
- * A bot's chat: its session, or the open thread, fills the area; its Files sit
- * beside it where the main area is wide, in a drawer where it is not. Its
- * threads are listed in the rail.
+ * A bot's chat: its session, or the open thread, fills the area. Its threads
+ * are listed in the rail; its Files are a tab of its page's pane.
  */
 export const ThreadsFace = Html.component({
   name: "ThreadsFace",
@@ -198,8 +163,7 @@ export const ThreadsFace = Html.component({
   events: ThreadsFaceEvents,
   restore: false,
   // The bot's own Claude Code session, as an agent's Chat shows it: the App's to draw.
-  // Its terminal, the bot page's, fills the work in the Terminal view.
-  slots: ["session", "terminal", "activity"],
+  slots: ["session", "activity"],
 }).make({
   init: ($) =>
     $.set({
@@ -275,11 +239,6 @@ export const ThreadsFace = Html.component({
     ChangedThread: ($, { thread }) => $.evolve({ threads: (threads) => upsert(threads, thread) }),
     OpenedStream: ($) => $.run(ListThreads.make()),
     SettledAskPane: ($, { ask }) => $.emit(ThreadsFaceEvents.SettledAsk({ ask })),
-    SidebarOp: ($, op) =>
-      $.emit(ThreadsFaceEvents.SidebarOp({ op: op.op, tab: op.tab, value: op.value })),
-    ClickedFileImage: ($, { src }) => $.emit(ThreadsFaceEvents.OpenedImage({ src })),
-    ShowedFile: ($, { path }) => $.emit(ThreadsFaceEvents.ShowedFile({ path })),
-    ClickedToggleThreads: ($) => $.emit(ThreadsFaceEvents.ToggledThreads()),
   },
   subscriptions: () => [
     Subscription.make("chat", "live", () =>
@@ -296,7 +255,7 @@ export const ThreadsFace = Html.component({
     ),
   ],
   view: (h, model) => {
-    const { bot, threadsOpen, running } = h.props
+    const { bot, running } = h.props
     const asks = h.props.asks.filter((ask) => ask.bot === bot)
     const threads = model.threads === null ? [] : threadsOf(model.threads, bot, {})
     const open = openThreadOf(threads, h.props.thread)
@@ -373,100 +332,61 @@ export const ThreadsFace = Html.component({
       )
     }
 
-    const terminalView = h.props.view === "terminal"
-    return h.div
-      .class(
-        terminalView
-          ? "work bot-terminal relative flex min-h-0 min-w-0 flex-1 bg-plate"
-          : "work chat relative flex min-h-0 min-w-0 flex-1 bg-plate",
-      )
-      .children(
-        // The Terminal view: the bot's terminal beside the same sidebar. A thread
-        // picked there is a link to its route, which is the Chat view at that thread.
-        terminalView
-          ? h.slots.terminal
-          : open !== undefined
-            ? h.section
-                .class("chat-main flex min-h-0 min-w-0 flex-1 flex-col")
-                .attr("aria-label", titleOfThread(open))
-                .children(
-                  head(open),
-                  error,
-                  ThreadPane(h, {
-                    key: open.id,
-                    props: {
-                      thread: open.id,
-                      bot,
-                      // Filed here, or talked over here: an ask's own thread draws its live card.
-                      asks: asks.filter(
-                        (ask) => ask.thread_id === open.id || ask.discussion_thread_id === open.id,
-                      ),
-                      running,
-                    },
-                    // The bot's live activity at the thread's foot: the App's to draw.
-                    slots: { activity: h.slots.activity },
-                    onEmit: { SettledAsk: ({ ask }) => ThreadsFaceMessage.SettledAskPane({ ask }) },
-                  }),
-                )
-            : h.props.thread === null
-              ? // The session: one scrolling column, the conversation and the composer docked
-                // at its foot (app.css). Reversed, so it opens on the newest message. Its asks
-                // are the Inbox's, opened from the header's count, as an agent's are.
-                h.section
-                  .class(
-                    "chat-main chat-session flex min-h-0 min-w-0 flex-1 flex-col-reverse overflow-y-auto",
-                  )
-                  .attr("aria-label", `${bot}'s session`)
+    return h.div.class("work chat relative flex min-h-0 min-w-0 flex-1 bg-plate").children(
+      open !== undefined
+        ? h.section
+            .class("chat-main flex min-h-0 min-w-0 flex-1 flex-col")
+            .attr("aria-label", titleOfThread(open))
+            .children(
+              head(open),
+              error,
+              ThreadPane(h, {
+                key: open.id,
+                props: {
+                  thread: open.id,
+                  bot,
+                  // Filed here, or talked over here: an ask's own thread draws its live card.
+                  asks: asks.filter(
+                    (ask) => ask.thread_id === open.id || ask.discussion_thread_id === open.id,
+                  ),
+                  running,
+                },
+                // The bot's live activity at the thread's foot: the App's to draw.
+                slots: { activity: h.slots.activity },
+                onEmit: { SettledAsk: ({ ask }) => ThreadsFaceMessage.SettledAskPane({ ask }) },
+              }),
+            )
+        : h.props.thread === null
+          ? // The session: one scrolling column, the conversation and the composer docked
+            // at its foot (app.css). Reversed, so it opens on the newest message. Its asks
+            // are the Inbox's, opened from the header's count, as an agent's are.
+            h.section
+              .class(
+                "chat-main chat-session flex min-h-0 min-w-0 flex-1 flex-col-reverse overflow-y-auto",
+              )
+              .attr("aria-label", `${bot}'s session`)
+              .children(
+                h.div
+                  .class("session-column flex min-h-full min-w-0 flex-none flex-col")
                   .children(
+                    error,
                     h.div
-                      .class("session-column flex min-h-full min-w-0 flex-none flex-col")
-                      .children(
-                        error,
-                        h.div
-                          .class("session-chat flex min-w-0 flex-1 flex-col")
-                          .children(h.slots.session),
-                      ),
-                  )
-              : h.div.class("chat-main flex min-w-0 flex-1 flex-col").children(
-                  error,
-                  model.threads === null
-                    ? h.div
-                        .class("chat-empty px-4 py-6")
-                        .children(Loading(h, "Loading the threads…"))
-                    : h.p.class("empty chat-empty px-4 py-6 text-13 text-muted").children([
-                        "That thread is not here: archived, or another bot's. ",
-                        h.a
-                          .class("underline decoration-faint underline-offset-4 hover:text-accent")
-                          .attr("href", href(botRoute(bot, "threads")))
-                          .children(`Back to ${bot}'s session`),
-                      ]),
-                ),
-        // Files beside the chat: from a tablet up, docked while open (the chat
-        // narrows, nothing dims); a whole sheet on a phone. The threads are the rail's.
-        RightSidebar(h, {
-          shown: threadsOpen,
-          label: `${bot}'s files`,
-          hook: "threads-open",
-          tabs: [{ id: "files", label: "Files", icon: "folder" }],
-          active: "files",
-          width: h.props.width,
-          dragging: h.props.dragging,
-          picked: () => ThreadsFaceMessage.SidebarOp({ op: "tab", tab: "files", value: 0 }),
-          close: ThreadsFaceMessage.ClickedToggleThreads(),
-          dragStart: ThreadsFaceMessage.SidebarOp({ op: "start", tab: null, value: 0 }),
-          dragTo: (width) => ThreadsFaceMessage.SidebarOp({ op: "drag", tab: null, value: width }),
-          dragEnd: ThreadsFaceMessage.SidebarOp({ op: "end", tab: null, value: 0 }),
-          reset: ThreadsFaceMessage.SidebarOp({ op: "reset", tab: null, value: 0 }),
-          nudge: (by) => ThreadsFaceMessage.SidebarOp({ op: "nudge", tab: null, value: by }),
-          content: FilesFace(h, {
-            key: `files-${bot}`,
-            props: { host: h.props.machine, root: h.props.folder, request: h.props.file },
-            onEmit: {
-              OpenedImage: ({ src }) => ThreadsFaceMessage.ClickedFileImage({ src }),
-              Showed: ({ path }) => ThreadsFaceMessage.ShowedFile({ path }),
-            },
-          }),
-        }),
-      )
+                      .class("session-chat flex min-w-0 flex-1 flex-col")
+                      .children(h.slots.session),
+                  ),
+              )
+          : h.div.class("chat-main flex min-w-0 flex-1 flex-col").children(
+              error,
+              model.threads === null
+                ? h.div.class("chat-empty px-4 py-6").children(Loading(h, "Loading the threads…"))
+                : h.p.class("empty chat-empty px-4 py-6 text-13 text-muted").children([
+                    "That thread is not here: archived, or another bot's. ",
+                    h.a
+                      .class("underline decoration-faint underline-offset-4 hover:text-accent")
+                      .attr("href", href(botRoute(bot, "threads")))
+                      .children(`Back to ${bot}'s session`),
+                  ]),
+            ),
+    )
   },
 })

@@ -505,6 +505,3 @@ export const unseen = (
     ? { terminal: address, turn: terminal.turn }
     : undefined
 }
-
-/** Whether a terminal is a page pane: start_terminal's `page` put an HTML file on it, shown in place of its screen. */
-export const isPage = (terminal: Terminal): boolean => Boolean(terminal.labels["lasso.page"])

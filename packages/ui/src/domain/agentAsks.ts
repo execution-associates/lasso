@@ -35,3 +35,58 @@ export const agentAsks = (
     .toSorted((a, b) => closedMs(b) - closedMs(a))
   return { open, closed }
 }
+
+/**
+ * One line lasso typed into an agent's terminal when its ask was settled
+ * (agent-asks.ts `pushLine`): `[lasso inbox] <id> answered <choice> <text>`,
+ * `choice` `-` for the person's own words, or `<id> dismissed` / `expired`.
+ */
+export interface InboxLine {
+  readonly id: string
+  readonly state: "answered" | "dismissed" | "expired"
+  /** The option picked; absent for the person's own words. */
+  readonly choice: string | undefined
+  /** The option's label, or the person's own words. */
+  readonly text: string
+}
+
+const inboxPattern =
+  /^\[lasso inbox\]\s+(\S+)\s+(?:(dismissed|expired)|answered\s+(\S+)(?:\s+(.*))?)$/
+
+/**
+ * A prompt that is only lasso's Inbox lines, as those lines: queued while the
+ * agent worked, several arrive as one message. Anything else in it, and it is
+ * the person's own prompt: undefined.
+ */
+export const inboxLines = (text: string): ReadonlyArray<InboxLine> | undefined => {
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+  if (lines.length === 0) return undefined
+  const parsed: Array<InboxLine> = []
+  for (const line of lines) {
+    const match = inboxPattern.exec(line)
+    if (!match) return undefined
+    const [, id = "", settled, choice, words = ""] = match
+    parsed.push(
+      settled === "dismissed" || settled === "expired"
+        ? { id, state: settled, choice: undefined, text: "" }
+        : {
+            id,
+            state: "answered",
+            choice: choice === "-" ? undefined : choice,
+            text: words.trim(),
+          },
+    )
+  }
+  return parsed
+}
+
+/** An Inbox line as the chat says it: "Answered: Ship it", "Replied: merge it", "Dismissed". */
+export const inboxSummary = (line: InboxLine): string =>
+  line.state === "dismissed"
+    ? "Dismissed"
+    : line.state === "expired"
+      ? "Expired unanswered"
+      : `${line.choice === undefined ? "Replied" : "Answered"}: ${line.text || line.choice}`

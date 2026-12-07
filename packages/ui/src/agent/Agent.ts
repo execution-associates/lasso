@@ -2,15 +2,7 @@ import type { Html } from "@effect/ui/html"
 import type { Changes as FolderChanges, Terminal } from "@lasso/protocol"
 import { UsageStrip } from "../shell/Usage.ts"
 import { type DiffFile, parseDiff } from "../domain/diff.ts"
-import {
-  childrenOf,
-  endLabel,
-  idOf,
-  machineOf,
-  parkable,
-  projectOf,
-  titleOf,
-} from "../domain/fleet.ts"
+import { endLabel, idOf, machineOf, parkable, projectOf, titleOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, hasClaudeSession, viewOf } from "../model.ts"
 import { agentsRoute, type AgentTab, href } from "../routes.ts"
@@ -23,9 +15,11 @@ import { Segmented } from "../ui/Segmented.ts"
 import { agentOverflow } from "../shell/header.ts"
 import { Counts, DiffTable } from "./Chat.ts"
 import { ModPanes } from "./ModPanes.ts"
-import { AgentWork } from "./Splits.ts"
-import { FilesFace } from "../files/FilesFace.ts"
-import { agentTabOf, pageOpen, RightSidebar } from "../shell/RightSidebar.ts"
+import { filesRoot, paneHasChanges, paneTabs, PaneWork } from "./Pane.ts"
+import { ChatOrLoading } from "./ChatLoading.ts"
+import { Screen } from "./Screen.ts"
+import { horizontalOf, sideOpen } from "../domain/pane.ts"
+import { PaneToggle } from "../ui/PaneToggle.ts"
 
 const statusText = {
   modified: "M",
@@ -209,9 +203,8 @@ export const Changes = (h: Html.H<AppMessage>, model: AppModel, terminal: Termin
 }
 
 /**
- * An agent's page is its terminal. The header is one row: title, where it
- * runs, a "Changes" toggle and the menu. The changes open beside the
- * terminal where there is room (a container query), else in its place.
+ * An agent's page is its pane. The header is one row: title, where it runs,
+ * Chat or Terminal, the pane's button and the menu.
  */
 export const AgentView = (
   h: Html.H<AppMessage>,
@@ -223,13 +216,14 @@ export const AgentView = (
   const folder = model.world.changes[terminal.address]
   const machine = machineOf(terminal.address) ?? (model.world.core || "this machine")
   const branch = terminal.labels["lasso.branch"] ?? folder?.branch ?? undefined
-  const kids = childrenOf(model.world, terminal.address).length
   const meta = [projectOf(terminal).split(" · ")[0] ?? "", ...(branch ? [branch] : []), machine]
-  // Where a split's terminals go, as AgentWork places them: the icon draws that.
-  const chosen = model.splits[id]?.orientation
-  const beside = chosen === undefined ? model.atLeast1024 : chosen === "beside"
-  // The sidebar on screen: a phone's only while asked for, a desktop's as kept.
-  const shownSidebar = model.narrow ? model.sidebarPhone : pageOpen(model, id)
+  const changed = model.world.changes[terminal.address]
+  const hasChanges = paneHasChanges(model, id, terminal)
+  // Whether its side area shows, for the header's pane button to say.
+  const pane = model.panes[id]
+  const tabs = paneTabs(model, id)
+  const paneOpen = model.narrow ? pane?.phone === "side" : sideOpen(pane, tabs)
+  const count = changed?.files.length ?? 0
   // What of the header's group folds into its ⋯ at this width.
   const folded = agentOverflow(model, terminal)
   // data-landing: where the palette's pick puts the keys (FocusLanding).
@@ -268,41 +262,14 @@ export const AgentView = (
               message: AppMessage.ToggledAgentView({ id, view }),
             })),
           }),
-        !model.narrow &&
-          !folded.includes("split") &&
-          Button(h, {
-            // With terminals open it carries their count like Changes does.
-            kind: kids > 0 ? "secondary" : "icon",
-            icon: beside ? "beside" : "below",
-            hook: "toggle split-toggle",
-            ariaLabel: kids > 0 ? `Split, ${kids} open` : "Split",
-            ...(kids > 0 ? { label: String(kids) } : {}),
-          })
-            .attr("aria-keyshortcuts", "Meta+D Control+D")
-            .attr(
-              "title",
-              `Split: a terminal ${beside ? "beside" : "below"} · right-click for more`,
-            )
-            .on("click", AppMessage.ClickedSplit({ id }))
-            .on(
-              "contextmenu",
-              ({ x, y }) => AppMessage.OpenedMenu({ target: `split:${id}`, x, y }),
-              {
-                preventDefault: true,
-              },
-            ),
-        // The sidebar's toggle is the footer's; a phone, with no footer toggle, keeps one here.
-        model.narrow &&
-          Button(h, {
-            kind: "icon",
-            icon: "threads",
-            hook: "toggle sidebar-toggle",
-            ariaLabel: shownSidebar ? "Hide the sidebar" : "Show the sidebar",
-            pressed: shownSidebar,
-          })
-            .attr("aria-keyshortcuts", "Meta+Backslash Control+Backslash")
-            .attr("title", `${shownSidebar ? "Hide" : "Show"} the files (⌘\\)`)
-            .on("click", AppMessage.ToggledSidebar()),
+        // Its pane: the side area put away, or shown again.
+        PaneToggle(h, {
+          shown: paneOpen,
+          // What waits there besides its Files.
+          tabs: tabs.filter((tab) => tab !== "files").length,
+          beside: horizontalOf(pane, model.atLeast1024),
+          message: AppMessage.ToggledPane({ page: id }),
+        }),
         // Remote control on: the session's own page on claude.ai.
         typeof model.remote[terminal.address] === "string" &&
           !folded.includes("remote") &&
@@ -350,75 +317,19 @@ export const AgentView = (
         .class("mod-panes flex-none border-b border-line bg-plate")
         .attr("aria-label", "Mod panes")
         .onMount(ModPanes({ address: terminal.address })),
-    // The work, and the right sidebar beside it (over it on a tablet, the whole screen on a phone).
-    h.div
-      .class("agent-body relative flex min-h-0 flex-1")
-      .children(AgentWork(h, model, terminal), shownSidebar && AgentSidebar(h, model, terminal)),
+    // The work: the agent, and its side area of tabs beside or below it.
+    h.div.class("agent-body relative flex min-h-0 flex-1").children(
+      PaneWork(h, model, {
+        page: id,
+        host: terminal,
+        mainLabel: "Agent",
+        main:
+          viewOf(model, terminal) === "chat"
+            ? ChatOrLoading(h, model, terminal)
+            : Screen(h, model, terminal),
+        files: filesRoot(model, terminal),
+        ...(hasChanges ? { changes: () => Changes(h, model, terminal), changed: count } : {}),
+      }),
+    ),
   )
-}
-
-/**
- * An agent's right sidebar: its Files, rooted at the folder of the pane last
- * focused (a split's terminal its own), on the agent's machine.
- */
-const AgentSidebar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
-  const focused = model.focusedPane
-  const pane =
-    focused !== null && focused !== terminal.address
-      ? childrenOf(model.world, terminal.address).find((kid) => kid.address === focused)
-      : undefined
-  const at = pane ?? terminal
-  const id = idOf(terminal)
-  // The file its Files show: one an agent asked to show (open_file) or the person opened.
-  const file = model.sidebars[id]?.file ?? null
-  const kept = agentTabOf(model, id)
-  // Changes: the agent's folder's, its count on the tab; only where there is a repository.
-  const changed = model.world.changes[terminal.address]
-  const count = changed?.files.length ?? 0
-  const tab = kept === "changes" && changed?.repository !== false ? "changes" : "files"
-  return RightSidebar(h, {
-    label: `${titleOf(terminal)}'s sidebar`,
-    tabs: [
-      { id: "files", label: "Files", icon: "folder" },
-      ...(changed === undefined || changed.repository
-        ? [
-            {
-              id: "changes" as const,
-              label: "Changes",
-              icon: "changes" as const,
-              ...(count > 0 ? { count } : {}),
-            },
-          ]
-        : []),
-    ],
-    active: tab,
-    width: model.sidebar.width,
-    dragging: model.sidebarDrag,
-    picked: (picked) => AppMessage.PickedSidebarTab({ kind: "agent", tab: picked }),
-    close: AppMessage.ToggledSidebar(),
-    dragStart: AppMessage.StartedSidebarDrag(),
-    dragTo: (width) => AppMessage.DraggedSidebar({ width }),
-    dragEnd: AppMessage.EndedSidebarDrag(),
-    reset: AppMessage.ResetSidebarWidth(),
-    nudge: (by) => AppMessage.NudgedSidebar({ by }),
-    content:
-      tab === "changes"
-        ? Changes(h, model, terminal)
-        : at.cwd === null || at.cwd === undefined || at.cwd === ""
-          ? h.p
-              .class("px-3 py-2 text-13 text-muted")
-              .children("Lasso does not know its folder yet.")
-          : FilesFace(h, {
-              key: `files-${terminal.address}`,
-              props: {
-                host: machineOf(at.address) ?? null,
-                root: at.cwd,
-                request: file,
-              },
-              onEmit: {
-                OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }),
-                Showed: ({ path }) => AppMessage.ShowedSidebarFile({ id, path }),
-              },
-            }),
-  })
 }

@@ -17,7 +17,6 @@ import {
   agents,
   attention,
   childrenOf,
-  isPage,
   isTerminal,
   starterOf,
   botState,
@@ -204,9 +203,7 @@ export const AgentRow = (
         title: h.span
           .class("flex min-w-0 items-center gap-1")
           .children(
-            h.span
-              .class("row-glyph grid flex-none place-items-center")
-              .children(Icon(h, isPage(child) ? "artifact" : "prompt")),
+            h.span.class("row-glyph grid flex-none place-items-center").children(Icon(h, "prompt")),
             h.span.class("min-w-0 truncate-1").children(childTitle),
           ),
         titleText: childTitle,

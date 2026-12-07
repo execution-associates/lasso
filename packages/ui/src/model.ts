@@ -6,6 +6,7 @@ import { World } from "./domain/world.ts"
 import { AppRoute } from "./routes.ts"
 import { MenuAt } from "./shell/Menu.ts"
 import { DraftFile } from "./now/answerFiles.ts"
+import { Pane } from "./domain/pane.ts"
 import { AgentDefaultsChange } from "./client.ts"
 
 /**
@@ -151,36 +152,6 @@ export const AppModel = Schema.Struct({
   chatFiles: Schema.Record(Schema.String, Schema.Array(ChatFile)),
   /** Agents whose view was just switched here and is still on its way to lasso: a poll leaves them be. */
   agentViewSaving: Schema.Record(Schema.String, Schema.Boolean),
-  /** The right sidebar beside an agent or a bot: its width, the same on every page. */
-  sidebar: Schema.Struct({
-    width: Schema.Number,
-  }),
-  /**
-   * Each page's own sidebar, by an agent's id or `bot:<name>`: open, its tab,
-   * the file its Files show. One page's never moves another's.
-   */
-  sidebars: Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      open: Schema.optionalKey(Schema.Boolean),
-      tab: Schema.optionalKey(Schema.Literals(["files", "threads", "changes"])),
-      file: Schema.optionalKey(
-        Schema.NullOr(
-          Schema.Struct({
-            seq: Schema.Number,
-            path: Schema.String,
-            line: Schema.NullOr(Schema.Number),
-          }),
-        ),
-      ),
-    }),
-  ),
-  /** On a phone the sidebar is a sheet over the page, shown only when asked for, and not kept. */
-  sidebarPhone: Schema.Boolean,
-  /** Its edge being dragged: the width is the page's until it is let go and kept. */
-  sidebarDrag: Schema.Boolean,
-  /** A change of it not yet kept by lasso: a read of lasso's state does not undo it. */
-  sidebarSaving: Schema.Boolean,
   /**
    * Chats scrolled up away from their newest message, by terminal address: how
    * many events they held when the reader left, so the way back can say what is new.
@@ -240,8 +211,6 @@ export const AppModel = Schema.Struct({
   focusCard: Schema.Number,
   /** Collapsed commands on cards that the person expanded, by card. */
   expanded: Schema.Record(Schema.String, Schema.Boolean),
-  /** The threads drawer, where the main area is too narrow for the sidebar. */
-  threadsOpen: Schema.Boolean,
   /** Rail sections folded away: bots, agents, parked, and `kids:<address>`; `bot-threads:<name>` is a bot's threads shown. Kept by lasso. */
   folded: Schema.Record(Schema.String, Schema.Boolean),
   /** The keyboard shortcuts overlay. */
@@ -265,46 +234,11 @@ export const AppModel = Schema.Struct({
   /** The next meeting's details, opened from Now. */
   meetingOpen: Schema.Boolean,
   /**
-   * How each agent's splits are arranged, by agent id: the agent's share of
-   * the width or height, the child tab on top of a stack, and on a phone
-   * which pane shows.
+   * Each page's one pane, by an agent's id or `bot:<name>`: where its side area
+   * sits, the agent's share, the side area's tabs and the one shown, the file
+   * its Files show. Read once from lasso as the page loads; each change kept there.
    */
-  splits: Schema.Record(
-    Schema.String,
-    Schema.Struct({
-      size: Schema.Number,
-      tab: Schema.Number,
-      pane: Schema.Number,
-      /** The pane filling the work area, by terminal address: a child, or the agent over its children. */
-      expanded: Schema.NullOr(Schema.String),
-      /** Where the children sit, as the person last chose: beside the agent or below it. Absent: by the width. */
-      orientation: Schema.optionalKey(Schema.Literals(["beside", "below"])),
-      /**
-       * A split that turned the children the other way, kept until the shell it
-       * started goes: the way they sat before it (absent: by the width), and
-       * that shell's address once the server names it. Its going turns them back.
-       */
-      flipped: Schema.optionalKey(
-        Schema.Struct({
-          orientation: Schema.optionalKey(Schema.Literals(["beside", "below"])),
-          shell: Schema.NullOr(Schema.String),
-        }),
-      ),
-      /**
-       * The children as the person grouped them: each group a pane, its
-       * terminals its tabs, `on` the tab showing. Absent: as groupsOf deals them.
-       */
-      groups: Schema.optionalKey(
-        Schema.Array(
-          Schema.Struct({ kids: Schema.Array(Schema.String), on: Schema.NullOr(Schema.String) }),
-        ),
-      ),
-      /** Where the shell on its way goes: a tab of that group, or a group of its own after it. */
-      adding: Schema.optionalKey(
-        Schema.Struct({ group: Schema.Number, as: Schema.Literals(["tab", "split"]) }),
-      ),
-    }),
-  ),
+  panes: Schema.Record(Schema.String, Pane),
   /** The pane of an agent's page that last held focus, by terminal address: what ⌘⇧Enter expands. */
   focusedPane: Schema.NullOr(Schema.String),
   /**
@@ -322,6 +256,10 @@ export const AppModel = Schema.Struct({
         Schema.Struct({ name: Schema.String, top: Schema.Number, height: Schema.Number }),
       ),
     }),
+  ),
+  /** Where a dragged tab would land: before or after the tab it is over, on that page. */
+  tabDrop: Schema.NullOr(
+    Schema.Struct({ page: Schema.String, onto: Schema.String, after: Schema.Boolean }),
   ),
   /** A divider being dragged, and the box it divides, measured when the drag began. */
   drag: Schema.NullOr(

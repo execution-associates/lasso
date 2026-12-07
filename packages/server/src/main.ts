@@ -60,13 +60,13 @@ import { resolveRef } from "./secrets.ts"
 import { openStore, stateDir } from "./store.ts"
 import { Transcripts } from "./transcript.ts"
 import { fileActions, Files, type OpenRequest } from "./files.ts"
-import { servePage } from "./page-pane.ts"
+import { pageActions, servePage } from "./pages.ts"
 import { serveFileRaw } from "./file-media.ts"
 import { machineOf } from "./changes.ts"
 import { embedded } from "./ui.generated.ts"
 import { chromeColours, withChrome } from "./chrome.ts"
 import { Usage, type UsageProvider } from "./usage.ts"
-import type { HcClient } from "./hc.ts"
+import { type HcClient, isFocusReport } from "./hc.ts"
 import type { ServerWebSocket } from "bun"
 import { ChatQueue, QueueDelivery, queuedText } from "./chat-queue.ts"
 
@@ -721,7 +721,7 @@ const threadNamer = new ThreadNamer({
   log: (line) => console.log(line),
 })
 chat.store.onPersonMessage = (_person, thread) => void threadNamer.afterMessage(thread)
-// The Files sidebar's reads and saves, and open_file, by which an agent shows a file.
+// The Files tab's reads and saves, and open_file, by which an agent shows a file.
 const files = new Files(call)
 const placeOf = (address: string) => {
   const found = fleet.snapshot().terminals.find((one) => one.address === address)
@@ -757,6 +757,35 @@ const actions: ReadonlyArray<LassoAction> = [
         if (!one.live) continue
         const found = await terminalSession(transcripts, one).catch(() => undefined)
         if (found?.id === session) return placeOf(one.address)
+      }
+      return undefined
+    },
+  }),
+  ...pageActions({
+    store,
+    files,
+    ownerAt: (address) => {
+      const terminals = fleet.snapshot().terminals
+      const found = terminals.find((one) => one.live && one.address === address)
+      if (!found) return undefined
+      // A tab's terminal belongs to the agent it is a tab of.
+      const parent = found.labels["lasso.parent"]
+      const owner = (parent && terminals.find((one) => one.address === parent)) || found
+      const bot =
+        owner.labels["lasso.kind"] === "bot" ? (owner.labels["lasso.bot"] ?? owner.name) : null
+      return {
+        // The page's key, as the UI's: an agent's id, or `bot:<name>`.
+        page: bot ? `bot:${bot}` : (owner.name ?? owner.address.replaceAll("/", "~")),
+        address: owner.address,
+        machine: machineOf(owner.address) ?? null,
+        cwd: owner.cwd ?? null,
+      }
+    },
+    sessionTerminal: async (session) => {
+      for (const one of fleet.snapshot().terminals) {
+        if (!one.live) continue
+        const found = await terminalSession(transcripts, one).catch(() => undefined)
+        if (found?.id === session) return { address: one.address }
       }
       return undefined
     },
@@ -940,7 +969,8 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
     return
   }
   if (typeof message !== "string") {
-    if (!viewer.observe) hc.send(channel, 0, message)
+    // The focus frame carries focus; these bytes would read as a key (hc.ts).
+    if (!viewer.observe && !isFocusReport(message)) hc.send(channel, 0, message)
     return
   }
   let control: TerminalControl
@@ -1028,17 +1058,16 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (url.pathname === "/api/paste-file") return servePasteFile(request, url, { call })
       // A file's bytes for the Files viewer: pictures, video and sound with Range (file-media.ts).
       if (url.pathname === "/api/file/raw") return serveFileRaw(request, url, call)
-      // A page pane's HTML, from the file its terminal names (page-pane.ts).
-      const paged = /^\/api\/terminals\/([^/]+)\/page$/.exec(url.pathname)
+      // A page an agent opened (open_page), from the file its pane keeps (pages.ts).
+      const paged = /^\/api\/pages\/([^/]+)\/([a-z0-9]+)$/.exec(url.pathname)
       if (paged) {
-        let which: string
+        let page: string
         try {
-          which = decodeURIComponent(paged[1]!)
+          page = decodeURIComponent(paged[1]!)
         } catch {
           return new Response("not found", { status: 404 })
         }
-        const terminal = fleet.snapshot().terminals.find((one) => one.address === which)
-        return servePage(request, terminal, call)
+        return servePage(request, store, call, page, paged[2]!)
       }
       // One image of a chat, by the ref its transcript page carries (transcript-image.ts).
       const imaged = /^\/api\/(terminals|parked)\/([^/]+)\/transcript\/image$/.exec(url.pathname)
