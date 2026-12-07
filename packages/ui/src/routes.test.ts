@@ -11,8 +11,9 @@ describe("askRoute", () => {
       href(threadRoute("jessica", "t_posts")),
     )
   })
-  test("an ask on the main thread, or in a thread not known yet, opens the bot's session", () => {
-    const session = href(botRoute("jessica", "threads"))
+  test("an ask on the main thread, or in a thread not known yet, opens the bot in its picked view", () => {
+    const session = href(botRoute("jessica"))
+    expect(session).toBe("/bot/jessica")
     expect(href(askRoute({ bot: "jessica", thread_id: "t_main" }, threads))).toBe(session)
     expect(href(askRoute({ bot: "jessica", thread_id: "t_gone" }, threads))).toBe(session)
     expect(href(askRoute({ bot: "jessica" }))).toBe(session)
