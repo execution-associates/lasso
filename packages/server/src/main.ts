@@ -13,6 +13,7 @@ import { gateAccess, Health, serveHealth } from "./healthz.ts"
 import { actionTools, chatTools, type LassoAction, serveAction } from "./actions.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
+import { AskOrphans } from "./ask-orphans.ts"
 import { agentAskTools, type AgentAskDeps, askerOf, serveAgentAsks } from "./agent-asks-http.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { ReplyInbox } from "./replies.ts"
@@ -567,6 +568,19 @@ if (askPush) {
   fleet.watch((current) => delivery.fleetChanged(current.terminals))
   delivery.kick()
 }
+// The asks of agents that left without lasso closing them, taken back (ask-orphans.ts).
+const askOrphans = new AskOrphans({
+  asks: agentAsks,
+  terminals: () => {
+    const now = fleet.snapshot()
+    return now.connected ? now.terminals : undefined
+  },
+  session: (address) => transcripts.session(address),
+  active: () => runner.held(),
+  log: (line) => console.log(line),
+})
+fleet.watch(() => void askOrphans.pass().catch(() => undefined))
+setInterval(() => void askOrphans.pass().catch(() => undefined), 10_000)
 // A chat's queue typed into its agent once it is idle, by the runner lease's
 // holder alone; the mod takes it sooner, at the agent's next step (chat-queue.ts).
 const queueDelivery = new QueueDelivery(

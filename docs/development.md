@@ -64,6 +64,11 @@ a door on lasso's server so its token never reaches a browser.
     and one to an agent on another machine (whose mod cannot reach this
     lasso), is sent at once: its runner, or Claude Code's own queue, takes it
     mid-turn.
+  - `ask-orphans.ts`: an agent's open asks leave the Inbox once its terminal
+    has been out of the fleet for 30 s and its session runs in no live
+    terminal, however the terminal went (lasso's own close and archive withdraw
+    them at once). Another machine's asks are judged only while that machine
+    has terminals in the fleet.
   - `ask-delivery.ts`: the push. When an ask an agent filed with `ask_user` is
     settled, lasso types one line into the terminal running the session that
     asked, through herdr-core's `terminal.send`: `[lasso inbox] <ask_id>

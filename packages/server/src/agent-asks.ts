@@ -698,6 +698,19 @@ export class AgentAsks {
     return open.length
   }
 
+  /** Every open ask with the terminal and session that filed it (ask-orphans.ts). */
+  openFiled(): Array<{ id: string; terminal: string; session: string | null; title: string }> {
+    return this.db
+      .query<Row, []>("SELECT * FROM agent_asks WHERE state = 'open' ORDER BY created_ms, id")
+      .all()
+      .map((row) => ({
+        id: row.id,
+        terminal: row.terminal,
+        session: row.session,
+        title: row.title,
+      }))
+  }
+
   // ---- the person's side
 
   answer(
