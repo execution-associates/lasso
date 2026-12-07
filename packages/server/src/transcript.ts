@@ -159,16 +159,45 @@ interface FileRead {
 
 const decode = (base64: string): string => Buffer.from(base64, "base64").toString("utf8")
 
+const fileKey = (file: Pick<Session, "path" | "machine">) => `${file.machine ?? ""}\0${file.path}`
+
 /**
- * `sh -c` with the file, the first line and how many: the file's line count
- * (a last line without its end counted, as file.read does), then those lines,
- * cut to fit machine.exec's 8 MB of output.
+ * `sh -c` with the file, the first line, how many, and a line whose place in
+ * the file is known (its number, the byte it starts at; `1 0` when none is).
+ * It prints those lines, cut to fit machine.exec's 8 MB of output, then a
+ * line of its own: the file's line count (a last line without its end
+ * counted, as file.read does), its size, how it ends (1 on a line's end, 0 in
+ * a line still being written, 2 when it grew during the read) and the first
+ * line given.
+ *
+ * Only the bytes after the known line are counted, and a read at or past it
+ * starts there, so following a 600 MB log reads what was added and no more.
+ * A first line of 0 asks for the last lines instead, found from the file's
+ * end: a chat's newest page in one run. Nothing is piped that need not be:
+ * a whole log through a pipe takes seconds.
  */
-export const largeReadScript =
-  'n=$(wc -l < "$1") || exit 1; [ -n "$(tail -c 1 -- "$1")" ] && n=$((n+1)); printf "%s\\n" "$n"; tail -n "+$2" -- "$1" | head -n "$3" | head -c 8388000'
+export const largeReadScript = [
+  // The size by the file's name: read from stdin, some `wc` count every byte.
+  'z() { set -- $(wc -c -- "$1"); echo "$1"; }',
+  's=$(z "$1"); [ -n "$s" ] || exit 1; L=$4; B=$5',
+  '[ "$s" -lt "$B" ] && { L=1; B=0; }',
+  'if [ "$B" -gt 0 ]; then m=$(tail -c "+$((B+1))" -- "$1" | wc -l); else m=$(wc -l < "$1"); fi',
+  "n=$((L-1+m)); e=1",
+  'if [ "$s" -gt 0 ] && [ -n "$(tail -c "+$s" -- "$1" | head -c 1)" ]; then n=$((n+1)); e=0; fi',
+  'f=$2; if [ "$f" -le 0 ]; then f=$((n-$3+1)); [ "$f" -lt 1 ] && f=1; fi',
+  'if [ "$2" -le 0 ]; then tail -n "$3" -- "$1"; elif [ "$f" -ge "$L" ]; then tail -c "+$((B+1))" -- "$1" | tail -n "+$((f-L+1))" | head -n "$3"; else tail -n "+$f" -- "$1" | head -n "$3"; fi | head -c 8388000',
+  '[ "$(z "$1")" = "$s" ] || e=2',
+  'printf "\\n%s %s %s %s\\n" "$n" "$s" "$e" "$f"',
+].join("; ")
 
 export class Transcripts {
   private readonly sessions = new Map<string, { at: number; session: Session | undefined }>()
+  /**
+   * The files too large for `file.read`, each with a line whose place is
+   * known (the line after its last whole one, as last read): what a read
+   * counts and starts from.
+   */
+  private readonly large = new Map<string, { line: number; byte: number }>()
 
   constructor(
     private readonly call: Call,
@@ -187,16 +216,30 @@ export class Transcripts {
     offset: number,
     limit: number,
   ): Promise<FileRead> {
+    if (this.large.has(fileKey(session))) return this.readLarge(session, offset, limit)
     const on = session.machine === null ? {} : { on: session.machine }
     try {
       return await this.call<FileRead>("file.read", { path: session.path, offset, limit, ...on })
     } catch (error) {
       // herdr-core's file.read refuses a file over 64 MB whatever lines are
-      // asked for, and a bot's long session outgrows that (jessica's is 400
-      // MB). Such a file is read by its lines with the machine's own tools.
+      // asked for, and a bot's long session outgrows that (jessica's is 600
+      // MB). Such a file is read by its lines with the machine's own tools,
+      // from then on without asking file.read first.
       if ((error as { kind?: unknown } | null)?.kind !== "invalid_params") throw error
       return this.readLarge(session, offset, limit)
     }
+  }
+
+  /** The last `count` lines, and the file's line count: one read of a large file. */
+  private async readLast(
+    session: Pick<Session, "path" | "machine">,
+    count: number,
+  ): Promise<FileRead> {
+    if (this.large.has(fileKey(session))) return this.readLarge(session, 0, count)
+    const head = await this.read(session, 1, 1)
+    if (this.large.has(fileKey(session))) return this.readLarge(session, 0, count)
+    if (head.lines <= 1) return head
+    return this.read(session, Math.max(1, head.lines - count + 1), count)
   }
 
   /** `file.read`'s answer for a file too large for it: its line count and the lines asked for, at most 8 MB. */
@@ -205,19 +248,57 @@ export class Transcripts {
     offset: number,
     limit: number,
   ): Promise<FileRead> {
+    const key = fileKey(session)
+    const known = this.large.get(key) ?? { line: 1, byte: 0 }
+    this.large.set(key, known)
     const ran = await this.call<{ code: number | null; stdout: string }>("machine.exec", {
-      argv: ["sh", "-c", largeReadScript, "sh", session.path, String(offset), String(limit)],
+      argv: [
+        "sh",
+        "-c",
+        largeReadScript,
+        "sh",
+        session.path,
+        String(offset),
+        String(limit),
+        String(known.line),
+        String(known.byte),
+      ],
       timeout: 30,
       ...(session.machine === null ? {} : { on: session.machine }),
     })
-    if (ran.code !== 0) throw new Error(`cannot read ${session.path}`)
+    if (ran.code !== 0) {
+      this.large.delete(key)
+      throw new Error(`cannot read ${session.path}`)
+    }
+    // The lines, a line end, then the script's own line.
     const out = decode(ran.stdout)
-    const newline = out.indexOf("\n")
-    const lines = Number(out.slice(0, newline))
-    if (newline < 0 || !Number.isInteger(lines)) throw new Error(`cannot read ${session.path}`)
-    const text = out.slice(newline + 1)
+    const cut = out.lastIndexOf("\n", out.length - 2)
+    const [lines, size, ends, first] = out
+      .slice(cut + 1)
+      .trim()
+      .split(" ")
+      .map(Number)
+    if (
+      cut < 0 ||
+      lines === undefined ||
+      size === undefined ||
+      first === undefined ||
+      ![lines, size, ends, first].every(Number.isInteger)
+    ) {
+      throw new Error(`cannot read ${session.path}`)
+    }
+    // Ending on a line's end, the next line starts where the file ends: the
+    // next read counts from there. A file that shrank is counted from its start.
+    if (ends === 1) this.large.set(key, { line: lines + 1, byte: size })
+    else if (size < known.byte) this.large.set(key, { line: 1, byte: 0 })
+    // The last lines were found from the end of a file that grew meanwhile:
+    // which lines they are is not known. Read by their numbers instead.
+    if (offset <= 0 && ends === 2) {
+      return this.readLarge(session, Math.max(1, lines - limit + 1), limit)
+    }
+    const text = out.slice(0, cut)
     const given = (text.match(/\n/g)?.length ?? 0) + (text !== "" && !text.endsWith("\n") ? 1 : 0)
-    return { text, first: offset, last: offset + given - 1, lines }
+    return { text, first, last: first + given - 1, lines }
   }
 
   /**
@@ -229,10 +310,18 @@ export class Transcripts {
     pid: number,
     path: string,
   ): Promise<string | undefined> {
-    const exists = await this.read({ path, machine }, 1, 1).then(
-      () => true,
-      () => false,
-    )
+    // A file too large for file.read is there all the same.
+    const exists =
+      this.large.has(fileKey({ path, machine })) ||
+      (await this.call<FileRead>("file.read", {
+        path,
+        offset: 1,
+        limit: 1,
+        ...(machine === null ? {} : { on: machine }),
+      }).then(
+        () => true,
+        (error) => (error as { kind?: unknown } | null)?.kind === "invalid_params",
+      ))
     if (exists) return undefined
     try {
       const argv = (
@@ -475,11 +564,11 @@ export class Transcripts {
    */
   async tail(session: Session): Promise<TranscriptPage> {
     const at = (line: number) => `${session.id}:${line}`
-    const head = await this.read(session, 1, 1).catch(() => undefined)
-    if (!head || head.lines === 0) {
+    const last = await this.readLast(session, pageLines).catch(() => undefined)
+    if (!last || last.lines === 0) {
       return { records: [], cursor: at(1), session: session.id, more: false, older: null }
     }
-    return this.before(session, at(head.lines + 1), true)
+    return this.before(session, at(last.lines + 1), true, last)
   }
 
   /**
@@ -487,7 +576,13 @@ export class Transcripts {
    * scrolling a chat back. Its `older` reads on further back; its `cursor`,
    * for a tail, is where following the file forward goes on.
    */
-  async before(session: Session, before: string, following = false): Promise<TranscriptPage> {
+  async before(
+    session: Session,
+    before: string,
+    following = false,
+    /** The range's first read, when a tail already made it. */
+    read?: FileRead,
+  ): Promise<TranscriptPage> {
     const match = /^([A-Za-z0-9_-]{1,128}):(\d{1,9})$/.exec(before)
     const at = (line: number) => `${session.id}:${line}`
     if (!match || match[1] !== session.id) {
@@ -503,7 +598,11 @@ export class Transcripts {
     const lines: Array<{ line: number; records: ReadonlyArray<unknown>; size: number }> = []
     let pos = start
     while (pos < end) {
-      const file = await this.read(session, pos, end - pos).catch(() => undefined)
+      const file =
+        read !== undefined && read.first === pos
+          ? read
+          : await this.read(session, pos, end - pos).catch(() => undefined)
+      read = undefined
       if (!file) break
       const text = file.text
       const whole = text.lastIndexOf("\n") + 1
