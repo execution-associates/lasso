@@ -3195,9 +3195,13 @@ export const App = Html.component({
       case "PickedPaneTab": {
         if (message.tab === null) return $.set(withPane(model, message.page, { phone: "agent" }))
         const change = { selected: message.tab }
+        // A tab picked while the agent fills the pane brings the tabs back.
+        const restored =
+          model.panes[message.page]?.expanded === "main" ? { expanded: undefined } : {}
         return $.set(
           withPane(model, message.page, {
             ...change,
+            ...restored,
             ...(model.narrow ? { phone: "side" as const } : {}),
           }),
         ).run(savePane(message.page, change))
@@ -3220,7 +3224,9 @@ export const App = Html.component({
       case "ToggledPaneExpand": {
         const current = model.panes[message.page]?.expanded
         return $.set(
-          withPane(model, message.page, { expanded: current === "side" ? undefined : "side" }),
+          withPane(model, message.page, {
+            expanded: current === message.part ? undefined : message.part,
+          }),
         )
       }
       // A tab dragged along the bar: where it would land, then moved there.
