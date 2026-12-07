@@ -116,6 +116,8 @@ export interface UiState {
    * reload or a return to it opens it the same way. Oldest first, at most 500.
    */
   readonly agentView?: Readonly<Record<string, "chat" | "terminal">>
+  /** What an agent opens on until it is switched (Settings › Agents); the Terminal when not set. */
+  readonly newAgentView?: "chat" | "terminal"
   /**
    * Each page's one pane, by an agent's stable id or `bot:<name>`: which way its
    * side area sits, the agent's share, the side area's tabs and the one shown,
@@ -313,6 +315,9 @@ export const readUiState = (store: Database): UiState => {
               ),
             ),
           }
+        : {}),
+      ...(parsed.newAgentView === "chat" || parsed.newAgentView === "terminal"
+        ? { newAgentView: parsed.newAgentView }
         : {}),
       ...(panes.length > 0 ? { panes: Object.fromEntries(panes) } : {}),
       ...(typeof parsed.draft === "string" && parsed.draft !== "" ? { draft: parsed.draft } : {}),
@@ -675,7 +680,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_ui_state",
       description:
-        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section), how the agents are listed (agentOrder: priority or grouped), whether each agent shows its Chat or its Terminal (agentView, by agent id), each page's pane (panes, by agent id or bot:<name>: orientation beside or below, absent as the window's width decides; size, the agent's share 0.3-0.8; tabs, the side area's tabs in order, files, t:<terminal address> or p:<page id>; selected, the tab shown; hidden, the side area put away (true, its tabs kept) or shown (false) as last chosen, absent shown while it holds more than its Files; filesView, changes when its Files show what changed; pages, the pages its agent opened (open_page) by id; file, the one its Files show; a page that kept nothing shows the agent alone), and the new-agent dialog's prompt typed but not yet sent (draft).",
+        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section), how the agents are listed (agentOrder: priority or grouped), whether each agent shows its Chat or its Terminal (agentView, by agent id), what an agent opens on until it is switched (newAgentView: chat or terminal, the Terminal when absent; Settings › Agents), each page's pane (panes, by agent id or bot:<name>: orientation beside or below, absent as the window's width decides; size, the agent's share 0.3-0.8; tabs, the side area's tabs in order, files, t:<terminal address> or p:<page id>; selected, the tab shown; hidden, the side area put away (true, its tabs kept) or shown (false) as last chosen, absent shown while it holds more than its Files; filesView, changes when its Files show what changed; pages, the pages its agent opened (open_page) by id; file, the one its Files show; a page that kept nothing shows the agent alone), and the new-agent dialog's prompt typed but not yet sent (draft).",
       method: "GET",
       path: "ui-state",
       run: () => readUiState(store),
@@ -683,13 +688,14 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "update_ui_state",
       description:
-        "Change the UI's kept state: each folded entry replaces that section's (false unfolds it), agentOrder replaces the order, each agentView entry sets that agent's view (chat or terminal; null forgets it; the 500 most recently set are kept), each panes entry sets fields of one page's pane (by agent id or bot:<name>: orientation, size, tabs, selected, hidden, filesView (tree or changes), file as {path, line}; a null field forgets it, a null entry forgets the page; the 500 most recently set are kept), draft replaces the new-agent dialog's unsent prompt (null or empty clears it; at most 65536 characters); what is not given stays. Returns the whole state.",
+        "Change the UI's kept state: each folded entry replaces that section's (false unfolds it), agentOrder replaces the order, each agentView entry sets that agent's view (chat or terminal; null forgets it; the 500 most recently set are kept), newAgentView sets what an agent opens on until it is switched (chat or terminal), each panes entry sets fields of one page's pane (by agent id or bot:<name>: orientation, size, tabs, selected, hidden, filesView (tree or changes), file as {path, line}; a null field forgets it, a null entry forgets the page; the 500 most recently set are kept), draft replaces the new-agent dialog's unsent prompt (null or empty clears it; at most 65536 characters); what is not given stays. Returns the whole state.",
       method: "PATCH",
       path: "ui-state",
       input: S.Struct({
         folded: optional(S.Record(S.String, S.Boolean)),
         agentOrder: optional(S.Literals(["priority", "grouped"])),
         agentView: optional(S.Record(S.String, S.NullOr(S.Literals(["chat", "terminal"])))),
+        newAgentView: optional(S.Literals(["chat", "terminal"])),
         panes: optional(
           S.Record(
             S.String,
@@ -710,7 +716,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
         ),
         draft: optional(S.NullOr(S.String)),
       }),
-      run: ({ folded, agentOrder, agentView, panes, draft }) => {
+      run: ({ folded, agentOrder, agentView, newAgentView, panes, draft }) => {
         if (typeof draft === "string" && draft.length > draftLimit)
           throw new ActionError("the draft prompt is too long to keep")
         const now = readUiState(store)
@@ -741,6 +747,9 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
           ),
           ...((agentOrder ?? now.agentOrder) ? { agentOrder: agentOrder ?? now.agentOrder } : {}),
           ...(kept.length > 0 ? { agentView: Object.fromEntries(kept) } : {}),
+          ...((newAgentView ?? now.newAgentView)
+            ? { newAgentView: newAgentView ?? now.newAgentView }
+            : {}),
           ...(keptPages.length > 0 ? { panes: Object.fromEntries(keptPages) } : {}),
           ...(draft === undefined
             ? now.draft

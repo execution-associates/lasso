@@ -628,6 +628,17 @@ test("each agent's Chat or Terminal is kept by its id, merged per agent, null fo
   expect((await w.http("GET", "ui-state")).json.folded).toEqual({})
 })
 
+test("what an agent opens on is kept until changed, and other fields leave it alone", async () => {
+  const w = world()
+  expect((await w.http("GET", "ui-state")).json.newAgentView).toBeUndefined()
+  expect((await w.http("PATCH", "ui-state", { newAgentView: "chat" })).json.newAgentView).toBe(
+    "chat",
+  )
+  await w.http("PATCH", "ui-state", { folded: { bots: true } })
+  expect((await w.http("GET", "ui-state")).json.newAgentView).toBe("chat")
+  expect((await w.http("PATCH", "ui-state", { newAgentView: "sideways" })).status).toBe(400)
+})
+
 test("the new-agent dialog's draft prompt is kept until cleared, and other fields leave it alone", async () => {
   const w = world()
   await w.http("PATCH", "ui-state", { draft: "Fix the flaky test\nin chat" })
