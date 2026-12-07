@@ -238,11 +238,14 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /** What a group of tool calls did, by kind, in the order they first appear: "ran 4 commands, read 3 files". */
 export const countsOf = (events: ReadonlyArray<ChatEvent>): ReadonlyArray<string> => {
   const counts = new Map<ToolKind, number>()
+  // Skills are named, not counted: which one ran is the point.
+  const skills = new Set<string>()
   for (const event of events) {
     if (event.kind === "task") counts.set("subagent", (counts.get("subagent") ?? 0) + 1)
     if (event.kind !== "tool") continue
     const kind = kindOf(event.name ?? "")
     counts.set(kind, (counts.get(kind) ?? 0) + 1)
+    if (kind === "skill") skills.add(text(parse(event.input).skill) || event.target || "a skill")
   }
   const words: Record<ToolKind, (n: number) => string> = {
     command: (n) => `ran ${plural(n, "command", "commands")}`,
@@ -256,7 +259,7 @@ export const countsOf = (events: ReadonlyArray<ChatEvent>): ReadonlyArray<string
     subagent: (n) => `started ${plural(n, "subagent", "subagents")}`,
     todos: (n) => `updated todos ${plural(n, "time", "times")}`,
     mcp: (n) => `made ${plural(n, "tool call", "tool calls")}`,
-    skill: (n) => `used ${plural(n, "skill", "skills")}`,
+    skill: () => `used ${skills.size === 1 ? "skill" : "skills"} ${[...skills].join(", ")}`,
     other: (n) => `used ${plural(n, "tool", "tools")}`,
   }
   return [...counts].map(([kind, n]) => words[kind](n))
