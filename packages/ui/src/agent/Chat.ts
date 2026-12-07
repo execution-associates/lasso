@@ -34,9 +34,10 @@ import { enterKeyHint, sends, withSendHint } from "../domain/sendKey.ts"
 
 // An agent's session as a chat, after Orca's terminal-backed chat: the
 // session is still Claude Code's TUI in a herdr-core terminal; this view is
-// read from its transcript JSONL, message by message (not token by token),
-// and what the person sends is typed into that terminal (a bracketed paste,
-// then Enter). The terminal is one toggle away.
+// read from its transcript JSONL, message by message, with the reply under
+// way streamed in beside it from lasso's tap (LiveTurn, domain/sdk.ts), and
+// what the person sends is typed into that terminal (a bracketed paste, then
+// Enter). The terminal is one toggle away.
 
 /** The chat an agent shows: its transcript as the server last paged it. */
 export const chatOf = (model: AppModel, terminal: Terminal): ReadonlyArray<ChatEvent> =>
