@@ -53,6 +53,7 @@ import { paneTabs } from "./agent/Pane.ts"
 import {
   agentRoute,
   AppRoute,
+  askRoute,
   botRoute,
   nowRoute,
   parkedRoute,
@@ -1377,6 +1378,18 @@ describe("the app", () => {
         const s = yield* story(botRoute("jessica"), {}, { "bot:jessica": "terminal" })
         assert.strictEqual(follow(s, Router.Replace), "/bot/jessica/terminal")
         s.expectNone()
+      }),
+  )
+
+  it.effect(
+    "an ask's link opens its bot in the view picked for it, and leaves the pick alone",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* story(undefined, {}, { "bot:jessica": "terminal" })
+        s.send(AppMessage.ChangedRoute({ route: askRoute({ bot: "jessica" }) }))
+        assert.strictEqual(follow(s, Router.Replace), "/bot/jessica/terminal")
+        s.expectNone()
+        assert.deepStrictEqual(s.model.agentView, { "bot:jessica": "terminal" })
       }),
   )
 

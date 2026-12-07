@@ -31,6 +31,20 @@ export const shortLabel = (label: string): string => {
 
 const shortNames: Record<string, string> = { "Claude Code": "CLAUDE", Codex: "CODEX" }
 
+/** A limit that counts one model's use ("Fable Weekly"), not the whole plan's. */
+const ofOneModel = (label: string): boolean => /\S weekly$/i.test(label)
+
+/**
+ * A limit's label beside its provider's others: where one of them counts a
+ * single model, the plan's own week reads ALL, so the two are told apart
+ * ("ALL 70% · FABLE 35%", not "7D 70% · FABLE 35%").
+ */
+export const labelAmong = (limit: UsageLimit, limits: ReadonlyArray<UsageLimit>): string => {
+  const short = shortLabel(limit.label)
+  const whole = short === "7D" || short === "WK"
+  return whole && limits.some((one) => ofOneModel(one.label)) ? "ALL" : short
+}
+
 /** How far through its window a limit is, read against the ticking clock. */
 const elapsedOf = (limit: UsageLimit, now: number): number => {
   if (!limit.resetsAt || limit.windowMs === undefined) return limit.elapsedPct
@@ -83,9 +97,11 @@ const Metric = (
   limit: UsageLimit,
   now: number,
   tip: string | null,
+  /** Its short label, as it reads beside its provider's others. */
+  label: string,
   where = "usage",
-  /** The phone's strip: a short label, a narrow bar. */
-  compact?: { readonly label: string },
+  /** The phone's strip: a narrow bar. */
+  compact = false,
 ) => {
   const elapsed = elapsedOf(limit, now)
   const p = Math.max(0, Math.min(100, limit.percent))
@@ -112,14 +128,16 @@ const Metric = (
         .attr("type", "button")
         .attr(
           "aria-label",
-          [limit.label, `${limit.percent}%`, reset, pace].filter((one) => one !== "").join(". "),
+          [`${provider}, ${limit.label}`, `${limit.percent}%`, reset, pace]
+            .filter((one) => one !== "")
+            .join(". "),
         )
         .children(
-          h.span.class("metric-label").children(compact?.label ?? shortLabel(limit.label)),
+          h.span.class("metric-label").children(label),
           h.span
             .class(
               "pace relative inline-block h-2 flex-none overflow-hidden rounded-full bg-badge",
-              compact ? "w-4" : "w-8",
+              compact ? "w-3" : "w-8",
             )
             .attr("aria-hidden", "true")
             .children(
@@ -144,7 +162,11 @@ const Metric = (
             .children(`${limit.percent}%`),
         ),
     content: [
-      h.span.class("tip-title font-medium text-strong").children(limit.label),
+      h.span
+        .class("tip-title font-medium text-strong")
+        .children(
+          `${provider} · ${limit.label}${label === "ALL" ? ", all models" : ofOneModel(limit.label) ? " only" : ""}`,
+        ),
       reset !== "" ? h.span.children(reset) : false,
       pace !== "" ? h.span.children(pace) : false,
     ],
@@ -173,7 +195,9 @@ const Provider = (
         ),
       provider.err
         ? h.span.class("text-muted").children("—")
-        : provider.limits.map((limit) => Metric(h, provider.name, limit, now, tip, where)),
+        : provider.limits.map((limit) =>
+            Metric(h, provider.name, limit, now, tip, labelAmong(limit, provider.limits), where),
+          ),
     )
 
 /** One provider's reading, or a dash until the server has one. */
@@ -192,30 +216,47 @@ const providers = (model: AppModel): ReadonlyArray<UsageProvider> => [
 
 /**
  * A phone's thin usage bar under a chat's header: the footer's meters (the
- * footer is hidden there), compact, each tappable for its details.
+ * footer is hidden there), compact, each tappable for its details. Each
+ * provider is a group led by its name, a rule between groups; where they do
+ * not all fit, the bar scrolls sideways.
  */
 export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
   h.div
     .class(
-      "usage-strip flex h-7 flex-none items-center justify-between gap-2 overflow-hidden border-b border-line bg-plate-deep px-3",
-      "font-mono text-11 uppercase tracking-label whitespace-nowrap text-muted md:hidden",
+      "usage-strip flex h-7 flex-none items-center justify-between gap-2 overflow-x-auto scrollbar-none border-b border-line bg-plate-deep px-2",
+      // No letter spacing here: two providers' meters fit a 390px phone without it.
+      "font-mono text-11 uppercase whitespace-nowrap text-muted md:hidden",
     )
     .attr("aria-label", "Usage")
     .children(
-      // Every meter on its own, spread across the width.
-      providers(model).flatMap((provider) =>
-        provider.err
-          ? [h.span.key(provider.name).children(`${shortNames[provider.name] ?? provider.name} —`)]
-          : provider.limits.map((limit) =>
-              h.span
-                .key(`${provider.name}:${limit.label}`)
-                .class("inline-flex")
-                .children(
-                  Metric(h, provider.name, limit, model.now, model.tip, "strip", {
-                    label: shortLabel(limit.label),
-                  }),
+      providers(model).map((provider, at) =>
+        h.span
+          .key(provider.name)
+          .class(
+            "usage-group inline-flex flex-none items-center gap-2",
+            at > 0 && "border-l border-line pl-2",
+          )
+          .attr("role", "group")
+          .attr("aria-label", provider.name)
+          .children(
+            h.span
+              .class("usage-name font-medium text-strong")
+              .children(shortNames[provider.name] ?? provider.name.toUpperCase()),
+            provider.err
+              ? h.span.children("—")
+              : provider.limits.map((limit) =>
+                  Metric(
+                    h,
+                    provider.name,
+                    limit,
+                    model.now,
+                    model.tip,
+                    labelAmong(limit, provider.limits),
+                    "strip",
+                    true,
+                  ),
                 ),
-            ),
+          ),
       ),
     )
 

@@ -95,9 +95,49 @@ const tabClass = (on: boolean) =>
 /** A phone's switch item: the shown one tinted like a segmented control's. */
 const switchClass = (on: boolean) =>
   cx(
-    "pane-switch-item flex-none truncate-1 border-r border-line cursor-pointer min-h-touch max-w-trunc px-4 text-13",
+    "pane-switch-item flex min-h-touch flex-none items-stretch border-r border-line text-13",
     on ? "pane-switch-on rounded-control bg-here text-strong" : "text-muted hover:text-strong",
   )
+
+/**
+ * One item of a phone's switch: the agent's side or a tab. The tab shown
+ * carries its ×, where it has one (its Files never close), as the side
+ * area's tab bar gives each tab.
+ */
+const SwitchItem = (
+  h: Html.H<AppMessage>,
+  o: {
+    readonly key: string
+    readonly label: string
+    readonly on: boolean
+    readonly pick: AppMessage
+    /** What its × sends and says; absent, it has none. */
+    readonly close?: { readonly message: AppMessage; readonly title: string }
+  },
+) => {
+  const closes = o.on && o.close !== undefined
+  return h.div
+    .key(o.key)
+    .class(switchClass(o.on))
+    .children(
+      h.button
+        .class("max-w-trunc cursor-pointer truncate-1 pl-4", closes ? "pr-1" : "pr-4")
+        .attr("type", "button")
+        .attr("aria-pressed", o.on ? "true" : "false")
+        .on("click", o.pick)
+        .children(o.label),
+      closes &&
+        h.button
+          .class(
+            "pane-switch-close grid flex-none cursor-pointer place-items-center px-3 text-muted hover:text-accent",
+          )
+          .attr("type", "button")
+          .attr("aria-label", `Close ${o.label}`)
+          .attr("title", o.close!.title)
+          .on("click", o.close!.message)
+          .children(Icon(h, "close")),
+    )
+}
 
 /**
  * The page's pane: the agent, and its side area when anything is open there.
@@ -140,25 +180,51 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
     .children(
       phone &&
         h.nav
-          .class("pane-switch flex flex-none overflow-x-auto border-b border-line bg-surface-deep")
+          .class("pane-switch flex flex-none border-b border-line bg-surface-deep")
           .attr("aria-label", "Agent and its tabs")
           .children(
-            h.button
-              .key("main")
-              .class(switchClass(!sideShown))
-              .attr("type", "button")
-              .attr("aria-pressed", sideShown ? "false" : "true")
-              .on("click", AppMessage.PickedPaneTab({ page, tab: null }))
-              .children(o.mainLabel),
-            ...tabs.map((tab) =>
+            // The tabs scroll on their own; + stays put at the right.
+            h.div
+              .class("pane-switch-tabs flex min-w-0 flex-1 overflow-x-auto scrollbar-none")
+              .children(
+                SwitchItem(h, {
+                  key: "main",
+                  label: o.mainLabel,
+                  on: !sideShown,
+                  pick: AppMessage.PickedPaneTab({ page, tab: null }),
+                }),
+                ...tabs.map((tab) => {
+                  const label = labelOf(tab)
+                  return SwitchItem(h, {
+                    key: tab,
+                    label,
+                    on: sideShown && tab === selected,
+                    pick: AppMessage.PickedPaneTab({ page, tab }),
+                    ...(tab !== "files"
+                      ? {
+                          close: {
+                            message: AppMessage.ClosedPaneTab({ page, tab }),
+                            title: kidOf(tab)
+                              ? `Close ${label}: ends its terminal`
+                              : `Close ${label}`,
+                          },
+                        }
+                      : {}),
+                  })
+                }),
+              ),
+            // Another shell under the agent, as the side area's + starts one.
+            o.host !== undefined &&
               h.button
-                .key(tab)
-                .class(switchClass(sideShown && tab === selected))
+                .key("add")
+                .class(
+                  "pane-switch-add grid min-h-touch flex-none px-4 cursor-pointer place-items-center border-l border-line text-muted hover:text-accent",
+                )
                 .attr("type", "button")
-                .attr("aria-pressed", sideShown && tab === selected ? "true" : "false")
-                .on("click", AppMessage.PickedPaneTab({ page, tab }))
-                .children(labelOf(tab)),
-            ),
+                .attr("aria-label", "New terminal")
+                .attr("title", "New terminal")
+                .on("click", AppMessage.ClickedNewTerminal({ page }))
+                .children(Icon(h, "plus")),
           ),
       h.div
         .ref(splitBox(page))
