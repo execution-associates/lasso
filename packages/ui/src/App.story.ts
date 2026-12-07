@@ -425,7 +425,7 @@ describe("the app", () => {
   )
 
   it.effect(
-    "an API-credits agent's reply streams in while its chat shows, then gives way to the transcript",
+    "an API-credits agent's reply streams in while its chat shows, and stays whole until the transcript has it",
     () =>
       Effect.gen(function* () {
         const s = yield* story(agentRoute("t5"))
@@ -492,7 +492,8 @@ describe("the app", () => {
             events: [{ type: "assistant", parent_tool_use_id: null }],
           }),
         )
-        assert.deepStrictEqual(s.model.sdkLive["t5"]?.blocks, [])
+        assert.deepStrictEqual(s.model.sdkLive["t5"]?.blocks, [{ kind: "text", text: "Hi" }])
+        assert.isTrue(s.model.sdkLive["t5"]?.done)
         while (s.pending.some((run) => run.command.name === LoadChanges.name))
           s.resolve(LoadChanges, Component.noop)
       }),

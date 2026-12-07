@@ -195,7 +195,15 @@ import {
   botViewOf,
   chatPrograms,
 } from "./model.ts"
-import { emptyLive, foldSdkEvents } from "./domain/sdk.ts"
+import {
+  emptyLive,
+  foldSdkEvents,
+  heldBlocks,
+  revealEvery,
+  revealStep,
+  revealSteps,
+  textLength,
+} from "./domain/sdk.ts"
 import { chatOfRecords } from "./domain/transcript.ts"
 import { turnsOf } from "./domain/turns.ts"
 import { transcriptImageSrc } from "./client.ts"
@@ -2368,9 +2376,33 @@ export const App = Html.component({
         const held = model.sdkLive[message.address] ?? emptyLive
         // A read from an offset that has moved on since is a repeat.
         if (held.next !== message.from) return model
-        const blocks = foldSdkEvents(held.blocks, message.events)
-        const next = { next: message.next, busy: message.busy, error: message.error, blocks }
+        const folded = foldSdkEvents(held, message.events)
+        const next = {
+          ...folded,
+          next: message.next,
+          busy: message.busy,
+          error: message.error,
+          // A new message is revealed from its start.
+          shown: folded.message === held.message ? held.shown : 0,
+        }
         return $.set({ ...model, sdkLive: { ...model.sdkLive, [message.address]: next } })
+      }
+      // The live reply's next words, a step at a time (domain/sdk.ts).
+      case "TickedLiveReveal": {
+        const live = model.sdkLive[message.address]
+        const terminal = world.terminals.find((one) => one.address === message.address)
+        if (!live || !terminal) return model
+        const shown = revealStep(
+          live,
+          heldBlocks(live, model.world.transcripts[terminal.address]?.events ?? []),
+          revealSteps,
+        )
+        return shown === live.shown
+          ? model
+          : $.set({
+              ...model,
+              sdkLive: { ...model.sdkLive, [message.address]: { ...live, shown } },
+            })
       }
       case "TickedRemote": {
         const terminal =
@@ -4186,6 +4218,22 @@ export const App = Html.component({
         model.visible
         ? Subscription.make("sdk-stream", terminal.address, () =>
             Stream.tick("500 millis").pipe(Stream.map(() => AppMessage.TickedSdkStream())),
+          )
+        : false
+    })(),
+    // Its words come out a step at a time while some are still to show.
+    (() => {
+      const terminal = agentOnScreen(model)
+      const live = terminal ? model.sdkLive[terminal.address] : undefined
+      return terminal !== undefined &&
+        live !== undefined &&
+        live.shown < textLength(live.blocks) &&
+        viewOf(model, terminal) === "chat" &&
+        model.visible
+        ? Subscription.make("live-reveal", terminal.address, (address) =>
+            Stream.tick(`${revealEvery} millis`).pipe(
+              Stream.map(() => AppMessage.TickedLiveReveal({ address })),
+            ),
           )
         : false
     })(),

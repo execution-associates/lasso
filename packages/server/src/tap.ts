@@ -98,6 +98,7 @@ export class Tap {
     if (!main) return new Response(upstream.body, { status: upstream.status, headers: answer })
     this.sweep()
     const kept = this.keeper(session)
+    const cut = () => this.sessions.get(session)?.events.push({ type: "result" })
     let stopped = false
     const keep = (event: unknown) => {
       if ((event as { type?: unknown }).type === "message_stop") stopped = true
@@ -134,8 +135,8 @@ export class Tap {
       },
       flush() {
         take(decoder.decode() + "\n\n")
-        // Cut short: what it wrote is dropped, not left standing as if still written.
-        if (!stopped) kept({ type: "message_stop" })
+        // Cut short: what it wrote is dropped, not left standing as if still being written.
+        if (!stopped) cut()
       },
     })
     return new Response(upstream.body!.pipeThrough(tee), {

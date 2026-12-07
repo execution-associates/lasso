@@ -53,6 +53,8 @@ export const ChatEvent = Schema.Struct({
   id: Schema.optionalKey(Schema.String),
   /** When it was written (ms since the epoch), from its record's timestamp. */
   at: Schema.optionalKey(Schema.Number),
+  /** The reply's message id, for an assistant's block: what a live stream of it gives way to. */
+  message: Schema.optionalKey(Schema.String),
   /** A tool call's result arrived (its call is no longer running). */
   done: Schema.optionalKey(Schema.Boolean),
   /** A tool call's result was an error. */
@@ -208,8 +210,13 @@ export const chatOfRecords = (
     if (!isObject(record) || record.isSidechain === true || record.isMeta === true) continue
     const message = isObject(record.message) ? record.message : undefined
     const stamp = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : Number.NaN
+    const said = record.type === "assistant" && message ? str(message.id) : undefined
     const push = (event: ChatEvent) =>
-      events.push(Number.isFinite(stamp) ? { ...event, at: stamp } : event)
+      events.push({
+        ...event,
+        ...(Number.isFinite(stamp) ? { at: stamp } : {}),
+        ...(said === undefined ? {} : { message: said }),
+      })
     if (record.type === "user" && message) {
       const content = message.content
       const whole =

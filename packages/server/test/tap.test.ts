@@ -103,11 +103,11 @@ test("a subagent's stream, a side call and an unnamed session are not kept", asy
   expect(tap.read("s1", 0)).toEqual({ events: [], next: 0 })
 })
 
-test("a stream cut short still ends its message, so its draft does not stand", async () => {
+test("a stream cut short ends as the turn's end, so its draft does not stand", async () => {
   answer = streaming(sse(reply.slice(0, 3)))
   const tap = new Tap(`http://127.0.0.1:${fake.port}`)
   await (await ask(tap, { "x-claude-code-session-id": "s1" })).text()
-  expect(tap.read("s1", 0).events.at(-1)).toEqual({ type: "assistant", parent_tool_use_id: null })
+  expect(tap.read("s1", 0).events.at(-1)).toEqual({ type: "result" })
 })
 
 test("Anthropic out of reach answers overloaded, which Claude Code retries", async () => {

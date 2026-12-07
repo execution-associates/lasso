@@ -24,6 +24,7 @@ import { Icon, type IconName } from "../icons.ts"
 import { Plus } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
+import { onScreen } from "../domain/sdk.ts"
 import { Prose } from "../ui/Prose.ts"
 import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
 import { Orb } from "../ui/Orb.ts"
@@ -1153,23 +1154,29 @@ const After = (h: Html.H<AppMessage>, id: string, event: ChatEvent, index: numbe
 const LiveTurn = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
   const live = model.sdkLive[terminal.address]
   // A reply cut short (Escape) leaves no end behind: once the turn is over, so is its draft.
-  if (!live || (!live.busy && live.error === null)) return false
+  if (!live || (!live.busy && !live.done && live.error === null)) return false
+  const shown = onScreen(live, chatOf(model, terminal))
+  if (shown.length === 0 && live.error === null) return false
   return h.div.class("chat-live flex flex-col gap-2").children(
-    live.blocks.map((block, index) =>
+    shown.map(({ index, block, text }) =>
       block.kind === "text"
-        ? h.div.key(`live-${index}`).class("chat-live-text text-ink").children(Rich(h, block.text))
+        ? // As the answer the transcript will show, each new word fading in.
+          h.div
+            .key(`live-${live.message ?? ""}-${index}`)
+            .class("chat-text chat-answer chat-live-text text-ink")
+            .children(Prose(h, text, { words: "live-word" }))
         : block.kind === "thinking"
           ? h.details
-              .key(`live-${index}`)
+              .key(`live-${live.message ?? ""}-${index}`)
               .class("chat-live-thinking text-13 text-muted")
-              .children(h.summary.class("cursor-pointer italic").children("Thinking…"), block.text)
+              .children(h.summary.class("cursor-pointer italic").children("Thinking…"), text)
           : h.div
-              .key(`live-${index}`)
+              .key(`live-${live.message ?? ""}-${index}`)
               .class("chat-live-tool flex min-w-0 flex-col gap-1 border-l border-line pl-3 text-13")
               .children(
                 h.span.class("font-medium text-strong").children(block.name ?? "tool"),
-                block.text !== "" &&
-                  h.code.class("mono truncate-1 font-mono text-12 text-muted").children(block.text),
+                text !== "" &&
+                  h.code.class("mono truncate-1 font-mono text-12 text-muted").children(text),
               ),
     ),
     // While it works, the chat's own working line says so, from herdr-core's status

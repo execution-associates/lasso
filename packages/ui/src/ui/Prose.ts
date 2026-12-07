@@ -238,6 +238,8 @@ export interface ProseOptions<M> {
     url: string,
     content: ReadonlyArray<unknown>,
   ) => unknown | undefined
+  /** A class for each word, as its own element: a live reply's words fade in as they are added. */
+  readonly words?: string
 }
 
 /** A claude.ai artifact, which claude.ai marks with its own small icon. */
@@ -283,6 +285,20 @@ export const Prose = <M>(h: Html.H<M>, text: string, options: ProseOptions<M> = 
   const document = documentOf(text, options.html === true)
   return Markdown.view(h, document, {
     views: {
+      ...(options.words === undefined
+        ? {}
+        : {
+            Text: (inner: Html.H<M>, text: Markdown.Text) =>
+              inner.span.children(
+                text.value
+                  .split(/(\s+)/)
+                  .map((part) =>
+                    part === "" || /^\s+$/.test(part)
+                      ? part
+                      : inner.span.class(options.words!).children(part),
+                  ),
+              ),
+          }),
       Image: (inner, image) =>
         inner.img
           .class("prose-img")
