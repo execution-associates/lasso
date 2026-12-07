@@ -39,6 +39,24 @@ describe("a session as turns", () => {
     expect(second!.answer.map(({ event }) => event.text)).toEqual(["Any time."])
   })
 
+  it("a note first on a page read back is its turn's work, not a turn's start", () => {
+    const page: ReadonlyArray<ChatEvent> = [
+      { kind: "note", text: "Earlier conversation summarized to free context" },
+      tool("Bash", { command: "ls" }),
+      { kind: "text", text: "Done." },
+    ]
+    // The session's own first event: the note heads the turn.
+    expect(turnsOf(page)[0]!.prompt?.kind).toBe("note")
+    // With earlier events still to read, the turn has no start yet, and
+    // the same shape it has once the page before arrives.
+    const [cut] = turnsOf(page, true)
+    expect(cut!.prompt).toBeUndefined()
+    expect(cut!.work.map(({ event }) => event.kind)).toEqual(["note", "tool"])
+    const [whole] = turnsOf([{ kind: "user", text: "Go" }, ...page], true)
+    expect(whole!.prompt?.text).toBe("Go")
+    expect(whole!.work.map(({ event }) => event.kind)).toEqual(["note", "tool"])
+  })
+
   it("a running turn says so, and what it is doing now", () => {
     const [turn] = turnsOf([
       { kind: "user", text: "Go", at: 0 },

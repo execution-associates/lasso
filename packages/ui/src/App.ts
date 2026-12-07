@@ -1564,6 +1564,13 @@ export const App = Html.component({
             ? $.set(moved)
             : $.set(moved).run(LoadTranscript.make({ address, after: transcript?.cursor ?? "" }))
         }
+        // A bot's session is read as it is opened, not at the next tick.
+        const session = botSessionOnScreen(moved)
+        const held = session && world.transcripts[session.address]
+        const read = (next: ReturnType<typeof $.set>) =>
+          session && held?.state !== "absent"
+            ? next.run(LoadTranscript.make({ address: session.address, after: held?.cursor ?? "" }))
+            : next
         // A bot's Chat or Terminal, once picked, is kept by lasso for every visit, reload and device.
         if (
           route._tag === "BotTab" &&
@@ -1573,14 +1580,16 @@ export const App = Html.component({
           const id = botViewKey(route.params.name)
           const view = route.params.tab === "terminal" ? "terminal" : "chat"
           if ((model.agentView[id] ?? "chat") !== view) {
-            return $.set({
-              ...moved,
-              agentView: { ...moved.agentView, [id]: view },
-              agentViewSaving: { ...moved.agentViewSaving, [id]: true },
-            }).run(SaveAgentView.make({ id, view }))
+            return read(
+              $.set({
+                ...moved,
+                agentView: { ...moved.agentView, [id]: view },
+                agentViewSaving: { ...moved.agentViewSaving, [id]: true },
+              }).run(SaveAgentView.make({ id, view })),
+            )
           }
         }
-        return $.set(moved)
+        return read($.set(moved))
       }
       case "ClickedGo":
         return $.run(go(message.route))
@@ -3136,7 +3145,7 @@ export const App = Html.component({
         const more =
           !message.failed &&
           before !== null &&
-          turnsOf(events)[0]?.prompt === undefined &&
+          turnsOf(events, true)[0]?.prompt === undefined &&
           chained < 12
         const next = $.set(
           withWorld({
@@ -4407,7 +4416,9 @@ export const App = Html.component({
       HtmlSubscription.onDocument("pointerup", () => AppMessage.ReleasedPinDrag()),
     model.pinDrag !== null &&
       HtmlSubscription.onDocument("pointercancel", () => AppMessage.CancelledPinDrag()),
-    // The session on screen, read again every two seconds while its chat shows.
+    // The session on screen, read as its chat first shows (a page opened on
+    // it has no terminal to read until the fleet answers) and again every two
+    // seconds while it does.
     // A bot's thread while the bot works, too: its activity row reads the same session.
     // A done agent's kept session as well, so a read that failed is tried again.
     (placeOf(model.route).kind === "agent" ||
@@ -4416,10 +4427,7 @@ export const App = Html.component({
       botSessionOnScreen(model) !== undefined ||
       busyBotThreadOnScreen(model) !== undefined) &&
       Subscription.make("transcript", "2 seconds", (every) =>
-        Stream.tick(every).pipe(
-          Stream.drop(1),
-          Stream.map(() => AppMessage.TickedTranscript()),
-        ),
+        Stream.tick(every).pipe(Stream.map(() => AppMessage.TickedTranscript())),
       ),
     // What has left the Inbox goes from this device's notifications too, once
     // the fleet, chat and the bots have each answered (until then, nothing is known gone).

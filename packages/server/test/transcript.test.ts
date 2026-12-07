@@ -350,7 +350,7 @@ test("a forked resume shows the session it resumed until its own file is written
 })
 
 test("a session too large for file.read (a long-lived bot's) is still read, tail and pages alike", async () => {
-  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs")
+  const { appendFileSync, mkdtempSync, statSync, writeFileSync, rmSync } = await import("node:fs")
   const { tmpdir } = await import("node:os")
   const { join } = await import("node:path")
   const dir = mkdtempSync(join(tmpdir(), "lasso-large-"))
@@ -365,6 +365,8 @@ test("a session too large for file.read (a long-lived bot's) is still read, tail
       ["/home/u/.claude/sessions/77.json", JSON.stringify({ sessionId: "s-big", cwd: "/b/j" })],
     ])
     const base = core(files).call
+    /** Each large read's first line, how many, and the known line and byte it counts from. */
+    const reads: Array<ReadonlyArray<string>> = []
     const call = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
       if (method === "terminal.get") {
         return { foreground: { pid: 42, name: "fnox", cwd: "/b/j" }, cwd: "/b/j" } as T
@@ -382,6 +384,7 @@ test("a session too large for file.read (a long-lived bot's) is still read, tail
           return { code: 0, stdout: Buffer.from(cmd).toString("base64") } as T
         }
         // The large read, run for real on the test file.
+        reads.push(argv.slice(5))
         const ran = Bun.spawnSync([...argv.slice(0, 4), big, ...argv.slice(5)])
         return { code: ran.exitCode, stdout: Buffer.from(ran.stdout).toString("base64") } as T
       }
@@ -400,6 +403,26 @@ test("a session too large for file.read (a long-lived bot's) is still read, tail
       Array.from({ length: 100 }, (_, at) => 1 + at),
     )
     expect(numbers(await t.page(session, "s-big:299"))).toEqual([299, 300])
+    // The newest page is one run of the machine's tools, and following the
+    // file reads what was added from where the last read ended.
+    reads.length = 0
+    expect(numbers(await t.tail(session))).toEqual(Array.from({ length: 200 }, (_, at) => 101 + at))
+    expect(reads).toEqual([["0", "200", "301", String(statSync(big).size)]])
+    const size = statSync(big).size
+    appendFileSync(
+      big,
+      `${JSON.stringify({ type: "assistant", n: 301 })}\n${JSON.stringify({ type: "assistant", n: 302 }).slice(0, 9)}`,
+    )
+    reads.length = 0
+    const next = await t.page(session, tail.cursor)
+    // A line still being written is left for the next read.
+    expect(numbers(next)).toEqual([301])
+    expect(next.cursor).toBe("s-big:302")
+    expect(reads).toEqual([["301", "200", "301", String(size)]])
+    // A file that shrank (another took its place) is counted from its start again.
+    writeFileSync(big, `${lines.slice(0, 3).join("\n")}\n`)
+    expect(numbers(await t.tail(session))).toEqual([1, 2, 3])
+    expect(numbers(await t.page(session, "s-big:3"))).toEqual([3])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
