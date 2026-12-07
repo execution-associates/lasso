@@ -65,7 +65,7 @@ import { machineOf } from "./changes.ts"
 import { embedded } from "./ui.generated.ts"
 import { chromeColours, withChrome } from "./chrome.ts"
 import { Usage, type UsageProvider } from "./usage.ts"
-import type { HcClient } from "./hc.ts"
+import { type HcClient, isFocusReport } from "./hc.ts"
 import type { ServerWebSocket } from "bun"
 import { ChatQueue, QueueDelivery, queuedText } from "./chat-queue.ts"
 
@@ -928,7 +928,8 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
     return
   }
   if (typeof message !== "string") {
-    if (!viewer.observe) hc.send(channel, 0, message)
+    // The focus frame carries focus; these bytes would read as a key (hc.ts).
+    if (!viewer.observe && !isFocusReport(message)) hc.send(channel, 0, message)
     return
   }
   let control: TerminalControl
