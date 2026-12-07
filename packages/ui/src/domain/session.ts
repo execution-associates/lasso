@@ -13,6 +13,13 @@ export const TapMeta = Schema.Struct({
 })
 export type TapMeta = typeof TapMeta.Type
 
+/** The effort Claude Code's settings start each model on (`modelSettings`), else its default. */
+export const ClaudeEfforts = Schema.Struct({
+  default: Schema.NullOr(Schema.String),
+  models: Schema.Record(Schema.String, Schema.String),
+})
+export type ClaudeEfforts = typeof ClaudeEfforts.Type
+
 /** Claude Code's model aliases, offered to switch to (any id may be typed in the terminal). */
 export const modelAliases: ReadonlyArray<string> = ["fable", "opus", "sonnet", "haiku"]
 /** Claude Code's thinking efforts (`/effort`). */
@@ -59,12 +66,14 @@ const tokens = (usage: Record<string, unknown>): number =>
  * The session's settings, newest word first: a `/model` or `/effort` since its
  * last reply, then what the tap saw its latest turn ask for, then the last
  * reply's own model, then any earlier `/effort`, then the effort it was
- * started with (`lasso.effort`).
+ * started with (`lasso.effort`), then what Claude Code's settings start that
+ * model on.
  */
 export function sessionSettingsOf(
   records: ReadonlyArray<unknown>,
   meta: TapMeta | null | undefined,
   labels: Readonly<Record<string, string>>,
+  efforts?: ClaudeEfforts | null,
 ): SessionSettings {
   let pickedModel: string | undefined
   let pickedEffort: string | undefined
@@ -95,7 +104,9 @@ export function sessionSettingsOf(
     if (replyModel !== undefined && earlierEffort !== undefined) break
   }
   const model = pickedModel ?? meta?.model ?? replyModel ?? labels["lasso.model"]
-  const effort = pickedEffort ?? meta?.effort ?? earlierEffort ?? labels["lasso.effort"]
+  const configured = (efforts?.models[replyModel ?? model ?? ""] ?? efforts?.default) || undefined
+  const effort =
+    pickedEffort ?? meta?.effort ?? earlierEffort ?? (labels["lasso.effort"] || configured)
   const window =
     meta?.window ??
     ((model ?? "").includes("[1m]") || (used ?? 0) > standardWindow

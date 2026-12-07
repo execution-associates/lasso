@@ -55,6 +55,16 @@ describe("sessionSettingsOf", () => {
     expect(sessionSettingsOf([reply("x")], null, { "lasso.effort": "max" }).effort).toBe("max")
   })
 
+  it("falls back to the effort Claude Code's settings start the model on", () => {
+    const efforts = { default: "high", models: { "claude-opus-5-5": "medium" } }
+    expect(sessionSettingsOf([reply("claude-opus-5-5")], null, {}, efforts).effort).toBe("medium")
+    expect(sessionSettingsOf([reply("claude-sonnet-5")], null, {}, efforts).effort).toBe("high")
+    expect(
+      sessionSettingsOf([reply("claude-opus-5-5")], null, { "lasso.effort": "max" }, efforts)
+        .effort,
+    ).toBe("max")
+  })
+
   it("skips side chains and synthetic replies", () => {
     const side = { ...reply("claude-haiku-4-5"), isSidechain: true }
     const settings = sessionSettingsOf(

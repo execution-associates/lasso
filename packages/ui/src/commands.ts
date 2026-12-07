@@ -9,7 +9,7 @@ import * as client from "./client.ts"
 import { drawGlow, drawGrain } from "./domain/character.ts"
 import { openOptionLink, ThreadAnswer } from "./domain/chat.ts"
 import { PaneKept } from "./domain/pane.ts"
-import { TapMeta } from "./domain/session.ts"
+import { ClaudeEfforts, TapMeta } from "./domain/session.ts"
 import { fileTheme, ThemeDef } from "./domain/themes.ts"
 import { AppMessage } from "./messages.ts"
 import { Appearance } from "./model.ts"
@@ -1102,11 +1102,14 @@ export const LoadSdkStream = Command.make(
         error?: string | null
         session?: string | null
         meta?: unknown
+        efforts?: unknown
       }
       const meta = Schema.decodeUnknownOption(TapMeta)(body.meta)
+      const efforts = Schema.decodeUnknownOption(ClaudeEfforts)(body.efforts)
       return AppMessage.LoadedSdkStream({
         session: typeof body.session === "string" ? body.session : null,
         meta: meta._tag === "Some" ? meta.value : null,
+        efforts: efforts._tag === "Some" ? efforts.value : null,
         address,
         from: after,
         next: typeof body.next === "number" ? body.next : after,

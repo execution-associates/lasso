@@ -2415,6 +2415,7 @@ export const App = Html.component({
           shown: folded.message === held.message ? held.shown : 0,
           session: message.session ?? held.session ?? null,
           meta: message.meta ?? (moved ? null : (held.meta ?? null)),
+          efforts: message.efforts ?? held.efforts ?? null,
         }
         return $.set({ ...model, sdkLive: { ...model.sdkLive, [message.address]: next } })
       }
