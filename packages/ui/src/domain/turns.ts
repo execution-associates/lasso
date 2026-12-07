@@ -11,7 +11,13 @@ export interface Turn {
   readonly index: number
   /** What the person asked (or the slash command run), when the turn has one. */
   readonly prompt: ChatEvent | undefined
-  /** Everything between the prompt and the answer, oldest first. */
+  /**
+   * The reply's first words to a message sent while the agent worked, read
+   * in full above the work: the turn goes on working, and its answer comes
+   * later, so these are the only direct reply to what the person said.
+   */
+  readonly lead: ReadonlyArray<{ readonly event: ChatEvent; readonly index: number }>
+  /** Everything between the prompt (or its lead) and the answer, oldest first. */
   readonly work: ReadonlyArray<{ readonly event: ChatEvent; readonly index: number }>
   /** The reply's closing text: what the turn ends on. */
   readonly answer: ReadonlyArray<{ readonly event: ChatEvent; readonly index: number }>
@@ -42,7 +48,15 @@ export const turnsOf = (events: ReadonlyArray<ChatEvent>, cut = false): Readonly
     const head = segment[0]!
     const prompt =
       head.event.kind === "user" || (head.event.kind === "note" && !cut) ? head.event : undefined
-    const rest = prompt ? segment.slice(1) : segment
+    const opened = prompt ? segment.slice(1) : segment
+    // A mid-turn message's reply: the text before the turn's first piece of work.
+    let leading = 0
+    if (prompt?.midTurn === true)
+      while (leading < opened.length && opened[leading]!.event.kind === "text") leading += 1
+    // A reply that is all text, with no work after it, is the answer itself.
+    if (leading === opened.length) leading = 0
+    const lead = opened.slice(0, leading)
+    const rest = opened.slice(leading)
     // What ends the turn after its answer: trailing rollups and interruptions.
     let end = rest.length
     while (end > 0 && afterKinds.has(rest[end - 1]!.event.kind)) end -= 1
@@ -65,7 +79,7 @@ export const turnsOf = (events: ReadonlyArray<ChatEvent>, cut = false): Readonly
     const work = body.filter(
       (item, at) => !kept.has(item) && (at <= lastWork || item.event.kind !== "text"),
     )
-    return { index: head.index, prompt, work, answer, after }
+    return { index: head.index, prompt, lead, work, answer, after }
   })
 }
 

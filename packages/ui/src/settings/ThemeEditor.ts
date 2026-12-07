@@ -81,7 +81,7 @@ const Swatch = (
       h.input
         .attr("type", "color")
         .class(
-          "swatch-input h-control w-8 flex-none cursor-pointer border border-outline bg-transparent p-0",
+          "swatch-input h-control w-8 flex-none cursor-pointer rounded-input border border-outline bg-transparent p-0",
         )
         .attr("aria-label", `${options.label}, picker`)
         .value(value)
@@ -297,7 +297,9 @@ const TermColour = (
   h.span.class("flex flex-wrap items-center gap-2").children(
     h.input
       .attr("type", "color")
-      .class("h-control w-8 flex-none cursor-pointer border border-outline bg-transparent p-0")
+      .class(
+        "h-control w-8 flex-none cursor-pointer rounded-input border border-outline bg-transparent p-0",
+      )
       .attr("aria-label", key === "cursor" ? "Cursor colour" : "Selection colour")
       .value(set ?? fallback)
       .on("input", ({ value }) => AppMessage.EditedThemeTerminal({ id: theme.id, key, value })),
@@ -734,7 +736,9 @@ export const ThemeEditor = (h: H, model: AppModel, theme: ThemeDef) => {
       agent === undefined
         ? h.p.class("text-13 text-muted").children("Starting an agent…")
         : h.div
-            .class("theme-agent-chat flex min-h-0 flex-col overflow-hidden border border-line")
+            .class(
+              "theme-agent-chat flex min-h-0 flex-col overflow-hidden rounded-surface border border-line",
+            )
             // The chat scrolls inside a fixed height beside the preview.
             .style({ height: "75vh" })
             .children(ChatView(h, model, agent, agent.title)),
@@ -807,7 +811,7 @@ export const ThemeEditor = (h: H, model: AppModel, theme: ThemeDef) => {
               h.input
                 .attr("type", "color")
                 .class(
-                  "h-control w-8 flex-none cursor-pointer border border-outline bg-transparent p-0",
+                  "h-control w-8 flex-none cursor-pointer rounded-input border border-outline bg-transparent p-0",
                 )
                 .attr("aria-label", "Accent to build a palette from")
                 .value(theme.ui.accent)

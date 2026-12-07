@@ -35,4 +35,12 @@ describe("matches", () => {
     expect(shown.filter((one) => one.group === "Threads")).toHaveLength(5)
     expect(shown.at(-1)?.id).toBe("bot:exa")
   })
+
+  it("searches only what is done when Done is on, and all of it untyped", () => {
+    const done = Array.from({ length: 50 }, (_, at) => item(`parked:${at}`, `docs ${at}`, "Done"))
+    const all = [...items, ...done]
+    expect(matches(all, "docs", true).every((one) => one.group === "Done")).toBe(true)
+    expect(matches(all, "", true)).toHaveLength(50)
+    expect(matches(all, "zzz", true)).toEqual([])
+  })
 })
