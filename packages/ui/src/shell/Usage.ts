@@ -122,7 +122,9 @@ const Metric = (
       tooltip
         .trigger(
           h.button.class(
-            "metric inline-flex cursor-default items-center gap-2 font-mono text-11 uppercase tracking-label text-muted max-lg:gap-1",
+            "metric inline-flex cursor-default items-center gap-2 font-mono uppercase tracking-label text-muted max-lg:gap-1",
+            // The phone's strip reads a size up: it is the only place a phone shows usage.
+            compact ? "text-12" : "text-11",
           ),
         )
         .attr("type", "button")
@@ -215,7 +217,7 @@ const providers = (model: AppModel): ReadonlyArray<UsageProvider> => [
 ]
 
 /**
- * A phone's thin usage bar under a chat's header: the footer's meters (the
+ * A phone's thin usage bar above its tab bar, on every page: the footer's meters (the
  * footer is hidden there), compact, each tappable for its details. Each
  * provider is a group led by its name, a rule between groups; where they do
  * not all fit, the bar scrolls sideways.
@@ -223,9 +225,9 @@ const providers = (model: AppModel): ReadonlyArray<UsageProvider> => [
 export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
   h.div
     .class(
-      "usage-strip flex h-7 flex-none items-center justify-between gap-2 overflow-x-auto scrollbar-none border-b border-line bg-plate-deep px-2",
+      "usage-strip flex h-8 flex-none items-center justify-between gap-2 overflow-x-auto scrollbar-none border-t border-line bg-plate-deep px-2",
       // No letter spacing here: two providers' meters fit a 390px phone without it.
-      "font-mono text-11 uppercase whitespace-nowrap text-muted md:hidden",
+      "font-mono text-12 uppercase whitespace-nowrap text-muted md:hidden",
     )
     .attr("aria-label", "Usage")
     .children(

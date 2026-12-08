@@ -4655,7 +4655,6 @@ export const App = Html.component({
             },
             slots: {
               session,
-              usage: model.narrow ? UsageStrip(h, model) : false,
               work,
             },
             onEmit: {
@@ -4780,6 +4779,8 @@ export const App = Html.component({
             ),
             UsageFooter(h, model, place),
           ),
+        // A phone's usage, on every page, right above its tab bar.
+        model.narrow && UsageStrip(h, model),
         TabBar(h, model, place),
         menu !== null &&
           menuFor !== null &&

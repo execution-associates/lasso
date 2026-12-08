@@ -95,7 +95,7 @@ const tabClass = (on: boolean) =>
 /** A phone's switch item: the shown one tinted like a segmented control's. */
 const switchClass = (on: boolean) =>
   cx(
-    "pane-switch-item flex min-h-touch flex-none items-stretch border-r border-line text-13",
+    "pane-switch-item flex min-h-switch flex-none items-stretch border-r border-line text-13",
     on ? "pane-switch-on rounded-control bg-here text-strong" : "text-muted hover:text-strong",
   )
 
@@ -218,7 +218,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
               h.button
                 .key("add")
                 .class(
-                  "pane-switch-add grid min-h-touch flex-none px-4 cursor-pointer place-items-center border-l border-line text-muted hover:text-accent",
+                  "pane-switch-add grid min-h-switch flex-none px-4 cursor-pointer place-items-center border-l border-line text-muted hover:text-accent",
                 )
                 .attr("type", "button")
                 .attr("aria-label", "New terminal")

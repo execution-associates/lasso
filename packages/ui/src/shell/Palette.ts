@@ -6,6 +6,7 @@ import { Mark, type MarkKind } from "../ui.ts"
 import { kickerClass } from "../ui/Kicker.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Modal } from "../ui/Modal.ts"
+import { buttonClass } from "../ui/Button.ts"
 import { SwitchPill } from "../ui/Switch.ts"
 
 export const paletteGroups = [
@@ -268,6 +269,11 @@ export const Palette = Html.component({
               )
               .attr("aria-label", "Close")
               .children("esc"),
+            // A phone has no Escape key: an × in its place.
+            dialog
+              .close(h.button.class(buttonClass("icon"), "palette-close -mr-2 flex-none md:hidden"))
+              .attr("aria-label", "Close")
+              .children(Icon(h, "close")),
           ),
         h.ul
           .class("palette-list min-h-0 flex-1 overflow-y-auto pb-2")
