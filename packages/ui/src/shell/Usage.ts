@@ -100,7 +100,7 @@ const Metric = (
   /** Its short label, as it reads beside its provider's others. */
   label: string,
   where = "usage",
-  /** The phone's strip: a narrow bar. */
+  /** The phone's strip: a narrow bar, and a tap opens the details. */
   compact = false,
 ) => {
   const elapsed = elapsedOf(limit, now)
@@ -118,6 +118,7 @@ const Metric = (
     onClose: AppMessage.ClosedTip({ id }),
     align: "start",
     popupClass: "flex-col items-start gap-0",
+    tap: compact,
     trigger: (tooltip) =>
       tooltip
         .trigger(
