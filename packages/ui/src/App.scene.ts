@@ -297,15 +297,8 @@ describe("the app on screen", () => {
       s.expect(button("Restore the pane")).toExist().expect(button("Expand the tabs")).toBeAbsent()
       s.click(button("Restore the pane"))
       s.expect(button("Expand the tabs")).toExist()
-      // The agent expands too, the tabs down to their bar; picking a tab brings them back.
-      s.click(button("Expand the agent"))
-      s.expect(button("Restore the tabs")).toExist().expect(button("Close build")).toExist()
-      s.click(button("Restore the tabs"))
-      s.expect(button("Expand the agent")).toExist()
-      s.click(button("Expand the agent"))
-      s.click(HtmlLocator.role("tab", { name: /build/ }))
-      s.resolve(SavePane, Component.noop)
-      s.expect(button("Expand the agent")).toExist()
+      // The tab row has no button of its own to put the tabs away: the header's does that.
+      s.expect(button("Expand the agent")).toBeAbsent()
       // The header's button puts the side area away, its terminal still there, and brings it back.
       s.click(button("Hide the pane"))
       s.resolve(SavePane, Component.noop)
