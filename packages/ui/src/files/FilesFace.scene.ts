@@ -58,6 +58,8 @@ describe("FilesFace", () => {
         s.click(button("notes.txt")).emitted(shown("/w/app/notes.txt")).expectExact(ReadFileCmd)
         s.resolve(ReadFileCmd, notes)
         s.expect(Locator.text("two")).toExist()
+        // A long path is cut from its start, so the file's name stays in view.
+        s.expect(Locator.attr("title", "/w/app/notes.txt")).toHaveAttribute("dir", "rtl")
         // The open file downloads from its header.
         s.expect(HtmlLocator.role("link", { name: "Download" })).toHaveAttribute(
           "href",

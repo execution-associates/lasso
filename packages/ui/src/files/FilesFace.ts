@@ -709,13 +709,15 @@ const Viewer = (
           "click",
           M.ClickedBack(),
         ),
-        h.span
-          .class("min-w-0 flex-1 truncate-1 font-mono text-12 text-ink")
-          .attr("title", open.path)
-          .children(
-            shown(model.root, open.path),
-            dirty && h.span.class("text-accent").children(" •"),
-          ),
+        h.span.class("flex min-w-0 flex-1 font-mono text-12 text-ink").children(
+          // Cut from the left, so the file's name stays in view; the mark keeps the slashes in place.
+          h.span
+            .class("files-path truncate-1")
+            .attr("dir", "rtl")
+            .attr("title", open.path)
+            .children(`‎${shown(model.root, open.path)}`),
+          dirty && h.span.class("flex-none whitespace-pre text-accent").children(" •"),
+        ),
         // The file as it is on disk, saved by the browser.
         content !== null &&
           content.kind !== "missing" &&

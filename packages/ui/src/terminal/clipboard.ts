@@ -92,63 +92,148 @@ export const machineOfAddress = (address: string): string => {
 }
 
 /** Sends a file to `machine` (this one when ""), answering the absolute path it was written to there. */
-export const uploadPaste = async (file: Blob, machine: string, name?: string): Promise<string> => {
-  const query = new URLSearchParams()
-  const filename = name ?? (file instanceof File ? file.name : "")
-  if (filename) query.set("name", filename)
-  if (machine) query.set("machine", machine)
-  const answer = await fetch(`/api/paste-file?${query}`, {
-    method: "POST",
-    body: file,
-    headers: { "content-type": file.type || "application/octet-stream" },
-  })
-  const body = (await answer.json().catch(() => ({}))) as { path?: string; error?: string }
-  if (!answer.ok || typeof body.path !== "string") {
-    throw new Error(body.error ?? `upload failed (${answer.status})`)
-  }
-  return body.path
+export const uploadPaste = (file: Blob, machine: string, name?: string): Promise<string> =>
+  uploadPasteWithProgress(
+    file instanceof File && name === undefined
+      ? file
+      : new File([file], name ?? "", { type: file.type }),
+    machine,
+    () => {},
+  )
+
+/** What one request to the server answered: its status and its JSON, or {} when it was not JSON. */
+export interface PartAnswer {
+  readonly status: number
+  readonly body: { readonly [key: string]: unknown }
 }
 
+/** How the upload reaches the server, apart so a test can stand in for it. */
+export interface UploadWire {
+  readonly request: (method: string, url: string) => Promise<PartAnswer>
+  /** Sends one part's bytes, calling `progress(sent)` as they go. */
+  readonly send: (url: string, part: Blob, progress: (sent: number) => void) => Promise<PartAnswer>
+  readonly wait: (ms: number) => Promise<void>
+}
+
+const parse = (text: string): PartAnswer["body"] => {
+  try {
+    const body = JSON.parse(text) as unknown
+    return typeof body === "object" && body !== null ? (body as PartAnswer["body"]) : {}
+  } catch {
+    // Not JSON: a proxy's page, say. The status speaks for it.
+    return {}
+  }
+}
+
+const browserWire: UploadWire = {
+  request: async (method, url) => {
+    const answer = await fetch(url, { method })
+    return { status: answer.status, body: parse(await answer.text()) }
+  },
+  // A fetch cannot say how far its body has got, so a part is an XMLHttpRequest.
+  send: (url, part, progress) =>
+    new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest()
+      request.open("PUT", url)
+      request.setRequestHeader("content-type", "application/octet-stream")
+      request.upload.addEventListener("progress", (event) => progress(event.loaded))
+      request.addEventListener("load", () =>
+        resolve({ status: request.status, body: parse(request.responseText) }),
+      )
+      request.addEventListener("error", () => reject(new TypeError("no connection")))
+      request.addEventListener("abort", () => reject(new Error("upload cancelled")))
+      request.send(part)
+    }),
+  wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+}
+
+/** Why a request failed, in words: the server's own, or what its status means. */
+const refusal = (answer: PartAnswer): string => {
+  if (typeof answer.body.error === "string") return answer.body.error
+  if (answer.status === 413) return "a part was refused as too large on the way to lasso (413)"
+  if (answer.status === 401 || answer.status === 403) {
+    return `the sign-in lapsed (${answer.status}): reload to sign in again`
+  }
+  return `upload failed (${answer.status})`
+}
+
+/** Tries per part before giving up, and the wait before each try again. */
+const tries = 5
+const backoff = (attempt: number) => Math.min(1000 * 2 ** attempt, 15_000)
+
 /**
- * `uploadPaste`, telling how far it has got: `progress(sent, total)` as the
- * bytes go (a fetch cannot say, so this one is an XMLHttpRequest).
+ * Sends a file to `machine` (this one when "") in parts, so no single request
+ * is bigger than any proxy in front of lasso allows (Cloudflare takes 100 MB,
+ * Bun 128 MiB), answering the absolute path it was written to there.
+ * `progress(sent, total)` tells how far it has got. A part that fails on the
+ * way is sent again; the server says how much it has, so nothing is sent twice
+ * for nothing.
  */
-export const uploadPasteWithProgress = (
+export const uploadPasteWithProgress = async (
   file: File,
   machine: string,
   progress: (sent: number, total: number) => void,
-): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const query = new URLSearchParams()
-    if (file.name) query.set("name", file.name)
-    if (machine) query.set("machine", machine)
-    const request = new XMLHttpRequest()
-    request.open("POST", `/api/paste-file?${query}`)
-    request.setRequestHeader("content-type", file.type || "application/octet-stream")
-    request.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable) progress(event.loaded, event.total)
-    })
-    request.addEventListener("load", () => {
-      let body: { path?: unknown; error?: unknown } = {}
+  wire: UploadWire = browserWire,
+): Promise<string> => {
+  const query = new URLSearchParams({ size: String(file.size) })
+  if (file.name) query.set("name", file.name)
+  if (file.type) query.set("type", file.type)
+  if (machine) query.set("machine", machine)
+  const started = await wire.request("POST", `/api/paste-file/uploads?${query}`)
+  const id = started.body.id
+  const part = started.body.part
+  if (started.status !== 201 || typeof id !== "string" || typeof part !== "number") {
+    throw new Error(refusal(started))
+  }
+  const base = `/api/paste-file/uploads/${encodeURIComponent(id)}`
+  try {
+    let received = 0
+    let failures = 0
+    progress(0, file.size)
+    while (received < file.size) {
+      const offset = received
+      let answer: PartAnswer | undefined
+      let lost: unknown
       try {
-        body = JSON.parse(request.responseText) as typeof body
-      } catch {
-        // Not JSON: a proxy's page, say. The status speaks for it.
+        answer = await wire.send(
+          `${base}?offset=${offset}`,
+          file.slice(offset, Math.min(offset + part, file.size)),
+          (sent) => progress(offset + sent, file.size),
+        )
+      } catch (error) {
+        if (error instanceof Error && error.message === "upload cancelled") throw error
+        lost = error
       }
-      if (request.status >= 200 && request.status < 300 && typeof body.path === "string") {
-        resolve(body.path)
-        return
+      if (answer && answer.status === 200 && typeof answer.body.received === "number") {
+        received = answer.body.received
+        failures = 0
+        progress(received, file.size)
+        continue
       }
-      reject(
-        new Error(
-          typeof body.error === "string" ? body.error : `upload failed (${request.status})`,
-        ),
-      )
-    })
-    request.addEventListener("error", () => reject(new Error("upload failed: no connection")))
-    request.addEventListener("abort", () => reject(new Error("upload cancelled")))
-    request.send(file)
-  })
+      // The server is missing a part, or one is still landing: go on from what it has.
+      if (answer?.status === 409 && typeof answer.body.received === "number") {
+        received = answer.body.received
+      } else if (answer && answer.status < 500 && answer.status !== 408 && answer.status !== 429) {
+        throw new Error(refusal(answer))
+      }
+      failures += 1
+      if (failures >= tries) {
+        if (answer) throw new Error(refusal(answer))
+        throw lost instanceof Error ? lost : new Error(String(lost))
+      }
+      await wire.wait(backoff(failures - 1))
+    }
+    const finished = await wire.request("POST", `${base}/finish`)
+    if (finished.status !== 200 || typeof finished.body.path !== "string") {
+      throw new Error(refusal(finished))
+    }
+    return finished.body.path
+  } catch (error) {
+    // Best effort: the server sweeps anything left behind after an hour anyway.
+    void wire.request("DELETE", base).catch(() => undefined)
+    throw error
+  }
+}
 
 /** The file a paste carries, unless it carries text too (text wins, as in today's lasso). */
 export const pastedFile = (data: DataTransfer | null): File | undefined => {
