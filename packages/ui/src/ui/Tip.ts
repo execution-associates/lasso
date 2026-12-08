@@ -2,8 +2,9 @@
 // sits in the top layer, so nothing it opens over (the main view beside
 // the rail, a footer's edge) can cover or clip it, and the kit keeps it on
 // screen. Hover waits a moment, keyboard focus opens it at once, and
-// Escape, a press or leaving closes it. Which tip shows is the App's one
-// `tip` field, so opening one closes the last.
+// Escape, a press or leaving closes it. A touch screen has no hover, so a
+// tip meant for one opens on a tap instead (`tap`). Which tip shows is the
+// App's one `tip` field, so opening one closes the last.
 import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Tooltip } from "@effect/ui-kit"
@@ -25,6 +26,11 @@ export interface TipOptions<Msg> {
   readonly content: View.Input<Msg, never>
   /** Classes for the popup, after the plate's own. */
   readonly popupClass?: string
+  /**
+   * A tap on the trigger opens the tip and a second closes it, where the
+   * kit's own click only closes it. Pressing anywhere else still closes it.
+   */
+  readonly tap?: boolean
 }
 
 export const tipPopupClass =
@@ -41,22 +47,29 @@ export const Tip = <Msg>(h: Html.H<Msg>, options: TipOptions<Msg>) =>
       collisionPadding: 8,
       delay: 300,
       disableHoverablePopup: true,
+      closeOnClick: options.tap !== true,
     },
     onEmit: {
       RequestedOpen: () => options.onOpen,
       RequestedClose: () => options.onClose,
     },
     view: (tooltip) =>
-      h.span
-        .class("tip-anchor contents")
-        .children(
-          options.trigger(tooltip),
-          tooltip
-            .positioner(h.div.class("tip-positioner z-30"))
-            .children(
-              tooltip
-                .popup(h.div.class(tipPopupClass, options.popupClass ?? false))
-                .children(Glass(h, "chip"), options.content),
-            ),
-        ),
+      h.span.class("tip-anchor contents").children(
+        options.tap === true
+          ? options.trigger({
+              ...tooltip,
+              trigger: (builder) =>
+                tooltip
+                  .trigger(builder)
+                  .on("click", options.shown === options.id ? options.onClose : options.onOpen),
+            })
+          : options.trigger(tooltip),
+        tooltip
+          .positioner(h.div.class("tip-positioner z-30"))
+          .children(
+            tooltip
+              .popup(h.div.class(tipPopupClass, options.popupClass ?? false))
+              .children(Glass(h, "chip"), options.content),
+          ),
+      ),
   })
