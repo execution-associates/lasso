@@ -107,7 +107,8 @@ const HELD_MS = 3000
 
 /** Local Network Access's permission, as this browser names it, or undefined where it has none. */
 const localNetworkPermission = async (): Promise<PermissionStatus | undefined> => {
-  for (const name of ["local-network-access", "local-network"]) {
+  // The newer name first: where both exist, the old one may be only an alias.
+  for (const name of ["local-network", "local-network-access"]) {
     try {
       return await navigator.permissions.query({ name: name as PermissionName })
     } catch {
@@ -156,6 +157,15 @@ export const AddressFrame = Mount.makeStream(
         }
         frame.addEventListener("load", () => {
           if (!frame.getAttribute("src")) return
+          clearTimeout(timer)
+          // A blocked load still fires load, with Chrome's error page in the
+          // frame: while the permission is denied, keep saying why.
+          if (permission?.state === "denied") {
+            loaded = false
+            held.textContent = heldNotice("denied")
+            held.hidden = false
+            return
+          }
           loaded = true
           held.hidden = true
         })
@@ -165,9 +175,14 @@ export const AddressFrame = Mount.makeStream(
           status.addEventListener("change", () => {
             const src = frame.getAttribute("src")
             if (!src || loaded) return
-            // Allowed at last: Chrome may have dropped the held load, so load it again.
-            if (status.state === "granted") load(src)
-            else if (!held.hidden) held.textContent = heldNotice(status.state)
+            // Allowed at last: the held or blocked load is gone, so load it again.
+            if (status.state === "granted") {
+              frame.removeAttribute("src")
+              load(src)
+            } else if (!held.hidden || status.state === "denied") {
+              held.textContent = heldNotice(status.state)
+              held.hidden = false
+            }
           })
         })
         yield* Effect.addFinalizer(() => Effect.sync(() => clearTimeout(timer)))
