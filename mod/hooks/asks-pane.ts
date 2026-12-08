@@ -148,7 +148,7 @@ export interface BandHandlers {
   /** Opens the small focused box where the person types their own answer to this ask. */
   readonly words: (ask: string) => Promise<unknown>
   readonly dismiss: (ask: string) => Promise<unknown>
-  /** Opens the /asks pane, for the older asks. */
+  /** Opens the /asks pane. */
   readonly more: () => Promise<unknown>
 }
 
@@ -176,8 +176,8 @@ export const WORDS_PANE = "lasso-ask-words"
  * newer ask takes its place as soon as it is filed. Its
  * options are on the digits, which a bare digit typed into an empty prompt
  * presses; where the ask takes the person's own words, the next digit opens a
- * box for them, headed with this ask's question. The turn goes on under it. The
- * older asks are a count that opens the pane.
+ * box for them, headed with this ask's question. The turn goes on under it. A
+ * button opens the pane: `Open /asks`, or with older asks their count.
  */
 export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
   const { Box, Text, Button } = ui
@@ -236,13 +236,12 @@ export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
         },
         "Dismiss",
       ),
-      rest > 0
-        ? h(
-            Button,
-            { key: "band:more", plain: true, dimColor: true, onPress: () => on.more() },
-            `+${rest} more (/asks)`,
-          )
-        : null,
+      // Always there, so the pane is a click away even with one ask open.
+      h(
+        Button,
+        { key: "band:more", plain: true, dimColor: true, onPress: () => on.more() },
+        rest > 0 ? `+${rest} more (/asks)` : "Open /asks",
+      ),
     ),
   )
 }
