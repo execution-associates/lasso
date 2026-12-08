@@ -59,8 +59,10 @@ export const chatOf = (model: AppModel, terminal: Terminal): ReadonlyArray<ChatE
 /**
  * Keeps what a chat's reader is looking at where it is when content is added
  * above it: `mark` notes the row at the view's top and where it sits, `hold`
- * scrolls by exactly as far as that row moved, then notes it again. Nothing is
- * held while the reader is at the bottom, which follows the newest instead.
+ * scrolls by exactly as far as that row moved, then notes it again. A reader at
+ * the bottom is kept at the bottom, following the newest: the chat does it
+ * itself, since WebKit (every browser on an iPhone) does not hold a reversed
+ * scroller's bottom as content grows, and the chat drifted up page by page.
  */
 export const chatAnchor = (scroller: HTMLElement, stream: HTMLElement) => {
   type Anchor = {
@@ -71,12 +73,16 @@ export const chatAnchor = (scroller: HTMLElement, stream: HTMLElement) => {
     turn?: { start: string; end: string; path: ReadonlyArray<number> }
   }
   let anchor: Anchor | null = null
+  /** The content's height when the reader was last seen at the bottom, or null when they were not. */
+  let atBottom: number | null = null
   const mark = () => {
     const box = scroller.getBoundingClientRect()
     if (Math.abs(scroller.scrollTop) < 40) {
       anchor = null
+      atBottom = scroller.scrollHeight
       return
     }
+    atBottom = null
     // The very thing on screen near the view's top (a paragraph, a tool row),
     // not the turn around it: a turn can grow above the view while what the
     // reader sees stays put, and holding the turn would move them.
@@ -112,6 +118,13 @@ export const chatAnchor = (scroller: HTMLElement, stream: HTMLElement) => {
     }
   }
   const hold = () => {
+    // A reversed scroller's bottom is where scrollTop is 0. Only when the content
+    // changed height, so a scroll under way while nothing grew is left alone.
+    if (atBottom !== null) {
+      if (scroller.scrollHeight !== atBottom && scroller.scrollTop !== 0) scroller.scrollTop = 0
+      mark()
+      return
+    }
     // A smooth scroll (Scroll to latest) is under way while nothing grew:
     // setting scrollTop would stop it short.
     const grew = anchor !== null && scroller.scrollHeight !== anchor.height
