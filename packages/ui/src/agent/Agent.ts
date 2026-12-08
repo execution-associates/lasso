@@ -1,6 +1,5 @@
 import type { Html } from "@effect/ui/html"
 import type { Changes as FolderChanges, Terminal } from "@lasso/protocol"
-import { UsageStrip } from "../shell/Usage.ts"
 import { type DiffFile, parseDiff } from "../domain/diff.ts"
 import { endLabel, idOf, machineOf, parkable, projectOf, titleOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
@@ -310,8 +309,6 @@ export const AgentView = (
           ),
       ],
     }),
-    // A phone's usage bar under the header, on the chat.
-    model.narrow && viewOf(model, terminal) === "chat" && UsageStrip(h, model),
     // Other mods' panes, mirrored by the lasso mod, above the chat (the terminal draws its own).
     viewOf(model, terminal) === "chat" &&
       h.section

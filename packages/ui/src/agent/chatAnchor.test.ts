@@ -83,4 +83,31 @@ describe("a chat's anchor", () => {
     hold()
     expect(view.scroll()).toBe(0)
   })
+
+  it("brings a reader at the bottom back to it when the browser lets a page above move them", () => {
+    const view = setup()
+    const rows = Array.from({ length: 30 }, () => view.add(100))
+    for (const row of rows) view.watch(row)
+    view.scroller.scrollTop = 0
+    const { mark, hold } = chatAnchor(view.scroller, view.stream)
+    mark()
+    // WebKit keeps the distance from the top: eight rows above leave the view 800px up.
+    for (let at = 0; at < 8; at++) view.watch(view.add(100, true))
+    view.scroller.scrollTop = -800
+    hold()
+    expect(view.scroll()).toBe(0)
+  })
+
+  it("leaves a reader at the bottom where they are when nothing grew", () => {
+    const view = setup()
+    const rows = Array.from({ length: 30 }, () => view.add(100))
+    for (const row of rows) view.watch(row)
+    view.scroller.scrollTop = 0
+    const { mark, hold } = chatAnchor(view.scroller, view.stream)
+    mark()
+    // Scrolling up from the bottom, no scroll event yet, while a row changes in place.
+    view.scroller.scrollTop = -120
+    hold()
+    expect(view.scroll()).toBe(-120)
+  })
 })

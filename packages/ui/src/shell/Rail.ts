@@ -30,9 +30,9 @@ import {
   statusLine,
   markOf,
   rowTitleOf,
+  besideTitleOf,
   byMachine,
   byPriority,
-  projectOf,
   runningAgents,
   shells,
   unreadOf,
@@ -124,7 +124,7 @@ export const AgentRow = (
   const here = place.kind === "agent" && place.id === id
   const asks = kind === "needs-you"
   const end = isTerminal(terminal) ? "" : timeOf(model, terminal)
-  const project = withProject ? projectOf(terminal) : ""
+  const project = withProject ? besideTitleOf(terminal, title) : ""
   // On a page, where it stays among its kind, a pinned one has a small pin after its title.
   const pinned = inset === "page" && model.pins.includes(terminal.address)
   const row = Row(h, {
@@ -1076,7 +1076,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
     h.a
       .class(
         "tabbar-tab flex min-h-touch-2 min-w-0 flex-1 items-center justify-center gap-2 px-2 text-13 font-medium no-underline",
-        on ? "tabbar-tab-on rounded-control bg-here text-strong" : "text-muted hover:text-strong",
+        on ? "tabbar-tab-on rounded-t-control bg-here text-strong" : "text-muted hover:text-strong",
       )
       .attr("href", to)
       .attr("aria-current", on ? "page" : undefined)
@@ -1092,7 +1092,9 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
   return h.nav
     .class("tabbar hidden flex-none items-stretch border-t border-faint bg-plate-deep max-md:flex")
     .attr("aria-label", "Sections")
-    .style({ paddingBottom: "env(safe-area-inset-bottom)" })
+    .style({
+      paddingInline: "calc(env(safe-area-inset-bottom) * 0.5)",
+    })
     .children(
       tab(href(nowRoute), "Now", place.kind === "now", needs),
       tab(href(botsRoute), "Bots", place.kind === "bots" || place.kind === "bot", botsNeed),

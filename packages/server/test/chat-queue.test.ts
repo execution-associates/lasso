@@ -122,3 +122,57 @@ test("a turn that ended with only a backgrounded shell left gets its queue", asy
   expect(sent).toEqual([["t1", "while the dev server runs"]])
   expect(Object.keys(queue.all())).toEqual(["t2"])
 })
+
+const at = (one: Terminal, turn: number): Terminal => ({ ...one, turn })
+
+test("a turn the mod says is over gets its queue while a subagent keeps herdr-core saying working", async () => {
+  const queue = new ChatQueue(openStore(":memory:"))
+  const sent: Array<[string, string]> = []
+  const delivery = new QueueDelivery(queue, async (address, text) => {
+    sent.push([address, text])
+  })
+  queue.add("t1", "while the subagent runs")
+  delivery.fleetChanged([at(terminal("t1", "working"), 5)])
+  await Promise.resolve()
+  expect(sent).toEqual([])
+  delivery.turnOver("t1", true, 5)
+  delivery.fleetChanged([at(terminal("t1", "working"), 5)])
+  await Promise.resolve()
+  expect(sent).toEqual([["t1", "while the subagent runs"]])
+  // The send started a turn: the mark is spent, and the next message waits.
+  queue.add("t1", "mid-turn")
+  delivery.fleetChanged([at(terminal("t1", "working"), 5)])
+  await Promise.resolve()
+  expect(sent).toHaveLength(1)
+})
+
+test("a turn's end the mod reported holds no longer once a turn began or herdr-core's turn moved on", async () => {
+  const queue = new ChatQueue(openStore(":memory:"))
+  const sent: string[] = []
+  const delivery = new QueueDelivery(queue, async (_address, text) => {
+    sent.push(text)
+  })
+  queue.add("t1", "hold")
+  delivery.turnOver("t1", true, 5)
+  delivery.turnOver("t1", false, 5)
+  delivery.fleetChanged([at(terminal("t1", "working"), 5)])
+  // Marked at turn 5, but herdr-core went idle and a new turn is working at 6.
+  queue.add("t2", "hold too")
+  delivery.turnOver("t2", true, 5)
+  delivery.fleetChanged([at(terminal("t1", "working"), 5), at(terminal("t2", "working"), 6)])
+  // Marked while idle: the mark is dropped, so the turn that follows keeps it.
+  queue.add("t3", "after")
+  delivery.turnOver("t3", true, 7)
+  delivery.fleetChanged([
+    at(terminal("t1", "working"), 5),
+    at(terminal("t2", "working"), 6),
+    at(terminal("t3", "blocked"), 7),
+  ])
+  delivery.fleetChanged([
+    at(terminal("t1", "working"), 5),
+    at(terminal("t2", "working"), 6),
+    at(terminal("t3", "working"), 7),
+  ])
+  await Promise.resolve()
+  expect(sent).toEqual([])
+})

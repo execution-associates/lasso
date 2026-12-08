@@ -1636,14 +1636,14 @@ export const Creator = Html.component({
               "The model and effort above still win for the main session; every other role follows the preset.",
             ),
       )
-    const repositoryRow = row(
-      "project",
-      "Repository",
+    // On a phone the repository rides in the sheet's foot, always in sight above the
+    // keyboard, and the machine takes its place in the body: `foot` is that copy.
+    const repositoryPicker = (foot: boolean) =>
       PickerField(h, {
-        key: "repository",
+        key: foot ? "repository-foot" : "repository",
         props: {
           label: "Repository",
-          id: h.id("project"),
+          id: h.id(foot ? "project-foot" : "project"),
           value: model.project,
           placeholder: "Select a repository…",
           items: projects
@@ -1653,10 +1653,22 @@ export const Creator = Html.component({
           disabled: false,
         },
         onEmit: { Chose: ({ value }) => CreatorMessage.PickedProject({ path: value }) },
-      }),
-      model.problem !== null &&
-        h.p.class("creator-problem text-12 text-bad").attr("role", "alert").children(model.problem),
-    )
+      })
+    const repositoryRow = h.div
+      .key("project-row")
+      .class("min-w-0 max-md:hidden")
+      .children(
+        row(
+          "project",
+          "Repository",
+          repositoryPicker(false),
+          model.problem !== null &&
+            h.p
+              .class("creator-problem text-12 text-bad")
+              .attr("role", "alert")
+              .children(model.problem),
+        ),
+      )
     // What the worktree starts from: the project's branches, the one it is on marked;
     // any ref may be typed (a remote branch is fetched first). Empty is the repository's HEAD.
     const baseRow = row(
@@ -1951,6 +1963,8 @@ export const Creator = Html.component({
                   ),
                 ),
             git ? grid(repositoryRow, baseRow) : false,
+            // The phone's machine, in the body: the foot holds the repository there.
+            h.div.key("machine-body").class("min-w-0 md:hidden").children(machineRow),
             git && behindNote,
             !git &&
               model.problem !== null &&
@@ -2070,13 +2084,19 @@ export const Creator = Html.component({
                     .attr("role", "alert")
                     .children(`Could not start it: ${h.props.refused}`),
                 // As today's lasso: the machine beside Advanced, Create on the right.
+                // On a phone, the repository in its place (a scratch agent has none).
+                git &&
+                  h.div
+                    .key("repository-foot")
+                    .class("creator-repository-foot w-full min-w-0 md:hidden")
+                    .children(repositoryPicker(true)),
                 !terminal &&
                   h.select
-                    .id(h.id("machine"))
-                    // Its own width beside Advanced; the whole line on a phone.
+                    .id(h.id("machine-foot"))
+                    // Its own width beside Advanced; on a phone it is in the body instead.
                     .class(
                       fieldClass("creator-machine max-w-field").replace(" w-full ", " w-auto "),
-                      "max-md:w-full max-md:max-w-none",
+                      "max-md:hidden",
                     )
                     .attr("aria-label", "Machine")
                     .on("change", ({ value }) => CreatorMessage.PickedMachine({ value }))

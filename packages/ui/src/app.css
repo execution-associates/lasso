@@ -232,6 +232,12 @@
   min-height: 56px;
 }
 
+/* A phone's pane switch (Agent, Files, +): shorter than a touch row, the
+   whole bar still the target. */
+@utility min-h-switch {
+  min-height: 36px;
+}
+
 @utility pr-actions {
   padding-right: 44px;
 }
@@ -399,7 +405,8 @@
 
   @media (max-width: 859.98px) {
     :root {
-      --bar: 44px;
+      /* A phone's header, the height of the pane switch under it (min-h-switch). */
+      --bar: 36px;
       --pad: 12px;
     }
   }
@@ -778,6 +785,17 @@ select.field {
 
 .app[data-backdrop="whole"] :is(.rail, .rail-strip, .tabbar, .usage, .bar, .pane-tabs) {
   backdrop-filter: blur(4px);
+}
+
+/* A phone's tab bar runs flush to the bottom edge: each tab reaches down
+   through the home indicator's inset, shorter above it than the bare 56px
+   row so the label sits low, just clear of the home indicator, and
+   the bar's sides (paddingInline, Rail.ts) keep the end labels clear of the
+   screen's rounded corners. Without an inset (a desktop, an older phone) it
+   is the plain 56px row. */
+.tabbar :is(.tabbar-tab, .tabbar-search) {
+  min-height: max(56px, calc(36px + env(safe-area-inset-bottom)));
+  padding-bottom: calc(env(safe-area-inset-bottom) * 0.4);
 }
 
 /* A chat is never wider than its column (agents, a bot's session, its
@@ -1386,10 +1404,33 @@ select.field {
   }
 }
 
+/* A card's answers on a phone (Now's and the Inbox's cards, not a compact
+   one): each choice a full-width row of one height, and the own-words field
+   and its Send that same height, so the field's 16px text no longer towers
+   over 13px chips of every width. */
+@media (pointer: coarse) {
+  .card:not(.ask-compact) .card-choices > .chip {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+    min-height: 2.5rem;
+    padding-inline: 0.75rem;
+    font-size: 15px;
+  }
+  .card:not(.ask-compact) .own-field {
+    min-height: 2.5rem;
+    padding: 0.4375rem 0.625rem;
+    line-height: 1.5rem;
+  }
+  .card:not(.ask-compact) .own > button {
+    height: 2.5rem;
+    font-size: 15px;
+  }
+}
+
 /* The on-screen keyboard is up (ui/keyboard.ts). iOS leaves the page its full
    height under the keyboard, so the app, and a full-screen sheet, take only
    the part still visible (--vvh), following it as iOS pans (--vv-top): the
-   composer then sits right above the keyboard. The tab bar steps aside so
+   composer then sits right above the keyboard. The tab and usage bars step aside so
    nothing covers what is being typed. Unlayered, over the h-dvh utilities. */
 html.keyboard-up .app {
   position: fixed;
@@ -1397,7 +1438,7 @@ html.keyboard-up .app {
   top: var(--vv-top, 0px);
   height: var(--vvh, 100dvh);
 }
-html.keyboard-up .tabbar {
+html.keyboard-up :is(.tabbar, .usage-strip) {
   display: none;
 }
 @media (width < 860px) {

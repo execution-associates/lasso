@@ -12,7 +12,7 @@ import {
   type Waiting,
 } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
-import { enterKeyHint, sends } from "../domain/sendKey.ts"
+import { enterKeyHint, sends, touchKeyboard } from "../domain/sendKey.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
 import { agentRoute, askRoute, botRoute, href } from "../routes.ts"
@@ -135,7 +135,14 @@ const OwnAnswer = (
         .class(areaClass("own-field min-h-control flex-1 resize-none field-sizing-content"))
         .attr("rows", "1")
         .attr("aria-label", options.label)
-        .attr("placeholder", options.placeholder ?? "Or answer in your own words · paste an image")
+        // A phone's field is 16px (app.css), where the paste hint wrapped it to two lines.
+        .attr(
+          "placeholder",
+          options.placeholder ??
+            (touchKeyboard()
+              ? "Answer in your own words"
+              : "Or answer in your own words · paste an image"),
+        )
         .attr("enterkeyhint", enterKeyHint())
         .value(options.value)
         .on("input", ({ value }) => AppMessage.UpdatedDraft({ key: options.key, value }))
