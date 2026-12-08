@@ -197,7 +197,7 @@ export const BotPage = Html.component({
   // The bot's own session as a chat, drawn by the App (an agent's Chat view).
   // `work`: its pane, drawn by the App as an agent's: its chat or its terminal, and the
   // side area of tabs (its shells, its Files) beside it.
-  slots: ["session", "usage", "work"],
+  slots: ["session", "work"],
 }).make({
   init: ($) =>
     $.set({
@@ -538,8 +538,6 @@ export const BotPage = Html.component({
             ),
         ],
       }),
-      // A phone's usage bar, on its chat only.
-      tab === "threads" && h.slots.usage,
       model.error !== null && notice("alert", model.error),
       model.error === null &&
         typeof bot.error === "string" &&
