@@ -1,5 +1,5 @@
 // What the new-agent dialog starts on, kept in lasso.db so every browser and
-// every agent sees the same answers. The dialog writes each pick as it is
+// every agent sees the same answers. The dialog writes each pick (never the model or effort) as it is
 // made, whether or not it creates; anyone (the admin over MCP included) may set them by hand,
 // such as "start this project's worktrees from origin/main". A project's own
 // defaults are keyed by its repository path. A model profile is never one:
@@ -23,12 +23,12 @@ export interface AgentDefaults {
   readonly machine?: string
   /** What the agent runs: claude (absent) or omp. */
   readonly harness?: "claude" | "omp" | "claude-sdk"
-  /** omp's model and thinking level picked last. */
+  /** omp's default model and thinking level: set by hand, never by the dialog's picks. */
   readonly ompModel?: string
   readonly ompEffort?: string
   /** omp's model preset picked last; the dialog drops it when that machine has no such preset. */
   readonly ompPreset?: string
-  /** Claude Code's model and thinking effort picked last (`--model`, `--effort`). */
+  /** Claude Code's default model and thinking effort (`--model`, `--effort`): set by hand, never by the dialog's picks. */
   readonly claudeModel?: string
   readonly claudeEffort?: string
   /** The extra CLI flags typed last (Advanced). */

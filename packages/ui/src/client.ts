@@ -92,13 +92,13 @@ export const AgentDefaults = Schema.Struct({
   project: Schema.optionalKey(Schema.String),
   machine: Schema.optionalKey(Schema.String),
   profile: Schema.optionalKey(Schema.String),
-  /** What the agent runs (absent: claude), and omp's model and thinking level picked last. */
+  /** What the agent runs (absent: claude), and omp's default model and thinking level (set by hand). */
   harness: Schema.optionalKey(Schema.Literals(["claude", "omp", "claude-sdk"])),
   ompModel: Schema.optionalKey(Schema.String),
   ompEffort: Schema.optionalKey(Schema.String),
   /** omp's model preset picked last. */
   ompPreset: Schema.optionalKey(Schema.String),
-  /** Claude Code's model and thinking effort picked last. */
+  /** Claude Code's default model and thinking effort (set by hand). */
   claudeModel: Schema.optionalKey(Schema.String),
   claudeEffort: Schema.optionalKey(Schema.String),
   /** The extra CLI flags typed last, and whether Settings names new agents from their prompt. */

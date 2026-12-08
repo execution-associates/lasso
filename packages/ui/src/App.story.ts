@@ -1521,8 +1521,6 @@ describe("the app", () => {
             profile: null,
             harness: "claude",
             extraArgs: null,
-            claudeModel: null,
-            claudeEffort: null,
             project: "/w/app",
             for_project: "/w/app",
             base: "origin/main",

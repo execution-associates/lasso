@@ -2706,18 +2706,10 @@ export const App = Html.component({
                 profile: message.pickedProfile === "" ? null : message.pickedProfile,
                 harness: message.harness,
                 extraArgs: message.extraArgs === "" ? null : message.extraArgs,
-                ...(message.harness === "claude"
-                  ? {
-                      claudeModel: message.model === "" ? null : message.model,
-                      claudeEffort: message.effort === "" ? null : message.effort,
-                    }
-                  : {
-                      ompModel: message.model === "" ? null : message.model,
-                      ompEffort: message.effort === "" ? null : message.effort,
-                      ...(message.harness === "omp"
-                        ? { ompPreset: message.preset === "" ? null : message.preset }
-                        : {}),
-                    }),
+                // Never the model and effort: each opening starts on the defaults.
+                ...(message.harness === "omp"
+                  ? { ompPreset: message.preset === "" ? null : message.preset }
+                  : {}),
               }),
           ...(git
             ? {
