@@ -27,7 +27,8 @@ import { effortLevels, modelAliases } from "../domain/session.ts"
 // with the branch's prefix and name under Advanced. ⌘Enter creates (and,
 // with "Go to" on, opens it), Esc closes. It starts on lasso's defaults (the kind, project and machine
 // picked last, and each project's base and branch prefix; never a model
-// profile, which always starts at None). Each pick is saved as lasso's
+// profile, which always starts at None, nor the model and effort picked last,
+// which hold only while this dialog stays open). Each pick is saved as lasso's
 // defaults when it is made, and what was typed when the dialog closes, Create
 // or not: one answer for every browser and agent.
 
@@ -669,19 +670,12 @@ const changesOf = (
 ): client.AgentDefaultsChange | null => {
   const has = (field: string) => model.changed.includes(field)
   const empty = (value: string) => (value === "" ? null : value)
-  const claude = model.harness === "claude"
   const agent = kind !== "terminal"
   const git = kind === "git" && model.project !== ""
   const out: Record<string, unknown> = {
     ...(has("kind") ? { kind } : {}),
     ...(has("machine") ? { machine: model.machine === core ? null : model.machine } : {}),
     ...(agent && has("harness") ? { harness: model.harness } : {}),
-    ...(agent && has("model")
-      ? { [claude ? "claudeModel" : "ompModel"]: empty(model.ompModel.trim()) }
-      : {}),
-    ...(agent && has("effort")
-      ? { [claude ? "claudeEffort" : "ompEffort"]: empty(model.ompEffort) }
-      : {}),
     ...(agent && has("preset") && model.harness === "omp"
       ? { ompPreset: empty(model.ompPreset) }
       : {}),
@@ -900,7 +894,7 @@ export const Creator = Html.component({
         !model.touched.includes("harness") && defaults.harness !== undefined
           ? defaults.harness
           : model.harness
-      // The model and effort remembered for the harness it starts on: Claude Code's or omp's.
+      // The model and effort set as defaults for the harness it starts on (by hand: picks are never kept).
       const remembered =
         harness === "claude"
           ? { model: defaults.claudeModel, effort: defaults.claudeEffort }
@@ -1122,43 +1116,25 @@ export const Creator = Html.component({
             : "",
         extraArgs: "",
         touched: touch($.model, "harness", "ompModel", "ompEffort", "ompPreset", "extraArgs"),
-        // The new harness's own model and effort stay remembered: a switch resets them, not their defaults.
         changed: [
-          ...$.model.changed.filter(
-            (field) => !["model", "effort", "preset", "extraArgs"].includes(field),
-          ),
+          ...$.model.changed.filter((field) => !["preset", "extraArgs"].includes(field)),
           ...($.model.changed.includes("harness") ? [] : ["harness"]),
         ],
       }
       return keep($.set(model), model, $.props)
     },
-    // Typed: saved when the dialog closes, not at every key.
+    // The model and effort hold for this opening only (and the next Creates while it stays open):
+    // never kept as defaults, so the next opening starts on the defaults again.
     UpdatedOmpModel: ($, { value }) =>
+      $.evolve({ ompModel: value, touched: touch($.model, "ompModel") }),
+    PickedModel: ($, { value, other }) =>
       $.evolve({
-        ompModel: value,
-        touched: touch($.model, "ompModel"),
-        changed: change($.model, "model"),
-      }),
-    PickedModel: ($, { value, other }) => {
-      const model = {
-        ...$.model,
         ompModel: other ? "" : value,
         otherModel: other,
         touched: touch($.model, "ompModel"),
-        changed: change($.model, "model"),
-      }
-      // "Other…" waits for the id typed into it, saved when the dialog closes.
-      return other ? $.set(model) : keep($.set(model), model, $.props)
-    },
-    PickedOmpEffort: ($, { value }) => {
-      const model = {
-        ...$.model,
-        ompEffort: value,
-        touched: touch($.model, "ompEffort"),
-        changed: change($.model, "effort"),
-      }
-      return keep($.set(model), model, $.props)
-    },
+      }),
+    PickedOmpEffort: ($, { value }) =>
+      $.evolve({ ompEffort: value, touched: touch($.model, "ompEffort") }),
     PickedOmpPreset: ($, { value }) => {
       const model = {
         ...$.model,
