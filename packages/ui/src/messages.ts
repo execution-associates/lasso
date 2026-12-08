@@ -373,7 +373,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** ⌘⇧D: the pane on screen turned the other way. */
   PressedTurnPane: {},
   /** The side area filling the pane, or the pane back as it was. */
-  ToggledPaneExpand: { page: Schema.String, part: Schema.Literals(["side", "main"]) },
+  ToggledPaneExpand: { page: Schema.String },
   RestoredPane: { page: Schema.String },
   StartedDrag: { id: Schema.String, horizontal: Schema.Boolean },
   MeasuredSplit: {
