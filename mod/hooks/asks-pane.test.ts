@@ -226,7 +226,8 @@ describe("the band above the prompt", () => {
     // The next ask moves up; it takes no words of the person's own.
     ui = await $.ui.mount(BAND)
     expect(await ui.find({ type: "Text", text: /Send the invoice/ })).toBeDefined()
-    expect(await ui.find({ key: "band:more" })).toBeUndefined()
+    // With one ask left the button still opens the pane.
+    expect(await ui.find({ key: "band:more", text: /^\/asks$/ })).toBeDefined()
     expect(await ui.find({ key: "band:ask_7:words" })).toBeUndefined()
     await ui.press({ key: "band:ask_7:dismiss" })
     expect(posts(w.sent).at(-1)).toEqual(["/api/chat/v1/asks/ask_7/drop", {}])
