@@ -60,6 +60,21 @@ describe("a chat's anchor", () => {
     expect(view.rect(looking).top).toBe(before)
   })
 
+  it("keeps a scroll under way when a page arrives before its scroll event", () => {
+    const view = setup()
+    const rows = Array.from({ length: 30 }, () => view.add(100))
+    for (const row of rows) view.watch(row)
+    const { mark, hold } = chatAnchor(view.scroller, view.stream)
+    mark()
+    const looking = rows.find((row) => view.rect(row).bottom > 1)!
+    const before = view.rect(looking).top
+    // The reader scrolls on by 80px; the page lands before the scroll event does.
+    view.scroller.scrollTop = -420
+    for (let at = 0; at < 8; at++) view.watch(view.add(100, true))
+    hold()
+    expect(view.rect(looking).top).toBe(before - 80)
+  })
+
   it("leaves a scroll under way alone when nothing was added", () => {
     const view = setup()
     const rows = Array.from({ length: 30 }, () => view.add(100))

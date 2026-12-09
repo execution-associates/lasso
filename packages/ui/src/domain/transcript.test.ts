@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { chatOfRecords, ownWords } from "./transcript.ts"
+import { chatOfRecords, heldRecords, ownWords, withNewer } from "./transcript.ts"
 
 const user = (content: unknown, extra: Record<string, unknown> = {}) => ({
   type: "user",
@@ -242,5 +242,31 @@ describe("a message sent while the agent worked", () => {
       queued("from a plugin", { kind: "plugin", name: "other" }),
     ])
     expect(chat).toEqual([])
+  })
+})
+
+describe("a chat a reply arrives in", () => {
+  // Where each event stays for good: its index less base (agent/Chat.ts keys rows by it).
+  const places = (chat: { events: ReadonlyArray<{ text?: string }>; base: number }) =>
+    new Map(chat.events.map((event, index) => [event.text, index - chat.base]))
+
+  it("keeps every row's place once earlier pages were read", () => {
+    // Two earlier events were read above the first page: base 2.
+    const held = { records: [user("one"), user("two"), user("three")], base: 2 }
+    const before = places({ events: chatOfRecords(held.records), base: 2 })
+    const after = withNewer(held, [user("four")], null)
+    expect(after.base).toBe(2)
+    for (const [text, place] of before) expect(places(after).get(text)).toBe(place)
+  })
+
+  it("keeps every row's place when the oldest records are let go", () => {
+    const records = Array.from({ length: heldRecords }, (_, at) => user(`m${at}`))
+    const held = { records, base: 0 }
+    const before = places({ events: chatOfRecords(records), base: 0 })
+    const after = withNewer(held, [user("newest"), user("newer still")], null)
+    expect(after.records.length).toBe(heldRecords)
+    expect(after.base).toBe(-2)
+    for (const [text, place] of places(after))
+      if (before.has(text)) expect(place).toBe(before.get(text))
   })
 })

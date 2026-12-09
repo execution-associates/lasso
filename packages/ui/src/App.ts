@@ -214,7 +214,7 @@ import {
   revealSteps,
   textLength,
 } from "./domain/sdk.ts"
-import { chatOfRecords } from "./domain/transcript.ts"
+import { chatOfRecords, withNewer } from "./domain/transcript.ts"
 import { turnsOf } from "./domain/turns.ts"
 import { transcriptImageSrc } from "./client.ts"
 import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
@@ -3124,8 +3124,15 @@ export const App = Html.component({
         const was = held === undefined ? null : sessionOf(held.cursor)
         const now = sessionOf(message.cursor)
         const same = held !== undefined && (was === null || now === null || was === now)
-        const records = [...(same ? held.records : []), ...message.records].slice(-4000)
         const cwd = world.terminals.find((one) => one.address === message.address)?.cwd ?? null
+        // The same session keeps what was read above (base, a page on its way),
+        // so a reply arriving redraws nothing the reader is looking at.
+        const { records, events, base } = withNewer(
+          same ? held : undefined,
+          message.records,
+          cwd,
+          (ref) => transcriptImageSrc(message.address, ref),
+        )
         // A first read (or a new session) is the newest page: it says where earlier ones are.
         const older = same ? (held.older ?? null) : (message.older ?? null)
         return $.set(
@@ -3133,13 +3140,16 @@ export const App = Html.component({
             transcripts: {
               ...world.transcripts,
               [message.address]: {
+                ...(same && held.loadingOlder !== undefined
+                  ? { loadingOlder: held.loadingOlder }
+                  : {}),
+                ...(same && held.chained !== undefined ? { chained: held.chained } : {}),
                 state: "present",
                 records,
-                events: chatOfRecords(records, cwd, (ref) =>
-                  transcriptImageSrc(message.address, ref),
-                ),
+                events,
                 cursor: message.cursor,
                 older,
+                ...(base !== 0 ? { base } : {}),
               },
             },
           }),

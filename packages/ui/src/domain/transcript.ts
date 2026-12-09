@@ -381,3 +381,25 @@ export const chatOfRecords = (
   }
   return events
 }
+
+/** The most records a chat holds: past it, the oldest are let go. */
+export const heldRecords = 4000
+
+/**
+ * A chat with newer records added at its end: its records, events and `base`.
+ * `base` (world.ts Transcript) carries over, so every row on screen keeps its
+ * key as a reply arrives; records let go at the front take as many events off it.
+ */
+export const withNewer = (
+  held: { readonly records: ReadonlyArray<unknown>; readonly base?: number } | undefined,
+  newer: ReadonlyArray<unknown>,
+  cwd: string | null,
+  imageSrc?: (ref: string) => string,
+): { records: ReadonlyArray<unknown>; events: ReadonlyArray<ChatEvent>; base: number } => {
+  const all = [...(held?.records ?? []), ...newer]
+  const records = all.length > heldRecords ? all.slice(-heldRecords) : all
+  const events = chatOfRecords(records, cwd, imageSrc)
+  const dropped =
+    records.length === all.length ? 0 : chatOfRecords(all, cwd, imageSrc).length - events.length
+  return { records, events, base: (held?.base ?? 0) - dropped }
+}
