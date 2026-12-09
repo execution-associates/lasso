@@ -672,6 +672,12 @@ export class Transcripts {
     return imageOf(session.kind === "omp" ? ompToClaude(value) : [value], Number(match[3]))
   }
 
+  /** A Claude Code session's last lines, as text; undefined when unread. */
+  async lastLines(session: Session, count: number): Promise<string | undefined> {
+    if (session.kind === "omp") return undefined
+    return (await this.readLast(session, count).catch(() => undefined))?.text
+  }
+
   /**
    * The questions of the AskUserQuestion call a session is waiting on: the
    * last one in its transcript with no result yet. Undefined when there is

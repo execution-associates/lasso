@@ -1,6 +1,6 @@
 import type { Terminal } from "@lasso/protocol"
 import { expect, test } from "bun:test"
-import { ChatQueue, QueueDelivery, queuedText } from "../src/chat-queue.ts"
+import { ChatQueue, QueueDelivery, queuedText, turnEndedIn } from "../src/chat-queue.ts"
 import { openStore } from "../src/store.ts"
 
 const terminal = (
@@ -174,5 +174,78 @@ test("a turn's end the mod reported holds no longer once a turn began or herdr-c
     at(terminal("t3", "working"), 7),
   ])
   await Promise.resolve()
+  expect(sent).toEqual([])
+})
+
+const lines = (...records: ReadonlyArray<object>) =>
+  records.map((one) => JSON.stringify(one)).join("\n")
+
+test("a transcript shows its main turn ended by its turn_duration, whatever a subagent or bookkeeping writes after", () => {
+  const ended = { type: "system", subtype: "turn_duration" }
+  expect(turnEndedIn(lines({ type: "user" }, { type: "assistant" }))).toBe(false)
+  expect(
+    turnEndedIn(
+      lines(
+        { type: "assistant" },
+        ended,
+        { type: "assistant", isSidechain: true },
+        { type: "queue-operation", operation: "enqueue" },
+        { type: "queue-operation", operation: "remove" },
+        { type: "data-flow-records" },
+        { type: "ai-title" },
+      ),
+    ),
+  ).toBe(true)
+  // A next turn: its prompt, its API request, or the queued input it takes.
+  expect(turnEndedIn(lines(ended, { type: "user" }))).toBe(false)
+  expect(turnEndedIn(lines(ended, { type: "api-request" }))).toBe(false)
+  expect(turnEndedIn(lines(ended, { type: "queue-operation", operation: "dequeue" }))).toBe(false)
+  // A line cut short at the read's start is skipped.
+  expect(turnEndedIn(`{"type":"us\n${lines(ended)}\n`)).toBe(true)
+})
+
+test("a turn its transcript shows ended gets its queue, mod or no mod", async () => {
+  const queue = new ChatQueue(openStore(":memory:"))
+  const sent: Array<[string, string]> = []
+  const delivery = new QueueDelivery(queue, async (address, text) => {
+    sent.push([address, text])
+  })
+  let ended = false
+  const asked: string[] = []
+  delivery.ended = async (one) => {
+    asked.push(one.address)
+    return ended
+  }
+  queue.add("t1", "while the subagent runs")
+  delivery.fleetChanged([at(terminal("t1", "working"), 5)])
+  await new Promise((done) => setTimeout(done, 0))
+  expect(asked).toEqual(["t1"])
+  expect(sent).toEqual([])
+  // The turn ends with nothing in the fleet changing: a poke looks again.
+  ended = true
+  delivery.poke()
+  await new Promise((done) => setTimeout(done, 0))
+  expect(sent).toEqual([["t1", "while the subagent runs"]])
+  // The send started a turn: the mark is spent, and the transcript is asked again.
+  ended = false
+  queue.add("t1", "mid-turn")
+  delivery.poke()
+  await new Promise((done) => setTimeout(done, 0))
+  expect(sent).toHaveLength(1)
+})
+
+test("a transcript's answer for a turn herdr-core has moved past is not used", async () => {
+  const queue = new ChatQueue(openStore(":memory:"))
+  const sent: string[] = []
+  const delivery = new QueueDelivery(queue, async (_address, text) => {
+    sent.push(text)
+  })
+  let answer: (ended: boolean) => void = () => undefined
+  delivery.ended = () => new Promise((done) => (answer = done))
+  queue.add("t1", "hold")
+  delivery.fleetChanged([at(terminal("t1", "working"), 5)])
+  delivery.fleetChanged([at(terminal("t1", "working"), 6)])
+  answer(true)
+  await new Promise((done) => setTimeout(done, 0))
   expect(sent).toEqual([])
 })
