@@ -139,7 +139,7 @@ describe("/asks", () => {
     ui = await $.ui.mount(PANE)
     expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeUndefined()
     await ui.press({ key: "ask_7:choose:send" })
-    expect(posts(w.sent).at(-1)).toEqual(["/api/chat/v1/asks/ask_7/answer", { choice: "send" }])
+    expect(posts(w.sent).at(-1)).toEqual(["/api/chat/asks/ask_7/answer", { choice: "send" }])
     expect(w.closed).toEqual(["lasso-asks"])
     expect(w.toasts).toEqual(["Answered. No asks left."])
     await ui.unmount()
@@ -230,7 +230,7 @@ describe("the band above the prompt", () => {
     expect(await ui.find({ key: "band:more", text: /^\/asks$/ })).toBeDefined()
     expect(await ui.find({ key: "band:ask_7:words" })).toBeUndefined()
     await ui.press({ key: "band:ask_7:dismiss" })
-    expect(posts(w.sent).at(-1)).toEqual(["/api/chat/v1/asks/ask_7/drop", {}])
+    expect(posts(w.sent).at(-1)).toEqual(["/api/chat/asks/ask_7/drop", {}])
     expect(w.closed).toEqual([])
     await ui.unmount()
     ui = await $.ui.mount(BAND)
@@ -381,7 +381,7 @@ describe("the pane's pure parts", () => {
     ).toEqual(["aask_late", "ask_7", "aask_one", "ask_8", "ask_9"])
 
     expect(askRoute("aask_one", "drop")).toBe("/api/agent-asks/aask_one/drop")
-    expect(askRoute("ask_7", "answer")).toBe("/api/chat/v1/asks/ask_7/answer")
+    expect(askRoute("ask_7", "answer")).toBe("/api/chat/asks/ask_7/answer")
     expect(asksLine(1, true)).toBe("1 open ask, in the Asks pane.")
     expect(asksLine(2, false)).toContain("no room")
 

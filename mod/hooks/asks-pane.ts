@@ -56,7 +56,7 @@ export function paneAsks(listed: unknown): PaneAsk[] {
 
 /** Where the person's answer or dismissal of an ask goes: lasso's own, or chat's for a bot's. */
 export const askRoute = (id: string, verb: "answer" | "drop"): string =>
-  AGENT_ASK.test(id) ? `/api/agent-asks/${id}/${verb}` : `/api/chat/v1/asks/${id}/${verb}`
+  AGENT_ASK.test(id) ? `/api/agent-asks/${id}/${verb}` : `/api/chat/asks/${id}/${verb}`
 
 /** What `/asks` prints once it has looked. */
 export const asksLine = (count: number, placed: boolean): string =>
