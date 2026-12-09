@@ -69,7 +69,7 @@ import { chromeColours, withChrome } from "./chrome.ts"
 import { Usage, type UsageProvider } from "./usage.ts"
 import { type HcClient, isFocusReport } from "./hc.ts"
 import type { ServerWebSocket } from "bun"
-import { ChatQueue, QueueDelivery, queuedText } from "./chat-queue.ts"
+import { ChatQueue, QueueDelivery, queuedText, turnEndedIn } from "./chat-queue.ts"
 
 if (process.argv[2] === "--version" || process.argv[2] === "version") {
   const { lassoVersion } = await import("./version.ts")
@@ -599,6 +599,19 @@ const queueDelivery = new QueueDelivery(
   (address, text) => call("terminal.send", { terminal: address, text }),
   (line) => console.log(line),
 )
+// A turn that ended with a subagent still running leaves herdr-core saying
+// working: the transcript shows it ended, mod or no mod.
+queueDelivery.ended = async (terminal) => {
+  if (terminal.program !== "claude") return false
+  const session = await terminalSession(transcripts, terminal)
+  const text = session ? await transcripts.lastLines(session, 80) : undefined
+  return text !== undefined && turnEndedIn(text)
+}
+// herdr-core's status stays working while a turn ends, so the fleet need not change.
+setInterval(() => {
+  if (!runner.held() || fleet.client() === undefined) return
+  if (Object.keys(chatQueue.all()).length > 0) queueDelivery.poke()
+}, 3000)
 fleet.watch((current) => {
   if (!runner.held() || fleet.client() === undefined || !current.connected) return
   // This machine's terminals that are gone take their queues with them.
