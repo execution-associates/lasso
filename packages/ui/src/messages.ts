@@ -303,6 +303,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedUnqueue: { id: Schema.String, queued: Schema.String, edit: Schema.Boolean },
   /** A queued message taken back for editing: its text goes into the chat's box. */
   UnqueuedChat: { id: Schema.String, text: Schema.String },
+  /** A chat message lasso refused to send or queue: its words go back into the box. */
+  NotSentChat: { id: Schema.String, text: Schema.String, reason: Schema.String },
   InterruptedAgent: { id: Schema.String },
   /** A file picked, pasted or dropped into a chat's composer, as its upload goes. */
   ChangedChatFile: { id: Schema.String, file: ChatFile },

@@ -2971,7 +2971,8 @@ export const App = Html.component({
         const key = `chat:${message.id}`
         const files = model.chatFiles[message.id] ?? []
         if (files.some((one) => one.state === "sending")) return model
-        const words = draftOf(model, key).trim()
+        const typed = draftOf(model, key)
+        const words = typed.trim()
         const paths = files.flatMap((one) => (one.state === "landed" && one.path ? [one.path] : []))
         // A file with no words gets some: Claude Code takes a paste that is one
         // image's path alone as an [Image #1] and drops the Enter that follows,
@@ -3003,8 +3004,17 @@ export const App = Html.component({
           !terminal.labels["lasso.sdk"] &&
           !terminal.address.includes("/")
         )
-          return $.set(sent).run(QueueToTerminal.make({ terminal: terminal.address, text }))
-        return $.set(sent).run(SendToTerminal.make({ terminal: terminal.address, text }))
+          return $.set(sent).run(
+            QueueToTerminal.make({
+              terminal: terminal.address,
+              text,
+              chat: message.id,
+              restore: typed,
+            }),
+          )
+        return $.set(sent).run(
+          SendToTerminal.make({ terminal: terminal.address, text, chat: message.id, restore: typed }),
+        )
       }
       case "PickedSessionSetting": {
         const terminal = chatTerminal(world, message.id)
@@ -3016,8 +3026,12 @@ export const App = Html.component({
           !terminal.labels["lasso.sdk"] &&
           !terminal.address.includes("/")
         )
-          return $.run(QueueToTerminal.make({ terminal: terminal.address, text }))
-        return $.run(SendToTerminal.make({ terminal: terminal.address, text }))
+          return $.run(
+            QueueToTerminal.make({ terminal: terminal.address, text, chat: null, restore: "" }),
+          )
+        return $.run(
+          SendToTerminal.make({ terminal: terminal.address, text, chat: null, restore: "" }),
+        )
       }
       case "ClickedUnqueue": {
         const terminal = chatTerminal(world, message.id)
@@ -3037,6 +3051,23 @@ export const App = Html.component({
         const draft = draftOf(model, key)
         const value = draft.trim() === "" ? message.text : `${message.text}\n\n${draft}`
         return $.set({ ...model, drafts: { ...model.drafts, [key]: value } })
+      }
+      case "NotSentChat": {
+        // Refused (a dialog open, the agent gone): the words go back in the box,
+        // before anything typed since, so they can be sent once it is clear.
+        const key = `chat:${message.id}`
+        const draft = draftOf(model, key)
+        const value =
+          message.text.trim() === ""
+            ? draft
+            : draft.trim() === ""
+              ? message.text
+              : `${message.text}\n\n${draft}`
+        return $.set(
+          notice({ ...model, drafts: { ...model.drafts, [key]: value } }, message.reason, {
+            error: true,
+          }),
+        )
       }
       case "InterruptedAgent": {
         const terminal = chatTerminal(world, message.id)

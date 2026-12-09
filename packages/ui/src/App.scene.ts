@@ -994,9 +994,39 @@ describe("a chat whose session is not read", () => {
         assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
           terminal: "t1",
           text: "Before it loads",
+          chat: "t1",
+          restore: "Before it loads",
         })
         s.resolve(SendToTerminal, Component.noop)
       }),
+  )
+
+  it.effect("a send lasso refuses puts the words back in the box", () =>
+    Effect.gen(function* () {
+      const s = yield* open(agentRoute("t1"))
+      s.subscription(
+        '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+        AppMessage.ChangedNarrow({ narrow: true }),
+      )
+      s.expectMount(ModPanes({ address: "t1" }))
+      s.expectMount(NearTop())
+        .expectMount(AwayFromLatest({ address: "t1" }))
+        .expectMount(LastPromptSeen())
+        .expectMount(ChatAttach({ machine: "" }))
+      const box = HtmlLocator.role("textbox", { name: "Message Login fix" })
+      s.type(box, "Keep these words")
+      s.click(button("Send")).expectExact(SendToTerminal)
+      s.expect(box).toHaveValue("")
+      s.resolve(
+        SendToTerminal,
+        AppMessage.NotSentChat({
+          id: "t1",
+          text: "Keep these words",
+          reason: "Not sent: it is waiting on a dialog; answer that first",
+        }),
+      )
+      s.expect(box).toHaveValue("Keep these words")
+    }),
   )
 
   it.effect(
@@ -1133,6 +1163,8 @@ describe("a chat's attachments", () => {
         assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
           terminal: "t1",
           text: "Look at these /home/me/.lasso/uploads/dropped-files/2026-11-29-101010-shot.png /home/me/.lasso/uploads/dropped-files/2026-11-29-101011-notes.txt",
+          chat: "t1",
+          restore: "Look at these",
         })
         s.resolve(SendToTerminal, Component.noop)
         s.expect(files).toBeAbsent()
@@ -1155,6 +1187,8 @@ describe("a chat's attachments", () => {
         assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
           terminal: "t1",
           text: "Attached: /home/me/.lasso/uploads/dropped-files/2026-12-05-044117-image.jpeg",
+          chat: "t1",
+          restore: "",
         })
         s.resolve(SendToTerminal, Component.noop)
       }),
@@ -1184,7 +1218,12 @@ describe("a chat's attachments", () => {
       s.expect(files).toBeAbsent()
       s.type(HtmlLocator.role("textbox", { name: "Message Login fix" }), "Just words")
       s.click(button("Send")).expectExact(SendToTerminal)
-      assert.deepStrictEqual(s.pending.at(-1)?.command.args, { terminal: "t1", text: "Just words" })
+      assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+        terminal: "t1",
+        text: "Just words",
+        chat: "t1",
+        restore: "Just words",
+      })
       s.resolve(SendToTerminal, Component.noop)
     }),
   )
