@@ -367,10 +367,19 @@ export const LoadOlderTranscript = Command.make(
     }),
 )
 
+// `chat` names the chat whose box the words came from, and `restore` is what
+// was in it: a send lasso refuses puts them back, so nothing typed is lost.
+const ChatOrigin = { chat: Schema.NullOr(Schema.String), restore: Schema.String }
+
+const refused = (chat: string | null, restore: string, reason: string) =>
+  chat === null
+    ? message(reason, true)
+    : AppMessage.NotSentChat({ id: chat, text: restore, reason })
+
 export const SendToTerminal = Command.make(
   "app/SendToTerminal",
-  { args: { terminal: Schema.String, text: Schema.String } },
-  ({ terminal, text }) =>
+  { args: { terminal: Schema.String, text: Schema.String, ...ChatOrigin } },
+  ({ terminal, text, chat, restore }) =>
     Effect.promise(async () => {
       const done = await client.sendToTerminal(terminal, text)
       if (done.ok) {
@@ -384,23 +393,24 @@ export const SendToTerminal = Command.make(
             )
           : Component.noop
       }
-      return message(
+      return refused(
+        chat,
+        restore,
         done.absent
           ? "Sending from the chat is not available yet: type it in the terminal."
           : `Not sent: ${done.reason}`,
-        true,
       )
     }),
 )
 
 export const QueueToTerminal = Command.make(
   "app/QueueToTerminal",
-  { args: { terminal: Schema.String, text: Schema.String } },
-  ({ terminal, text }) =>
+  { args: { terminal: Schema.String, text: Schema.String, ...ChatOrigin } },
+  ({ terminal, text, chat, restore }) =>
     Effect.promise(async () => {
       const done = await client.queueToTerminal(terminal, text)
       if (done.ok) return Component.noop
-      return message(`Not queued: ${done.reason}`, true)
+      return refused(chat, restore, `Not queued: ${done.reason}`)
     }),
 )
 
