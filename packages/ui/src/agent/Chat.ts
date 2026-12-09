@@ -68,8 +68,11 @@ export const chatAnchor = (scroller: HTMLElement, stream: HTMLElement) => {
   type Anchor = {
     el: Element
     top: number
-    /** The content's height when marked: unchanged, nothing was added, so nothing moves. */
+    /** The content's and the view's heights when marked: unchanged, nothing was added, so nothing moves. */
     height: number
+    view: number
+    /** Where the scroller was when marked: a scroll since then is the reader's, and stays. */
+    scrolled: number
     turn?: { start: string; end: string; path: ReadonlyArray<number> }
   }
   let anchor: Anchor | null = null
@@ -101,6 +104,8 @@ export const chatAnchor = (scroller: HTMLElement, stream: HTMLElement) => {
           el,
           top: el.getBoundingClientRect().top,
           height: scroller.scrollHeight,
+          view: scroller.clientHeight,
+          scrolled: scroller.scrollTop,
           ...(turn ? { turn } : {}),
         }
       : null
@@ -127,10 +132,15 @@ export const chatAnchor = (scroller: HTMLElement, stream: HTMLElement) => {
     }
     // A smooth scroll (Scroll to latest) is under way while nothing grew:
     // setting scrollTop would stop it short.
-    const grew = anchor !== null && scroller.scrollHeight !== anchor.height
+    const grew =
+      anchor !== null &&
+      (scroller.scrollHeight !== anchor.height || scroller.clientHeight !== anchor.view)
     const el = grew && anchor && (anchor.el.isConnected ? anchor.el : redrawn(anchor))
     if (anchor && el) {
-      const moved = el.getBoundingClientRect().top - anchor.top
+      // Less however far the reader scrolled since the mark: a flick can move
+      // the view before its scroll event, and undoing that would pull them back.
+      const scrolled = scroller.scrollTop - anchor.scrolled
+      const moved = el.getBoundingClientRect().top + scrolled - anchor.top
       if (Math.abs(moved) >= 1) scroller.scrollTop += moved
     }
     mark()
@@ -208,6 +218,13 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
           }
           scroller.addEventListener("wheel", wheeled, { passive: true })
           changed.observe(node, { childList: true, subtree: true, characterData: true })
+          // A height can change with no DOM change (an image loading, a font)
+          // or outside the stream (a bot session's todos and composer share its
+          // scroller): a resize observer runs after layout, before paint, too.
+          const resized =
+            typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => hold())
+          for (const box of new Set([stream, scroller, scroller.firstElementChild]))
+            if (box) resized?.observe(box)
           mark()
           // A chat can open on a newest page shorter than that reach, or too
           // short to scroll at all (a phone): nothing would ever scroll it to
@@ -217,6 +234,7 @@ export const NearTop = Mount.makeStream("ChatNearTop", {}, (node: HTMLElement) =
             scroller.removeEventListener("scroll", scrolled)
             scroller.removeEventListener("wheel", wheeled)
             changed.disconnect()
+            resized?.disconnect()
             cancelAnimationFrame(frame)
           }
         }),
