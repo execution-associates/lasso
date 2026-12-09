@@ -3013,7 +3013,12 @@ export const App = Html.component({
             }),
           )
         return $.set(sent).run(
-          SendToTerminal.make({ terminal: terminal.address, text, chat: message.id, restore: typed }),
+          SendToTerminal.make({
+            terminal: terminal.address,
+            text,
+            chat: message.id,
+            restore: typed,
+          }),
         )
       }
       case "PickedSessionSetting": {
