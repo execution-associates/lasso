@@ -87,17 +87,13 @@ describe("Settings › Notifications › Claude Code updates", () => {
     }),
   )
 
-  it.effect("a bot's page says the version it runs and its last update while it runs it", () =>
+  it.effect("a bot's page says the version it runs, not when it was updated", () =>
     Effect.sync(() => {
       const updated = { from: "2.1.326", to: "2.1.332", at: "2026-11-29T12:00:00.000Z" }
       const base = { installed: "2.1.332", latest: "2.1.332", checkedAt: null }
-      assert.match(
-        claudeCodeLine({ ...base, running: "2.1.332", updated }),
-        /^Claude Code 2\.1\.332 · updated from 2\.1\.326 on Nov 29 at \d\d:\d\d$/,
-      )
       assert.strictEqual(
-        claudeCodeLine({ ...base, running: "2.1.330", updated }),
-        "Claude Code 2.1.330",
+        claudeCodeLine({ ...base, running: "2.1.332", updated }),
+        "Claude Code 2.1.332",
       )
     }),
   )

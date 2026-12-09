@@ -109,7 +109,7 @@ const verdictWords: Record<string, string> = {
   unknown: "Can't tell",
 }
 
-/** "updated from 2.1.326 on Nov 29 at 04:00", as a bot's page and this table say it. */
+/** "updated from 2.1.326 on Nov 29 at 04:00", as this table says it. */
 export const updatedWords = (updated: { from: string; to: string; at: string } | null): string => {
   if (!updated) return ""
   const at = new Date(updated.at)
