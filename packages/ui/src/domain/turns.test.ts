@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest"
 import type { ChatEvent } from "./transcript.ts"
-import { commandHead, countsOf, runLine, toolLabel, turnsOf, workLine } from "./turns.ts"
+import {
+  commandHead,
+  countsOf,
+  partialInput,
+  runLine,
+  toolLabel,
+  turnsOf,
+  workLine,
+} from "./turns.ts"
 
 const tool = (name: string, input: Record<string, unknown>, rest: Partial<ChatEvent> = {}) =>
   ({
@@ -171,5 +179,31 @@ describe("a message sent while the agent worked", () => {
       tool("Bash", { command: "a" }),
     ])
     expect(typed!.lead).toEqual([])
+  })
+})
+
+describe("partialInput", () => {
+  it("reads a streaming command as far as it has come", () => {
+    const at = (raw: string) => {
+      const input = partialInput(raw)
+      return input === undefined ? undefined : (JSON.parse(input) as Record<string, unknown>)
+    }
+    expect(at('{"command": "cd /x && git fet')).toEqual({ command: "cd /x && git fet" })
+    expect(at('{"command": "ls", "descr')).toEqual({ command: "ls" })
+    expect(at('{"command": "ls", "description":')).toEqual({ command: "ls" })
+    expect(at('{"command": "echo \\')).toEqual({ command: "echo \\" })
+    expect(at('{"edits": [{"old": "a"')).toEqual({ edits: [{ old: "a" }] })
+    expect(at('{"comm')).toBeUndefined()
+    expect(at("")).toBeUndefined()
+  })
+
+  it("gives a streaming Bash call its row, not its JSON", () => {
+    const label = toolLabel({
+      kind: "tool",
+      name: "Bash",
+      input: partialInput('{"command": "cd /a && git fetch -q origin'),
+    } as ChatEvent)
+    expect(label.verb).toBe("Running")
+    expect(label.target).toBe("git fetch -q origin")
   })
 })

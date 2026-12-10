@@ -13,8 +13,18 @@ import {
   questionOf,
 } from "../domain/fleet.ts"
 import { elapsed } from "../domain/time.ts"
+import { bracketedLabel, bracketedOf, bracketedPreview } from "../domain/bracketed.ts"
+import { sentMessage } from "../domain/sentMessage.ts"
 import type { ChatEvent, Todo } from "../domain/transcript.ts"
-import { runLine, type ToolKind, toolLabel, type Turn, turnsOf, workLine } from "../domain/turns.ts"
+import {
+  partialInput,
+  runLine,
+  type ToolKind,
+  toolLabel,
+  type Turn,
+  turnsOf,
+  workLine,
+} from "../domain/turns.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, type ChatFile, draftOf } from "../model.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
@@ -826,7 +836,7 @@ const Stream = (
       .class("chat-turn flex min-w-0 flex-col gap-3", at > 0 && "mt-8", live && "chat-turn-live")
       .children(
         turn.prompt
-          ? Prompt(h, model, turn.prompt, turn.index, machineOf(terminal.address))
+          ? Prompt(h, model, id, turn.prompt, turn.index, machineOf(terminal.address))
           : false,
         turn.lead.map(({ event, index }) =>
           h.div
@@ -947,6 +957,7 @@ const InboxAnswers = (
 const Prompt = (
   h: Html.H<AppMessage>,
   model: AppModel,
+  id: string,
   event: ChatEvent,
   index: number,
   machine: string | null,
@@ -959,26 +970,111 @@ const Prompt = (
   const inbox =
     event.kind === "user" && images.length === 0 ? inboxLines(event.text ?? "") : undefined
   if (inbox) return InboxAnswers(h, model, inbox, index)
-  return event.kind === "note"
-    ? h.p
-        .key(`p${index}`)
-        .class("chat-prompt chat-note font-mono text-12 text-muted")
-        .children(event.text ?? "")
-    : h.div
-        .key(`p${index}`)
-        .class("chat-prompt chat-user flex flex-col gap-1 rounded-surface bg-here px-4 py-3")
+  // Blocks a harness wrapped in tags (a job's post, a peer's message, a
+  // reminder) and lasso's own sent messages are metadata: each folds into
+  // one line. Only the person's own words read as their bubble.
+  const bracketed = event.kind === "user" ? bracketedOf(text) : undefined
+  const own = bracketed ? bracketed.rest : text
+  const sent = event.kind === "user" ? sentMessage(own) : undefined
+  const folds = [
+    ...(bracketed?.blocks ?? []).map((block) => {
+      const inner = sentMessage(block.body)
+      return { label: bracketedLabel(block), text: inner ? inner.text : block.body }
+    }),
+    ...(sent
+      ? [
+          {
+            label: sent.from !== "" ? `Message from ${sent.from}` : "Message",
+            text: sent.text,
+          },
+        ]
+      : []),
+  ]
+  const words = sent ? "" : own
+  if (event.kind === "note")
+    return h.p
+      .key(`p${index}`)
+      .class("chat-prompt chat-note font-mono text-12 text-muted")
+      .children(event.text ?? "")
+  const bubble =
+    words !== "" || (images.length > 0 && folds.length === 0)
+      ? h.div
+          .class("chat-prompt chat-user flex flex-col gap-1 rounded-surface bg-here px-4 py-3")
+          .children(
+            Thumbs(h, images),
+            words !== ""
+              ? h.p
+                  .class("chat-user-text font-medium text-strong whitespace-pre-wrap wrap-anywhere")
+                  .children(words)
+              : false,
+          )
+      : false
+  if (folds.length === 0) return bubble ? bubble.key(`p${index}`) : false
+  return h.div
+    .key(`p${index}`)
+    .class("chat-prompt-group flex min-w-0 flex-col gap-1")
+    .children(
+      bubble,
+      folds.map((fold, at) =>
+        Folded(h, model, `${id}:meta${index}:${at}`, fold.label, fold.text, bubble ? [] : images),
+      ),
+    )
+}
+
+/**
+ * Metadata handed the agent as a prompt (a job's post, a peer session's or
+ * lasso's message, a reminder): one folded line, what it is and its first
+ * words, that opens onto the whole of it.
+ */
+const Folded = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  key: string,
+  label: string,
+  text: string,
+  images: ReadonlyArray<string>,
+) =>
+  Disclosure(
+    h,
+    model,
+    key,
+    h.span.class("chat-meta-line flex min-w-0 flex-1 items-baseline gap-2").children(
+      h.span.class("flex-none").children(label),
+      h.span.class("min-w-0 truncate-1 text-12").children(
+        text
+          .split("\n")
+          .map((line) => line.replace(/<[^>]+>/g, "").trim())
+          .find((line) => line !== "") ?? "",
+      ),
+    ),
+    () =>
+      h.div
+        .class("chat-meta-body flex min-w-0 flex-col gap-2", nestClass)
         .children(
           Thumbs(h, images),
           text !== ""
-            ? h.p
-                .class("chat-user-text font-medium text-strong whitespace-pre-wrap wrap-anywhere")
-                .children(text)
+            ? h.p.class("text-13 text-ink whitespace-pre-wrap wrap-anywhere").children(text)
             : false,
-        )
-}
+        ),
+    "chat-prompt chat-meta",
+  )
 
 /** How much of the last prompt the pinned strip carries: a long one is cut, then clamped to two lines. */
 const pinnedChars = 280
+
+/**
+ * What a prompt says, metadata aside: the person's own words, else what its
+ * first folded block is ("Job exa-mail: New email…", "Jessica: STOP…").
+ */
+const spokenOf = (text: string): string => {
+  const bracketed = bracketedOf(text)
+  const own = bracketed ? bracketed.rest : text
+  const sent = sentMessage(own)
+  if (sent) return sent.from !== "" ? `${sent.from}: ${sent.text}` : sent.text
+  if (own !== "") return own
+  const first = bracketed?.blocks[0]
+  return first ? `${bracketedLabel(first)}: ${bracketedPreview(first)}` : ""
+}
 
 /** The last thing the person sent, as the pinned strip shows it: its start, its images counted. */
 export const lastPrompt = (events: ReadonlyArray<ChatEvent>) => {
@@ -987,11 +1083,11 @@ export const lastPrompt = (events: ReadonlyArray<ChatEvent>) => {
   const paths = imagePaths(last.text ?? "")
   const images = (last.images?.length ?? 0) + paths.length
   const inbox = images > 0 ? undefined : inboxLines(last.text ?? "")
-  const text = inbox
-    ? inbox.map(inboxSummary).join(" · ")
-    : withoutImagePaths(last.text ?? "")
-        .replace(/\s+/g, " ")
-        .trim()
+  const text = (
+    inbox ? inbox.map(inboxSummary).join(" · ") : spokenOf(withoutImagePaths(last.text ?? ""))
+  )
+    .replace(/\s+/g, " ")
+    .trim()
   const cut = text.length > pinnedChars ? `${text.slice(0, pinnedChars).trimEnd()}…` : text
   if (cut !== "") return cut
   return images > 0 ? (images === 1 ? "An image" : `${images} images`) : undefined
@@ -1089,7 +1185,12 @@ export const LastPromptSeen = Mount.makeStream("ChatLastPromptSeen", {}, (node: 
   ),
 )
 
-/** A turn's work as one line, opened to the narration and the tool runs in order. */
+/**
+ * A turn's work: one line saying how long and what, over the work itself,
+ * shown. What the agent wrote between its tool calls reads in full, as the
+ * terminal shows it; its tool calls fold into one line per run. The line
+ * folds the whole of it away for a reader who wants it gone.
+ */
 const Work = (
   h: Html.H<AppMessage>,
   model: AppModel,
@@ -1099,10 +1200,7 @@ const Work = (
   partial = false,
 ) => {
   const key = `${id}:work${turn.index}`
-  // Folded by default, a running turn too: the line says how long and what so
-  // far, and a running turn keeps its last few steps in view under it.
-  const open = model.chatOpen[key] === true
-  const tail = live && !open ? { ...turn, work: turn.work.slice(-tailSteps) } : undefined
+  const open = model.chatOpen[key] !== true
   return h.div
     .key(key)
     .class("chat-work min-w-0", open && "chat-work-open", live && "chat-work-live")
@@ -1129,22 +1227,15 @@ const Work = (
               workLine(turn, live, model.now),
             ),
         ),
-      open || tail
+      open
         ? h.div
-            .class(
-              "chat-work-body flex min-w-0 flex-col gap-1",
-              nestClass,
-              tail && "chat-work-tail",
-            )
-            .children(WorkBody(h, model, id, tail ?? turn))
+            .class("chat-work-body flex min-w-0 flex-col gap-2", nestClass)
+            .children(WorkBody(h, model, id, turn))
         : false,
     )
 }
 
-/** How many of a running turn's latest steps show under its folded work line. */
-const tailSteps = 3
-
-/** A turn's work in order: narration quieter than an answer, tool calls grouped into runs. */
+/** A turn's work in order: what the agent wrote, in full, and its tool calls grouped into runs. */
 const WorkBody = (h: Html.H<AppMessage>, model: AppModel, id: string, turn: Turn) => {
   const out: Array<Html.Element<AppMessage, never, any, any, any>> = []
   let run: Array<{ event: ChatEvent; index: number }> = []
@@ -1203,7 +1294,7 @@ const WorkBody = (h: Html.H<AppMessage>, model: AppModel, id: string, turn: Turn
         out.push(
           h.div
             .key(`n${index}`)
-            .class("chat-narration text-13 text-muted")
+            .class("chat-text chat-narration text-ink")
             .children(Rich(h, event.text ?? "")),
         )
         break
@@ -1313,20 +1404,29 @@ const LiveTurn = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) =>
               .key(`live-${live.message ?? ""}-${index}`)
               .class("chat-live-thinking text-13 text-muted")
               .children(h.summary.class("cursor-pointer italic").children("Thinking…"), text)
-          : h.div
-              .key(`live-${live.message ?? ""}-${index}`)
-              .class("chat-live-tool flex min-w-0 flex-col gap-1 border-l border-line pl-3 text-13")
-              .children(
-                h.span.class("font-medium text-strong").children(block.name ?? "tool"),
-                text !== "" &&
-                  h.code.class("mono truncate-1 font-mono text-12 text-muted").children(text),
-              ),
+          : LiveTool(h, `live-${live.message ?? ""}-${index}`, block.name ?? "Tool", text),
     ),
     // While it works, the chat's own working line says so, from herdr-core's status
     // (the runner reports it there); the stream adds only what it has written.
     live.error !== null &&
       h.p.class("chat-live-error text-13 text-bad").attr("role", "alert").children(live.error),
   )
+}
+
+/** A tool call still being written: its row as it will read once called, its input as far as it has come. */
+const LiveTool = (h: Html.H<AppMessage>, key: string, name: string, input: string) => {
+  const label = toolLabel({ kind: "tool", name, input: partialInput(input) } as ChatEvent)
+  return h.div
+    .key(key)
+    .class("chat-live-tool flex min-w-0 items-baseline gap-2 text-13")
+    .children(
+      h.span.class("chat-verb flex-none text-muted").children(label.verb),
+      h.span
+        .class("mono min-w-0 truncate-1 font-mono text-12 text-ink")
+        .children(label.target === name && label.kind !== "other" ? "" : label.target),
+      label.context !== "" &&
+        h.span.class("min-w-0 truncate-1 text-12 text-muted").children(label.context),
+    )
 }
 
 /** One quiet select under the composer: the session's model or effort, switched with its slash command. */

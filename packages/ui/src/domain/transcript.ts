@@ -163,10 +163,10 @@ const interruptedText = /^\[Request interrupted by user/
 /**
  * What the person wrote, as they wrote it: Claude Code wraps what was pasted
  * into its prompt in `<pasted_content id="…">…</pasted_content>`, which is
- * its bookkeeping, not their words.
+ * its bookkeeping, not their words. Its closing tag can carry the id too.
  */
 export const ownWords = (text: string): string =>
-  text.replace(/<pasted_content\b[^>]*>\n?([\s\S]*?)\n?<\/pasted_content>/g, "$1").trim()
+  text.replace(/<pasted_content\b[^>]*>\n?([\s\S]*?)\n?<\/pasted_content\b[^>]*>/g, "$1").trim()
 
 /** A slash command or its output, as Claude Code records them in the person's turn. */
 const commandNote = (text: string): string | undefined => {

@@ -266,6 +266,45 @@ export const toolLabel = (event: ChatEvent): ToolLabel => {
   }
 }
 
+/**
+ * A tool call's input as it streams in, JSON cut off partway: parsed as far
+ * as it has come, so its row reads as the call will ("Running git fetch")
+ * and not as the raw text. Undefined while nothing in it can be read yet.
+ */
+export const partialInput = (raw: string): string | undefined => {
+  const text = raw.trim()
+  if (!text.startsWith("{")) return undefined
+  // Close what is open: a string, then each object or array, innermost first.
+  const closers: Array<string> = []
+  let inString = false
+  let escaped = false
+  for (const ch of text) {
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === "\\") escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') inString = true
+    else if (ch === "{") closers.push("}")
+    else if (ch === "[") closers.push("]")
+    else if (ch === "}" || ch === "]") closers.pop()
+  }
+  let body = text
+  if (inString) body += escaped ? '\\"' : '"'
+  // A key or a value cut at its colon or comma cannot close: drop it back to the last whole pair.
+  for (const attempt of [body, body.replace(/,\s*("[^"]*"\s*:?\s*)?$/, "")]) {
+    const closed = attempt + [...closers].reverse().join("")
+    try {
+      const value = JSON.parse(closed) as unknown
+      if (typeof value === "object" && value !== null) return closed
+    } catch {
+      // not yet readable this way
+    }
+  }
+  return undefined
+}
+
 // ---------------------------------------------------------------- summaries
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`

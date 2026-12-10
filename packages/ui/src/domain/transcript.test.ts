@@ -199,6 +199,7 @@ describe("the person's words", () => {
         'see <pasted_content id="1">this</pasted_content> and <pasted_content id="2">that</pasted_content>',
       ),
     ).toBe("see this and that")
+    expect(ownWords('<pasted_content id="ace9">\nhi\n</pasted_content id="ace9">')).toBe("hi")
     expect(ownWords("plain words")).toBe("plain words")
   })
 
