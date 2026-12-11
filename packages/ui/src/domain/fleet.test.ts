@@ -269,7 +269,11 @@ describe("child terminals", () => {
 
   it("an agent working for another nests under it in the sidebar but keeps a page of its own", () => {
     const parent = terminal("t1", { labels: lassos })
-    const split = terminal("t2", { program: "bash", labels: { "lasso.parent": "t1" }, createdMs: 1 })
+    const split = terminal("t2", {
+      program: "bash",
+      labels: { "lasso.parent": "t1" },
+      createdMs: 1,
+    })
     const helper = terminal("t3", {
       labels: { "lasso.kind": "agent", "lasso.parent": "t1" },
       createdMs: 2,

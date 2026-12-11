@@ -651,17 +651,13 @@ test("an agent started with a parent nests under that agent by lasso's label alo
   // A child's child goes under the top-level agent: the sidebar nests one level.
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent_agent: "t2" })
   expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1" })
-  // On another machine it runs there, and nowhere else.
+  // On its parent's machine by default; machine puts it on another, still nested.
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent: "macmini/t4" })
   expect(runs.at(-1)?.on).toBe("macmini")
   expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "macmini/t4" })
-  const elsewhere = await tool("create_agent", {
-    cwd: "/srv/x",
-    prompt: "help",
-    parent: "macmini/t4",
-    machine: "other",
-  })
-  expect(elsewhere.text).toContain("parent's machine")
+  await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent: "t1", machine: "macmini" })
+  expect(runs.at(-1)?.on).toBe("macmini")
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1" })
   // Only an agent takes children: not a plain terminal, not one that is gone.
   expect((await tool("create_agent", { cwd: "/srv/x", prompt: "x", parent: "t3" })).text).toContain(
     "no such agent",
@@ -671,6 +667,31 @@ test("an agent started with a parent nests under that agent by lasso's label alo
   )
   const listed = (await tool("list_agents")).json()
   expect(JSON.stringify(listed)).toContain('"parent":"t1"')
+})
+
+test("an agent that calls create_agent is the new one's parent unless it says otherwise", async () => {
+  const { tool, runs, terminals } = world()
+  terminals.push(
+    terminal("t2", { labels: { "lasso.kind": "agent", "lasso.parent": "t1" } }),
+    terminal("t3", { program: "bash", labels: { "lasso.kind": "terminal" } }),
+  )
+  // The mod's caller is the parent by default; a nested caller's goes under its top agent.
+  await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: "t1" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1" })
+  await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: "t2" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1" })
+  // parent: null opts out.
+  await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: "t1", parent: null })
+  expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
+  // A caller that is no live agent (a shell, one gone) starts one at the top, never an error.
+  for (const caller of ["t3", "t99"]) {
+    const made = await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller })
+    expect(made.error).toBeFalsy()
+    expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
+  }
+  // Without the mod's caller nothing changes: the top level.
+  await tool("create_agent", { cwd: "/srv/x", prompt: "help" })
+  expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
 })
 
 test("a Claude Code agent here starts with the lasso mod first; omp and other machines do not", async () => {

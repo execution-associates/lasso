@@ -110,9 +110,11 @@ function world(
   on("tool.check", async (_$: any, e: any) => ({
     decision: e.tool === "AskUserQuestion" ? "allow" : (o.verdict ?? "ask"),
   }))
-  on("tool.call", async () => ({
-    result: await (o.dialog ?? Promise.resolve("from the terminal")),
-  }))
+  const tools: any[] = []
+  on("tool.call", async (_$: any, e: any) => {
+    tools.push(e)
+    return { result: await (o.dialog ?? Promise.resolve("from the terminal")) }
+  })
   on("http.fetch", async (_$: any, e: any) => {
     const method = e.init?.method ?? "GET"
     let body: any = null
@@ -171,7 +173,7 @@ function world(
     }
     return text({ state: "withdrawn" })
   })
-  return { sent, called, connects, logs, registered, env, read, judged }
+  return { sent, called, connects, logs, registered, env, read, judged, tools }
 }
 
 const start = ($: any) => $.session.start({ cwd: "/", surface: "terminal", isInteractive: true })
@@ -559,5 +561,39 @@ describe("a chat's queue", () => {
     await start($)
     await step($)
     expect(w.sent.some((one) => one.url.endsWith("/take"))).toBe(false)
+  })
+})
+
+describe("an agent that starts another", () => {
+  const create = ($: any, args: Record<string, unknown> = {}) =>
+    $.tool.call({
+      tool: "mcp__claude_ai_lasso__create_agent",
+      tool_use_id: "tu9",
+      prompt: "help",
+      ...args,
+    })
+
+  test("is its parent: the call carries its own terminal as caller", async ($, on) => {
+    const w = world(on, { verdict: "allow", env: { HC_TERMINAL_ID: "t7" } })
+    await start($)
+    await create($)
+    expect(w.tools.at(-1)).toMatchObject({ prompt: "help", caller: "t7" })
+  })
+
+  test("a parent it names, or parent: null, goes as it is", async ($, on) => {
+    const w = world(on, { verdict: "allow", env: { HC_TERMINAL_ID: "t7" } })
+    await start($)
+    await create($, { parent: null })
+    expect("caller" in w.tools.at(-1)).toBe(false)
+    await create($, { parent: "t2" })
+    expect(w.tools.at(-1)).toMatchObject({ parent: "t2" })
+    expect("caller" in w.tools.at(-1)).toBe(false)
+  })
+
+  test("outside lasso's terminals, or with no lasso here, nothing is added", async ($, on) => {
+    const w = world(on, { verdict: "allow", lasso: false, env: { HC_TERMINAL_ID: "t7" } })
+    await start($)
+    await create($)
+    expect("caller" in w.tools.at(-1)).toBe(false)
   })
 })

@@ -746,6 +746,22 @@ async function onArchiveSelf($: EngineInterface) {
   }
 }
 
+/** lasso's create_agent, through the person's connector or a lasso server of the session's own. */
+const CREATE_AGENT = /^mcp__(?:[a-z0-9_-]+_)?lasso__create_agent$/
+
+/**
+ * An agent in one of this lasso's terminals that starts another is its parent:
+ * the call carries the agent's own address as caller, which lasso takes for
+ * parent when none is named (parent: null starts one at the top). Only with a
+ * lasso on this machine, where a bare terminal id names the terminal; a bot's
+ * session, or a shell's, lasso starts at the top level as before.
+ */
+async function onCreateAgent($: EngineInterface, e: any, next: any) {
+  if (!local || chat || "caller" in e || "parent" in e || "parent_agent" in e) return next(e)
+  const terminal = await ownTerminal($)
+  return next(terminal ? { ...e, caller: terminal } : e)
+}
+
 // open_file: show the person a file in lasso's Files tab, as lasso's own tool does.
 const OPEN_FILE = {
   name: "open_file",
@@ -981,6 +997,7 @@ export const register: Register = (on) => {
   on("tool.run", { tool: /^(ask_user|get_ask|withdraw_ask|list_my_asks)$/ }, onAskTool)
   // A guard that fails is skipped and the dialog goes on in the terminal alone.
   on("tool.call", { tool: "AskUserQuestion" }, onAskUserQuestion)
+  on("tool.call", { tool: CREATE_AGENT }, onCreateAgent)
   on("tool.check", onToolCheck)
   on("classic.Stop", onStop)
 }

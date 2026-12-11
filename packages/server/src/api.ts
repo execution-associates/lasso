@@ -197,12 +197,15 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
    * top-level agent, since the sidebar nests one level.
    */
   const parentAgent = (named: string): Terminal => {
-    const found = find(named)
-    const top = found && parentOf(found) !== undefined ? terminal(parentOf(found) ?? "") : found
-    if (!top?.live || terminalKind(top) !== "agent") {
-      throw new ActionError("no such agent to start a child of", 404)
-    }
+    const top = topAgent(find(named))
+    if (!top) throw new ActionError("no such agent to start a child of", 404)
     return top
+  }
+
+  /** A terminal, or the agent it is nested under; undefined unless that is a live agent. */
+  const topAgent = (found: Terminal | undefined): Terminal | undefined => {
+    const top = found && parentOf(found) !== undefined ? terminal(parentOf(found) ?? "") : found
+    return top?.live && terminalKind(top) === "agent" ? top : undefined
   }
 
   /** Sets a new terminal's name, unless it has been given a title meanwhile. */
@@ -615,7 +618,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "create_agent",
       description:
-        "Start a Claude Code agent with a prompt: on a repository (project, from list_repos), where by default it works in its own git worktree on a new branch so several agents can work on one repository at once; or with scratch (or type scratch) in a new empty folder ~/scratch/<name>. host (or machine) starts it on another machine list_hosts shows; parent nests it under an agent in the sidebar (an agent passes its own address, from whoami, for one working for it). Returns its address, which the other tools take.",
+        "Start a Claude Code agent with a prompt: on a repository (project, from list_repos), where by default it works in its own git worktree on a new branch so several agents can work on one repository at once; or with scratch (or type scratch) in a new empty folder ~/scratch/<name>. host (or machine) starts it on another machine list_hosts shows; an agent that calls it is the new one's parent, under which it nests in the sidebar (parent names another, and parent: null none). Returns its address, which the other tools take.",
       method: "POST",
       path: "agents",
       input: S.Struct({
@@ -655,9 +658,15 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           S.NullOr(
             S.String.annotate({
               description:
-                "The agent it works for, by address or a few words of its title: it shows under that agent in lasso's sidebar, as that agent's terminals do, and opens as a tab on its page. It runs on that agent's machine. It lives on when that agent ends, and then shows at the top level.",
+                "The agent it works for, by address or a few words of its title: it shows under that agent in lasso's sidebar, with a page of its own. It runs on that agent's machine unless machine says otherwise. It lives on when that agent ends, and then shows at the top level. An agent in lasso that calls create_agent is the parent by default; null starts the new one at the top level.",
             }),
           ),
+        ),
+        caller: optional(
+          S.String.annotate({
+            description:
+              "Leave it out: lasso's plugin fills it in with the calling agent's own address, the parent when parent is not given.",
+          }),
         ),
         profile: optional(
           S.NullOr(
@@ -771,19 +780,21 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async (given) => {
         // This machine by any of its names is no other machine.
         const named = machineArg(given.machine)
-        const parent = given.parent ? parentAgent(given.parent) : undefined
-        const parentMachine = parent ? machineOfAddress(parent.address) : null
-        if (
-          parent &&
-          given.machine !== undefined &&
-          given.machine !== null &&
-          named !== parentMachine
-        ) {
-          throw new ActionError("a child agent runs on its parent's machine")
-        }
+        // The parent named, none for null, else the calling agent (the mod's caller),
+        // when that is a live agent in lasso: a bot or a plain shell starts one at the top.
+        const parent =
+          given.parent === null
+            ? undefined
+            : given.parent
+              ? parentAgent(given.parent)
+              : given.caller
+                ? topAgent(terminal(given.caller.trim()))
+                : undefined
+        const onDefault =
+          given.machine === undefined || given.machine === null || given.machine.trim() === ""
         const args = {
           ...given,
-          machine: parent ? parentMachine : named,
+          machine: parent && onDefault ? machineOfAddress(parent.address) : named,
           scratch: given.scratch === true || given.type === "scratch",
         }
         const prompt = (args.prompt ?? "").trim()
