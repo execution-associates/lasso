@@ -105,6 +105,24 @@ export const fields = <F extends Schema.Struct.Fields>(f: F) => Schema.Struct(f)
 /** An argument's text, required. */
 export const text = Schema.String
 
+/**
+ * An `/api/…` path as the router reads it: its segments, empty ones dropped
+ * and each percent-decoded; undefined for one that is not under /api/ or
+ * does not decode. Whatever decides by action (refusals) reads it the same way.
+ */
+export function apiSegments(pathname: string): Array<string> | undefined {
+  if (!pathname.startsWith("/api/")) return undefined
+  try {
+    return pathname
+      .slice("/api/".length)
+      .split("/")
+      .filter((part) => part !== "")
+      .map(decodeURIComponent)
+  } catch {
+    return undefined
+  }
+}
+
 /** The action a request names, and its path parameters. */
 export function matchAction(
   actions: ReadonlyArray<LassoAction>,

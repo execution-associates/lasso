@@ -11,7 +11,7 @@ import { becameAgent, inboxItems, kindLabel, lassoAnswersTrust } from "@lasso/pr
 import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
 import { AccessListener, accessListenerWant, loopback } from "./access-listener.ts"
 import { gateAccess, Health, serveHealth } from "./healthz.ts"
-import { actionTools, chatTools, type LassoAction, serveAction } from "./actions.ts"
+import { actionTools, apiSegments, chatTools, type LassoAction, serveAction } from "./actions.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
 import { AskOrphans } from "./ask-orphans.ts"
@@ -33,14 +33,16 @@ import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
 import { ModPlugin } from "./modplugin.ts"
 import { serveLlm } from "./llm/gateway.ts"
-import { TapClient } from "./tap-client.ts"
+import { TapClient, tapEnv } from "./tap-client.ts"
+import { NetworkSecretsSync } from "./network-secrets.ts"
 import { Lease } from "./lease.ts"
 import { Alerts } from "./alerts.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
-import { refusedOffLocal, serverSettingActions, toolsFor } from "./api-server-settings.ts"
+import { networkSecretActions } from "./api-network-secrets.ts"
+import { refusedRoute, serverSettingActions, toolsFor } from "./api-server-settings.ts"
 import { serverSettings, setSettings, settingsView, startSettings } from "./server-settings.ts"
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { Namer } from "./naming.ts"
@@ -282,6 +284,19 @@ const profiles = new Profiles(store)
 const gatewayUrl = `http://127.0.0.1:${port}/llm`
 /** The tap Claude Code agents go out through, its own process (`lasso tap`, tap-proxy.ts). */
 const tap = new TapClient()
+// The network secrets the tap gives allow-listed hosts (network-secrets.ts):
+// handed to it by the lasso that runs the loops, again whenever it restarts.
+const networkSecrets = new NetworkSecretsSync(store, tap)
+if (runsLoops) {
+  const syncSecrets = () =>
+    void networkSecrets.tick().catch((error: unknown) => {
+      console.log(
+        `network secrets: the tap was not handed the rules: ${error instanceof Error ? error.message : error}`,
+      )
+    })
+  syncSecrets()
+  setInterval(syncSecrets, 5000)
+}
 // Browsers for agents and bots (browsers.ts), reached at /cdp/b/<id>/<token>/.
 const browserStore = new BrowserStore(store)
 const browserTokens = new BrowserTokens(join(stateDir(), "browser-token.key"))
@@ -442,6 +457,13 @@ const bots = new Bots(store, {
   },
   environment: environmentOf,
   resolveOnce: resolveRef,
+  // A bot on this machine goes out through the tap as an agent does, so its
+  // calls to allow-listed hosts carry their network secrets.
+  tap: async (bot: BotSpec) => {
+    if (bot.machine !== null || process.env.LASSO_TAP === "0") return undefined
+    const status = await tap.status()
+    return status ? tapEnv(status) : undefined
+  },
   profileEnv: async (bot: BotSpec) => {
     const profile = bot.profile ? profiles.get(bot.profile) : undefined
     if (!profile) throw new ProfileError(`no model profile ${bot.profile}`)
@@ -786,6 +808,16 @@ const actions: ReadonlyArray<LassoAction> = [
   ...calendarActions({
     settings: () => readCalendar(store),
     save: (settings) => writeCalendar(store, settings),
+  }),
+  ...networkSecretActions({
+    db: store,
+    view: () => networkSecrets.view(),
+    tap: async () => {
+      const status = await tap.status()
+      return { up: status !== undefined, hosts: status?.hosts ?? [] }
+    },
+    // A dev server (LASSO_RUNNER=0) leaves handing them over to the lasso that runs the loops.
+    changed: () => (runsLoops ? networkSecrets.changed() : Promise.resolve()),
   }),
   ...fileActions({
     files,
@@ -1208,21 +1240,23 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
           ? serveMcp(request, mcpTools(role))
           : new Response("forbidden", { status: 403 })
       }
-      // The Access settings decide who reaches lasso: changed only on the local listener.
-      if (refusedOffLocal(role, url.pathname)) {
-        return json({ error: "the Access settings change only from this machine" }, 403)
+      // The Access settings decide who reaches lasso, and the network secrets which
+      // host receives a secret: changed only on the local listener, decided on
+      // the action the path reaches, however it is spelled.
+      const offLocal = refusedRoute(role, request.method, url.pathname, actions)
+      if (offLocal) {
+        return json(
+          {
+            error: offLocal.includes("network_secret")
+              ? "the network secrets change only from this machine"
+              : "the Access settings change only from this machine",
+          },
+          403,
+        )
       }
       if (url.pathname.startsWith("/api/")) {
-        const segments = url.pathname
-          .slice("/api/".length)
-          .split("/")
-          .filter((part) => part !== "")
-        let decoded: Array<string>
-        try {
-          decoded = segments.map(decodeURIComponent)
-        } catch {
-          return json({ error: "not found" }, 404)
-        }
+        const decoded = apiSegments(url.pathname)
+        if (!decoded) return json({ error: "not found" }, 404)
         const served = await serveAction(request, url, decoded, actions)
         return served ?? json({ error: "not found" }, 404)
       }

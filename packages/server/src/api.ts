@@ -4,7 +4,7 @@
 // (`actions.ts`). The tools agents had before (list_agents, create_agent,
 // send_agent, read_agent, wait_agent, list_projects) keep their names and
 // arguments.
-import type { TapReader } from "./tap-client.ts"
+import { type TapReader, tapEnv } from "./tap-client.ts"
 import type { Database } from "bun:sqlite"
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
@@ -416,7 +416,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
 
   /**
    * Claude Code on this machine goes out through lasso's tap (tap-proxy.ts),
-   * so its Chat streams, while the tap is up: a session started while it is
+   * so its Chat streams and its calls to allow-listed hosts carry their
+   * network secrets, while the tap is up: a session started while it is
    * down goes out directly, as it always did. Its base URL stays Anthropic's
    * (Remote Control needs that). Not one on a profile's endpoint, nor one on
    * another machine, which does not reach this one's loopback.
@@ -431,15 +432,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     if (process.env.LASSO_TAP === "0") return
     const tap = await deps.tap.status()
     if (!tap) return
-    // Lasso's own listeners and anything else on loopback are reached directly.
-    const direct = "localhost,127.0.0.1,::1"
-    Object.assign(env, {
-      HTTPS_PROXY: tap.proxy,
-      https_proxy: tap.proxy,
-      NO_PROXY: direct,
-      no_proxy: direct,
-      NODE_EXTRA_CA_CERTS: tap.ca,
-    })
+    Object.assign(env, tapEnv(tap))
     labels["lasso.tap"] = "1"
   }
 

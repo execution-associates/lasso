@@ -264,6 +264,41 @@ export const loadNextMeeting = () =>
       Schema.decodeUnknownSync(Schema.Struct({ meeting: Schema.NullOr(Meeting) }))(body).meeting,
   )("GET", "/api/calendar/next")
 
+// --------------------------------------------------------- network secrets
+
+/** A network secret: the header the tap sets on requests to its host. Its secret never comes. */
+export const NetworkRule = Schema.Struct({
+  id: Schema.String,
+  host: Schema.String,
+  header: Schema.String,
+  template: Schema.String,
+  secretSet: Schema.Boolean,
+  /** Why lasso could not read its secret when it last tried. */
+  problem: Schema.optionalKey(Schema.String),
+})
+export type NetworkRule = typeof NetworkRule.Type
+export const NetworkSecrets = Schema.Struct({
+  rules: Schema.Array(NetworkRule),
+  tap: Schema.Struct({ up: Schema.Boolean, hosts: Schema.Array(Schema.String) }),
+})
+export type NetworkSecrets = typeof NetworkSecrets.Type
+const decodeNetworkSecrets = Schema.decodeUnknownSync(NetworkSecrets)
+
+/** `GET /api/network-secrets` (get_network_secrets). */
+export const loadNetworkSecrets = () => send(decodeNetworkSecrets)("GET", "/api/network-secrets")
+
+/** `PUT /api/network-secrets` (set_network_secret): a new rule, its secret typed or a reference. */
+export const addNetworkSecret = (rule: {
+  readonly host: string
+  readonly header: string
+  readonly template: string
+  readonly secret: string
+}) => send(decodeNetworkSecrets)("PUT", "/api/network-secrets", rule)
+
+/** `DELETE /api/network-secrets/:id` (remove_network_secret). */
+export const removeNetworkSecret = (id: string) =>
+  send(decodeNetworkSecrets)("DELETE", `/api/network-secrets/${segment(id)}`)
+
 // ---------------------------------------------------------------- server
 
 /** One of lasso's own settings, as `get_server_settings` shows it: a secret's value never comes. */

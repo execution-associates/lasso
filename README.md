@@ -143,21 +143,30 @@ Chat show it as it is written. It is the same binary, run as its own process
 (`lasso-tap.service` when lasso runs as a service).
 
 - **What it is:** a proxy on `127.0.0.1:8380` (`LASSO_TAP_PORT`). A Claude
-  Code agent lasso starts or resumes while the tap runs gets `HTTPS_PROXY`
-  pointed at it, so the agent's traffic goes through the tap.
-- **What it reads:** only `api.anthropic.com`. For that one host it presents
-  a certificate from lasso's own certificate authority, which may sign for
-  that name and no other. It is kept in `~/.lasso/state/tap`, and only the
-  agents lasso starts are told to trust it (`NODE_EXTRA_CA_CERTS`). Every
-  other host is passed through encrypted and unread.
+  Code agent or bot lasso starts or resumes on this machine while the tap runs
+  gets `HTTPS_PROXY` pointed at it, so its traffic goes through the tap.
+- **What it reads:** `api.anthropic.com`, and the hosts you allow-list for
+  network secrets (below). For each it presents a certificate from an
+  authority of lasso's own, which may sign for that one name and no other. They
+  are kept in `~/.lasso/state/tap`, and only the agents and bots lasso starts
+  are told to trust them (`NODE_EXTRA_CA_CERTS`). Every other host is passed
+  through encrypted and unread.
+- **Network secrets:** in Settings › Server › Network secrets, name a host,
+  the header that carries its API key and the key (or an `op://` or `env:`
+  reference). The tap adds the header to every request an agent or bot sends
+  to that host, so they call the API without the key ever being in their
+  environment or transcript. A session started before the host was added
+  needs a restart to trust it. These change only from this machine's own
+  lasso. [docs/development.md](docs/development.md#network-secrets) says which
+  clients it covers and its limits.
 - **What it keeps:** the streamed reply of each session's main thread, plus
   the model, effort and context window its latest turn asked for, which the
   Chat shows under its composer. Nothing else of a request is kept.
 - **What it leaves alone:** Claude Code still talks to Anthropic's own
   address, so Remote Control and your login work as before.
 - **Turning it off:** stop the tap, or set `LASSO_TAP=0` in lasso's
-  environment. Agents started then go out directly. An agent already running
-  picks up the change when it is next started or resumed.
+  environment. Agents and bots started then go out directly. One already
+  running picks up the change when it is next started or resumed.
 
 Because every process an agent runs (its shell commands, its MCP servers)
 goes out through the tap, restarting or redeploying lasso never touches it.

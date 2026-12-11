@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { refusedOffLocal, serverSettingActions, toolsFor } from "../src/api-server-settings.ts"
+import { refusedRoute, serverSettingActions, toolsFor } from "../src/api-server-settings.ts"
 import { setSettings, settingValue, settingsView, startSettings } from "../src/server-settings.ts"
 import { openStore } from "../src/store.ts"
 
@@ -112,13 +112,31 @@ describe("who may change them", () => {
   })
 
   test("only the local listener reaches it, as a route or a tool", () => {
-    expect(refusedOffLocal("local", "/api/server-settings/access")).toBe(false)
-    expect(refusedOffLocal("access", "/api/server-settings/access")).toBe(true)
-    expect(refusedOffLocal("access", "/api/server-settings/access/")).toBe(true)
-    expect(refusedOffLocal("bots", "/api/server-settings/access")).toBe(true)
-    expect(refusedOffLocal("access", "/api/server-settings")).toBe(false)
-    expect(refusedOffLocal("access", "/api/server-settings/access/connect")).toBe(true)
-    expect(refusedOffLocal("local", "/api/server-settings/access/connect")).toBe(false)
+    const actions = serverSettingActions({
+      view: () => ({}),
+      set: () => [],
+      connect: async () => ({}),
+    })
+    const refused = (role: "local" | "access" | "bots", method: string, path: string) =>
+      refusedRoute(role, method, path, actions)
+    expect(refused("local", "PUT", "/api/server-settings/access")).toBeUndefined()
+    // However the path is spelled, the router's action is what is refused.
+    for (const path of [
+      "/api/server-settings/access",
+      "/api/server-settings/access/",
+      "/api//server-settings//access",
+      "/api/server%2Dsettings/access",
+      "/api/server-settings/%61ccess",
+    ]) {
+      expect(refused("access", "PUT", path)).toBe("set_access_settings")
+      expect(refused("bots", "PUT", path)).toBe("set_access_settings")
+    }
+    expect(refused("access", "PUT", "/api/server-settings")).toBeUndefined()
+    expect(refused("access", "GET", "/api/server-settings")).toBeUndefined()
+    expect(refused("access", "POST", "/api//server%2Dsettings/access/connect")).toBe(
+      "connect_access",
+    )
+    expect(refused("local", "POST", "/api/server-settings/access/connect")).toBeUndefined()
     const tools = [
       { name: "set_access_settings" },
       { name: "connect_access" },

@@ -164,13 +164,17 @@ a door on lasso's server so its token never reaches a browser.
     agent's Chat streams its reply as it is written (its transcript has a
     message only once it is whole). `lasso tap` is its own process under
     `lasso-tap.service`: a proxy on `127.0.0.1:8380` (`LASSO_TAP_PORT`) that
-    decrypts CONNECTs to `api.anthropic.com` only, with a certificate from
+    decrypts CONNECTs to `api.anthropic.com`, with a certificate from
     lasso's own authority (name-constrained to that host; kept in
-    `LASSO_STATE_DIR/tap`), and tunnels every other host unread. A Claude
+    `LASSO_STATE_DIR/tap`), and to the hosts allow-listed for network secrets
+    (Network secrets, below), and tunnels every other host unread. A Claude
     Code agent started or resumed on this machine while the tap answers on
-    `tap.sock` gets `HTTPS_PROXY`, `NO_PROXY` (loopback) and
-    `NODE_EXTRA_CA_CERTS`, and the label `lasso.tap`; its base URL stays
-    Anthropic's, which Remote Control needs. The tap keeps each session's
+    `tap.sock`, and a bot started on this machine, gets `HTTPS_PROXY`,
+    `NO_PROXY` (loopback) and `NODE_EXTRA_CA_CERTS` (`tap-client.ts`
+    `tapEnv`), and the label `lasso.tap`; its base URL stays Anthropic's,
+    which Remote Control needs. A bot whose profile or fnox store sets
+    `ANTHROPIC_BASE_URL`, or whose store sets one of the tap's variables
+    (which `fnox exec` would put over lasso's), goes out directly. The tap keeps each session's
     main thread (`x-claude-code-request-class: main`) as stream events,
     which `read_sdk_stream` serves, with the model, effort
     (`output_config.effort`) and context window (a `context-1m` beta) its
@@ -183,6 +187,8 @@ a door on lasso's server so its token never reaches a browser.
   - `server-settings.ts`, `api-server-settings.ts`: lasso's own settings in
     `lasso.db`, Settings › Server, and how they come in from the environment
     (Settings, below).
+  - `network-secrets.ts`, `api-network-secrets.ts`, `tap-inject.ts`:
+    network secrets (Network secrets, below).
   - `secrets.ts`: lasso's own secrets: one typed into Settings is kept in
     `lasso.db`'s `secrets` table, read only where it is used and never served;
     a reference (`op://…`, `env:NAME`) is resolved when it is used.
@@ -442,6 +448,77 @@ are never changed.
 | `LASSO_NAMING_CLAUDE_MODEL`              | Agents        | at once | the Claude Code model that names agents when no naming endpoint is set (default `haiku`)                                              |
 | `LASSO_ADMIN_PERSON`                     | Agents        | restart | the chat person the administrator is, by id or name, when several people own bots                                                     |
 
+### Network secrets
+
+An agent or bot calls a third-party API without the key reaching its model,
+its environment or its transcript: the tap adds the key to each request on its
+way out. Settings › Server › Network secrets (`get_network_secrets`,
+`set_network_secret`, `remove_network_secret`; `/api/network-secrets`) keeps
+the rules. A rule is one exact host name (no wildcard, address, port or
+`api.anthropic.com`), a header (`Authorization`, `x-api-key`; never one of the
+connection's own) and its value with `{secret}` where the key goes (`Bearer
+{secret}`). The host, header and value are kept in `kv` (`network_secrets`);
+the key is kept in the `secrets` table (`network-secret:<id>`), typed or a
+reference, and never served: the rules show only whether one is saved, and
+why it could not be read when lasso last tried. A rule decides which host
+receives a secret, so, like the Access settings, a change is the local
+listener's alone: refused through Access and the bots listener, and never a
+tool behind Access.
+
+The lasso that runs the loops reads each key (`resolveRef`) and hands the
+rules, values and all, to the tap over `tap.sock` (`PUT /rules`), where they
+live in memory only (`NetworkSecretsSync`). It checks the tap every 5 s and
+hands them over whenever the tap's generation is not its own: when the tap
+restarted, and when what it holds changed: a rule changed (in this lasso or a
+dev server on the same database), or a key read again every hour, so a
+reference follows its secret, came out different. A key that cannot be read
+on that hourly read keeps the value read before, for the rule as it was, and
+is tried again every 30 s until it reads. One that has never been read still
+has its host decrypted, and the tap answers its requests with a 502 saying why
+rather than sending them without it. A rule given another host needs its key
+again, so a key never follows a rule to a host it was not given for. A change
+is decided on the action the router matches (`refusedRoute`), so no spelling
+of its path gets one past the local listener.
+
+For an allow-listed host, a CONNECT to port 443 is decrypted with a
+certificate from that host's own authority (`LASSO_STATE_DIR/tap/hosts/<host>`,
+name-constrained to permit the host and exclude every name under it). Each
+request goes on to `https://<host>` and nowhere else, whatever its `Host`
+header says: the client's own value of the rule's header is dropped, then the
+rule's is set (`tap-inject.ts`). Redirects come back to the client as they
+are. When the last rule for a host goes, so do its authority and key, and its
+CONNECTs are tunnels again. A set of rules the tap cannot take (an authority
+it cannot make) leaves it as it was. Agents and bots trust `LASSO_STATE_DIR/tap/trust.pem`
+(`NODE_EXTRA_CA_CERTS`): `api.anthropic.com`'s authority and each listed
+host's, rewritten as hosts come and go at the same path. While a host is
+listed they also get `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and
+`CURL_CA_BUNDLE` pointing at `system-trust.pem`, the system's authorities
+(`/etc/ssl/certs/ca-certificates.crt` or the like) followed by lasso's, made
+again at each tap start and each change, since those variables replace the
+system's file rather than add to it. Once made it is never removed, so the
+sessions that name it keep the system's authorities after the last host goes.
+
+What it covers and what it does not:
+
+- A session trusts the authorities it was started with. One started before a
+  host was added fails TLS to that host until it is restarted or resumed; a
+  bot, until it restarts (`restart_bot`). `api.anthropic.com`'s authority never
+  changes, so the Chat and Remote Control are untouched by a rule.
+- Only clients that use the proxy and trust those files get the key: Claude
+  Code and Bun's `fetch`, curl, Python's `requests` and `httpx`, Go. Node's own
+  `fetch` and `https` ignore `HTTPS_PROXY` unless the program sets up a proxy
+  agent (or Node runs with `NODE_USE_ENV_PROXY=1`); git uses its own
+  authorities (`GIT_SSL_CAINFO`). A client that goes direct reaches the host
+  without the key. Only HTTP/1.1 requests are passed on: no WebSocket upgrade.
+- An agent or bot can use a key on its host, and the host's answer may echo
+  it (an echo service will). Agents run as the person's own user, so one that
+  sets out to can still read `lasso.db` or the `op` CLI itself; network secrets
+  keep keys out of the model's context and the session's environment, they are
+  not a sandbox. Anything that reaches `127.0.0.1:8380` can send requests to a
+  listed host with its key.
+- An agent or bot on another machine, on a profile with `ANTHROPIC_BASE_URL`,
+  or started with `LASSO_TAP=0`, goes out directly and gets no key.
+
 ### In the environment
 
 | variable              |                                                                                                                                                                                                                 |
@@ -456,7 +533,7 @@ are never changed.
 | `LASSO_MODELS_FILE`   | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                                                                                |
 | `LASSO_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                                                                                |
 | `LASSO_RELAY`         | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                                                                                      |
-| `LASSO_TAP`           | `0`: Claude Code agents start without the tap, even while it runs (their Chats then show each reply once it is whole)                                                                                           |
+| `LASSO_TAP`           | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                               |
 | `LASSO_TAP_PORT`      | `lasso tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                           |
 | `LASSO_RUNNER`        | `0` for a lasso beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                   |
 | `LASSO_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                                  |
