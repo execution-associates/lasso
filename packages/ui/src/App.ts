@@ -3269,12 +3269,18 @@ export const App = Html.component({
       case "PickedPaneTab": {
         if (message.tab === null) return $.set(withPane(model, message.page, { phone: "agent" }))
         const change = { selected: message.tab }
-        return $.set(
+        const picked = $.set(
           withPane(model, message.page, {
             ...change,
             ...(model.narrow ? { phone: "side" as const } : {}),
           }),
         ).run(savePane(message.page, change))
+        // A terminal's tab takes the keys, as its rail row does (OpenedChild): the
+        // click leaves them on the tab's button, or in Safari wherever they were.
+        const address = addressOf(message.tab)
+        return address === null || model.narrow
+          ? picked
+          : picked.run(FocusLanding.make({ key: message.page, pane: address }))
       }
       case "ClosedPaneTab": {
         const address = addressOf(message.tab)
