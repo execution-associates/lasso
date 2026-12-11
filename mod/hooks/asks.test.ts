@@ -119,7 +119,9 @@ test("a blocked call's ask: the same call keeps one key, another call gets its o
 
 test("an inbox line's ask and choice, and what the agent is told", () => {
   expect(
-    inboxAnswers("[lasso inbox] aask_Ab-1 answered allow Allow it\n[lasso inbox] aask_x2 dismissed"),
+    inboxAnswers(
+      "[lasso inbox] aask_Ab-1 answered allow Allow it\n[lasso inbox] aask_x2 dismissed",
+    ),
   ).toEqual([
     { id: "aask_Ab-1", choice: "allow" },
     { id: "aask_x2", choice: "dismissed" },

@@ -313,7 +313,7 @@ export function blockedAnswer(call: string, choice: string): string {
 
 /** The ask id and choice of each `[lasso inbox]` line in a prompt. */
 export function inboxAnswers(text: string): Array<{ id: string; choice: string }> {
-  return [...text.matchAll(/\[lasso inbox\] (aask_[A-Za-z0-9_-]+) (answered (\S+)|dismissed|expired)/g)].map(
-    (m) => ({ id: m[1]!, choice: m[3] ?? m[2]! }),
-  )
+  return [
+    ...text.matchAll(/\[lasso inbox\] (aask_[A-Za-z0-9_-]+) (answered (\S+)|dismissed|expired)/g),
+  ].map((m) => ({ id: m[1]!, choice: m[3] ?? m[2]! }))
 }
