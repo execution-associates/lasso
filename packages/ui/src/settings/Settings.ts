@@ -1,5 +1,5 @@
 import type { Html } from "@effect/ui/html"
-import { agents, machineOf } from "../domain/fleet.ts"
+import { machineOf, ownAgents } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { href, type SettingsSection, settingsRoute } from "../routes.ts"
@@ -49,7 +49,7 @@ const runsByMachine = (model: AppModel): Record<string, ReadonlyArray<string>> =
     const machine = machineOf(address) ?? world.core
     ;(runs[machine] ??= []).push(what)
   }
-  for (const terminal of agents(world)) put(terminal.address, terminal.name ?? terminal.title)
+  for (const terminal of ownAgents(world)) put(terminal.address, terminal.name ?? terminal.title)
   for (const bot of world.bots) {
     if (!bot.held && bot.terminal !== null) put(bot.terminal, `bot ${bot.name}`)
   }

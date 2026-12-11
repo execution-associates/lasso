@@ -107,14 +107,15 @@ import {
   endedById,
   attention,
   rowTitleOf,
-  runningAgents,
   shells,
   asksTrust,
   botState,
   childrenOf,
+  ownAgents,
   finished,
   idOf,
   parentOf,
+  workingFor,
   endLabel,
   parkable,
   archivable,
@@ -614,7 +615,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
   const asking = new Set(
     waiting(world).flatMap((one) => (one.kind === "agent" ? [one.terminal.address] : [])),
   )
-  for (const terminal of runningAgents(world)) {
+  for (const terminal of ownAgents(world).filter((one) => !isTerminal(one))) {
     if (asking.has(terminal.address)) continue
     items.push({
       id: `agent:${idOf(terminal)}`,
@@ -1381,7 +1382,8 @@ export const App = Html.component({
      */
     const newTerminal = (page: string) => {
       const parent = hostOf(world, page)
-      if (!parent || parentOf(parent) !== undefined) return $.set({ ...model, menu: null })
+      if (!parent || (parentOf(parent) !== undefined && !workingFor(parent)))
+        return $.set({ ...model, menu: null })
       return $.set({ ...model, menu: null }).run(
         StartTerminal.make({
           cwd: parent.cwd ?? "",
@@ -1994,6 +1996,7 @@ export const App = Html.component({
               (one) =>
                 one.live &&
                 parentOf(one) !== undefined &&
+                !workingFor(one) &&
                 !world.terminals.some((was) => was.live && was.address === one.address),
             )
           : []
@@ -2915,7 +2918,7 @@ export const App = Html.component({
             ? undefined
             : world.terminals.find((one) => one.address === message.terminal)
         // Its agent: the terminal itself, or the agent a split's pane belongs to.
-        const parent = from === undefined ? undefined : parentOf(from)
+        const parent = from === undefined || workingFor(from) ? undefined : parentOf(from)
         const owner =
           message.terminal === null
             ? here
