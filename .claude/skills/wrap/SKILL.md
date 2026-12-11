@@ -1,6 +1,6 @@
 ---
 name: wrap
-description: 'Wrap up a finished feature in a lasso checkout: take the wrap lock, merge main into the branch, bump the version, verify, merge to main, tag, wait for the GitHub Release, deploy it on this host, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
+description: 'Wrap up a finished feature in a lasso checkout: take the wrap lock, merge main into the branch, bump the version, review the diff with fresh context, verify, merge to main, tag, wait for the GitHub Release, deploy it on this host, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
 ---
 
 # wrap: land a finished feature, release it, deploy it, close out
@@ -21,7 +21,7 @@ Run this from inside a lasso agent whose checkout's branch holds a finished feat
    mkdir "$LOCK" 2>/dev/null && printf 'terminal=%s\nbranch=%s\nstarted=%s\n' "$HC_TERMINAL_ID" "$feature" "$(date +%s)" >"$LOCK/owner" || cat "$LOCK/owner"
    ```
 
-   If another agent holds it: message it (`ListAgents`, `SendMessage`), wait for the directory to go away in a background `until [ ! -d "$LOCK" ]; do sleep 20; done`, then retry. Remove a lock only when its holder's terminal no longer exists (`list_agents`). Release it at the end, or as soon as you stop before step 3.
+   If another agent holds it: message it (`ListAgents`, `SendMessage`), wait for the directory to go away in a background `until [ ! -d "$LOCK" ]; do sleep 20; done`, then retry. Remove a lock only when its holder's terminal no longer exists (`list_agents`). Release it at the end, or as soon as you stop before step 4.
 
 ## 1. Merge main in and bump
 
@@ -32,15 +32,23 @@ git merge origin/main
 
 Resolve conflicts here. Compute the next version from `package.json` and `$ARGUMENTS`. Write it into `package.json`, and add `docs/releases/v<version>.md` when the release needs notes of its own (a major always does). Commit `chore: release v<version>` on the feature branch.
 
-## 2. Verify
+## 2. Review with fresh eyes
+
+The session that wrote the change is the worst one to judge it, so a reviewer that never saw the work reads `git diff origin/main...HEAD`. How much review depends on what the diff touches:
+
+- **Docs, copy, release notes, comments only:** no review; go on to verify.
+- **Ordinary changes:** one fresh-context review. Run the `code-review` skill at `medium` on the branch, or start a subagent that gets only the diff and this repo's CLAUDE.md, never this conversation's reasoning. Fix what it confirms, commit, and note what you dismissed and why.
+- **Risky changes:** auth, the Access or bots listeners, secrets, the file or terminal routes, `lasso.db` migrations, `deploy.sh` or `install.sh`. Review at `high`, fix, then ask the person (`ask_user`) with the findings before step 4. Do not merge until they answer.
+
+## 3. Verify
 
 ```bash
 mise run verify
 ```
 
-It runs every check and test at once and prints the output of the ones that fail. If one fails, fix it here, commit, and run it again. Never on main. It ends with `verified: tree <hash>` when it passed with nothing uncommitted: that is what lets step 5 build without running them a second time, so the bump is committed before this step and nothing is committed after it.
+It runs every check and test at once and prints the output of the ones that fail. If one fails, fix it here, commit, and run it again. Never on main. It ends with `verified: tree <hash>` when it passed with nothing uncommitted: that is what lets step 6 build without running them a second time, so the bump is committed before this step and nothing is committed after it.
 
-## 3. Merge to main and tag
+## 4. Merge to main and tag
 
 ```bash
 cd "$MAIN"
@@ -49,7 +57,7 @@ git push origin main                                            # a no-op where 
 git tag "v<version>" && git push origin "v<version>"
 ```
 
-## 4. Wait for the release
+## 5. Wait for the release
 
 ```bash
 gh run list --repo execution-associates/lasso --workflow release.yml -L 1
@@ -59,9 +67,9 @@ gh release view "v<version>" --repo execution-associates/lasso --json assets -q 
 
 A failed run means fixing forward: a fix on main, a new patch version and tag. Never move a published tag.
 
-## 5. Deploy
+## 6. Deploy
 
-From this checkout, now equal to main: `scripts/deploy.sh`. It says `this tree is verified` and builds in this checkout's own sandbox without running step 2's checks again (it runs them itself when the tree is not the one step 2 passed), and waits its turn when another deploy is installing. Confirm `systemctl show lasso -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` from `/etc/lasso.env`) answers `ok`.
+From this checkout, now equal to main: `scripts/deploy.sh`. It says `this tree is verified` and builds in this checkout's own sandbox without running step 3's checks again (it runs them itself when the tree is not the one step 3 passed), and waits its turn when another deploy is installing. Confirm `systemctl show lasso -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` from `/etc/lasso.env`) answers `ok`.
 
 **On omp**, the script installs everything and then fails at its `sudo systemctl restart lasso` with `The "no new privileges" flag is set`. omp's bash tool puts a seccomp filter (which sets no-new-privileges) on the commands it starts, and the script's `sudo` inherits it. omp leaves the filter off a setuid program it starts itself, so run the restart as its own command, `sudo` first:
 
@@ -71,6 +79,6 @@ sudo -n systemctl restart lasso
 
 Then confirm as above.
 
-## 6. Release the lock and close
+## 7. Release the lock and close
 
 Release the lock and tell anyone queued on it. Report the version, the release URL and the deploy time. Then delete yourself (`delete_self`), always: a wrap ends the agent. Stay open only when the person said to, in this conversation or a standing instruction.
