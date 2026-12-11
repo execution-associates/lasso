@@ -82,6 +82,12 @@ export interface Core {
    * its .mcp.json, and answered as environment for its session.
    */
   readonly browsers?: (spec: BotSpec) => Promise<Record<string, string>>
+  /**
+   * The environment that sends the bot's session through lasso's tap
+   * (tap-client.ts `tapEnv`), or undefined when it goes out directly: the tap
+   * is down or turned off, or the bot runs on another machine.
+   */
+  readonly tap?: (spec: BotSpec) => Promise<Record<string, string> | undefined>
 }
 
 const nameRule = /^[a-z0-9][a-z0-9-]{0,30}$/
@@ -492,11 +498,16 @@ export class Bots {
     const browserEnv = await this.core.browsers?.(spec).catch(() => ({}))
     // On a model profile, its environment; on none, nothing: plain claude.
     const profileEnv = spec.profile && this.core.profileEnv ? await this.core.profileEnv(spec) : {}
+    let stored: Set<string> | undefined
+    const storeNames = async () =>
+      (stored ??= new Set(
+        store ? (await this.core.environment(spec)?.list())?.map((one) => one.name) : [],
+      ))
     // `fnox exec` sets the store's values over the terminal's, so a store
     // naming a variable the profile sets would quietly send the session to
     // another endpoint or model. The launch fails instead, naming them.
     if (store && Object.keys(profileEnv).length > 0) {
-      const names = new Set((await this.core.environment(spec)?.list())?.map((one) => one.name))
+      const names = await storeNames()
       const clash = Object.keys(profileEnv).filter((name) => names.has(name))
       if (clash.length > 0) {
         throw new BotError(
@@ -505,11 +516,23 @@ export class Bots {
         )
       }
     }
+    // Through the tap, as an agent goes, unless it goes to another endpoint
+    // (its profile's or its store's ANTHROPIC_BASE_URL) or its store sets a
+    // variable of the tap's own, which fnox exec would put over it: a proxy or
+    // authorities of its own choosing win, and it goes out directly.
+    const tapped = await this.core.tap?.(spec).catch(() => undefined)
+    let viaTap = false
+    if (tapped !== undefined && profileEnv.ANTHROPIC_BASE_URL === undefined) {
+      const names = await storeNames()
+      viaTap = ![...Object.keys(tapped), "ANTHROPIC_BASE_URL"].some((name) => names.has(name))
+    }
+    if (viaTap) (params.labels as Record<string, string>)["lasso.tap"] = "1"
     // LASSO_SESSION: the lasso mod acts only in a session lasso started (or on lasso's host).
     const env: Record<string, string> = {
       LASSO_SESSION: "1",
       ...store?.env,
       ...browserEnv,
+      ...(viaTap && tapped ? tapped : {}),
       ...profileEnv,
     }
     params.env = env

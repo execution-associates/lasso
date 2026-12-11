@@ -1,8 +1,44 @@
 // lasso's side of the tap (tap-proxy.ts): whether it is up, for an agent's
-// launch, and a session's live events, for its Chat. Read on the tap's socket
-// in lasso's state folder.
+// or bot's launch, a session's live events, for its Chat, and the network
+// secrets' rules, handed to it. Over the tap's socket in lasso's state folder.
 import type { LiveRead } from "./tap.ts"
+import type { TapRule } from "./tap-inject.ts"
 import { type TapStatus, tapSocket } from "./tap-proxy.ts"
+
+/**
+ * What a session going out through the tap starts with: the proxy, loopback
+ * reached directly, and lasso's authorities to trust. NODE_EXTRA_CA_CERTS adds
+ * them to Node's (Claude Code, its MCP servers). While a host is allow-listed
+ * for a network secret, the clients whose one file replaces the system's
+ * (curl, Python's requests and ssl, Go) are pointed at the system's
+ * authorities with lasso's.
+ */
+export function tapEnv(tap: TapStatus): Record<string, string> {
+  // Lasso's own listeners and anything else on loopback are reached directly.
+  const direct = "localhost,127.0.0.1,::1"
+  return {
+    HTTPS_PROXY: tap.proxy,
+    https_proxy: tap.proxy,
+    NO_PROXY: direct,
+    no_proxy: direct,
+    NODE_EXTRA_CA_CERTS: tap.ca,
+    ...(tap.bundle
+      ? { SSL_CERT_FILE: tap.bundle, REQUESTS_CA_BUNDLE: tap.bundle, CURL_CA_BUNDLE: tap.bundle }
+      : {}),
+  }
+}
+
+/** Every variable tapEnv may set, so a launch can tell whether another setting would win over it. */
+export const tapEnvNames: ReadonlyArray<string> = [
+  "HTTPS_PROXY",
+  "https_proxy",
+  "NO_PROXY",
+  "no_proxy",
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE",
+  "REQUESTS_CA_BUNDLE",
+  "CURL_CA_BUNDLE",
+]
 
 export interface TapReader {
   /** Where agents reach the tap and the authority they trust, or undefined while it is down. */
@@ -11,7 +47,14 @@ export interface TapReader {
   read(session: string, after: number): Promise<LiveRead>
 }
 
-export class TapClient implements TapReader {
+/** The tap as the network secrets' sync drives it. */
+export interface TapRules {
+  status(): Promise<TapStatus | undefined>
+  /** Hands the tap the rules, credentials included; its status after, or undefined when it did not take them. */
+  push(generation: string, rules: ReadonlyArray<TapRule>): Promise<TapStatus | undefined>
+}
+
+export class TapClient implements TapReader, TapRules {
   constructor(private readonly socket: string = tapSocket()) {}
 
   private async get<T>(path: string): Promise<T | undefined> {
@@ -31,6 +74,21 @@ export class TapClient implements TapReader {
     return status && typeof status.proxy === "string" && typeof status.ca === "string"
       ? status
       : undefined
+  }
+
+  async push(generation: string, rules: ReadonlyArray<TapRule>): Promise<TapStatus | undefined> {
+    try {
+      const response = await fetch("http://tap/rules", {
+        unix: this.socket,
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ generation, rules }),
+        signal: AbortSignal.timeout(30_000),
+      } as RequestInit)
+      return response.ok ? ((await response.json()) as TapStatus) : undefined
+    } catch {
+      return undefined
+    }
   }
 
   async read(session: string, after: number): Promise<LiveRead> {

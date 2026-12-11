@@ -17,6 +17,7 @@ import { TestNotificationsPanel } from "./TestNotificationsPanel.ts"
 import { KeysButton } from "../shell/Rail.ts"
 import { AgentsSection } from "./AgentsSection.ts"
 import { CalendarPanel } from "./CalendarPanel.ts"
+import { NetworkSecretsPanel } from "./NetworkSecretsPanel.ts"
 import { ServerPanel } from "./ServerPanel.ts"
 
 const sections: ReadonlyArray<{ readonly id: SettingsSection; readonly label: string }> = [
@@ -93,7 +94,11 @@ const Section = (h: Html.H<AppMessage>, model: AppModel, section: SettingsSectio
     case "calendar":
       return CalendarPanel(h, { props: { now: model.now }, onEmit })
     case "server":
-      return ServerPanel(h, { props: {}, onEmit })
+      return PanelStack(
+        h,
+        ServerPanel(h, { props: {}, onEmit }),
+        NetworkSecretsPanel(h, { props: {}, onEmit }),
+      )
   }
 }
 

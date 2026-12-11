@@ -10,16 +10,34 @@
 //   lasso's own authority, which may sign for api.anthropic.com and nothing
 //   else (an X.509 name constraint). Only agents lasso starts trust it
 //   (NODE_EXTRA_CA_CERTS); its key never leaves this folder.
+// - CONNECT to a host the person allow-listed for a network secret (Settings
+//   › Server, network-secrets.ts) is decrypted too, with a certificate from
+//   that host's own authority, which may sign for that one name. Its requests
+//   go on to the host with the rule's header set to the credential lasso
+//   handed the tap (tap-inject.ts). Agents and bots trust these authorities
+//   through one file, trust.pem, which holds api.anthropic.com's and every
+//   allow-listed host's.
 // - CONNECT anywhere else is a tunnel: bytes both ways, never read.
 // - A plain http:// request (absolute-form) is passed on as it came.
 //
 // It listens on loopback only. lasso reads it on a socket in its state folder
-// (tap.sock): whether it is up, and each session's live events.
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+// (tap.sock): whether it is up, and each session's live events; and hands it
+// the network secrets' rules there, credentials included, kept in memory only.
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { join } from "node:path"
 import type { Socket } from "bun"
 import { stateDir } from "./store.ts"
 import { Tap } from "./tap.ts"
+import { anthropicHost, forwardInjected, rulesByHost, type TapRule } from "./tap-inject.ts"
 
 /** The proxy's loopback port: `LASSO_TAP_PORT`, else this. */
 export const defaultTapPort = 8380
@@ -28,13 +46,22 @@ export const tapDir = () => join(stateDir(), "tap")
 /** The socket lasso reads the tap on. */
 export const tapSocket = () => join(tapDir(), "tap.sock")
 
-/** What the tap says of itself: where agents reach it, and the authority they trust. */
+/**
+ * What the tap says of itself: where agents reach it, the authorities they
+ * trust (`ca`, for NODE_EXTRA_CA_CERTS), and, while any host is allow-listed,
+ * the system's authorities with lasso's (`bundle`, for clients that take one
+ * file in place of the system's). `hosts` are the allow-listed hosts it
+ * decrypts, and `generation` names the rules lasso last handed it.
+ */
 export interface TapStatus {
   readonly proxy: string
   readonly ca: string
+  readonly bundle?: string
+  readonly hosts?: ReadonlyArray<string>
+  readonly generation?: string | null
 }
 
-const anthropic = "api.anthropic.com"
+const anthropic = anthropicHost
 /** A leaf certificate is made again this long before it runs out. */
 const renewMs = 30 * 24 * 3600_000
 
@@ -47,11 +74,16 @@ const openssl = (args: ReadonlyArray<string>) => {
 }
 
 /**
- * lasso's authority and api.anthropic.com's certificate from it, made on the
- * first start and the leaf again before it runs out. The authority may sign
- * for api.anthropic.com only, and is no use for any other name.
+ * An authority and `host`'s certificate from it, made on the first start and
+ * the leaf again before it runs out. The authority may sign for that host
+ * only, and is no use for any other name: api.anthropic.com's (in the tap's
+ * own folder) as it always was; an allow-listed host's (in hosts/<host>) also
+ * refuses the names under it, so it is exactly that host.
  */
-export function ensureCertificates(dir: string): { ca: string; cert: string; key: string } {
+export function ensureCertificates(
+  dir: string,
+  host: string = anthropic,
+): { ca: string; cert: string; key: string } {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   chmodSync(dir, 0o700)
   const path = (name: string) => join(dir, name)
@@ -63,17 +95,19 @@ export function ensureCertificates(dir: string): { ca: string; cert: string; key
       "distinguished_name=dn",
       "prompt=no",
       "[dn]",
-      "CN=lasso tap",
+      host === anthropic ? "CN=lasso tap" : `CN=lasso tap for ${host}`,
       "[ca]",
       "basicConstraints=critical,CA:TRUE,pathlen:0",
       "keyUsage=critical,keyCertSign,cRLSign",
-      `nameConstraints=critical,permitted;DNS:${anthropic}`,
+      host === anthropic
+        ? `nameConstraints=critical,permitted;DNS:${anthropic}`
+        : `nameConstraints=critical,permitted;DNS:${host},excluded;DNS:.${host}`,
       "subjectKeyIdentifier=hash",
       "[leaf]",
       "basicConstraints=critical,CA:FALSE",
       "keyUsage=critical,digitalSignature,keyEncipherment",
       "extendedKeyUsage=serverAuth",
-      `subjectAltName=DNS:${anthropic}`,
+      `subjectAltName=DNS:${host}`,
       "",
     ].join("\n"),
   )
@@ -100,7 +134,7 @@ export function ensureCertificates(dir: string): { ca: string; cert: string; key
     openssl(
       ["req", ...ec, "-keyout", path("leaf.key"), "-out", path("leaf.csr")].concat([
         "-subj",
-        `/CN=${anthropic}`,
+        `/CN=${host}`,
       ]),
     )
     openssl([
@@ -126,6 +160,67 @@ export function ensureCertificates(dir: string): { ca: string; cert: string; key
   }
   for (const key of ["ca.key", "leaf.key"]) chmodSync(path(key), 0o600)
   return { ca: path("ca.crt"), cert: path("leaf.crt"), key: path("leaf.key") }
+}
+
+/** Where an allow-listed host's authority is kept. */
+export const hostDir = (dir: string, host: string) => join(dir, "hosts", host)
+
+/** The hosts whose authorities are kept in the tap's folder. */
+export function keptHosts(dir: string): ReadonlyArray<string> {
+  try {
+    return readdirSync(join(dir, "hosts")).filter((host) =>
+      existsSync(join(hostDir(dir, host), "ca.crt")),
+    )
+  } catch {
+    return []
+  }
+}
+
+/** The system's own authorities, where this system keeps them in one file. */
+const systemBundles = [
+  "/etc/ssl/certs/ca-certificates.crt",
+  "/etc/pki/tls/certs/ca-bundle.crt",
+  "/etc/ssl/ca-bundle.pem",
+  "/etc/ssl/cert.pem",
+]
+
+/** Writes a file whole, so a client starting meanwhile reads the old one or the new one. */
+const replace = (path: string, text: string) => {
+  writeFileSync(`${path}.new`, text, { mode: 0o644 })
+  renameSync(`${path}.new`, path)
+}
+
+/**
+ * The files agents and bots are told to trust: trust.pem, lasso's
+ * authorities (api.anthropic.com's and each allow-listed host's), and, while
+ * a host is allow-listed, system-trust.pem, the system's authorities then
+ * lasso's, for clients (curl, Python, Go) whose setting replaces the system's.
+ */
+export function writeTrust(
+  dir: string,
+  hosts: ReadonlyArray<string>,
+  system: ReadonlyArray<string> = systemBundles,
+): { ca: string; bundle?: string } {
+  const pem = (path: string) => {
+    const text = readFileSync(path, "utf8")
+    return text.endsWith("\n") ? text : `${text}\n`
+  }
+  const ours =
+    pem(join(dir, "ca.crt")) +
+    [...hosts]
+      .sort()
+      .map((host) => pem(join(hostDir(dir, host), "ca.crt")))
+      .join("")
+  const ca = join(dir, "trust.pem")
+  replace(ca, ours)
+  const bundle = join(dir, "system-trust.pem")
+  const found = system.find((path) => existsSync(path))
+  if (hosts.length === 0 || found === undefined) {
+    rmSync(bundle, { force: true })
+    return { ca }
+  }
+  replace(bundle, pem(found) + ours)
+  return { ca, bundle }
 }
 
 /** One side of a piped pair: what it could not take yet waits for its drain. */
@@ -215,6 +310,102 @@ export function routeOf(
   }
 }
 
+/**
+ * The allow-listed hosts the tap decrypts: each its own authority and a TLS
+ * server on loopback with that host's certificate, whose requests go on with
+ * the host's rules (tap-inject.ts). The rules, credentials and all, live
+ * here in memory only; lasso hands them over again whenever the tap's
+ * generation is not its own (a restart, a change in Settings).
+ */
+export class NetworkHosts {
+  private rules: ReadonlyMap<string, ReadonlyArray<TapRule>> = new Map()
+  private readonly servers = new Map<string, { server: Bun.Server<undefined>; cert: string }>()
+  generation: string | null = null
+  trust: { ca: string; bundle?: string }
+
+  constructor(
+    private readonly dir: string,
+    private readonly system?: ReadonlyArray<string>,
+    /** Where a host's requests go; a test points it elsewhere. */
+    private readonly origin?: (host: string) => string,
+  ) {
+    // Until lasso hands the rules over, the authorities kept from before are
+    // trusted and nothing is decrypted: those hosts are tunnels meanwhile.
+    this.trust = writeTrust(dir, keptHosts(dir), system)
+  }
+
+  /** The hosts decrypted now. */
+  hosts(): ReadonlyArray<string> {
+    return [...this.rules.keys()].sort()
+  }
+
+  /** The loopback port a CONNECT to `host`:443 is decrypted on, or undefined to tunnel it. */
+  portOf(host: string): number | undefined {
+    return this.servers.get(host.toLowerCase())?.server.port
+  }
+
+  /** Takes lasso's rules: a host no rule names any more loses its authority, its key with it. */
+  apply(generation: string, given: ReadonlyArray<TapRule>): void {
+    const byHost = rulesByHost(given)
+    for (const [host, held] of this.servers) {
+      if (byHost.has(host)) continue
+      held.server.stop(true)
+      this.servers.delete(host)
+    }
+    for (const host of keptHosts(this.dir)) {
+      if (!byHost.has(host)) rmSync(hostDir(this.dir, host), { recursive: true, force: true })
+    }
+    mkdirSync(join(this.dir, "hosts"), { recursive: true, mode: 0o700 })
+    for (const host of byHost.keys()) {
+      const certs = ensureCertificates(hostDir(this.dir, host), host)
+      const cert = readFileSync(certs.cert, "utf8")
+      const held = this.servers.get(host)
+      if (held?.cert === cert) continue
+      held?.server.stop(true)
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        // An API may stream its answer for as long as it likes.
+        idleTimeout: 0,
+        tls: { cert, key: readFileSync(certs.key) },
+        fetch: (request) =>
+          forwardInjected(request, host, this.rules.get(host) ?? [], this.origin?.(host)),
+      })
+      this.servers.set(host, { server, cert })
+    }
+    this.rules = byHost
+    this.generation = generation
+    this.trust = writeTrust(this.dir, [...byHost.keys()], this.system)
+  }
+
+  stop(): void {
+    for (const held of this.servers.values()) held.server.stop(true)
+    this.servers.clear()
+  }
+}
+
+/** The rules lasso hands the tap, as it hands them, or undefined when they are not that. */
+export function rulesOf(body: unknown): { generation: string; rules: Array<TapRule> } | undefined {
+  if (typeof body !== "object" || body === null) return undefined
+  const { generation, rules } = body as { generation?: unknown; rules?: unknown }
+  if (typeof generation !== "string" || generation === "" || !Array.isArray(rules)) return undefined
+  const kept: Array<TapRule> = []
+  for (const one of rules as Array<Record<string, unknown>>) {
+    if (typeof one !== "object" || one === null) return undefined
+    const { host, header, value, error } = one
+    if (typeof host !== "string" || typeof header !== "string") return undefined
+    if (value !== undefined && typeof value !== "string") return undefined
+    if (error !== undefined && typeof error !== "string") return undefined
+    kept.push({
+      host,
+      header,
+      ...(typeof value === "string" ? { value } : {}),
+      ...(typeof error === "string" ? { error } : {}),
+    })
+  }
+  return { generation, rules: kept }
+}
+
 /** The process `lasso tap` runs: until it is stopped. */
 export async function runTap(): Promise<void> {
   const dir = tapDir()
@@ -234,12 +425,33 @@ export async function runTap(): Promise<void> {
     fetch: (request) => tap.serve(request, new URL(request.url).pathname),
   })
 
-  const status: TapStatus = { proxy: `http://127.0.0.1:${port}`, ca: certs.ca }
+  // The hosts allow-listed for network secrets, once lasso hands their rules over.
+  const network = new NetworkHosts(dir)
+  const status = (): TapStatus => ({
+    proxy: `http://127.0.0.1:${port}`,
+    ca: network.trust.ca,
+    ...(network.trust.bundle ? { bundle: network.trust.bundle } : {}),
+    hosts: network.hosts(),
+    generation: network.generation,
+  })
   Bun.serve({
     unix: control,
-    fetch: (request) => {
+    fetch: async (request) => {
       const url = new URL(request.url)
-      if (url.pathname === "/healthz") return Response.json(status)
+      if (url.pathname === "/healthz") return Response.json(status())
+      // The network secrets' rules, from lasso (network-secrets.ts): never logged, never kept on disk.
+      if (url.pathname === "/rules" && request.method === "PUT") {
+        const given = rulesOf(await request.json().catch(() => undefined))
+        if (!given) return new Response("bad rules", { status: 400 })
+        try {
+          network.apply(given.generation, given.rules)
+        } catch (error) {
+          return new Response(error instanceof Error ? error.message : "could not apply", {
+            status: 500,
+          })
+        }
+        return Response.json(status())
+      }
       const live = /^\/live\/([A-Za-z0-9-]{1,64})$/.exec(url.pathname)
       if (live) {
         const after = Number(url.searchParams.get("after") ?? "0")
@@ -250,10 +462,11 @@ export async function runTap(): Promise<void> {
   })
   chmodSync(control, 0o600)
 
-  const open = (client: Socket<Client>, host: string, port: number, mitm: boolean) =>
+  /** `decrypt`: the loopback port of the TLS server that reads it; else a tunnel to host:port. */
+  const open = (client: Socket<Client>, host: string, port: number, decrypt?: number) =>
     Bun.connect<{ client: Socket<Client> }>({
-      hostname: mitm ? "127.0.0.1" : host,
-      port: mitm ? (inner.port ?? 0) : port,
+      hostname: decrypt === undefined ? host : "127.0.0.1",
+      port: decrypt ?? port,
       socket: {
         open: (socket) => {
           socket.data = { client }
@@ -295,9 +508,14 @@ export async function runTap(): Promise<void> {
         }
         client.state = "opening"
         if (after.length > 0) client.early.push(new Uint8Array(after))
-        const mitm = route.kind === "connect" && route.host === anthropic && route.port === 443
+        const tls = route.kind === "connect" && route.port === 443
+        const decrypt = !tls
+          ? undefined
+          : route.host.toLowerCase() === anthropic
+            ? (inner.port ?? 0)
+            : network.portOf(route.host)
         try {
-          const far = await open(socket, route.host, route.port, mitm)
+          const far = await open(socket, route.host, route.port, decrypt)
           client.peer = new Side(far as Socket<unknown>)
           if (route.kind === "connect")
             client.self?.write(

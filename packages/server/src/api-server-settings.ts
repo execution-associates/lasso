@@ -5,6 +5,11 @@
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { AccessError } from "./cloudflare.ts"
+import {
+  networkSecretsPath,
+  removeNetworkSecretTool,
+  setNetworkSecretTool,
+} from "./api-network-secrets.ts"
 import { SettingError, serverSettings } from "./server-settings.ts"
 
 const S = Schema
@@ -25,18 +30,30 @@ export const accessSettingsPath = "server-settings/access"
 export const accessSettingsTool = "set_access_settings"
 export const connectAccessPath = `${accessSettingsPath}/connect`
 export const connectAccessTool = "connect_access"
-const localOnlyTools = new Set([accessSettingsTool, connectAccessTool])
+// The network secrets' changes too: a rule decides which host receives a secret.
+const localOnlyTools = new Set([
+  accessSettingsTool,
+  connectAccessTool,
+  setNetworkSecretTool,
+  removeNetworkSecretTool,
+])
 
-/** Whether a request on this listener is refused for touching the Access settings. */
-export const refusedOffLocal = (role: "local" | "access" | "bots", pathname: string): boolean => {
+/** Whether a request on this listener is refused for touching the Access settings or the network secrets. */
+export const refusedOffLocal = (
+  role: "local" | "access" | "bots",
+  pathname: string,
+  method = "GET",
+): boolean => {
+  if (role === "local") return false
   const path = pathname.replace(/\/+$/, "")
+  if (path === `/api/${accessSettingsPath}` || path === `/api/${connectAccessPath}`) return true
+  const secrets = `/api/${networkSecretsPath}`
   return (
-    role !== "local" &&
-    (path === `/api/${accessSettingsPath}` || path === `/api/${connectAccessPath}`)
+    (path === secrets || path.startsWith(`${secrets}/`)) && method !== "GET" && method !== "HEAD"
   )
 }
 
-/** The tools a listener offers: behind Access, never those that change the Access settings. */
+/** The tools a listener offers: behind Access, never those that change the Access settings or the network secrets. */
 export const toolsFor = <T extends { readonly name: string }>(
   role: "local" | "access" | "bots",
   tools: ReadonlyArray<T>,
