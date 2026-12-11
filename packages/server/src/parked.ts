@@ -42,6 +42,12 @@ export function migrateParked(db: Database): void {
     db.exec("ALTER TABLE parked ADD COLUMN session TEXT")
     db.exec("ALTER TABLE parked ADD COLUMN transcript TEXT")
   }
+  if (!columns.some((one) => one.name === "address")) {
+    db.transaction(() => {
+      db.exec("ALTER TABLE parked ADD COLUMN address TEXT")
+      db.exec("ALTER TABLE parked ADD COLUMN name TEXT")
+    })()
+  }
 }
 
 interface Row {
@@ -54,6 +60,8 @@ interface Row {
   parked_ms: number
   session: string | null
   transcript: string | null
+  address: string | null
+  name: string | null
 }
 
 const view = (row: Row): Parked => ({
@@ -65,6 +73,8 @@ const view = (row: Row): Parked => ({
   summary: row.summary,
   parkedMs: row.parked_ms,
   session: row.session,
+  address: row.address,
+  name: row.name,
 })
 
 export class ParkedAgents {
@@ -85,8 +95,8 @@ export class ParkedAgents {
     const slash = terminal.address.indexOf("/")
     const row = this.db
       .query<Row, Record<string, string | number | null>>(
-        `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms, session, transcript)
-         VALUES ($title, $cwd, $machine, $labels, $summary, $now, $session, $transcript) RETURNING *`,
+        `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name)
+         VALUES ($title, $cwd, $machine, $labels, $summary, $now, $session, $transcript, $address, $name) RETURNING *`,
       )
       .get({
         title: terminal.name ?? (terminal.title !== "" ? terminal.title : "agent"),
@@ -97,8 +107,33 @@ export class ParkedAgents {
         now: this.now(),
         session: session?.id ?? null,
         transcript: session?.path ?? null,
+        address: terminal.address,
+        name: terminal.name,
       })
     return row ? view(row) : undefined
+  }
+
+  /** Terminals already looked at by `taken`, so a fleet change writes only for new ones. */
+  private readonly known = new Set<string>()
+
+  /**
+   * A terminal started after an agent was parked took its address or name: an
+   * old link with it means the newer one, so the parked agent no longer answers to it.
+   */
+  taken(terminals: ReadonlyArray<Terminal>): void {
+    for (const terminal of terminals) {
+      const key = `${terminal.address} ${terminal.createdMs}`
+      if (this.known.has(key)) continue
+      this.known.add(key)
+      const at = { address: terminal.address, created: terminal.createdMs }
+      this.db
+        .query("UPDATE parked SET address = NULL WHERE address = $address AND parked_ms < $created")
+        .run(at)
+      if (terminal.name !== null)
+        this.db
+          .query("UPDATE parked SET name = NULL WHERE name = $name AND parked_ms < $created")
+          .run({ name: terminal.name, created: terminal.createdMs })
+    }
   }
 
   /** The session a parked agent ran, to read its transcript; undefined when it was not kept. */
@@ -149,8 +184,8 @@ export class ParkedAgents {
   restore(row: Row): void {
     this.db
       .query(
-        `INSERT INTO parked (id, title, cwd, machine, labels, summary, parked_ms, session, transcript)
-         VALUES ($id, $title, $cwd, $machine, $labels, $summary, $parked_ms, $session, $transcript)`,
+        `INSERT INTO parked (id, title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name)
+         VALUES ($id, $title, $cwd, $machine, $labels, $summary, $parked_ms, $session, $transcript, $address, $name)`,
       )
       .run({ ...row })
   }

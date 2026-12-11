@@ -8,6 +8,7 @@ import {
   inboxTag,
   lassoThemeFonts,
   onlyBackgroundShells,
+  type Parked,
   type Terminal,
   themeJsonSchema,
   themeSchemaPath,
@@ -241,7 +242,7 @@ import {
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { ExitedView } from "./agent/Exited.ts"
-import { ParkedView, parkedAddress, parkedTerminal } from "./agent/Parked.ts"
+import { ParkedView, parkedAddress, parkedByAgentId, parkedTerminal } from "./agent/Parked.ts"
 import { AgentsList, BotsList } from "./shell/Lists.ts"
 import { RowMenu, type MenuItem } from "./shell/Menu.ts"
 import { Palette, type PaletteItem } from "./shell/Palette.ts"
@@ -272,6 +273,21 @@ const noticeActionClass =
 
 const go = (route: AppRoute) => Router.push(AppRoute, route).pipe(Command.asNoop)
 const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop)
+
+/**
+ * The done agent an old link on screen meant: its agent was archived, so its
+ * page is Done's, where it can be resumed. Only once a connected fleet is
+ * read, so a live terminal that answers to the link always wins.
+ */
+const archivedOnScreen = (model: AppModel): Parked | undefined => {
+  const place = placeOf(model.route)
+  const world = model.world
+  // An empty fleet from a server still reaching herdr-core says nothing about what is live.
+  if (place.kind !== "agent" || !world.fleetLoaded || !world.connected) return undefined
+  if (agentById(world, place.id) || endedById(world, place.id)) return undefined
+  if (model.awaiting !== null && model.awaiting.replaceAll("/", "~") === place.id) return undefined
+  return parkedByAgentId(world.parked, place.id)
+}
 
 /** Settings › Alerts is part of Settings › Notifications: an old link opens there. */
 const isOldAlerts = (route: AppRoute) =>
@@ -1579,6 +1595,8 @@ export const App = Html.component({
               : opened
           }
         }
+        const archived = archivedOnScreen(moved)
+        if (archived) return $.set(moved).run(replace(parkedRoute(archived.id)))
         // A done agent has no terminal: its kept session is read by its id.
         if (place.kind === "parked") {
           const address = parkedAddress(place.id)
@@ -2057,7 +2075,9 @@ export const App = Html.component({
           ? $.set(viewed).run(SaveAgentView.make({ id: idOf(onScreen), view: "terminal" }))
           : $.set(viewed)
         const step = arrived ? set.run(go(agentRoute(idOf(arrived)))) : set
-        return reread ? step.run(LoadChanges.make({ address: onScreen!.address })) : step
+        const archived = world.fleetLoaded && world.connected ? undefined : archivedOnScreen(viewed)
+        const moved = archived ? step.run(replace(parkedRoute(archived.id))) : step
+        return reread ? moved.run(LoadChanges.make({ address: onScreen!.address })) : moved
       }
       // The terminals stay as they were last known; only the link is down.
       case "LostFleet":
@@ -2116,8 +2136,11 @@ export const App = Html.component({
             botsLoaded: true,
           }),
         )
-      case "LoadedParked":
-        return $.set(withWorld({ parked: message.parked }))
+      case "LoadedParked": {
+        const next = withWorld({ parked: message.parked })
+        const archived = archivedOnScreen(next)
+        return archived ? $.set(next).run(replace(parkedRoute(archived.id))) : $.set(next)
+      }
       case "LoadedProjects":
         return $.set(withWorld({ projects: message.projects, projectsLoaded: true }))
       case "LoadedModels":

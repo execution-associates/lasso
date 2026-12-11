@@ -389,6 +389,10 @@ setInterval(() => {
   }
 }, 5000)
 const parkedAgents = new ParkedAgents(store)
+// A newer terminal at a done agent's address or name is what old links to it mean now.
+fleet.watch((current) => {
+  if (current.connected) parkedAgents.taken(current.terminals)
+})
 const seen = new Seen(store)
 
 // Each bot's own age key, for the fnox store lasso makes when it has none.
