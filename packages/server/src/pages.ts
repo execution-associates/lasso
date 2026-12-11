@@ -17,6 +17,12 @@
 // refuses. The header holds even when the page is opened on its own, outside
 // the frame. A page only shows: anything an agent needs from the person goes
 // through ask_user, never through the page.
+//
+// The tab polls the file's version to redraw it, and reads it from a header of
+// lasso's own, Lasso-Page-Version: behind Cloudflare an ETag can't carry it,
+// as the zone's Email Obfuscation turns a strong ETag weak or drops it, and a
+// tab that waited for one never loaded the page at all. no-transform asks
+// proxies to hand the agent's HTML over as it wrote it.
 import { createHash } from "node:crypto"
 import { basename, extname, isAbsolute, normalize, posix } from "node:path"
 import type { Database } from "bun:sqlite"
@@ -35,8 +41,11 @@ const pageHeaders = {
   "Content-Security-Policy":
     "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads; frame-ancestors 'self'",
   "Referrer-Policy": "no-referrer",
-  "Cache-Control": "no-cache",
+  "Cache-Control": "no-cache, no-transform",
 }
+
+/** The header the tab polls for a page's version (PageView.ts). */
+export const pageVersionHeader = "Lasso-Page-Version"
 
 /** A page's id in its pane: the same file opened again is the same tab. */
 export const pageIdOf = (host: string | null, path: string): string =>
@@ -159,7 +168,8 @@ export async function servePage(
   const file = await openBytes(call, opened.host ?? null, opened.path).catch(() => undefined)
   if (!file) return new Response("the page's file is missing", { status: 404 })
   if (file.size > pageLimit) return new Response("the page is too large", { status: 413 })
-  const headers = { ...pageHeaders, ETag: `"${file.size}-${Math.floor(file.mtime)}"` }
+  const version = `${file.size}-${Math.floor(file.mtime)}`
+  const headers = { ...pageHeaders, ETag: `"${version}"`, [pageVersionHeader]: version }
   if (request.headers.get("if-none-match") === headers.ETag) {
     return new Response(null, { status: 304, headers })
   }

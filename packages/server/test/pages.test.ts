@@ -111,6 +111,11 @@ test("an opened page is served as a sandboxed document with an ETag, and only wh
   expect(tag).not.toBe("")
   expect((await get("agent-one", id, { "if-none-match": tag })).status).toBe(304)
   expect((await get("agent-one", id, {}, "HEAD")).headers.get("etag")).toBe(tag)
+  // The tab polls lasso's own header: Cloudflare may drop the ETag of HTML.
+  const version = answer.headers.get("lasso-page-version") ?? ""
+  expect(version).not.toBe("")
+  expect(tag).toBe(`"${version}"`)
+  expect(answer.headers.get("cache-control")).toContain("no-transform")
   expect((await get("agent-one", id, {}, "POST")).status).toBe(405)
   expect((await get("agent-one", "000000000000")).status).toBe(404)
   expect((await get("someone-else", id)).status).toBe(404)

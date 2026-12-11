@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { addressFrame, heldNotice } from "./PageView.ts"
+import { addressFrame, heldNotice, pageSrc, pageVersion } from "./PageView.ts"
 
 describe("an address's frame", () => {
   it("may ask to reach a private network, so a tailnet address loads from lasso's public page", () => {
@@ -29,5 +29,22 @@ describe("an address that hasn't loaded", () => {
   it("names the other reasons where the permission isn't what holds it", () => {
     expect(heldNotice("granted")).toMatch(/refuse to be framed/)
     expect(heldNotice(undefined)).toMatch(/refuse to be framed/)
+  })
+})
+
+describe("a file's page", () => {
+  it("reads its version from lasso's header, which a proxy leaves alone", () => {
+    const headers = new Headers({ "lasso-page-version": "17645-1", etag: 'W/"other"' })
+    expect(pageVersion(headers)).toBe("17645-1")
+  })
+
+  it("falls back to the ETag, and to nothing, when there is no header", () => {
+    expect(pageVersion(new Headers({ etag: '"17645-1"' }))).toBe('"17645-1"')
+    expect(pageVersion(new Headers())).toBe("")
+  })
+
+  it("loads even without a version, and each version afresh", () => {
+    expect(pageSrc("/api/pages/t1/abc", "")).toBe("/api/pages/t1/abc")
+    expect(pageSrc("/api/pages/t1/abc", '"1-2"')).toBe("/api/pages/t1/abc?v=%221-2%22")
   })
 })
