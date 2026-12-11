@@ -183,6 +183,19 @@ export const agents = (world: Fleetish): ReadonlyArray<Terminal> =>
     (terminal) => terminal.live && !isBot(terminal) && parentOf(terminal) === undefined,
   )
 
+/**
+ * Every agent and plain terminal that is its own: the top level and the agents
+ * working for another (create_agent's parent), never a split. What needs the
+ * person, works or ended a turn, wherever the sidebar nests it.
+ */
+export const ownAgents = (world: Fleetish): ReadonlyArray<Terminal> =>
+  world.terminals.filter(
+    (terminal) =>
+      terminal.live &&
+      !isBot(terminal) &&
+      (parentOf(terminal) === undefined || workingFor(terminal)),
+  )
+
 /** The top-level terminals with an agent in them (Claude Code and the like). */
 export const runningAgents = (world: Fleetish): ReadonlyArray<Terminal> =>
   agents(world).filter((terminal) => !isTerminal(terminal))
@@ -226,7 +239,7 @@ const oldestFirst = (a: Terminal, b: Terminal) => (a.statusMs ?? 0) - (b.statusM
 
 /** Agents blocked on the person, the longest wait first. */
 export const asking = (world: Fleetish): ReadonlyArray<Terminal> =>
-  agents(world)
+  ownAgents(world)
     .filter((terminal) => attention(terminal) === "needs-you")
     .toSorted(oldestFirst)
 
@@ -235,7 +248,7 @@ export type Seen = Readonly<Record<string, number>>
 
 /** Agents that ended a turn the person has not looked at. */
 export const finished = (world: Fleetish, seen: Seen): ReadonlyArray<Terminal> =>
-  agents(world)
+  ownAgents(world)
     .filter(
       (terminal) =>
         (attention(terminal) === "done" || attention(terminal) === "error") &&
@@ -244,12 +257,12 @@ export const finished = (world: Fleetish, seen: Seen): ReadonlyArray<Terminal> =
     .toSorted(oldestFirst)
 
 export const working = (world: Fleetish): ReadonlyArray<Terminal> =>
-  agents(world).filter((terminal) => attention(terminal) === "working")
+  ownAgents(world).filter((terminal) => attention(terminal) === "working")
 
 /** The rest: agents first, then plain terminals, each in the fleet's order. */
 export const quiet = (world: Fleetish, seen: Seen): ReadonlyArray<Terminal> => {
   const busy = new Set([...asking(world), ...finished(world, seen), ...working(world)])
-  const rest = agents(world).filter((terminal) => !busy.has(terminal))
+  const rest = ownAgents(world).filter((terminal) => !busy.has(terminal))
   return [
     ...rest.filter((terminal) => !isTerminal(terminal)),
     ...rest.filter((terminal) => isTerminal(terminal)),

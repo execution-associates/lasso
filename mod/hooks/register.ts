@@ -750,16 +750,22 @@ async function onArchiveSelf($: EngineInterface) {
 const CREATE_AGENT = /^mcp__(?:[a-z0-9_-]+_)?lasso__create_agent$/
 
 /**
- * An agent in one of this lasso's terminals that starts another is its parent:
- * the call carries the agent's own address as caller, which lasso takes for
- * parent when none is named (parent: null starts one at the top). Only with a
- * lasso on this machine, where a bare terminal id names the terminal; a bot's
- * session, or a shell's, lasso starts at the top level as before.
+ * An agent in one of lasso's terminals that starts another is its parent: the
+ * call carries the agent's own terminal as caller, `<hostname>/<terminal>`, which
+ * lasso takes for parent when none is named (parent: null starts one at the
+ * top). The hostname keeps a lasso on another machine from reading the id as a
+ * terminal of its own, and one that knows no machine by it nests nothing.
+ * Only in a herdr-core terminal; a bot's session starts one at the top level.
  */
 async function onCreateAgent($: EngineInterface, e: any, next: any) {
-  if (!local || chat || "caller" in e || "parent" in e || "parent_agent" in e) return next(e)
+  if (chat || "caller" in e || "parent" in e || "parent_agent" in e) return next(e)
   const terminal = await ownTerminal($)
-  return next(terminal ? { ...e, caller: terminal } : e)
+  if (!terminal) return next(e)
+  const host = await $.process
+    .run(["hostname"])
+    .then((r) => (r.exitCode === 0 ? r.stdout.trim() : ""))
+    .catch(() => "")
+  return next({ ...e, caller: host ? `${host}/${terminal}` : terminal })
 }
 
 // open_file: show the person a file in lasso's Files tab, as lasso's own tool does.

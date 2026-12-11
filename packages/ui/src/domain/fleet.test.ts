@@ -11,6 +11,7 @@ import {
   byProject,
   childrenOf,
   nestedOf,
+  ownAgents,
   splitHostById,
   finished,
   folderName,
@@ -285,6 +286,10 @@ describe("child terminals", () => {
     expect(addresses(childrenOf(fleet, "t1"))).toEqual(["t2"])
     expect(splitHostById(fleet, "t3")?.address).toBe("t3")
     expect(splitHostById(fleet, "t2")).toBeUndefined()
+    // It counts where any agent does: Now's lists, the badge, Archive finished.
+    expect(addresses(ownAgents(fleet))).toEqual(["t1", "t3"])
+    const busyHelper = { ...busy("t3"), labels: helper.labels }
+    expect(addresses(working(world(parent, split, busyHelper)))).toEqual(["t3"])
   })
 })
 

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { mkdtemp, readFile, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { hostname, tmpdir } from "node:os"
 import { join } from "node:path"
 import { exampleTheme, type Fleet, ocaiTheme, type Terminal } from "@lasso/protocol"
 import { personActions } from "@lasso/chat-server"
@@ -689,6 +689,16 @@ test("an agent that calls create_agent is the new one's parent unless it says ot
     expect(made.error).toBeFalsy()
     expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
   }
+  // The mod names its machine: this one's hostname, or another machine herdr-core knows.
+  await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: `${hostname()}/t1` })
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1" })
+  terminals.push(terminal("macmini/t4"))
+  await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: "macmini.lan/t4" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "macmini/t4" })
+  expect(runs.at(-1)?.on).toBe("macmini")
+  // A machine it does not know is never read as one of its own terminals.
+  await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: "elsewhere/t1" })
+  expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
   // Without the mod's caller nothing changes: the top level.
   await tool("create_agent", { cwd: "/srv/x", prompt: "help" })
   expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()

@@ -14,9 +14,9 @@ import {
 } from "../domain/chat.ts"
 import { doneItems, doneKey } from "../domain/done.ts"
 import {
-  agents,
   attention,
   nestedOf,
+  ownAgents,
   isTerminal,
   starterOf,
   botState,
@@ -1097,7 +1097,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
   const botsNeed = model.world.bots.filter(
     (bot) => botState(model.world, bot) === "needs-you",
   ).length
-  const agentsNeed = agents(model.world).filter((t) => attention(t) === "needs-you").length
+  const agentsNeed = ownAgents(model.world).filter((t) => attention(t) === "needs-you").length
   const tab = (to: string, label: string, on: boolean, count: number) =>
     h.a
       .class(

@@ -202,10 +202,48 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return top
   }
 
-  /** A terminal, or the agent it is nested under; undefined unless that is a live agent. */
+  /** A terminal, or the top-level one it is nested under; undefined unless that is a live agent. */
   const topAgent = (found: Terminal | undefined): Terminal | undefined => {
-    const top = found && parentOf(found) !== undefined ? terminal(parentOf(found) ?? "") : found
-    return top?.live && terminalKind(top) === "agent" ? top : undefined
+    let top = found
+    for (let step = 0; top && parentOf(top) !== undefined && step < 8; step++) {
+      top = terminal(parentOf(top) ?? "")
+    }
+    return top?.live && terminalKind(top) === "agent" && parentOf(top) === undefined
+      ? top
+      : undefined
+  }
+
+  /**
+   * The mod's caller, `<hostname>/<terminal>` (or a bare terminal): the terminal on
+   * that machine, as herdr-core names it; undefined when no machine goes by that name.
+   */
+  const callerTerminal = (caller: string): Terminal | undefined => {
+    const clean = caller.trim()
+    const cut = clean.lastIndexOf("/")
+    const id = clean.slice(cut + 1)
+    if (!/^t[0-9a-z]+$/.test(id)) return undefined
+    const on = machineArg(cut < 0 ? "" : clean.slice(0, cut))
+    if (on === null) return terminal(id)
+    const short = on.toLowerCase().split(".")[0]
+    return fleet().terminals.find(
+      (one) =>
+        one.address.endsWith(`/${id}`) &&
+        [on.toLowerCase(), short].includes(machineOfAddress(one.address)?.toLowerCase() ?? ""),
+    )
+  }
+
+  /**
+   * A resumed agent's labels, its parent's kept only while that is the same
+   * agent: live, an agent, and started before `since` (a later one holds a
+   * reused address). Otherwise it comes back at the top level.
+   */
+  const resumedLabels = (labels: Record<string, string>, since: number) => {
+    const parent = labels["lasso.parent"]
+    if (parent === undefined || labels["lasso.kind"] !== "agent") return labels
+    const host = terminal(parent)
+    if (host?.live && terminalKind(host) === "agent" && host.createdMs <= since) return labels
+    const { "lasso.parent": _gone, ...rest } = labels
+    return rest
   }
 
   /** Sets a new terminal's name, unless it has been given a title meanwhile. */
@@ -665,7 +703,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         caller: optional(
           S.String.annotate({
             description:
-              "Leave it out: lasso's plugin fills it in with the calling agent's own address, the parent when parent is not given.",
+              "Leave it out: lasso's plugin fills it in with the calling agent's own terminal (<hostname>/<terminal>), the parent when parent is not given.",
           }),
         ),
         profile: optional(
@@ -788,7 +826,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             : given.parent
               ? parentAgent(given.parent)
               : given.caller
-                ? topAgent(terminal(given.caller.trim()))
+                ? topAgent(callerTerminal(given.caller))
                 : undefined
         const onDefault =
           given.machine === undefined || given.machine === null || given.machine.trim() === ""
@@ -1790,7 +1828,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           }
         }
         // Its browsers again, with fresh tokens: the old terminal's were its own.
-        const labels = { ...found.labels }
+        const labels = { ...resumedLabels(found.labels, found.createdMs) }
         const handed = handBrowsers(machine, labels["lasso.browser"])
         Object.assign(env, handed.env)
         if (handed.fallback !== null) labels["lasso.browser"] = handed.fallback
@@ -1843,7 +1881,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const taken = deps.parked.take(Number(id), message?.trim() || undefined)
         if (!taken) throw new ActionError("not found", 404)
         try {
-          const ran = await deps.runProgram(taken.params)
+          const labels = taken.params.labels as Record<string, string> | undefined
+          const ran = await deps.runProgram(
+            labels
+              ? { ...taken.params, labels: resumedLabels(labels, taken.parked.parkedMs) }
+              : taken.params,
+          )
           // A resume with no conversation to continue exits at once. The agent
           // must not vanish with it: if its terminal is gone within a few
           // seconds, it goes back on the parked list.

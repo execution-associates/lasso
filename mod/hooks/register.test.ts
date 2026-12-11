@@ -577,7 +577,7 @@ describe("an agent that starts another", () => {
     const w = world(on, { verdict: "allow", env: { HC_TERMINAL_ID: "t7" } })
     await start($)
     await create($)
-    expect(w.tools.at(-1)).toMatchObject({ prompt: "help", caller: "t7" })
+    expect(w.tools.at(-1)).toMatchObject({ prompt: "help", caller: "box.example.test/t7" })
   })
 
   test("a parent it names, or parent: null, goes as it is", async ($, on) => {
@@ -590,8 +590,8 @@ describe("an agent that starts another", () => {
     expect("caller" in w.tools.at(-1)).toBe(false)
   })
 
-  test("outside lasso's terminals, or with no lasso here, nothing is added", async ($, on) => {
-    const w = world(on, { verdict: "allow", lasso: false, env: { HC_TERMINAL_ID: "t7" } })
+  test("outside herdr-core's terminals nothing is added", async ($, on) => {
+    const w = world(on, { verdict: "allow" })
     await start($)
     await create($)
     expect("caller" in w.tools.at(-1)).toBe(false)

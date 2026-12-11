@@ -107,11 +107,11 @@ import {
   endedById,
   attention,
   rowTitleOf,
-  runningAgents,
   shells,
   asksTrust,
   botState,
   childrenOf,
+  ownAgents,
   finished,
   idOf,
   parentOf,
@@ -615,7 +615,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
   const asking = new Set(
     waiting(world).flatMap((one) => (one.kind === "agent" ? [one.terminal.address] : [])),
   )
-  for (const terminal of runningAgents(world)) {
+  for (const terminal of ownAgents(world).filter((one) => !isTerminal(one))) {
     if (asking.has(terminal.address)) continue
     items.push({
       id: `agent:${idOf(terminal)}`,
