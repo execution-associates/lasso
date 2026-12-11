@@ -2,9 +2,11 @@
 //
 // A file: the HTML its pane keeps (the server's pages.ts), served from lasso's
 // origin, so the frame is a sandbox without allow-same-origin, as the page's
-// own header is: it runs its script but reaches nothing of lasso's. Its ETag
-// is polled, and the frame loads again when the file changes, so an agent
-// redraws a page by rewriting the file.
+// own header is: it runs its script but reaches nothing of lasso's. Its
+// version is polled, and the frame loads again when the file changes, so an
+// agent redraws a page by rewriting the file. The version is lasso's own
+// header, not the ETag, which Cloudflare may drop; and a page whose version
+// can't be read still loads once, so a missing header never leaves it blank.
 //
 // An address (a dev server, say): the person's browser loads it from where it
 // is. It is another origin, so it keeps its own (its hot reload needs it); an
@@ -33,6 +35,14 @@ const POLL_MS = 1000
 const sandbox =
   "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
 
+/** A page's version, as its HEAD answer gives it: lasso's header, else its ETag, else "". */
+export const pageVersion = (headers: Headers): string =>
+  headers.get("lasso-page-version") ?? headers.get("etag") ?? ""
+
+/** The frame's address for a version: the version in the query, so each one is a fresh load. */
+export const pageSrc = (url: string, version: string): string =>
+  version === "" ? url : `${url}?v=${encodeURIComponent(version)}`
+
 const PageFrame = Mount.makeStream(
   "PageFrame",
   { args: { url: Schema.String } },
@@ -48,7 +58,8 @@ const PageFrame = Mount.makeStream(
         missing.hidden = true
         node.append(frame, missing)
         let url = ""
-        let shown = ""
+        // The version on show; null until the frame has loaded once.
+        let shown: string | null = null
         const check = () => {
           if (!url) return
           void fetch(url, { method: "HEAD", cache: "no-store" })
@@ -58,15 +69,15 @@ const PageFrame = Mount.makeStream(
                 missing.hidden = false
                 missing.textContent =
                   answer.status === 404 ? "The page's file is missing." : "The page can't be shown."
-                shown = ""
+                shown = null
                 return
               }
-              const tag = answer.headers.get("etag") ?? ""
+              const version = pageVersion(answer.headers)
               frame.hidden = false
               missing.hidden = true
-              if (tag === shown) return
-              shown = tag
-              frame.src = `${url}?v=${encodeURIComponent(tag)}`
+              if (version === shown) return
+              shown = version
+              frame.src = pageSrc(url, version)
             })
             .catch(() => undefined)
         }
@@ -77,7 +88,7 @@ const PageFrame = Mount.makeStream(
         yield* Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
             url = args.url
-            shown = ""
+            shown = null
             check()
           }),
         ).pipe(Effect.forkScoped)
