@@ -8,6 +8,7 @@ import type { Bot, BotSpec, Fleet, Terminal } from "@lasso/protocol"
 import { trustedLabel } from "@lasso/protocol"
 import { claudeCodeOf } from "./claude-updates.ts"
 import type { BotEnvironment } from "./fnox.ts"
+import { tapEnvNames } from "./tap-client.ts"
 
 export const botLabel = "lasso.bot"
 
@@ -523,8 +524,11 @@ export class Bots {
     const tapped = await this.core.tap?.(spec).catch(() => undefined)
     let viaTap = false
     if (tapped !== undefined && profileEnv.ANTHROPIC_BASE_URL === undefined) {
-      const names = await storeNames()
-      viaTap = ![...Object.keys(tapped), "ANTHROPIC_BASE_URL"].some((name) => names.has(name))
+      // A store that cannot be listed costs the tap, never the launch.
+      const names = await storeNames().catch(() => undefined)
+      viaTap =
+        names !== undefined &&
+        ![...tapEnvNames, "ANTHROPIC_BASE_URL"].some((name) => names.has(name))
     }
     if (viaTap) (params.labels as Record<string, string>)["lasso.tap"] = "1"
     // LASSO_SESSION: the lasso mod acts only in a session lasso started (or on lasso's host).

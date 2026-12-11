@@ -109,7 +109,8 @@ export function saveRule(db: Database, change: RuleChange): NetworkRule {
   }
   const host = (change.host ?? current?.host ?? "").trim().toLowerCase().replace(/\.$/, "")
   const header = (change.header ?? current?.header ?? "").trim()
-  const template = (change.template ?? current?.template ?? placeholder).trim() || placeholder
+  // A template left out or "" keeps the saved one; a new rule's is the secret alone.
+  const template = change.template?.trim() || current?.template || placeholder
   const why = ruleProblem({ host, header, template })
   if (why !== null) throw new NetworkSecretError(why)
   const clash = rules.find(
@@ -121,6 +122,12 @@ export function saveRule(db: Database, change: RuleChange): NetworkRule {
   if (clash) throw new NetworkSecretError(`${host} already has a rule for ${header}`)
   const secret = change.secret ?? ""
   if (!current && secret.trim() === "") throw new NetworkSecretError("secret is required")
+  // A key goes only to the host it was given for: moved to another, a rule needs its key anew.
+  if (current && current.host !== host && secret.trim() === "") {
+    throw new NetworkSecretError(
+      `a rule moved to another host needs its secret again: give secret with the new host`,
+    )
+  }
   if (/[\r\n\0]/.test(secret.trim())) throw new NetworkSecretError("secret is one line")
   const rule: NetworkRule = { id: current?.id ?? randomUUID().slice(0, 8), host, header, template }
   // Kept as typed but for the ends: a key's own spaces would be its own, a pasted newline is not.
@@ -140,50 +147,75 @@ export function removeRule(db: Database, id: string): void {
   )
 }
 
-/** The rules each with its header's value, the secret read: for the tap only. */
+/**
+ * The rules each with its header's value, the secret read: for the tap only.
+ * A secret that cannot be read now, for a rule exactly as it was when it last
+ * was (`lastGood`, by its host, header, template and saved secret), keeps the
+ * value read then, so a moment's failure of 1Password does not cut the host
+ * off; it is still named as a problem, so it is tried again soon.
+ */
 export async function resolveRules(
   db: Database,
   resolve: (reference: string) => Promise<string> = resolveRef,
-): Promise<{ rules: Array<TapRule>; problems: Map<string, string> }> {
+  lastGood: ReadonlyMap<string, TapRule> = new Map(),
+): Promise<{ rules: Array<TapRule>; problems: Map<string, string>; good: Map<string, TapRule> }> {
   const rules: Array<TapRule> = []
   const problems = new Map<string, string>()
+  const good = new Map<string, TapRule>()
   for (const rule of readRules(db)) {
+    const reference = readSecret(db, secretName(rule.id))
+    // In memory only: what this rule's value was read from.
+    const key = JSON.stringify([rule.id, rule.host, rule.header, rule.template, reference ?? ""])
     let problem: string
     try {
-      const reference = readSecret(db, secretName(rule.id))
       if (reference === undefined) throw new SecretError("no secret is saved")
-      const secret = await resolve(reference)
-      if (secret === "" || /[\r\n\0]/.test(secret.trim())) {
+      const secret = (await resolve(reference)).trim()
+      if (secret === "" || /[\r\n\0]/.test(secret)) {
         throw new SecretError("it is empty or more than one line")
       }
-      rules.push({
+      // A function, so a $ in the key is the key's own, never a replacement pattern.
+      const one = {
         host: rule.host,
         header: rule.header,
-        value: rule.template.replaceAll(placeholder, secret.trim()),
-      })
+        value: rule.template.replaceAll(placeholder, () => secret),
+      }
+      rules.push(one)
+      good.set(key, one)
       continue
     } catch (error) {
       // A reference's own message names it, never its value; anything else only that it failed.
       problem = error instanceof SecretError ? error.message : "it could not be read"
     }
+    const before = lastGood.get(key)
+    if (before) {
+      problems.set(rule.id, `${problem} (still using the key read before)`)
+      rules.push(before)
+      good.set(key, before)
+      continue
+    }
     problems.set(rule.id, problem)
     // The host is still decrypted, so its requests are answered with why, not sent without the key.
     rules.push({ host: rule.host, header: rule.header, error: problem })
   }
-  return { rules, problems }
+  return { rules, problems, good }
 }
 
 /**
  * Keeps the tap holding the rules lasso.db has. `tick` runs every few
  * seconds in the lasso that runs the loops: it reads the secrets again when
- * the rules changed (here or in another lasso on this database) or an hour
- * has passed, and hands them over when the tap's generation is not its own.
+ * the rules changed (here or in another lasso on this database), an hour has
+ * passed, or 30 s after a read failed, and hands them over when the tap's
+ * generation is not its own.
  */
 export class NetworkSecretsSync {
   private generation = ""
   private revision: string | null = null
   private resolvedAt = 0
   private rules: ReadonlyArray<TapRule> = []
+  /** The rules last given a generation, as text, to tell whether a read changed them. In memory only. */
+  private handed = ""
+  /** Each rule's value as last read, by what it was read from (resolveRules). In memory only. */
+  private good: ReadonlyMap<string, TapRule> = new Map()
   private problems: ReadonlyMap<string, string> = new Map()
   private running: Promise<void> | undefined
 
@@ -193,6 +225,8 @@ export class NetworkSecretsSync {
     private readonly resolve: (reference: string) => Promise<string> = resolveRef,
     private readonly now: () => number = Date.now,
     private readonly refreshMs = 3600_000,
+    /** 30 s, not every tick: a failing read is not cached, and every read spends 1Password's quota. */
+    private readonly retryMs = 30_000,
   ) {}
 
   /** The rules as an action answers them. */
@@ -224,13 +258,21 @@ export class NetworkSecretsSync {
 
   private async round(): Promise<void> {
     const kept = readKept(this.db).revision
-    if (kept !== this.revision || this.now() - this.resolvedAt >= this.refreshMs) {
-      const resolved = await resolveRules(this.db, this.resolve)
-      this.rules = resolved.rules
+    // While a secret could not be read, it is tried again soon; else hourly.
+    const every = this.problems.size > 0 ? this.retryMs : this.refreshMs
+    if (kept !== this.revision || this.now() - this.resolvedAt >= every) {
+      const resolved = await resolveRules(this.db, this.resolve, this.good)
+      this.good = resolved.good
       this.problems = resolved.problems
       this.revision = kept
       this.resolvedAt = this.now()
-      this.generation = randomUUID()
+      // A new generation only when what the tap is to hold changed.
+      const next = JSON.stringify(resolved.rules)
+      if (next !== this.handed || this.generation === "") {
+        this.rules = resolved.rules
+        this.handed = next
+        this.generation = randomUUID()
+      }
     }
     const status = await this.tap.status()
     if (!status || status.generation === this.generation) return

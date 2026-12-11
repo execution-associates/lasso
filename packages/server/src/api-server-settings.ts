@@ -3,13 +3,9 @@
 // only on the local listener and never offers as a tool behind Access: a
 // person who reaches lasso through Access cannot widen who else does.
 import { Schema } from "effect"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import { action, ActionError, apiSegments, type LassoAction, matchAction } from "./actions.ts"
 import { AccessError } from "./cloudflare.ts"
-import {
-  networkSecretsPath,
-  removeNetworkSecretTool,
-  setNetworkSecretTool,
-} from "./api-network-secrets.ts"
+import { removeNetworkSecretTool, setNetworkSecretTool } from "./api-network-secrets.ts"
 import { SettingError, serverSettings } from "./server-settings.ts"
 
 const S = Schema
@@ -38,19 +34,27 @@ const localOnlyTools = new Set([
   removeNetworkSecretTool,
 ])
 
-/** Whether a request on this listener is refused for touching the Access settings or the network secrets. */
-export const refusedOffLocal = (
+/** Whether this listener may not run the action: off the local listener, the local-only ones. */
+export const refusedOffLocal = (role: "local" | "access" | "bots", action: string): boolean =>
+  role !== "local" && localOnlyTools.has(action)
+
+/**
+ * The local-only action an `/api` request would reach on a listener that may
+ * not run it, or undefined. It is decided on the action the router matches,
+ * from the same decoded segments (`apiSegments`), so no spelling of its path
+ * (`//`, `%2D`, a trailing slash) gets past it.
+ */
+export function refusedRoute(
   role: "local" | "access" | "bots",
+  method: string,
   pathname: string,
-  method = "GET",
-): boolean => {
-  if (role === "local") return false
-  const path = pathname.replace(/\/+$/, "")
-  if (path === `/api/${accessSettingsPath}` || path === `/api/${connectAccessPath}`) return true
-  const secrets = `/api/${networkSecretsPath}`
-  return (
-    (path === secrets || path.startsWith(`${secrets}/`)) && method !== "GET" && method !== "HEAD"
-  )
+  actions: ReadonlyArray<LassoAction>,
+): string | undefined {
+  if (role === "local") return undefined
+  const segments = apiSegments(pathname)
+  if (!segments) return undefined
+  const found = matchAction(actions, method, segments)
+  return found && refusedOffLocal(role, found.action.name) ? found.action.name : undefined
 }
 
 /** The tools a listener offers: behind Access, never those that change the Access settings or the network secrets. */

@@ -38,12 +38,14 @@ function world() {
     }
     return {
       exists: async () => stores.has(name),
-      list: async () =>
-        [...entries()].map(([key, one]) => ({
+      list: async () => {
+        if (name === "unlisted") throw new Error("fnox could not list the store")
+        return [...entries()].map(([key, one]) => ({
           name: key,
           secret: one.secret,
           provider: one.secret ? "lasso" : "plain",
-        })),
+        }))
+      },
       set: async (key, value, secret = true) => {
         entries().set(key, { value, secret })
         return { name: key, secret, provider: secret ? "lasso" : "plain" }
@@ -527,6 +529,10 @@ test("a bot goes out directly on another endpoint, or when its store sets the ta
   const { bots, runs, stores, setTap } = world()
   setTap(tapEnvFake)
   stores.set("proxied", new Map([["HTTPS_PROXY", { value: "http://corp:3128", secret: false }]]))
+  // Not set by the tap now (no host is listed), but one it may set: its store's own wins.
+  stores.set("bundled", new Map([["SSL_CERT_FILE", { value: "/etc/corp.pem", secret: false }]]))
+  // A store fnox cannot list launches as before, without the tap.
+  stores.set("unlisted", new Map())
   stores.set(
     "elsewhere",
     new Map([["ANTHROPIC_BASE_URL", { value: "https://gw.example", secret: false }]]),
@@ -535,8 +541,10 @@ test("a bot goes out directly on another endpoint, or when its store sets the ta
   bots.save({ name: "proxied", folder: "/bots/proxied" })
   bots.save({ name: "elsewhere", folder: "/bots/elsewhere" })
   bots.save({ name: "far", folder: "/bots/far", machine: "macmini" })
+  bots.save({ name: "bundled", folder: "/bots/bundled" })
+  bots.save({ name: "unlisted", folder: "/bots/unlisted" })
   await bots.tick()
-  expect(runs).toHaveLength(4)
+  expect(runs).toHaveLength(6)
   for (const run of runs) {
     expect(run.env as Record<string, string>).not.toHaveProperty("HTTPS_PROXY")
     expect((run.labels as Record<string, string>)["lasso.tap"]).toBeUndefined()

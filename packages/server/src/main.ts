@@ -11,7 +11,7 @@ import { becameAgent, inboxItems, kindLabel, lassoAnswersTrust } from "@lasso/pr
 import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
 import { AccessListener, accessListenerWant, loopback } from "./access-listener.ts"
 import { gateAccess, Health, serveHealth } from "./healthz.ts"
-import { actionTools, chatTools, type LassoAction, serveAction } from "./actions.ts"
+import { actionTools, apiSegments, chatTools, type LassoAction, serveAction } from "./actions.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskDelivery } from "./ask-delivery.ts"
 import { AskOrphans } from "./ask-orphans.ts"
@@ -42,7 +42,7 @@ import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
 import { networkSecretActions } from "./api-network-secrets.ts"
-import { refusedOffLocal, serverSettingActions, toolsFor } from "./api-server-settings.ts"
+import { refusedRoute, serverSettingActions, toolsFor } from "./api-server-settings.ts"
 import { serverSettings, setSettings, settingsView, startSettings } from "./server-settings.ts"
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { Namer } from "./naming.ts"
@@ -1241,11 +1241,13 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
           : new Response("forbidden", { status: 403 })
       }
       // The Access settings decide who reaches lasso, and the network secrets which
-      // host receives a secret: changed only on the local listener.
-      if (refusedOffLocal(role, url.pathname, request.method)) {
+      // host receives a secret: changed only on the local listener, decided on
+      // the action the path reaches, however it is spelled.
+      const offLocal = refusedRoute(role, request.method, url.pathname, actions)
+      if (offLocal) {
         return json(
           {
-            error: url.pathname.includes("network-secrets")
+            error: offLocal.includes("network_secret")
               ? "the network secrets change only from this machine"
               : "the Access settings change only from this machine",
           },
@@ -1253,16 +1255,8 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         )
       }
       if (url.pathname.startsWith("/api/")) {
-        const segments = url.pathname
-          .slice("/api/".length)
-          .split("/")
-          .filter((part) => part !== "")
-        let decoded: Array<string>
-        try {
-          decoded = segments.map(decodeURIComponent)
-        } catch {
-          return json({ error: "not found" }, 404)
-        }
+        const decoded = apiSegments(url.pathname)
+        if (!decoded) return json({ error: "not found" }, 404)
         const served = await serveAction(request, url, decoded, actions)
         return served ?? json({ error: "not found" }, 404)
       }

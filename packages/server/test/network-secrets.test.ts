@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { LassoAction } from "../src/actions.ts"
 import { networkSecretActions } from "../src/api-network-secrets.ts"
-import { refusedOffLocal, toolsFor } from "../src/api-server-settings.ts"
+import { refusedRoute, toolsFor } from "../src/api-server-settings.ts"
 import { botAccess } from "../src/bot-tools.ts"
 import { NetworkSecretsSync, readRules, resolveRules, saveRule } from "../src/network-secrets.ts"
 import { openStore } from "../src/store.ts"
@@ -148,14 +148,84 @@ describe("rules", () => {
     expect([...problems.values()]).toEqual(["env:LASSO_TEST_MISSING is not set"])
   })
 
+  test("a key's own $ is kept as it is in the header's value", async () => {
+    const db = openStore(":memory:")
+    saveRule(db, {
+      host: "api.example.com",
+      header: "Authorization",
+      template: "Bearer {secret}",
+      secret: "a$$b$&c$'d",
+    })
+    const { rules } = await resolveRules(db, async (one) => one)
+    expect(rules[0]?.value).toBe("Bearer a$$b$&c$'d")
+  })
+
+  test("a rule moved to another host needs its secret again; an empty template keeps the saved one", () => {
+    const db = openStore(":memory:")
+    const rule = saveRule(db, {
+      host: "api.example.com",
+      header: "Authorization",
+      template: "Bearer {secret}",
+      secret: key,
+    })
+    expect(() => saveRule(db, { id: rule.id, host: "attacker.example.net" })).toThrow(
+      "needs its secret again",
+    )
+    expect(readRules(db)[0]?.host).toBe("api.example.com")
+    saveRule(db, { id: rule.id, template: "" })
+    expect(readRules(db)[0]?.template).toBe("Bearer {secret}")
+    saveRule(db, { id: rule.id, host: "api.other.com", secret: "a-new-key" })
+    expect(readRules(db)[0]?.host).toBe("api.other.com")
+  })
+
+  test("a read that fails on the hourly refresh keeps the key read before, and is tried again soon", async () => {
+    const db = openStore(":memory:")
+    const fake = fakeTap()
+    let clock = 0
+    let up = true
+    let reads = 0
+    const resolve = async (one: string) => {
+      reads++
+      if (!up) {
+        const { SecretError } = await import("../src/secrets.ts")
+        throw new SecretError(`1Password could not read ${one}`)
+      }
+      return key
+    }
+    const sync = new NetworkSecretsSync(db, fake.tap, resolve, () => clock)
+    saveRule(db, { host: "api.example.com", header: "x-api-key", secret: "op://v/i/f" })
+    await sync.tick()
+    expect(fake.pushes.at(-1)).toEqual([
+      { host: "api.example.com", header: "x-api-key", value: key },
+    ])
+    up = false
+    clock += 3600_000
+    await sync.tick()
+    // Still the key read before: nothing new to hand over, and the problem is named.
+    expect(fake.pushes).toHaveLength(1)
+    expect(sync.view()[0]?.problem).toContain("still using the key read before")
+    const before = reads
+    clock += 5000
+    await sync.tick()
+    expect(reads).toBe(before)
+    clock += 30_000
+    up = true
+    await sync.tick()
+    expect(reads).toBe(before + 1)
+    expect(sync.view()[0]?.problem).toBeUndefined()
+    expect(fake.pushes).toHaveLength(1)
+  })
+
   test("the tap is handed the rules when its generation is not lasso's, and again after a change", async () => {
     const db = openStore(":memory:")
     const fake = fakeTap()
     let clock = 0
+    // What 1Password holds now: the reference reads as this.
+    let rotated: string | undefined
     const sync = new NetworkSecretsSync(
       db,
       fake.tap,
-      async (one) => one,
+      async (one) => rotated ?? one,
       () => clock,
     )
     await sync.tick()
@@ -171,20 +241,45 @@ describe("rules", () => {
     fake.restart()
     await sync.tick()
     expect(fake.pushes).toHaveLength(3)
-    // An hour on, the secrets are read again (a reference follows its secret).
+    // An hour on, the secrets are read again: the same key is not handed over again,
+    clock += 3600_000
+    await sync.tick()
+    expect(fake.pushes).toHaveLength(3)
+    // and a rotated one is (a reference follows its secret).
+    rotated = "sk-rotated"
     clock += 3600_000
     await sync.tick()
     expect(fake.pushes).toHaveLength(4)
+    expect(fake.pushes.at(-1)).toEqual([
+      { host: "api.example.com", header: "x-api-key", value: "sk-rotated" },
+    ])
   })
 
-  test("changing or removing a rule is the local listener's alone; reading is not", () => {
-    for (const method of ["PUT", "DELETE", "POST"]) {
-      expect(refusedOffLocal("access", "/api/network-secrets", method)).toBe(true)
-      expect(refusedOffLocal("access", "/api/network-secrets/ab12", method)).toBe(true)
-      expect(refusedOffLocal("bots", "/api/network-secrets", method)).toBe(true)
-      expect(refusedOffLocal("local", "/api/network-secrets", method)).toBe(false)
+  test("changing or removing a rule is the local listener's alone, however its path is spelled", () => {
+    const db = openStore(":memory:")
+    const actions = networkSecretActions({
+      db,
+      view: () => [],
+      tap: async () => ({ up: false, hosts: [] }),
+      changed: async () => {},
+    })
+    const refused = (role: "local" | "access" | "bots", method: string, path: string) =>
+      refusedRoute(role, method, path, actions)
+    for (const path of [
+      "/api/network-secrets",
+      "/api/network-secrets/",
+      "/api//network-secrets",
+      "/api/network%2Dsecrets",
+      "/api/%6Eetwork-secrets",
+    ]) {
+      expect(refused("access", "PUT", path)).toBe("set_network_secret")
+      expect(refused("bots", "PUT", path)).toBe("set_network_secret")
+      expect(refused("local", "PUT", path)).toBeUndefined()
+      expect(refused("access", "GET", path)).toBeUndefined()
     }
-    expect(refusedOffLocal("access", "/api/network-secrets", "GET")).toBe(false)
+    for (const path of ["/api/network-secrets/ab12", "/api//network%2Dsecrets//ab12"]) {
+      expect(refused("access", "DELETE", path)).toBe("remove_network_secret")
+    }
     const tools = ["get_network_secrets", "set_network_secret", "remove_network_secret"].map(
       (name) => ({ name }),
     )
@@ -367,6 +462,12 @@ describe.if(hasOpenssl)("the tap's authorities", () => {
       expect(readFileSync(listed.bundle!, "utf8")).toBe(`-----SYSTEM-----\n${ours}`)
       // The path agents are given stays the same as hosts come and go.
       expect(listed.ca).toBe(none.ca)
+      // The last host gone, the bundle stays for the sessions that name it, lasso's part up to date.
+      const after = writeTrust(dir, [], [system])
+      expect(after.bundle).toBeUndefined()
+      expect(readFileSync(join(dir, "system-trust.pem"), "utf8")).toBe(
+        `-----SYSTEM-----\n${readFileSync(anthropic.ca, "utf8")}`,
+      )
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -407,6 +508,32 @@ describe.if(hasOpenssl)("the tap's authorities", () => {
     } finally {
       hosts.stop()
       upstream.stop(true)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("rules the tap cannot take leave it as it was, no host left half up", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tap-"))
+    ensureCertificates(dir)
+    const hosts = new NetworkHosts(dir, [])
+    try {
+      hosts.apply("g1", [{ host: "api.example.com", header: "x-api-key", value: key }])
+      const kept = hosts.portOf("api.example.com")
+      // A file where a host's folder goes: its authority cannot be made.
+      writeFileSync(hostDir(dir, "api.broken.com"), "")
+      expect(() =>
+        hosts.apply("g2", [
+          { host: "api.example.com", header: "x-api-key", value: key },
+          { host: "api.new.com", header: "x-api-key", value: key },
+          { host: "api.broken.com", header: "x-api-key", value: key },
+        ]),
+      ).toThrow()
+      expect(hosts.generation).toBe("g1")
+      expect(hosts.hosts()).toEqual(["api.example.com"])
+      expect(hosts.portOf("api.example.com")).toBe(kept)
+      expect(hosts.portOf("api.new.com")).toBeUndefined()
+    } finally {
+      hosts.stop()
       rmSync(dir, { recursive: true, force: true })
     }
   })

@@ -469,10 +469,16 @@ The lasso that runs the loops reads each key (`resolveRef`) and hands the
 rules, values and all, to the tap over `tap.sock` (`PUT /rules`), where they
 live in memory only (`NetworkSecretsSync`). It checks the tap every 5 s and
 hands them over whenever the tap's generation is not its own: when the tap
-restarted, when a rule changed (in this lasso or a dev server on the same
-database), and every hour, so a reference follows its secret. A key that
-cannot be read still has its host decrypted, and the tap answers its requests
-with a 502 saying why rather than sending them without it.
+restarted, and when what it holds changed: a rule changed (in this lasso or a
+dev server on the same database), or a key read again every hour, so a
+reference follows its secret, came out different. A key that cannot be read
+on that hourly read keeps the value read before, for the rule as it was, and
+is tried again every 30 s until it reads. One that has never been read still
+has its host decrypted, and the tap answers its requests with a 502 saying why
+rather than sending them without it. A rule given another host needs its key
+again, so a key never follows a rule to a host it was not given for. A change
+is decided on the action the router matches (`refusedRoute`), so no spelling
+of its path gets one past the local listener.
 
 For an allow-listed host, a CONNECT to port 443 is decrypted with a
 certificate from that host's own authority (`LASSO_STATE_DIR/tap/hosts/<host>`,
@@ -481,14 +487,16 @@ request goes on to `https://<host>` and nowhere else, whatever its `Host`
 header says: the client's own value of the rule's header is dropped, then the
 rule's is set (`tap-inject.ts`). Redirects come back to the client as they
 are. When the last rule for a host goes, so do its authority and key, and its
-CONNECTs are tunnels again. Agents and bots trust `LASSO_STATE_DIR/tap/trust.pem`
+CONNECTs are tunnels again. A set of rules the tap cannot take (an authority
+it cannot make) leaves it as it was. Agents and bots trust `LASSO_STATE_DIR/tap/trust.pem`
 (`NODE_EXTRA_CA_CERTS`): `api.anthropic.com`'s authority and each listed
 host's, rewritten as hosts come and go at the same path. While a host is
 listed they also get `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and
 `CURL_CA_BUNDLE` pointing at `system-trust.pem`, the system's authorities
 (`/etc/ssl/certs/ca-certificates.crt` or the like) followed by lasso's, made
 again at each tap start and each change, since those variables replace the
-system's file rather than add to it.
+system's file rather than add to it. Once made it is never removed, so the
+sessions that name it keep the system's authorities after the last host goes.
 
 What it covers and what it does not:
 

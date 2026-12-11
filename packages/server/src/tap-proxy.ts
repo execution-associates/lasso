@@ -195,6 +195,8 @@ const replace = (path: string, text: string) => {
  * authorities (api.anthropic.com's and each allow-listed host's), and, while
  * a host is allow-listed, system-trust.pem, the system's authorities then
  * lasso's, for clients (curl, Python, Go) whose setting replaces the system's.
+ * That file is never taken away: it is offered to new sessions only while a
+ * host is listed, but rewritten from then on, since running ones still read it.
  */
 export function writeTrust(
   dir: string,
@@ -215,12 +217,12 @@ export function writeTrust(
   replace(ca, ours)
   const bundle = join(dir, "system-trust.pem")
   const found = system.find((path) => existsSync(path))
-  if (hosts.length === 0 || found === undefined) {
-    rmSync(bundle, { force: true })
-    return { ca }
+  // Once made it stays, kept up to date: sessions started while a host was
+  // listed name it in SSL_CERT_FILE and the rest, and need it for every host.
+  if (found !== undefined && (hosts.length > 0 || existsSync(bundle))) {
+    replace(bundle, pem(found) + ours)
   }
-  replace(bundle, pem(found) + ours)
-  return { ca, bundle }
+  return hosts.length > 0 && existsSync(bundle) ? { ca, bundle } : { ca }
 }
 
 /** One side of a piped pair: what it could not take yet waits for its drain. */
@@ -344,34 +346,43 @@ export class NetworkHosts {
     return this.servers.get(host.toLowerCase())?.server.port
   }
 
-  /** Takes lasso's rules: a host no rule names any more loses its authority, its key with it. */
+  /**
+   * Takes lasso's rules: a host no rule names any more loses its authority,
+   * its key with it. Every host's authority and server is made first; only
+   * when all are up do the rules change, so a failure leaves the tap as it was.
+   */
   apply(generation: string, given: ReadonlyArray<TapRule>): void {
     const byHost = rulesByHost(given)
+    mkdirSync(join(this.dir, "hosts"), { recursive: true, mode: 0o700 })
+    const started = new Map<string, { server: Bun.Server<undefined>; cert: string }>()
+    try {
+      for (const host of byHost.keys()) {
+        const certs = ensureCertificates(hostDir(this.dir, host), host)
+        const cert = readFileSync(certs.cert, "utf8")
+        if (this.servers.get(host)?.cert === cert) continue
+        const server = Bun.serve({
+          hostname: "127.0.0.1",
+          port: 0,
+          // An API may stream its answer for as long as it likes.
+          idleTimeout: 0,
+          tls: { cert, key: readFileSync(certs.key) },
+          fetch: (request) =>
+            forwardInjected(request, host, this.rules.get(host) ?? [], this.origin?.(host)),
+        })
+        started.set(host, { server, cert })
+      }
+    } catch (error) {
+      for (const held of started.values()) held.server.stop(true)
+      throw error
+    }
     for (const [host, held] of this.servers) {
-      if (byHost.has(host)) continue
+      if (byHost.has(host) && !started.has(host)) continue
       held.server.stop(true)
       this.servers.delete(host)
     }
+    for (const [host, held] of started) this.servers.set(host, held)
     for (const host of keptHosts(this.dir)) {
       if (!byHost.has(host)) rmSync(hostDir(this.dir, host), { recursive: true, force: true })
-    }
-    mkdirSync(join(this.dir, "hosts"), { recursive: true, mode: 0o700 })
-    for (const host of byHost.keys()) {
-      const certs = ensureCertificates(hostDir(this.dir, host), host)
-      const cert = readFileSync(certs.cert, "utf8")
-      const held = this.servers.get(host)
-      if (held?.cert === cert) continue
-      held?.server.stop(true)
-      const server = Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        // An API may stream its answer for as long as it likes.
-        idleTimeout: 0,
-        tls: { cert, key: readFileSync(certs.key) },
-        fetch: (request) =>
-          forwardInjected(request, host, this.rules.get(host) ?? [], this.origin?.(host)),
-      })
-      this.servers.set(host, { server, cert })
     }
     this.rules = byHost
     this.generation = generation
