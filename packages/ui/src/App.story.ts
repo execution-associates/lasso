@@ -9,6 +9,7 @@ import {
   AnswerQuestion,
   CloseTerminal,
   DropAskNow,
+  FocusLanding,
   Hold,
   LoadAppearance,
   LoadAsks,
@@ -826,6 +827,10 @@ describe("the app", () => {
         const save = s.pending.find((run) => run.command.name === SavePane.name)!
         assert.deepStrictEqual(save.command.args, { page: "t1", change: { selected: "t:t3" } })
         s.resolve(SavePane, Component.noop)
+        // The picked terminal takes the keys.
+        const land = s.pending.find((run) => run.command.name === FocusLanding.name)!
+        assert.deepStrictEqual(land.command.args, { key: "t1", pane: "t3" })
+        s.resolve(FocusLanding, Component.noop)
       }),
     )
 
@@ -861,6 +866,7 @@ describe("the app", () => {
         const s = yield* opened()
         s.send(AppMessage.PickedPaneTab({ page: "t1", tab: "t:t3" }))
         s.resolve(SavePane, Component.noop)
+        s.resolve(FocusLanding, Component.noop)
         s.send(AppMessage.ClosedPaneTab({ page: "t1", tab: "t:t3" })).keepPending(Hold)
         assert.strictEqual(s.model.notice?.text, "Closed t3.")
         assert.strictEqual(s.model.panes["t1"]?.selected, "t:t4")
