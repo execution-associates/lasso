@@ -16,7 +16,7 @@ import { doneItems, doneKey } from "../domain/done.ts"
 import {
   agents,
   attention,
-  childrenOf,
+  nestedOf,
   isTerminal,
   starterOf,
   botState,
@@ -115,7 +115,7 @@ export const AgentRow = (
   pin?: PinRow,
 ) => {
   const kind = isTerminal(terminal) ? "terminal" : attention(terminal)
-  const kids = childrenOf(model.world, terminal.address)
+  const kids = nestedOf(model.world, terminal.address)
   const section = `kids:${terminal.address}`
   const open = model.folded[section] !== true
   const id = idOf(terminal)
@@ -201,9 +201,17 @@ export const AgentRow = (
       const childTime = agentChild ? timeOf(model, child) : ""
       return Row(h, {
         key: child.address,
-        // A child opens as a split on its parent's page.
-        href: href(agentRoute(id)),
-        press: AppMessage.OpenedChild({ id, address: child.address }),
+        // An agent working for this one has a page of its own, as any agent has;
+        // a split opens as a tab on its parent's page.
+        ...(agentChild
+          ? {
+              href: href(agentRoute(idOf(child))),
+              here: place.kind === "agent" && place.id === idOf(child),
+            }
+          : {
+              href: href(agentRoute(id)),
+              press: AppMessage.OpenedChild({ id, address: child.address }),
+            }),
         title: h.span
           .class("flex min-w-0 items-center gap-1")
           .children(
@@ -226,7 +234,11 @@ export const AgentRow = (
         gutter: true,
         child: true,
         inset,
-        hook: cx("row-child", agentChild ? childAsks && "row-asks" : "row-terminal"),
+        hook: cx(
+          "row-child",
+          agentChild ? childAsks && "row-asks" : "row-terminal",
+          agentChild && place.kind === "agent" && place.id === idOf(child) && "row-here",
+        ),
         context: contextOf(childTarget),
       })
     }),

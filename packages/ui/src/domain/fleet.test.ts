@@ -10,6 +10,8 @@ import {
   byPriority,
   byProject,
   childrenOf,
+  nestedOf,
+  splitHostById,
   finished,
   folderName,
   idOf,
@@ -263,6 +265,22 @@ describe("child terminals", () => {
     const fleet = world(parent, kid, older)
     expect(addresses(agents(fleet))).toEqual(["t1"])
     expect(addresses(childrenOf(fleet, "t1"))).toEqual(["t3", "t2"])
+  })
+
+  it("an agent working for another nests under it in the sidebar but keeps a page of its own", () => {
+    const parent = terminal("t1", { labels: lassos })
+    const split = terminal("t2", { program: "bash", labels: { "lasso.parent": "t1" }, createdMs: 1 })
+    const helper = terminal("t3", {
+      labels: { "lasso.kind": "agent", "lasso.parent": "t1" },
+      createdMs: 2,
+    })
+    const fleet = world(parent, split, helper)
+    expect(addresses(agents(fleet))).toEqual(["t1"])
+    expect(addresses(nestedOf(fleet, "t1"))).toEqual(["t2", "t3"])
+    // Only the split is a tab on t1's page, and only it is closed with t1.
+    expect(addresses(childrenOf(fleet, "t1"))).toEqual(["t2"])
+    expect(splitHostById(fleet, "t3")?.address).toBe("t3")
+    expect(splitHostById(fleet, "t2")).toBeUndefined()
   })
 })
 

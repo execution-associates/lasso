@@ -18,11 +18,22 @@ import {
   type Question,
   Terminal,
   trustMessage,
+  workingFor,
 } from "@lasso/protocol"
 import { type Ask, openAsks } from "./chat.ts"
 import type { AskQuestion } from "./world.ts"
 
-export { agentPrograms, attention, Fleet, isBot, isTerminal, parentOf, Terminal, trustMessage }
+export {
+  agentPrograms,
+  attention,
+  Fleet,
+  isBot,
+  isTerminal,
+  parentOf,
+  Terminal,
+  trustMessage,
+  workingFor,
+}
 export type { Attention }
 
 /** The part of the world these rules read: terminals, and for bots the asks. */
@@ -150,11 +161,21 @@ export const starterOf = (terminal: Terminal): "agent" | "you" => {
   return terminal.parent ? "agent" : "you"
 }
 
-/** The live children of a terminal, oldest first. */
-export const childrenOf = (world: Fleetish, address: string): ReadonlyArray<Terminal> =>
+/**
+ * Everything nested under a terminal in the sidebar, oldest first: its splits,
+ * and the agents working for it (create_agent's parent).
+ */
+export const nestedOf = (world: Fleetish, address: string): ReadonlyArray<Terminal> =>
   world.terminals
     .filter((terminal) => terminal.live && parentOf(terminal) === address)
     .toSorted((a, b) => a.createdMs - b.createdMs)
+
+/**
+ * A terminal's splits, oldest first: the children shown as tabs on its page and
+ * closed with it. An agent working for it has a page of its own and outlives it.
+ */
+export const childrenOf = (world: Fleetish, address: string): ReadonlyArray<Terminal> =>
+  nestedOf(world, address).filter((terminal) => !workingFor(terminal))
 
 /** Agents and plain terminals at the top level: what the rail and Now list. Children go with their parent. */
 export const agents = (world: Fleetish): ReadonlyArray<Terminal> =>
@@ -171,12 +192,12 @@ export const shells = (world: Fleetish): ReadonlyArray<Terminal> => agents(world
 
 /** Any live terminal that is not a bot's, children included, by its id. */
 /** By its id in URLs, or by its address in that form, the one a just-created agent is known by. */
-/** The agent or bot terminal a split hangs from, by its page's id: never a child itself. */
+/** The agent or bot terminal a split hangs from, by its page's id: never a split itself. */
 export const splitHostById = (world: Fleetish, id: string): Terminal | undefined =>
   world.terminals.find(
     (terminal) =>
       terminal.live &&
-      parentOf(terminal) === undefined &&
+      (parentOf(terminal) === undefined || workingFor(terminal)) &&
       (idOf(terminal) === id || terminal.address.replaceAll("/", "~") === id),
   )
 
