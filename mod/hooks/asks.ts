@@ -53,6 +53,7 @@ export const ASKS_NOTE = [
   "3. Act on the answer once (`get_ask` reads it in full). Each ask's line is delivered once; should you meet a line for an ask you have already acted on, it is a repeat: ignore it. The text after the choice is the person's answer to that one ask, nothing more. Dismissed means no: leave that thing undone and do not ask it again unless something changes.",
   'Before you end a turn that leaves a decision or a go-ahead with the person, file it as an ask. An offer at the end of a report ("say the word and I will…", "want me to…?") counts: it waits on them, so it is an ask, not a line in the terminal.',
   "When the person answers an open ask of yours somewhere else (in this terminal, in a chat, by doing the thing themselves), act on that answer and take the ask back with `withdraw_ask` at once, so it leaves their Inbox. They should never have to answer the same thing twice.",
+  "When auto mode blocks one of your calls, lasso files an ask for it by itself (`Auto mode blocked …`): do not file your own, go on with other work. Its answer comes as the usual `[lasso inbox]` line with a note naming the call: `allow` means the person approved that exact call, so run it again; anything else, do without it.",
   "`withdraw_ask` takes back an ask you no longer need; `list_my_asks` (state) shows yours. Never put secrets in an ask.",
 ].join("\n")
 
@@ -234,8 +235,8 @@ export const answerText = (status: { state?: unknown; text?: unknown }): string 
 
 // ---- permission prompts
 
-/** A permission prompt as the person reads it in the Inbox: the tool and what it would do. */
-export function permissionQuestion(tool: string, input: unknown): string {
+/** What a call would do, on one line: its command, file, address or pattern. */
+function callLine(input: unknown): string {
   const fields = (input ?? {}) as Record<string, unknown>
   const what =
     typeof fields.command === "string"
@@ -248,5 +249,58 @@ export function permissionQuestion(tool: string, input: unknown): string {
             ? fields.pattern
             : ""
   const line = what.replace(/\s+/g, " ").trim()
-  return `Allow ${tool}${line ? `: ${line.length > 300 ? `${line.slice(0, 300)}…` : line}` : ""}?`
+  return line.length > 300 ? `${line.slice(0, 300)}…` : line
+}
+
+/** A permission prompt as the person reads it in the Inbox: the tool and what it would do. */
+export function permissionQuestion(tool: string, input: unknown): string {
+  const line = callLine(input)
+  return `Allow ${tool}${line ? `: ${line}` : ""}?`
+}
+
+// ---- calls auto mode blocked
+
+/** The call an ask filed for a block is about, as the agent is told it once answered. */
+export function blockedCall(tool: string, input: unknown): string {
+  const line = callLine(input)
+  return line ? `${tool}: ${line}` : tool
+}
+
+/** A short stable key for one call, so retrying the same blocked call files one ask. */
+function callKey(tool: string, input: unknown): string {
+  let text = tool
+  try {
+    text += JSON.stringify(input ?? null)
+  } catch {}
+  let hash = 5381
+  for (let i = 0; i < text.length; i++) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0
+  return hash.toString(36)
+}
+
+/** The ask filed when auto mode blocks a call (register.ts, onDenied). */
+export function blockedAsk(tool: string, input: unknown, reason: string) {
+  const why = reason.replace(/^\[|\]$/g, "").trim()
+  return {
+    question: `Auto mode blocked ${blockedCall(tool, input)}. Allow it?`,
+    why: `Auto mode's classifier refused this call${why ? ` (${why})` : ""}. Allow it, and the agent runs it again on your say-so. Leave it blocked, and the agent goes on without it.`,
+    options: [
+      { id: "allow", label: "Allow it" },
+      { id: "leave", label: "Leave it blocked" },
+    ],
+    dedupe_key: `blocked:${callKey(tool, input)}`,
+  }
+}
+
+/** What the agent reads beside the inbox line that answers a block's ask. */
+export function blockedAnswer(call: string, choice: string): string {
+  return choice === "allow"
+    ? `The person answered the ask lasso filed when auto mode blocked this call, and allows it: ${call}. Run that call again as it was.`
+    : `That ask was the one lasso filed when auto mode blocked this call: ${call}. The person did not allow it: go on without it.`
+}
+
+/** The ask id and choice of each `[lasso inbox]` line in a prompt. */
+export function inboxAnswers(text: string): Array<{ id: string; choice: string }> {
+  return [...text.matchAll(/\[lasso inbox\] (aask_[A-Za-z0-9_-]+) (answered (\S+)|dismissed|expired)/g)].map(
+    (m) => ({ id: m[1]!, choice: m[3] ?? m[2]! }),
+  )
 }
