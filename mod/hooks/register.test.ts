@@ -73,6 +73,7 @@ function world(
     }
   })
   on("classic.Stop", async () => ({}))
+  on("classic.PermissionDenied", async () => ({}))
   on("env.get", async (_$: any, e: any) => {
     read.push(e.name)
     return { value: env.get(e.name) }
@@ -443,6 +444,59 @@ describe("a permission prompt", () => {
     await check($, "AskUserQuestion", {})
     await settle()
     expect(w.sent.filter((one) => one.method === "POST")).toEqual([])
+  })
+})
+
+describe("a call auto mode blocked", () => {
+  const AGENT = { env: { HC_TERMINAL_ID: "t7" } }
+  const deny = ($: any, command = "rm -rf  build") =>
+    $.classic.PermissionDenied({
+      hook_event_name: "PermissionDenied",
+      tool_name: "Bash",
+      tool_input: { command },
+      tool_use_id: "tu3",
+      reason: "[Irreversible Local Destruction]",
+    })
+  const filedAsks = (w: { sent: Sent[] }) =>
+    w.sent.filter((one) => one.method === "POST" && one.url.endsWith("/api/agent-asks/mine"))
+
+  test("in one of lasso's terminals it files an ask, and the denial stands", async ($, on) => {
+    const w = world(on, AGENT)
+    await start($)
+    const out = await deny($)
+    expect(out?.retry).toBeUndefined()
+    const filed = filedAsks(w)
+    expect(filed.length).toBe(1)
+    expect(filed[0]?.headers["x-lasso-terminal"]).toBe("t7")
+    expect(filed[0]?.body.question).toBe("Auto mode blocked Bash: rm -rf build. Allow it?")
+    expect(filed[0]?.body.why).toContain("Irreversible Local Destruction")
+    expect(filed[0]?.body.options.map((o: any) => o.id)).toEqual(["allow", "leave"])
+    expect(filed[0]?.body.dedupe_key).toMatch(/^blocked:/)
+  })
+
+  test("its answer reaches the agent with the call it allows beside it", async ($, on) => {
+    world(on, AGENT)
+    const submitted: any[] = []
+    on("prompt.submit", async (_$: any, e: any) => {
+      submitted.push(e)
+      return { text: e.text, context: e.context }
+    })
+    await start($)
+    await deny($)
+    await $.prompt.submit({ text: "[lasso inbox] aask_h1 answered allow Allow it" })
+    expect(submitted[0]?.context?.[0]).toContain("allows it: Bash: rm -rf build")
+    // Another ask's line, and the same line again, carry nothing.
+    await $.prompt.submit({ text: "[lasso inbox] aask_h1 answered allow Allow it" })
+    await $.prompt.submit({ text: "[lasso inbox] aask_zz answered yes Yes" })
+    expect(submitted.slice(1).map((e) => e.context)).toEqual([undefined, undefined])
+  })
+
+  test("a session outside lasso's terminals, or with no lasso, files nothing", async ($, on) => {
+    const w = world(on)
+    await start($)
+    await deny($)
+    await settle()
+    expect(filedAsks(w)).toEqual([])
   })
 })
 
