@@ -635,6 +635,44 @@ test("list_branches names the current branch first, then local, then remote ones
   expect((await tool("list_branches", { project: "/nonexistent-repo" })).error).toBe(true)
 })
 
+test("an agent started with a parent nests under that agent by lasso's label alone, on its machine", async () => {
+  const { tool, runs, terminals } = world()
+  terminals.push(
+    terminal("t2", { labels: { "lasso.kind": "agent", "lasso.parent": "t1" } }),
+    terminal("t3", { program: "bash", labels: { "lasso.kind": "terminal" } }),
+    terminal("macmini/t4"),
+  )
+  const made = await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent: "t1" })
+  expect(made.error).toBeFalsy()
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1" })
+  // Never herdr-core's parent, which would end it with its parent.
+  expect(runs.at(-1)?.parent).toBeUndefined()
+  expect(runs.at(-1)?.on).toBeUndefined()
+  // A child's child goes under the top-level agent: the sidebar nests one level.
+  await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent_agent: "t2" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1" })
+  // On another machine it runs there, and nowhere else.
+  await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent: "macmini/t4" })
+  expect(runs.at(-1)?.on).toBe("macmini")
+  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "macmini/t4" })
+  const elsewhere = await tool("create_agent", {
+    cwd: "/srv/x",
+    prompt: "help",
+    parent: "macmini/t4",
+    machine: "other",
+  })
+  expect(elsewhere.text).toContain("parent's machine")
+  // Only an agent takes children: not a plain terminal, not one that is gone.
+  expect((await tool("create_agent", { cwd: "/srv/x", prompt: "x", parent: "t3" })).text).toContain(
+    "no such agent",
+  )
+  expect((await tool("create_agent", { cwd: "/srv/x", prompt: "x", parent: "t99" })).error).toBe(
+    true,
+  )
+  const listed = (await tool("list_agents")).json()
+  expect(JSON.stringify(listed)).toContain('"parent":"t1"')
+})
+
 test("a Claude Code agent here starts with the lasso mod first; omp and other machines do not", async () => {
   const { tool, runs } = world({ agentMod: async () => "/opt/lasso-mod" })
   await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none" })

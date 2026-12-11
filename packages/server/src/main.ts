@@ -7,7 +7,7 @@ import { join, normalize } from "node:path"
 import { stat } from "node:fs/promises"
 import { dirname } from "node:path"
 import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@lasso/protocol"
-import { becameAgent, inboxItems, kindLabel, lassoAnswersTrust } from "@lasso/protocol"
+import { becameAgent, inboxItems, kindLabel, lassoAnswersTrust, workingFor } from "@lasso/protocol"
 import { accessFromEnv, accessHeader, type AccessIdentity } from "./access.ts"
 import { AccessListener, accessListenerWant, loopback } from "./access-listener.ts"
 import { gateAccess, Health, serveHealth } from "./healthz.ts"
@@ -1030,6 +1030,30 @@ fleet.watch((current) => {
         labels: { [kindLabel]: "agent" },
       }).catch(() => undefined)
     }
+  }
+})
+
+// A child agent (create_agent's parent) lives on when its parent ends: its
+// `lasso.parent` label goes, so it lists at the top level again. A parent
+// started after it holds a reused address, not its parent. Both run on one
+// machine, so a machine out of reach takes them out of the fleet together.
+const unparentTries = new Map<string, number>()
+fleet.watch((current) => {
+  if (!runner.held() || !current.connected) return
+  const live = new Map(current.terminals.filter((one) => one.live).map((one) => [one.address, one]))
+  for (const terminal of current.terminals) {
+    if (!terminal.live || !workingFor(terminal)) continue
+    const parent = terminal.labels["lasso.parent"] ?? ""
+    const host = live.get(parent)
+    if (host && host.createdMs <= terminal.createdMs) continue
+    const key = `${terminal.address} ${parent}`
+    const tries = unparentTries.get(key) ?? 0
+    if (tries >= 3) continue
+    unparentTries.set(key, tries + 1)
+    void call("terminal.label", {
+      terminal: terminal.address,
+      labels: { "lasso.parent": "" },
+    }).catch(() => undefined)
   }
 })
 

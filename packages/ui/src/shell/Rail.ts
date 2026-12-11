@@ -195,6 +195,10 @@ export const AgentRow = (
     ...kids.map((child) => {
       const childTitle = rowTitleOf(child)
       const childTarget = `agent:${idOf(child)}`
+      // An agent working for this one (create_agent's parent) shows its status as any agent's row does.
+      const agentChild = !isTerminal(child)
+      const childAsks = agentChild && attention(child) === "needs-you"
+      const childTime = agentChild ? timeOf(model, child) : ""
       return Row(h, {
         key: child.address,
         // A child opens as a split on its parent's page.
@@ -203,16 +207,26 @@ export const AgentRow = (
         title: h.span
           .class("flex min-w-0 items-center gap-1")
           .children(
-            h.span.class("row-glyph grid flex-none place-items-center").children(Icon(h, "prompt")),
+            h.span
+              .class("row-glyph grid flex-none place-items-center")
+              .children(agentChild ? Mark(h, markOf(child, model.seen)) : Icon(h, "prompt")),
             h.span.class("min-w-0 truncate-1").children(childTitle),
           ),
         titleText: childTitle,
-        meta: h.span.class("row-time").children(starterOf(child) === "agent" ? "agent" : "you"),
+        ...(agentChild
+          ? { mono: false, titleTone: childAsks ? ("strong" as const) : ("ink" as const) }
+          : {}),
+        second: childAsks ? statusLine(child) : undefined,
+        meta: agentChild
+          ? childTime !== ""
+            ? h.span.class("row-time").children(childTime)
+            : undefined
+          : h.span.class("row-time").children(starterOf(child) === "agent" ? "agent" : "you"),
         actions: [More(h, childTitle, childTarget)],
         gutter: true,
         child: true,
         inset,
-        hook: "row-child row-terminal",
+        hook: cx("row-child", agentChild ? childAsks && "row-asks" : "row-terminal"),
         context: contextOf(childTarget),
       })
     }),

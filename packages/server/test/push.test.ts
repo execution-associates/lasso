@@ -453,3 +453,35 @@ test("end to end: a bot's real ask pushes once it is open, and its answer closes
   expect(w.posted).toEqual(["https://push.example.com/send/me"])
   expect(kept).toEqual({})
 })
+
+test("the Inbox holds a blocked agent lasso started under another, never a blocked split", () => {
+  const blocked = (address: string, labels: Record<string, string>, parent?: string): Terminal => ({
+    address,
+    name: null,
+    title: "",
+    cwd: "/p",
+    program: "claude",
+    live: true,
+    status: { state: "blocked", kind: "permission", msg: "Bash" },
+    statusMs: 1,
+    turn: 1,
+    labels,
+    cols: 80,
+    rows: 24,
+    createdMs: 0,
+    ...(parent === undefined ? {} : { parent }),
+  })
+  const items = inboxItems({
+    terminals: [
+      blocked("t1", { "lasso.kind": "agent" }),
+      blocked("t2", { "lasso.kind": "agent", "lasso.parent": "t1" }),
+      blocked("t3", { "lasso.kind": "terminal", "lasso.parent": "t1" }),
+      blocked("t4", {}, "t1"),
+    ],
+    asks: [],
+  })
+  expect(items.map((one) => (one.kind === "agent" ? one.terminal.address : one.kind))).toEqual([
+    "t1",
+    "t2",
+  ])
+})

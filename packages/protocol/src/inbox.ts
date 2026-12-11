@@ -85,6 +85,17 @@ export const terminalKind = (terminal: Terminal): "bot" | "agent" | "terminal" =
 export const parentOf = (terminal: Terminal): string | undefined =>
   terminal.parent ?? terminal.labels["lasso.parent"]
 
+/**
+ * An agent lasso started under another (create_agent's parent): nested by
+ * lasso's label alone, never herdr-core's parent, it outlives its parent and
+ * asks the person as any agent does. A split, or what an agent started with
+ * `hc run --bg`, has herdr-core's parent.
+ */
+export const workingFor = (terminal: Terminal): boolean =>
+  !terminal.parent &&
+  terminal.labels[kindLabel] === "agent" &&
+  terminal.labels["lasso.parent"] !== undefined
+
 /** What Claude Code's status says while its "trust this folder" dialog is up. */
 export const trustMessage = "trust this folder"
 
@@ -180,7 +191,7 @@ const minute = 60_000
 
 /**
  * Everything in the Inbox, the longest wait first: each top-level agent (not
- * a bot, not a child) blocked on a dialog (unless an ask of its stands for the
+ * a bot, not a child, but an agent working for another) blocked on a dialog (unless an ask of its stands for the
  * dialog: `dialogAsk`), each open ask, a bot's or an agent's, and each bot whose
  * outage was alerted and that is neither stopped nor held. Within one
  * minute, a bot that is down and an ask about money, people or a permission
@@ -195,7 +206,7 @@ export const inboxItems = <A extends InboxAsk, B extends InboxBot>(
         (terminal) =>
           terminal.live &&
           !isBot(terminal) &&
-          parentOf(terminal) === undefined &&
+          (parentOf(terminal) === undefined || workingFor(terminal)) &&
           attention(terminal) === "needs-you" &&
           !dialogAsk(world.asks, terminal),
       )

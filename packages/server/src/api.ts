@@ -10,12 +10,15 @@ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs
 import { basename, isAbsolute, join } from "node:path"
 import {
   attention,
+  parentOf,
+  terminalKind,
   type Bot,
   type BotSpec,
   type Fleet,
   ModelSettings,
   type Project,
   Provider,
+  type Terminal,
 } from "@lasso/protocol"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
@@ -187,6 +190,20 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   /** The terminal a person's words name (agents-find.ts), on a machine when one is given. */
   const find = (agent: string, machine?: string | null) =>
     findAgent(fleet().terminals, agent, machine === null ? undefined : machine)
+
+  /**
+   * The agent a new one is started under (create_agent's parent): a live
+   * agent, never a bot or a plain terminal. A child's child goes under the
+   * top-level agent, since the sidebar nests one level.
+   */
+  const parentAgent = (named: string): Terminal => {
+    const found = find(named)
+    const top = found && parentOf(found) !== undefined ? terminal(parentOf(found) ?? "") : found
+    if (!top?.live || terminalKind(top) !== "agent") {
+      throw new ActionError("no such agent to start a child of", 404)
+    }
+    return top
+  }
 
   /** Sets a new terminal's name, unless it has been given a title meanwhile. */
   const nameAs = (address: string) => async (title: string) => {
@@ -598,7 +615,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "create_agent",
       description:
-        "Start a Claude Code agent with a prompt: on a repository (project, from list_repos), where by default it works in its own git worktree on a new branch so several agents can work on one repository at once; or with scratch (or type scratch) in a new empty folder ~/scratch/<name>. host (or machine) starts it on another machine list_hosts shows. Returns its address, which the other tools take.",
+        "Start a Claude Code agent with a prompt: on a repository (project, from list_repos), where by default it works in its own git worktree on a new branch so several agents can work on one repository at once; or with scratch (or type scratch) in a new empty folder ~/scratch/<name>. host (or machine) starts it on another machine list_hosts shows; parent nests it under an agent in the sidebar (an agent passes its own address, from whoami, for one working for it). Returns its address, which the other tools take.",
       method: "POST",
       path: "agents",
       input: S.Struct({
@@ -633,6 +650,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         title: optional(S.String.annotate({ description: "Its title in lasso." })),
         machine: optional(
           S.NullOr(S.String.annotate({ description: "Another machine herdr-core knows." })),
+        ),
+        parent: optional(
+          S.NullOr(
+            S.String.annotate({
+              description:
+                "The agent it works for, by address or a few words of its title: it shows under that agent in lasso's sidebar, as that agent's terminals do, and opens as a tab on its page. It runs on that agent's machine. It lives on when that agent ends, and then shows at the top level.",
+            }),
+          ),
         ),
         profile: optional(
           S.NullOr(
@@ -732,6 +757,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       aliases: {
         host: "machine",
         repo: "project",
+        parent_agent: "parent",
         agent: "harness",
         branch_name: "branch",
         base_branch: "base",
@@ -744,9 +770,20 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
       run: async (given) => {
         // This machine by any of its names is no other machine.
+        const named = machineArg(given.machine)
+        const parent = given.parent ? parentAgent(given.parent) : undefined
+        const parentMachine = parent ? machineOfAddress(parent.address) : null
+        if (
+          parent &&
+          given.machine !== undefined &&
+          given.machine !== null &&
+          named !== parentMachine
+        ) {
+          throw new ActionError("a child agent runs on its parent's machine")
+        }
         const args = {
           ...given,
-          machine: machineArg(given.machine),
+          machine: parent ? parentMachine : named,
           scratch: given.scratch === true || given.type === "scratch",
         }
         const prompt = (args.prompt ?? "").trim()
@@ -763,7 +800,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         // archive_self is the lasso mod's, which only Claude Code agents on this machine run.
         const archive = args.archiveWhenFinished === true
         if (archive && (omp || sdk)) throw new ActionError("archiveWhenFinished is claude's")
-        if (archive && machineArg(given.machine) !== null) {
+        if (archive && args.machine !== null) {
           throw new ActionError("archiveWhenFinished is for an agent on this machine")
         }
         let extra: ReadonlyArray<string> = []
@@ -843,6 +880,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           labels["lasso.sdk"] = sdkId
         }
         if (title !== "") labels["lasso.title"] = title
+        // Only lasso's label, never herdr-core's parent: that would end it with its parent.
+        if (parent) labels["lasso.parent"] = parent.address
         // The lasso mod acts only in a session lasso started (or on lasso's host),
         // and reaches this lasso at LASSO_URL (open_file) when the agent is here.
         const env: Record<string, string> = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
