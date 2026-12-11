@@ -42,6 +42,10 @@ export function migrateParked(db: Database): void {
     db.exec("ALTER TABLE parked ADD COLUMN session TEXT")
     db.exec("ALTER TABLE parked ADD COLUMN transcript TEXT")
   }
+  if (!columns.some((one) => one.name === "address")) {
+    db.exec("ALTER TABLE parked ADD COLUMN address TEXT")
+    db.exec("ALTER TABLE parked ADD COLUMN name TEXT")
+  }
 }
 
 interface Row {
@@ -54,6 +58,8 @@ interface Row {
   parked_ms: number
   session: string | null
   transcript: string | null
+  address: string | null
+  name: string | null
 }
 
 const view = (row: Row): Parked => ({
@@ -65,6 +71,8 @@ const view = (row: Row): Parked => ({
   summary: row.summary,
   parkedMs: row.parked_ms,
   session: row.session,
+  address: row.address,
+  name: row.name,
 })
 
 export class ParkedAgents {
@@ -85,8 +93,8 @@ export class ParkedAgents {
     const slash = terminal.address.indexOf("/")
     const row = this.db
       .query<Row, Record<string, string | number | null>>(
-        `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms, session, transcript)
-         VALUES ($title, $cwd, $machine, $labels, $summary, $now, $session, $transcript) RETURNING *`,
+        `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name)
+         VALUES ($title, $cwd, $machine, $labels, $summary, $now, $session, $transcript, $address, $name) RETURNING *`,
       )
       .get({
         title: terminal.name ?? (terminal.title !== "" ? terminal.title : "agent"),
@@ -97,6 +105,8 @@ export class ParkedAgents {
         now: this.now(),
         session: session?.id ?? null,
         transcript: session?.path ?? null,
+        address: terminal.address,
+        name: terminal.name,
       })
     return row ? view(row) : undefined
   }
@@ -149,8 +159,8 @@ export class ParkedAgents {
   restore(row: Row): void {
     this.db
       .query(
-        `INSERT INTO parked (id, title, cwd, machine, labels, summary, parked_ms, session, transcript)
-         VALUES ($id, $title, $cwd, $machine, $labels, $summary, $parked_ms, $session, $transcript)`,
+        `INSERT INTO parked (id, title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name)
+         VALUES ($id, $title, $cwd, $machine, $labels, $summary, $parked_ms, $session, $transcript, $address, $name)`,
       )
       .run({ ...row })
   }

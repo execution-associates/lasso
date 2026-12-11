@@ -14,6 +14,10 @@ import { ChatView } from "./Chat.ts"
 /** The address its chat goes by: not a terminal, so nothing typed reaches one. */
 export const parkedAddress = (id: number): string => `parked:${id}`
 
+/** The done agent an old link to an agent's page meant: the newest that was that terminal. */
+export const parkedByAgentId = (parked: ReadonlyArray<Parked>, id: string): Parked | undefined =>
+  parked.find((one) => one.name === id || one.address?.replaceAll("/", "~") === id)
+
 /** A parked agent as the chat sees a quiet, finished terminal. */
 export const parkedTerminal = (parked: Parked): Terminal => ({
   address: parkedAddress(parked.id),

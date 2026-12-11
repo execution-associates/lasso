@@ -1132,6 +1132,27 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("an old link to an archived agent opens it in Done, to be resumed", () =>
+    Effect.gen(function* () {
+      const s = yield* story(agentRoute("t1h6"))
+      const parked = { title: "tidy", cwd: "/work", machine: null, labels: {}, summary: null }
+      s.send(
+        AppMessage.LoadedParked({
+          parked: [
+            { ...parked, id: 7, parkedMs: 2, address: "t1h6", name: null },
+            { ...parked, id: 4, parkedMs: 1, address: "t1h6", name: null },
+          ],
+        }),
+      )
+      // Nothing moves until the fleet is read: a live terminal at that address would win.
+      s.expectNone()
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf() }))
+      assert.strictEqual(follow(s, Router.Replace), AppRoute.print(parkedRoute(7)))
+      s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "parked:7", absent: true }))
+      s.expectNone()
+    }),
+  )
+
   it.effect("opening an agent marks its turn seen, reads its changes and its session", () =>
     Effect.gen(function* () {
       const s = yield* story()

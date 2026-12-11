@@ -378,6 +378,9 @@ export const Parked = Schema.Struct({
   parkedMs: Schema.Number,
   /** The Claude Code session it ran, which a resume continues; absent for one parked before lasso kept it. */
   session: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** The terminal it was and that terminal's name, so an old link to its page finds it; absent for one archived before lasso kept them. */
+  address: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
 export type Parked = typeof Parked.Type
 

@@ -100,3 +100,17 @@ test("seen marks are shared, and marks for terminals that are gone are dropped",
   expect(seen.all()).toEqual({ t1: 2, t2: 5 })
   expect(seen.mark("t2", 6, new Set(["t2"]))).toEqual({ t2: 6 })
 })
+
+test("a parked agent keeps the terminal it was and its name, for old links to its page", () => {
+  const parked = new ParkedAgents(openStore(":memory:"), () => 1000)
+  expect(parked.park(agent({ address: "box/t1h6" }))).toMatchObject({
+    address: "box/t1h6",
+    name: null,
+  })
+  const named = parked.park(agent({ name: "inbox" }))
+  expect(named).toMatchObject({ address: "t3", name: "inbox" })
+  // Put back after a failed resume, it still answers to both.
+  const taken = parked.take(named?.id ?? 0)
+  if (taken) parked.restore(taken.row)
+  expect(parked.list().find((one) => one.id === named?.id)).toMatchObject({ name: "inbox" })
+})
