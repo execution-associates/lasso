@@ -10,12 +10,15 @@ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs
 import { basename, isAbsolute, join } from "node:path"
 import {
   attention,
+  parentOf,
+  terminalKind,
   type Bot,
   type BotSpec,
   type Fleet,
   ModelSettings,
   type Project,
   Provider,
+  type Terminal,
 } from "@lasso/protocol"
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
@@ -187,6 +190,61 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   /** The terminal a person's words name (agents-find.ts), on a machine when one is given. */
   const find = (agent: string, machine?: string | null) =>
     findAgent(fleet().terminals, agent, machine === null ? undefined : machine)
+
+  /**
+   * The agent a new one is started under (create_agent's parent): a live
+   * agent, never a bot or a plain terminal. A child's child goes under the
+   * top-level agent, since the sidebar nests one level.
+   */
+  const parentAgent = (named: string): Terminal => {
+    const top = topAgent(find(named))
+    if (!top) throw new ActionError("no such agent to start a child of", 404)
+    return top
+  }
+
+  /** A terminal, or the top-level one it is nested under; undefined unless that is a live agent. */
+  const topAgent = (found: Terminal | undefined): Terminal | undefined => {
+    let top = found
+    for (let step = 0; top && parentOf(top) !== undefined && step < 8; step++) {
+      top = terminal(parentOf(top) ?? "")
+    }
+    return top?.live && terminalKind(top) === "agent" && parentOf(top) === undefined
+      ? top
+      : undefined
+  }
+
+  /**
+   * The mod's caller, `<hostname>/<terminal>` (or a bare terminal): the terminal on
+   * that machine, as herdr-core names it; undefined when no machine goes by that name.
+   */
+  const callerTerminal = (caller: string): Terminal | undefined => {
+    const clean = caller.trim()
+    const cut = clean.lastIndexOf("/")
+    const id = clean.slice(cut + 1)
+    if (!/^t[0-9a-z]+$/.test(id)) return undefined
+    const on = machineArg(cut < 0 ? "" : clean.slice(0, cut))
+    if (on === null) return terminal(id)
+    const short = on.toLowerCase().split(".")[0]
+    return fleet().terminals.find(
+      (one) =>
+        one.address.endsWith(`/${id}`) &&
+        [on.toLowerCase(), short].includes(machineOfAddress(one.address)?.toLowerCase() ?? ""),
+    )
+  }
+
+  /**
+   * A resumed agent's labels, its parent's kept only while that is the same
+   * agent: live, an agent, and started before `since` (a later one holds a
+   * reused address). Otherwise it comes back at the top level.
+   */
+  const resumedLabels = (labels: Record<string, string>, since: number) => {
+    const parent = labels["lasso.parent"]
+    if (parent === undefined || labels["lasso.kind"] !== "agent") return labels
+    const host = terminal(parent)
+    if (host?.live && terminalKind(host) === "agent" && host.createdMs <= since) return labels
+    const { "lasso.parent": _gone, ...rest } = labels
+    return rest
+  }
 
   /** Sets a new terminal's name, unless it has been given a title meanwhile. */
   const nameAs = (address: string) => async (title: string) => {
@@ -598,7 +656,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "create_agent",
       description:
-        "Start a Claude Code agent with a prompt: on a repository (project, from list_repos), where by default it works in its own git worktree on a new branch so several agents can work on one repository at once; or with scratch (or type scratch) in a new empty folder ~/scratch/<name>. host (or machine) starts it on another machine list_hosts shows. Returns its address, which the other tools take.",
+        "Start a Claude Code agent with a prompt: on a repository (project, from list_repos), where by default it works in its own git worktree on a new branch so several agents can work on one repository at once; or with scratch (or type scratch) in a new empty folder ~/scratch/<name>. host (or machine) starts it on another machine list_hosts shows; an agent that calls it is the new one's parent, under which it nests in the sidebar (parent names another, and parent: null none). Returns its address, which the other tools take.",
       method: "POST",
       path: "agents",
       input: S.Struct({
@@ -633,6 +691,20 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         title: optional(S.String.annotate({ description: "Its title in lasso." })),
         machine: optional(
           S.NullOr(S.String.annotate({ description: "Another machine herdr-core knows." })),
+        ),
+        parent: optional(
+          S.NullOr(
+            S.String.annotate({
+              description:
+                "The agent it works for, by address or a few words of its title: it shows under that agent in lasso's sidebar, with a page of its own. It runs on that agent's machine unless machine says otherwise. It lives on when that agent ends, and then shows at the top level. An agent in lasso that calls create_agent is the parent by default; null starts the new one at the top level.",
+            }),
+          ),
+        ),
+        caller: optional(
+          S.String.annotate({
+            description:
+              "Leave it out: lasso's plugin fills it in with the calling agent's own terminal (<hostname>/<terminal>), the parent when parent is not given.",
+          }),
         ),
         profile: optional(
           S.NullOr(
@@ -732,6 +804,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       aliases: {
         host: "machine",
         repo: "project",
+        parent_agent: "parent",
         agent: "harness",
         branch_name: "branch",
         base_branch: "base",
@@ -744,9 +817,22 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
       run: async (given) => {
         // This machine by any of its names is no other machine.
+        const named = machineArg(given.machine)
+        // The parent named, none for null, else the calling agent (the mod's caller),
+        // when that is a live agent in lasso: a bot or a plain shell starts one at the top.
+        const parent =
+          given.parent === null
+            ? undefined
+            : given.parent
+              ? parentAgent(given.parent)
+              : given.caller
+                ? topAgent(callerTerminal(given.caller))
+                : undefined
+        const onDefault =
+          given.machine === undefined || given.machine === null || given.machine.trim() === ""
         const args = {
           ...given,
-          machine: machineArg(given.machine),
+          machine: parent && onDefault ? machineOfAddress(parent.address) : named,
           scratch: given.scratch === true || given.type === "scratch",
         }
         const prompt = (args.prompt ?? "").trim()
@@ -763,7 +849,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         // archive_self is the lasso mod's, which only Claude Code agents on this machine run.
         const archive = args.archiveWhenFinished === true
         if (archive && (omp || sdk)) throw new ActionError("archiveWhenFinished is claude's")
-        if (archive && machineArg(given.machine) !== null) {
+        if (archive && args.machine !== null) {
           throw new ActionError("archiveWhenFinished is for an agent on this machine")
         }
         let extra: ReadonlyArray<string> = []
@@ -843,6 +929,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           labels["lasso.sdk"] = sdkId
         }
         if (title !== "") labels["lasso.title"] = title
+        // Only lasso's label, never herdr-core's parent: that would end it with its parent.
+        if (parent) labels["lasso.parent"] = parent.address
         // The lasso mod acts only in a session lasso started (or on lasso's host),
         // and reaches this lasso at LASSO_URL (open_file) when the agent is here.
         const env: Record<string, string> = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
@@ -1740,7 +1828,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           }
         }
         // Its browsers again, with fresh tokens: the old terminal's were its own.
-        const labels = { ...found.labels }
+        const labels = { ...resumedLabels(found.labels, found.createdMs) }
         const handed = handBrowsers(machine, labels["lasso.browser"])
         Object.assign(env, handed.env)
         if (handed.fallback !== null) labels["lasso.browser"] = handed.fallback
@@ -1793,7 +1881,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const taken = deps.parked.take(Number(id), message?.trim() || undefined)
         if (!taken) throw new ActionError("not found", 404)
         try {
-          const ran = await deps.runProgram(taken.params)
+          const labels = taken.params.labels as Record<string, string> | undefined
+          const ran = await deps.runProgram(
+            labels
+              ? { ...taken.params, labels: resumedLabels(labels, taken.parked.parkedMs) }
+              : taken.params,
+          )
           // A resume with no conversation to continue exits at once. The agent
           // must not vanish with it: if its terminal is gone within a few
           // seconds, it goes back on the parked list.

@@ -3,7 +3,7 @@
 // ("the hello agent"), as a voice assistant passes them on. And the one row
 // every agent tool answers with, so list_agents, get_agent and whoami agree.
 import { hostname } from "node:os"
-import { terminalKind, type Terminal } from "@lasso/protocol"
+import { parentOf, terminalKind, type Terminal } from "@lasso/protocol"
 import { ActionError } from "./actions.ts"
 
 /** The machine a terminal runs on: null for this one. */
@@ -40,6 +40,8 @@ export function agentEntry(terminal: Terminal) {
     waiting_on: terminal.status?.kind ?? null,
     summary: terminal.status?.msg ?? null,
     started_by_lasso: "lasso.kind" in terminal.labels,
+    /** The terminal it nests under in the sidebar, by address. */
+    parent: parentOf(terminal) ?? null,
   }
 }
 

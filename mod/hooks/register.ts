@@ -746,6 +746,28 @@ async function onArchiveSelf($: EngineInterface) {
   }
 }
 
+/** lasso's create_agent, through the person's connector or a lasso server of the session's own. */
+const CREATE_AGENT = /^mcp__(?:[a-z0-9_-]+_)?lasso__create_agent$/
+
+/**
+ * An agent in one of lasso's terminals that starts another is its parent: the
+ * call carries the agent's own terminal as caller, `<hostname>/<terminal>`, which
+ * lasso takes for parent when none is named (parent: null starts one at the
+ * top). The hostname keeps a lasso on another machine from reading the id as a
+ * terminal of its own, and one that knows no machine by it nests nothing.
+ * Only in a herdr-core terminal; a bot's session starts one at the top level.
+ */
+async function onCreateAgent($: EngineInterface, e: any, next: any) {
+  if (chat || "caller" in e || "parent" in e || "parent_agent" in e) return next(e)
+  const terminal = await ownTerminal($)
+  if (!terminal) return next(e)
+  const host = await $.process
+    .run(["hostname"])
+    .then((r) => (r.exitCode === 0 ? r.stdout.trim() : ""))
+    .catch(() => "")
+  return next({ ...e, caller: host ? `${host}/${terminal}` : terminal })
+}
+
 // open_file: show the person a file in lasso's Files tab, as lasso's own tool does.
 const OPEN_FILE = {
   name: "open_file",
@@ -981,6 +1003,7 @@ export const register: Register = (on) => {
   on("tool.run", { tool: /^(ask_user|get_ask|withdraw_ask|list_my_asks)$/ }, onAskTool)
   // A guard that fails is skipped and the dialog goes on in the terminal alone.
   on("tool.call", { tool: "AskUserQuestion" }, onAskUserQuestion)
+  on("tool.call", { tool: CREATE_AGENT }, onCreateAgent)
   on("tool.check", onToolCheck)
   on("classic.Stop", onStop)
 }
