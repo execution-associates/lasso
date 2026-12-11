@@ -275,13 +275,14 @@ const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Comman
 
 /**
  * The done agent an old link on screen meant: its agent was archived, so its
- * page is Done's, where it can be resumed. Only once the fleet is read, so a
- * live terminal that answers to the link always wins.
+ * page is Done's, where it can be resumed. Only once a connected fleet is
+ * read, so a live terminal that answers to the link always wins.
  */
 const archivedOnScreen = (model: AppModel): Parked | undefined => {
   const place = placeOf(model.route)
   const world = model.world
-  if (place.kind !== "agent" || !world.fleetLoaded) return undefined
+  // An empty fleet from a server still reaching herdr-core says nothing about what is live.
+  if (place.kind !== "agent" || !world.fleetLoaded || !world.connected) return undefined
   if (agentById(world, place.id) || endedById(world, place.id)) return undefined
   if (model.awaiting !== null && model.awaiting.replaceAll("/", "~") === place.id) return undefined
   return parkedByAgentId(world.parked, place.id)
@@ -2071,7 +2072,7 @@ export const App = Html.component({
           ? $.set(viewed).run(SaveAgentView.make({ id: idOf(onScreen), view: "terminal" }))
           : $.set(viewed)
         const step = arrived ? set.run(go(agentRoute(idOf(arrived)))) : set
-        const archived = world.fleetLoaded ? undefined : archivedOnScreen(viewed)
+        const archived = world.fleetLoaded && world.connected ? undefined : archivedOnScreen(viewed)
         const moved = archived ? step.run(replace(parkedRoute(archived.id))) : step
         return reread ? moved.run(LoadChanges.make({ address: onScreen!.address })) : moved
       }

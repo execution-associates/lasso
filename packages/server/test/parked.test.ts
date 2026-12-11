@@ -114,3 +114,15 @@ test("a parked agent keeps the terminal it was and its name, for old links to it
   if (taken) parked.restore(taken.row)
   expect(parked.list().find((one) => one.id === named?.id)).toMatchObject({ name: "inbox" })
 })
+
+test("a terminal started after an agent was parked takes its address and name from it", () => {
+  const parked = new ParkedAgents(openStore(":memory:"), () => 1000)
+  const done = parked.park(agent({ name: "inbox" }))
+  // The terminal that parked, seen before it is gone, keeps them.
+  parked.taken([agent({ name: "inbox", createdMs: 1 })])
+  expect(parked.list()[0]).toMatchObject({ address: "t3", name: "inbox" })
+  parked.taken([agent({ address: "t3", name: null, createdMs: 2000 })])
+  expect(parked.list()[0]).toMatchObject({ id: done?.id, address: null, name: "inbox" })
+  parked.taken([agent({ address: "t8", name: "inbox", createdMs: 3000 })])
+  expect(parked.list()[0]).toMatchObject({ address: null, name: null })
+})

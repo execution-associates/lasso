@@ -43,8 +43,10 @@ export function migrateParked(db: Database): void {
     db.exec("ALTER TABLE parked ADD COLUMN transcript TEXT")
   }
   if (!columns.some((one) => one.name === "address")) {
-    db.exec("ALTER TABLE parked ADD COLUMN address TEXT")
-    db.exec("ALTER TABLE parked ADD COLUMN name TEXT")
+    db.transaction(() => {
+      db.exec("ALTER TABLE parked ADD COLUMN address TEXT")
+      db.exec("ALTER TABLE parked ADD COLUMN name TEXT")
+    })()
   }
 }
 
@@ -109,6 +111,29 @@ export class ParkedAgents {
         name: terminal.name,
       })
     return row ? view(row) : undefined
+  }
+
+  /** Terminals already looked at by `taken`, so a fleet change writes only for new ones. */
+  private readonly known = new Set<string>()
+
+  /**
+   * A terminal started after an agent was parked took its address or name: an
+   * old link with it means the newer one, so the parked agent no longer answers to it.
+   */
+  taken(terminals: ReadonlyArray<Terminal>): void {
+    for (const terminal of terminals) {
+      const key = `${terminal.address} ${terminal.createdMs}`
+      if (this.known.has(key)) continue
+      this.known.add(key)
+      const at = { address: terminal.address, created: terminal.createdMs }
+      this.db
+        .query("UPDATE parked SET address = NULL WHERE address = $address AND parked_ms < $created")
+        .run(at)
+      if (terminal.name !== null)
+        this.db
+          .query("UPDATE parked SET name = NULL WHERE name = $name AND parked_ms < $created")
+          .run({ name: terminal.name, created: terminal.createdMs })
+    }
   }
 
   /** The session a parked agent ran, to read its transcript; undefined when it was not kept. */

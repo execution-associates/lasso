@@ -1146,6 +1146,9 @@ describe("the app", () => {
       )
       // Nothing moves until the fleet is read: a live terminal at that address would win.
       s.expectNone()
+      // Nor on a fleet from a server still reaching herdr-core, which lists nothing.
+      s.send(AppMessage.ChangedFleet({ fleet: { ...fleetOf(), connected: false } }))
+      s.expectNone()
       s.send(AppMessage.ChangedFleet({ fleet: fleetOf() }))
       assert.strictEqual(follow(s, Router.Replace), AppRoute.print(parkedRoute(7)))
       s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "parked:7", absent: true }))
