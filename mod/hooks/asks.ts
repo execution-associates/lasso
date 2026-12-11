@@ -277,12 +277,25 @@ function callKey(tool: string, input: unknown): string {
   return hash.toString(36)
 }
 
+/**
+ * The classifier's reason, short: its category (`[Irreversible Local
+ * Destruction]`), or "" for Claude Code's own wording when the classifier gave
+ * none ("…judged this action dangerous (it gave no explanation)").
+ */
+export function blockedReason(reason: string): string {
+  const said = reason.trim()
+  const category = /^\[([^\]]+)\]/.exec(said)?.[1]?.trim()
+  if (category) return category
+  if (/no explanation|no reason/i.test(said) || said.length > 80) return ""
+  return said.replace(/\.$/, "")
+}
+
 /** The ask filed when auto mode blocks a call (register.ts, onDenied). */
 export function blockedAsk(tool: string, input: unknown, reason: string) {
-  const why = reason.replace(/^\[|\]$/g, "").trim()
+  const why = blockedReason(reason)
   return {
     question: `Auto mode blocked ${blockedCall(tool, input)}. Allow it?`,
-    why: `Auto mode's classifier refused this call${why ? ` (${why})` : ""}. Allow it, and the agent runs it again on your say-so. Leave it blocked, and the agent goes on without it.`,
+    why: `Auto mode's classifier refused this call${why ? `: ${why}` : ""}. Allow it, and the agent runs it again on your say-so. Leave it blocked, and the agent goes on without it.`,
     options: [
       { id: "allow", label: "Allow it" },
       { id: "leave", label: "Leave it blocked" },

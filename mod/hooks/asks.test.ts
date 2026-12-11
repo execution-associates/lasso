@@ -12,6 +12,7 @@ import {
   permissionQuestion,
   blockedAsk,
   blockedAnswer,
+  blockedReason,
   inboxAnswers,
   resultJson,
   sessionTitle,
@@ -110,10 +111,10 @@ test("a session outside lasso's terminals is called by its folder and machine; a
 test("a blocked call's ask: the same call keeps one key, another call gets its own", () => {
   const one = blockedAsk("Bash", { command: "rm -rf build" }, "[Irreversible Local Destruction]")
   expect(one.question).toBe("Auto mode blocked Bash: rm -rf build. Allow it?")
-  expect(one.why).toContain("(Irreversible Local Destruction)")
+  expect(one.why).toContain("refused this call: Irreversible Local Destruction.")
   expect(blockedAsk("Bash", { command: "rm -rf build" }, "x").dedupe_key).toBe(one.dedupe_key)
   expect(blockedAsk("Bash", { command: "rm -rf dist" }, "x").dedupe_key).not.toBe(one.dedupe_key)
-  expect(blockedAsk("WebFetch", {}, "").why).not.toContain("()")
+  expect(blockedAsk("WebFetch", {}, "").why).toMatch(/^Auto mode's classifier refused this call\. /)
 })
 
 test("an inbox line's ask and choice, and what the agent is told", () => {
@@ -125,4 +126,14 @@ test("an inbox line's ask and choice, and what the agent is told", () => {
   ])
   expect(blockedAnswer("Bash: ls", "allow")).toContain("Run that call again")
   expect(blockedAnswer("Bash: ls", "dismissed")).toContain("go on without it")
+})
+
+test("a block's reason: its category, or nothing for Claude Code's own wording", () => {
+  expect(blockedReason("[Irreversible Local Destruction]")).toBe("Irreversible Local Destruction")
+  expect(
+    blockedReason(
+      "The server-side auto mode classifier judged this action dangerous (it gave no explanation)",
+    ),
+  ).toBe("")
+  expect(blockedReason("Destructive or Unwanted Actions.")).toBe("Destructive or Unwanted Actions")
 })
