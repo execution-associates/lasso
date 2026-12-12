@@ -48,6 +48,7 @@ import { agentBrowserConfig, agentBrowsersNote, browserNote } from "./handoff.ts
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
 import { ClaudeTheme, lassoThemeName } from "./claude-theme.ts"
 import { OmpTheme, ompThemeName, ompThemePin } from "./omp-theme.ts"
+import { prepareOmpExtension } from "./omp-live.ts"
 import { ThemeStore } from "./themes.ts"
 import { type TerminalDeps, terminalActions } from "./api-terminals.ts"
 import { classify, probe, sourcesOf } from "./botchannels.ts"
@@ -471,6 +472,17 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     machine === null && deps.gatewayUrl
       ? { LASSO_URL: deps.gatewayUrl.replace(/\/llm\/?$/, "") }
       : {}
+
+  /** Only local agents can reach this lasso's Inbox and share a private stream socket. */
+  const ompBridge = async (machine: string | null, labels: Record<string, string>) => {
+    if (machine !== null || !deps.gatewayUrl) {
+      delete labels["lasso.ompStream"]
+      return {}
+    }
+    const extension = await prepareOmpExtension()
+    labels["lasso.ompStream"] = "1"
+    return { extension, note: askCommandNote }
+  }
 
   /**
    * Claude Code on this machine goes out through lasso's tap (tap-proxy.ts),
@@ -1056,7 +1068,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             : [prompt, `Attachments (absolute paths): ${attachments.join(", ")}`]
                 .filter((one) => one !== "")
                 .join("\n\n")
-        const argvFor = (overlay: string | undefined): ReadonlyArray<string> =>
+        const argvFor = async (overlay: string | undefined): Promise<ReadonlyArray<string>> =>
           omp
             ? ompArgv({
                 prompt: told,
@@ -1064,8 +1076,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                 effort: args.effort,
                 advisor: args.advisor,
                 overlay,
-                // Where this lasso is reached (the agent's own machine), how to ask the person.
-                note: machine === null && deps.gatewayUrl ? askCommandNote : undefined,
+                ...(await ompBridge(machine, labels)),
                 extra,
               })
             : told === ""
@@ -1086,7 +1097,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                   sdkKey,
                 ),
               ]
-            : argvFor(await ompOverlay(cwd))
+            : await argvFor(await ompOverlay(cwd))
           const ran = await deps.runProgram({
             argv,
             cwd,
@@ -1790,7 +1801,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "resume_agent",
       description:
-        "Bring back an agent whose terminal finished (claude exited and nothing took its place): its own conversation (`claude --resume`, else `--continue`) in its folder, on its machine, with its title and labels, in a new terminal that stays as a shell when claude exits. The finished one is removed; its folder is kept. Returns the new terminal.",
+        "Bring back an agent whose terminal finished: its own conversation (--resume, else --continue) in its folder, on its machine, with its title and labels, in a new terminal that stays as a shell when the agent exits. The finished one is removed; its folder is kept. Returns the new terminal.",
       method: "POST",
       path: "agents/resume",
       input: S.Struct(agentArg),
@@ -1834,22 +1845,32 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (handed.fallback !== null) labels["lasso.browser"] = handed.fallback
         else delete labels["lasso.browser"]
         if (named && !profile) delete labels["lasso.profile"]
-        await tapInto(machine, env, labels)
-        const scheme = labels["lasso.scheme"]
-        const themed = await themeArgs(
-          scheme === "light" || scheme === "dark" ? scheme : undefined,
-          machine,
-        )
-        Object.assign(env, claudeTheme?.shellEnv(themed) ?? {})
-        const argv = [
-          "claude",
-          ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
-          ...(labels["lasso.effort"] ? ["--effort", labels["lasso.effort"]] : []),
-          ...themed,
-          ...(session ? ["--resume", session.id] : ["--continue"]),
-          ...handed.claude,
-        ]
-        if (labels[archiveLabel] === "1") withArchiveNote(argv)
+        let argv: ReadonlyArray<string>
+        if (labels["lasso.harness"] === "omp") {
+          argv = ompArgv({
+            prompt: "",
+            ...(await ompBridge(machine, labels)),
+            extra: session?.kind === "omp" ? ["--resume", session.path] : ["--continue"],
+          })
+        } else {
+          await tapInto(machine, env, labels)
+          const scheme = labels["lasso.scheme"]
+          const themed = await themeArgs(
+            scheme === "light" || scheme === "dark" ? scheme : undefined,
+            machine,
+          )
+          Object.assign(env, claudeTheme?.shellEnv(themed) ?? {})
+          const claude = [
+            "claude",
+            ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
+            ...(labels["lasso.effort"] ? ["--effort", labels["lasso.effort"]] : []),
+            ...themed,
+            ...(session ? ["--resume", session.id] : ["--continue"]),
+            ...handed.claude,
+          ]
+          if (labels[archiveLabel] === "1") withArchiveNote(claude)
+          argv = claude
+        }
         const ran = await deps.runProgram({
           argv,
           cwd: found.cwd,
@@ -1873,7 +1894,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "resume_archived",
       description:
-        "Bring an archived agent back: its own session (`claude --resume`) in its folder, on its machine. A message, when given, is its first turn. Returns its new terminal.",
+        "Bring an archived agent back: its own session (--resume) in its folder, on its machine. A message, when given, is its first turn. Returns its new terminal.",
       method: "POST",
       path: "parked/:id/resume",
       input: S.Struct({ id: S.String, message: optional(S.String) }),
@@ -1881,12 +1902,21 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const taken = deps.parked.take(Number(id), message?.trim() || undefined)
         if (!taken) throw new ActionError("not found", 404)
         try {
-          const labels = taken.params.labels as Record<string, string> | undefined
-          const ran = await deps.runProgram(
-            labels
-              ? { ...taken.params, labels: resumedLabels(labels, taken.parked.parkedMs) }
-              : taken.params,
+          const labels = resumedLabels(
+            taken.params.labels as Record<string, string>,
+            taken.parked.parkedMs,
           )
+          if (labels["lasso.harness"] === "omp") {
+            const machine = taken.parked.machine
+            taken.params.argv = ompArgv({
+              prompt: "",
+              ...(await ompBridge(machine, labels)),
+              extra: (taken.params.argv as string[]).slice(1),
+            })
+            taken.params.env = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
+            taken.params.stay = true
+          }
+          const ran = await deps.runProgram({ ...taken.params, labels })
           // A resume with no conversation to continue exits at once. The agent
           // must not vanish with it: if its terminal is gone within a few
           // seconds, it goes back on the parked list.

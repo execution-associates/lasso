@@ -154,6 +154,28 @@ test("the shell names a process's session: its open file, else its folder's newe
   }
 })
 
+test("a subagent's file held open before the session's own is passed over for the session's", async () => {
+  const home = await mkdtemp(join(tmpdir(), "lasso-omp-"))
+  const bucket = join(home, ".omp", "agent", "sessions", "-proj")
+  const id = "2026-12-12T04-26-55-890Z_01a26881-0612"
+  await mkdir(join(bucket, id), { recursive: true })
+  const main = join(bucket, `${id}.jsonl`)
+  const sub = join(bucket, id, "ChatSurface.jsonl")
+  await writeFile(main, `${JSON.stringify(header)}\n`)
+  await writeFile(sub, `${JSON.stringify(header)}\n`)
+  // fd 3 (the subagent's) is listed before fd 4 (the session's), as omp held them.
+  const proc = Bun.spawn(["sh", "-c", 'exec 3<"$1" 4<"$2"; exec sleep 30', "sh", sub, main])
+  try {
+    await Bun.sleep(50)
+    const run = Bun.spawnSync(["sh", "-c", ompSessionScript, "sh", String(proc.pid)], {
+      env: { ...process.env, HOME: home },
+    })
+    expect(run.stdout.toString().trim()).toBe(main)
+  } finally {
+    proc.kill()
+  }
+})
+
 test("a terminal running omp under its shell is read as an omp session, page by page as Claude Code records", async () => {
   const path = "/home/u/.omp/agent/sessions/-w/2026-11-28T23-08-07-093Z_01a2.jsonl"
   const text = [header, user, assistant, result, reply, ...bookkeeping]

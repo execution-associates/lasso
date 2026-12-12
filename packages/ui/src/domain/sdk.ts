@@ -35,6 +35,11 @@ export const SdkLive = Schema.Struct({
   shown: Schema.Number,
   /** The session it is of: a live reply belongs to one conversation. */
   session: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /**
+   * What the turn was asked, while its transcript is not written yet: an omp
+   * session writes the person's prompt with the reply, at the reply's end.
+   */
+  prompt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** What its latest turn asked for, as the tap saw it: model, effort, window. */
   meta: Schema.optionalKey(Schema.NullOr(TapMeta)),
   /** What Claude Code's settings start each model on. */
@@ -50,6 +55,7 @@ export const emptyLive: SdkLive = {
   message: null,
   done: false,
   shown: 0,
+  prompt: null,
 }
 
 interface StreamEvent {
@@ -130,13 +136,16 @@ const toolKinds: ReadonlySet<string> = new Set(["tool", "todos", "task", "spawn"
 
 /**
  * Which of the live blocks the transcript already holds: a text or thinking
- * block the transcript has word for word, a tool call by its place among the
- * message's calls.
+ * block the transcript has word for word (or as the whole message the live
+ * one is the start of), a tool call by its place among the message's calls.
  */
 export function heldBlocks(live: SdkLive, said: ReadonlyArray<Said>): ReadonlyArray<boolean> {
   const mine = live.message === null ? [] : said.filter((one) => one.message === live.message)
-  // The turn over and the message read: whatever did not match word for word is the transcript's too.
-  if (!live.busy && live.done && mine.length > 0) return live.blocks.map(() => true)
+  // omp writes every block of a message in one record. Claude Code may
+  // still be writing later blocks even after the stream says it is done.
+  if (mine.length > 0 && (live.message?.startsWith("omp:") || (!live.busy && live.done))) {
+    return live.blocks.map(() => true)
+  }
   let tools = mine.filter((one) => toolKinds.has(one.kind)).length
   const held = live.blocks.map((block) => {
     if (block.kind === "tool") return tools-- > 0
@@ -193,6 +202,23 @@ export interface ShownBlock {
   readonly index: number
   readonly block: LiveBlock
   readonly text: string
+}
+
+/**
+ * What the live turn's prompt said, while the transcript does not hold it
+ * yet: an omp session writes the person's prompt with the reply, at the
+ * reply's end, so until then only the stream has it. Once the message is
+ * read, or the newest prompt read is these words, the transcript's is shown.
+ */
+export function livePrompt(live: SdkLive, said: ReadonlyArray<Said>): string | undefined {
+  const prompt = live.prompt?.trim() ?? ""
+  if (prompt === "") return undefined
+  if (live.message !== null && said.some((one) => one.message === live.message)) return undefined
+  const newest = said.findLast((one) => one.kind === "user")
+  const sameWords =
+    newest !== undefined &&
+    (newest.text ?? "").replace(/\s+/g, " ").trim() === prompt.replace(/\s+/g, " ").trim()
+  return sameWords ? undefined : prompt
 }
 
 /**

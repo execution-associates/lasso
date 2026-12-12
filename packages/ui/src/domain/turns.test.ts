@@ -91,6 +91,19 @@ describe("a session as turns", () => {
 })
 
 describe("a tool call as a row", () => {
+  it("names a question once, live and after the answer is recorded", () => {
+    expect(toolLabel({ kind: "tool", name: "ask" })).toMatchObject({
+      verb: "Asking",
+      target: "a question",
+      context: "",
+    })
+    expect(toolLabel(tool("AskUserQuestion", {}))).toMatchObject({
+      verb: "Asked",
+      target: "a question",
+      context: "",
+    })
+  })
+
   it("says what it did by state, the target first and its context quieter", () => {
     expect(
       toolLabel(tool("Read", { file_path: "/w/src/a/login.ts", offset: 10, limit: 20 })),

@@ -266,13 +266,12 @@ export const ompOverlayText = (keys: Yaml, what: string): string =>
   `# lasso's omp overlay for this run: ${what}.\n${JSON.stringify(keys, null, 2)}\n`
 
 /**
- * What an agent with no mod is told about asking the person: the command
- * (`scripts/lasso-ask`, on its PATH where lasso is installed) and how the
- * answer comes back (ask-delivery.ts). Claude Code has the mod's note instead.
+ * Local omp sessions can wait in the native ask tool or ask asynchronously.
  */
 export const askCommandNote = [
   "# Asking the person (lasso's Inbox)",
-  "When something needs the person's judgement (a decision, an approval, a choice between real options, anything you would otherwise stop and wait in the terminal for), ask through lasso instead of waiting. Run this in a shell:",
+  "When you need the person's judgement and must wait, use `ask` with a simple radio group or text field. Lasso mirrors it in their Inbox; the first answer there or in the terminal returns directly from the tool. Do not file a second ask for it.",
+  "When you can continue other work, ask asynchronously instead. Run this in a shell:",
   '  lasso-ask "<one clear question>" --why "<short context>" --option "<the answer you would pick>" --option "<another>"',
   "It prints the ask's id and returns at once: go on with other work. When they answer, lasso types one line into this terminal, as a message to you: `[lasso inbox] <ask_id> answered <choice> <text>` (choice `-` when they wrote their own words), or `[lasso inbox] <ask_id> dismissed` / `expired`. Act on it once; a line for an ask you have already acted on is a repeat. Dismissed means no.",
   "Before you end a turn that leaves a decision or a go-ahead with the person, file it as an ask. `lasso-ask withdraw <ask_id>` takes one back when they answered some other way; `lasso-ask --help` has the rest. Never put secrets in an ask.",
@@ -282,6 +281,8 @@ export interface OmpLaunch {
   readonly prompt: string
   /** Appended to omp's system prompt (--append-system-prompt): what lasso tells an agent it runs. */
   readonly note?: string | undefined
+  /** The per-launch extension on lasso's own machine. */
+  readonly extension?: string | undefined
   readonly model?: string | undefined
   readonly effort?: string | undefined
   readonly advisor?: boolean | undefined
@@ -341,6 +342,7 @@ export const splitArgs = (text: string): ReadonlyArray<string> => {
 export const ompArgv = (launch: OmpLaunch): ReadonlyArray<string> => {
   const argv = ["omp", "--yolo"]
   if (launch.overlay) argv.push("--config", launch.overlay)
+  if (launch.extension) argv.push("--extension", launch.extension)
   const model = launch.model?.trim()
   if (model) argv.push("--model", model)
   const effort = launch.effort?.trim()

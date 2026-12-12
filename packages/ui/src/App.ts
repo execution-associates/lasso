@@ -2416,8 +2416,23 @@ export const App = Html.component({
         // Another session (/clear, a resume): the last one's reply is not this one's.
         const moved =
           message.session != null && kept.session != null && message.session !== kept.session
-        const held = moved ? emptyLive : kept
+        // The stream began again (a tap's buffer swept, or its lasso restarted): its offset went back.
+        const reset = message.next < message.from
+        const held = moved || reset ? emptyLive : kept
         const folded = foldSdkEvents(held, message.events)
+        // A turn that ended with no message (Escape) keeps neither its reply nor what it asked.
+        const cut =
+          folded.message === null &&
+          message.events.some(
+            (one) =>
+              typeof one === "object" && one !== null && "type" in one && one.type === "result",
+          )
+        // Another message started: the last turn's prompt is not this one's.
+        const started =
+          held.message !== null && folded.message !== null && folded.message !== held.message
+        // The prompt stays for the turn it was asked in; another turn's, or an ended one's, does not.
+        const prompt =
+          cut || started ? (message.prompt ?? null) : (message.prompt ?? held.prompt ?? null)
         const next = {
           ...folded,
           next: message.next,
@@ -2426,6 +2441,7 @@ export const App = Html.component({
           // A new message is revealed from its start.
           shown: folded.message === held.message ? held.shown : 0,
           session: message.session ?? held.session ?? null,
+          prompt,
           meta: message.meta ?? (moved ? null : (held.meta ?? null)),
           efforts: message.efforts ?? held.efforts ?? null,
         }

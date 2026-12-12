@@ -1,0 +1,242 @@
+// Loaded inside omp. Mirror a whole supported form as one hook ask per field.
+// Hook answers return through the tool, never as another terminal message.
+const decode = (text) =>
+  text.replace(
+    /&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos|nbsp));/gi,
+    (whole, dec, hex, name) => {
+      if (name)
+        return { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " }[name.toLowerCase()]
+      const point = Number.parseInt(dec ?? hex, dec === undefined ? 16 : 10)
+      return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : whole
+    },
+  )
+
+/** Keep omp's native dialog alone when the Inbox cannot represent every field. */
+async function readForm(html) {
+  const fields = new Map()
+  const labels = new Map()
+  let context = ""
+  let label
+  let select
+  let bad = false
+  const control = (el) => {
+    const kind =
+      el.tagName === "input" ? (el.getAttribute("type") ?? "text").toLowerCase() : el.tagName
+    const name = el.getAttribute("name")
+    if (
+      !name ||
+      el.hasAttribute("disabled") ||
+      el.hasAttribute("multiple") ||
+      !["text", "email", "url", "tel", "search", "textarea", "radio", "select"].includes(kind)
+    ) {
+      bad = true
+      return
+    }
+    const id = el.getAttribute("id")
+    const existing = fields.get(name)
+    if (existing && (kind !== "radio" || existing.kind !== "radio")) {
+      bad = true
+      return
+    }
+    const field = existing ?? { name, kind, id, context, label, options: [] }
+    fields.set(name, field)
+    if (kind === "radio") {
+      field.options.push({
+        id,
+        label,
+        value: el.getAttribute("value") ?? "on",
+        aria: el.getAttribute("aria-label"),
+      })
+    } else if (kind === "select") {
+      select = field
+      el.onEndTag(() => {
+        select = undefined
+      })
+    }
+  }
+  // HTMLRewriter streams the text in chunks. Collect labels by reference:
+  // the label usually follows its radio, and a select's options are not its label.
+  const capture = (start, finish) => {
+    let node
+    return {
+      element(el) {
+        node = { text: "" }
+        start?.(node, el)
+        el.onEndTag(() => {
+          node.text = decode(node.text).replace(/\s+/g, " ").trim()
+          finish(node)
+          node = undefined
+        })
+      },
+      text(chunk) {
+        if (node && (node !== label || !select)) node.text += chunk.text
+      },
+    }
+  }
+  const parser = new HTMLRewriter()
+    .on("form input, form textarea, form select, form booldeck", { element: control })
+    .on(
+      "form legend, form p, form h1, form h2, form h3, form h4, form h5, form h6",
+      capture(null, (node) => {
+        context = node.text
+      }),
+    )
+    .on(
+      "form label",
+      capture(
+        (node, el) => {
+          label = node
+          const id = el.getAttribute("for")
+          if (id) labels.set(id, node)
+        },
+        () => {
+          label = undefined
+        },
+      ),
+    )
+    .on(
+      "form option",
+      capture(
+        (node, el) => {
+          node.value = el.getAttribute("value")
+          if (el.hasAttribute("disabled")) bad = true
+        },
+        (node) => {
+          select?.options.push({ label: node, value: node.value ?? node.text })
+        },
+      ),
+    )
+  await parser.transform(new Response(html)).text()
+  if (bad || !fields.size || fields.size > 4) return
+  for (const field of fields.values()) {
+    const radio = field.kind === "radio"
+    const title = !radio && (field.label?.text || labels.get(field.id)?.text)
+    field.question = title || field.context || field.name
+    if (
+      field.question.length > 2000 ||
+      field.options.length > 9 ||
+      ((radio || field.kind === "select") && !field.options.length)
+    )
+      return
+    field.allowOther = !field.options.length || (radio && field.options.length > 1)
+    field.options = field.options.map((option, i) => ({
+      id: `o${i}`,
+      value: decode(option.value),
+      label: option.label?.text || labels.get(option.id)?.text || option.aria || option.value,
+    }))
+    if (field.options.some((o) => !o.label || o.label.length > 200)) return
+  }
+  return [...fields.values()]
+}
+
+/** omp 19 reports submitted values to the model, and labels to its own UI. */
+function formResult(fields, statuses) {
+  const data = Object.create(null)
+  const answers = fields.map(({ name, question, options }, i) => {
+    const { choice, text } = statuses[i]
+    const picked = options.find((option) => option.id === choice)
+    data[name] = picked?.value ?? text
+    return { name, question, answer: picked?.label ?? text }
+  })
+  return {
+    content: [{ type: "text", text: `User answers:\n${JSON.stringify(data, null, 2)}` }],
+    details: { answers },
+  }
+}
+
+export function registerOmpAsks(pi, url, terminal, sessionId) {
+  pi.registerTool({
+    name: "ask",
+    label: "Ask",
+    description:
+      "Ask the user to complete one HTML <form>. Use a <fieldset> with <legend> and wrapped <label><input type=radio name=... value=...>Choice</label> options sharing one name, or a labelled text input, textarea or single select. Lasso mirrors these in the Inbox. Other forms stay in the terminal. Every control needs a name. No submit buttons, scripts or styles. Returns submitted values as JSON.",
+    parameters: pi.zod.object({ html: pi.zod.string() }),
+    loadMode: "essential",
+    strict: true,
+    approval: "read",
+    async execute(callId, params, signal, onUpdate, ctx) {
+      if (ctx.agent.kind !== "main" || ctx.mode !== "tui" || !ctx.hasUI)
+        return ctx.invokeTool(params)
+      const fields = await readForm(params.html).catch(() => undefined)
+      if (!fields) return ctx.invokeTool(params)
+      const base = `${url.replace(/\/+$/, "")}/api/agent-asks/mine`
+      const headers = {
+        "x-lasso-terminal": terminal,
+        "x-lasso-session": sessionId(ctx) ?? "",
+        "content-type": "application/json",
+      }
+      const stop = new AbortController()
+      const active = signal ? AbortSignal.any([stop.signal, signal]) : stop.signal
+      const native = ctx.invokeTool(params, { signal: active, onUpdate })
+      const filed = []
+      const request = async (path, body) => {
+        const response = await fetch(base + path, {
+          headers,
+          ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+          // A POST must finish even if the native dialog wins so we have the
+          // id to withdraw. Reads can be cancelled immediately.
+          signal: body
+            ? AbortSignal.timeout(3000)
+            : AbortSignal.any([active, AbortSignal.timeout(3000)]),
+        })
+        if (!response.ok) throw Error(`Inbox: ${response.status}`)
+        return response.json()
+      }
+      const file = async () => {
+        for (const [i, field] of fields.entries()) {
+          active.throwIfAborted()
+          const { ask_id } = await request("", {
+            question: field.question,
+            options: field.options.map(({ id, label }) => ({ id, label })),
+            allow_other: field.allowOther,
+            blocking: true,
+            source: "hook",
+            dedupe_key: `omp:${i}:${callId}`,
+          })
+          filed.push(encodeURIComponent(ask_id))
+        }
+      }
+      const filing = file()
+      const inbox = async () => {
+        await filing
+        const statuses = []
+        for (;;) {
+          active.throwIfAborted()
+          await Promise.all(
+            filed.map(async (id, i) => {
+              if (statuses[i]?.state !== "answered") statuses[i] = await request(`/${id}`)
+            }),
+          )
+          const closed = statuses.find((one) => one.state !== "answered" && one.state !== "open")
+          if (closed) {
+            const text =
+              closed.state === "expired"
+                ? "Prompt expired before any answer was given"
+                : "Prompt cancelled by user before any answer was given"
+            return { content: [{ type: "text", text }], isError: true }
+          }
+          if (statuses.every((one) => one.state === "answered")) return formResult(fields, statuses)
+          await Bun.sleep(500)
+        }
+      }
+      const withdraw = async () => {
+        await filing.catch(() => undefined)
+        await Promise.allSettled(filed.splice(0).map((id) => request(`/${id}/withdraw`, {})))
+      }
+      try {
+        // A partial set of Inbox questions is unusable. Take it back at once
+        // on failure, leaving the original terminal dialog open.
+        return await Promise.race([
+          native,
+          inbox().catch(async () => {
+            if (!active.aborted) await withdraw()
+            return native
+          }),
+        ])
+      } finally {
+        stop.abort()
+        await withdraw()
+      }
+    },
+  })
+}

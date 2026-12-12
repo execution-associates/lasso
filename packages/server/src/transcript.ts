@@ -17,6 +17,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import type { DialogQuestion } from "@lasso/protocol"
 import { ompSessionId, ompSessionPath, ompSessionScript, ompToClaude } from "./omp-transcript.ts"
+import { readOmp } from "./omp-live.ts"
 
 export type Call = <T>(method: string, params: Record<string, unknown>) => Promise<T>
 
@@ -39,6 +40,8 @@ export interface Session {
   readonly remote?: string
   /** An omp (Oh My Pi) session, whose records are read as Claude Code's. */
   readonly kind?: "omp"
+  /** The local omp process serving this session's in-flight reply. */
+  readonly ompPid?: number
 }
 
 export interface TranscriptPage {
@@ -374,7 +377,8 @@ export class Transcripts {
     const wrapped =
       typeof foreground === "number" &&
       Number.isInteger(foreground) &&
-      record.foreground?.name !== "claude"
+      record.foreground?.name !== "claude" &&
+      record.foreground?.name !== "omp"
         ? Number(
             (
               await this.exec(machine, ["pgrep", "-P", String(foreground), "-x", "claude"]).catch(
@@ -405,6 +409,11 @@ export class Transcripts {
                 .split("\n")[0],
             )
       if (Number.isInteger(omp) && omp > 0) {
+        if (machine === null) {
+          const live = await readOmp(this.home(), address, omp)
+          const path = live?.file && ompSessionPath(live.file)
+          if (path) return { id: ompSessionId(path), path, machine, kind: "omp", ompPid: omp }
+        }
         const path = ompSessionPath(
           (await this.exec(machine, ["sh", "-c", ompSessionScript, "sh", String(omp)])).trim(),
         )
@@ -471,6 +480,18 @@ export class Transcripts {
     const name = listed.trim()
     const id = safeSessionId(name.replace(/\.jsonl$/, ""))
     return id ? { id, path: join(dir, `${id}.jsonl`), machine } : undefined
+  }
+
+  /** Don't attach an in-flight reply to the previous conversation during a session switch. */
+  async ompStream(address: string, after: number) {
+    const session = await this.session(address)
+    const live = session?.ompPid && (await readOmp(this.home(), address, session.ompPid, after))
+    if (!session || !live || live.file !== session.path) {
+      if (live) this.sessions.delete(address)
+      return { events: [], next: 0, session: null }
+    }
+    const { file: _, ...read } = live
+    return { ...read, session: session.id }
   }
 
   /**

@@ -87,8 +87,10 @@ a door on lasso's server so its token never reaches a browser.
     herdr-core holds the line while a person is typing there. Claude Code and
     omp sessions are typed into (Claude Code queues a line typed mid-turn and
     reads it at its next step; omp reads it at once and puts the command it was
-    running in the background), by the lasso holding the runner lease. An omp
-    agent has no mod: it asks with `scripts/lasso-ask` (on agents' PATH beside
+    running in the background), by the lasso holding the runner lease. A local
+    omp agent's `ask` tool mirrors supported forms as hook asks; it takes the
+    first answer from the Inbox or the terminal, without typing a second
+    message. For asynchronous questions it uses `scripts/lasso-ask` (on agents' PATH beside
     `lasso-ask-wait`), a command any harness can run, which files as its
     `$HC_TERMINAL_ID` alone (a form to `POST /api/agent-asks/mine` with
     `X-Lasso-Terminal`, where `option` is a label and `option_url` is
@@ -159,6 +161,15 @@ a door on lasso's server so its token never reaches a browser.
     asks them and count against the plan's Codex allowance; lasso reads
     Codex's token fresh each time and refreshes it only once it has expired,
     under Codex's `auth.lock`.
+  - `omp-live.ts`: for local Oh My Pi agents, lasso supplies an extension
+    with `--extension`, without changing the person's extensions. The agent
+    serves its session path and the current reply over a private Unix socket.
+    Chat reads it through `read_sdk_stream` until the transcript takes over.
+    The extension also takes the chat's queue between steps
+    (`POST /api/chat-queue/mine/take`), as the mod does for Claude Code, and
+    says when its turn begins and ends (`/api/chat-queue/mine/turn`).
+    Older agents and other machines still use the terminal's session breadcrumb
+    or the JSONL file in its working directory's bucket.
   - `tap.ts`, `tap-proxy.ts`, `tap-client.ts`: the tap (README, "Streaming
     Chat: the tap", says what it does for a user), so a Claude Code
     agent's Chat streams its reply as it is written (its transcript has a

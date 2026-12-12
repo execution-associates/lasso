@@ -403,6 +403,44 @@ modelPresets:
   ).toContain("a model preset is omp's")
 })
 
+test("local omp agents stream on creation and resume; a remote agent never calls this machine's loopback", async () => {
+  const home = mkdtempSync(join(tmpdir(), "omp-home-"))
+  const was = process.env.HOME
+  process.env.HOME = home
+  try {
+    const { tool, runs, terminals, deps } = world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
+    const launch = { harness: "omp", checkout: "none", cwd: "/work", prompt: "hi" }
+    await tool("create_agent", launch)
+    const active = runs[0]!
+    expect(active).toMatchObject({
+      labels: { "lasso.ompStream": "1" },
+      env: { LASSO_URL: "http://127.0.0.1:8290" },
+    })
+    const argv = active.argv as string[]
+    expect(argv).toContain("--extension")
+    expect(statSync(argv[argv.indexOf("--extension") + 1]!).isFile()).toBe(true)
+    await tool("create_agent", { ...launch, host: "mini" })
+    expect(runs[1]?.argv).toEqual(["omp", "--yolo", "--", "hi"])
+    expect(runs[1]?.labels).not.toHaveProperty("lasso.ompStream")
+    const ended = terminal("t5", { live: false, labels: active.labels as Record<string, string> })
+    terminals.push(ended)
+    await tool("resume_agent", { agent: "t5" })
+    expect(runs[2]?.argv).toContain("--extension")
+    expect(runs[2]?.argv).toContain("--continue")
+    const path = join(home, ".omp/agent/sessions/-scratch/first.jsonl")
+    const parked = deps.parked.park(ended, { path, machine: null, kind: "omp", id: "first" })!
+    expect(deps.parked.sessionOf(parked.id)?.kind).toBe("omp")
+    await tool("resume_archived", { id: String(parked.id), message: "again" })
+    const resumed = runs[3]?.argv as string[]
+    expect(resumed[0]).toBe("omp")
+    expect(resumed).toContain("--extension")
+    expect(resumed.slice(-4)).toEqual(["--resume", path, "--", "again"])
+  } finally {
+    process.env.HOME = was
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => {
   const { tool, runs } = world()
   const home = mkdtempSync(join(tmpdir(), "lasso-omp-home-"))

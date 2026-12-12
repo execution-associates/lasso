@@ -527,6 +527,107 @@ describe("the app", () => {
       }),
   )
 
+  it.effect("an omp stream's prompt stays for its turn, and goes when it starts over", () =>
+    Effect.gen(function* () {
+      const s = yield* story(agentRoute("t6"))
+      s.send(
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(
+            terminal("t6", {
+              program: "omp",
+              labels: {
+                "lasso.kind": "agent",
+                "lasso.harness": "omp",
+                "lasso.ompStream": "1",
+              },
+            }),
+          ),
+        }),
+      )
+      while (s.pending.some((run) => run.command.name === LoadChanges.name))
+        s.resolve(LoadChanges, Component.noop)
+      const read = (fields: {
+        from: number
+        next: number
+        events: ReadonlyArray<unknown>
+        prompt?: string | null
+        session?: string | null
+      }) =>
+        s.send(
+          AppMessage.LoadedSdkStream({
+            address: "t6",
+            busy: true,
+            error: null,
+            ...fields,
+          }),
+        )
+      const live = () => s.model.sdkLive["t6"]
+      read({
+        from: 0,
+        next: 3,
+        session: "omp-a",
+        prompt: "Fix the login",
+        events: [
+          {
+            type: "stream_event",
+            parent_tool_use_id: null,
+            event: { type: "message_start", message: { id: "omp:1" } },
+          },
+          {
+            type: "stream_event",
+            parent_tool_use_id: null,
+            event: { type: "content_block_start", content_block: { type: "text", text: "" } },
+          },
+          {
+            type: "stream_event",
+            parent_tool_use_id: null,
+            event: { type: "content_block_delta", delta: { type: "text_delta", text: "Hi" } },
+          },
+        ],
+      })
+      assert.strictEqual(live()?.prompt, "Fix the login")
+      // A read without it, in the same turn: the prompt it showed is still that turn's.
+      read({
+        from: 3,
+        next: 5,
+        events: [
+          {
+            type: "stream_event",
+            parent_tool_use_id: null,
+            event: { type: "content_block_delta", delta: { type: "text_delta", text: " there" } },
+          },
+        ],
+      })
+      assert.strictEqual(live()?.prompt, "Fix the login")
+      assert.deepStrictEqual(live()?.blocks, [{ kind: "text", text: "Hi there" }])
+      // Another message: the last turn's prompt is not this one's.
+      read({
+        from: 5,
+        next: 6,
+        events: [
+          {
+            type: "stream_event",
+            parent_tool_use_id: null,
+            event: { type: "message_start", message: { id: "omp:2" } },
+          },
+        ],
+      })
+      assert.strictEqual(live()?.prompt, null)
+      read({ from: 6, next: 6, prompt: "Second ask", events: [] })
+      assert.strictEqual(live()?.prompt, "Second ask")
+      // The stream began again (a restart): its offset went back and nothing it had is shown.
+      read({ from: 6, next: 0, events: [], prompt: null })
+      assert.deepStrictEqual(live()?.blocks, [])
+      assert.strictEqual(live()?.message, null)
+      assert.strictEqual(live()?.prompt, null)
+      read({ from: 0, next: 2, session: "omp-a", prompt: "Ask again", events: [] })
+      assert.strictEqual(live()?.prompt, "Ask again")
+      // Another session: its prompt is not this conversation's.
+      read({ from: 2, next: 2, session: "omp-b", events: [] })
+      assert.strictEqual(live()?.prompt, null)
+    }),
+  )
+
   it.effect("a group's fold is kept on the server like a section's", () =>
     Effect.gen(function* () {
       const s = yield* story()
