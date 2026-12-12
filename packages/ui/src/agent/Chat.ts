@@ -1706,12 +1706,15 @@ export const ChatView = (
   const ompFirst =
     ompAgent && terminal.live && terminal.turn === 0 && terminal.status?.state !== "error"
   const kind = attention(terminal)
+  const openAsks = agentAsks(model.world, terminal).open
   const blocked =
     kind === "needs-you" &&
     !answeredHere(model.world, terminal) &&
-    (questionOf(terminal) !== undefined ||
+    (ompAgent ||
+      questionOf(terminal) !== undefined ||
       permissionOf(terminal) !== undefined ||
       asksTrust(terminal))
+  const showDialog = blocked && !(ompAgent && openAsks.some((ask) => ask.agent?.source === "hook"))
   const key = `chat:${id}`
   const draft = draftOf(model, key)
   const slash = /^\/\S*$/.test(draft)
@@ -1844,14 +1847,14 @@ export const ChatView = (
                   )
                 : false,
               reply,
-              blocked
+              showDialog
                 ? h.div.class("chat-card mt-2").children(AgentCard(h, model, terminal, false))
                 : false,
               // What it asked with ask_user, answerable here as in the Inbox. A
               // Claude Code hook's ask mirrors the dialog its status card above
               // draws; omp has no such card, so its hook's asks are drawn here.
-              ...agentAsks(model.world, terminal)
-                .open.filter((ask) => ask.agent?.source !== "hook" || ompAgent)
+              ...openAsks
+                .filter((ask) => ask.agent?.source !== "hook" || ompAgent)
                 .map((ask) =>
                   h.div
                     .key(`ask-${ask.id}`)

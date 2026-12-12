@@ -312,7 +312,8 @@ export const AgentCard = (
   const questions = questionsOf(terminal)
   const permission = permissionOf(terminal)
   const trust = asksTrust(terminal)
-  const kind = questions.length > 0 ? "Question" : trust ? "Trust" : "Permission"
+  const kind =
+    questions.length > 0 ? "Question" : trust ? "Trust" : permission ? "Permission" : "Input"
   const many = questions.length > 1
   return CardShell(h, index, AppMessage.ClickedGo({ route: agentRoute(id) }))
     .key(terminal.address)
@@ -356,29 +357,31 @@ export const AgentCard = (
                 }),
               ),
             ]
-          : [
-              Body(
-                h,
-                CardTitle(h, "Allow this command?"),
-                Code(h, model, `card:${id}`, (permission ?? "").replace(/^Bash\((.*)\)$/s, "$1")),
-              ),
-              CardActions(
-                h,
-                Chip(h, {
-                  label: "Allow once",
-                  message: AppMessage.AllowedPermission({ id }),
-                  primary: true,
-                  key: "y",
-                  live: focused,
-                }),
-                Chip(h, {
-                  label: "Deny",
-                  message: AppMessage.DeniedPermission({ id }),
-                  key: "d",
-                  live: focused,
-                }),
-              ),
-            ],
+          : !permission
+            ? Body(h, CardTitle(h, "Answer in the agent’s terminal."))
+            : [
+                Body(
+                  h,
+                  CardTitle(h, "Allow this command?"),
+                  Code(h, model, `card:${id}`, permission.replace(/^Bash\((.*)\)$/s, "$1")),
+                ),
+                CardActions(
+                  h,
+                  Chip(h, {
+                    label: "Allow once",
+                    message: AppMessage.AllowedPermission({ id }),
+                    primary: true,
+                    key: "y",
+                    live: focused,
+                  }),
+                  Chip(h, {
+                    label: "Deny",
+                    message: AppMessage.DeniedPermission({ id }),
+                    key: "d",
+                    live: focused,
+                  }),
+                ),
+              ],
     )
 }
 

@@ -81,6 +81,25 @@ const scene = (asks = examples, route = nowRoute) =>
   })
 
 describe("the Inbox", () => {
+  it.effect("does not offer permission keys for an unmirrored omp dialog", () =>
+    Effect.gen(function* () {
+      const s = yield* scene([])
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({
+          fleet: {
+            core: "devbox",
+            connected: true,
+            terminals: [{ ...blocked("t1", 0), program: "omp" }],
+          },
+        }),
+      )
+      s.expectMount(NowCarousel({ index: 0 }))
+      s.expect(Locator.text("Answer in the agent’s terminal.")).toExist()
+      s.expect(button(/Allow once|Deny/)).toBeAbsent()
+    }),
+  )
+
   it.effect(
     "opens from the rail's header with its count and pages one card at a time by button, key and swipe, and closes on a press outside",
     () =>
