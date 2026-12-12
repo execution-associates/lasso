@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { modelName, sessionSettingsOf, tokenCount, windowOf } from "./session.ts"
+import {
+  modelName,
+  sessionSettingCommand,
+  sessionSettingsOf,
+  tokenCount,
+  windowOf,
+} from "./session.ts"
 
 const reply = (model: string, usage: Record<string, number> = {}) => ({
   type: "assistant",
@@ -86,6 +92,74 @@ describe("sessionSettingsOf", () => {
     ).toBe(1_000_000)
   })
 
+  it("reads an omp session's current model and effort from its own change records", () => {
+    const changed = (model: string) => ({ type: "model_change", model })
+    const level = (thinkingLevel: string, configured: string | null = null) => ({
+      type: "thinking_level_change",
+      thinkingLevel,
+      configured,
+    })
+    const settings = sessionSettingsOf(
+      [
+        changed("anthropic/claude-opus-5"),
+        level("high"),
+        { type: "assistant", message: { role: "assistant", model: "anthropic/claude-opus-5" } },
+        changed("openai-codex/gpt-5.6-sol"),
+        level("high", "auto"),
+      ],
+      null,
+      {},
+    )
+    expect(settings.model).toBe("openai-codex/gpt-5.6-sol")
+    // What was picked (auto) is the setting; high is only what it resolved to.
+    expect(settings.effort).toBe("auto")
+    expect(settings.used).toBeUndefined()
+  })
+
+  it("takes an omp change record over the live meta, and the meta when no record is on the page", () => {
+    const picked = sessionSettingsOf(
+      [{ type: "model_change", model: "zai/glm-5.3-flash" }],
+      { model: "anthropic/claude-opus-5", effort: "high", window: null },
+      {},
+    )
+    expect(picked.model).toBe("zai/glm-5.3-flash")
+    const idle = sessionSettingsOf(
+      [],
+      {
+        model: "anthropic/claude-opus-5",
+        effort: "xhigh",
+        window: null,
+      },
+      {},
+    )
+    expect(idle.model).toBe("anthropic/claude-opus-5")
+    expect(idle.effort).toBe("xhigh")
+  })
+
+  it("keeps an omp session's settings when its change records are on an earlier page", () => {
+    const settings = sessionSettingsOf(
+      [{ ...reply("cloudflare-ai-gateway/anthropic/claude-opus-5"), effort: "medium" }],
+      null,
+      {},
+    )
+    expect(settings.model).toBe("cloudflare-ai-gateway/anthropic/claude-opus-5")
+    expect(settings.effort).toBe("medium")
+  })
+
+  it("takes an omp switch made since the last reply over that reply", () => {
+    const settings = sessionSettingsOf(
+      [
+        reply("anthropic/claude-opus-5"),
+        { type: "model_change", model: "zai/glm-5.3-flash" },
+        { type: "thinking_level_change", thinkingLevel: "low", configured: "low" },
+      ],
+      null,
+      {},
+    )
+    expect(settings.model).toBe("zai/glm-5.3-flash")
+    expect(settings.effort).toBe("low")
+  })
+
   it("reads the effort Claude Code recorded on the last reply, under the tap and a newer /effort", () => {
     const records = [{ ...reply("claude-opus-5-5"), effort: "xhigh" }]
     expect(sessionSettingsOf(records, null, { "lasso.effort": "max" }).effort).toBe("xhigh")
@@ -94,6 +168,33 @@ describe("sessionSettingsOf", () => {
       sessionSettingsOf(records, { model: null, effort: "high", window: null }, {}).effort,
     ).toBe("high")
     expect(sessionSettingsOf([...records, typed("/effort", "low")], null, {}).effort).toBe("low")
+  })
+})
+
+describe("sessionSettingCommand", () => {
+  it("switches omp's model for this session only, naming qualified selectors and roles", () => {
+    expect(sessionSettingCommand(true, "model", "@slow")).toBe("/switch @slow")
+    expect(sessionSettingCommand(true, "model", "openai-codex/gpt-5.6-sol")).toBe(
+      "/switch openai-codex/gpt-5.6-sol",
+    )
+    expect(sessionSettingCommand(true, "model", "anthropic/claude-opus-5[1m]")).toBe(
+      "/switch anthropic/claude-opus-5[1m]",
+    )
+    expect(sessionSettingCommand(true, "effort", "auto")).toBe("/effort auto")
+  })
+
+  it("refuses a value that could end the line, drive the terminal, or is not an omp level", () => {
+    expect(sessionSettingCommand(true, "model", "opus\n/quit")).toBeUndefined()
+    expect(sessionSettingCommand(true, "model", "opus rm -rf /")).toBeUndefined()
+    expect(sessionSettingCommand(true, "model", "\u001b[31mred")).toBeUndefined()
+    expect(sessionSettingCommand(true, "effort", "turbo")).toBeUndefined()
+    expect(sessionSettingCommand(true, "effort", "low\n/quit")).toBeUndefined()
+  })
+
+  it("keeps Claude Code's own /model and /effort", () => {
+    expect(sessionSettingCommand(false, "model", "sonnet")).toBe("/model sonnet")
+    expect(sessionSettingCommand(false, "effort", "xhigh")).toBe("/effort xhigh")
+    expect(sessionSettingCommand(false, "model", "anthropic/claude-opus-5")).toBeUndefined()
   })
 })
 

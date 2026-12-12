@@ -150,6 +150,105 @@ describe("a session's transcript as a chat", () => {
     expect(chat[2]?.text).toBe("bun test --watch")
   })
 
+  it("replaces omp todo operations with the returned snapshot and ignores failed changes", () => {
+    const chat = chatOfRecords([
+      assistant({ type: "tool_use", id: "t", name: "todo", input: { op: "done" } }),
+      user([
+        {
+          type: "tool_result",
+          tool_use_id: "t",
+          lasso_todos: [
+            { content: "Read", status: "completed", phase: "Plan" },
+            { content: "Fix", status: "in_progress", phase: "Build" },
+            { content: "Check", status: "pending", phase: "Build" },
+          ],
+        },
+      ]),
+      assistant({ type: "tool_use", id: "x", name: "todo", input: { op: "drop" } }),
+      user([{ type: "tool_result", tool_use_id: "x", is_error: true, content: "No such task" }]),
+    ])
+    expect(chat[0]).toEqual({
+      kind: "todos",
+      todos: [
+        { text: "Read", state: "done", phase: "Plan" },
+        { text: "Fix", state: "active", phase: "Build" },
+        { text: "Check", state: "pending", phase: "Build" },
+      ],
+    })
+    expect(chat[1]).toMatchObject({ kind: "tool", failed: true })
+  })
+
+  it("tracks each omp job by its assigned id, not the shared tool id or requested name", () => {
+    const records = [
+      assistant({
+        type: "tool_use",
+        id: "t",
+        name: "Task",
+        input: {
+          tasks: [
+            { name: "Web", task: "Edit page" },
+            { name: "Check", task: "Test" },
+          ],
+        },
+      }),
+      user([
+        {
+          type: "tool_result",
+          tool_use_id: "t",
+          lasso_agents: [
+            { id: "Web-2", text: "Edit page" },
+            { id: "Check", text: "Test" },
+          ],
+        },
+      ]),
+      { type: "lasso-agent-end", id: "Check", status: "failed" },
+    ]
+    const chat = chatOfRecords(records)
+    expect(chat.map((event) => [event.name, event.summary])).toEqual([
+      ["Web-2", "working"],
+      ["Check", "failed"],
+    ])
+    expect(chat[1]?.done).toBe(true)
+    expect(withNewer({ records }, [{ type: "lasso-agents-end" }], null).events[0]?.done).toBe(true)
+  })
+
+  it("keeps Claude background agents through launch until their own completion notice", () => {
+    const records = [
+      assistant({
+        type: "tool_use",
+        id: "one",
+        name: "Agent",
+        input: { name: "UI", description: "Edit page" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "one", content: "Launched" }], {
+        toolUseResult: { status: "async_launched", agentId: "a1" },
+      }),
+      assistant({
+        type: "tool_use",
+        id: "two",
+        name: "Task",
+        input: { subagent_type: "reviewer" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "two", content: "Looks good" }]),
+      user(
+        "<task-notification><task-id>shell</task-id><status>completed</status></task-notification>",
+      ),
+    ]
+    const chat = chatOfRecords(records)
+    expect(chat.filter((event) => event.kind === "task" && !event.done).map((e) => e.name)).toEqual(
+      ["UI"],
+    )
+    for (const tag of ["<task-id>a1</task-id>", "<tool-use-id>one</tool-use-id>"]) {
+      const notice = user(
+        `<task-notification>${tag}<status>failed</status><summary>Failed</summary></task-notification>`,
+      )
+      expect(withNewer({ records }, [notice], null).events[0]).toMatchObject({
+        done: true,
+        summary: "Failed",
+      })
+    }
+  })
+
   it("shows a compacted conversation's summary as one quiet line", () => {
     const chat = chatOfRecords([
       user("This session is being continued from a previous conversation…", {

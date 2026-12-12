@@ -19,7 +19,7 @@ export default function lasso(pi) {
   let server
   let file
   let prompt
-  let model
+  let session
   let base = 0
   let events = []
   let message
@@ -34,7 +34,8 @@ export default function lasso(pi) {
   function bind(_, ctx) {
     if (ctx.agent.kind !== "main") return
     reset()
-    prompt = model = undefined
+    prompt = undefined
+    session = ctx
     file = ctx.sessionManager.getSessionFile()
     if (server) return
     rmSync(socket, { force: true })
@@ -45,6 +46,8 @@ export default function lasso(pi) {
           return new Response(null, { status: 404 })
         const after = new URL(request.url).searchParams.get("after")
         if (after === null) return Response.json({ file })
+        // The current selection, even before a first prompt or between turns.
+        const model = session.model
         const next = base + events.length
         const from = Number(after)
         return Response.json({
@@ -55,9 +58,9 @@ export default function lasso(pi) {
           ...(model
             ? {
                 meta: {
-                  model,
+                  model: `${model.provider}/${model.id}`,
                   effort: pi.getThinkingLevel() ?? null,
-                  window: ctx.model?.contextWindow ?? null,
+                  window: model.contextWindow ?? null,
                 },
               }
             : {}),
@@ -108,7 +111,6 @@ export default function lasso(pi) {
 
   function begin(one) {
     reset()
-    model = one.model
     // OMP assigns the JSONL entry id only after the last delta. The message's
     // own timestamp is present both here and in the saved assistant message.
     message = `omp:${one.timestamp}`

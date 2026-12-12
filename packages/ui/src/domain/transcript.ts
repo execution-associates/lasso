@@ -29,6 +29,7 @@ export function shouldQueueChat(terminal: Terminal, records?: ReadonlyArray<unkn
 
 export const Todo = Schema.Struct({
   text: Schema.String,
+  phase: Schema.optionalKey(Schema.String),
   state: Schema.Literals(["done", "active", "pending"]),
 })
 export type Todo = typeof Todo.Type
@@ -154,6 +155,13 @@ const targetOf = (name: string, input: Json, cwd: string | null): string => {
 const todoState = (status: unknown): Todo["state"] =>
   status === "completed" ? "done" : status === "in_progress" ? "active" : "pending"
 
+const todosOf = (items: ReadonlyArray<unknown>): ReadonlyArray<Todo> =>
+  items.filter(isObject).map((todo) => ({
+    text: str(todo.content) ?? str(todo.activeForm) ?? "",
+    state: todoState(todo.status),
+    ...(typeof todo.phase === "string" ? { phase: todo.phase } : {}),
+  }))
+
 const lines = (text: string) => (text === "" ? [] : text.split("\n"))
 
 /** An Edit's or MultiEdit's change as a small unified diff, with its counts. */
@@ -200,6 +208,9 @@ const commandNote = (text: string): string | undefined => {
   return output !== undefined ? firstLine(output) || undefined : undefined
 }
 
+const taskTag = (text: string, name: string) =>
+  new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1]?.trim() ?? ""
+
 /**
  * A background task's notice, which Claude Code hands the session as a user
  * turn (`origin.kind: "task-notification"`): one quiet line saying what ended,
@@ -209,10 +220,9 @@ export const taskNote = (record: Record<string, unknown>, text: string): string 
   const origin = isObject(record.origin) ? record.origin : undefined
   if (origin?.kind !== "task-notification" && !text.trimStart().startsWith("<task-notification>"))
     return undefined
-  const tag = (name: string) =>
-    new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1]?.trim() ?? ""
-  const summary = tag("summary") || `Background task ${tag("status") || "finished"}`
-  const event = firstLine(tag("event"))
+  const summary =
+    taskTag(text, "summary") || `Background task ${taskTag(text, "status") || "finished"}`
+  const event = firstLine(taskTag(text, "event"))
   return event ? `${summary} · ${event}` : summary
 }
 
@@ -246,8 +256,27 @@ export const chatOfRecords = (
 ): ReadonlyArray<ChatEvent> => {
   const events: Array<ChatEvent> = []
   const calls = new Map<string, number>()
+  // A background launch returns before its work ends. Each child of one
+  // omp call has its own job id; Claude also names the original tool use.
+  const jobs = new Map<string, number>()
+  const finish = (at: number | undefined, summary: string) => {
+    if (at === undefined || events[at]?.kind !== "task") return
+    events[at] = { ...events[at], done: true, summary }
+  }
   for (const record of records) {
-    if (!isObject(record) || record.isSidechain === true || record.isMeta === true) continue
+    if (!isObject(record) || record.isSidechain === true) continue
+    if (record.type === "lasso-agent-end") {
+      const job = str(record.id) ?? ""
+      finish(jobs.get(job), str(record.status) ?? "finished")
+      jobs.delete(job)
+      continue
+    }
+    if (record.type === "lasso-agents-end") {
+      for (const at of jobs.values()) finish(at, "session ended")
+      jobs.clear()
+      continue
+    }
+    if (record.isMeta === true) continue
     const message = isObject(record.message) ? record.message : undefined
     const stamp = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : Number.NaN
     const said = record.type === "assistant" && message ? str(message.id) : undefined
@@ -288,9 +317,15 @@ export const chatOfRecords = (
         push({ kind: "note", text: "Earlier conversation summarized to free context" })
         continue
       }
-      const task = taskNote(record, whole)
-      if (task !== undefined) {
-        push({ kind: "note", text: task })
+      const notice = taskNote(record, whole)
+      if (notice !== undefined) {
+        const job = taskTag(whole, "task-id")
+        const status = taskTag(whole, "status")
+        if (status !== "running" && status !== "in_progress") {
+          finish(jobs.get(job) ?? calls.get(taskTag(whole, "tool-use-id")), notice)
+          jobs.delete(job)
+        }
+        push({ kind: "note", text: notice })
         continue
       }
       if (typeof content === "string") {
@@ -307,25 +342,85 @@ export const chatOfRecords = (
       for (const block of content) {
         if (!isObject(block)) continue
         if (block.type === "tool_result") {
-          const at = calls.get(str(block.tool_use_id) ?? "")
+          const id = str(block.tool_use_id) ?? ""
+          const at = calls.get(id)
+          const failed = block.is_error === true
+          if (!failed && Array.isArray(block.lasso_todos)) {
+            const snapshot = { kind: "todos", todos: todosOf(block.lasso_todos) } as const
+            // A tail page can begin between the call and its result.
+            if (at === undefined) push(snapshot)
+            else {
+              const call = events[at]!
+              events[at] = {
+                ...snapshot,
+                ...(call.at === undefined ? {} : { at: call.at }),
+                ...(call.message === undefined ? {} : { message: call.message }),
+              }
+            }
+            continue
+          }
+          if (!failed && Array.isArray(block.lasso_agents)) {
+            let index = at
+            for (const agent of block.lasso_agents) {
+              if (!isObject(agent) || typeof agent.id !== "string") continue
+              const task = {
+                kind: "task",
+                id,
+                name: agent.id,
+                text: str(agent.text) ?? "",
+                summary: "working",
+              } as const
+              if (
+                index !== undefined &&
+                events[index]?.kind === "task" &&
+                events[index]?.id === id
+              ) {
+                jobs.set(agent.id, index)
+                events[index] = {
+                  ...events[index],
+                  ...task,
+                  text: task.text || events[index]!.text || "",
+                }
+                index++
+              } else {
+                jobs.set(agent.id, events.length)
+                push(task)
+              }
+            }
+            continue
+          }
+          const result = isObject(record.toolUseResult) ? record.toolUseResult : undefined
+          if (
+            !failed &&
+            result?.status === "async_launched" &&
+            typeof result.agentId === "string"
+          ) {
+            if (at === undefined && typeof result.description === "string") {
+              jobs.set(result.agentId, events.length)
+              push({ kind: "task", id, text: result.description, summary: "working" })
+            } else if (at !== undefined && events[at]?.kind === "task") {
+              jobs.set(result.agentId, at)
+            }
+            continue
+          }
           if (at === undefined) continue
           const call = events[at]!
           const output = textOf(block.content)
-          const failed = block.is_error === true
+          if (call.kind === "task") {
+            const summary = firstLine(output) || (failed ? "failed" : "done")
+            for (let i = at; events[i]?.kind === "task" && events[i]?.id === id; i++)
+              finish(i, summary)
+            continue
+          }
           const shots = imagesOf(block.content, imageSrc)
-          events[at] =
-            call.kind === "task"
-              ? { ...call, summary: firstLine(output) || "done" }
-              : {
-                  ...call,
-                  output,
-                  done: true,
-                  ...(failed ? { failed: true } : {}),
-                  ...(shots.length > 0 ? { images: shots } : {}),
-                  summary: failed
-                    ? `failed: ${firstLine(output)}`
-                    : (call.summary ?? firstLine(output)),
-                }
+          events[at] = {
+            ...call,
+            output,
+            done: true,
+            ...(failed ? { failed: true } : {}),
+            ...(shots.length > 0 ? { images: shots } : {}),
+            summary: failed ? `failed: ${firstLine(output)}` : (call.summary ?? firstLine(output)),
+          }
         } else if (block.type === "text") {
           const text = str(block.text) ?? ""
           if (interruptedText.test(text)) push({ kind: "interrupted" })
@@ -357,25 +452,22 @@ export const chatOfRecords = (
           const input = isObject(block.input) ? block.input : {}
           const id = str(block.id) ?? ""
           if (name === "TodoWrite") {
-            const todos = (Array.isArray(input.todos) ? input.todos : [])
-              .filter(isObject)
-              .map((todo): Todo => ({
-                text: str(todo.content) ?? str(todo.activeForm) ?? "",
-                state: todoState(todo.status),
-              }))
-            push({ kind: "todos", todos })
+            push({ kind: "todos", todos: todosOf(Array.isArray(input.todos) ? input.todos : []) })
             continue
           }
           if (name === "Task" || name === "Agent") {
             calls.set(id, events.length)
-            const agentType = str(input.subagent_type)
-            push({
-              kind: "task",
-              ...(agentType ? { name: agentType } : {}),
-              text: str(input.description) ?? "a subagent",
-              summary: "working",
-              id,
-            })
+            const tasks = Array.isArray(input.tasks) ? input.tasks.filter(isObject) : []
+            for (const task of tasks.length ? tasks : [input]) {
+              const agent = str(task.name) ?? str(task.subagent_type) ?? str(task.agent)
+              push({
+                kind: "task",
+                ...(agent ? { name: agent } : {}),
+                text: str(task.description) ?? str(task.task) ?? str(task.prompt) ?? "a subagent",
+                summary: "working",
+                id,
+              })
+            }
             continue
           }
           const command = str(input.command) ?? ""
