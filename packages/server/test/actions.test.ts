@@ -17,6 +17,7 @@ import { type ApiDeps, lassoActions } from "../src/api.ts"
 import { botAccess, BotToolTokens, botTools, serveBotTools } from "../src/bot-tools.ts"
 import { Bots, type Core, type Environment } from "../src/bots.ts"
 import { BrowserManager, BrowserStore, BrowserTokens } from "../src/browsers.ts"
+import { saveProviders, setModelAvailable } from "../src/llm/providers.ts"
 import { handleRpc } from "../src/mcp.ts"
 import { ParkedAgents, Seen } from "../src/parked.ts"
 import { Chat } from "../src/chat.ts"
@@ -437,6 +438,198 @@ test("local omp agents stream on creation and resume; a remote agent never calls
     expect(resumed.slice(-4)).toEqual(["--resume", path, "--", "again"])
   } finally {
     process.env.HOME = was
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("a pasted profile token reaches the session but neither HTTP nor MCP reads", async () => {
+  const { http, tool, runs } = world()
+  const profile = { baseUrl: "https://llm.example.org", model: "first" }
+  const saved = await http("PUT", "profiles/office", {
+    ...profile,
+    authTokenValue: "test-credential",
+  })
+  expect(saved.status).toBe(200)
+  expect(saved.json).toMatchObject({ authTokenSet: true, authToken: "" })
+  expect(JSON.stringify(saved.json)).not.toContain("test-credential")
+  expect((await tool("list_profiles")).text).not.toContain("test-credential")
+  await http("PUT", "profiles/office", { ...profile, model: "second" })
+  const started = await http("POST", "agents", { cwd: "/work", profile: "office", prompt: "" })
+  expect(started.status).toBe(200)
+  expect(runs[0]).toMatchObject({
+    env: { ANTHROPIC_MODEL: "second", ANTHROPIC_AUTH_TOKEN: "test-credential" },
+  })
+})
+
+test("a model picked from the pool runs on lasso's gateway; aliases, custom ids and profiles stay off it", async () => {
+  const { tool, runs, deps } = world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
+  saveProviders(deps.store, [
+    {
+      name: "refuseless",
+      baseUrl: "http://127.0.0.1:9",
+      api: "openai-chat",
+      key: "env:REFUSELESS_KEY",
+      models: [{ id: "glm-5" }, { id: "kimi-k3" }],
+    },
+  ])
+  const launch = { project: "lasso", prompt: "go", checkout: "none" }
+  const picked = await tool("create_agent", { ...launch, model: "refuseless/glm-5" })
+  expect(picked.error).toBeFalsy()
+  const first = runs[0] as {
+    argv: Array<string>
+    env: Record<string, string>
+    labels: Record<string, string>
+  }
+  expect(first.argv).toEqual(["claude", "--model", "refuseless/glm-5", "go"])
+  expect(first.env).toMatchObject({
+    ANTHROPIC_BASE_URL: "http://127.0.0.1:8290/llm",
+    ANTHROPIC_AUTH_TOKEN: "lasso-gateway",
+    ANTHROPIC_MODEL: "refuseless/glm-5",
+    ANTHROPIC_DEFAULT_OPUS_MODEL: "refuseless/glm-5",
+    ANTHROPIC_DEFAULT_SONNET_MODEL: "refuseless/glm-5",
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: "refuseless/glm-5",
+    CLAUDE_CODE_SUBAGENT_MODEL: "refuseless/glm-5",
+  })
+  expect(first.labels).toMatchObject({
+    "lasso.model": "refuseless/glm-5",
+    "lasso.gateway": "1",
+  })
+  // The subscription's models are Claude Code's own aliases, not the gateway's.
+  await tool("create_agent", { ...launch, prompt: "x", model: "claude/opus" })
+  const aliased = runs.at(-1) as {
+    argv: Array<string>
+    env: Record<string, string>
+    labels: Record<string, string>
+  }
+  expect(aliased.argv).toEqual(["claude", "--model", "opus", "x"])
+  expect(aliased.env).not.toHaveProperty("ANTHROPIC_BASE_URL")
+  expect(aliased.labels).not.toHaveProperty("lasso.gateway")
+  // An id no provider serves is Claude Code's own, passed on as typed.
+  await tool("create_agent", { ...launch, prompt: "x", model: "openai/gpt-5" })
+  const custom = runs.at(-1) as { argv: Array<string>; labels: Record<string, string> }
+  expect(custom.argv).toEqual(["claude", "--model", "openai/gpt-5", "x"])
+  expect(custom.labels).not.toHaveProperty("lasso.gateway")
+  // A provider's model switched off, or one it does not offer, is refused, not sent to Anthropic.
+  setModelAvailable(deps.store, "refuseless/kimi-k3", false)
+  expect((await tool("create_agent", { ...launch, model: "refuseless/kimi-k3" })).text).toContain(
+    "switched off",
+  )
+  expect((await tool("create_agent", { ...launch, model: "refuseless/gpt-9" })).text).toContain(
+    "not one of refuseless's models",
+  )
+  // The gateway is on this machine's loopback: another machine cannot run on it.
+  expect(
+    (await tool("create_agent", { ...launch, model: "refuseless/glm-5", machine: "mini" })).text,
+  ).toContain("another machine does not reach")
+  // A named profile keeps its own environment; the model is Claude Code's to pass on.
+  await tool("set_profile", { name: "elsewhere", baseUrl: "http://127.0.0.1:7777", model: "m1" })
+  await tool("create_agent", {
+    ...launch,
+    prompt: "x",
+    profile: "elsewhere",
+    model: "refuseless/glm-5",
+  })
+  const profiled = runs.at(-1) as {
+    argv: Array<string>
+    env: Record<string, string>
+    labels: Record<string, string>
+  }
+  expect(profiled.argv).toEqual(["claude", "--model", "refuseless/glm-5", "x"])
+  expect(profiled.env).toMatchObject({
+    ANTHROPIC_BASE_URL: "http://127.0.0.1:7777",
+    ANTHROPIC_MODEL: "m1",
+  })
+  expect(profiled.labels).toMatchObject({ "lasso.profile": "elsewhere" })
+  expect(profiled.labels).not.toHaveProperty("lasso.gateway")
+})
+
+test("a resume keeps a picked model on lasso's gateway after the pool changes, archived or not", async () => {
+  const { tool, runs, terminals, deps } = world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
+  saveProviders(deps.store, [
+    {
+      name: "refuseless",
+      baseUrl: "http://127.0.0.1:9",
+      api: "openai-chat",
+      key: "env:REFUSELESS_KEY",
+      models: [{ id: "glm-5" }],
+    },
+  ])
+  await tool("create_agent", {
+    project: "lasso",
+    prompt: "go",
+    checkout: "none",
+    model: "refuseless/glm-5",
+  })
+  const first = runs[0] as { labels: Record<string, string> }
+  // The provider is removed afterwards. Its model is no longer in the pool, and a
+  // resume neither switches it to the subscription nor forgets the gateway.
+  saveProviders(deps.store, [])
+  const ended = terminal("t5", { live: false, labels: first.labels })
+  terminals.push(ended)
+  expect((await tool("resume_agent", { agent: "t5" })).error).toBeFalsy()
+  const resumed = runs.at(-1) as {
+    argv: Array<string>
+    env: Record<string, string>
+    labels: Record<string, string>
+  }
+  expect(resumed.argv).toEqual(["claude", "--model", "refuseless/glm-5", "--continue"])
+  expect(resumed.env).toMatchObject({
+    ANTHROPIC_BASE_URL: "http://127.0.0.1:8290/llm",
+    ANTHROPIC_AUTH_TOKEN: "lasso-gateway",
+    ANTHROPIC_MODEL: "refuseless/glm-5",
+    CLAUDE_CODE_SUBAGENT_MODEL: "refuseless/glm-5",
+  })
+  expect(resumed.labels).toMatchObject({ "lasso.gateway": "1", "lasso.model": "refuseless/glm-5" })
+  // Archived is the same: its model, on the gateway, again.
+  const parked = deps.parked.park(ended, { id: "abc", path: "/tmp/abc.jsonl", machine: null })!
+  expect((await tool("resume_archived", { id: String(parked.id), message: "again" })).error).toBe(
+    false,
+  )
+  const archived = runs.at(-1) as { argv: Array<string>; env: Record<string, string> }
+  expect(archived.argv).toEqual(["claude", "--resume", "abc", "again"])
+  expect(archived.env).toMatchObject({
+    ANTHROPIC_BASE_URL: "http://127.0.0.1:8290/llm",
+    ANTHROPIC_AUTH_TOKEN: "lasso-gateway",
+    ANTHROPIC_MODEL: "refuseless/glm-5",
+  })
+})
+
+test("a Codex model picked from the pool runs on lasso's gateway too", async () => {
+  const home = mkdtempSync(join(tmpdir(), "lasso-codex-home-"))
+  const was = process.env.CODEX_HOME
+  process.env.CODEX_HOME = home
+  try {
+    writeFileSync(
+      join(home, "auth.json"),
+      JSON.stringify({
+        auth_mode: "chatgpt",
+        tokens: { access_token: "a.b.c", refresh_token: "r", account_id: "acct" },
+      }),
+    )
+    writeFileSync(
+      join(home, "models_cache.json"),
+      JSON.stringify({ models: [{ slug: "gpt-6.3-astra" }, { slug: "gpt-5.4", priority: 2 }] }),
+    )
+    const { tool, runs } = world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
+    const made = await tool("create_agent", {
+      project: "lasso",
+      prompt: "go",
+      checkout: "none",
+      model: "codex/gpt-6.3-astra",
+    })
+    expect(made.error).toBeFalsy()
+    expect(runs[0]).toMatchObject({
+      argv: ["claude", "--model", "codex/gpt-6.3-astra", "go"],
+      env: {
+        ANTHROPIC_BASE_URL: "http://127.0.0.1:8290/llm",
+        ANTHROPIC_MODEL: "codex/gpt-6.3-astra",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "codex/gpt-6.3-astra",
+      },
+      labels: { "lasso.gateway": "1", "lasso.model": "codex/gpt-6.3-astra" },
+    })
+  } finally {
+    if (was === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = was
     rmSync(home, { recursive: true, force: true })
   }
 })

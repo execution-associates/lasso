@@ -130,9 +130,10 @@ a door on lasso's server so its token never reaches a browser.
     an agent or bot that names it starts with (`ANTHROPIC_BASE_URL` from its
     endpoint: lasso's model gateway, Claude Code's own, or a URL;
     `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS/SONNET/HAIKU_MODEL`,
-    `CLAUDE_CODE_SUBAGENT_MODEL`, `ANTHROPIC_AUTH_TOKEN` from a reference, and
-    more). On no profile a session is plain `claude` on the person's own
-    subscription; there is no default profile. Tools `list_profiles`,
+    `CLAUDE_CODE_SUBAGENT_MODEL`, `ANTHROPIC_AUTH_TOKEN` from a reference or
+    a token saved in Settings, and more). Without a profile, Claude Code uses
+    the person's subscription unless they pick a gateway model on this machine.
+    That choice sets every model slot for this session. Tools `list_profiles`,
     `set_profile`, `delete_profile`.
   - `browsers.ts`, `cdp.ts`, `handoff.ts`, `api-browsers.ts`: browsers for
     agents and bots, each launched by lasso with a profile of its own

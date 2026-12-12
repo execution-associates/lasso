@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test"
+import type { Database } from "bun:sqlite"
 import {
   gatewayEndpoint,
   migrateProfiles,
   ProfileError,
   profileEnv,
+  profileTokenSecret,
   Profiles,
   validateProfile,
 } from "../src/profiles.ts"
+import { readSecret } from "../src/secrets.ts"
 import { openStore } from "../src/store.ts"
 
 const gateway = "http://127.0.0.1:8390/llm"
@@ -139,4 +142,121 @@ test("an older models.json's profiles move once; an empty default is dropped, an
   profiles.delete("cheap")
   expect(migrateProfiles(db, file)).toEqual([])
   expect(profiles.get("cheap")).toBeUndefined()
+})
+
+const direct = {
+  name: "direct",
+  baseUrl: "https://llm.example.com",
+  model: "big",
+  authTokenValue: "sk-live-secret",
+}
+const kvOf = (db: Database): string =>
+  db.query<{ value: string }, []>("SELECT value FROM kv WHERE key = 'profiles'").get()?.value ?? ""
+
+test("a token typed in is kept in the secrets table, never in the profile or its kv entry", async () => {
+  const db = openStore(":memory:")
+  const profiles = new Profiles(db)
+  const made = profiles.set(direct)
+  expect(made).toEqual({
+    name: "direct",
+    baseUrl: "https://llm.example.com",
+    model: "big",
+    opus: "",
+    sonnet: "",
+    haiku: "",
+    subagent: "",
+    authToken: "",
+    authTokenSet: true,
+    env: {},
+  })
+  expect(readSecret(db, profileTokenSecret("direct"))).toBe("sk-live-secret")
+  expect(kvOf(db)).not.toContain("sk-live-secret")
+  expect(profiles.list()).toEqual([made])
+  // Its sessions get it; a place without lasso.db cannot, and says so.
+  expect(await profileEnv(profiles.get("direct")!, { gateway: undefined, resolve, db })).toEqual({
+    ANTHROPIC_BASE_URL: "https://llm.example.com",
+    ANTHROPIC_MODEL: "big",
+    ANTHROPIC_AUTH_TOKEN: "sk-live-secret",
+  })
+  await expect(
+    profileEnv(profiles.get("direct")!, { gateway: undefined, resolve }),
+  ).rejects.toThrow("cannot read")
+  expect(kvOf(db)).not.toContain("authTokenSet")
+})
+
+test("omitting both token fields keeps the credential; an empty token clears it", () => {
+  const db = openStore(":memory:")
+  const profiles = new Profiles(db)
+  profiles.set(direct)
+  profiles.set({ name: "direct", baseUrl: direct.baseUrl, model: "bigger" })
+  expect(profiles.get("direct")).toMatchObject({ model: "bigger", authTokenSet: true })
+  expect(readSecret(db, profileTokenSecret("direct"))).toBe("sk-live-secret")
+  profiles.set({ name: "direct", baseUrl: direct.baseUrl, model: "bigger", authTokenValue: "" })
+  expect(profiles.get("direct")?.authTokenSet).toBeUndefined()
+  expect(readSecret(db, profileTokenSecret("direct"))).toBeUndefined()
+  // A reference survives an edit too, and authToken "" clears it.
+  profiles.set({ name: "ref", baseUrl: direct.baseUrl, model: "m", authToken: "env:LLM_KEY" })
+  profiles.set({ name: "ref", baseUrl: direct.baseUrl, model: "m2" })
+  expect(profiles.get("ref")?.authToken).toBe("env:LLM_KEY")
+  profiles.set({ name: "ref", baseUrl: direct.baseUrl, model: "m2", authToken: "" })
+  expect(profiles.get("ref")?.authToken).toBe("")
+})
+
+test("a value replaced by a reference leaves no secret, a reference replaced by a value does, and a delete takes it", () => {
+  const db = openStore(":memory:")
+  const profiles = new Profiles(db)
+  profiles.set(direct)
+  profiles.set({
+    name: "direct",
+    baseUrl: direct.baseUrl,
+    model: "big",
+    authToken: "op://vault/llm/token",
+  })
+  expect(readSecret(db, profileTokenSecret("direct"))).toBeUndefined()
+  expect(profiles.get("direct")).toMatchObject({ authToken: "op://vault/llm/token" })
+  expect(profiles.get("direct")?.authTokenSet).toBeUndefined()
+  profiles.set({
+    name: "direct",
+    baseUrl: direct.baseUrl,
+    model: "big",
+    authTokenValue: "sk-next-secret",
+  })
+  expect(profiles.get("direct")?.authToken).toBe("")
+  expect(readSecret(db, profileTokenSecret("direct"))).toBe("sk-next-secret")
+  expect(profiles.delete("direct")).toBe(true)
+  expect(readSecret(db, profileTokenSecret("direct"))).toBeUndefined()
+})
+
+test("a changed endpoint with no token given is refused, and the old token stays put", () => {
+  const db = openStore(":memory:")
+  const profiles = new Profiles(db)
+  profiles.set(direct)
+  const moved = () =>
+    profiles.set({ name: "direct", baseUrl: "https://elsewhere.example", model: "big" })
+  expect(moved).toThrow(ProfileError)
+  expect(moved).toThrow("endpoint changed")
+  expect(moved).not.toThrow("sk-live-secret")
+  expect(profiles.get("direct")?.baseUrl).toBe("https://llm.example.com")
+  expect(readSecret(db, profileTokenSecret("direct"))).toBe("sk-live-secret")
+  // Given again, it goes where it is said to go; a reference is held to the same rule.
+  profiles.set({
+    name: "direct",
+    baseUrl: "https://elsewhere.example",
+    model: "big",
+    authTokenValue: "sk-new",
+  })
+  expect(readSecret(db, profileTokenSecret("direct"))).toBe("sk-new")
+  profiles.set({ name: "ref", baseUrl: "https://one.example", model: "m", authToken: "env:KEY" })
+  expect(() => profiles.set({ name: "ref", baseUrl: "https://two.example", model: "m" })).toThrow(
+    "endpoint changed",
+  )
+})
+
+test("a token named twice, or a value with spaces in it, is refused before anything is kept", () => {
+  const db = openStore(":memory:")
+  const profiles = new Profiles(db)
+  expect(() => profiles.set({ ...direct, authToken: "env:KEY" })).toThrow("not both")
+  expect(() => profiles.set({ ...direct, authTokenValue: "two words" })).toThrow("no spaces")
+  expect(profiles.list()).toEqual([])
+  expect(readSecret(db, profileTokenSecret("direct"))).toBeUndefined()
 })

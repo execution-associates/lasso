@@ -7,7 +7,7 @@ import {
   NearTop,
 } from "./agent/Chat.ts"
 import { AnswerPastes } from "./now/answerFiles.ts"
-import { OmpModelEvents, OmpModelPicker } from "./now/OmpModelPicker.ts"
+import { ModelPickerEvents, ModelPicker } from "./ui/ModelPicker.ts"
 import { FocusAndSelect } from "./ui/HeaderBar.ts"
 import { Component, Router } from "@effect/ui"
 import { Dialog, Menu, MenuEvents } from "@effect/ui-kit"
@@ -1021,7 +1021,7 @@ it.effect("omp settings target this session, not the message queue or a saved mo
     )
     const effort = HtmlLocator.role("combobox", { name: "Thinking effort" })
     s.expect(effort).toHaveValue("high")
-    s.childEmit(OmpModelPicker, "chat-model:t1", OmpModelEvents.Chose({ value: "example/small" }))
+    s.childEmit(ModelPicker, "chat-model:t1", ModelPickerEvents.Chose({ value: "example/small" }))
     s.expectHas(SendToTerminal)
     assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
       terminal: "t1",

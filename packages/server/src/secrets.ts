@@ -1,9 +1,10 @@
-// Lasso's own secrets. One typed into Settings (the calendar's password) is
-// kept in lasso.db's `secrets` table, read only where it is used and never
-// returned by an API, written to a log or put in any other table. A secret can
-// also be a reference, resolved when it is used: `op://vault/item/field` is
-// read from 1Password with the `op` CLI and `env:NAME` from lasso's own
-// environment. A resolved value goes to the one place that needs it.
+// Lasso's own secrets. One typed into Settings (the calendar's password, a
+// model profile's auth token) is kept in lasso.db's `secrets` table, read only
+// where it is used and never returned by an API, written to a log or put in
+// any other table. A secret can also be a reference, resolved when it is used:
+// `op://vault/item/field` is read from 1Password with the `op` CLI and
+// `env:NAME` from lasso's own environment. A resolved value goes to the one
+// place that needs it.
 //
 // A bot's environment is not one of these: it is the bot's own fnox store
 // (`fnox.ts`). References a bot had from before are read here once, when they

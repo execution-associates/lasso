@@ -1,14 +1,19 @@
 // Model profiles: a named set of environment variables lasso gives an agent or
 // bot it starts, for the rare session that should not run on the person's own
-// Claude Code subscription. A session on no profile is plain `claude` with
-// nothing added. There is no default profile and no active one: a session
-// follows a profile only when its agent or bot names it.
+// Claude Code subscription. There is no default profile. A one-off gateway
+// model uses the same environment without saving a profile.
 //
 // A profile's endpoint is lasso's own model gateway (`baseUrl` "lasso", which
 // serves `<provider>/<model>` ids), Claude Code's own (`baseUrl` "", to remap
 // models on the subscription), or any Anthropic-compatible URL.
+//
+// Its auth token is a reference (`op://…` or `env:NAME`) or a value typed
+// straight in. A value is kept in lasso.db's `secrets` table under a name of
+// its own, never in the profiles' kv entry and never in an API answer: the
+// profile only says one is there (`authTokenSet`).
 import type { Database } from "bun:sqlite"
 import type { Profile } from "@lasso/protocol"
+import { readSecret, writeSecret } from "./secrets.ts"
 
 export class ProfileError extends Error {}
 
@@ -19,6 +24,9 @@ const envRule = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 
 /** The endpoint value that means lasso's own model gateway. */
 export const gatewayEndpoint = "lasso"
+
+/** The name a profile's directly typed auth token is kept under (secrets.ts). */
+export const profileTokenSecret = (name: string): string => `profile.${name}.auth-token`
 
 /** The variables a profile's fields set; its extra env may not name them. */
 export const managedEnv = [
@@ -35,7 +43,7 @@ const modelFields = ["model", "opus", "sonnet", "haiku", "subagent"] as const
 
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "")
 
-/** Checks a profile as sent and answers it as kept. */
+/** Checks a profile as sent and answers it as kept; a direct token is not its business. */
 export function validateProfile(input: unknown): Profile {
   const body = (input ?? {}) as Record<string, unknown>
   const name = text(body.name)
@@ -65,7 +73,7 @@ export function validateProfile(input: unknown): Profile {
   const authToken = text(body.authToken)
   if (authToken !== "" && !/^(op:\/\/|env:)/.test(authToken)) {
     throw new ProfileError(
-      "the auth token is a reference, op://vault/item/field or env:NAME, never the token itself",
+      "authToken takes a reference, such as op://vault/item/field. Use authTokenValue for a token.",
     )
   }
   const env: Record<string, string> = {}
@@ -97,9 +105,21 @@ export class Profiles {
     try {
       const parsed: unknown = JSON.parse(row.value)
       if (!Array.isArray(parsed)) return []
+      // Listing profiles must never read the tokens themselves.
+      const stored = new Set(
+        this.db
+          .query<{ name: string }, []>(
+            "SELECT name FROM secrets WHERE name GLOB 'profile.*.auth-token'",
+          )
+          .all()
+          .map(({ name }) => name),
+      )
       return parsed.flatMap((one) => {
         try {
-          return [validateProfile(one)]
+          const profile = validateProfile(one)
+          return profile.authToken === "" && stored.has(profileTokenSecret(profile.name))
+            ? [{ ...profile, authTokenSet: true }]
+            : [profile]
         } catch {
           return []
         }
@@ -113,22 +133,61 @@ export class Profiles {
     return this.list().find((one) => one.name === name)
   }
 
-  /** Creates the profile, or replaces the one of its name. */
+  /**
+   * Creates the profile, or replaces the one of its name. `authToken` is a
+   * reference or "" to clear it, `authTokenValue` a value typed straight in
+   * (write-only, "" clears it); leaving both out keeps what the profile had,
+   * so an edit that only changes a model keeps its token. A changed endpoint
+   * with no token given is refused rather than sent the old one.
+   */
   set(input: unknown): Profile {
-    const profile = validateProfile(input)
-    const rest = this.list().filter((one) => one.name !== profile.name)
-    this.write([...rest, profile].toSorted((a, b) => a.name.localeCompare(b.name)))
-    return profile
+    const body = (input ?? {}) as Record<string, unknown>
+    const profile = validateProfile(body)
+    const hasReference = Object.hasOwn(body, "authToken")
+    const hasValue = Object.hasOwn(body, "authTokenValue")
+    const direct = text(body.authTokenValue)
+    if (profile.authToken && direct) {
+      throw new ProfileError(
+        "the auth token is a reference (authToken) or a value (authTokenValue), not both",
+      )
+    }
+    if (/[\s\0]/.test(direct)) {
+      throw new ProfileError("the auth token value is one line with no spaces in it")
+    }
+    return this.db.transaction(() => {
+      const all = this.list()
+      const existing = all.find((one) => one.name === profile.name)
+      const keep = existing && !hasReference && !hasValue
+      if (
+        keep &&
+        existing.baseUrl !== profile.baseUrl &&
+        (existing.authToken || existing.authTokenSet)
+      ) {
+        throw new ProfileError(
+          "The endpoint changed. Enter the token again or remove it before saving.",
+        )
+      }
+      if (!keep) writeSecret(this.db, profileTokenSecret(profile.name), direct)
+      const saved = keep ? { ...profile, authToken: existing.authToken } : profile
+      const rest = all.filter((one) => one.name !== profile.name)
+      this.write([...rest, saved].toSorted((a, b) => a.name.localeCompare(b.name)))
+      return (keep ? existing.authTokenSet : direct !== "")
+        ? { ...saved, authTokenSet: true }
+        : saved
+    })()
   }
 
   delete(name: string): boolean {
-    const before = this.list()
-    const after = before.filter((one) => one.name !== name)
-    if (after.length === before.length) return false
-    this.write(after)
-    // Whoever named it runs on no profile now.
-    this.db.query("UPDATE bots SET profile = NULL WHERE profile = ?").run(name)
-    return true
+    return this.db.transaction(() => {
+      const before = this.list()
+      const after = before.filter((one) => one.name !== name)
+      if (after.length === before.length) return false
+      writeSecret(this.db, profileTokenSecret(name), "")
+      this.write(after)
+      // Whoever named it runs on no profile now.
+      this.db.query("UPDATE bots SET profile = NULL WHERE profile = ?").run(name)
+      return true
+    })()
   }
 
   private write(profiles: ReadonlyArray<Profile>): void {
@@ -136,7 +195,14 @@ export class Profiles {
       .query(
         "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       )
-      .run(key, JSON.stringify(profiles))
+      .run(
+        key,
+        JSON.stringify(
+          profiles.map((profile) =>
+            profile.authTokenSet ? { ...profile, authTokenSet: undefined } : profile,
+          ),
+        ),
+      )
   }
 }
 
@@ -145,6 +211,8 @@ export interface ProfileEnvOptions {
   readonly gateway: string | undefined
   /** Reads the auth token's reference. */
   readonly resolve: (reference: string) => Promise<string>
+  /** lasso.db, where a profile's directly typed auth token is kept (secrets.ts). */
+  readonly db?: Database
 }
 
 /**
@@ -182,6 +250,17 @@ export async function profileEnv(
         `${profile.name}'s auth token: ${error instanceof Error ? error.message : "unreadable"}`,
       )
     })
+  } else if (profile.authTokenSet === true) {
+    if (options.db === undefined) {
+      throw new ProfileError(
+        `${profile.name}'s auth token is kept in lasso, which this environment cannot read; give the profile a reference instead`,
+      )
+    }
+    const token = readSecret(options.db, profileTokenSecret(profile.name))
+    if (token === undefined || token === "") {
+      throw new ProfileError(`${profile.name}'s stored auth token is gone; set it again`)
+    }
+    env.ANTHROPIC_AUTH_TOKEN = token
   } else if (onGateway) env.ANTHROPIC_AUTH_TOKEN = "lasso-gateway"
   return { ...env, ...profile.env }
 }

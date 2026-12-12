@@ -2,6 +2,7 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { ModelPicker, ModelPickerEvents } from "../ui/ModelPicker.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import {
   bodyOf,
@@ -32,12 +33,6 @@ describe("Settings › Profiles", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProfilesSection, { providers: [] })
       s.resolve(ListProfiles, ProfilesSectionMessage.SucceededList({ profiles: [cyber] }))
-        .expect(
-          Locator.text(
-            "A profile is a set of environment variables for agents or bots that shouldn't use your Claude Code subscription. None runs plain claude.",
-          ),
-        )
-        .toExist()
         .expect(HtmlLocator.role("table", { name: "Profiles" }))
         .toHaveText(/cyber.*lasso's gateway.*refuseless\/deepseek-v4\.1-flash-abliterated/s)
     }),
@@ -50,7 +45,13 @@ describe("Settings › Profiles", () => {
       s.click(button("Add a profile")).type(field("Name"), "night")
       s.click(button("Add profile")).expectNone()
       s.expect(HtmlLocator.role("alert")).toHaveText(/needs its main model/)
-      s.type(HtmlLocator.role("combobox", { name: "Main model" }), "refuseless/glm-5.3-abliterated")
+      s.childEmit(
+        ModelPicker,
+        "model",
+        ModelPickerEvents.Chose({ value: "refuseless/glm-5.3-abliterated" }),
+      )
+      s.childEmit(ModelPicker, "opus", ModelPickerEvents.Chose({ value: "codex/gpt-6.3-astra" }))
+      s.type(HtmlLocator.label("Auth token"), "test-token")
       s.click(button("Add a variable"))
       s.type(field("Variable 1 name"), "FOO").type(field("Variable 1 value"), "bar")
       s.click(button("Add profile")).expectExact(SaveProfile)
@@ -58,11 +59,11 @@ describe("Settings › Profiles", () => {
       assert.deepStrictEqual(bodyOf(draft), {
         baseUrl: "lasso",
         model: "refuseless/glm-5.3-abliterated",
-        opus: "",
+        opus: "codex/gpt-6.3-astra",
         sonnet: "",
         haiku: "",
         subagent: "",
-        authToken: "",
+        authTokenValue: "test-token",
         env: { FOO: "bar" },
       })
       s.resolve(SaveProfile, ProfilesSectionMessage.SucceededSave({ name: "night" })).emitted(
@@ -72,6 +73,35 @@ describe("Settings › Profiles", () => {
       s.resolve(ListProfiles, ProfilesSectionMessage.SucceededList({ profiles: [] }))
     }),
   )
+
+  for (const action of ["keep", "remove", "replace"] as const) {
+    it.effect(`a saved token stays masked on edit: ${action}`, () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ProfilesSection, { providers: [] })
+        s.resolve(
+          ListProfiles,
+          ProfilesSectionMessage.SucceededList({ profiles: [{ ...cyber, authTokenSet: true }] }),
+        )
+        s.click(button("Edit cyber"))
+        s.expect(Locator.text("Token saved")).toExist()
+        const token = HtmlLocator.label("Auth token")
+        s.expect(token).toHaveAttribute("type", "password")
+        if (action === "remove") s.click(button("Remove token"))
+        if (action === "replace") s.type(token, "op://vault/item/field")
+        s.click(button("Save")).expectExact(SaveProfile)
+        const { draft } = s.pending[0]!.command.args as { draft: Parameters<typeof bodyOf>[0] }
+        const body = bodyOf(draft)
+        assert.isFalse("authTokenValue" in body)
+        if (action === "keep") assert.isFalse("authToken" in body)
+        else assert.strictEqual(body.authToken, action === "remove" ? "" : "op://vault/item/field")
+        s.resolve(SaveProfile, ProfilesSectionMessage.SucceededSave({ name: "cyber" })).emitted(
+          SettingsSectionEvents.Changed({ what: "models" }),
+          SettingsSectionEvents.Noticed({ text: "Saved cyber" }),
+        )
+        s.resolve(ListProfiles, ProfilesSectionMessage.SucceededList({ profiles: [] }))
+      }),
+    )
+  }
 
   it.effect("removing one asks once", () =>
     Effect.gen(function* () {

@@ -426,8 +426,9 @@ export type SeenMark = typeof SeenMark.Type
  * `baseUrl` is "lasso" (lasso's model gateway, which serves
  * `<provider>/<model>` ids), "" (Claude Code's own endpoint) or a URL. Each
  * model slot left empty is not set (on the gateway it takes `model`).
- * `authToken` is a reference (`op://…`, `env:NAME`), never the token. `GET
- * /api/profiles`, `PUT /api/profiles/:name`, `DELETE /api/profiles/:name`.
+ * `authToken` is a reference (`op://…`, `env:NAME`) or "", never a token:
+ * one typed in is kept in lasso and only `authTokenSet` says it is there.
+ * `GET /api/profiles`, `PUT /api/profiles/:name`, `DELETE /api/profiles/:name`.
  */
 export const Profile = Schema.Struct({
   name: Schema.String,
@@ -440,15 +441,18 @@ export const Profile = Schema.Struct({
   haiku: Schema.String,
   /** CLAUDE_CODE_SUBAGENT_MODEL. */
   subagent: Schema.String,
-  /** ANTHROPIC_AUTH_TOKEN, as a reference. */
+  /** ANTHROPIC_AUTH_TOKEN, as a reference; "" when none or when a value is kept. */
   authToken: Schema.String,
+  /** True when a token was typed in and is kept in lasso; its value is never returned. */
+  authTokenSet: Schema.optional(Schema.Boolean),
   /** More variables, as written. */
   env: Schema.Record(Schema.String, Schema.String),
 })
 export type Profile = typeof Profile.Type
 
-/** What `GET /api/models` names of a profile: its name only, for pickers. Profiles are `/api/profiles`. */
+/** The picker needs to know which profiles can take gateway overrides. */
 export const ModelProfile = Schema.Struct({
+  gateway: Schema.optionalKey(Schema.Boolean),
   session: Schema.Array(Schema.String),
   subagent: Schema.Array(Schema.String),
   fast: Schema.Array(Schema.String),
@@ -457,7 +461,7 @@ export type ModelProfile = typeof ModelProfile.Type
 
 /**
  * `GET /api/models` and `PUT /api/models`: the subagent types the lasso mod
- * offers (`agents`). `profiles` lists each profile's name with empty chains,
+ * offers (`agents`). `profiles` lists each profile's gateway flag with empty chains,
  * and `active` is always null; a PUT changes `agents` only.
  */
 export const ModelSettings = Schema.Struct({

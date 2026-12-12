@@ -7,6 +7,7 @@ import { Button } from "../ui/Button.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
+import { ModelPicker } from "../ui/ModelPicker.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { Table, Trunc } from "../ui/Table.ts"
@@ -27,7 +28,7 @@ const Slot = Schema.Literals([
   "sonnet",
   "haiku",
   "subagent",
-  "authToken",
+  "tokenInput",
 ])
 
 const Draft = Schema.Struct({
@@ -40,6 +41,8 @@ const Draft = Schema.Struct({
   haiku: Schema.String,
   subagent: Schema.String,
   authToken: Schema.String,
+  authTokenSet: Schema.Boolean,
+  tokenInput: Schema.String,
   /** More variables, a row each. */
   env: Schema.Array(Schema.Struct({ key: Schema.String, value: Schema.String })),
 })
@@ -53,6 +56,7 @@ export const ProfilesSectionMessage = UiSchema.TaggedEnum({
   ClickedCancel: {},
   PickedEndpoint: { endpoint: Schema.Literals(["lasso", "claude", "url"]) },
   Edited: { slot: Slot, value: Schema.String },
+  RemovedToken: {},
   EditedEnv: { index: Schema.Number, key: Schema.String, value: Schema.String },
   ClickedAddEnv: {},
   ClickedRemoveEnv: { index: Schema.Number },
@@ -80,6 +84,15 @@ export const ListProfiles = Command.make("settings/ListProfiles", {}, () =>
   }),
 )
 
+// An untouched credential never takes a round trip, even when it's a reference.
+const tokenChange = (draft: Draft) => {
+  const token = draft.tokenInput.trim()
+  if (!token) return draft.authTokenSet || draft.authToken ? {} : { authToken: "" }
+  return token.startsWith("op://") || token.startsWith("env:")
+    ? { authToken: token }
+    : { authTokenValue: token }
+}
+
 export const bodyOf = (draft: Draft) => ({
   baseUrl:
     draft.endpoint === "lasso" ? "lasso" : draft.endpoint === "claude" ? "" : draft.url.trim(),
@@ -88,7 +101,7 @@ export const bodyOf = (draft: Draft) => ({
   sonnet: draft.sonnet.trim(),
   haiku: draft.haiku.trim(),
   subagent: draft.subagent.trim(),
-  authToken: draft.authToken.trim(),
+  ...tokenChange(draft),
   env: Object.fromEntries(
     draft.env.map((one) => [one.key.trim(), one.value] as const).filter(([key]) => key !== ""),
   ),
@@ -129,6 +142,8 @@ const blank: Draft = {
   haiku: "",
   subagent: "",
   authToken: "",
+  authTokenSet: false,
+  tokenInput: "",
   env: [],
 }
 
@@ -142,6 +157,8 @@ const draftOf = (profile: Profile): Draft => ({
   haiku: profile.haiku,
   subagent: profile.subagent,
   authToken: profile.authToken,
+  authTokenSet: profile.authTokenSet === true,
+  tokenInput: "",
   env: Object.entries(profile.env).map(([key, value]) => ({ key, value })),
 })
 
@@ -163,7 +180,7 @@ const ProfilesSectionModel = Schema.Struct({
  * Settings › Profiles: named sets of environment variables for agents and
  * bots that should not run on the person's Claude Code subscription: where
  * their sessions go (lasso's gateway, Claude Code's own endpoint, or a URL),
- * the model each alias asks for, a token by reference, and more variables.
+ * the model each alias asks for, an optional token, and more variables.
  */
 export const ProfilesSection = Html.component({
   name: "ProfilesSection",
@@ -190,7 +207,11 @@ export const ProfilesSection = Html.component({
       const profile = $.model.profiles?.find((one) => one.name === name)
       return profile ? $.evolve({ editing: name, draft: draftOf(profile), error: null }) : $.model
     },
-    ClickedCancel: ($) => $.evolve({ editing: null }),
+    ClickedCancel: ($) => $.evolve({ editing: null, draft: blank }),
+    RemovedToken: ($) =>
+      $.evolve({
+        draft: (draft) => ({ ...draft, authToken: "", authTokenSet: false, tokenInput: "" }),
+      }),
     PickedEndpoint: ($, { endpoint }) => $.evolve({ draft: (draft) => ({ ...draft, endpoint }) }),
     Edited: ($, { slot, value }) => $.evolve({ draft: (draft) => ({ ...draft, [slot]: value }) }),
     EditedEnv: ($, { index, key, value }) =>
@@ -217,7 +238,7 @@ export const ProfilesSection = Html.component({
       return $.evolve({ busy: true, error: null }).run(SaveProfile.make({ draft }))
     },
     SucceededSave: ($, { name }) =>
-      $.evolve({ busy: false, editing: null })
+      $.evolve({ busy: false, editing: null, draft: blank })
         .run(ListProfiles.make())
         .emit(
           SettingsSectionEvents.Changed({ what: "models" }),
@@ -237,30 +258,51 @@ export const ProfilesSection = Html.component({
   view: (h, model) => {
     const { draft } = model
     const gateway = draft.endpoint === "lasso"
-    const known = h.props.providers.flatMap((provider) =>
-      provider.models.map((one) => `${provider.name}/${one.id}`),
-    )
-    const listId = h.id("models")
-    const slot = (
-      id: string,
-      label: string,
-      key: typeof Slot.Type,
-      placeholder: string,
-      hint?: string,
-    ) =>
+    const hasToken = draft.authTokenSet || draft.authToken !== ""
+    const field = (key: "name" | "url", label: string, placeholder: string) =>
       FormRow(
         h,
-        { label, for: h.id(id), key: id },
+        { label, for: h.id(key), key },
         h.input
-          .id(h.id(id))
+          .id(h.id(key))
           .class(fieldClass("font-mono"))
           .attr("autocomplete", "off")
           .attr("spellcheck", "false")
-          .attr("list", key === "name" || key === "url" || key === "authToken" ? undefined : listId)
           .attr("placeholder", placeholder)
-          .value(draft[key === "url" ? "url" : key])
+          .value(draft[key])
           .on("input", ({ value }) => M.Edited({ slot: key, value })),
-        hint !== undefined && Hint(h, hint),
+      )
+    const slot = (key: "model" | "opus" | "sonnet" | "haiku" | "subagent", label: string) =>
+      FormRow(
+        h,
+        { label, for: h.id(key), key },
+        ModelPicker(h, {
+          key,
+          props: {
+            id: h.id(key),
+            label,
+            value: draft[key],
+            source: {
+              kind: "claude",
+              scope: draft.endpoint === "lasso" ? "gateway" : draft.endpoint,
+              providers: h.props.providers,
+              description: gateway
+                ? "Choose a model from lasso’s gateway or enter a provider/model ID."
+                : draft.endpoint === "url"
+                  ? "Enter the model ID your endpoint accepts."
+                  : "Choose an alias or enter a Claude model ID.",
+              empty: gateway
+                ? key === "model"
+                  ? "Choose a model"
+                  : "Use main model"
+                : "Claude Code default",
+            },
+          },
+          onEmit: { Chose: ({ value }) => M.Edited({ slot: key, value }) },
+        }),
+        gateway &&
+          key === "model" &&
+          Hint(h, "Required. Other slots use this model unless you override them."),
       )
     const form =
       model.editing !== null &&
@@ -269,9 +311,8 @@ export const ProfilesSection = Html.component({
         .attr("aria-label", model.editing === "new" ? "Add a profile" : `Edit ${draft.name}`)
         .on("submit", M.Submitted(), { preventDefault: true })
         .children(
-          h.datalist.id(listId).children(known.map((id) => h.option.key(id).attr("value", id))),
           model.editing === "new"
-            ? slot("name", "Name", "name", "cyber")
+            ? field("name", "Name", "cyber")
             : h.p.class("text-13 text-strong").children(`Editing ${draft.name}`),
           FormRow(
             h,
@@ -308,28 +349,43 @@ export const ProfilesSection = Html.component({
                   : "An Anthropic-compatible endpoint.",
             ),
           ),
-          draft.endpoint === "url" && slot("url", "URL", "url", "https://api.example.com"),
-          slot(
-            "model",
-            "Main model",
-            "model",
-            gateway ? "provider/model" : "claude-opus-5-5",
-            gateway ? "Required here; an empty slot below takes it." : undefined,
-          ),
-          h.div
-            .class("grid grid-cols-2 gap-x-4 max-md:grid-cols-1")
-            .children(
-              slot("opus", "Opus", "opus", draft.model || "as the main model"),
-              slot("sonnet", "Sonnet", "sonnet", draft.model || "as the main model"),
-              slot("haiku", "Haiku", "haiku", draft.model || "as the main model"),
-              slot("subagent", "Subagent", "subagent", draft.model || "as the main model"),
+          draft.endpoint === "url" && field("url", "URL", "https://api.example.com"),
+          slot("model", "Main model"),
+          slot("opus", "Opus"),
+          slot("sonnet", "Sonnet"),
+          slot("haiku", "Haiku"),
+          slot("subagent", "Subagent"),
+          FormRow(
+            h,
+            { label: "Auth token", for: h.id("token"), key: "token" },
+            hasToken &&
+              h.div.class("flex w-full min-w-0 items-center justify-between gap-2").children(
+                h.span
+                  .class("min-w-0 truncate-1 text-12")
+                  .attr("title", draft.authToken)
+                  .children(draft.authToken || "Token saved"),
+                Button(h, { kind: "link", label: "Remove token" }).on("click", M.RemovedToken()),
+              ),
+            h.input
+              .id(h.id("token"))
+              .class(fieldClass("font-mono"))
+              .attr("type", "password")
+              .attr("autocomplete", "new-password")
+              .attr("autocapitalize", "off")
+              .attr("spellcheck", "false")
+              .attr(
+                "placeholder",
+                hasToken ? "Leave blank to keep it" : "Token or op://vault/item/field",
+              )
+              .value(draft.tokenInput)
+              .on("input", ({ value }) => M.Edited({ slot: "tokenInput", value })),
+            Hint(
+              h,
+              "Use a 1Password reference (op://vault/item/field) or paste a token. Lasso stores pasted tokens unencrypted in its local database.",
+              gateway && " The gateway doesn’t need a token.",
+              draft.authToken.startsWith("env:") &&
+                " This existing reference reads from the lasso server’s environment.",
             ),
-          slot(
-            "token",
-            "Auth token",
-            "authToken",
-            "op://vault/item/credential or env:NAME",
-            "A reference, never the token itself.",
           ),
           FormRow(
             h,
@@ -387,7 +443,7 @@ export const ProfilesSection = Html.component({
         title: "Profiles",
         hook: "profiles",
         description:
-          "A profile is a set of environment variables for agents or bots that shouldn't use your Claude Code subscription. None runs plain claude.",
+          "Save an endpoint and model choices to reuse when starting Claude Code agents or bots.",
         actions:
           model.editing === null
             ? [Button(h, { label: "Add a profile" }).on("click", M.ClickedAdd())]
@@ -412,7 +468,7 @@ export const ProfilesSection = Html.component({
                 key: "none",
                 cells: [
                   h.span.class("text-13 font-medium text-strong").children("None"),
-                  Trunc(h, "Your Claude Code subscription", "text-13"),
+                  Trunc(h, "Claude Code unless you pick a gateway model", "text-13"),
                   Trunc(h, "Claude Code's own", "text-13 text-muted"),
                   h.span
                     .class("text-12 text-muted")

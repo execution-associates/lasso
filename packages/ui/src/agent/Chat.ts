@@ -29,7 +29,7 @@ import { AppMessage } from "../messages.ts"
 import { type AppModel, type ChatFile, draftOf, isOmpAgent } from "../model.ts"
 import { loadHarnesses } from "../client.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
-import { OmpModelPicker } from "../now/OmpModelPicker.ts"
+import { ModelPicker } from "../ui/ModelPicker.ts"
 import { agentAsks, type InboxLine, inboxLines, inboxSummary } from "../domain/agentAsks.ts"
 import { type AppRoute, agentRoute, href } from "../routes.ts"
 import { Icon, type IconName } from "../icons.ts"
@@ -1609,14 +1609,18 @@ const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, 
   const tone = percent >= 85 ? "bg-bad" : percent >= 60 ? "bg-ansi-yellow" : "bg-accent"
   const bar = h.div.class("chat-session mt-1 flex min-w-0 items-center gap-1 px-1").children(
     omp
-      ? OmpModelPicker(h, {
+      ? ModelPicker(h, {
           key: `chat-model:${id}`,
           props: {
             id: `chat-model-${terminal.address.replaceAll(/[^A-Za-z0-9_-]/g, "-")}`,
-            machine,
+            label: "Model",
             value: settings.model ?? "",
-            configured: catalog?.models ?? [],
-            aliases: catalog?.aliases ?? {},
+            source: {
+              kind: "omp",
+              machine,
+              configured: catalog?.models ?? [],
+              aliases: catalog?.aliases ?? {},
+            },
             allowDefault: false,
             variant: "quiet",
           },

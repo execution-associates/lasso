@@ -49,9 +49,13 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
   is merged. A bot stays: a long-lived Claude Code session with its own folder,
   instructions, chat threads and scheduled jobs. Lasso keeps it running, and
   tells you when it stops answering.
-- **Any model.** Add a provider that speaks the OpenAI or Anthropic format,
-  save a model as a profile, and start Claude Code or a bot on it instead of
-  your Claude subscription, with fallbacks for when a model is rate limited.
+- **Any model.** Open **Model** when starting Claude Code and type to filter.
+  On lasso's machine you can pick a gateway model, including models from your
+  Codex login, without making a profile. In **Settings › Models › Profiles**,
+  map Opus, Sonnet, Haiku and subagents separately for reuse by agents and bots.
+  For an endpoint that needs a token, paste it or a 1Password `op://` reference.
+  Gateway sessions use [MCP servers configured in Claude Code](https://code.claude.com/docs/en/mcp),
+  not connectors imported from claude.ai.
 - **Agents that run agents.** Lasso is an MCP server: everything the UI does is
   a tool. One agent can start others, hand them work, read what they did and
   report back.
