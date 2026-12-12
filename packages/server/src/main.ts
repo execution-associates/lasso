@@ -78,7 +78,7 @@ import { chromeColours, withChrome } from "./chrome.ts"
 import { Usage, type UsageProvider } from "./usage.ts"
 import { type HcClient, isFocusReport } from "./hc.ts"
 import type { ServerWebSocket } from "bun"
-import { ChatQueue, QueueDelivery, queuedText, turnEndedIn } from "./chat-queue.ts"
+import { ChatQueue, QueueDelivery, queuedText } from "./chat-queue.ts"
 
 if (process.argv[2] === "--version" || process.argv[2] === "version") {
   const { lassoVersion } = await import("./version.ts")
@@ -637,8 +637,7 @@ const queueDelivery = new QueueDelivery(
 queueDelivery.ended = async (terminal) => {
   if (terminal.program !== "claude") return false
   const session = await terminalSession(transcripts, terminal)
-  const text = session ? await transcripts.lastLines(session, 80) : undefined
-  return text !== undefined && turnEndedIn(text)
+  return session ? transcripts.turnEnded(session) : false
 }
 // herdr-core's status stays working while a turn ends, so the fleet need not change.
 setInterval(() => {

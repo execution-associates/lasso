@@ -216,7 +216,7 @@ import {
   revealSteps,
   textLength,
 } from "./domain/sdk.ts"
-import { chatOfRecords, withNewer } from "./domain/transcript.ts"
+import { chatOfRecords, shouldQueueChat, withNewer } from "./domain/transcript.ts"
 import { turnsOf } from "./domain/turns.ts"
 import { transcriptImageSrc } from "./client.ts"
 import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
@@ -3044,11 +3044,7 @@ export const App = Html.component({
         // runner takes it mid-turn itself, and an agent on another machine has
         // no mod that reaches this lasso: Claude Code's own queue takes theirs
         // mid-turn, where lasso's would wait for it to go idle.
-        if (
-          terminal.status?.state === "working" &&
-          !terminal.labels["lasso.sdk"] &&
-          !terminal.address.includes("/")
-        )
+        if (shouldQueueChat(terminal, world.transcripts[terminal.address]?.records))
           return $.set(sent).run(
             QueueToTerminal.make({
               terminal: terminal.address,
@@ -3071,11 +3067,7 @@ export const App = Html.component({
         if (!terminal || !/^[\w.[\]-]{1,80}$/.test(message.value)) return model
         const text = `/${message.setting} ${message.value}`
         // While it works it waits its turn in lasso's queue, as a message does.
-        if (
-          terminal.status?.state === "working" &&
-          !terminal.labels["lasso.sdk"] &&
-          !terminal.address.includes("/")
-        )
+        if (shouldQueueChat(terminal, world.transcripts[terminal.address]?.records))
           return $.run(
             QueueToTerminal.make({ terminal: terminal.address, text, chat: null, restore: "" }),
           )

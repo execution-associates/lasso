@@ -15,7 +15,7 @@ import {
 import { elapsed } from "../domain/time.ts"
 import { bracketedLabel, bracketedOf, bracketedPreview } from "../domain/bracketed.ts"
 import { sentMessage } from "../domain/sentMessage.ts"
-import type { ChatEvent, Todo } from "../domain/transcript.ts"
+import { type ChatEvent, shouldQueueChat, type Todo } from "../domain/transcript.ts"
 import {
   partialInput,
   runLine,
@@ -1857,7 +1857,7 @@ export const ChatView = (
                   "placeholder",
                   blocked
                     ? "Answer the card above first"
-                    : kind === "working"
+                    : shouldQueueChat(terminal, transcript?.records)
                       ? "Queue a message · Esc interrupts"
                       : terminal.address.startsWith("parked:")
                         ? withSendHint("Message it to resume it")

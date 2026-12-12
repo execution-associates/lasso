@@ -28,6 +28,33 @@ export const TerminalStatus = Schema.Struct({
 })
 export type TerminalStatus = typeof TerminalStatus.Type
 
+/**
+ * What one Claude Code record says about taking chat input. Read newest first:
+ * side chains, background notifications and bookkeeping say nothing about the
+ * main turn. A new turn can show up before its prompt does.
+ */
+export function mainTurnEnded(value: unknown, since?: number | null): boolean | undefined {
+  if (typeof value !== "object" || value === null) return undefined
+  const record = value as Record<string, unknown>
+  if (record.isSidechain === true) return undefined
+  if (record.type === "system" && record.subtype === "turn_duration") {
+    // A chat can still hold the previous turn's transcript when work starts.
+    return (
+      since == null ||
+      (typeof record.timestamp === "string" && Date.parse(record.timestamp) >= since)
+    )
+  }
+  if (
+    record.type === "user" ||
+    record.type === "assistant" ||
+    record.type === "api-request" ||
+    record.type === "lasso-elided" ||
+    (record.type === "queue-operation" && record.operation === "dequeue")
+  )
+    return false
+  return undefined
+}
+
 /** A message the person sent from an agent's chat while it worked, not yet taken (chat-queue.ts). */
 export const QueuedMessage = Schema.Struct({
   id: Schema.String,

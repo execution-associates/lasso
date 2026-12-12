@@ -62,11 +62,12 @@ a door on lasso's server so its token never reaches a browser.
     or, with no mod (another harness), lasso types it in once the agent is
     idle, by the lasso holding the runner lease. A turn that ended with a
     subagent or a shell still running counts as idle: herdr-core says
-    "N shells still running" for shells; for a subagent, the transcript's
-    last main record being the turn's `turn_duration` says the turn ended
-    (read every 3 seconds while a queue waits), and so does the mod's report
-    of its own turn's end and start (`POST /api/chat-queue/mine/turn`). Both
-    are used only for delivery, never as status. An Agent SDK agent's message,
+    "N shells still running" for shells; for a subagent, chat sends directly
+    when the last main record is `turn_duration`. While a queue waits, the
+    server looks back past background records every 3 seconds for that same
+    marker. The mod also reports the end of a turn and the start of the next
+    (`POST /api/chat-queue/mine/turn`). Both signals are used only for
+    delivery, never as status. An Agent SDK agent's message,
     and one to an agent on another machine (whose mod cannot reach this
     lasso), is sent at once: its runner, or Claude Code's own queue, takes it
     mid-turn.

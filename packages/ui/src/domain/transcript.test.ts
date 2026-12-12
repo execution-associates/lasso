@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { chatOfRecords, heldRecords, ownWords, withNewer } from "./transcript.ts"
+import { working } from "./fleet.fixtures.ts"
+import { chatOfRecords, heldRecords, ownWords, shouldQueueChat, withNewer } from "./transcript.ts"
 
 const user = (content: unknown, extra: Record<string, unknown> = {}) => ({
   type: "user",
@@ -12,6 +13,24 @@ const assistant = (...content: ReadonlyArray<unknown>) => ({
 })
 
 describe("a session's transcript as a chat", () => {
+  it("does not send past a newer working status or a message already in line", () => {
+    const ended = [
+      { type: "system", subtype: "turn_duration", timestamp: new Date(5).toISOString() },
+    ]
+    const agent = working("t1")
+    expect(shouldQueueChat({ ...agent, statusMs: 6 }, ended)).toBe(true)
+    expect(shouldQueueChat({ ...agent, queued: [{ id: "q", text: "first", at: 3 }] }, ended)).toBe(
+      true,
+    )
+    expect(shouldQueueChat(agent, [{ ...ended[0], isSidechain: true }])).toBe(true)
+    expect(
+      shouldQueueChat({
+        ...agent,
+        status: { state: "working", kind: null, msg: "1 shell still running" },
+      }),
+    ).toBe(false)
+  })
+
   it("reads the person's words, replies and thinking", () => {
     const chat = chatOfRecords([
       user("Fix the login page"),

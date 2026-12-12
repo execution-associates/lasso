@@ -34,6 +34,7 @@ import {
   LoadSdkStream,
   LoadThreads,
   LoadTranscript,
+  QueueToTerminal,
   RenameTerminal,
   ScrollChatToLatest,
   SendToTerminal,
@@ -983,6 +984,44 @@ const openAgentChat = (agent: Terminal, asks?: ReadonlyArray<Ask>) =>
       .expectMount(ChatAttach({ machine: "" }))
     return { s, settle }
   })
+
+it.effect("chat sends between foreground turns even while background agents keep working", () =>
+  Effect.gen(function* () {
+    const { s } = yield* openAgentChat({ ...working("t1"), title: "Login fix", labels: lassos })
+    s.expectMount(OrbSpin())
+    const box = HtmlLocator.role("textbox", { name: "Message Login fix" })
+    s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+    s.resolve(
+      LoadTranscript,
+      AppMessage.LoadedTranscript({
+        address: "t1",
+        from: "",
+        cursor: "s:4",
+        records: [
+          { type: "system", subtype: "turn_duration", timestamp: new Date(2).toISOString() },
+          { type: "assistant", isSidechain: true },
+          { type: "data-flow-records" },
+        ],
+      }),
+    )
+    s.type(box, "Send now")
+    s.click(button("Send")).expectHas(SendToTerminal)
+    s.resolve(SendToTerminal, Component.noop)
+    s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+    s.resolve(
+      LoadTranscript,
+      AppMessage.LoadedTranscript({
+        address: "t1",
+        from: "s:4",
+        cursor: "s:5",
+        records: [{ type: "api-request" }],
+      }),
+    )
+    s.type(box, "Hold this")
+    s.click(button("Send")).expectHas(QueueToTerminal)
+    s.resolve(QueueToTerminal, Component.noop)
+  }),
+)
 
 describe("a chat whose session is not read", () => {
   const nothing = Locator.text("Nothing said yet.")

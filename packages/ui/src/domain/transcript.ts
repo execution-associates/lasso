@@ -4,7 +4,28 @@
 // out as they are (`GET /api/terminals/<address>/transcript`, owed). Only
 // what the chat shows is read; any record or block it does not know is
 // skipped, so a newer Claude Code never breaks the view.
+import { mainTurnEnded, onlyBackgroundShells, type Terminal } from "@lasso/protocol"
 import { Schema } from "effect"
+
+/** Only a local foreground turn needs lasso's editable queue. If the chat
+ * hasn't read far enough, the server looks further back to drain the queue. */
+export function shouldQueueChat(terminal: Terminal, records?: ReadonlyArray<unknown>): boolean {
+  if (
+    terminal.status?.state !== "working" ||
+    terminal.labels["lasso.sdk"] ||
+    terminal.address.includes("/")
+  )
+    return false
+  if (terminal.queued?.length) return true
+  if (onlyBackgroundShells(terminal)) return false
+  if (terminal.program === "claude" && records) {
+    for (let i = records.length - 1; i >= 0; i--) {
+      const ended = mainTurnEnded(records[i], terminal.statusMs)
+      if (ended !== undefined) return !ended
+    }
+  }
+  return true
+}
 
 export const Todo = Schema.Struct({
   text: Schema.String,

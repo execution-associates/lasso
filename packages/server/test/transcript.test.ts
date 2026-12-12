@@ -192,6 +192,37 @@ test("a page keeps each image as a ref, and the ref hands its bytes back alone, 
   expect((await serve("s-1:2:0", null)).status).toBe(404)
 })
 
+test("a background agent's bookkeeping cannot bury the main turn's end or its next start", async () => {
+  const session = { id: "s", path: "/t.jsonl", machine: null }
+  const files = new Map<string, string>()
+  const t = new Transcripts(core(files).call, home)
+  const background = log(
+    { type: "assistant", isSidechain: true },
+    { type: "queue-operation", operation: "enqueue" },
+    { type: "queue-operation", operation: "remove" },
+    { type: "data-flow-records" },
+    { type: "ai-title" },
+  ).repeat(100)
+  const ended = log({ type: "assistant" }, { type: "system", subtype: "turn_duration" })
+  files.set(session.path, ended + background)
+  expect(await t.turnEnded(session)).toBe(true)
+  for (const next of [
+    { type: "user" },
+    { type: "assistant" },
+    { type: "api-request" },
+    { type: "queue-operation", operation: "dequeue" },
+  ]) {
+    files.set(session.path, ended + log(next) + background)
+    expect(await t.turnEnded(session)).toBe(false)
+  }
+  files.set(session.path, background)
+  expect(await t.turnEnded(session)).toBe(false)
+  files.set(session.path, '{"type":"us\n' + ended)
+  expect(await t.turnEnded(session)).toBe(true)
+  files.set(session.path, ended + '{"type":"us')
+  expect(await t.turnEnded(session)).toBe(false)
+})
+
 test("the questions a session waits on come from its last unanswered AskUserQuestion", async () => {
   const path = "/t.jsonl"
   const ask = (id: string, question: string) => ({

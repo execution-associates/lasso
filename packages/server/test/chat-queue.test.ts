@@ -1,6 +1,6 @@
 import type { Terminal } from "@lasso/protocol"
 import { expect, test } from "bun:test"
-import { ChatQueue, QueueDelivery, queuedText, turnEndedIn } from "../src/chat-queue.ts"
+import { ChatQueue, QueueDelivery, queuedText } from "../src/chat-queue.ts"
 import { openStore } from "../src/store.ts"
 
 const terminal = (
@@ -177,31 +177,22 @@ test("a turn's end the mod reported holds no longer once a turn began or herdr-c
   expect(sent).toEqual([])
 })
 
-const lines = (...records: ReadonlyArray<object>) =>
-  records.map((one) => JSON.stringify(one)).join("\n")
-
-test("a transcript shows its main turn ended by its turn_duration, whatever a subagent or bookkeeping writes after", () => {
-  const ended = { type: "system", subtype: "turn_duration" }
-  expect(turnEndedIn(lines({ type: "user" }, { type: "assistant" }))).toBe(false)
-  expect(
-    turnEndedIn(
-      lines(
-        { type: "assistant" },
-        ended,
-        { type: "assistant", isSidechain: true },
-        { type: "queue-operation", operation: "enqueue" },
-        { type: "queue-operation", operation: "remove" },
-        { type: "data-flow-records" },
-        { type: "ai-title" },
-      ),
-    ),
-  ).toBe(true)
-  // A next turn: its prompt, its API request, or the queued input it takes.
-  expect(turnEndedIn(lines(ended, { type: "user" }))).toBe(false)
-  expect(turnEndedIn(lines(ended, { type: "api-request" }))).toBe(false)
-  expect(turnEndedIn(lines(ended, { type: "queue-operation", operation: "dequeue" }))).toBe(false)
-  // A line cut short at the read's start is skipped.
-  expect(turnEndedIn(`{"type":"us\n${lines(ended)}\n`)).toBe(true)
+test("a foreground turn starting during a transcript read invalidates it even at the same count", async () => {
+  const queue = new ChatQueue(openStore(":memory:"))
+  const sent: string[] = []
+  const delivery = new QueueDelivery(queue, async (_address, text) => {
+    sent.push(text)
+  })
+  const reading = Promise.withResolvers<boolean>()
+  delivery.ended = () => reading.promise
+  queue.add("t1", "hold")
+  delivery.fleetChanged([at(terminal("t1", "working"), 5)])
+  delivery.turnOver("t1", false, 5)
+  reading.resolve(true)
+  await reading.promise
+  await Promise.resolve()
+  expect(sent).toEqual([])
+  expect(queue.of("t1")[0]?.text).toBe("hold")
 })
 
 test("a turn its transcript shows ended gets its queue, mod or no mod", async () => {
