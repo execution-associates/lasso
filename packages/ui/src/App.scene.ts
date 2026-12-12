@@ -1,6 +1,13 @@
 import { AddressFrame } from "./agent/PageView.ts"
-import { AwayFromLatest, LastPromptSeen, ChatAttach, NearTop } from "./agent/Chat.ts"
+import {
+  AwayFromLatest,
+  LastPromptSeen,
+  ChatAttach,
+  ChatOmpCatalog,
+  NearTop,
+} from "./agent/Chat.ts"
 import { AnswerPastes } from "./now/answerFiles.ts"
+import { OmpModelEvents, OmpModelPicker } from "./now/OmpModelPicker.ts"
 import { FocusAndSelect } from "./ui/HeaderBar.ts"
 import { Component, Router } from "@effect/ui"
 import { Dialog, Menu, MenuEvents } from "@effect/ui-kit"
@@ -982,8 +989,165 @@ const openAgentChat = (agent: Terminal, asks?: ReadonlyArray<Ask>) =>
       .expectMount(AwayFromLatest({ address: "t1" }))
       .expectMount(LastPromptSeen())
       .expectMount(ChatAttach({ machine: "" }))
+    if (agent.program === "omp") s.expectMount(ChatOmpCatalog({ machine: "" }))
     return { s, settle }
   })
+
+it.effect("omp settings target this session, not the message queue or a saved model role", () =>
+  Effect.gen(function* () {
+    const { s } = yield* openAgentChat({
+      ...working("t1"),
+      program: "omp",
+      labels: { ...lassos, "lasso.harness": "omp" },
+    })
+    s.expectMount(OrbSpin())
+    s.mounted(ChatOmpCatalog, {
+      models: ["@slow", "example/small"],
+      aliases: {},
+      efforts: ["low", "high"],
+    })
+    s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+    s.resolve(
+      LoadTranscript,
+      AppMessage.LoadedTranscript({
+        address: "t1",
+        from: "",
+        cursor: "s:3",
+        records: [
+          { type: "model_change", model: "example/large" },
+          { type: "thinking_level_change", thinkingLevel: "high", configured: null },
+        ],
+      }),
+    )
+    const effort = HtmlLocator.role("combobox", { name: "Thinking effort" })
+    s.expect(effort).toHaveValue("high")
+    s.childEmit(OmpModelPicker, "chat-model:t1", OmpModelEvents.Chose({ value: "example/small" }))
+    s.expectHas(SendToTerminal)
+    assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+      terminal: "t1",
+      text: "/switch example/small",
+      chat: null,
+      restore: "",
+    })
+    s.resolve(SendToTerminal, Component.noop)
+    s.change(effort, "low").expectHas(SendToTerminal)
+    assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+      terminal: "t1",
+      text: "/effort low",
+      chat: null,
+      restore: "",
+    })
+    s.resolve(SendToTerminal, Component.noop)
+  }),
+)
+
+it.effect("Claude Chat shows a running agent after launch, not after its completion notice", () =>
+  Effect.gen(function* () {
+    const { s } = yield* openAgentChat(terminal("t1", { labels: lassos }))
+    s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+    s.resolve(
+      LoadTranscript,
+      AppMessage.LoadedTranscript({
+        address: "t1",
+        from: "",
+        cursor: "s:3",
+        records: [
+          {
+            type: "assistant",
+            message: {
+              content: [
+                {
+                  type: "tool_use",
+                  name: "Agent",
+                  id: "a",
+                  input: { subagent_type: "reviewer", description: "Review login" },
+                },
+              ],
+            },
+          },
+          {
+            type: "user",
+            message: { content: [{ type: "tool_result", tool_use_id: "a" }] },
+            toolUseResult: { status: "async_launched", agentId: "a1" },
+          },
+        ],
+      }),
+    )
+    s.expect(withClass("subagents-dock")).toHaveText(/1 running.*reviewer.*Review login/)
+    s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+    s.resolve(
+      LoadTranscript,
+      AppMessage.LoadedTranscript({
+        address: "t1",
+        from: "s:3",
+        cursor: "s:4",
+        records: [
+          {
+            type: "user",
+            message: {
+              content:
+                "<task-notification><task-id>a1</task-id><status>completed</status></task-notification>",
+            },
+          },
+        ],
+      }),
+    )
+    s.expect(withClass("subagents-dock")).toBeAbsent()
+  }),
+)
+
+it.effect("omp tasks and running subagents fold independently as progress arrives", () =>
+  Effect.gen(function* () {
+    const { s } = yield* openAgentChat(
+      terminal("t1", { program: "omp", labels: { ...lassos, "lasso.harness": "omp" } }),
+    )
+    const page = (from: string, cursor: string, records: unknown[]) => {
+      s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+      s.resolve(
+        LoadTranscript,
+        AppMessage.LoadedTranscript({ address: "t1", from, cursor, records }),
+      )
+    }
+    const result = (fields: Record<string, unknown>) => ({
+      type: "user",
+      message: { content: [{ type: "tool_result", ...fields }] },
+    })
+    page("", "s:3", [
+      result({ lasso_todos: [{ content: "Read code", status: "in_progress", phase: "Plan" }] }),
+      result({
+        lasso_agents: [
+          { id: "Auth", text: "Check tokens" },
+          { id: "Web", text: "Update form" },
+        ],
+      }),
+    ])
+    const tasks = withClass("todos-head")
+    const list = HtmlLocator.role("list", { name: "Running subagents" })
+    s.expect(tasks).toHaveText(/0 of 1 done/)
+    s.expect(withClass("todos")).toHaveText(/Plan.*Read code/)
+    s.expect(list).toHaveText(/Auth.*Check tokens.*Web.*Update form/)
+    s.click(button(/Tasks.*0 of 1 done/))
+    s.expect(withClass("todos")).toBeAbsent()
+    s.expect(list).toExist()
+    s.click(button(/Subagents.*2 running/))
+    page("s:3", "s:5", [
+      result({ lasso_todos: [{ content: "Read code", status: "completed" }] }),
+      { type: "lasso-agent-end", id: "Auth", status: "completed" },
+    ])
+    s.expect(list).toBeAbsent()
+    s.expect(button(/Tasks.*1 of 1 done/)).toHaveAttribute("aria-expanded", "false")
+    s.click(button(/Subagents.*1 running/))
+    s.expect(list).toHaveText(/^WebUpdate form$/)
+    s.click(button(/Tasks.*1 of 1 done/))
+    s.expect(withClass("todo-done")).toHaveText(/Read code/)
+    page("s:5", "s:7", [
+      result({ lasso_todos: [] }),
+      { type: "lasso-agent-end", id: "Web", status: "failed" },
+    ])
+    s.expect(tasks).toBeAbsent()
+    s.expect(withClass("subagents-dock")).toBeAbsent()
+  }),
+)
 
 it.effect("chat sends between foreground turns even while background agents keep working", () =>
   Effect.gen(function* () {

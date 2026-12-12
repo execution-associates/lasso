@@ -37,8 +37,10 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
   and Oh My Pi both run here.
 - **The real terminal, plus a readable chat.** An agent's page is its actual
   terminal. Switch to Chat to read the same session as a conversation, its
-  reply coming in word by word as it is written. Its files and every change it
-  has made sit beside it.
+  reply coming in word by word as it is written. Above the composer, expand
+  or collapse the task list and running subagents separately. Switch the
+  model and thinking effort below the composer. Files and changes sit beside
+  the conversation.
 - **Threads keep the context straight.** A long chat buries the thing you were
   asked. So a bot has threads, one topic each, and every ask can open a thread
   of its own: you talk the decision over there, and the main chat stays where

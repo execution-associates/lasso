@@ -95,10 +95,13 @@ const allRows = (
   configured: ReadonlyArray<string>,
   aliases: Readonly<Record<string, string>>,
   catalog: ReadonlyArray<CatalogModel>,
+  allowDefault = true,
 ): ReadonlyArray<Row> => {
   const listed = new Set(catalog.map((one) => one.selector))
   return [
-    { value: "", label: "default", detail: "omp's own default model", group: "" },
+    ...(allowDefault
+      ? [{ value: "", label: "default", detail: "omp's own default model", group: "" }]
+      : []),
     ...configured
       .filter((one) => one.startsWith("@"))
       .map((one) => ({ value: one, label: one, detail: aliases[one] ?? "", group: "Roles" })),
@@ -125,8 +128,9 @@ export const ompModelRows = (
   aliases: Readonly<Record<string, string>>,
   catalog: ReadonlyArray<CatalogModel>,
   query: string,
+  allowDefault = true,
 ): ReadonlyArray<Row> => {
-  const rows = allRows(configured, aliases, catalog)
+  const rows = allRows(configured, aliases, catalog, allowDefault)
   const typed = query.trim()
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean)
   if (words.length === 0) return rows
@@ -154,6 +158,10 @@ export const OmpModelPicker = Html.component({
     configured: Schema.Array(Schema.String),
     /** @role -> the model it resolves to. */
     aliases: Schema.Record(Schema.String, Schema.String),
+    /** Whether the list offers omp's own default (a new agent's "no model"); a session's switch does not. */
+    allowDefault: Schema.optionalKey(Schema.Boolean),
+    /** A field in a form (default), or one quiet control in a row (a chat's session bar). */
+    variant: Schema.optionalKey(Schema.Literals(["field", "quiet"])),
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
@@ -183,7 +191,13 @@ export const OmpModelPicker = Html.component({
     }).run(LoadOmpModels.make({ machine: $.props.machine, refresh: false })),
   update: {
     Opened: ($) => {
-      const rows = ompModelRows($.props.configured, $.props.aliases, $.model.catalog, "")
+      const rows = ompModelRows(
+        $.props.configured,
+        $.props.aliases,
+        $.model.catalog,
+        "",
+        $.props.allowDefault !== false,
+      )
       const index = Math.max(
         0,
         rows.findIndex((row) => row.value === $.props.value),
@@ -203,7 +217,13 @@ export const OmpModelPicker = Html.component({
     Closed: ($) => $.evolve({ open: false }),
     UpdatedQuery: ($, { value }) => $.evolve({ query: value, index: 0 }),
     PressedKey: ($, { key }) => {
-      const rows = ompModelRows($.props.configured, $.props.aliases, $.model.catalog, $.model.query)
+      const rows = ompModelRows(
+        $.props.configured,
+        $.props.aliases,
+        $.model.catalog,
+        $.model.query,
+        $.props.allowDefault !== false,
+      )
       const last = rows.length - 1
       const to = (index: number) => {
         const at = Math.max(0, Math.min(last, index))
@@ -253,7 +273,15 @@ export const OmpModelPicker = Html.component({
   },
   view: (h, model) => {
     const { id, machine, value, configured, aliases } = h.props
-    const rows = ompModelRows(configured, aliases, model.catalog, model.query)
+    const rows = model.open
+      ? ompModelRows(
+          configured,
+          aliases,
+          model.catalog,
+          model.query,
+          h.props.allowDefault !== false,
+        )
+      : []
     const status = model.loading
       ? "Reading omp's models…"
       : model.error !== null
@@ -264,8 +292,11 @@ export const OmpModelPicker = Html.component({
       h.button
         .id(id)
         .class(
-          fieldClass("omp-model-trigger flex items-center justify-between gap-2 text-left"),
-          "cursor-pointer",
+          h.props.variant === "quiet"
+            ? "omp-model-trigger flex h-6 min-w-0 max-w-full flex-1 cursor-pointer items-center justify-between gap-1 rounded-control border-0 bg-transparent px-1 text-12 text-muted hover:bg-fill hover:text-strong focus-visible:bg-fill focus-visible:text-strong focus-visible:outline-none"
+            : fieldClass(
+                "omp-model-trigger flex cursor-pointer items-center justify-between gap-2 text-left",
+              ),
         )
         .attr("type", "button")
         .attr("aria-haspopup", "dialog")

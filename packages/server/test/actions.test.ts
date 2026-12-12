@@ -463,7 +463,10 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
       plan: { enabled: true, defaultOnStartup: true },
     })
     expect(argv.slice(4)).toEqual(["--model", "@slow", "--thinking", "high", "--", "say hi"])
-    expect(runs[0]).toMatchObject({ labels: { "lasso.harness": "omp" }, stay: true })
+    expect(runs[0]).toMatchObject({
+      labels: { "lasso.harness": "omp", "lasso.model": "@slow", "lasso.effort": "high" },
+      stay: true,
+    })
   } finally {
     process.env.HOME = was
     rmSync(home, { recursive: true, force: true })

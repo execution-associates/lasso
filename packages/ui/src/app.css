@@ -1127,6 +1127,10 @@ select.field {
   padding-inline: 1.25rem;
   font-size: var(--chat-size, 14px);
 }
+/* Leave room for the conversation and composer even with both lists open. */
+.chat-progress-list {
+  max-height: min(12rem, 20dvh);
+}
 /* A reply box grows with what is written in it, to 40% of the screen, then scrolls. */
 .compose-field {
   field-sizing: content;

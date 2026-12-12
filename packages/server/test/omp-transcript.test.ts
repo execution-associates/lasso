@@ -72,7 +72,6 @@ const reply = {
 }
 const bookkeeping = [
   header,
-  { type: "model_change", id: "m1", parentId: null, model: "x" },
   { type: "custom_message", id: "c9", parentId: "u1", customType: "reminder", content: "…" },
   {
     type: "message",
@@ -122,6 +121,272 @@ test("omp's records read as Claude Code's: user, thinking, tool calls by Claude'
     message: { content: [{ type: "text", text: "There are 3 files." }] },
   })
   for (const one of bookkeeping) expect(ompToClaude(one)).toEqual([])
+})
+
+test("Chat reads omp's qualified model and configured thinking level without provider payloads", () => {
+  expect(
+    ompToClaude({ type: "model_change", model: "example/fast", credentialId: "private" }),
+  ).toEqual([{ type: "model_change", model: "example/fast" }])
+  const level = { type: "thinking_level_change", thinkingLevel: "high", configured: "auto" }
+  expect(ompToClaude(level)).toEqual([level])
+  for (const model of ["fast", "example/fast"]) {
+    const message = { ...reply.message, provider: "example", model }
+    expect(ompToClaude({ ...reply, message })[0]).toMatchObject({
+      message: { model: "example/fast" },
+    })
+  }
+})
+
+// A background task launch, the agents it started, and their ends.
+const taskCall = {
+  type: "message",
+  id: "a3",
+  parentId: "r1",
+  timestamp: "2026-12-12T18:42:00Z",
+  message: {
+    role: "assistant",
+    model: "m",
+    content: [
+      {
+        type: "toolCall",
+        id: "c3",
+        name: "task",
+        arguments: {
+          prompt: "split the work",
+          tasks: [
+            { description: "Fix the parser", prompt: "fix it" },
+            { description: "Write tests", prompt: "test it" },
+          ],
+        },
+      },
+    ],
+  },
+}
+const taskResult = {
+  type: "message",
+  id: "r3",
+  parentId: "a3",
+  timestamp: "2026-12-12T18:42:01Z",
+  message: {
+    role: "toolResult",
+    toolCallId: "c3",
+    toolName: "task",
+    content: [{ type: "text", text: "Spawned 2 background agents." }],
+    isError: false,
+    details: {
+      async: { type: "task", state: "running", jobId: "Alpha", jobIds: ["Alpha", "Beta"] },
+      progress: [
+        {
+          index: 0,
+          id: "Alpha",
+          agent: "task",
+          status: "pending",
+          assignment: "Fix the parser",
+          task: "Complete assignment: fix the parser",
+          recentOutput: "a private update",
+          tokens: 12,
+        },
+        {
+          index: 1,
+          id: "Beta",
+          agent: "task",
+          status: "running",
+          assignment: "Write tests",
+          task: "Complete assignment: write tests",
+        },
+      ],
+      results: [{ output: "a private result" }],
+    },
+  },
+}
+const finishedTask = {
+  ...taskResult,
+  message: {
+    ...taskResult.message,
+    details: {
+      ...taskResult.message.details,
+      async: { type: "task", state: "completed", jobId: "Alpha", jobIds: ["Alpha", "Beta"] },
+      progress: [
+        { id: "Alpha", status: "completed" },
+        { id: "Beta", status: "failed" },
+      ],
+    },
+  },
+}
+
+test("a running task result lists its agents for the chat, with no private payload", () => {
+  const [call] = ompToClaude(taskCall) as Array<{
+    message: { content: Array<Record<string, unknown>> }
+  }>
+  expect(call!.message.content[0]).toMatchObject({
+    type: "tool_use",
+    id: "c3",
+    name: "Task",
+    input: {
+      tasks: [
+        { description: "Fix the parser", prompt: "fix it" },
+        { description: "Write tests", prompt: "test it" },
+      ],
+    },
+  })
+  const records = ompToClaude(taskResult) as Array<{
+    message: { content: Array<Record<string, unknown>> }
+  }>
+  expect(records).toHaveLength(1)
+  const block = records[0]!.message.content[0]!
+  expect(block).toMatchObject({
+    type: "tool_result",
+    tool_use_id: "c3",
+    is_error: false,
+    content: [{ type: "text", text: "Spawned 2 background agents." }],
+    lasso_agents: [
+      { id: "Alpha", text: "Fix the parser" },
+      { id: "Beta", text: "Write tests" },
+    ],
+  })
+  expect(JSON.stringify(block)).not.toContain("private")
+  expect(JSON.stringify(block)).not.toContain("recentOutput")
+})
+
+test("a running task with no progress list still names the job it started", () => {
+  const [record] = ompToClaude({
+    type: "message",
+    message: {
+      ...taskResult.message,
+      details: { async: { type: "task", state: "running", jobId: "Solo" } },
+    },
+  }) as Array<{ message: { content: Array<Record<string, unknown>> } }>
+  expect(record!.message.content[0]).toMatchObject({ lasso_agents: [{ id: "Solo", text: "" }] })
+})
+
+test("a finished task result writes each agent's end, once, and lists no running agents", () => {
+  const records = ompToClaude(finishedTask)
+  expect(records.slice(1)).toEqual([
+    { type: "lasso-agent-end", id: "Alpha", status: "completed" },
+    { type: "lasso-agent-end", id: "Beta", status: "failed" },
+  ])
+  const [started] = records as Array<{ message: { content: Array<Record<string, unknown>> } }>
+  expect(started!.message.content[0]).not.toHaveProperty("lasso_agents")
+})
+
+test("a task job's result closes it; shells and running jobs are left alone", () => {
+  const jobResult = {
+    type: "custom",
+    customType: "job_result",
+    id: "j1",
+    parentId: "a3",
+    timestamp: "2026-12-12T18:43:00Z",
+    data: {
+      toolCallId: "c3",
+      toolName: "task",
+      result: {
+        details: {
+          async: { type: "task", state: "completed", jobId: "Alpha", jobIds: ["Alpha", "Beta"] },
+          progress: [
+            { id: "Alpha", status: "completed" },
+            { id: "Beta", status: "failed" },
+            { id: "Alpha", status: "completed" },
+            { id: "Gamma", status: "running" },
+          ],
+        },
+        content: [{ type: "text", text: "a private result" }],
+      },
+    },
+  }
+  expect(ompToClaude(jobResult)).toEqual([
+    { type: "lasso-agent-end", id: "Alpha", status: "completed" },
+    { type: "lasso-agent-end", id: "Beta", status: "failed" },
+  ])
+  expect(
+    ompToClaude({
+      type: "custom",
+      customType: "job_result",
+      data: {
+        result: {
+          details: {
+            async: { type: "bash", state: "completed", jobId: "ls" },
+            progress: [{ id: "ls", status: "completed" }],
+          },
+        },
+      },
+    }),
+  ).toEqual([])
+})
+
+test("an async-result closes its task jobs, including ones written before status was", () => {
+  expect(
+    ompToClaude({
+      type: "custom_message",
+      customType: "async-result",
+      id: "am1",
+      details: {
+        jobs: [
+          { jobId: "Alpha", type: "task", status: "completed" },
+          { jobId: "Beta", type: "task", status: "failed" },
+          { jobId: "ls", type: "bash", status: "completed" },
+          { jobId: "Gamma", type: "task", status: "running" },
+          { jobId: "Alpha", type: "task", status: "completed" },
+        ],
+      },
+    }),
+  ).toEqual([
+    { type: "lasso-agent-end", id: "Alpha", status: "completed" },
+    { type: "lasso-agent-end", id: "Beta", status: "failed" },
+  ])
+  expect(
+    ompToClaude({
+      type: "custom_message",
+      customType: "async-result",
+      id: "am2",
+      details: { jobs: [{ jobId: "Old", type: "task", label: "Old", durationMs: 9 }] },
+    }),
+  ).toEqual([{ type: "lasso-agent-end", id: "Old", status: "completed" }])
+})
+
+test("a wait result keeps its output and closes the task jobs it saw finish", () => {
+  const records = ompToClaude({
+    type: "message",
+    id: "w1",
+    parentId: "a3",
+    timestamp: "2026-12-12T18:44:00Z",
+    message: {
+      role: "toolResult",
+      toolCallId: "c4",
+      toolName: "wait",
+      content: [{ type: "text", text: "Alpha finished" }],
+      isError: false,
+      details: {
+        jobs: [
+          { type: "task", id: "Alpha", status: "completed" },
+          { type: "bash", id: "ls", status: "completed" },
+          { type: "task", id: "Beta", status: "running" },
+        ],
+      },
+    },
+  })
+  expect(records[0]).toMatchObject({
+    type: "user",
+    message: {
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "c4",
+          content: [{ type: "text", text: "Alpha finished" }],
+        },
+      ],
+    },
+  })
+  expect(records.slice(1)).toEqual([{ type: "lasso-agent-end", id: "Alpha", status: "completed" }])
+})
+
+test("a session that exits ends whatever its agents were still running", () => {
+  expect(
+    ompToClaude({
+      type: "custom",
+      customType: "session_exit",
+      data: { kind: "signal", reason: "sighup", recordedAt: "2026-12-12T18:45:00Z" },
+    }),
+  ).toEqual([{ type: "lasso-agents-end" }])
 })
 
 test("the shell names a process's session: its open file, else its folder's newest bucket file started after it", async () => {
@@ -214,4 +479,33 @@ test("a terminal running omp under its shell is read as an omp session, page by 
     "assistant",
   ])
   expect(await transcripts.pendingQuestions(session!)).toBeUndefined()
+})
+
+test("omp todo results carry the current phases, not just the operation that changed them", () => {
+  const snapshot = (phases: unknown[], isError = false) =>
+    ompToClaude({
+      type: "message",
+      message: { ...result.message, toolName: "todo", details: { op: "done", phases }, isError },
+    })[0]
+  const read = { content: "Read", status: "completed" }
+  const fix = { content: "Fix", status: "in_progress" }
+  expect(
+    snapshot([
+      { name: "Plan", tasks: [read] },
+      { name: "Build", tasks: [fix] },
+    ]),
+  ).toMatchObject({
+    message: {
+      content: [
+        {
+          lasso_todos: [
+            { ...read, phase: "Plan" },
+            { ...fix, phase: "Build" },
+          ],
+        },
+      ],
+    },
+  })
+  expect(snapshot([])).toMatchObject({ message: { content: [{ lasso_todos: [] }] } })
+  expect(snapshot([], true)).not.toHaveProperty("message.content.0.lasso_todos")
 })

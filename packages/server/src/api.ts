@@ -925,7 +925,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             "a model profile is Claude Code's environment; omp uses its own providers: choose its model instead",
           )
         }
-        if (omp && args.effort && !ompEffortLevel(args.effort)) {
+        const ompModel = omp ? (args.model ?? "").trim() : ""
+        const ompEffort = omp ? (args.effort ?? "").trim() : ""
+        if (ompEffort !== "" && !ompEffortLevel(ompEffort)) {
           throw new ActionError(`omp's thinking levels: ${ompEffortLevels.join(", ")}`)
         }
         const title = (args.title ?? "").trim()
@@ -997,9 +999,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ]
         if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
         if (!omp && !sdk) await tapInto(machine, env, labels)
-        // Kept on the terminal, so a resume runs with the same model and effort.
-        if (claudeModel !== "") labels["lasso.model"] = claudeModel
-        if (claudeEffort !== "") labels["lasso.effort"] = claudeEffort
+        // Show the launch settings until the session reports its own selection.
+        if (claudeModel || ompModel) labels["lasso.model"] = claudeModel || ompModel
+        if (claudeEffort || ompEffort) labels["lasso.effort"] = claudeEffort || ompEffort
         if (handed.fallback !== null) {
           Object.assign(env, handed.env)
           // omp reads the default's address from its environment; Claude Code gets
