@@ -150,6 +150,33 @@ test("a form's fields become hook asks, and lasso's answers come back as omp's f
   })
 })
 
+test("a bare omp fieldset keeps the question, explanation and release choices in the Inbox", async () => {
+  const lasso = serve()
+  lasso.expect(1)
+  const running = register(
+    lasso.url,
+    openNative,
+  )(`<fieldset>
+    <legend>Approve merging, publishing, and deploying Lasso v9.37.3?</legend>
+    <p>Fresh review found no blockers. All ten verification jobs passed.</p>
+    <label><input type="radio" name="release" value="approve">Approve release</label>
+    <label><input type="radio" name="release" value="stop">Stop before merge</label>
+  </fieldset>`)
+  const [id] = await lasso.arrival.promise
+  const ask = lasso.asks.get(id!)
+  expect(ask.question).toBe("Approve merging, publishing, and deploying Lasso v9.37.3?")
+  expect(ask.why).toBe("Fresh review found no blockers. All ten verification jobs passed.")
+  expect(ask.options.map((option) => option.label)).toEqual([
+    "Approve release",
+    "Stop before merge",
+  ])
+  expect(ask.allow_other).toBe(true)
+  lasso.asks.answer(ask.id, { choice: ask.options[1]!.id })
+  expect(await running).toMatchObject({
+    content: [{ type: "text", text: 'User answers:\n{\n  "release": "stop"\n}' }],
+  })
+})
+
 test("a native answer wins and withdraws every ask filed for the form", async () => {
   const lasso = serve()
   const answer = Promise.withResolvers<unknown>()
