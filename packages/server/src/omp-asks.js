@@ -155,6 +155,12 @@ export function registerOmpAsks(pi, url, terminal, sessionId) {
     strict: true,
     approval: "read",
     async execute(callId, params, signal, onUpdate, ctx) {
+      // omp gives the native ask only to a session that can prompt.
+      if (typeof ctx.invokeTool !== "function")
+        return {
+          content: [{ type: "text", text: "ask is not available in this session" }],
+          isError: true,
+        }
       if (ctx.agent.kind !== "main" || ctx.mode !== "tui" || !ctx.hasUI)
         return ctx.invokeTool(params)
       const fields = await readForm(params.html).catch(() => undefined)

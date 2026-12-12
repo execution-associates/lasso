@@ -2417,7 +2417,10 @@ export const App = Html.component({
         const moved =
           message.session != null && kept.session != null && message.session !== kept.session
         // The stream began again (a tap's buffer swept, or its lasso restarted): its offset went back.
-        const reset = message.next < message.from
+        // Only omp's own stream is started over: a Claude Code read that misses once keeps its reply.
+        const reset =
+          message.next < message.from &&
+          (kept.message?.startsWith("omp:") === true || kept.prompt != null)
         const held = moved || reset ? emptyLive : kept
         const folded = foldSdkEvents(held, message.events)
         // A turn that ended with no message (Escape) keeps neither its reply nor what it asked.

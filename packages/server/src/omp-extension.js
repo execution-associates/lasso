@@ -95,7 +95,11 @@ export default function lasso(pi) {
     try {
       const response = await post("take", {})
       const { text } = response.ok ? await response.json() : {}
-      if (typeof text === "string" && text.trim()) await pi.sendUserMessage(text)
+      if (typeof text !== "string" || !text.trim()) return
+      // Taken from lasso's queue, so it must not be dropped: refused mid-turn, it follows the turn.
+      await pi
+        .sendUserMessage(text)
+        .catch(() => pi.sendUserMessage(text, { deliverAs: "followUp" }))
     } catch {}
   })
   pi.on("agent_end", (event, ctx) => {
