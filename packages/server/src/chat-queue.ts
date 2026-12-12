@@ -12,7 +12,7 @@
 //   an agent with no mod, another harness, or a turn that ended first. A
 //   turn that ended with background work still running (a subagent, a shell)
 //   leaves herdr-core saying working, so a turn the transcript shows ended
-//   (`turnEndedIn`), or the mod says is over (`POST /api/chat-queue/mine/turn`),
+//   (`Transcripts.turnEnded`), or the mod says is over (`POST /api/chat-queue/mine/turn`),
 //   counts as idle too.
 //
 // Taking is atomic (one statement under SQLite's lock), so a message goes
@@ -121,37 +121,6 @@ export class ChatQueue {
   }
 }
 
-/**
- * Whether a Claude Code transcript's tail shows its main turn ended: its
- * last main-conversation record is the turn's `turn_duration`. Claude Code
- * writes one as every turn ends. A next turn shows first as its API request
- * or the queued input it dequeues, then its prompt. A subagent's records are
- * side chains, and the rest of what follows a turn (titles, modes, enqueued
- * notifications) starts nothing.
- */
-export function turnEndedIn(text: string): boolean {
-  let ended = false
-  for (const line of text.split("\n")) {
-    if (line.trim() === "") continue
-    let record: { type?: unknown; subtype?: unknown; isSidechain?: unknown; operation?: unknown }
-    try {
-      record = JSON.parse(line)
-    } catch {
-      continue
-    }
-    if (record.isSidechain === true) continue
-    if (record.type === "system" && record.subtype === "turn_duration") ended = true
-    else if (
-      record.type === "user" ||
-      record.type === "assistant" ||
-      record.type === "api-request" ||
-      (record.type === "queue-operation" && record.operation === "dequeue")
-    )
-      ended = false
-  }
-  return ended
-}
-
 /** What the agent reads: the messages in order, as one message. */
 export const queuedText = (messages: ReadonlyArray<QueuedMessage>): string =>
   messages.map((one) => one.text).join("\n\n")
@@ -175,7 +144,7 @@ export class QueueDelivery {
   /** Terminals whose mod said its turn is over, with herdr-core's turn count then. */
   private readonly over = new Map<string, number>()
   /** Terminals whose transcript is being read now. */
-  private readonly probing = new Set<string>()
+  private readonly probing = new Map<string, Promise<boolean>>()
   private last: ReadonlyArray<Terminal> = []
   /** Whether a working terminal's main turn has ended, by its transcript. */
   ended: (terminal: Terminal) => Promise<boolean> = async () => false
@@ -190,6 +159,8 @@ export class QueueDelivery {
 
   /** The mod's word: its main turn is over (`turn` is herdr-core's count then), or a new one began. */
   turnOver(address: string, over: boolean, turn: number | undefined): void {
+    // A new foreground turn need not change the count while background work continues.
+    this.probing.delete(address)
     if (over && turn !== undefined) this.over.set(address, turn)
     else this.over.delete(address)
   }
@@ -203,18 +174,18 @@ export class QueueDelivery {
   private probe(terminal: Terminal): void {
     const { address, turn } = terminal
     if (this.probing.has(address)) return
-    this.probing.add(address)
-    this.ended(terminal)
-      .catch(() => false)
-      .then((ended) => {
-        this.probing.delete(address)
-        if (!ended || this.over.has(address)) return
-        const now = this.last.find((one) => one.address === address)
-        if (now?.live && now.status?.state === "working" && now.turn === turn) {
-          this.over.set(address, turn)
-          this.fleetChanged(this.last)
-        }
-      })
+    const probe = this.ended(terminal).catch(() => false)
+    this.probing.set(address, probe)
+    probe.then((ended) => {
+      if (this.probing.get(address) !== probe) return
+      this.probing.delete(address)
+      if (!ended || this.over.has(address)) return
+      const now = this.last.find((one) => one.address === address)
+      if (now?.live && now.status?.state === "working" && now.turn === turn) {
+        this.over.set(address, turn)
+        this.fleetChanged(this.last)
+      }
+    })
   }
 
   fleetChanged(terminals: ReadonlyArray<Terminal>): void {

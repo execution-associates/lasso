@@ -15,7 +15,7 @@
 // among that line's images), by which `image` hands its bytes over alone.
 import { homedir } from "node:os"
 import { join } from "node:path"
-import type { DialogQuestion } from "@lasso/protocol"
+import { type DialogQuestion, mainTurnEnded } from "@lasso/protocol"
 import { ompSessionId, ompSessionPath, ompSessionScript, ompToClaude } from "./omp-transcript.ts"
 import { readOmp } from "./omp-live.ts"
 
@@ -693,10 +693,47 @@ export class Transcripts {
     return imageOf(session.kind === "omp" ? ompToClaude(value) : [value], Number(match[3]))
   }
 
-  /** A Claude Code session's last lines, as text; undefined when unread. */
-  async lastLines(session: Session, count: number): Promise<string | undefined> {
-    if (session.kind === "omp") return undefined
-    return (await this.readLast(session, count).catch(() => undefined))?.text
+  /**
+   * Background agents can append whole pages of bookkeeping after turn_duration.
+   * Walk back only to the newest main-turn record. Never use an older marker
+   * across a gap in the read or if the transcript grew while looking back.
+   */
+  async turnEnded(session: Session): Promise<boolean> {
+    if (session.kind === "omp") return false
+    let file = await this.readLast(session, 32)
+    const lines = file.lines
+    let end = lines
+    while (end > 0) {
+      if (file.lines !== lines) return false
+      if (file.last !== end || !file.text.endsWith("\n")) {
+        // A large record can exhaust the byte limit before the requested end.
+        const count = Math.floor((end - file.first + 1) / 2)
+        if (count < 1) return false
+        file = await this.read(session, end - count + 1, count)
+        continue
+      }
+      let pos = file.text.length - 1
+      while (pos > 0) {
+        const start = file.text.lastIndexOf("\n", pos - 1) + 1
+        const line = file.text.slice(start, pos)
+        pos = start - 1
+        if (!line.trim()) continue
+        let record: unknown
+        try {
+          record = JSON.parse(line)
+        } catch {
+          // As in page(), skip a malformed line, not the rest of the log.
+          continue
+        }
+        const ended = mainTurnEnded(record)
+        if (ended !== undefined) return ended
+      }
+      end = file.first - 1
+      if (end === 0) break
+      const count = Math.min(end, pageLines)
+      file = await this.read(session, end - count + 1, count)
+    }
+    return false
   }
 
   /**

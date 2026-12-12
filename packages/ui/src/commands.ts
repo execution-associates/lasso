@@ -376,11 +376,30 @@ const refused = (chat: string | null, restore: string, reason: string) =>
     ? message(reason, true)
     : AppMessage.NotSentChat({ id: chat, text: restore, reason })
 
+const queueChat = async (terminal: string, text: string, chat: string | null, restore: string) => {
+  const done = await client.queueToTerminal(terminal, text)
+  return done.ok ? Component.noop : refused(chat, restore, `Not queued: ${done.reason}`)
+}
+
 export const SendToTerminal = Command.make(
   "app/SendToTerminal",
-  { args: { terminal: Schema.String, text: Schema.String, ...ChatOrigin } },
-  ({ terminal, text, chat, restore }) =>
+  {
+    args: {
+      terminal: Schema.String,
+      text: Schema.String,
+      after: Schema.optionalKey(Schema.String),
+      ...ChatOrigin,
+    },
+  },
+  ({ terminal, text, chat, restore, after }) =>
     Effect.promise(async () => {
+      // A new turn can start without changing herdr-core's working status.
+      // If the log moved since the last poll, let the server check it afresh.
+      if (after !== undefined) {
+        const latest = await client.loadTranscript(terminal, after)
+        if (!latest.ok || latest.value.cursor !== after)
+          return queueChat(terminal, text, chat, restore)
+      }
       const done = await client.sendToTerminal(terminal, text)
       if (done.ok) {
         // Typed, but the Enter did not start a turn: the words sit in its prompt
@@ -407,11 +426,7 @@ export const QueueToTerminal = Command.make(
   "app/QueueToTerminal",
   { args: { terminal: Schema.String, text: Schema.String, ...ChatOrigin } },
   ({ terminal, text, chat, restore }) =>
-    Effect.promise(async () => {
-      const done = await client.queueToTerminal(terminal, text)
-      if (done.ok) return Component.noop
-      return refused(chat, restore, `Not queued: ${done.reason}`)
-    }),
+    Effect.promise(() => queueChat(terminal, text, chat, restore)),
 )
 
 /** Takes a queued message back; Edit puts its text in the chat's box, Remove drops it. */
