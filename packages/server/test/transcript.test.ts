@@ -217,7 +217,7 @@ test("a background agent's bookkeeping cannot bury the main turn's end or its ne
   }
   files.set(session.path, background)
   expect(await t.turnEnded(session)).toBe(false)
-  files.set(session.path, '{"type":"us\n' + ended)
+  files.set(session.path, ended + '{"type":"us\n' + background)
   expect(await t.turnEnded(session)).toBe(true)
   files.set(session.path, ended + '{"type":"us')
   expect(await t.turnEnded(session)).toBe(false)

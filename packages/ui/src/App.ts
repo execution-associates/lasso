@@ -336,6 +336,22 @@ const chatTerminal = (world: AppModel["world"], id: string): Terminal | undefine
   agentById(world, id) ??
   world.terminals.find((one) => one.live && botOf(one) !== null && idOf(one) === id)
 
+/** Only a send that relies on the last transcript read needs to recheck its cursor. */
+const chatCommand = (
+  world: AppModel["world"],
+  terminal: Terminal,
+  text: string,
+  chat: string | null,
+  restore: string,
+) => {
+  const args = { terminal: terminal.address, text, chat, restore }
+  if (!shouldQueueChat(terminal)) return SendToTerminal.make(args)
+  const transcript = world.transcripts[terminal.address]
+  return transcript && !shouldQueueChat(terminal, transcript.records)
+    ? SendToTerminal.make({ ...args, after: transcript.cursor })
+    : QueueToTerminal.make(args)
+}
+
 /** The bot whose session is on screen: its Chat tab with no thread picked. */
 const botSessionOnScreen = (model: AppModel): Terminal | undefined => {
   const place = placeOf(model.route)
@@ -3039,41 +3055,13 @@ export const App = Html.component({
         }
         const terminal = chatTerminal(world, message.id)
         if (!terminal || text === "") return model
-        // While it works, lasso holds the message so it can be edited or taken
-        // back until the agent takes it (server chat-queue.ts). An SDK agent's
-        // runner takes it mid-turn itself, and an agent on another machine has
-        // no mod that reaches this lasso: Claude Code's own queue takes theirs
-        // mid-turn, where lasso's would wait for it to go idle.
-        if (shouldQueueChat(terminal, world.transcripts[terminal.address]?.records))
-          return $.set(sent).run(
-            QueueToTerminal.make({
-              terminal: terminal.address,
-              text,
-              chat: message.id,
-              restore: typed,
-            }),
-          )
-        return $.set(sent).run(
-          SendToTerminal.make({
-            terminal: terminal.address,
-            text,
-            chat: message.id,
-            restore: typed,
-          }),
-        )
+        return $.set(sent).run(chatCommand(world, terminal, text, message.id, typed))
       }
       case "PickedSessionSetting": {
         const terminal = chatTerminal(world, message.id)
         if (!terminal || !/^[\w.[\]-]{1,80}$/.test(message.value)) return model
         const text = `/${message.setting} ${message.value}`
-        // While it works it waits its turn in lasso's queue, as a message does.
-        if (shouldQueueChat(terminal, world.transcripts[terminal.address]?.records))
-          return $.run(
-            QueueToTerminal.make({ terminal: terminal.address, text, chat: null, restore: "" }),
-          )
-        return $.run(
-          SendToTerminal.make({ terminal: terminal.address, text, chat: null, restore: "" }),
-        )
+        return $.run(chatCommand(world, terminal, text, null, ""))
       }
       case "ClickedUnqueue": {
         const terminal = chatTerminal(world, message.id)

@@ -718,7 +718,14 @@ export class Transcripts {
         const line = file.text.slice(start, pos)
         pos = start - 1
         if (!line.trim()) continue
-        const ended = mainTurnEnded(JSON.parse(line))
+        let record: unknown
+        try {
+          record = JSON.parse(line)
+        } catch {
+          // As in page(), skip a malformed line, not the rest of the log.
+          continue
+        }
+        const ended = mainTurnEnded(record)
         if (ended !== undefined) return ended
       }
       end = file.first - 1

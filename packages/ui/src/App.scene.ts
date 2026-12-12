@@ -1006,6 +1006,13 @@ it.effect("chat sends between foreground turns even while background agents keep
     )
     s.type(box, "Send now")
     s.click(button("Send")).expectHas(SendToTerminal)
+    assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+      terminal: "t1",
+      text: "Send now",
+      chat: "t1",
+      restore: "Send now",
+      after: "s:4",
+    })
     s.resolve(SendToTerminal, Component.noop)
     s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
     s.resolve(
