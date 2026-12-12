@@ -65,13 +65,15 @@ import {
   updateBranch,
   removeCheckout,
 } from "./checkouts.ts"
+import { codexName, codexProvider } from "./llm/codex.ts"
 import { FallbackError, FallbackState, writeFallbacks } from "./llm/fallbacks.ts"
-import { listedProviders } from "./llm/gateway.ts"
+import { listedProviders, subscriptionProvider } from "./llm/gateway.ts"
 import { fetchModels, ModelListError, probeKey, refreshProvider } from "./llm/model-list.ts"
 import {
   listProviders,
   saveProviders,
   setModelAvailable,
+  unavailableModels,
   validateProviders,
 } from "./llm/providers.ts"
 import { ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
@@ -80,7 +82,7 @@ import { conversationOf, Namer, NamingError, NamingFailed, namingActions } from 
 import { archiveLabel, withArchiveNote } from "./parked.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
 import { botOfPin, botPin, Pins } from "./pins.ts"
-import { ProfileError, profileEnv, Profiles } from "./profiles.ts"
+import { gatewayEndpoint, ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { resolveRef } from "./secrets.ts"
 import { newSdkId, prepareSdkAgent } from "./sdk/agents.ts"
 import { claudeApiKey } from "./sdk/settings.ts"
@@ -167,6 +169,58 @@ const machineField = {
 
 /** Claude Code's folder-trust dialog, as herdr-core reports it. */
 export const trustMessage = "trust this folder"
+
+/** What a model the pickers offer is: one of the pool's ids, never Claude Code's own. */
+type PickedModel =
+  /** The subscription's models are aliases Claude Code resolves itself. */
+  | { readonly kind: "alias"; readonly model: string }
+  /** A provider's model: lasso's gateway serves it. */
+  | { readonly kind: "gateway"; readonly id: string }
+
+/**
+ * What a model chosen from the pickers is: `<provider>/<model>` naming one of
+ * the pool's models, or Claude Code's own id passed on as it was typed. The
+ * subscription's ids (`claude/opus`) are Claude Code aliases; a provider
+ * lasso's gateway serves runs there, its models switched off refused rather
+ * than quietly sent elsewhere. A typed id whose provider is not configured
+ * is Claude Code's, e.g. one an endpoint of its own knows.
+ */
+async function pickedModel(db: Database, id: string): Promise<PickedModel | undefined> {
+  const slash = id.indexOf("/")
+  if (slash <= 0 || slash === id.length - 1) return undefined
+  const name = id.slice(0, slash)
+  const model = id.slice(slash + 1)
+  if (name === subscriptionProvider.name) {
+    return subscriptionProvider.models.some((one) => one.id === model)
+      ? { kind: "alias", model }
+      : undefined
+  }
+  // A model switched off is served to no one, wherever it is asked for.
+  if (unavailableModels(db).has(id)) {
+    throw new ActionError(`${id} is switched off; switch it on in Settings › Models`)
+  }
+  let provider = listProviders(db).find((one) => one.name === name)
+  // Codex is found on this machine, never saved: read only for its own ids.
+  if (!provider && name === codexName) provider = await codexProvider().catch(() => undefined)
+  if (!provider) {
+    if (name === codexName) {
+      throw new ActionError(
+        `no Codex models serve ${id}: this machine has no Codex login lasso can read`,
+      )
+    }
+    return undefined
+  }
+  const offered = provider.models.find((one) => one.id === model)
+  if (!offered) {
+    throw new ActionError(
+      `${id} is not one of ${provider.name}'s models; refresh_provider_models reads its list`,
+    )
+  }
+  if (offered.gone === true) {
+    throw new ActionError(`${id} is one ${provider.name} no longer offers`)
+  }
+  return { kind: "gateway", id }
+}
 
 export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const { bots, call, fleet } = deps
@@ -280,6 +334,15 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     }
   }
   const profiles = new Profiles(deps.store)
+  const profileChoices = () =>
+    Object.fromEntries(
+      profiles
+        .list()
+        .map(({ name, baseUrl }) => [
+          name,
+          { gateway: baseUrl === gatewayEndpoint, session: [], subagent: [], fast: [] },
+        ]),
+    )
   const agentDefaults = new AgentDefaultsStore(deps.store)
 
   /** Each machine's omp catalog as last read ("" is this machine): the read takes a second or more. */
@@ -472,6 +535,41 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     machine === null && deps.gatewayUrl
       ? { LASSO_URL: deps.gatewayUrl.replace(/\/llm\/?$/, "") }
       : {}
+
+  /**
+   * The environment a session with `model` — one of the pool's ids — starts
+   * with: lasso's gateway, that model in every slot, the placeholder token.
+   * What a profile on the gateway is given, without making one.
+   */
+  const gatewaySessionEnv = async (
+    model: string,
+    machine: string | null,
+  ): Promise<Record<string, string>> => {
+    if (machine !== null) {
+      throw new ActionError(
+        `${model} runs on lasso's model gateway, which another machine does not reach. Start it here or choose a Claude model.`,
+      )
+    }
+    if (!deps.gatewayUrl) {
+      throw new ActionError(
+        `${model} runs on lasso's model gateway, which this lasso is not serving`,
+      )
+    }
+    return profileEnv(
+      {
+        name: model,
+        baseUrl: gatewayEndpoint,
+        model,
+        opus: "",
+        sonnet: "",
+        haiku: "",
+        subagent: "",
+        authToken: "",
+        env: {},
+      },
+      { gateway: deps.gatewayUrl, db: deps.store, resolve: deps.resolve ?? resolveRef },
+    )
+  }
 
   /** Only local agents can reach this lasso's Inbox and share a private stream socket. */
   const ompBridge = async (machine: string | null, labels: Record<string, string>) => {
@@ -761,7 +859,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         model: optional(
           S.String.annotate({
             description:
-              "claude: its --model, an alias (fable, opus, sonnet, haiku) or a model id. omp: its --model, a provider/id selector or a role alias (@slow). claude-sdk: a Claude model (opus, sonnet, or a full id).",
+              "claude: its --model, an alias (fable, opus, sonnet, haiku) or a model id. A model named as a picker has it, <provider>/<model> from list_providers, runs the session on lasso's model gateway with that model in every slot, on this machine only; claude/<alias> is the subscription's own. omp: its --model, a provider/id selector or a role alias (@slow). claude-sdk: a Claude model (opus, sonnet, or a full id).",
           }),
         ),
         effort: optional(
@@ -881,7 +979,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           throw new ActionError("attachments: at most 20 absolute paths")
         }
         // Claude Code's --model (an alias or any id) and --effort, as today's lasso passes them.
-        const claudeModel = !omp && !sdk ? (args.model ?? "").trim() : ""
+        let claudeModel = !omp && !sdk ? (args.model ?? "").trim() : ""
         const claudeEffort = !omp && !sdk ? (args.effort ?? "").trim() : ""
         if (claudeModel !== "" && !/^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,127}$/.test(claudeModel)) {
           throw new ActionError("claude's model: an alias such as opus, or a model id")
@@ -957,6 +1055,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               await profileEnv(profile, {
                 // The gateway is on lasso's own loopback: another machine does not reach it.
                 gateway: machine === null ? deps.gatewayUrl : undefined,
+                db: deps.store,
                 resolve: deps.resolve ?? resolveRef,
               }),
             )
@@ -965,6 +1064,16 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             throw error
           }
           labels["lasso.profile"] = profile.name
+        } else if (!omp && !sdk && claudeModel !== "") {
+          // A model picked from the pool runs on lasso's gateway, that model in
+          // every slot; a named profile is never overridden above.
+          const picked = await pickedModel(deps.store, claudeModel)
+          if (picked?.kind === "alias") claudeModel = picked.model
+          else if (picked?.kind === "gateway") {
+            Object.assign(env, await gatewaySessionEnv(picked.id, machine))
+            // Kept on the terminal: a resume runs on it again, whatever the pool says then.
+            labels["lasso.gateway"] = "1"
+          }
         }
         // Its browsers: every one granted to agents, the one asked for (else the
         // one marked for new agents) as its default. Only on this machine.
@@ -1830,6 +1939,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               env,
               await profileEnv(profile, {
                 gateway: machine === null ? deps.gatewayUrl : undefined,
+                db: deps.store,
                 resolve: deps.resolve ?? resolveRef,
               }),
             )
@@ -1837,6 +1947,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             if (error instanceof ProfileError) throw new ActionError(error.message)
             throw error
           }
+        } else if (found.labels["lasso.gateway"] === "1" && found.labels["lasso.model"]) {
+          // A model picked from the pool ran on lasso's gateway: the same one
+          // again, whatever the pool serves now. A resume never switches it.
+          Object.assign(env, await gatewaySessionEnv(found.labels["lasso.model"], machine))
         }
         // Its browsers again, with fresh tokens: the old terminal's were its own.
         const labels = { ...resumedLabels(found.labels, found.createdMs) }
@@ -1915,6 +2029,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             })
             taken.params.env = { LASSO_SESSION: "1", ...lassoUrlFor(machine) }
             taken.params.stay = true
+          } else if (labels["lasso.gateway"] === "1" && labels["lasso.model"]) {
+            taken.params.env = {
+              LASSO_SESSION: "1",
+              ...lassoUrlFor(taken.parked.machine),
+              ...(await gatewaySessionEnv(labels["lasso.model"], taken.parked.machine)),
+            }
           }
           const ran = await deps.runProgram({ ...taken.params, labels })
           // A resume with no conversation to continue exits at once. The agent
@@ -2281,7 +2401,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_profiles",
       description:
-        "The model profiles: each a named set of environment variables an agent or bot that names it starts with (ANTHROPIC_BASE_URL from its endpoint, ANTHROPIC_MODEL, ANTHROPIC_DEFAULT_OPUS/SONNET/HAIKU_MODEL, CLAUDE_CODE_SUBAGENT_MODEL, ANTHROPIC_AUTH_TOKEN from a reference, and more). An agent or bot on no profile is plain claude on the person's own subscription; there is no default profile.",
+        "The model profiles: each a named set of environment variables an agent or bot that names it starts with (ANTHROPIC_BASE_URL from its endpoint, ANTHROPIC_MODEL, ANTHROPIC_DEFAULT_OPUS/SONNET/HAIKU_MODEL, CLAUDE_CODE_SUBAGENT_MODEL, ANTHROPIC_AUTH_TOKEN from a reference or a value kept in lasso, and more). A profile's authToken is \"\" when its token was typed in: authTokenSet true says lasso keeps one, and its value is never returned. An agent or bot on no profile is plain claude on the person's own subscription; there is no default profile.",
       method: "GET",
       path: "profiles",
       run: () => ({ profiles: profiles.list() }),
@@ -2289,7 +2409,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "set_profile",
       description:
-        'Create a model profile, or replace the one of that name. baseUrl: "lasso" (the default: lasso\'s model gateway, for <provider>/<model> ids; each empty model slot then takes model), "" (Claude Code\'s own endpoint, to remap models on the subscription), or an Anthropic-compatible URL. model, opus, sonnet, haiku, subagent: model ids, empty for not set. authToken: an op:// or env:NAME reference, never the token. env: more variables. Sessions take a change at their next start.',
+        'Create a model profile, or replace the one of that name. baseUrl: "lasso" (the default: lasso\'s model gateway, for <provider>/<model> ids; each empty model slot then takes model), "" (Claude Code\'s own endpoint, to remap models on the subscription), or an Anthropic-compatible URL. model, opus, sonnet, haiku, subagent: model ids, empty for not set. authToken: an op:// or env:NAME reference, or "" to clear the token. authTokenValue: the token itself, kept in lasso and never returned, or "" to clear it; leave both out to keep the profile\'s token. A changed endpoint with no token given is refused rather than sent the old one. env: more variables. Sessions take a change at their next start.',
       method: "PUT",
       path: "profiles/:name",
       input: S.Struct({
@@ -2301,6 +2421,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         haiku: optional(S.String),
         subagent: optional(S.String),
         authToken: optional(S.String),
+        authTokenValue: optional(S.String),
         env: optional(S.Record(S.String, S.String)),
       }),
       run: (input) => {
@@ -2333,9 +2454,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async () => {
         try {
           return {
-            profiles: Object.fromEntries(
-              profiles.list().map((one) => [one.name, { session: [], subagent: [], fast: [] }]),
-            ),
+            profiles: profileChoices(),
             active: null,
             agents: validateAgents(await readModels()),
           }
@@ -2356,9 +2475,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         try {
           const agents = await writeAgents(settings)
           return {
-            profiles: Object.fromEntries(
-              profiles.list().map((one) => [one.name, { session: [], subagent: [], fast: [] }]),
-            ),
+            profiles: profileChoices(),
             active: null,
             agents,
           }

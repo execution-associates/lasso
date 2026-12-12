@@ -20,7 +20,7 @@ import {
   AttachPicker,
   PromptPaste,
 } from "./Creator.ts"
-import { OmpModelEvents, OmpModelPicker } from "./OmpModelPicker.ts"
+import { ModelPicker, ModelPickerEvents } from "../ui/ModelPicker.ts"
 
 const projects = [
   { name: "lasso", path: "/w/lasso" },
@@ -36,7 +36,16 @@ const props = {
     { name: "devbox", label: "devbox (this machine)", ready: true },
     { name: "laptop", label: "laptop", ready: true },
   ],
-  profiles: ["cyber"],
+  profiles: { cyber: { gateway: true, session: [], subagent: [], fast: [] } },
+  providers: [
+    {
+      name: "codex",
+      api: "codex" as const,
+      baseUrl: "",
+      key: "",
+      models: [{ id: "gpt-6.3-astra" }],
+    },
+  ],
   opened: 1,
   refused: null,
   busy: false,
@@ -283,9 +292,7 @@ describe("the new-agent dialog", () => {
         ),
       )
       s.expect(HtmlLocator.role("combobox", { name: "AI agent" })).toHaveValue("omp")
-      // omp's Model is a dialog of its own over that machine's catalog (OmpModelPicker).
-      s.expect(HtmlLocator.role("combobox", { name: "Model" })).toBeAbsent()
-      s.childEmit(OmpModelPicker, "omp-model", OmpModelEvents.Chose({ value: "@slow" }))
+      s.childEmit(ModelPicker, "omp", ModelPickerEvents.Chose({ value: "@slow" }))
       // The model and effort hold for this opening only: never kept as lasso's defaults.
       s.expect(HtmlLocator.role("combobox", { name: "Thinking effort" })).toHaveValue("high")
       // No model profile for omp: it brings its own providers.
@@ -342,7 +349,6 @@ describe("the new-agent dialog", () => {
         ),
       )
       s.expect(HtmlLocator.role("combobox", { name: "AI agent" })).toHaveValue("claude")
-      s.expect(HtmlLocator.role("combobox", { name: "Model" })).toHaveValue("opus")
       // Presets are omp's: Claude Code has none to offer.
       s.expect(HtmlLocator.role("combobox", { name: "Model preset" })).toBeAbsent()
       s.change(HtmlLocator.role("combobox", { name: "Thinking effort" }), "xhigh")
@@ -381,15 +387,17 @@ describe("the new-agent dialog", () => {
     }),
   )
 
-  it.effect("Model reads like Thinking effort: default first, and Other… takes any id", () =>
+  it.effect("a gateway pick starts Claude Code on that model without a named profile", () =>
     Effect.gen(function* () {
       const s = yield* open()
-      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
-      // No model remembered: "default", like its neighbour (and Create shows no profile).
-      s.expect(HtmlLocator.role("combobox", { name: "Model" })).toHaveValue("")
-      s.expect(HtmlLocator.role("textbox", { name: "Model id" })).toBeAbsent()
-      s.change(HtmlLocator.role("combobox", { name: "Model" }), "__other__")
-      s.type(HtmlLocator.role("textbox", { name: "Model id" }), "claude-opus-5-5")
+      settled(
+        s.resolve(
+          LoadAgentDefaults,
+          CreatorMessage.LoadedDefaults({ defaults: { ...defaults, machine: "devbox" } }),
+        ),
+      )
+      s.childEmit(ModelPicker, "claude", ModelPickerEvents.Chose({ value: "codex/gpt-6.3-astra" }))
+      s.expect(Locator.text("Claude.ai connectors won’t load")).toExist()
       s.type(field("Prompt (optional)"), "Say hi")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(
@@ -402,14 +410,14 @@ describe("the new-agent dialog", () => {
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
-          machine: "laptop",
+          machine: "devbox",
           profile: "",
           command: "",
           prefix: "you",
           pickedProfile: "",
           browser: "",
           harness: "claude",
-          model: "claude-opus-5-5",
+          model: "codex/gpt-6.3-astra",
           effort: "",
           preset: "",
           planMode: false,
@@ -677,7 +685,7 @@ describe("a refused Create", () => {
           CreatorMessage.LoadedDefaults({ defaults: { ...defaults, claudeModel: "opus" } }),
         ),
       )
-      s.change(HtmlLocator.role("combobox", { name: "Model" }), "sonnet")
+      s.childEmit(ModelPicker, "claude", ModelPickerEvents.Chose({ value: "sonnet" }))
       s.click(HtmlLocator.role("button", { name: /Advanced/ })).expectMount(
         AttachPicker({ machine: "laptop" }),
       )

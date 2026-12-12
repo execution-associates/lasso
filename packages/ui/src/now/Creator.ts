@@ -2,7 +2,7 @@ import { Command, Component, Mount, Subscription, UiSchema, type View } from "@e
 import { Html, HtmlCommand } from "@effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Icon } from "../icons.ts"
-import { Project } from "@lasso/protocol"
+import { ModelProfile, Project, Provider } from "@lasso/protocol"
 import { request } from "../api.ts"
 import * as client from "../client.ts"
 import { ToggleGroup } from "@effect/ui-kit"
@@ -13,12 +13,12 @@ import { cx } from "../ui/cx.ts"
 import { FocusAndSelect } from "../ui/HeaderBar.ts"
 import { type DialogParts, Modal } from "../ui/Modal.ts"
 import { Picker as PickerField } from "../ui/Picker.ts"
-import { OmpModelPicker } from "./OmpModelPicker.ts"
+import { ModelPicker } from "../ui/ModelPicker.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { fuzzy } from "../shell/Palette.ts"
 import { pastedFile, uploadPaste } from "../terminal/clipboard.ts"
 import { imagePaths, isImagePath } from "../domain/images.ts"
-import { effortLevels, modelAliases } from "../domain/session.ts"
+import { effortLevels } from "../domain/session.ts"
 
 // The new-agent dialog, after today's components/NewDialog.tsx: Git or
 // Scratch (⌘O, ⌘⇧O), the prompt first and optional, then where it works
@@ -244,8 +244,8 @@ const CreatorProps = Schema.Struct({
   /** Whether lasso has answered for the projects yet (absent: it has). */
   projectsLoaded: Schema.optionalKey(Schema.Boolean),
   machines: Schema.Array(Machine),
-  /** The named profiles; none picked is None, the person's own Claude Code. */
-  profiles: Schema.Array(Schema.String),
+  profiles: Schema.Record(Schema.String, ModelProfile),
+  providers: Schema.Array(Provider),
   /** When it opened: picks the placeholder and the names' suffix. */
   opened: Schema.Number,
   /** What the server said when it refused the last Create. */
@@ -269,8 +269,6 @@ const CreatorModel = Schema.Struct({
   /** What it runs, and omp's model and thinking level (empty: omp's own). */
   harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
   ompModel: Schema.String,
-  /** Whether Model is on "Other…": a typed id rather than one of the list's. */
-  otherModel: Schema.Boolean,
   ompEffort: Schema.String,
   /** omp's models on the picked machine (its role aliases first) and its thinking levels. */
   ompModels: Schema.Array(Schema.String),
@@ -372,9 +370,7 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   PickedMachine: { value: Schema.String },
   PickedProfile: { value: Schema.String },
   PickedHarness: { value: Schema.String },
-  UpdatedOmpModel: { value: Schema.String },
-  /** The Model select: a listed model, "" for default, or Other… for a typed id. */
-  PickedModel: { value: Schema.String, other: Schema.Boolean },
+  PickedModel: { value: Schema.String },
   PickedOmpEffort: { value: Schema.String },
   PickedOmpPreset: { value: Schema.String },
   LoadedHarnesses: {
@@ -471,12 +467,7 @@ export const CreatorEvents = UiSchema.TaggedEnum({
   },
 })
 
-/** Claude Code's model aliases (any id may be typed) and its thinking efforts, as today's lasso offers. */
-const claudeModels = modelAliases
-const claudeEfforts = effortLevels
-
-/** An API-credits agent's model aliases and effort levels: Claude Code's own. */
-const sdkModels: ReadonlyArray<string> = ["opus", "sonnet", "haiku"]
+/** An API-credits agent's effort levels. */
 const sdkEfforts: ReadonlyArray<string> = ["low", "medium", "high", "max"]
 
 const Prompt = Html.ref("Creator.prompt", "textarea")
@@ -781,7 +772,6 @@ export const Creator = Html.component({
       profile,
       harness: "claude",
       ompModel: "",
-      otherModel: false,
       ompEffort: "",
       planMode: false,
       archiveWhenFinished: false,
@@ -1098,8 +1088,9 @@ export const Creator = Html.component({
         $.props,
       )
     },
+    // The new profile supplies its own main model until explicitly overridden.
     PickedProfile: ($, { value }) =>
-      $.evolve({ profile: value, touched: touch($.model, "profile") }),
+      $.evolve({ profile: value, ompModel: "", touched: touch($.model, "profile", "ompModel") }),
     // Models and efforts are each harness's own (claude's "opus" means nothing to omp):
     // a switch goes back to the new one's default rather than carry a value over.
     PickedHarness: ($, { value }) => {
@@ -1107,7 +1098,6 @@ export const Creator = Html.component({
         ...$.model,
         harness: value === "omp" || value === "claude-sdk" ? value : ("claude" as const),
         ompModel: "",
-        otherModel: false,
         ompEffort: "",
         // Presets are omp's: switching to it lands on the one picked last.
         ompPreset:
@@ -1125,14 +1115,8 @@ export const Creator = Html.component({
     },
     // The model and effort hold for this opening only (and the next Creates while it stays open):
     // never kept as defaults, so the next opening starts on the defaults again.
-    UpdatedOmpModel: ($, { value }) =>
+    PickedModel: ($, { value }) =>
       $.evolve({ ompModel: value, touched: touch($.model, "ompModel") }),
-    PickedModel: ($, { value, other }) =>
-      $.evolve({
-        ompModel: other ? "" : value,
-        otherModel: other,
-        touched: touch($.model, "ompModel"),
-      }),
     PickedOmpEffort: ($, { value }) =>
       $.evolve({ ompEffort: value, touched: touch($.model, "ompEffort") }),
     PickedOmpPreset: ($, { value }) => {
@@ -1285,7 +1269,7 @@ export const Creator = Html.component({
       ),
   ],
   view: (h, model) => {
-    const { kind, projects, machines, profiles, opened } = h.props
+    const { kind, projects, machines, profiles, providers, opened } = h.props
     const git = kind === "git"
     const terminal = kind === "terminal"
     const choices = choicesOf(projects, model.filter)
@@ -1426,6 +1410,18 @@ export const Creator = Html.component({
             .attr("role", "alert")
             .children(model.problem),
       )
+    const local = model.machine === "" || model.machine === machines[0]?.name
+    const gatewayProfile = profiles[model.profile]?.gateway === true
+    const gatewayModel =
+      model.harness === "claude" &&
+      (gatewayProfile ||
+        (model.profile === "" &&
+          providers.some(
+            (provider) =>
+              provider.api !== "subscription" &&
+              model.ompModel.startsWith(`${provider.name}/`) &&
+              provider.models.some((one) => model.ompModel === `${provider.name}/${one.id}`),
+          )))
     const profileRow = row(
       "profile",
       "Model profile",
@@ -1439,7 +1435,7 @@ export const Creator = Html.component({
             .attr("value", "")
             .selected(model.profile === "")
             .children("None"),
-          profiles.map((name) =>
+          Object.keys(profiles).map((name) =>
             h.option
               .key(name)
               .attr("value", name)
@@ -1450,9 +1446,11 @@ export const Creator = Html.component({
       h.span
         .class("creator-hint text-12 text-muted")
         .children(
-          model.profile === ""
-            ? "Runs on your Claude Code subscription."
-            : "Runs with that profile's models.",
+          model.profile !== ""
+            ? "The profile sets the endpoint and default models."
+            : gatewayModel
+              ? "Uses lasso’s gateway without a saved profile."
+              : "Runs on your Claude Code subscription.",
         ),
     )
     const harnessRow = row(
@@ -1488,70 +1486,41 @@ export const Creator = Html.component({
     // An API-credits agent's models and efforts are Claude's; omp's come from its machine.
     const sdk = model.harness === "claude-sdk"
     const claude = model.harness === "claude"
-    const modelChoices = sdk ? sdkModels : claude ? claudeModels : model.ompModels
-    const effortChoices = sdk ? sdkEfforts : claude ? claudeEfforts : model.ompEfforts
-    // Model reads like Thinking effort beside it: a select whose first choice is
-    // "default" (no --model), then the agent's models, then Other… for any id.
-    const otherValue = "__other__"
-    const typed =
-      model.otherModel || (model.ompModel !== "" && !modelChoices.includes(model.ompModel))
-    // omp lists every model it can run on the machine, so its Model opens a
-    // dialog over that catalog; Claude's few aliases stay a select.
-    const ompModelRow = row(
+    const effortChoices = sdk ? sdkEfforts : claude ? effortLevels : model.ompEfforts
+    const offerGateway = local && (model.profile === "" || gatewayProfile)
+    const modelRow = row(
       "ompModel",
       "Model",
-      !sdk &&
-        !claude &&
-        OmpModelPicker(h, {
-          key: "omp-model",
-          props: {
-            id: h.id("ompModel"),
-            machine: model.machine === (machines[0]?.name ?? "") ? "" : model.machine,
-            value: model.ompModel,
-            configured: model.ompModels,
-            aliases: model.ompAliases,
-          },
-          onEmit: {
-            Chose: ({ value }) => CreatorMessage.PickedModel({ value, other: false }),
-          },
-        }),
-      (sdk || claude) &&
-        h.select
-          .id(h.id("ompModel"))
-          .class(fieldClass())
-          .value(typed ? otherValue : model.ompModel)
-          .on("change", ({ value }) =>
-            CreatorMessage.PickedModel({
-              value: value === otherValue ? "" : value,
-              other: value === otherValue,
-            }),
-          )
-          .children(
-            h.option
-              .key("")
-              .attr("value", "")
-              .selected(!typed && model.ompModel === "")
-              .children("default"),
-            modelChoices.map((one) =>
-              h.option
-                .key(one)
-                .attr("value", one)
-                .selected(!typed && model.ompModel === one)
-                .children(one),
-            ),
-            h.option.key(otherValue).attr("value", otherValue).selected(typed).children("Other…"),
-          ),
-      (sdk || claude) &&
-        typed &&
-        h.input
-          .id(h.id("ompModelOther"))
-          .class(fieldClass("creator-model-other mt-2 font-mono"))
-          .attr("aria-label", "Model id")
-          .attr("spellcheck", "false")
-          .attr("autocomplete", "off")
-          .attr("placeholder", sdk || claude ? "a model id, such as claude-opus-5-5" : "a model id")
-          .value(model.ompModel)
-          .on("input", ({ value }) => CreatorMessage.UpdatedOmpModel({ value })),
+      ModelPicker(h, {
+        key: model.harness,
+        props: {
+          id: h.id("ompModel"),
+          label: "Model",
+          value: model.ompModel,
+          source:
+            model.harness === "omp"
+              ? {
+                  kind: "omp",
+                  machine: local ? "" : model.machine,
+                  configured: model.ompModels,
+                  aliases: model.ompAliases,
+                }
+              : {
+                  kind: "claude",
+                  scope: sdk ? "sdk" : offerGateway ? "local" : "claude",
+                  providers,
+                  empty: claude && model.profile ? "Profile default" : "default",
+                  description: sdk
+                    ? "Choose a Claude model for your API credits."
+                    : model.profile
+                      ? `Override the main model for ${model.profile} for this session.`
+                      : local
+                        ? "Choose a Claude Code model or a provider from lasso’s gateway."
+                        : "Gateway models are only available on lasso’s machine.",
+                },
+        },
+        onEmit: { Chose: ({ value }) => CreatorMessage.PickedModel({ value }) },
+      }),
     )
     const ompEffortRow = row(
       "ompEffort",
@@ -1949,8 +1918,16 @@ export const Creator = Html.component({
                 .attr("role", "alert")
                 .children(model.problem),
             h.div
-              .class("creator-agent-row grid grid-cols-3 gap-x-4 gap-y-3 max-md:grid-cols-1")
-              .children(harnessRow, ompModelRow, ompEffortRow),
+              .class("creator-agent-row grid grid-agent-model gap-x-4 gap-y-3 max-md:grid-cols-1")
+              .children(harnessRow, modelRow, ompEffortRow),
+            gatewayModel &&
+              h.p
+                .class("creator-hint text-12 text-muted")
+                .children(
+                  local
+                    ? "Uses lasso’s gateway. Claude.ai connectors won’t load; MCP servers configured in Claude Code still work."
+                    : "Choose this machine or a different model. The gateway is local to lasso.",
+                ),
             presetRow &&
               h.div
                 .class("creator-preset-row grid grid-cols-3 gap-x-4 max-md:grid-cols-1")
