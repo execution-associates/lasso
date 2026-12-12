@@ -381,7 +381,7 @@ export const ProfilesSection = Html.component({
               .on("input", ({ value }) => M.Edited({ slot: "tokenInput", value })),
             Hint(
               h,
-              "Paste a token to store it in lasso, or paste a 1Password secret reference (op://vault/item/field).",
+              "Use a 1Password reference (op://vault/item/field) or paste a token. Lasso stores pasted tokens unencrypted in its local database.",
               gateway && " The gateway doesn’t need a token.",
               draft.authToken.startsWith("env:") &&
                 " This existing reference reads from the lasso server’s environment.",

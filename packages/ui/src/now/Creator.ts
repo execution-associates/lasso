@@ -1487,7 +1487,7 @@ export const Creator = Html.component({
     const sdk = model.harness === "claude-sdk"
     const claude = model.harness === "claude"
     const effortChoices = sdk ? sdkEfforts : claude ? effortLevels : model.ompEfforts
-    const offerGateway = local && (model.profile === "" || gatewayProfile)
+    const claudeScope = gatewayProfile ? "gateway" : local && !model.profile ? "local" : "claude"
     const modelRow = row(
       "ompModel",
       "Model",
@@ -1507,7 +1507,7 @@ export const Creator = Html.component({
                 }
               : {
                   kind: "claude",
-                  scope: sdk ? "sdk" : offerGateway ? "local" : "claude",
+                  scope: sdk ? "sdk" : claudeScope,
                   providers,
                   empty: claude && model.profile ? "Profile default" : "default",
                   description: sdk
