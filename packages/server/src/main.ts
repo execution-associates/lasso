@@ -482,6 +482,7 @@ const bots = new Bots(store, {
     return profileEnv(profile, {
       gateway: bot.machine === null ? gatewayUrl : undefined,
       resolve: resolveRef,
+      db: store,
     })
   },
   // Its granted browsers: chrome-devtools-mcp servers in its .mcp.json, and

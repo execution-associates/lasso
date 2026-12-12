@@ -198,6 +198,11 @@
   grid-template-columns: 200px minmax(0, 1fr);
 }
 
+/* Give the provider/model ID more room than the harness and effort. */
+@utility grid-agent-model {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 0.85fr);
+}
+
 @utility w-rail {
   width: var(--rail);
 }
