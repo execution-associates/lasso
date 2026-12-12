@@ -25,6 +25,30 @@ export const modelAliases: ReadonlyArray<string> = ["fable", "opus", "sonnet", "
 /** Claude Code's thinking efforts (`/effort`). */
 export const effortLevels: ReadonlyArray<string> = ["low", "medium", "high", "xhigh", "max"]
 
+/**
+ * omp's thinking levels (`--thinking`), cheapest first. The machine's own
+ * catalog (`loadHarnesses`) is used when it has arrived; this is the ladder
+ * its picker starts from, and the only levels a switch may name.
+ */
+export const ompEffortLevels: ReadonlyArray<string> = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "auto",
+]
+
+/** omp's models on a machine (its role aliases first), the model each role names, and its levels. */
+export const OmpCatalog = Schema.Struct({
+  models: Schema.Array(Schema.String),
+  aliases: Schema.Record(Schema.String, Schema.String),
+  efforts: Schema.Array(Schema.String),
+})
+export type OmpCatalog = typeof OmpCatalog.Type
+
 /** The context window of Haiku 4.5 and older models without the 1M beta. */
 export const standardWindow = 200_000
 const millionWindow = 1_000_000
@@ -83,11 +107,12 @@ const tokens = (usage: Record<string, unknown>): number =>
     .reduce<number>((sum, one) => sum + (typeof one === "number" ? one : 0), 0)
 
 /**
- * The session's settings, newest word first: a `/model` or `/effort` since its
- * last reply, then what the tap saw its latest turn ask for, then the last
- * reply's own model, then any earlier `/effort`, then the effort it was
- * started with (`lasso.effort`), then what Claude Code's settings start that
- * model on.
+ * The session's settings, newest word first: an omp switch's bookkeeping line
+ * (`model_change`, `thinking_level_change`), a Claude `/model` or `/effort`
+ * since its last reply, then what the tap saw its latest turn ask for (omp's
+ * live stream, when its records are on an earlier page), then the last reply's
+ * own model, then any earlier `/effort`, then the effort it was started with
+ * (`lasso.effort`), then what Claude Code's settings start that model on.
  */
 export function sessionSettingsOf(
   records: ReadonlyArray<unknown>,
@@ -97,6 +122,8 @@ export function sessionSettingsOf(
 ): SessionSettings {
   let pickedModel: string | undefined
   let pickedEffort: string | undefined
+  let changedModel: string | undefined
+  let changedEffort: string | undefined
   let earlierEffort: string | undefined
   let replyModel: string | undefined
   let replyEffort: string | undefined
@@ -104,11 +131,31 @@ export function sessionSettingsOf(
   for (let at = records.length - 1; at >= 0; at--) {
     const record = records[at]
     if (!isObject(record) || record.isSidechain === true) continue
+    // omp records a switch as a bookkeeping line, not as the command the
+    // person typed: the newest one is what its next turn will use.
+    if (changedModel !== undefined && changedEffort !== undefined) break
+    if (record.type === "model_change") {
+      if (
+        changedModel === undefined &&
+        typeof record.model === "string" &&
+        record.model.trim() !== ""
+      )
+        changedModel = record.model.trim()
+      continue
+    }
+    if (record.type === "thinking_level_change") {
+      // `configured` is what was picked (auto stays auto); `thinkingLevel` is
+      // what that resolved to for the latest turn.
+      const configured = typeof record.configured === "string" ? record.configured.trim() : ""
+      const resolved = typeof record.thinkingLevel === "string" ? record.thinkingLevel.trim() : ""
+      if (changedEffort === undefined) changedEffort = configured !== "" ? configured : resolved
+      continue
+    }
     const message = isObject(record.message) ? record.message : undefined
     if (!message) continue
     if (record.type === "assistant" && replyModel === undefined) {
       const model = message.model
-      if (typeof model !== "string" || model === "<synthetic>") continue
+      if (typeof model !== "string" || model === "" || model === "<synthetic>") continue
       replyModel = model
       // Claude Code records the effort each reply ran on beside its message.
       if (typeof record.effort === "string" && record.effort !== "") replyEffort = record.effort
@@ -126,10 +173,11 @@ export function sessionSettingsOf(
     }
     if (replyModel !== undefined && earlierEffort !== undefined) break
   }
-  const model = pickedModel ?? meta?.model ?? replyModel ?? labels["lasso.model"]
+  const model = pickedModel ?? changedModel ?? meta?.model ?? replyModel ?? labels["lasso.model"]
   const configured = (efforts?.models[replyModel ?? model ?? ""] ?? efforts?.default) || undefined
   const effort =
     pickedEffort ??
+    changedEffort ??
     meta?.effort ??
     replyEffort ??
     earlierEffort ??
@@ -142,6 +190,30 @@ export function sessionSettingsOf(
     used,
     window,
   }
+}
+
+/**
+ * The slash command that switches one of a session's settings, or none when
+ * the value is not one this app may type. Claude Code keeps its `/model` and
+ * `/effort`; omp switches its model for this session only (`/switch`, never
+ * `/model`, which writes the person's config) and its effort with `/effort`.
+ * A value is one visible token: no whitespace or control character can end
+ * the line or drive the terminal.
+ */
+export function sessionSettingCommand(
+  omp: boolean,
+  setting: "model" | "effort",
+  value: string,
+): string | undefined {
+  if (omp) {
+    if (setting === "effort")
+      return ompEffortLevels.includes(value) ? `/effort ${value}` : undefined
+    // Accept provider/id, @role and fuzzy patterns, never terminal control sequences.
+    return /^[A-Za-z0-9@*][A-Za-z0-9@._:/~+*?[\]-]{0,159}$/.test(value)
+      ? `/switch ${value}`
+      : undefined
+  }
+  return /^[\w.[\]-]{1,80}$/.test(value) ? `/${setting} ${value}` : undefined
 }
 
 /** A model as people say it: claude-opus-5-5 is Opus 5.5, opus is Opus, a dated id loses its date. */

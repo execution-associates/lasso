@@ -206,6 +206,7 @@ import {
   botViewKey,
   botViewOf,
   chatPrograms,
+  isOmpAgent,
 } from "./model.ts"
 import {
   emptyLive,
@@ -217,6 +218,7 @@ import {
   textLength,
 } from "./domain/sdk.ts"
 import { chatOfRecords, shouldQueueChat, withNewer } from "./domain/transcript.ts"
+import { sessionSettingCommand } from "./domain/session.ts"
 import { turnsOf } from "./domain/turns.ts"
 import { transcriptImageSrc } from "./client.ts"
 import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
@@ -3057,11 +3059,27 @@ export const App = Html.component({
         if (!terminal || text === "") return model
         return $.set(sent).run(chatCommand(world, terminal, text, message.id, typed))
       }
+      case "LoadedOmpCatalog":
+        // The stream hands the same catalog on every mount: only news redraws.
+        return model.ompCatalogs?.[message.machine] === message.catalog
+          ? model
+          : $.set({
+              ...model,
+              ompCatalogs: { ...model.ompCatalogs, [message.machine]: message.catalog },
+            })
       case "PickedSessionSetting": {
         const terminal = chatTerminal(world, message.id)
-        if (!terminal || !/^[\w.[\]-]{1,80}$/.test(message.value)) return model
-        const text = `/${message.setting} ${message.value}`
-        return $.run(chatCommand(world, terminal, text, null, ""))
+        if (!terminal) return model
+        const omp = isOmpAgent(terminal)
+        const text = sessionSettingCommand(omp, message.setting, message.value)
+        if (text === undefined) return model
+        // A slash command switches the session, not a message to the model: it
+        // goes straight to its prompt, never through the chat queue and the mod.
+        return $.run(
+          omp
+            ? SendToTerminal.make({ terminal: terminal.address, text, chat: null, restore: "" })
+            : chatCommand(world, terminal, text, null, ""),
+        )
       }
       case "ClickedUnqueue": {
         const terminal = chatTerminal(world, message.id)

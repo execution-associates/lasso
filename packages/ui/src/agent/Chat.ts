@@ -27,7 +27,9 @@ import {
 } from "../domain/turns.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, type ChatFile, draftOf, isOmpAgent } from "../model.ts"
+import { loadHarnesses } from "../client.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
+import { ModelPicker } from "../ui/ModelPicker.ts"
 import { agentAsks, type InboxLine, inboxLines, inboxSummary } from "../domain/agentAsks.ts"
 import { type AppRoute, agentRoute, href } from "../routes.ts"
 import { Icon, type IconName } from "../icons.ts"
@@ -39,6 +41,8 @@ import {
   effortLevels,
   modelAliases,
   modelName,
+  type OmpCatalog,
+  ompEffortLevels,
   sessionSettingsOf,
   tokenCount,
 } from "../domain/session.ts"
@@ -576,8 +580,9 @@ const Disclosure = (
   summary: Html.Element<AppMessage, never, any, any, any>,
   body: () => Html.Element<AppMessage, never, any, any, any>,
   extra?: string,
+  initiallyOpen = false,
 ) => {
-  const open = model.chatOpen[key] === true
+  const open = initiallyOpen !== (model.chatOpen[key] === true)
   return h.div
     .key(key)
     .class("chat-fold min-w-0", extra, open && "chat-fold-open")
@@ -728,7 +733,7 @@ const SubagentLine = (h: Html.H<AppMessage>, model: AppModel, key: string, event
         Icon(h, "tool-subagent").class("size-3 flex-none text-accent"),
         h.span.class("chat-verb flex-none text-strong").children(event.name ?? "Subagent"),
         h.span.class("chat-target min-w-0 truncate-1 text-ink").children(event.text ?? ""),
-        event.summary && event.summary !== "working"
+        event.done
           ? false
           : h.span.class("chat-context flex-none text-12 text-working").children("working"),
       ),
@@ -736,10 +741,10 @@ const SubagentLine = (h: Html.H<AppMessage>, model: AppModel, key: string, event
       h.div
         .class("chat-subagent-body", nestClass)
         .children(
-          event.summary && event.summary !== "working"
+          event.done
             ? h.p
                 .class("text-13 text-ink whitespace-pre-wrap wrap-anywhere")
-                .children(event.summary)
+                .children(event.summary ?? "Finished.")
             : h.p.class("text-13 text-muted").children("Still working."),
           (event.tools ?? []).length > 0
             ? h.ul
@@ -761,45 +766,129 @@ const SubagentLine = (h: Html.H<AppMessage>, model: AppModel, key: string, event
   )
 
 const TodoList = (h: Html.H<AppMessage>, todos: ReadonlyArray<Todo>) =>
-  h.ul.class("todos mt-px mb-2 ml-4 grid gap-1 text-13").children(
-    todos.map((todo, index) =>
-      h.li
-        .key(String(index))
-        .class(
-          "todo flex items-baseline gap-2",
-          `todo-${todo.state}`,
-          todo.state === "done"
-            ? "text-muted line-through decoration-faint"
-            : todo.state === "active"
-              ? "font-medium text-strong"
-              : "text-ink",
-        )
-        .children(
-          // The box: empty, filled when done, an accent square inside it while in progress.
+  h.ul
+    .class("todos chat-progress-list mt-px mb-2 ml-4 grid gap-1 overflow-y-auto text-13")
+    .children(
+      todos.flatMap(
+        (todo, index) =>
+          [
+            todo.phase && todo.phase !== todos[index - 1]?.phase
+              ? h.li
+                  .key(`phase${index}`)
+                  .class("mt-1 text-12 font-medium text-muted wrap-anywhere")
+                  .children(todo.phase)
+              : false,
+            h.li
+              .key(String(index))
+              .class(
+                "todo flex min-w-0 items-baseline gap-2 wrap-anywhere",
+                `todo-${todo.state}`,
+                todo.state === "done"
+                  ? "text-muted line-through decoration-faint"
+                  : todo.state === "active"
+                    ? "font-medium text-strong"
+                    : "text-ink",
+              )
+              .children(
+                // The box: empty, filled when done, an accent square inside it while in progress.
+                h.span
+                  .class(
+                    "todo-box grid size-3 flex-none translate-y-px place-items-center rounded-input border",
+                    todo.state === "done"
+                      ? "border-muted bg-muted"
+                      : todo.state === "active"
+                        ? "border-accent"
+                        : "border-outline",
+                  )
+                  .attr("aria-hidden", "true")
+                  .children(todo.state === "active" ? h.span.class("size-1 bg-accent") : false),
+                h.span
+                  .class("visually-hidden")
+                  .children(
+                    todo.state === "done"
+                      ? "done: "
+                      : todo.state === "active"
+                        ? "in progress: "
+                        : "to do: ",
+                  ),
+                todo.text,
+              ),
+          ] as const,
+      ),
+    )
+
+const ProgressDock = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  id: string,
+  events: ReadonlyArray<ChatEvent>,
+  terminal: Terminal,
+) => {
+  const todos = events.findLast((event) => event.kind === "todos")?.todos
+  const agents = terminal.live ? events.filter((event) => event.kind === "task" && !event.done) : []
+  const dock = "chat-column w-full flex-none border-t border-line pt-1"
+  const omp = isOmpAgent(terminal)
+  return [
+    todos && todos.length > 0
+      ? Disclosure(
+          h,
+          model,
+          `${id}:todos`,
           h.span
-            .class(
-              "todo-box grid size-3 flex-none translate-y-px place-items-center rounded-input border",
-              todo.state === "done"
-                ? "border-muted bg-muted"
-                : todo.state === "active"
-                  ? "border-accent"
-                  : "border-outline",
-            )
-            .attr("aria-hidden", "true")
-            .children(todo.state === "active" ? h.span.class("size-1 bg-accent") : false),
-          h.span
-            .class("visually-hidden")
+            .class("todos-head flex items-baseline gap-2")
             .children(
-              todo.state === "done"
-                ? "done: "
-                : todo.state === "active"
-                  ? "in progress: "
-                  : "to do: ",
+              h.span.class("font-medium text-ink").children(omp ? "Tasks" : "Todos"),
+              h.span
+                .class("text-12 tabular-nums")
+                .children(
+                  `${todos.filter((todo) => todo.state === "done").length} of ${todos.length} done`,
+                ),
             ),
-          todo.text,
-        ),
-    ),
-  )
+          () => TodoList(h, todos),
+          `todos-dock ${dock}`,
+          omp,
+        )
+      : false,
+    agents.length > 0
+      ? Disclosure(
+          h,
+          model,
+          `${id}:subagents`,
+          h.span
+            .class("flex items-baseline gap-2")
+            .children(
+              h.span.class("font-medium text-ink").children("Subagents"),
+              h.span
+                .class("text-12 text-working tabular-nums")
+                .children(`${agents.length} running`),
+            ),
+          () =>
+            h.ul
+              .class("chat-progress-list mb-2 ml-4 grid gap-1 overflow-y-auto text-13")
+              .attr("aria-label", "Running subagents")
+              .children(
+                agents.map((agent, index) =>
+                  h.li
+                    .key(`${agent.id}:${index}`)
+                    .class("flex min-w-0 items-center gap-2")
+                    .attr("title", agent.text ?? "")
+                    .children(
+                      Icon(h, "tool-subagent").class("size-3 flex-none text-working"),
+                      agent.name
+                        ? h.span
+                            .class("max-w-1/2 flex-none truncate-1 font-medium text-strong")
+                            .children(agent.name)
+                        : false,
+                      h.span.class("min-w-0 truncate-1 text-ink").children(agent.text ?? ""),
+                    ),
+                ),
+              ),
+          `subagents-dock ${dock}`,
+          true,
+        )
+      : false,
+  ] as const
+}
 
 /**
  * The session as turns, as orca's native chat draws it: each turn headed by
@@ -1442,16 +1531,18 @@ const SettingSelect = (
   current: string | undefined,
   choices: ReadonlyArray<string>,
   name: (value: string) => string,
+  hint: string,
+  className: string,
 ) =>
   h.select
     .class(
-      `chat-${setting} h-6 max-w-40 cursor-pointer truncate rounded-control border-0 bg-transparent px-1 text-12 text-muted hover:bg-fill hover:text-strong focus-visible:bg-fill focus-visible:text-strong focus-visible:outline-none`,
+      cx(
+        `chat-${setting} h-6 cursor-pointer truncate rounded-control border-0 bg-transparent px-1 text-12 text-muted hover:bg-fill hover:text-strong focus-visible:bg-fill focus-visible:text-strong focus-visible:outline-none`,
+        className,
+      ),
     )
     .attr("aria-label", setting === "model" ? "Model" : "Thinking effort")
-    .attr(
-      "title",
-      setting === "model" ? "Switch the model (/model)" : "Switch the effort (/effort)",
-    )
+    .attr("title", current === undefined ? hint : `${hint} · ${current}`)
     .value(current ?? "")
     .on("change", ({ value }) =>
       value === "" || value === current
@@ -1479,8 +1570,34 @@ const SettingSelect = (
       ),
     )
 
-/** A Claude Code session's model and effort, each switchable, and how full its context is. */
+/**
+ * What an omp agent's machine names for its model picker: its roles (`@slow`)
+ * and the models its config lists, with its thinking levels. The picker reads
+ * the full catalog itself, so it is not held here.
+ */
+export const ChatOmpCatalog = Mount.makeStream(
+  "ChatOmpCatalog",
+  { args: { machine: Schema.String } },
+  (_node: HTMLElement, { machine }) =>
+    EffectStream.callback<OmpCatalog>(
+      Effect.fnUntraced(function* (queue) {
+        const harness = yield* Effect.promise(() => loadHarnesses(machine))
+        const omp = harness.ok ? harness.value.find((one) => one.id === "omp") : undefined
+        if (!omp) return
+        Queue.offerUnsafe(queue, {
+          models: omp.models,
+          aliases: omp.aliases,
+          efforts: omp.effortLevels.length > 0 ? omp.effortLevels : ompEffortLevels,
+        })
+      }),
+    ),
+)
+
+/** A session's model and effort, each switchable, and (Claude Code's) how full its context is. */
 const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, id: string) => {
+  const omp = isOmpAgent(terminal)
+  const machine = machineOf(terminal.address) ?? ""
+  const catalog = omp ? model.ompCatalogs?.[machine] : undefined
   const settings = sessionSettingsOf(
     model.world.transcripts[terminal.address]?.records ?? [],
     model.sdkLive[terminal.address]?.meta,
@@ -1490,10 +1607,51 @@ const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, 
   const used = settings.used
   const percent = used === undefined ? 0 : Math.min(100, Math.round((used / settings.window) * 100))
   const tone = percent >= 85 ? "bg-bad" : percent >= 60 ? "bg-ansi-yellow" : "bg-accent"
-  return h.div.class("chat-session mt-1 flex min-w-0 items-center gap-1 px-1").children(
-    SettingSelect(h, id, "model", settings.model, modelAliases, modelName),
-    SettingSelect(h, id, "effort", settings.effort, effortLevels, (one) => one),
-    used !== undefined &&
+  const bar = h.div.class("chat-session mt-1 flex min-w-0 items-center gap-1 px-1").children(
+    omp
+      ? ModelPicker(h, {
+          key: `chat-model:${id}`,
+          props: {
+            id: `chat-model-${terminal.address.replaceAll(/[^A-Za-z0-9_-]/g, "-")}`,
+            label: "Model",
+            value: settings.model ?? "",
+            source: {
+              kind: "omp",
+              machine,
+              configured: catalog?.models ?? [],
+              aliases: catalog?.aliases ?? {},
+            },
+            allowDefault: false,
+            variant: "quiet",
+          },
+          onEmit: {
+            Chose: ({ value }) => AppMessage.PickedSessionSetting({ id, setting: "model", value }),
+          },
+        })
+      : SettingSelect(
+          h,
+          id,
+          "model",
+          settings.model,
+          modelAliases,
+          modelName,
+          "Switch the model (/model)",
+          "max-w-40",
+        ),
+    SettingSelect(
+      h,
+      id,
+      "effort",
+      settings.effort,
+      omp ? (catalog?.efforts ?? ompEffortLevels) : effortLevels,
+      (one) => one,
+      omp ? "Switch the thinking effort (/effort)" : "Switch the effort (/effort)",
+      omp ? "max-w-40 flex-none shrink-0" : "max-w-40",
+    ),
+    // omp's transcript does not say how full its context is the way Claude
+    // Code's does, so its bar stops at the two switches.
+    !omp &&
+      used !== undefined &&
       h.span
         .class(
           "chat-context-use ml-auto flex flex-none items-center gap-2 font-mono text-11 text-muted",
@@ -1515,6 +1673,13 @@ const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, 
             .children(`${tokenCount(used)} / ${tokenCount(settings.window)}`),
         ),
   )
+  return omp && catalog === undefined
+    ? bar.onMount(
+        ChatOmpCatalog({ machine }).pipe(
+          Mount.map((loaded) => AppMessage.LoadedOmpCatalog({ machine, catalog: loaded })),
+        ),
+      )
+    : bar
 }
 
 export const ChatView = (
@@ -1540,7 +1705,6 @@ export const ChatView = (
   // Before its first turn ends: launched, before herdr-core's status says anything, or working.
   const ompFirst =
     ompAgent && terminal.live && terminal.turn === 0 && terminal.status?.state !== "error"
-  const todos = events.filter((event) => event.kind === "todos").at(-1)?.todos
   const kind = attention(terminal)
   const blocked =
     kind === "needs-you" &&
@@ -1558,7 +1722,6 @@ export const ChatView = (
   const uploading = files.some((file) => file.state === "sending")
   const landed = files.some((file) => file.state === "landed")
   const sendable = (draft.trim() !== "" || landed) && !blocked && !uploading
-  const allDone = todos?.every((todo) => todo.state === "done") ?? false
   const missing = () =>
     h.div
       .class("chat-missing flex flex-col items-start gap-3 py-6")
@@ -1720,25 +1883,7 @@ export const ChatView = (
                 : false,
             ),
         ),
-      todos && todos.length > 0
-        ? Disclosure(
-            h,
-            model,
-            `${id}:todos`,
-            h.span
-              .class("todos-head flex items-baseline gap-3 text-ink")
-              .children(
-                h.span.children(allDone ? "Todos, all done" : "Todos"),
-                h.span
-                  .class("mono muted small font-mono text-11 text-muted")
-                  .children(
-                    `${todos.filter((todo) => todo.state === "done").length} of ${todos.length}`,
-                  ),
-              ),
-            () => TodoList(h, todos),
-            "todos-dock chat-column w-full flex-none border-t border-line pt-1",
-          )
-        : false,
+      ProgressDock(h, model, id, events, terminal),
       h.form
         .class("compose chat-compose chat-column relative w-full flex-none")
         .on("submit", AppMessage.SentChat({ id }), { preventDefault: true })
@@ -1886,9 +2031,9 @@ export const ChatView = (
                 label: "Send",
               }).disabled(!sendable),
             ),
-          terminal.program === "claude" &&
-            !terminal.labels["lasso.sdk"] &&
-            SessionBar(h, model, terminal, id),
+          (terminal.program === "claude" && !terminal.labels["lasso.sdk"]) || isOmpAgent(terminal)
+            ? SessionBar(h, model, terminal, id)
+            : false,
         ),
     )
 }

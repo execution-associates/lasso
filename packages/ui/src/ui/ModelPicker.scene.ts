@@ -59,6 +59,26 @@ describe("omp's model picker", () => {
     }),
   )
 
+  it.effect("the session switcher shows the current model without the launch default", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ModelPicker, {
+        ...props,
+        value: "example/large",
+        variant: "quiet",
+        allowDefault: false,
+      })
+      s.resolve(
+        LoadOmpModels,
+        ModelPickerMessage.Loaded({ machine: "", models: catalog, error: null }),
+      )
+      s.click(HtmlLocator.role("button", { name: "Model: example/large" }))
+      s.resolve(HtmlCommand.Focus, { found: true }).resolve(RevealModelRow, Component.noop)
+      s.expect(Locator.text("omp's own default model")).toBeAbsent()
+      s.click(HtmlLocator.role("option", { name: /@slow/ }))
+      s.emitted(ModelPickerEvents.Chose({ value: "@slow" }))
+    }),
+  )
+
   it.effect("says why when omp's list cannot be read, and still takes what is typed", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ModelPicker, props)

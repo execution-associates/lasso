@@ -8,6 +8,7 @@ import { MenuAt } from "./shell/Menu.ts"
 import { DraftFile } from "./now/answerFiles.ts"
 import { Pane } from "./domain/pane.ts"
 import { AgentDefaultsChange } from "./client.ts"
+import { OmpCatalog } from "./domain/session.ts"
 
 /**
  * An action held for the few seconds its Undo shows, then sent. Until then
@@ -229,6 +230,12 @@ export const AppModel = Schema.Struct({
   remote: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   /** An Agent SDK agent's turn as it streams, by its address (domain/sdk.ts). */
   sdkLive: Schema.Record(Schema.String, SdkLive),
+  /**
+   * omp's roles and thinking levels on each machine, by machine ("" for this
+   * one): read from its config when an omp agent's Chat first shows. Its full
+   * model catalog is the picker's own, read when that Chat shows.
+   */
+  ompCatalogs: Schema.optionalKey(Schema.Record(Schema.String, OmpCatalog)),
   /** Whether lasso's kept UI state has been read once (seeding it from this browser if empty). */
   uiStateRead: Schema.Boolean,
   /** The tooltip that shows, by its id: one at a time. */

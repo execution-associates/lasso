@@ -108,10 +108,13 @@ const ompRows = (
   configured: ReadonlyArray<string>,
   aliases: Readonly<Record<string, string>>,
   catalog: ReadonlyArray<CatalogModel>,
+  allowDefault = true,
 ): ReadonlyArray<Row> => {
   const listed = new Set(catalog.map((one) => one.selector))
   return [
-    { value: "", label: "default", detail: "omp's own default model", group: "" },
+    ...(allowDefault
+      ? [{ value: "", label: "default", detail: "omp's own default model", group: "" }]
+      : []),
     ...configured
       .filter((one) => one.startsWith("@"))
       .map((one) => ({ value: one, label: one, detail: aliases[one] ?? "", group: "Roles" })),
@@ -163,9 +166,12 @@ export const modelRows = (
   source: Source,
   catalog: ReadonlyArray<CatalogModel>,
   query: string,
+  allowDefault = true,
 ): ReadonlyArray<Row> => {
   const rows =
-    source.kind === "omp" ? ompRows(source.configured, source.aliases, catalog) : claudeRows(source)
+    source.kind === "omp"
+      ? ompRows(source.configured, source.aliases, catalog, allowDefault)
+      : claudeRows(source)
   const typed = query.trim()
   if (!typed) return rows
   const words = typed.toLowerCase().split(/\s+/)
@@ -202,6 +208,8 @@ export const ModelPicker = Html.component({
     label: Schema.String,
     value: Schema.String,
     source: Source,
+    allowDefault: Schema.optionalKey(Schema.Boolean),
+    variant: Schema.optionalKey(Schema.Literals(["field", "quiet"])),
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
@@ -237,7 +245,7 @@ export const ModelPicker = Html.component({
   update: {
     Opened: ($) => {
       const { source, id } = $.props
-      const rows = modelRows(source, $.model.catalog, "")
+      const rows = modelRows(source, $.model.catalog, "", $.props.allowDefault)
       const index = Math.max(
         0,
         rows.findIndex((row) => row.value === $.props.value),
@@ -257,7 +265,7 @@ export const ModelPicker = Html.component({
     Closed: ($) => $.evolve({ open: false }),
     UpdatedQuery: ($, { value }) => $.evolve({ query: value, index: 0 }),
     PressedKey: ($, { key }) => {
-      const rows = modelRows($.props.source, $.model.catalog, $.model.query)
+      const rows = modelRows($.props.source, $.model.catalog, $.model.query, $.props.allowDefault)
       const last = rows.length - 1
       const to = (index: number) => {
         const at = Math.max(0, Math.min(last, index))
@@ -312,7 +320,9 @@ export const ModelPicker = Html.component({
   view: (h, model) => {
     const { id, label, value, source } = h.props
     const current = value || (source.kind === "omp" ? "default" : source.empty)
-    const rows = model.open ? modelRows(source, model.catalog, model.query) : []
+    const rows = model.open
+      ? modelRows(source, model.catalog, model.query, h.props.allowDefault)
+      : []
     const status =
       source.kind === "claude"
         ? rows.length === 0
@@ -328,7 +338,9 @@ export const ModelPicker = Html.component({
       h.button
         .id(id)
         .class(
-          fieldClass("model-trigger flex items-center justify-between gap-2 text-left"),
+          h.props.variant === "quiet"
+            ? "model-trigger flex h-6 min-w-0 max-w-full flex-1 items-center justify-between gap-1 rounded-control border-0 bg-transparent px-1 text-12 text-muted hover:bg-fill hover:text-strong focus-visible:bg-fill focus-visible:text-strong focus-visible:outline-none"
+            : fieldClass("model-trigger flex items-center justify-between gap-2 text-left"),
           "cursor-pointer",
         )
         .attr("type", "button")

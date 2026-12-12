@@ -15,7 +15,12 @@ test("a local omp Chat can join before JSONL exists, follow a reply once, and sw
   }
   const on = new Map<string, (event: object, ctx: object) => void>()
   let file = join(home, ".omp/agent/sessions/-scratch/first.jsonl")
-  const ctx = { agent: { kind: "main" }, sessionManager: { getSessionFile: () => file } }
+  const ctx = {
+    agent: { kind: "main" },
+    sessionManager: { getSessionFile: () => file },
+    model: { provider: "example", id: "first", contextWindow: 16384 },
+  }
+  let effort = "medium"
   const emit = (key: string, event: object = {}) => on.get(key)!(event, ctx)
   try {
     Object.assign(process.env, {
@@ -27,7 +32,7 @@ test("a local omp Chat can join before JSONL exists, follow a reply once, and sw
     const install = (await import(await prepareOmpExtension(home))).default
     install({
       on: on.set.bind(on),
-      getThinkingLevel: () => "medium",
+      getThinkingLevel: () => effort,
       registerTool() {},
       zod: { object: Object, string: String },
     })
@@ -41,6 +46,9 @@ test("a local omp Chat can join before JSONL exists, follow a reply once, and sw
     )
     expect(await sessions.session("t55")).toMatchObject({ path: file, id: "first", kind: "omp" })
     expect(await readOmp(home, "t56", process.pid, 0)).toBeUndefined()
+    expect(await sessions.ompStream("t55", 0)).toMatchObject({
+      meta: { model: "example/first", effort: "medium", window: 16384 },
+    })
     emit("message_start", { message: { role: "user", content: [{ type: "text", text: "count" }] } })
     const message = {
       role: "assistant",
@@ -65,7 +73,12 @@ test("a local omp Chat can join before JSONL exists, follow a reply once, and sw
     emit("message_end", { message })
     const end = await sessions.ompStream("t55", live.next)
     expect(end.events).toMatchObject([{ event: { delta: { text: "two" } } }, { type: "assistant" }])
-    expect((await sessions.ompStream("t55", end.next)).events).toEqual([])
+    ctx.model = { provider: "example", id: "second", contextWindow: 32768 }
+    effort = "high"
+    expect(await sessions.ompStream("t55", end.next)).toMatchObject({
+      events: [],
+      meta: { model: "example/second", effort: "high", window: 32768 },
+    })
     emit("message_start", { message: { ...message, timestamp: 124 } })
     emit("message_end", { message: { ...message, timestamp: 124, stopReason: "aborted" } })
     expect((await sessions.ompStream("t55", 0)).events).toEqual([{ type: "result" }])

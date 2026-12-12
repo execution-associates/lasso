@@ -14,7 +14,7 @@ import { Schema } from "effect"
 import { AgentDefaultsChange } from "./client.ts"
 import { Ask, Thread } from "./domain/chat.ts"
 import { PaneKept } from "./domain/pane.ts"
-import { ClaudeEfforts, TapMeta } from "./domain/session.ts"
+import { ClaudeEfforts, OmpCatalog, TapMeta } from "./domain/session.ts"
 import { ThemeDef } from "./domain/themes.ts"
 import { UsageProvider } from "./domain/world.ts"
 import { Appearance, ChatFile } from "./model.ts"
@@ -321,6 +321,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     older: Schema.optionalKey(Schema.NullOr(Schema.String)),
   },
   LostTranscript: { address: Schema.String, absent: Schema.Boolean },
+  /** omp's roles, configured models and levels on a machine, for an omp Chat's switches. */
+  LoadedOmpCatalog: { machine: Schema.String, catalog: OmpCatalog },
   /** A chat scrolled away from its newest message (more than a screen), or back to it. */
   ScrolledChat: { address: Schema.String, away: Schema.Boolean },
   /** A chat's last prompt scrolled out of view, or back into it. */
