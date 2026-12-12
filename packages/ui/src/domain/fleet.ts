@@ -318,7 +318,7 @@ export const permissionOf = (terminal: Terminal): string | undefined =>
   attention(terminal) === "needs-you" &&
   terminal.status?.kind === "permission" &&
   terminal.status.msg !== trustMessage
-    ? (terminal.status.msg ?? "a tool")
+    ? (terminal.status.msg ?? (terminal.program === "omp" ? undefined : "a tool"))
     : undefined
 
 /**

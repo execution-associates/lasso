@@ -16,6 +16,8 @@ async function readForm(html) {
   const fields = new Map()
   const labels = new Map()
   let context = ""
+  let why = ""
+  let heading = false
   let label
   let select
   let bad = false
@@ -38,7 +40,7 @@ async function readForm(html) {
       bad = true
       return
     }
-    const field = existing ?? { name, kind, id, context, label, options: [] }
+    const field = existing ?? { name, kind, id, context, why, label, options: [] }
     fields.set(name, field)
     if (kind === "radio") {
       field.options.push({
@@ -76,11 +78,30 @@ async function readForm(html) {
   const parser = new HTMLRewriter()
     .on("form input, form textarea, form select, form booldeck", { element: control })
     .on(
-      "form legend, form p, form h1, form h2, form h3, form h4, form h5, form h6",
+      "form legend, form h1, form h2, form h3, form h4, form h5, form h6",
       capture(null, (node) => {
         context = node.text
+        why = ""
+        heading = true
       }),
     )
+    .on(
+      "form p",
+      capture(null, (node) => {
+        if (!heading) context = node.text
+        else why = why ? `${why}\n\n${node.text}` : node.text
+      }),
+    )
+    .on("form fieldset", {
+      element(el) {
+        const outer = { context, why, heading }
+        el.onEndTag(() => {
+          context = outer.context
+          why = outer.why
+          heading = outer.heading
+        })
+      },
+    })
     .on(
       "form label",
       capture(
@@ -106,7 +127,9 @@ async function readForm(html) {
         },
       ),
     )
-  await parser.transform(new Response(html)).text()
+  // Native omp also accepts fragments, notably a bare fieldset.
+  const form = /<form[\s>]/i.test(html) ? html : `<form>${html}</form>`
+  await parser.transform(new Response(form)).text()
   if (bad || !fields.size || fields.size > 4) return
   for (const field of fields.values()) {
     const radio = field.kind === "radio"
@@ -114,6 +137,7 @@ async function readForm(html) {
     field.question = title || field.context || field.name
     if (
       field.question.length > 2000 ||
+      field.why.length > 8000 ||
       field.options.length > 9 ||
       ((radio || field.kind === "select") && !field.options.length)
     )
@@ -193,6 +217,7 @@ export function registerOmpAsks(pi, url, terminal, sessionId) {
           active.throwIfAborted()
           const { ask_id } = await request("", {
             question: field.question,
+            why: field.why || undefined,
             options: field.options.map(({ id, label }) => ({ id, label })),
             allow_other: field.allowOther,
             blocking: true,
