@@ -262,7 +262,22 @@ export const toolLabel = (event: ChatEvent): ToolLabel => {
         detail: text(input.args),
       }
     default:
-      return { ...base, target: target || name, context: kind === "other" ? name : "", detail: "" }
+      // The live omp call uses its native name; the transcript uses Claude's.
+      if (name === "ask" || name === "AskUserQuestion") {
+        return {
+          ...base,
+          verb: failed ? "Tried to ask" : running ? "Asking" : "Asked",
+          target: "a question",
+          context: "",
+          detail: "",
+        }
+      }
+      return {
+        ...base,
+        target: target || name,
+        context: kind === "other" && target && target !== name ? name : "",
+        detail: "",
+      }
   }
 }
 

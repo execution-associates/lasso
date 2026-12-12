@@ -7,7 +7,7 @@
 // `/api/agent-asks/wait` and `/api/agent-asks/:id/ack` are for
 // `lasso-ask-wait`: the pull beside lasso's own push (ask-delivery.ts).
 // `scripts/lasso-ask` is the same side as a command, for an agent or bot on a
-// harness with no mod (omp, Codex): it names its terminal, posts a form, and
+// harness without Claude's mod: it names its terminal, posts a form, and
 // lasso reads which session that terminal runs.
 // `/api/agent-asks/mine/open` is what the mod's `/asks` pane lists: the asker's
 // open asks with their options, and its bot's when its terminal runs one.
@@ -27,8 +27,8 @@ export interface AgentAskDeps {
   /**
    * The session a terminal runs now (Claude Code's or omp's). A wait by a
    * resumed agent's terminal finds the asks its session filed, and an asker
-   * that names only its terminal (an omp agent, which has no mod to send its
-   * session) is given the session lasso reads there, so its answer is pushed.
+   * that names only its terminal (lasso-ask) is given the session lasso
+   * reads there, so its answer is pushed.
    */
   readonly session?: (address: string) => Promise<string | undefined>
   /** Whether lasso types settled asks into their askers' terminals (ask-delivery.ts). */

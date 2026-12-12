@@ -1,7 +1,7 @@
 // Parking an agent ends its terminal and keeps what is needed to bring it
-// back: where it ran, what it was, and the Claude Code session it ran, whose
-// transcript can be read while it is parked. Resuming is `claude --resume
-// <session>` there (`--continue` for one parked without a session). Seen marks live
+// back: where it ran, what it was, and the session it ran, whose transcript
+// can be read while it is parked. Resume with Claude Code's id or omp's file
+// (`--continue` for one parked without a session). Seen marks live
 // here too: which turn of each terminal the person has looked at.
 import type { Database } from "bun:sqlite"
 import type { Parked, Terminal } from "@lasso/protocol"
@@ -141,9 +141,13 @@ export class ParkedAgents {
     const row = this.db
       .query<Row, { id: number }>("SELECT * FROM parked WHERE id = $id")
       .get({ id })
-    return row?.session && row.transcript
-      ? { id: row.session, path: row.transcript, machine: row.machine }
-      : undefined
+    if (!row?.session || !row.transcript) return undefined
+    return {
+      id: row.session,
+      path: row.transcript,
+      machine: row.machine,
+      ...(view(row).labels["lasso.harness"] === "omp" ? { kind: "omp" } : {}),
+    }
   }
 
   /** Gives a parked agent another title. */
@@ -167,9 +171,11 @@ export class ParkedAgents {
     if (!row) return undefined
     const parked = view(row)
     // Its own session when kept; a message given goes in as the first turn.
-    const argv = ["claude", ...(row.session ? ["--resume", row.session] : ["--continue"])]
+    const omp = parked.labels["lasso.harness"] === "omp"
+    const resume = omp ? row.transcript : row.session
+    const argv = [omp ? "omp" : "claude", ...(resume ? ["--resume", resume] : ["--continue"])]
     if (parked.labels[archiveLabel] === "1") withArchiveNote(argv)
-    if (message) argv.push(message)
+    if (message) argv.push(...(omp ? ["--", message] : [message]))
     const params: Record<string, unknown> = {
       argv,
       cwd: parked.cwd,

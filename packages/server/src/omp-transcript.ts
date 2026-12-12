@@ -8,20 +8,25 @@
 // bookkeeping entries (model and title changes, compaction, custom ones) the
 // chat has no use for.
 
-/** The shell that names an omp process's session file: the one it holds open, else the newest of its folder's bucket written since it started. */
+/** Without the extension, prefer the open file or this tty's own breadcrumb to a shared cwd bucket. */
 export const ompSessionScript = [
   'for f in /proc/"$1"/fd/*; do t=$(readlink "$f" 2>/dev/null) || continue;',
-  ' case "$t" in */.omp/agent/sessions/*.jsonl) printf %s "$t"; exit 0;; esac; done;',
+  // A subagent's file sits a folder deeper (<bucket>/<session>/<Name>.jsonl) and is held
+  // open beside the session's own while it runs: never take it for the session.
+  ' case "$t" in */.omp/agent/sessions/*/*/*) ;; */.omp/agent/sessions/*.jsonl) printf %s "$t"; exit 0;; esac; done;',
   'cwd=$(readlink /proc/"$1"/cwd) || exit 0;',
+  // date and etimes both truncate, so allow one second for a newly written breadcrumb.
+  'start=$(( $(date +%s) - $(ps -o etimes= -p "$1") - 1 ));',
+  'tty=$(readlink /proc/"$1"/fd/0);',
+  'case "$tty" in /dev/pts/[0-9]*) b="$HOME/.omp/agent/terminal-sessions/pts-${tty##*/}";',
+  ' if [ -f "$b" ] && [ "$(stat -c %Y -- "$b")" -ge "$start" ]; then',
+  ' { read -r dir && read -r file; } < "$b";',
+  ' if [ "$dir" = "$cwd" ] && [ -n "$file" ]; then printf %s "$file"; exit 0; fi; fi;; esac;',
   'case "$cwd" in "$HOME") rel="";; "$HOME"/*) rel=${cwd#"$HOME"/};; *) exit 0;; esac;',
   'bucket="-$(printf %s "$rel" | tr "/:" "--")";',
   'cd "$HOME/.omp/agent/sessions/$bucket" 2>/dev/null || exit 0;',
   "f=$(ls -t -- *.jsonl 2>/dev/null | head -n 1);",
   '[ -n "$f" ] || exit 0;',
-  // Started after the process (by its real start, not /proc's entry, which is made on first look).
-  // date and etimes both truncate to whole seconds, so the start they give can be up to a second
-  // late: a file written in the process's first second would otherwise read as older than it.
-  'start=$(( $(date +%s) - $(ps -o etimes= -p "$1") - 1 ));',
   '[ "$(stat -c %Y -- "$f")" -ge "$start" ] && printf %s "$PWD/$f"',
 ].join("")
 
@@ -122,7 +127,14 @@ export function ompToClaude(record: unknown): ReadonlyArray<Json> {
             {
               ...base,
               type: "assistant",
-              message: { role: "assistant", model: str(message.model) ?? "", content },
+              message: {
+                role: "assistant",
+                ...(typeof message.timestamp === "number"
+                  ? { id: `omp:${message.timestamp}` }
+                  : {}),
+                model: str(message.model) ?? "",
+                content,
+              },
             },
           ]
     }

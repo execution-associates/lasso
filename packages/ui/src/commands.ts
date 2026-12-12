@@ -1113,6 +1113,7 @@ export const LoadSdkStream = Command.make(
         busy?: boolean
         error?: string | null
         session?: string | null
+        prompt?: string | null
         meta?: unknown
         efforts?: unknown
       }
@@ -1120,6 +1121,7 @@ export const LoadSdkStream = Command.make(
       const efforts = Schema.decodeUnknownOption(ClaudeEfforts)(body.efforts)
       return AppMessage.LoadedSdkStream({
         session: typeof body.session === "string" ? body.session : null,
+        prompt: typeof body.prompt === "string" ? body.prompt : null,
         meta: meta._tag === "Some" ? meta.value : null,
         efforts: efforts._tag === "Some" ? efforts.value : null,
         address,

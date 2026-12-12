@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { emptyLive, foldSdkEvents, onScreen, revealStep, type SdkLive } from "./sdk.ts"
+import { emptyLive, foldSdkEvents, livePrompt, onScreen, revealStep, type SdkLive } from "./sdk.ts"
 
 const stream = (event: unknown, parent: string | null = null) => ({
   type: "stream_event",
@@ -122,5 +122,55 @@ describe("revealing a live reply", () => {
       { kind: "text", text: "Second" },
     ])
     expect(revealStep(live, [true, false], 100)).toBeGreaterThan(7)
+  })
+
+  it("gives way to a transcript that has the whole message the stream had in part", () => {
+    // omp writes a message whole at its end: the live text is its start, not another copy.
+    const live = liveOf([{ kind: "text", text: "All do" }], { shown: 6, message: "omp:1" })
+    expect(onScreen(live, [{ kind: "text", text: "All done.", message: "omp:1" }])).toEqual([])
+    // Several live blocks, one persisted text: still that message, still the transcript's.
+    const split = liveOf(
+      [
+        { kind: "text", text: "Hi" },
+        { kind: "text", text: "there" },
+      ],
+      { shown: 8, done: true, message: "omp:1" },
+    )
+    expect(onScreen(split, [{ kind: "text", text: "Hi there", message: "omp:1" }])).toEqual([])
+  })
+
+  it("keeps a partial reply the transcript does not have, and another message's words", () => {
+    const live = liveOf([{ kind: "text", text: "Checking" }], { shown: 8 })
+    expect(onScreen(live, [{ kind: "text", text: "All done.", message: "m1" }])).toHaveLength(1)
+    expect(onScreen(live, [{ kind: "text", text: "Checking", message: "m0" }])).toHaveLength(1)
+  })
+})
+
+describe("the prompt a live turn showed first", () => {
+  const live = (more: Partial<SdkLive> = {}) => ({
+    ...emptyLive,
+    busy: true,
+    message: "omp:1",
+    prompt: "Fix  the\nlogin",
+    ...more,
+  })
+
+  it("is shown until the transcript has those words", () => {
+    expect(livePrompt(live(), [])).toBe("Fix  the\nlogin")
+    expect(
+      livePrompt(live(), [{ kind: "user", text: "Fix the login", message: "omp:0" }]),
+    ).toBeUndefined()
+  })
+
+  it("gives way once the message it asked for is read", () => {
+    expect(
+      livePrompt(live({ done: true }), [{ kind: "text", text: "On it.", message: "omp:1" }]),
+    ).toBeUndefined()
+  })
+
+  it("stays for another turn's words, and is absent with none", () => {
+    expect(livePrompt(live(), [{ kind: "user", text: "Something else" }])).toBe("Fix  the\nlogin")
+    expect(livePrompt(live({ prompt: null }), [])).toBeUndefined()
+    expect(livePrompt(live({ prompt: "  \n " }), [])).toBeUndefined()
   })
 })

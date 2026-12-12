@@ -26,7 +26,7 @@ import {
   workLine,
 } from "../domain/turns.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel, type ChatFile, draftOf } from "../model.ts"
+import { type AppModel, type ChatFile, draftOf, isOmpAgent } from "../model.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
 import { agentAsks, type InboxLine, inboxLines, inboxSummary } from "../domain/agentAsks.ts"
 import { type AppRoute, agentRoute, href } from "../routes.ts"
@@ -34,7 +34,7 @@ import { Icon, type IconName } from "../icons.ts"
 import { Plus } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
-import { onScreen } from "../domain/sdk.ts"
+import { livePrompt, onScreen, type ShownBlock, type SdkLive } from "../domain/sdk.ts"
 import {
   effortLevels,
   modelAliases,
@@ -1380,17 +1380,22 @@ const After = (h: Html.H<AppMessage>, id: string, event: ChatEvent, index: numbe
  * docked above the composer, and the composer, which types into the terminal.
  */
 /**
- * An agent's reply as it streams (an SDK agent's, or Claude Code's through
- * lasso's tap): text in as it is written, its
+ * An agent's reply as it streams: text as it is written, its
  * thinking folded under a line, a tool call with its input building up. The
  * transcript takes over once each message is whole.
  */
-const LiveTurn = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
-  const live = model.sdkLive[terminal.address]
-  // A reply cut short (Escape) leaves no end behind: once the turn is over, so is its draft.
-  if (!live || (!live.busy && !live.done && live.error === null)) return false
-  const shown = onScreen(live, chatOf(model, terminal))
-  if (shown.length === 0 && live.error === null) return false
+const LiveTurn = (
+  h: Html.H<AppMessage>,
+  live: SdkLive | undefined,
+  shown: ReadonlyArray<ShownBlock>,
+  /** An omp agent's status can lag its stream's first words: what it drew shows anyway. */
+  early: boolean,
+) => {
+  if (!live || (shown.length === 0 && live.error === null)) return false
+  // A turn that ended without an end event leaves no draft: once herdr-core says
+  // it is over, it stays gone until the transcript takes it. omp's first words
+  // may come before its status does, so its stream is trusted from the start.
+  if (!early && !live.busy && !live.done && live.error === null) return false
   return h.div.class("chat-live flex flex-col gap-2").children(
     shown.map(({ index, block, text }) =>
       block.kind === "text"
@@ -1525,6 +1530,16 @@ export const ChatView = (
   const id = idOf(terminal)
   const transcript = model.world.transcripts[terminal.address]
   const events = chatOf(model, terminal)
+  const live = model.sdkLive[terminal.address]
+  const ompAgent = isOmpAgent(terminal)
+  const liveWords = live && livePrompt(live, events)
+  const reply = LiveTurn(h, live, live ? onScreen(live, events) : [], ompAgent)
+  const liveHere = liveWords !== undefined || reply !== false
+  // An omp agent works before its session exists: its first reply is still to be written.
+  const waiting = ompAgent && terminal.status?.state === "working"
+  // Before its first turn ends: launched, before herdr-core's status says anything, or working.
+  const ompFirst =
+    ompAgent && terminal.live && terminal.turn === 0 && terminal.status?.state !== "error"
   const todos = events.filter((event) => event.kind === "todos").at(-1)?.todos
   const kind = attention(terminal)
   const blocked =
@@ -1544,10 +1559,31 @@ export const ChatView = (
   const landed = files.some((file) => file.state === "landed")
   const sendable = (draft.trim() !== "" || landed) && !blocked && !uploading
   const allDone = todos?.every((todo) => todo.state === "done") ?? false
+  const missing = () =>
+    h.div
+      .class("chat-missing flex flex-col items-start gap-3 py-6")
+      .children(
+        h.p
+          .class("empty text-13 text-muted")
+          .attr("role", "status")
+          .children(`Can't find ${name}'s session — open the terminal.`),
+        terminalAt
+          ? h.a.class(buttonClass()).attr("href", href(terminalAt)).children("Open the terminal")
+          : Button(h, { label: "Open the terminal" }).on(
+              "click",
+              AppMessage.ToggledAgentView({ id, view: "terminal" }),
+            ),
+      )
+  const pendingStatus = waiting ? `Waiting for ${name}'s reply…` : reading
+  const busy =
+    !liveHere &&
+    (transcript === undefined ||
+      (transcript.state === "unknown" && (waiting || ompFirst)) ||
+      (transcript.state === "present" && events.length === 0 && waiting))
   return h.section
     .class("chat-view flex min-h-0 min-w-0 flex-1 flex-col bg-plate")
     .attr("aria-label", `Chat with ${terminal.title}`)
-    .attr("aria-busy", transcript === undefined ? "true" : "false")
+    .attr("aria-busy", busy ? "true" : "false")
     .onMount(
       LastPromptSeen().pipe(
         Mount.map((seen) => AppMessage.SawLastPrompt({ address: terminal.address, seen })),
@@ -1624,39 +1660,35 @@ export const ChatView = (
                         AppMessage.ToggledAgentView({ id, view: "terminal" }),
                       ),
                     )
-                : transcript === undefined
-                  ? ChatSkeleton(h, reading)
-                  : // The read failed or found no session: never claim nothing was said.
-                    transcript.state === "unknown"
-                    ? h.div
-                        .class("chat-missing flex flex-col items-start gap-3 py-6")
-                        .children(
-                          h.p
-                            .class("empty text-13 text-muted")
-                            .attr("role", "status")
-                            .children(`Can't find ${name}'s session — open the terminal.`),
-                          terminalAt
-                            ? h.a
-                                .class(buttonClass())
-                                .attr("href", href(terminalAt))
-                                .children("Open the terminal")
-                            : Button(h, { label: "Open the terminal" }).on(
-                                "click",
-                                AppMessage.ToggledAgentView({ id, view: "terminal" }),
-                              ),
-                        )
-                    : events.length === 0
-                      ? h.p.class("empty text-13 text-muted").children("Nothing said yet.")
-                      : false,
+                : false,
+              // Nothing to show yet, its session not written: its shape while waiting.
+              busy ? ChatSkeleton(h, pendingStatus) : false,
+              // The read failed or found no session: said so once nothing is on its way.
+              transcript?.state === "unknown" && !liveHere && !busy ? missing() : false,
+              // A session with nothing in it says so, unless a reply is under way.
+              transcript?.state === "present" && events.length === 0 && !liveHere && !waiting
+                ? h.p.class("empty text-13 text-muted").children("Nothing said yet.")
+                : false,
               Stream(h, model, terminal, events, Boolean(transcript?.older), transcript?.base ?? 0),
-              LiveTurn(h, model, terminal),
+              liveWords !== undefined
+                ? Prompt(
+                    h,
+                    model,
+                    id,
+                    { kind: "user", text: liveWords },
+                    events.length,
+                    machineOf(terminal.address),
+                  )
+                : false,
+              reply,
               blocked
                 ? h.div.class("chat-card mt-2").children(AgentCard(h, model, terminal, false))
                 : false,
               // What it asked with ask_user, answerable here as in the Inbox. A
-              // mirrored dialog is not repeated: the card above is that dialog.
+              // Claude Code hook's ask mirrors the dialog its status card above
+              // draws; omp has no such card, so its hook's asks are drawn here.
               ...agentAsks(model.world, terminal)
-                .open.filter((ask) => ask.agent?.source !== "hook")
+                .open.filter((ask) => ask.agent?.source !== "hook" || ompAgent)
                 .map((ask) =>
                   h.div
                     .key(`ask-${ask.id}`)

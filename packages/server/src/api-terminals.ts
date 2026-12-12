@@ -252,7 +252,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "read_transcript",
       description:
-        "An agent's Claude Code session as its transcript's records (Claude Code's JSONL, as written, long strings cut), a page at a time after a cursor; empty for the first page. tail=1 reads the newest page at once from the end; before (a page's older) reads back. A new session in the terminal starts again from its first record.",
+        "An agent's session as transcript records (Claude Code or omp, long strings cut), a page at a time after a cursor; empty for the first page. tail=1 reads the newest page at once from the end; before (a page's older) reads back. A new session in the terminal starts again from its first record.",
       method: "GET",
       path: "terminals/:address/transcript",
       input: S.Struct({
@@ -274,7 +274,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         const found = find(address)
         if (!found) throw new ActionError("no such terminal", 404)
         const session = await sessionOf(found)
-        if (!session) throw new ActionError("no Claude Code session runs in that terminal", 409)
+        if (!session) throw new ActionError("no agent session found in that terminal", 409)
         if (before) return deps.transcripts.before(session, before)
         if (tail === "1" || tail === "true") return deps.transcripts.tail(session)
         return deps.transcripts.page(session, after ?? "")
@@ -418,7 +418,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "read_sdk_stream",
       description:
-        "An agent's reply as it streams, partial messages included (text and thinking deltas, tool calls building up), after an offset: an Agent SDK agent's, or a Claude Code agent's that lasso started through its tap. With whether a turn is running and the session it is in. The finished conversation is read_transcript's.",
+        "An agent's reply as it streams, partial messages included (text and thinking deltas, tool calls building up), after an offset: an Agent SDK agent, Claude Code through the tap, or a local omp agent with lasso's extension. With whether a turn is running and the session it is in. The finished conversation is read_transcript's.",
       method: "GET",
       path: "terminals/:address/stream",
       input: S.Struct({ address: S.String, after: optional(S.String) }),
@@ -426,6 +426,13 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         const found = find(address)
         const sdkId = found?.labels["lasso.sdk"]
         const offset = Number(after ?? "0")
+        if (found?.labels["lasso.ompStream"] === "1" && !address.includes("/")) {
+          const read = await deps.transcripts.ompStream(
+            address,
+            Number.isSafeInteger(offset) && offset >= 0 ? offset : 0,
+          )
+          return { ...read, busy: found.status?.state === "working", error: null }
+        }
         if (found && !sdkId && found.labels["lasso.tap"] && deps.tap) {
           // Claude Code in its terminal, through the tap: its session's reply under way.
           const session = await sessionOf(found).catch(() => undefined)

@@ -186,6 +186,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String),
     /** The session it was read from: another one (after /clear) starts the live reply over. */
     session: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    /** What the turn asked, while an omp session's transcript is not written yet. */
+    prompt: Schema.optionalKey(Schema.NullOr(Schema.String)),
     meta: Schema.optionalKey(Schema.NullOr(TapMeta)),
     efforts: Schema.optionalKey(Schema.NullOr(ClaudeEfforts)),
   },

@@ -8,6 +8,7 @@ import { ModPanes } from "./agent/ModPanes.ts"
 import { PaintChrome } from "./shell/chrome.ts"
 import { NowCarousel } from "./shell/Inbox.ts"
 import { SwipeAway } from "./ui/Swipe.ts"
+import { OrbSpin } from "./ui/Orb.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
@@ -17,6 +18,7 @@ import type { Bot, Meeting } from "@lasso/protocol"
 import { App } from "./App.ts"
 import { BotPage, BotPageEvents } from "./bot/Bot.ts"
 import {
+  AnswerAsk,
   AnswerQuestion,
   LoadAppearance,
   LoadAsks,
@@ -29,6 +31,7 @@ import {
   LoadProjects,
   LoadUiState,
   LoadSeen,
+  LoadSdkStream,
   LoadThreads,
   LoadTranscript,
   RenameTerminal,
@@ -55,7 +58,7 @@ import {
   terminal,
   working,
 } from "./domain/fleet.fixtures.ts"
-import type { Fleet } from "./domain/fleet.ts"
+import type { Fleet, Terminal } from "./domain/fleet.ts"
 import type { UsageProvider } from "./domain/world.ts"
 import { AppMessage } from "./messages.ts"
 import {
@@ -955,8 +958,35 @@ describe("deleting a bot", () => {
   )
 })
 
+const openAgentChat = (agent: Terminal, asks?: ReadonlyArray<Ask>) =>
+  Effect.gen(function* () {
+    const s = yield* scene(agentRoute("t1"), [], [], undefined, undefined, asks)
+    const settle = () => {
+      const has = (name: string) => s.pending.some((run) => run.command.name === name)
+      if (has(LoadThreads.name)) s.resolve(LoadThreads, Component.noop)
+      if (has(MarkSeen.name))
+        s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 0 }))
+      if (has(LoadChanges.name)) s.resolve(LoadChanges, Component.noop)
+    }
+    settle()
+    s.subscription('fleet:"live"', AppMessage.ChangedFleet({ fleet: fleetOf(agent) }))
+    settle()
+    s.subscription(
+      '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+      AppMessage.ChangedNarrow({ narrow: true }),
+    )
+    settle()
+    s.expectMount(ModPanes({ address: "t1" }))
+      .expectMount(NearTop())
+      .expectMount(AwayFromLatest({ address: "t1" }))
+      .expectMount(LastPromptSeen())
+      .expectMount(ChatAttach({ machine: "" }))
+    return { s, settle }
+  })
+
 describe("a chat whose session is not read", () => {
   const nothing = Locator.text("Nothing said yet.")
+  const missing = Locator.text("Can't find Login fix's session — open the terminal.")
   const open = (route: ReturnType<typeof agentRoute>) =>
     Effect.gen(function* () {
       const s = yield* scene(route)
@@ -1072,6 +1102,143 @@ describe("a chat whose session is not read", () => {
           .toHaveText(/Fix the login/)
           .expect(Locator.text("Can't find Login fix's session — open the terminal."))
           .toBeAbsent()
+      }),
+  )
+
+  it.effect("an omp agent waiting for its first reply is reading its session, not missing", () =>
+    Effect.gen(function* () {
+      const omp = (
+        status: { state: "working" | "done"; kind: null; msg: string | null } | null,
+        turn = 0,
+      ) =>
+        terminal("t1", {
+          title: "Login fix",
+          program: "omp",
+          status,
+          statusMs: 1,
+          turn,
+          labels: { "lasso.kind": "agent", "lasso.harness": "omp" },
+        })
+      const { s, settle } = yield* openAgentChat(omp(null))
+      // Its session is written at its first reply's end: the read finds none yet.
+      s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+      if (s.pending.some((run) => run.command.name === LoadTranscript.name))
+        s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
+      // Launched, before herdr-core's status says anything: loading, never missing.
+      s.expect(missing).toBeAbsent()
+      s.expect(nothing).toBeAbsent()
+      s.expect(Locator.text("Loading Login fix's session…")).toExist()
+      // Working on its first reply: a wait, not a missing session either.
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(omp({ state: "working", kind: null, msg: null })),
+        }),
+      )
+      settle()
+      s.expect(missing).toBeAbsent()
+      s.expect(Locator.text("Waiting for Login fix's reply…")).toExist()
+      s.expectMount(OrbSpin())
+      // The turn over with no session written: now the chat can say it found none.
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(omp({ state: "done", kind: null, msg: "All green." }, 1)),
+        }),
+      )
+      settle()
+      s.expect(missing).toExist()
+      s.expect(Locator.text("Waiting for Login fix's reply…")).toBeAbsent()
+    }),
+  )
+
+  it.effect(
+    "an omp agent's first turn shows what was asked and its reply before its session is written",
+    () =>
+      Effect.gen(function* () {
+        const { s } = yield* openAgentChat(
+          terminal("t1", {
+            title: "Login fix",
+            program: "omp",
+            labels: { ...lassos, "lasso.harness": "omp", "lasso.ompStream": "1" },
+          }),
+        )
+        // Its stream, its first read: what was asked, and the reply under way, before
+        // any transcript is read at all.
+        s.subscription('sdk-stream:"t1"', AppMessage.TickedSdkStream())
+        const load = s.pending.find((run) => run.command.name === LoadSdkStream.name)!
+        assert.deepStrictEqual(load.command.args, { address: "t1", after: 0 })
+        s.resolve(
+          LoadSdkStream,
+          AppMessage.LoadedSdkStream({
+            address: "t1",
+            from: 0,
+            next: 10,
+            busy: true,
+            error: null,
+            session: "omp-a",
+            prompt: "Fix the login",
+            events: [
+              {
+                type: "stream_event",
+                parent_tool_use_id: null,
+                event: { type: "message_start", message: { id: "omp:1" } },
+              },
+              {
+                type: "stream_event",
+                parent_tool_use_id: null,
+                event: { type: "content_block_start", content_block: { type: "text", text: "" } },
+              },
+              {
+                type: "stream_event",
+                parent_tool_use_id: null,
+                event: {
+                  type: "content_block_delta",
+                  delta: { type: "text_delta", text: "On it" },
+                },
+              },
+            ],
+          }),
+        )
+        for (let step = 0; step < 2; step++)
+          s.subscription('live-reveal:"t1"', AppMessage.TickedLiveReveal({ address: "t1" }))
+        s.expect(Locator.text("Fix the login")).toExist()
+        s.expect(Locator.text("On it")).toExist()
+        s.expect(missing).toBeAbsent()
+        // The session's path is known before its first message is written: an empty page,
+        // and the live turn still stands in for it.
+        s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+        if (s.pending.some((run) => run.command.name === LoadTranscript.name))
+          s.resolve(
+            LoadTranscript,
+            AppMessage.LoadedTranscript({
+              address: "t1",
+              from: "",
+              cursor: "omp-a:1",
+              records: [],
+            }),
+          )
+        s.expect(Locator.text("Fix the login")).toExist()
+        s.expect(Locator.text("On it")).toExist()
+        // Its session written whole at the reply's end: one copy, the transcript's.
+        s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+        s.resolve(
+          LoadTranscript,
+          AppMessage.LoadedTranscript({
+            address: "t1",
+            from: "omp-a:1",
+            cursor: "omp-a:2",
+            records: [
+              { type: "user", message: { content: "Fix the login" } },
+              {
+                type: "assistant",
+                message: { id: "omp:1", content: [{ type: "text", text: "On it now." }] },
+              },
+            ],
+          }),
+        )
+        s.expect(Locator.text("On it now.")).toExist()
+        s.expect(withClass("chat-live")).toBeAbsent()
       }),
   )
 })
@@ -1449,5 +1616,46 @@ describe("an ask in an agent's Chat", () => {
         s.click(Locator.inside(card, button(/^Expand .+ question$/)))
         s.expect(yes).toExist()
       }),
+  )
+
+  it.effect("an omp agent's hook ask is drawn in its Chat and answered there", () =>
+    Effect.gen(function* () {
+      const asked = ask("a1", 0, {
+        bot: "",
+        question: "How often should the digest go out?",
+        options: [
+          { id: "weekly", label: "Weekly" },
+          { id: "daily", label: "Daily" },
+        ],
+        agent: { address: "t1", title: "Login fix", source: "hook" },
+      })
+      const { s } = yield* openAgentChat(
+        terminal("t1", {
+          title: "Login fix",
+          program: "omp",
+          labels: { ...lassos, "lasso.harness": "omp", "lasso.ompStream": "1" },
+        }),
+        [asked],
+      )
+      const card = Locator.attr("data-ask", "a1")
+      s.expect(card).toExist()
+      s.expect(Locator.inside(card, Locator.text("How often should the digest go out?"))).toExist()
+      s.click(Locator.inside(card, button("Weekly"))).expectHas(AnswerAsk)
+      assert.deepStrictEqual(
+        s.pending.find((run) => run.command.name === AnswerAsk.name)?.command.args,
+        { id: "a1", choice: "weekly", other: null },
+      )
+      s.resolve(AnswerAsk, AppMessage.SettledAsk({ ask: { ...asked, state: "answered" } }))
+    }),
+  )
+
+  it.effect("a Claude Code hook ask stays out of its Chat: its session's dialog is the card", () =>
+    Effect.gen(function* () {
+      const { s } = yield* openAgentChat(
+        terminal("t1", { title: "Login fix", program: "claude", labels: lassos }),
+        [ask("a1", 0, { bot: "", agent: { address: "t1", title: "Login fix", source: "hook" } })],
+      )
+      s.expect(Locator.attr("data-ask", "a1")).toBeAbsent()
+    }),
   )
 })
