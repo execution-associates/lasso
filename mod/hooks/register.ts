@@ -67,6 +67,8 @@ let local: string | null = null
 let connectorDownAt = 0
 /** The name the lasso connector answered by, once found. */
 let connectorName: string | null = null
+/** When a server named `lasso` last turned out not to be the connector. */
+let notLassoAt = 0
 /** When the subagent types were last read through the connector; 0 when never. */
 let relayReadAt = 0
 /** The asks this session's hooks filed through the connector that may still be open. */
@@ -459,17 +461,25 @@ const here = ($: EngineInterface): Door => ({
  * server named `lasso` too, so that name counts only once it answers as lasso.
  */
 async function findConnector($: EngineInterface): Promise<string | null> {
-  for (const name of connectorName ? [connectorName] : CONNECTORS) {
+  const names = connectorName
+    ? [connectorName, ...CONNECTORS.filter((one) => one !== connectorName)]
+    : CONNECTORS
+  for (const name of names) {
     const found = await $.mcp.connect(name).catch(() => null)
     if (!found?.isConnected) continue
     if (name !== CONNECTOR && name !== connectorName) {
+      // The mod's own server is asked once a minute at most.
+      if (Date.now() - notLassoAt < 60_000) continue
       const got = await $.mcp.call(found.server, "list_subagents", {}).catch(() => null)
-      if (!got || got.isError || !Array.isArray(resultJson(got)?.subagents)) continue
+      if (!got || got.isError || !Array.isArray(resultJson(got)?.subagents)) {
+        notLassoAt = Date.now()
+        continue
+      }
     }
     connectorName = found.server
     return connectorName
   }
-  connectorName = null
+  // The name it last answered by stays: a call made meanwhile goes there, not elsewhere.
   return null
 }
 
@@ -1129,6 +1139,7 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
   chat = false
   connectorDownAt = 0
   connectorName = null
+  notLassoAt = 0
   local = await localLasso($).catch(() => null)
   relayReadAt = 0
   await refreshWorkers($).catch(() => undefined)

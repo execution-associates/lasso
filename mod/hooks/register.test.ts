@@ -888,19 +888,24 @@ describe("subagent types with no lasso on this machine", () => {
     expect(w.types.map((one) => one.name)).toEqual(["astra"])
   })
 
-  test("a cloud session calls the connector lasso: the types, a subagent's model and an ask all go by that name", async ($, on) => {
-    const w = world(on, {
-      lasso: false,
-      connector: true,
-      connectorAs: "lasso",
-      subagents: [ASTRA],
-    })
+  test("a cloud session calls the connector lasso: the types and an ask go by that name, and still do when it does not answer for a moment", async ($, on) => {
+    const o = { lasso: false, connector: true, connectorAs: "lasso", subagents: [ASTRA] }
+    const w = world(on, o)
     await start($)
     await settle()
     expect(w.types.map((one) => one.name)).toEqual(["astra"])
     expect((await ask($)).result).toBe("from the terminal")
     await settle()
     expect(w.called.find((one) => one.tool === "ask_user")?.server).toBe("lasso")
+    // A prompt is filed, the connector drops out while a dialog looks for it, and the
+    // next turn withdraws the prompt's ask: by the name it answered by, not another.
+    await check($)
+    await settle()
+    o.connector = false
+    await ask($)
+    await nextTurn($)
+    await settle()
+    expect(w.called.at(-1)).toMatchObject({ server: "lasso", tool: "withdraw_ask" })
     expect(new Set(w.called.map((one) => one.server))).toEqual(new Set(["lasso"]))
   })
 
@@ -910,6 +915,7 @@ describe("subagent types with no lasso on this machine", () => {
     await settle()
     expect((await ask($)).result).toBe("from the terminal")
     expect(w.types).toEqual([])
-    expect(w.called.map((one) => one.tool)).toEqual(["list_subagents", "list_subagents"])
+    // Asked once, not again at the dialog.
+    expect(w.called.map((one) => one.tool)).toEqual(["list_subagents"])
   })
 })
