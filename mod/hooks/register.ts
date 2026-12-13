@@ -29,6 +29,7 @@ import type { EngineInterface, Register } from "claude-code"
 import {
   ASK_TOOLS,
   CONNECTOR,
+  CONNECTORS,
   answerText,
   askId,
   askNext,
@@ -64,6 +65,10 @@ const LOOPBACK = "http://127.0.0.1:8390"
 let local: string | null = null
 /** When the connector last did not answer; it is not tried again for a while. */
 let connectorDownAt = 0
+/** The name the lasso connector answered by, once found. */
+let connectorName: string | null = null
+/** When a server named `lasso` last turned out not to be the connector. */
+let notLassoAt = 0
 /** When the subagent types were last read through the connector; 0 when never. */
 let relayReadAt = 0
 /** The asks this session's hooks filed through the connector that may still be open. */
@@ -450,6 +455,34 @@ const here = ($: EngineInterface): Door => ({
   },
 })
 
+/**
+ * The person's lasso connector as this session has it, or null: `claude.ai
+ * lasso` in Claude Code, `lasso` in a cloud session. The mod's own tools are a
+ * server named `lasso` too, so that name counts only once it answers as lasso.
+ */
+async function findConnector($: EngineInterface): Promise<string | null> {
+  const names = connectorName
+    ? [connectorName, ...CONNECTORS.filter((one) => one !== connectorName)]
+    : CONNECTORS
+  for (const name of names) {
+    const found = await $.mcp.connect(name).catch(() => null)
+    if (!found?.isConnected) continue
+    if (name !== CONNECTOR && name !== connectorName) {
+      // The mod's own server is asked once a minute at most.
+      if (Date.now() - notLassoAt < 60_000) continue
+      const got = await $.mcp.call(found.server, "list_subagents", {}).catch(() => null)
+      if (!got || got.isError || !Array.isArray(resultJson(got)?.subagents)) {
+        notLassoAt = Date.now()
+        continue
+      }
+    }
+    connectorName = found.server
+    return connectorName
+  }
+  // The name it last answered by stays: a call made meanwhile goes there, not elsewhere.
+  return null
+}
+
 /** One call of the connector's, as this session; its JSON. Throws on a refusal. */
 async function connectorCall(
   $: EngineInterface,
@@ -457,7 +490,7 @@ async function connectorCall(
   args: Record<string, unknown>,
 ): Promise<any> {
   const session = { id: await $.session.id(), title: await ownTitle($) }
-  const got = await $.mcp.call(CONNECTOR, tool, { ...args, session })
+  const got = await $.mcp.call(connectorName ?? CONNECTOR, tool, { ...args, session })
   const json = resultJson(got)
   if (got.isError || json === null) {
     const said = got.content.find((one) => typeof one.text === "string")?.text
@@ -506,8 +539,7 @@ async function door($: EngineInterface): Promise<Door | null> {
   if (local) return here($)
   if (await ownTerminal($)) return null
   if (Date.now() - connectorDownAt < 300_000) return null
-  const found = await $.mcp.connect(CONNECTOR).catch(() => null)
-  if (found?.isConnected) return connector($)
+  if (await findConnector($)) return connector($)
   connectorDownAt = Date.now()
   return null
 }
@@ -604,8 +636,10 @@ async function onAskUserQuestion($: EngineInterface, e: any, next: any) {
  * and its own withdrawal would file the next.
  */
 const OWN_CALLS = new Set(
-  ["ask_user", "get_ask", "withdraw_ask"].map(
-    (name) => `mcp__${CONNECTOR.replace(/[^A-Za-z0-9_-]/g, "_")}__${name}`,
+  CONNECTORS.flatMap((server) =>
+    ["ask_user", "get_ask", "withdraw_ask"].map(
+      (name) => `mcp__${server.replace(/[^A-Za-z0-9_-]/g, "_")}__${name}`,
+    ),
   ),
 )
 
@@ -639,7 +673,7 @@ const threads: Threads = new Map()
 /** The gateway through the connector, as this session: its tools' JSON. */
 const relayed = ($: EngineInterface) =>
   throughConnector(async (tool, args) => {
-    const got = await $.mcp.call(CONNECTOR, tool, args)
+    const got = await $.mcp.call(connectorName ?? CONNECTOR, tool, args)
     const json = resultJson(got)
     if (got.isError || json === null) throw new Error("lasso refused")
     return json
@@ -656,8 +690,7 @@ async function refreshWorkers($: EngineInterface) {
   const gateway = gatewayHere()
   if (!gateway) {
     if (Date.now() - relayReadAt < 60_000) return
-    const found = await $.mcp.connect(CONNECTOR).catch(() => null)
-    if (!found?.isConnected) return
+    if (!(await findConnector($))) return
     relayReadAt = Date.now()
   }
   refreshing ??= workers
@@ -1105,6 +1138,8 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
   title = ""
   chat = false
   connectorDownAt = 0
+  connectorName = null
+  notLassoAt = 0
   local = await localLasso($).catch(() => null)
   relayReadAt = 0
   await refreshWorkers($).catch(() => undefined)

@@ -21,6 +21,8 @@
 
 /** The person's lasso connector, as /mcp lists it. */
 export const CONNECTOR = "claude.ai lasso"
+/** The names the person's lasso connector goes by: Claude Code's own, and a cloud session's. */
+export const CONNECTORS = [CONNECTOR, "lasso"]
 
 /** What a card calls a session outside lasso's terminals: its folder, and its machine when known. */
 export function sessionTitle(cwd: string, host: string): string {
