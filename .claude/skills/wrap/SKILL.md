@@ -1,6 +1,6 @@
 ---
 name: wrap
-description: 'Wrap up a finished feature in a lasso checkout: take the wrap lock, merge main into the branch, bump the version, review the diff with fresh context, verify, merge to main, tag, wait for the GitHub Release, deploy it on this host, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
+description: 'Wrap up a finished feature in a lasso checkout: take the wrap lock, merge main into the branch, bump the version, review the diff with fresh context, verify, merge to main, tag, wait for the GitHub Release, deploy it on this host, publish the mod, then close this agent. Use when the user says "wrap", "/wrap", "wrap it up", "ship it", or asks to land or release a finished lasso feature from inside a lasso agent.'
 ---
 
 # wrap: land a finished feature, release it, deploy it, close out
@@ -81,15 +81,13 @@ Then confirm as above.
 
 ## 6b. Publish the mod
 
-Sessions run the mod Claude Code syncs from the plugin marketplace, never `mod/` in this repo, so a mod change reaches no session until it is published. Compare `mod/` with the published copy:
+Sessions run the mod Claude Code syncs from the plugin marketplace, never `mod/` in this repo, so a change to `mod/` reaches no session until it is published. After the deploy (a new mod may call routes only the new server has), from this checkout:
 
 ```bash
-D=${MARKETPLACE_DIR:-$HOME/projects/claude-plugins}
-git -C "$D" pull --ff-only --quiet
-diff -rq -x plugin.json mod "$D/plugins/lasso"
+scripts/publish-mod.sh            # --minor when this release is minor or major
 ```
 
-When anything differs, `scripts/publish-mod.sh` (`--minor` for a new feature, a patch otherwise). Report the mod version it printed along with the release.
+It runs the mod's tests, says `nothing changed` and publishes nothing when `mod/` matches the published copy, and otherwise pushes the next mod version to the marketplace. Report the mod version it printed with the release.
 
 ## 7. Release the lock and close
 
