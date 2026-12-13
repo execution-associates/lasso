@@ -314,6 +314,8 @@ export type BotEnvEntry = typeof BotEnvEntry.Type
  * is `(set)`, since it may be a credential.
  */
 export const BotMcpServer = Schema.Struct({
+  gateway: Schema.optionalKey(Schema.Boolean),
+  tools: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
   name: Schema.String,
   kind: Schema.Literals(["stdio", "http", "sse", "other"]),
   command: Schema.NullOr(Schema.String),
@@ -599,3 +601,5 @@ export const Meeting = Schema.Struct({
   description: Schema.NullOr(Schema.String),
 })
 export type Meeting = typeof Meeting.Type
+
+export * from "./gateway.ts"
