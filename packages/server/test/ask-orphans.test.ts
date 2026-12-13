@@ -68,6 +68,23 @@ test("a resumed agent keeps its ask: its session runs in a new terminal", async 
   expect(s.state(id)).toBe(true)
 })
 
+test("only asks carried into a live omp import survive the original terminal", async () => {
+  const { asks, file, state } = setup()
+  const kept = file("t7", "source")
+  const missing = file("t7", "source")
+  const orphans = new AskOrphans({
+    asks,
+    terminals: () => [terminal("t8")],
+    session: async () => ({
+      id: "omp",
+      imported: { session: "source", asks: new Set([kept]) },
+    }),
+    graceMs: 0,
+  })
+  expect(await orphans.pass()).toEqual([missing])
+  expect(state(kept)).toBe(true)
+})
+
 test("a terminal back within the grace is not judged", async () => {
   const s = setup()
   const id = s.file("t190")

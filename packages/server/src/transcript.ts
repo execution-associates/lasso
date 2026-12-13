@@ -16,7 +16,14 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { type DialogQuestion, mainTurnEnded } from "@lasso/protocol"
-import { ompSessionId, ompSessionPath, ompSessionScript, ompToClaude } from "./omp-transcript.ts"
+import {
+  importedAsks,
+  ompImportScript,
+  ompSessionId,
+  ompSessionPath,
+  ompSessionScript,
+  ompToClaude,
+} from "./omp-transcript.ts"
 import { readOmp } from "./omp-live.ts"
 
 export type Call = <T>(method: string, params: Record<string, unknown>) => Promise<T>
@@ -365,7 +372,17 @@ export class Transcripts {
     return session
   }
 
-  private async find(address: string): Promise<Session | undefined> {
+  /** Never send on a cached, inferred or borrowed (pre-fork) transcript. */
+  async askSession(address: string) {
+    const session = await this.find(address, true)
+    if (!session || session.kind !== "omp") return session
+    const prefix = await this.exec(session.machine, ["awk", ompImportScript, session.path]).catch(
+      () => "",
+    )
+    return { ...session, imported: importedAsks(prefix) }
+  }
+
+  private async find(address: string, bound = false): Promise<Session | undefined> {
     const got = await this.call<Record<string, unknown>>("terminal.get", { terminal: address })
     const record = (got.terminal ?? got) as {
       cwd?: string
@@ -415,7 +432,16 @@ export class Transcripts {
           if (path) return { id: ompSessionId(path), path, machine, kind: "omp", ompPid: omp }
         }
         const path = ompSessionPath(
-          (await this.exec(machine, ["sh", "-c", ompSessionScript, "sh", String(omp)])).trim(),
+          (
+            await this.exec(machine, [
+              "sh",
+              "-c",
+              ompSessionScript,
+              "sh",
+              String(omp),
+              bound ? "bound" : "",
+            ])
+          ).trim(),
         )
         return path ? { id: ompSessionId(path), path, machine, kind: "omp" } : undefined
       }
@@ -441,6 +467,7 @@ export class Transcripts {
           // `--resume <old> --fork-session` names a new session whose file is
           // written only with its first new message. Until then the history it
           // carries is the session it resumed, so that one is read.
+          if (bound) return { id, path, machine }
           const resumed = await this.resumedFrom(machine, pid, path)
           if (resumed) {
             const old = this.claudePath(
@@ -465,7 +492,7 @@ export class Transcripts {
     // moment after it starts, and the folder's newest transcript is then
     // another session's (a one-shot `claude -p` run there, say), so one older
     // than the process is not its.
-    if (record.foreground?.name !== "claude") return undefined
+    if (bound || record.foreground?.name !== "claude") return undefined
     const folder = record.foreground.cwd ?? record.cwd
     if (!folder) return undefined
     const dir = this.claudePath(machine, "projects", projectSlug(folder))

@@ -406,6 +406,10 @@ test("the shell names a process's session: its open file, else its folder's newe
     const named = run.stdout.toString().trim()
     expect(named).toBe(file)
     expect(ompSessionPath(named)).toBe(file)
+    const bound = Bun.spawnSync(["sh", "-c", ompSessionScript, "sh", String(proc.pid), "bound"], {
+      env: { ...process.env, HOME: home },
+    })
+    expect(bound.stdout.toString()).toBe("")
     expect(ompSessionPath("/etc/passwd")).toBeUndefined()
     // A file from before the process (an earlier session in that folder) is not its session.
     const before = new Date(Date.now() - 60_000)
@@ -439,6 +443,47 @@ test("a subagent's file held open before the session's own is passed over for th
   } finally {
     proc.kill()
   }
+})
+
+test("ask routing reads the live omp import, not chat's cached session or mentions after import", async () => {
+  const home = await mkdtemp(join(tmpdir(), "lasso-import-"))
+  const bucket = join(home, ".omp", "agent", "sessions", "-proj")
+  await mkdir(bucket, { recursive: true })
+  let path = join(bucket, "old.jsonl")
+  const call = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+    if (method === "terminal.get") return { foreground: { pid: 42, name: "omp" } } as T
+    const argv = params.argv as string[]
+    const stdout = argv[0] === "awk" ? Bun.spawnSync(argv).stdout : Buffer.from(path)
+    return { code: 0, stdout: stdout.toString("base64") } as T
+  }
+  const transcripts = new Transcripts(call, () => home)
+  expect((await transcripts.session("t7"))?.id).toBe("old")
+  path = join(bucket, "new.jsonl")
+  const message = (role: string, text: string) => ({
+    type: "message",
+    id: "claude-example-tool-1",
+    message: { role, content: [{ type: "text", text }] },
+  })
+  const marker = {
+    type: "custom",
+    customType: "foreign_session_import",
+    data: { source: "claude", sourceId: "original" },
+  }
+  const records = [
+    message("user", "aask_mention"),
+    message("toolResult", '{"ask_id":"aask_real-1"}'),
+    marker,
+    message("toolResult", "aask_later"),
+  ]
+  const save = () => writeFile(path, records.map((one) => JSON.stringify(one)).join("\n") + "\n")
+  await save()
+  expect(await transcripts.askSession("t7")).toMatchObject({
+    id: "new",
+    imported: { session: "original", asks: new Set(["aask_real-1"]) },
+  })
+  marker.data.source = "other"
+  await save()
+  expect(await transcripts.askSession("t7")).toMatchObject({ id: "new", imported: undefined })
 })
 
 test("a terminal running omp under its shell is read as an omp session, page by page as Claude Code records", async () => {

@@ -10,7 +10,7 @@ import {
   serveAgentAsks,
   type AgentAskDeps,
 } from "../src/agent-asks-http.ts"
-import { AskDelivery, fleetMark } from "../src/ask-delivery.ts"
+import { AskDelivery, type AskSession, fleetMark } from "../src/ask-delivery.ts"
 import { HcError } from "../src/hc.ts"
 import { openStore } from "../src/store.ts"
 
@@ -41,7 +41,7 @@ const setup = (db = openStore(":memory:")) => {
   const asks = new AgentAsks(db, { now: () => now.ms, undoMs: 60_000, ackMs: 20_000 })
   const world = {
     terminals: [terminal("t7")] as Terminal[],
-    sessions: { t7: { id: SESSION } } as Record<string, { id: string; kind?: string } | undefined>,
+    sessions: { t7: { id: SESSION } } as Record<string, AskSession | undefined>,
     sent: [] as Array<{ address: string; text: string }>,
     fail: undefined as Error | undefined,
     active: true,
@@ -362,6 +362,92 @@ test("c: delivery follows the session: a resumed agent's new terminal, an agent 
   await Bun.sleep(10)
   await pusher.pass()
   expect(world.sent).toEqual([{ address: "t9", text: `${PUSH_PREFIX} ${id} answered yes Yes` }])
+})
+
+test("a cancelled session's outstanding answer follows its omp import once, even after restart", async () => {
+  const { asks, ask, world, delivery } = setup()
+  const id = ask()
+  const read = ask()
+  const pusher = delivery()
+  world.terminals = [terminal("t7", { program: "bash" })]
+  world.sessions = {}
+  pusher.fleetChanged(world.terminals)
+  asks.answer(id, { choice: "yes" })
+  asks.answer(read, { choice: "no" })
+  await pusher.pass()
+  expect(world.sent).toEqual([])
+  asks.statusOf(agent, read)
+  world.terminals = [terminal("t7", { program: "omp" })]
+  world.sessions.t7 = { id: OTHER, imported: { session: SESSION, asks: new Set([id, read]) } }
+  pusher.fleetChanged(world.terminals)
+  await Promise.all([pusher.pass(), delivery().pass()])
+  await delivery().pass()
+  expect(world.sent).toEqual([{ address: "t7", text: `${PUSH_PREFIX} ${id} answered yes Yes` }])
+  expect(asks.deliveryOf(read)?.via).toBe("read")
+})
+
+test("neither a reused terminal, a mismatched snapshot nor competing imports own the answer", async () => {
+  const { asks, ask, world, delivery } = setup()
+  const id = ask()
+  asks.answer(id, { choice: "yes" })
+  world.terminals = [terminal("t7", { program: "omp" })]
+  world.sessions.t7 = { id: OTHER, imported: { session: OTHER, asks: new Set([id]) } }
+  expect(await asks.waitUndelivered({ terminal: "t7", session: OTHER }, 0)).toEqual([])
+  await delivery().pass()
+  world.sessions.t7 = { id: OTHER, imported: { session: SESSION, asks: new Set() } }
+  await delivery().pass()
+  const imported = { session: SESSION, asks: new Set([id]) }
+  world.sessions.t7 = { id: OTHER, imported }
+  world.sessions.t8 = { id: "another-import", imported }
+  world.terminals.push(terminal("t8", { program: "omp" }))
+  await delivery().pass()
+  expect(world.sent).toEqual([])
+  world.terminals.push(terminal("t9"))
+  world.sessions.t9 = { id: SESSION }
+  await delivery().pass()
+  expect(world.sent).toEqual([{ address: "t9", text: `${PUSH_PREFIX} ${id} answered yes Yes` }])
+})
+
+test("an import replaced while checking the fleet is not sent the answer", async () => {
+  const { asks, ask, world, delivery } = setup()
+  const id = ask()
+  asks.answer(id, { choice: "yes" })
+  world.terminals = [terminal("t7", { program: "omp" }), terminal("t8")]
+  world.sessions.t7 = { id: OTHER, imported: { session: SESSION, asks: new Set([id]) } }
+  const pusher = new AskDelivery({
+    asks,
+    terminals: () => world.terminals,
+    session: async (address) => {
+      if (address === "t8") world.sessions.t7 = { id: "unrelated" }
+      return world.sessions[address]
+    },
+    send: async (address, text) => world.sent.push({ address, text }),
+  })
+  await pusher.pass()
+  expect(world.sent).toEqual([])
+  expect(asks.deliveryOf(id)).toBeNull()
+  world.sessions.t8 = { id: OTHER, imported: { session: SESSION, asks: new Set([id]) } }
+  await delivery().pass()
+  expect(world.sent).toEqual([{ address: "t8", text: `${PUSH_PREFIX} ${id} answered yes Yes` }])
+})
+
+test("an unbound connector stays pull-only even with a live agent in the fleet", async () => {
+  const { asks, world, delivery } = setup()
+  const [tool] = agentAskTools(
+    {
+      asks,
+      terminals: () => world.terminals,
+      session: async () => SESSION,
+      pushes: () => true,
+    },
+    () => ({ address: "", title: "claude.ai" }),
+  )
+  const result = JSON.parse((await tool!.run({ question: "Which?" })) as string)
+  expect(result.delivery).toBe("pull")
+  expect(result.answer).toContain("get_ask")
+  asks.answer(result.ask_id, { other: "yes" })
+  await delivery().pass()
+  expect(world.sent).toEqual([])
 })
 
 test("c: the resumed agent reads and waits for the asks its session filed, from its new terminal", async () => {

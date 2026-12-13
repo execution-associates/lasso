@@ -953,14 +953,14 @@ export class AgentAsks {
       this.sweep()
       const now = this.now()
       const asks = this.db
-        .query<Row, [string, string, number]>(
+        .query<Row, [string, string, string, number]>(
           `SELECT * FROM agent_asks
-           WHERE (terminal = ? OR (session IS NOT NULL AND session = ?))
+           WHERE ((terminal = ? AND (session IS NULL OR session = '' OR ? = '')) OR session = NULLIF(?, ''))
              AND settle_seq IS NOT NULL AND delivered_ms IS NULL AND state <> 'withdrawn'
              AND (held_until_ms IS NULL OR held_until_ms <= ?)
            ORDER BY settle_seq`,
         )
-        .all(who.terminal, who.session ?? "", now)
+        .all(who.terminal, who.session ?? "", who.session ?? "", now)
         .filter((row) => this.settled(row))
         .map((row) => this.status(row))
         .filter((one) => this.hold(one.ask_id, this.ackMs))

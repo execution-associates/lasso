@@ -22,6 +22,8 @@ export const ompSessionScript = [
   ' if [ -f "$b" ] && [ "$(stat -c %Y -- "$b")" -ge "$start" ]; then',
   ' { read -r dir && read -r file; } < "$b";',
   ' if [ "$dir" = "$cwd" ] && [ -n "$file" ]; then printf %s "$file"; exit 0; fi; fi;; esac;',
+  // The newest file in a shared folder is a display hint, never a delivery address.
+  '[ "$2" = "bound" ] && exit 0;',
   'case "$cwd" in "$HOME") rel="";; "$HOME"/*) rel=${cwd#"$HOME"/};; *) exit 0;; esac;',
   'bucket="-$(printf %s "$rel" | tr "/:" "--")";',
   'cd "$HOME/.omp/agent/sessions/$bucket" 2>/dev/null || exit 0;',
@@ -29,6 +31,42 @@ export const ompSessionScript = [
   '[ -n "$f" ] || exit 0;',
   '[ "$(stat -c %Y -- "$f")" -ge "$start" ] && printf %s "$PWD/$f"',
 ].join("")
+
+// Read only the imported prefix, on the machine holding the transcript. Keep
+// ask ids from Claude tool results, not prompts or later references to an ask.
+// A snapshot made before the question was filed does not inherit it.
+export const ompImportScript = String.raw`
+  /^\{"type":"custom","customType":"session_activation"/ { exit }
+  /^\{"type":"custom","customType":"foreign_session_import"/ { print; exit }
+  /^\{"type":"message","id":"claude-/ && /"role":"toolResult"/ {
+    while (match($0, /aask_[a-zA-Z0-9_-]+/)) {
+      print substr($0, RSTART, RLENGTH)
+      $0 = substr($0, RSTART + RLENGTH)
+    }
+  }
+`
+
+export function importedAsks(output: string) {
+  const lines = output.trimEnd().split("\n")
+  const marker = lines.pop()
+  if (!marker?.startsWith("{") || !lines.length) return undefined
+  try {
+    const record = JSON.parse(marker)
+    const data = record?.data
+    if (
+      record.type === "custom" &&
+      record.customType === "foreign_session_import" &&
+      data?.source === "claude" &&
+      typeof data.sourceId === "string" &&
+      data.sourceId !== ""
+    ) {
+      return { session: data.sourceId as string, asks: new Set(lines) }
+    }
+  } catch {
+    // Import still being written.
+  }
+  return undefined
+}
 
 /** A path the script may name: an omp session file, nothing else. */
 export const ompSessionPath = (path: string): string | undefined =>
