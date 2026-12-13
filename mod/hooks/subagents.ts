@@ -75,14 +75,73 @@ const unavailable = () => ({
 /** How a Messages request reaches the gateway: `path` is what follows `/llm`. */
 type Send<R> = (path: string, headers: Record<string, string>, body: string) => Promise<R>
 
+type Message = { role: string; content: unknown }
+/**
+ * The conversations the engine continues by reference, by their last reply's
+ * id: each one's messages, and the system prompt and tools it began with (a
+ * continued request names neither).
+ */
+export type Threads = Map<string, { messages: Message[]; system?: unknown; tools?: unknown }>
+
+/** The reply a Messages stream carried, as the message the engine keeps of it; null when it did not finish. */
+export function streamedReply(text: string): { id: string; message: Message } | null {
+  let id = ""
+  let done = false
+  const blocks: Array<Record<string, any>> = []
+  const partial: string[] = []
+  for (const line of text.split("\n")) {
+    if (!line.startsWith("data:")) continue
+    let event
+    try {
+      event = JSON.parse(line.slice(5))
+    } catch {
+      continue
+    }
+    if (event.type === "message_start") id = String(event.message?.id ?? "")
+    else if (event.type === "content_block_start") {
+      blocks[event.index] = { ...event.content_block }
+      partial[event.index] = ""
+    } else if (event.type === "content_block_delta") {
+      const block = blocks[event.index]
+      const delta = event.delta ?? {}
+      if (!block) continue
+      if (delta.type === "text_delta") block.text = (block.text ?? "") + delta.text
+      else if (delta.type === "thinking_delta")
+        block.thinking = (block.thinking ?? "") + delta.thinking
+      else if (delta.type === "signature_delta") block.signature = delta.signature
+      else if (delta.type === "input_json_delta") partial[event.index] += delta.partial_json
+    } else if (event.type === "content_block_stop") {
+      const block = blocks[event.index]
+      if (block?.type === "tool_use" && partial[event.index]) {
+        try {
+          block.input = JSON.parse(partial[event.index]!)
+        } catch {
+          return null
+        }
+      }
+    } else if (event.type === "message_stop") done = true
+    else if (event.type === "error") return null
+  }
+  const content = blocks.filter(Boolean)
+  return id && done && content.length ? { id, message: { role: "assistant", content } } : null
+}
+
 /**
  * The gateway through lasso's connector, for a session with no lasso on its
  * machine: `call` is one call of the connector's tool, answering its JSON.
  * `get` reads what `refresh` reads over HTTP, and `send` is a Messages request,
  * asked after in short calls until lasso has the answer, which comes whole.
+ *
+ * The engine continues a conversation by reference (`thread`), sending only what
+ * is new, and the gateway keeps none. Over HTTP the gateway refuses and the
+ * engine sends the whole again; a refusal a hook hands the engine ends the
+ * subagent instead. So the whole is kept here, in `threads`, and a continued
+ * request leaves with it: its messages after the ones before, under the system
+ * prompt and tools the conversation began with.
  */
 export function throughConnector(
   call: (tool: string, args: Record<string, unknown>) => Promise<any>,
+  threads: Threads = new Map(),
 ) {
   async function relay(path: string, body?: string, handOff = false) {
     let got = await call("model_gateway", {
@@ -113,7 +172,41 @@ export function throughConnector(
       return { status: got.status, text: got.text }
     },
     async send(path: string, headers: Record<string, string>, body: string) {
-      return { value: await relay(path, body, headers["x-lasso-can-hand-off"] === "1") }
+      const handOff = headers["x-lasso-can-hand-off"] === "1"
+      let whole: { messages: Message[]; system?: unknown; tools?: unknown } | undefined
+      let sent = body
+      try {
+        const request = JSON.parse(body)
+        const thread = request.thread
+        if (thread?.type === "continue") {
+          const before = threads.get(thread.previous_message_id)
+          if (before) {
+            request.messages = [...before.messages, ...(request.messages ?? [])]
+            request.tools ??= before.tools
+            // A continued request's system prompt is its first block alone.
+            const blocks = (system: unknown) => (Array.isArray(system) ? system.length : 0)
+            if (blocks(request.system) < blocks(before.system)) request.system = before.system
+            request.thread = { type: "create" }
+            sent = JSON.stringify(request)
+          }
+        }
+        if (request.thread?.type === "create" && Array.isArray(request.messages)) {
+          whole = { messages: request.messages, system: request.system, tools: request.tools }
+        }
+      } catch {}
+      const value = await relay(path, sent, handOff)
+      if (whole && value.status === 200 && /^\/v1\/messages(\?|$)/.test(path)) {
+        const reply = streamedReply(value.text)
+        if (reply) {
+          threads.set(reply.id, { ...whole, messages: [...whole.messages, reply.message] })
+          // The newest few: a subagent continues from its last reply only.
+          for (const old of threads.keys()) {
+            if (threads.size <= 24) break
+            threads.delete(old)
+          }
+        }
+      }
+      return { value }
     },
   }
 }

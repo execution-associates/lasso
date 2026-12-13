@@ -48,7 +48,7 @@ import {
   withAsksNote,
 } from "./asks"
 import { draftBridge } from "./draft"
-import { routeModel, subagents, throughConnector } from "./subagents"
+import { routeModel, subagents, type Threads, throughConnector } from "./subagents"
 
 const workers = subagents()
 const gatewayHere = () =>
@@ -634,6 +634,8 @@ async function onToolCheck($: EngineInterface, e: any, next: any) {
   return verdict
 }
 
+/** The conversations a subagent's model continues by reference, kept whole. */
+const threads: Threads = new Map()
 /** The gateway through the connector, as this session: its tools' JSON. */
 const relayed = ($: EngineInterface) =>
   throughConnector(async (tool, args) => {
@@ -641,7 +643,7 @@ const relayed = ($: EngineInterface) =>
     const json = resultJson(got)
     if (got.isError || json === null) throw new Error("lasso refused")
     return json
-  })
+  }, threads)
 
 let refreshing: Promise<void> | undefined
 /**
