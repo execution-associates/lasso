@@ -42,6 +42,10 @@ function world(
     /** What the terminal's own dialog answers, once the person has. */
     dialog?: Promise<unknown>
     verdict?: string
+    /** The one name the connector answers by (a cloud session calls it `lasso`); any when absent. */
+    connectorAs?: string
+    /** Whether the mod's own tools are a server named `lasso`, which is no connector. */
+    ownServer?: boolean
     /** The subagent types lasso has, as its connector lists them. */
     subagents?: unknown[]
     /** How long the connector takes to file an ask. */
@@ -207,13 +211,18 @@ function world(
   on("mcp.connect", async (_$: any, e: any) => {
     connects.push(e.server)
     return {
-      value: o.connector
-        ? { isConnected: true, server: e.server }
-        : { isConnected: false, reason: "unknown", message: "no such server" },
+      value:
+        (o.connector && (!o.connectorAs || e.server === o.connectorAs)) ||
+        (o.ownServer && e.server === "lasso")
+          ? { isConnected: true, server: e.server }
+          : { isConnected: false, reason: "unknown", message: "no such server" },
     }
   })
   on("mcp.call", async (_$: any, e: any) => {
     called.push({ server: e.server, tool: e.tool, args: e.args })
+    if (o.ownServer && e.server === "lasso") {
+      return { value: { content: [{ type: "text", text: "no such tool" }], isError: true } }
+    }
     const text = (value: unknown) => ({
       value: { content: [{ type: "text", text: JSON.stringify(value) }], isError: false },
     })
@@ -446,7 +455,7 @@ describe("AskUserQuestion, through the person's lasso connector", () => {
     expect((await ask($)).result).toBe("from the terminal")
     expect((await ask($)).result).toBe("from the terminal")
     // The session's start (the subagent types) and the first dialog.
-    expect(w.connects).toEqual(["claude.ai lasso", "claude.ai lasso"])
+    expect(w.connects).toEqual(["claude.ai lasso", "lasso", "claude.ai lasso", "lasso"])
     expect(w.called).toEqual([])
   })
 
@@ -877,5 +886,30 @@ describe("subagent types with no lasso on this machine", () => {
     await nextTurn($)
     await settle()
     expect(w.types.map((one) => one.name)).toEqual(["astra"])
+  })
+
+  test("a cloud session calls the connector lasso: the types, a subagent's model and an ask all go by that name", async ($, on) => {
+    const w = world(on, {
+      lasso: false,
+      connector: true,
+      connectorAs: "lasso",
+      subagents: [ASTRA],
+    })
+    await start($)
+    await settle()
+    expect(w.types.map((one) => one.name)).toEqual(["astra"])
+    expect((await ask($)).result).toBe("from the terminal")
+    await settle()
+    expect(w.called.find((one) => one.tool === "ask_user")?.server).toBe("lasso")
+    expect(new Set(w.called.map((one) => one.server))).toEqual(new Set(["lasso"]))
+  })
+
+  test("the mod's own tools are a server named lasso too: it is no connector, and nothing is registered or filed", async ($, on) => {
+    const w = world(on, { lasso: false, connector: false, ownServer: true, subagents: [ASTRA] })
+    await start($)
+    await settle()
+    expect((await ask($)).result).toBe("from the terminal")
+    expect(w.types).toEqual([])
+    expect(w.called.map((one) => one.tool)).toEqual(["list_subagents", "list_subagents"])
   })
 })
