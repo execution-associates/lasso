@@ -109,6 +109,11 @@ export class Client {
         throw new Error()
       throw new LegacyOnly()
     }
+    if (res.status === 400) {
+      const error = object(object(await res.json().catch(() => null)).error)
+      if (error.code === -32602) throw new RpcError(-32602, "Invalid upstream parameters")
+      throw new Error()
+    }
     if (!res.ok) {
       await res.body?.cancel()
       throw new Error()

@@ -314,6 +314,11 @@ export type BotEnvEntry = typeof BotEnvEntry.Type
  * is `(set)`, since it may be a credential.
  */
 export const BotMcpServer = Schema.Struct({
+  granted: Schema.optionalKey(Schema.Boolean),
+  enabled: Schema.optionalKey(Schema.Boolean),
+  written: Schema.optionalKey(Schema.Boolean),
+  conflict: Schema.optionalKey(Schema.Boolean),
+  needsRestart: Schema.optionalKey(Schema.Boolean),
   gateway: Schema.optionalKey(Schema.Boolean),
   tools: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
   name: Schema.String,
@@ -323,7 +328,7 @@ export const BotMcpServer = Schema.Struct({
   url: Schema.NullOr(Schema.String),
   env: Schema.Record(Schema.String, Schema.String),
   headers: Schema.Record(Schema.String, Schema.String),
-  /** Written by lasso when the bot was connected (chat, gate); changed only by connecting. */
+  /** Written by lasso on connect or start (chat, tools and gateway). */
   managed: Schema.Boolean,
 })
 export type BotMcpServer = typeof BotMcpServer.Type

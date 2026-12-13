@@ -22,6 +22,9 @@ import { restartBot, saveBot, specOf, startBot, stopBot } from "./client.ts"
 import { Mark } from "./parts.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
 import { BotConnections } from "./Connections.ts"
+import { GrantEditor } from "../gateway/Grants.ts"
+import { GatewaySkills } from "../gateway/Skills.ts"
+import { PanelStack } from "../ui/Panel.ts"
 import { BotAlerts } from "./Alerts.ts"
 import { BotEnv, BotPeople, BotSkills } from "./Sections.ts"
 
@@ -547,6 +550,14 @@ export const BotSettings = Html.component({
           }),
         ),
         section(
+          "MCP gateway",
+          Hint(
+            h,
+            "Lasso serves these servers through its gateway. Grants save immediately. Restart the bot to apply changes.",
+          ),
+          GrantEditor(h, { key: name, props: { bot: name, principals: [] } }),
+        ),
+        section(
           "Browsers",
           model.browsers === null
             ? Loading(h, "Loading the browsers…")
@@ -622,7 +633,11 @@ export const BotSettings = Html.component({
         case "people":
           return BotPeople(h, { key: name, props: { bot: name, now } })
         case "skills":
-          return BotSkills(h, { key: name, props: { bot: name } })
+          return PanelStack(
+            h,
+            BotSkills(h, { key: name, props: { bot: name } }),
+            GatewaySkills(h, { key: `gateway-${name}`, props: { bot: name } }),
+          )
         case "environment":
           return BotEnv(h, {
             key: name,

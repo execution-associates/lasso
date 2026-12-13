@@ -33,7 +33,7 @@ export const GatewayView = S.Struct({
 export type GatewayView = typeof GatewayView.Type
 export const GatewayTarget = S.Struct({
   principal: S.String,
-  kind: S.Literal("server"),
+  kind: S.Literals(["server", "skill"]),
   target: S.String,
 })
 export type GatewayTarget = typeof GatewayTarget.Type
@@ -42,3 +42,40 @@ export const GatewayGrant = S.Struct({
   tools: S.NullOr(S.Array(S.String)),
 })
 export type GatewayGrant = typeof GatewayGrant.Type
+
+export const GatewaySkill = S.Struct({
+  name: S.String,
+  description: S.String,
+  root: S.String,
+  files: S.Number,
+  bytes: S.Number,
+  problem: S.String,
+})
+export type GatewaySkill = typeof GatewaySkill.Type
+export const GatewaySkillRoots = S.Struct({ roots: S.Array(S.String) })
+export const GatewaySkills = S.Struct({
+  ...GatewaySkillRoots.fields,
+  skills: S.Array(GatewaySkill),
+})
+export type GatewaySkills = typeof GatewaySkills.Type
+export const GatewayCodeMode = S.Literals(["off", "opt_in", "default_on", "enforced"])
+export type GatewayCodeMode = typeof GatewayCodeMode.Type
+export const GatewaySettings = S.Struct({
+  codeMode: GatewayCodeMode,
+  redirectBase: S.String,
+  callbackUrl: S.String,
+})
+export type GatewaySettings = typeof GatewaySettings.Type
+export const GatewaySettingsInput = S.Struct({
+  codeMode: S.optionalKey(GatewayCodeMode),
+  redirectBase: S.optionalKey(S.String),
+})
+export type GatewaySettingsInput = typeof GatewaySettingsInput.Type
+const summary = S.Array(S.Struct({ name: S.String, description: S.String }))
+export const GatewayServerDetail = S.Struct({
+  server: GatewayView,
+  instructions: S.String,
+  tools: summary,
+  prompts: summary,
+})
+export type GatewayServerDetail = typeof GatewayServerDetail.Type

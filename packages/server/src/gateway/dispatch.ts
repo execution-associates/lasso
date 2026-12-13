@@ -1,3 +1,6 @@
+import { active, codeCall, codeTools } from "./codemode.ts"
+import { declaration, skillCaps, skillDispatch } from "./skill-dispatch.ts"
+import { complete, invalid } from "./skills.ts"
 import type { Gateway, Collection } from "./catalog.ts"
 import {
   type Fields,
@@ -38,13 +41,36 @@ async function dispatch(
   caller: Caller,
   method: string,
   params: Fields,
+  localOnly: boolean,
+  codeMode: boolean,
   direct?: string,
   headers?: Headers,
   extension?: Extension,
   progress?: Progress,
 ): Promise<Fields> {
   if (method === "ping" || method === "logging/setLevel") return {}
-  if (!direct) {
+  if (
+    method === "skills/list" ||
+    method === "skills/get" ||
+    method === "resources/directory/read" ||
+    (method === "resources/read" &&
+      !direct &&
+      typeof params.uri === "string" &&
+      params.uri.startsWith("skill://"))
+  )
+    return skillDispatch(gateway, caller, method, params, localOnly, direct)
+  if (localOnly) {
+    if (method === "resources/read") throw invalid()
+    if (method === "resources/list" || method === "resources/templates/list")
+      return { ...complete, [method === "resources/list" ? "resources" : "resourceTemplates"]: [] }
+    if (method !== "initialize" && method !== "server/discover")
+      throw new RpcError(-32601, "Method not found")
+  }
+  if (codeMode) {
+    if (method === "tools/list") return { ...complete, tools: codeTools }
+    if (method === "tools/call") return codeCall(gateway, caller, params)
+  }
+  if (!direct && !localOnly) {
     const extra = extension?.methods.get(method)
     if (extra) return extra(gateway, caller, params)
   }
@@ -68,9 +94,10 @@ async function dispatch(
   const key = collections.get(method)
   if (!key && method !== "initialize" && method !== "server/discover")
     throw new RpcError(-32601, "Method not found")
-  const rows = await gateway.visible(caller, direct)
+  const rows = localOnly ? [] : await gateway.visible(caller, direct)
   if (key)
     return {
+      ...complete,
       [key]: rows.flatMap(({ server, data }) =>
         data[key].map((item) => {
           if (direct) return item
@@ -85,10 +112,24 @@ async function dispatch(
   const serverInfo = info?.serverInfo ?? identity
   const capabilities: Fields = info
     ? {}
-    : { tools: {}, prompts: {}, resources: {}, ...extension?.capabilities }
+    : localOnly
+      ? skillCaps(true)
+      : {
+          tools: {},
+          prompts: {},
+          ...skillCaps(
+            rows.every(({ data }) => {
+              const settings = declaration(data.info)
+              return !settings || settings.directoryRead === true
+            }),
+          ),
+          ...extension?.capabilities,
+        }
   if (info)
     for (const feature of ["tools", "prompts", "resources", "logging"])
       if (object(info.capabilities)[feature]) capabilities[feature] = {}
+  if (info && declaration(info))
+    Object.assign(capabilities, skillCaps(declaration(info)?.directoryRead === true))
   const instructions = info
     ? info.instructions
     : rows
@@ -112,9 +153,12 @@ export async function serveGateway(
   caller: Caller,
   extension?: Extension,
 ) {
-  const path = new URL(request.url).pathname
+  const url = new URL(request.url),
+    path = url.pathname,
+    localOnly = path === "/gw/skills/mcp"
   const direct = /^\/gw\/s\/([a-z0-9-]+)\/mcp$/.exec(path)?.[1]
   if (
+    !localOnly &&
     path !== "/gw/mcp" &&
     (!direct ||
       !gateway.registry.allowed(caller, direct) ||
@@ -147,6 +191,9 @@ export async function serveGateway(
         caller,
         method,
         params,
+        localOnly,
+        path === "/gw/mcp" &&
+          active(gateway.registry.settings().codeMode, url.searchParams.get("codemode")),
         direct,
         modern ? request.headers : undefined,
         extension,

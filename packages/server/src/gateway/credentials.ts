@@ -75,7 +75,7 @@ export class Credentials {
     if (s.auth !== "oauth" || !s.enabled) throw new ActionError("enable OAuth on this server first")
     const signal = this.generation(keyOf(s, user))
     const { options, db } = this.registry
-    const redirectUri = options.redirect?.() ?? `${options.origins()[0]}/gw/oauth/callback`
+    const redirectUri = this.registry.settings().callbackUrl
     const fetchFn = this.fetchFn
     try {
       const headers = mirrors("server/discover", {})

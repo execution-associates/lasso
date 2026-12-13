@@ -19,7 +19,7 @@ const terminal = (address: string, bot: string): Terminal => ({
   createdMs: 0,
 })
 
-function world() {
+function world(gatewayServers?: Core["gatewayServers"]) {
   let clock = 1_000_000
   let connected = true
   let fail = false
@@ -65,6 +65,7 @@ function world() {
     }
   }
   const core: Core = {
+    ...(gatewayServers ? { gatewayServers } : {}),
     connected: () => connected,
     fleet: (): Fleet => ({ core: "test", connected, terminals }),
     run: async (params) => {
@@ -549,4 +550,18 @@ test("a bot goes out directly on another endpoint, or when its store sets the ta
     expect(run.env as Record<string, string>).not.toHaveProperty("HTTPS_PROXY")
     expect((run.labels as Record<string, string>)["lasso.tap"]).toBeUndefined()
   }
+})
+
+test("the supervisor reconciles gateway servers on each launch and records the names it handed over", async () => {
+  let names = ["notion", "skills"]
+  const { bots, runs, advance, crash } = world(async () => names)
+  bots.save(spec)
+  await bots.tick()
+  expect(runs[0]?.labels).toMatchObject({ "lasso.gatewayServers": "notion,skills" })
+  advance(120_000)
+  names = []
+  crash()
+  await bots.tick()
+  expect(runs).toHaveLength(2)
+  expect(runs[1]?.labels).not.toHaveProperty("lasso.gatewayServers")
 })

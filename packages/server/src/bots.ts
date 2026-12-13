@@ -78,6 +78,8 @@ export interface Core {
   readonly environment: (spec: BotSpec) => Environment | undefined
   /** Reads an `op://` or `env:` reference once, for the migration only. */
   readonly resolveOnce: (reference: string) => Promise<string>
+  /** Gateway names handed to this launch, recorded on its terminal. */
+  readonly gatewayServers?: (spec: BotSpec) => Promise<readonly string[]>
   /**
    * The browsers granted to the bot, handed over as it starts: written into
    * its .mcp.json, and answered as environment for its session.
@@ -497,6 +499,9 @@ export class Bots {
     }
     if (machine) params.on = machine
     const browserEnv = await this.core.browsers?.(spec).catch(() => ({}))
+    const gatewayServers = await this.core.gatewayServers?.(spec)
+    if (gatewayServers?.length)
+      (params.labels as Record<string, string>)["lasso.gatewayServers"] = gatewayServers.join(",")
     // On a model profile, its environment; on none, nothing: plain claude.
     const profileEnv = spec.profile && this.core.profileEnv ? await this.core.profileEnv(spec) : {}
     let stored: Set<string> | undefined

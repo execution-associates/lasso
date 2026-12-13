@@ -1,3 +1,8 @@
+import { createHash } from "node:crypto"
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { sandbox } from "../src/gateway/codemode.ts"
 import { afterEach, expect, test } from "bun:test"
 import type { GatewayInput } from "@lasso/protocol"
 import { actionTools, serveAction } from "../src/actions.ts"
@@ -9,14 +14,14 @@ import { type Fields, modern, modernParams, mirrors, prefix } from "../src/gatew
 import { owner, type Caller } from "../src/gateway/registry.ts"
 import { serveMcp } from "../src/mcp.ts"
 import { openStore } from "../src/store.ts"
-import { output, tool, upstream, uri } from "./gateway-fixture.ts"
+import { output, tool, upstream, uri as fixtureUri } from "./gateway-fixture.ts"
 
 const clean: Array<() => void> = []
 afterEach(() => {
   for (const fn of clean.splice(0)) fn()
 })
 const local = "http://127.0.0.1:8290"
-function world() {
+function world(codeTimeoutMs = 60000) {
   const db = openStore(":memory:"),
     fake = upstream()
   clean.push(() => {
@@ -27,6 +32,8 @@ function world() {
     allowLocalHttp: true,
     origins: () => [local, "https://self.example"],
     syncMs: 500,
+    codeTimeoutMs,
+    stateDir: temporary(),
   })
   const registry = gateway.registry
   const config = (id: string, extra: Partial<GatewayInput> = {}): GatewayInput => ({
@@ -79,7 +86,7 @@ test("transparent JSON and SSE preserve the catalog and tool output, including p
     ])
     fake.state.lost = true
     expect((await rpc("tools/call", { name: tool.name }, path)).result).toEqual(output)
-    expect((await rpc("resources/list", {}, path)).result.resources[0].uri).toBe(uri)
+    expect((await rpc("resources/list", {}, path)).result.resources[0].uri).toBe(fixtureUri)
     expect((await rpc("prompts/list", {}, path)).result.prompts[0].name).toBe("draft_it")
   }
   expect(fake.state.calls).toBe(2)
@@ -107,7 +114,7 @@ test("aggregate namespaces tools and prompts and round trips opaque URIs and tem
     "lasso-gw://modern/file:///docs/{path}",
   )
   const wrapped = (await rpc("resources/list")).result.resources[0].uri
-  expect(wrapped).toBe(`lasso-gw://modern/${uri}`)
+  expect(wrapped).toBe(`lasso-gw://modern/${fixtureUri}`)
   expect((await rpc("resources/read", { uri: wrapped })).result.contents[0].uri).toBe(wrapped)
 })
 test("modern discovery and header validation", async () => {
@@ -253,7 +260,7 @@ test("gateway actions over /api and lasso's own MCP redact credentials, refuse n
       ).json(),
     )
   expect((await call("tools/call", { name: "own" })).result.content[0].text).toBe("original")
-  expect((await call("tools/list")).result.tools).toHaveLength(10)
+  expect((await call("tools/list")).result.tools).toHaveLength(15)
   expect(JSON.stringify(await call("tools/call", { name: "list_gateway_servers" }))).not.toContain(
     "private-",
   )
@@ -377,4 +384,462 @@ test("one person's OAuth callback and disconnect leave another pending connectio
   expect(await complete(1, bob)).toBe(true)
   expect(gateway.view(s, alice).secretSet).toBe(false)
   expect(gateway.view(s, bob).secretSet).toBe(true)
+})
+
+function temporary(parent = tmpdir()) {
+  const root = mkdtempSync(join(parent, "gateway-"))
+  clean.push(() => rmSync(root, { recursive: true, force: true }))
+  return root
+}
+function skill(root: string, name: string, declared = name) {
+  const dir = join(root, name)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    join(dir, "SKILL.md"),
+    `---\nname: ${declared}\ndescription: Example\nmetadata:\n  version: "1"\ncustom: [one, 2]\n---\nHello café\n`,
+  )
+  return dir
+}
+const skillsPath = "/gw/skills/mcp",
+  extension = "io.modelcontextprotocol/skills",
+  complete = { resultType: "complete", ttlMs: 0, cacheScope: "private" }
+const bot = { ...owner, principal: "bot:j" },
+  agent = { ...owner, principal: "agent:t1" }
+test("skills discovery, direct get, byte digests, directories, traversal and grants", async () => {
+  const { gateway, registry, rpc, save } = world()
+  const root = gateway.skills.list().roots[0]!,
+    dir = skill(root, "demo")
+  mkdirSync(join(dir, "refs", "empty"), { recursive: true })
+  writeFileSync(join(dir, "refs", "a b.txt"), "héllo\r\n")
+  gateway.skills.setRoots([root])
+  save("ok")
+  const capabilities = { resources: {}, extensions: { [extension]: { directoryRead: true } } }
+  expect(
+    (await rpc("initialize", { protocolVersion: "2025-11-25" }, skillsPath)).result.capabilities,
+  ).toEqual(capabilities)
+  expect(
+    (
+      await rpc(
+        "server/discover",
+        modernParams({}),
+        skillsPath,
+        owner,
+        mirrors("server/discover", {}),
+      )
+    ).result.capabilities,
+  ).toEqual(capabilities)
+  expect((await rpc("tools/call", { name: "ok_look_up" }, skillsPath)).error.code).toBe(-32601)
+  const uri = "skill://demo/SKILL.md"
+  const got = (await rpc("skills/get", { uri }, skillsPath)).result
+  expect(got).toEqual({
+    ...complete,
+    skill: {
+      uri,
+      frontmatter: {
+        name: "demo",
+        description: "Example",
+        metadata: { version: "1" },
+        custom: ["one", 2],
+      },
+      resources: expect.any(Array),
+    },
+  })
+  expect(got.skill.resources).toHaveLength(2)
+  expect((await rpc("skills/list")).result).toEqual({ ...complete, skills: [got.skill] })
+  for (const file of got.skill.resources) {
+    const result = (await rpc("resources/read", { uri: file.uri }, skillsPath)).result
+    const content = result.contents[0]
+    expect(result).toEqual({
+      ...complete,
+      contents: [
+        {
+          uri: file.uri,
+          mimeType: file.uri === uri ? "text/markdown" : "text/plain",
+          text: expect.any(String),
+        },
+      ],
+    })
+    expect(file).toEqual({
+      uri: content.uri,
+      size: Buffer.byteLength(content.text),
+      digest: "sha256:" + createHash("sha256").update(content.text).digest("hex"),
+    })
+  }
+  const rootDir = (await rpc("resources/directory/read", { uri: "skill://demo" })).result
+  expect(rootDir.resources).toHaveLength(2)
+  expect(rootDir.resources).toContainEqual({
+    name: "refs",
+    uri: "skill://demo/refs",
+    mimeType: "inode/directory",
+  })
+  expect(
+    (await rpc("resources/directory/read", { uri: "skill://demo/refs/empty" })).result,
+  ).toEqual({ ...complete, resources: [] })
+  for (const path of [
+    "skill://demo/",
+    "skill://demo/%2e%2e/passwd",
+    "skill://demo/../passwd",
+    "skill://other/SKILL.md",
+    "skill://demo/refs%2Fa%20b.txt",
+  ])
+    for (const method of ["skills/get", "resources/read", "resources/directory/read"])
+      expect((await rpc(method, { uri: path })).error.code).toBe(-32602)
+  expect((await rpc("skills/list", {}, skillsPath, bot)).result.skills).toEqual([])
+  registry.set({ principal: "agents", kind: "skill", target: "demo", tools: null })
+  expect(gateway.skills.granted(agent.principal)).toEqual([
+    { name: "demo", description: "Example", dir },
+  ])
+  registry.set({ principal: agent.principal, kind: "server", target: "ok", tools: null })
+  expect((await rpc("skills/get", { uri }, skillsPath, agent)).error.code).toBe(-32602)
+  expect((await rpc("resources/read", { uri }, skillsPath, bot)).error.code).toBe(-32602)
+  const grant = registry.set({
+    principal: bot.principal,
+    kind: "skill",
+    target: "demo",
+    tools: null,
+  })
+  expect((await rpc("skills/get", { uri }, skillsPath, bot)).result).toEqual(got)
+  registry.revoke(grant)
+  expect(gateway.skills.granted(bot.principal)).toEqual([])
+})
+test("local skill pages are atomic, Claude compatibility problems stay visible and links are refused", async () => {
+  const { gateway, rpc } = world(),
+    root = temporary(),
+    other = temporary()
+  for (let n = 0; n < 101; n++) skill(root, `example-${n}`)
+  skill(other, "example-0")
+  skill(other, "mismatch", "other")
+  skill(other, "bad--name")
+  symlinkSync(root, join(skill(other, "linked"), "link"))
+  writeFileSync(join(skill(other, "binary"), "blob"), Buffer.from([0, 255]))
+  writeFileSync(join(skill(other, "large"), "text"), "a".repeat(100001))
+  const total = skill(other, "total")
+  for (let i = 0; i < 4; i++) writeFileSync(join(total, String(i)), "x".repeat(100000))
+  const { skills } = gateway.skills.setRoots([root, other])
+  expect(skills.filter((s) => s.problem)).toHaveLength(8)
+  for (const problem of [
+    "100 skills",
+    "Shadowed",
+    "mismatch",
+    "Symlinks",
+    "text files",
+    "100 KB",
+    "400 KB",
+  ])
+    expect(skills.some((s) => s.problem.includes(problem))).toBe(true)
+  expect(gateway.skills.granted(undefined)).toHaveLength(100)
+  expect(
+    (await rpc("resources/read", { uri: "skill://linked/link/example-0/SKILL.md" })).error.code,
+  ).toBe(-32602)
+  const seen = new Set<string>()
+  let cursor
+  do {
+    const result = (await rpc("skills/list", { cursor }, skillsPath)).result
+    for (const item of result.skills) {
+      expect(item.resources.some((r: Fields) => r.uri === item.uri)).toBe(true)
+      seen.add(item.uri)
+    }
+    cursor = result.nextCursor
+  } while (cursor)
+  expect(seen.size).toBe(104)
+})
+test("skills upstream passes through directly and aggregate rebuilds digests with prefixes", async () => {
+  const { gateway: remote } = world(),
+    root = temporary()
+  skill(root, "demo")
+  remote.skills.setRoots([root])
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const response = await gatewayRoute(req, remote, owner),
+        body = await response.json()
+      for (const entry of body.result?.skills ?? (body.result?.skill ? [body.result.skill] : []))
+        entry.resources[0].digest = "sha256:" + "0".repeat(64)
+      return Response.json(body, { status: response.status })
+    },
+  })
+  clean.push(() => void server.stop(true))
+  const { rpc, save, registry } = world()
+  save("source", { url: server.url.origin + skillsPath })
+  const direct = "/gw/s/source/mcp",
+    original = "skill://demo/SKILL.md",
+    uri = "skill://source/demo/SKILL.md"
+  expect(
+    (await rpc("initialize", {}, direct)).result.capabilities.extensions[extension].directoryRead,
+  ).toBe(true)
+  expect((await rpc("skills/list", {}, direct)).result.skills[0].uri).toBe(original)
+  expect(
+    (await rpc("skills/get", { uri: original }, direct)).result.skill.resources[0].digest,
+  ).toBe("sha256:" + "0".repeat(64))
+  expect(
+    (await rpc("resources/directory/read", { uri: "skill://demo" }, direct)).result.resources[0]
+      .uri,
+  ).toBe(original)
+  const text = (await rpc("resources/read", { uri: original }, direct)).result.contents[0].text
+  const entry = (await rpc("skills/get", { uri })).result.skill
+  expect(entry.resources).toEqual([
+    {
+      uri,
+      digest: "sha256:" + createHash("sha256").update(text).digest("hex"),
+      size: Buffer.byteLength(text),
+    },
+  ])
+  expect((await rpc("skills/list")).result.skills).toEqual([entry])
+  expect((await rpc("resources/read", { uri })).result.contents[0]).toMatchObject({ uri, text })
+  expect(
+    (await rpc("resources/directory/read", { uri: "skill://source/demo" })).result.resources[0].uri,
+  ).toBe(uri)
+  expect((await rpc("skills/list", {}, skillsPath)).result.skills).toEqual([])
+  expect((await rpc("skills/get", { uri }, "/gw/mcp", bot)).error.code).toBe(-32602)
+  registry.set({ principal: bot.principal, kind: "server", target: "source", tools: [] })
+  expect((await rpc("skills/get", { uri }, "/gw/mcp", bot)).result.skill).toEqual(entry)
+})
+test("code mode activation and cached details, persisted OAuth origin", async () => {
+  const { gateway, db, registry, save, rpc } = world()
+  save("modern")
+  expect(registry.settings()).toEqual({
+    codeMode: "opt_in",
+    redirectBase: "",
+    callbackUrl: local + "/gw/oauth/callback",
+  })
+  for (const [codeMode, expected] of [
+    ["off", [false, false, false]],
+    ["opt_in", [false, true, false]],
+    ["default_on", [true, true, false]],
+    ["enforced", [true, true, true]],
+  ] as const) {
+    registry.settings({ codeMode })
+    for (const [i, query] of ["", "?codemode=search_and_execute", "?codemode=off"].entries()) {
+      const names = (await rpc("tools/list", {}, "/gw/mcp" + query)).result.tools.map(
+        (t: Fields) => t.name,
+      )
+      expect(names).toEqual(
+        expected[i]
+          ? ["portal_codemode_search", "portal_codemode_execute"]
+          : ["modern_look_up", "modern_write"],
+      )
+    }
+    expect(
+      (await rpc("tools/list", {}, "/gw/s/modern/mcp?codemode=search_and_execute")).result.tools[0],
+    ).toEqual(tool)
+  }
+  expect(gateway.detail("modern", owner.user)).toMatchObject({
+    instructions: "Keep the original names",
+    tools: [
+      { name: "look_up", description: tool.description },
+      { name: "write", description: tool.description },
+    ],
+    prompts: [{ name: "draft_it", description: "" }],
+  })
+  registry.settings({ redirectBase: "https://example.org/" })
+  expect(new Gateway(db, { origins: () => [local] }).registry.settings()).toEqual({
+    codeMode: "enforced",
+    redirectBase: "https://example.org",
+    callbackUrl: "https://example.org/gw/oauth/callback",
+  })
+  const oauth = save("oauth", { auth: "oauth" })
+  expect(
+    new URL((await gateway.credentials.start(oauth, owner.user)).authorizationUrl).searchParams.get(
+      "redirect_uri",
+    ),
+  ).toBe("https://example.org/gw/oauth/callback")
+})
+test("code search and parallel calls respect grants and contain no host APIs", async () => {
+  const { save, rpc, registry, fake } = world()
+  save("1-demo")
+  registry.set({ principal: bot.principal, kind: "server", target: "1-demo", tools: ["look_up"] })
+  const path = "/gw/mcp?codemode=search_and_execute"
+  const call = async (kind: string, code: string) => {
+    const result = (
+      await rpc("tools/call", { name: "portal_codemode_" + kind, arguments: { code } }, path, bot)
+    ).result
+    expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent)
+    return result.structuredContent
+  }
+  const found = await call(
+    "search",
+    'async () => [codemode.tools(),codemode.search("record"),codemode.describe("_1_demo_look_up")]',
+  )
+  expect(found.result[0]).toEqual([
+    {
+      name: "_1_demo_look_up",
+      server: "1-demo",
+      originalName: "look_up",
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+    },
+  ])
+  expect(found.result[1]).toEqual({ tools: found.result[0], total: 1, truncated: false })
+  expect(found.result[2]).toContain('"query"?: string')
+  expect(
+    await call(
+      "execute",
+      '```js\nasync () => {console.log("hello");console.warn(2); console.error("3"); return Promise.all([codemode._1_demo_look_up({}),codemode._1_demo_look_up({})])}\n```',
+    ),
+  ).toEqual({ status: "completed", result: [{ n: 4 }, { n: 4 }], logs: ["hello", "2", "3"] })
+  expect((await call("execute", "return codemode._1_demo_write({})")).status).toBe("error")
+  expect(
+    (
+      await call(
+        "execute",
+        "return [typeof Bun,typeof process,typeof fetch,typeof require,typeof setTimeout]",
+      )
+    ).result,
+  ).toEqual(Array(5).fill("undefined"))
+  expect(fake.state.calls).toBe(2)
+})
+test("sandbox bounds CPU, memory, logs, output and pending network calls", async () => {
+  expect(await sandbox("while(true){}", [], undefined, 30)).toMatchObject({
+    status: "error",
+    error: "Sandbox timeout",
+  })
+  expect(await sandbox("return new ArrayBuffer(64000000)", [])).toMatchObject({
+    status: "error",
+    error: expect.stringContaining("memory"),
+  })
+  expect((await sandbox('console.log("x".repeat(100000));return 1', [])).logs[0]).toHaveLength(8192)
+  expect((await sandbox('return "x".repeat(2000000)', [])).status).toBe("error")
+  expect(
+    await sandbox(
+      "return codemode.foo()",
+      [{ name: "foo", originalName: "foo", server: "a", description: "", inputSchema: {} }],
+      () => new Promise(() => {}),
+      30,
+    ),
+  ).toMatchObject({ status: "error", error: "Sandbox timeout" })
+})
+test("compiled Bun executable embeds the code mode WASM runtime", async () => {
+  const dir = temporary(process.cwd()),
+    src = join(dir, "main.ts"),
+    worker = join(dir, "gateway", "codemode-worker.ts"),
+    out = join(dir, "probe")
+  mkdirSync(join(dir, "gateway"))
+  writeFileSync(
+    worker,
+    `import ${JSON.stringify(join(import.meta.dir, "../src/gateway/codemode-worker.ts"))}`,
+  )
+  writeFileSync(
+    src,
+    `import {sandbox} from ${JSON.stringify(join(import.meta.dir, "../src/gateway/codemode.ts"))}; console.log(JSON.stringify(await sandbox('console.log(6);return await codemode.demo({x:6})',[{name:'demo'}],async (_,args)=>args.x*7)))`,
+  )
+  const built = Bun.spawnSync([
+    process.execPath,
+    "build",
+    "--compile",
+    "--minify",
+    src,
+    worker,
+    "--outfile",
+    out,
+  ])
+  expect(built.exitCode, built.stderr.toString()).toBe(0)
+  rmSync(join(dir, "gateway"), { recursive: true })
+  rmSync(src)
+  const run = Bun.spawnSync([out], { cwd: dir })
+  expect(run.exitCode, run.stderr.toString()).toBe(0)
+  expect(JSON.parse(run.stdout.toString())).toMatchObject({
+    status: "completed",
+    result: 42,
+    logs: ["6"],
+  })
+}, 30000)
+
+test("admin actions expose settings, roots and cached server details only to administrators", async () => {
+  const { gateway, save, rpc } = world(),
+    actions = gatewayActions(gateway),
+    root = temporary()
+  skill(root, "docs")
+  save("docs")
+  await rpc("tools/list")
+  const invoke = async (method: string, path: string, input?: Fields, caller: Caller = owner) => {
+    const url = new URL(`${local}/api/gateway/${path}`)
+    const req = new Request(url, { method, ...(input ? { body: JSON.stringify(input) } : {}) })
+    const response = await gatewayContext.run(caller, () =>
+      serveAction(req, url, ["gateway", ...path.split("/")], actions),
+    )
+    return { code: response?.status, result: await response?.json() }
+  }
+  const roots = await invoke("PUT", "skill-roots", { roots: [root] })
+  expect(roots.result.skills[0]).toMatchObject({
+    name: "docs",
+    description: "Example",
+    root,
+    files: 1,
+    problem: "",
+  })
+  expect((await invoke("GET", "skills")).result).toEqual(roots.result)
+  expect((await invoke("GET", "servers/docs")).result.tools[0]).toEqual({
+    name: tool.name,
+    description: tool.description,
+  })
+  expect(
+    (await invoke("PUT", "settings", { codeMode: "off", redirectBase: "https://example.org" }))
+      .result,
+  ).toEqual((await invoke("GET", "settings")).result)
+  expect((await invoke("GET", "settings", undefined, bot)).code).toBe(403)
+  expect((await invoke("PUT", "skill-roots", { roots: [] }, agent)).code).toBe(403)
+  expect((await invoke("PUT", "settings", { redirectBase: "http://example.org" })).code).toBe(400)
+  expect(
+    (
+      await invoke("PUT", "grants", {
+        principal: "agents",
+        target: "docs",
+        kind: "skill",
+        tools: [],
+      })
+    ).code,
+  ).toBe(400)
+  const listed = (await rpc("skills/list")).result.skills[0]
+  expect(listed.uri).toBe("skill://_local/docs/SKILL.md")
+  expect((await rpc("resources/read", { uri: listed.uri })).result.contents[0].uri).toBe(listed.uri)
+  expect((await rpc("skills/get", { uri: listed.uri })).result.skill).toEqual(listed)
+})
+test("sandbox search caps ranked matches, execution caps calls and contexts are fresh", async () => {
+  const definitions = Array.from({ length: 60 }, (_, i) => ({
+    name: `a_${i}`,
+    server: "a",
+    originalName: String(i),
+    description: "record",
+    inputSchema: { $ref: "unsupported" },
+  }))
+  const found = await sandbox(
+    'globalThis.extra = 1; return [codemode.search("record"),codemode.describe("a_0")]',
+    definitions,
+  )
+  expect(found.result[0]).toMatchObject({ total: 60, truncated: true })
+  expect(found.result[0].tools).toHaveLength(50)
+  expect(found.result[1]).toContain("args: unknown")
+  expect((await sandbox("return typeof extra", [])).result).toBe("undefined")
+  let calls = 0
+  const over = await sandbox(
+    "for(let i=0;i<33;i++)await codemode.a_0({})",
+    definitions,
+    async () => ++calls,
+  )
+  expect(calls).toBe(32)
+  expect(over.status).toBe("error")
+})
+
+test("busy guest times out while an unrelated gateway request completes", async () => {
+  const { rpc, save, fake } = world(1500)
+  save("modern")
+  const start = performance.now()
+  const pending = rpc(
+    "tools/call",
+    {
+      name: "portal_codemode_execute",
+      arguments: { code: "await codemode.modern_look_up({}); while(true){}" },
+    },
+    "/gw/mcp?codemode=search_and_execute",
+  )
+  while (!fake.state.calls && performance.now() - start < 1100) await Bun.sleep(10)
+  expect(fake.state.calls).toBe(1)
+  await Bun.sleep(100)
+  expect((await rpc("prompts/list")).result.prompts[0].name).toBe("modern_draft_it")
+  expect(performance.now() - start).toBeLessThan(1300)
+  expect((await pending).result.structuredContent).toMatchObject({
+    status: "error",
+    error: "Sandbox timeout",
+  })
 })

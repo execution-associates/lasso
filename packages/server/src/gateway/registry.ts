@@ -1,12 +1,21 @@
 import type { Database } from "bun:sqlite"
-import type { GatewayGrant, GatewayInput, GatewayServer, GatewayTarget } from "@lasso/protocol"
+import type {
+  GatewaySettings,
+  GatewaySettingsInput,
+  GatewayGrant,
+  GatewayInput,
+  GatewayServer,
+  GatewayTarget,
+} from "@lasso/protocol"
 import { ActionError } from "../actions.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
 
 export interface GatewayOptions {
+  stateDir?: string
   origins: () => string[]
   redirect?: () => string
   allowLocalHttp?: boolean
+  codeTimeoutMs?: number
   syncMs?: number
   ttlMs?: number
 }
@@ -28,16 +37,55 @@ export const keyOf = (s: GatewayServer, user: string) =>
   `gateway:${s.id}:credential:${s.mode === "shared" ? "shared" : user}`
 export const clientKey = (id: string) => `gateway:${id}:client`
 
+export const validSkillName = (name: string) =>
+  [...name].length <= 64 && /^[\p{Ll}\p{Lo}\p{Nd}]+(?:-[\p{Ll}\p{Lo}\p{Nd}]+)*$/u.test(name)
 export class Registry {
   constructor(
     readonly db: Database,
     readonly options: GatewayOptions,
     readonly invalidate: (id: string, key?: string) => void,
   ) {
+    db.run(
+      `CREATE TABLE IF NOT EXISTS gateway_settings(name TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+    )
     db.run(`CREATE TABLE IF NOT EXISTS gateway_servers(id TEXT PRIMARY KEY, config TEXT NOT NULL)`)
     db.run(
       `CREATE TABLE IF NOT EXISTS gateway_grants(principal TEXT,kind TEXT,target TEXT,tools TEXT,PRIMARY KEY(principal,kind,target))`,
     )
+  }
+  setting<T>(key: string, fallback: T): T {
+    const row = this.db
+      .query<{ value: string }, [string]>("SELECT value FROM gateway_settings WHERE name=?")
+      .get(key)
+    return row ? JSON.parse(row.value) : fallback
+  }
+  storeSetting(key: string, value: unknown) {
+    this.db
+      .query("INSERT OR REPLACE INTO gateway_settings VALUES (?,?)")
+      .run(key, JSON.stringify(value))
+  }
+  settings(input?: GatewaySettingsInput): GatewaySettings {
+    const current = this.setting("portal", {
+      codeMode: "opt_in",
+      redirectBase: "",
+    } as Required<GatewaySettingsInput>)
+    const codeMode = input?.codeMode ?? current.codeMode
+    let redirectBase = input?.redirectBase?.trim() ?? current.redirectBase
+    if (redirectBase) {
+      const url = secureURL(redirectBase, true)
+      if (
+        url.search ||
+        url.pathname !== "/" ||
+        (url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+      )
+        throw new ActionError("expected an HTTPS or loopback origin")
+      redirectBase = url.origin
+    }
+    if (input) this.storeSetting("portal", { codeMode, redirectBase })
+    const callbackUrl = redirectBase
+      ? `${redirectBase}/gw/oauth/callback`
+      : (this.options.redirect?.() ?? `${this.options.origins()[0]}/gw/oauth/callback`)
+    return { codeMode, redirectBase, callbackUrl }
   }
   all(): GatewayServer[] {
     return this.db
@@ -156,7 +204,9 @@ export class Registry {
       .map((r) => ({ ...r, tools: JSON.parse(r.tools) }))
   }
   set(g: GatewayGrant) {
-    this.get(g.target)
+    if (g.kind === "server") this.get(g.target)
+    else if (g.tools !== null || !validSkillName(g.target))
+      throw new ActionError("expected a skill name and null tools")
     if (!/^(agents|(?:bot|agent):\S+)$/.test(g.principal))
       throw new ActionError("expected bot:<name>, agent:<address> or agents")
     this.db
@@ -169,8 +219,8 @@ export class Registry {
       .query("DELETE FROM gateway_grants WHERE principal=? AND kind=? AND target=?")
       .run(g.principal, g.kind, g.target)
   }
-  permissions({ principal }: Caller) {
-    if (!principal) return (_id: string, _tool?: string) => true
+  permissions({ principal }: Caller, kind: GatewayTarget["kind"] = "server") {
+    if (principal === undefined) return (_id: string, _tool?: string) => true
     const grants = this.grants()
     const effective =
       principal.startsWith("agent:") && !grants.some((g) => g.principal === principal)
@@ -178,7 +228,7 @@ export class Registry {
         : principal
     const allowed = new Map(
       grants
-        .filter((g) => g.principal === effective && g.kind === "server")
+        .filter((g) => g.principal === effective && g.kind === kind)
         .map((g) => [g.target, g.tools === null ? null : new Set(g.tools)]),
     )
     return (id: string, tool?: string) => {

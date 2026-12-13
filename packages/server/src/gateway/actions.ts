@@ -1,4 +1,11 @@
-import { GatewayGrant, GatewayInput, GatewayTarget, type BotMcpServer } from "@lasso/protocol"
+import {
+  GatewaySkillRoots,
+  GatewaySettingsInput,
+  GatewayGrant,
+  GatewayInput,
+  GatewayTarget,
+  type BotMcpServer,
+} from "@lasso/protocol"
 import { Schema as S } from "effect"
 import { action } from "../actions.ts"
 import type { Gateway } from "./catalog.ts"
@@ -28,6 +35,59 @@ export function gatewayActions(gateway: Gateway) {
   const input = S.Struct({ id: S.String })
   const path = "gateway/servers/:id"
   return [
+    action({
+      name: "list_gateway_skills",
+      method: "GET",
+      path: "gateway/skills",
+      description: "List skill roots, files, sizes and problems.",
+      run: () => {
+        admin()
+        return gateway.skills.list()
+      },
+    }),
+    action({
+      name: "set_gateway_skill_roots",
+      method: "PUT",
+      path: "gateway/skill-roots",
+      input: GatewaySkillRoots,
+      description: "Replace the ordered directories that contain skills.",
+      run: (args) => {
+        admin()
+        return gateway.skills.setRoots(args.roots)
+      },
+    }),
+    action({
+      name: "get_gateway_server",
+      method: "GET",
+      path,
+      input,
+      description: "Get server status and cached instructions, tools and prompts.",
+      run: (args) => {
+        return gateway.detail(args.id, admin())
+      },
+    }),
+    action({
+      name: "get_gateway_settings",
+      method: "GET",
+      path: "gateway/settings",
+      description: "Get gateway code mode and OAuth callback settings.",
+      run: () => {
+        admin()
+        return db.settings()
+      },
+    }),
+    action({
+      name: "set_gateway_settings",
+      method: "PUT",
+      path: "gateway/settings",
+      input: GatewaySettingsInput,
+      description:
+        "Set aggregate code mode or OAuth redirect origin. An empty origin selects automatic discovery.",
+      run: (args) => {
+        admin()
+        return db.settings(args)
+      },
+    }),
     action({
       name: "list_gateway_servers",
       method: "GET",
@@ -112,7 +172,7 @@ export function gatewayActions(gateway: Gateway) {
       path: "gateway/grants",
       input: GatewayGrant,
       description:
-        "Grant a server to bot:<name>, agent:<address> or agents (the default). Set tools to null for every tool or give original tool names.",
+        "Grant a server or skill (tools must be null for skills) to bot:<name>, agent:<address> or agents (the default). Set tools to null for every tool or give original tool names.",
       run: (g) => {
         admin()
         return { grant: db.set(g) }

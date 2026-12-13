@@ -237,7 +237,7 @@ export const BotConnections = Html.component({
       const detail = [
         vars > 0 ? plural(vars, s?.kind === "stdio" ? "env var" : "header") : null,
         running ? liveWord(c) : null,
-        s?.managed ? "added by lasso" : null,
+        s?.gateway ? "served by lasso’s gateway" : s?.managed ? "added by lasso" : null,
       ].filter(Boolean)
       return h.li
         .key(c.name)

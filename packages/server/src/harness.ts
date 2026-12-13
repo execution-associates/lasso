@@ -214,9 +214,8 @@ export const ompPresetNames = (text: string | undefined): ReadonlyArray<string> 
     .map(([name]) => name)
 
 /**
- * A preset as config-overlay keys, as today's lasso applies one (omppresets.go):
- * omp has no launch flag for a preset and `/modelpreset switch` WRITES the
- * person's config, so the preset rides this run's `--config` overlay instead.
+ * A preset as config-overlay keys. It rides this run's `--config` overlay
+ * alongside the theme and plan mode, leaving the person's config alone.
  * It carries the preset's roles verbatim, a null for every role the global or
  * project config assigns and the preset leaves out (what a switch clears; a
  * null in an overlay is omp's "unset"), and its thinking level. A preset is
@@ -278,6 +277,7 @@ export const askCommandNote = [
 ].join("\n")
 
 export interface OmpLaunch {
+  readonly skillDirs?: readonly string[]
   readonly prompt: string
   /** Appended to omp's system prompt (--append-system-prompt): what lasso tells an agent it runs. */
   readonly note?: string | undefined
@@ -349,6 +349,7 @@ export const ompArgv = (launch: OmpLaunch): ReadonlyArray<string> => {
   if (effort) argv.push("--thinking", effort)
   if (launch.advisor) argv.push("--advisor")
   if (launch.note) argv.push("--append-system-prompt", launch.note)
+  for (const dir of launch.skillDirs ?? []) argv.push(`--skill=${dir}`)
   if (launch.extra) argv.push(...launch.extra)
   if (launch.prompt !== "") argv.push("--", launch.prompt)
   return argv

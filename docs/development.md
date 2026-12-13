@@ -117,7 +117,9 @@ granted to each caller.
     herdr-core reaches over ssh, through its `machine.exec`).
   - `fnox.ts`, `botmcp.ts`: a bot's environment, its folder's fnox store (its
     own age key, values on stdin, the session under `fnox exec`); its MCP
-    servers, its `.mcp.json`, where a credential is a `${NAME}` of its store.
+    servers, its `.mcp.json`, where a credential for a direct connection is a
+    `${NAME}` of its store. Lasso manages its own tokens and the entries for
+    [gateway grants](#harness-configuration).
   - `sdk/`: agents on the Claude Agent SDK, billed to the plan's monthly API
     credits through the Claude API key (Settings › Models › Claude API, a
     reference resolved at launch and handed to the runner in a 0600 file it
@@ -301,7 +303,8 @@ tool tables independently.
 `registry.ts` keeps public configuration in `gateway_servers` and grants in
 `gateway_grants`, keyed by principal, kind and target. A `bot:<name>` starts
 with no grants. An `agent:<address>` inherits `agents` only if it has no
-individual grants. A `server` grant allows prompts and resources. Its
+individual grants of either kind. A `skill` grant names a local skill and
+requires `tools: null`. A `server` grant allows prompts, resources and upstream skills. Its
 `tools` is null for all tools or an array of original names, including an
 empty array for none. The gateway checks access at listing and invocation.
 An ungranted or disabled server's individual endpoint returns 404.
@@ -337,27 +340,96 @@ keys in `secrets`. `shared` uses one credential. `per_user` selects the
 lowercased Access email or `local-owner` for local use including bots and
 agents. The SDK discovers the protected resource and authorization server,
 registers a client if needed, and uses S256 PKCE and the resource parameter.
-The callback is `GET /gw/oauth/callback` under `https://<publicHostname>`
+The callback is `GET /gw/oauth/callback` under the configured `redirectBase`
+(HTTPS or loopback origin). An empty value selects `https://<publicHostname>`
 (`LASSO_PUBLIC_HOSTNAME` or the first `LASSO_HOSTNAMES` entry), falling back
 to `http://127.0.0.1:<LASSO_PORT>`. A pending state is valid once for five
 minutes in this process. Refreshes run once per credential on use within
 30 seconds of expiry or after a 401. A failed refresh requires reconnecting.
 
+### Agent Skills
+
+Configure ordered absolute directories or `~/` paths with `set_gateway_skill_roots`.
+The default is `<stateDir>/gateway-skills`, created on demand. `skills.ts` scans
+immediate subdirectories for `SKILL.md` and caches a snapshot for two seconds.
+The first valid skill with a given name wins. Invalid metadata, symlinks,
+special files, shadowed names and size limits appear in `problem`. Each skill
+can contain up to 512 files and 16 MiB. Valid skills that exceed Claude Code's
+100 skills per server, 100 KB per file, 400 KB per skill or text-only limits
+remain visible over MCP. `gateway.skills.granted(principal)` returns only
+problem-free local skills for provisioning.
+
+Use `POST /gw/skills/mcp` as the `skills` server for granted local skills.
+Both `initialize` and `server/discover` advertise the
+[Skills extension](https://github.com/modelcontextprotocol/ext-skills)
+under `capabilities.extensions["io.modelcontextprotocol/skills"]` alongside
+`resources`. `skills/list` pages 25 complete entries at a time. `skills/get`
+accepts a `skill://<name>/SKILL.md` URI directly. `resources/read` serves
+exact file bytes from the snapshot. `resources/directory/read` takes a
+directory URI without a trailing slash and lists its direct children.
+
+A server endpoint forwards its upstream's Skills methods. The aggregate
+includes local skills and prefixes upstream skill URIs with the server id,
+as in `skill://docs/team/refunds/SKILL.md`. When a local skill name matches
+an upstream id, its aggregate URI starts with `skill://_local/` to keep the
+two trees distinct. For static manifests the gateway reads
+the files to compute sizes and SHA-256 digests. Dynamic manifests retain
+`"dynamic"`. The aggregate advertises directory reads only if every visible
+skills upstream supports them. Skill contents and scripts are untrusted.
+Clients verify manifests and obtain approval before activation.
+
+### Aggregate code mode
+
+`codeMode` applies only to `/gw/mcp`. The default `opt_in` requires
+`?codemode=search_and_execute`. `default_on` lets callers opt out with
+`?codemode=off`. `off` and `enforced` ignore the query parameter.
+Prompts, resources and skills stay available. The tools are
+`portal_codemode_search` and `portal_codemode_execute`. Both accept
+`{code: string}` with an async arrow function or function body.
+
+Search with `return codemode.search("calendar")` for up to 50 ranked matches
+and `total` and `truncated`. `codemode.tools()` lists granted definitions.
+`codemode.describe(name)` renders a TypeScript signature. Each name combines
+server id and tool name with `_`, maps punctuation to `_`, and prefixes a
+leading digit with `_`. Collisions get numbered suffixes and a log message.
+Execute with `return await codemode.calendar_list({})` or use `Promise.all`.
+Each call goes through `Gateway.callTool` with the request principal.
+Results carry `status` (`completed` or `error`), `result` or `error`, and
+`logs` in structured content and JSON text.
+
+`codemode.ts` starts a Bun worker per execution. `codemode-worker.ts` runs
+QuickJS there and passes calls, logs and results through messages. The main
+thread checks tool grants, aborts pending calls and terminates the worker at
+the deadline. QuickJS also checks the deadline with its interrupt handler.
+`bun build --compile` takes both `packages/server/src/main.ts` and
+`packages/server/src/gateway/codemode-worker.ts` as entry points. The
+single-file WASM variant embeds QuickJS in the binary. Only JSON crosses
+the guest boundary. Limits are 60 seconds, 32 MiB of QuickJS memory, 32 calls,
+1 MiB per message and 100 log lines totalling at most 8192 characters
+plus name collision warnings.
+
+### Gateway administration
+
 `gateway/actions.ts` serves these admin actions through `/mcp` and `/api`.
 The wire schemas live in `packages/protocol/src/gateway.ts`. Send JSON for
 writes, with path parameters included as arguments on MCP.
 
-| Tool                        | HTTP under `/api/gateway/`    | Input besides path                           | Result                       |
-| --------------------------- | ----------------------------- | -------------------------------------------- | ---------------------------- |
-| `list_gateway_servers`      | `GET servers`                 | none                                         | `{servers: GatewayView[]}`   |
-| `set_gateway_server`        | `PUT servers/:id`             | `GatewayInput` fields                        | `{server: GatewayView}`      |
-| `remove_gateway_server`     | `DELETE servers/:id`          | none                                         | `{ok: true}`                 |
-| `connect_gateway_server`    | `POST servers/:id/connect`    | none                                         | `{authorizationUrl: string}` |
-| `disconnect_gateway_server` | `POST servers/:id/disconnect` | none                                         | `{ok: true}`                 |
-| `refresh_gateway_server`    | `POST servers/:id/refresh`    | none                                         | `{server: GatewayView}`      |
-| `list_gateway_grants`       | `GET grants`                  | none                                         | `{grants: GatewayGrant[]}`   |
-| `set_gateway_grant`         | `PUT grants`                  | `{principal, kind: "server", target, tools}` | `{grant: GatewayGrant}`      |
-| `remove_gateway_grant`      | `DELETE grants`               | `{principal, kind: "server", target}`        | `{ok: true}`                 |
+| Tool                        | HTTP under `/api/gateway/`    | Input besides path                 | Result                       |
+| --------------------------- | ----------------------------- | ---------------------------------- | ---------------------------- |
+| `list_gateway_servers`      | `GET servers`                 | none                               | `{servers: GatewayView[]}`   |
+| `get_gateway_server`        | `GET servers/:id`             | none                               | `GatewayServerDetail`        |
+| `list_gateway_skills`       | `GET skills`                  | none                               | `GatewaySkills`              |
+| `set_gateway_skill_roots`   | `PUT skill-roots`             | `{roots: string[]}`                | `GatewaySkills`              |
+| `get_gateway_settings`      | `GET settings`                | none                               | `GatewaySettings`            |
+| `set_gateway_settings`      | `PUT settings`                | `{codeMode?, redirectBase?}`       | `GatewaySettings`            |
+| `set_gateway_server`        | `PUT servers/:id`             | `GatewayInput` fields              | `{server: GatewayView}`      |
+| `remove_gateway_server`     | `DELETE servers/:id`          | none                               | `{ok: true}`                 |
+| `connect_gateway_server`    | `POST servers/:id/connect`    | none                               | `{authorizationUrl: string}` |
+| `disconnect_gateway_server` | `POST servers/:id/disconnect` | none                               | `{ok: true}`                 |
+| `refresh_gateway_server`    | `POST servers/:id/refresh`    | none                               | `{server: GatewayView}`      |
+| `list_gateway_grants`       | `GET grants`                  | none                               | `{grants: GatewayGrant[]}`   |
+| `set_gateway_grant`         | `PUT grants`                  | `{principal, kind, target, tools}` | `{grant: GatewayGrant}`      |
+| `remove_gateway_grant`      | `DELETE grants`               | `{principal, kind, target}`        | `{ok: true}`                 |
 
 `GatewayInput` requires `id` (`^[a-z0-9][a-z0-9-]{0,62}$`), `name`,
 `description`, `enabled`, an HTTPS `url` without query, fragment or
@@ -375,7 +447,44 @@ reads cached status. Use refresh to sync a new server.
 `list_bot_mcp_servers` includes grants marked `gateway: true, managed: true`.
 On `set_bot_mcp_server` and `remove_bot_mcp_server` pass `gateway: true`,
 `name` (bot) and `server` (upstream id), with optional `tools` when setting.
-These operations only change grants and leave the bot's `.mcp.json` intact.
+A grant changes access immediately. Restart the bot to apply its server list.
+
+### Harness configuration
+
+`gateway-handoff.ts` gives each enabled, granted upstream its own HTTP
+server under its id. For example, a `notion` grant adds `notion` at
+`/gw/s/notion/mcp`. Claude Code also gets `skills` at `/gw/skills/mcp`
+when it has local skills. No upstream credentials enter the harness.
+
+- `provision.ts` reconciles a bot's 0600 `.mcp.json` on connect and every
+  start. Each entry uses the base URL and Authorization bearer of `/bot-mcp`,
+  including the forwarded bots listener on a remote machine. `lassoGateway`
+  tracks the managed names. A hand-written server wins a name conflict.
+  `list_bot_mcp_servers` shows the direct entry and a separate gateway row
+  with `conflict: true`. Gateway rows report `granted`, `enabled`, `written`
+  and `needsRestart` from grants, the file and the running terminal's launch
+  labels. Revoking, disabling or removing a server drops its managed entry
+  at the next connect or start.
+- Local Claude Code agents get `--mcp-config` with the private browser file
+  on create and resume, including resumes from Done. This leaves Claude's
+  own configuration enabled. Setting `browser: null` skips browsers only.
+  Both local harnesses use loopback and expand `X-Lasso-Terminal` from
+  `${HC_TERMINAL_ID}` when they start. Remote and SDK agents get no handoff.
+- `omp-mcp.ts` uses `<cwd>/.omp/.mcp.json` (or `.omp/mcp.json` if the first
+  is tracked). Git ignores a generated file through `info/exclude`. Lasso
+  leaves tracked files alone and needs one untracked path. Entries in either
+  project file and the user’s native omp MCP files take precedence.
+  `lassoGateway` records generated URLs so
+  the next launch in the folder can replace or drop those entries. Agents
+  sharing one folder share this discovery file. Each process sends its own
+  terminal address. omp loads local skills via one `--skill=<dir>` per grant.
+
+An administrator can pass `gatewayServers: ["notion"]` and
+`gatewaySkills: ["summarize"]` to `create_agent`. The supplied selection
+replaces the `agents` defaults for both kinds. Omit both to inherit the
+defaults. Lasso records the individual grants once herdr-core returns an
+address. Resuming transfers those grants to the new terminal. Archiving
+keeps them, and `delete_agent` or `forget_archived` removes them.
 
 ## Working on it
 

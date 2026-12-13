@@ -61,7 +61,7 @@ import { ParkedAgents, Seen } from "./parked.ts"
 import { Chat } from "./chat.ts"
 import { Projects } from "./projects.ts"
 import { AdminPush, AgentNotices, PushGate } from "./push.ts"
-import { ProvisionError, type ProvisionSettings, toolsPath } from "./provision.ts"
+import { startBotGateway, ProvisionError, type ProvisionSettings, toolsPath } from "./provision.ts"
 import { serveAvatar } from "./avatar.ts"
 import { PasteUploads, servePasteFile } from "./paste.ts"
 import { serveTranscriptImage } from "./transcript-image.ts"
@@ -492,6 +492,7 @@ const bots = new Bots(store, {
       db: store,
     })
   },
+  gatewayServers: (bot) => startBotGateway(bot, folderOf(bot), gateway, botToolsSettings()),
   // Its granted browsers: chrome-devtools-mcp servers in its .mcp.json, and
   // the first as LASSO_BROWSER_URL. Elsewhere, through its bots listener.
   browsers: async (bot: BotSpec): Promise<Record<string, string>> => {
@@ -596,11 +597,15 @@ async function provisionSettings(): Promise<ProvisionSettings> {
       remoteUrl: botsServer ? `http://127.0.0.1:${botsServer.port}` : undefined,
       relay,
     },
-    tools: {
-      token: (name, keep) => botToolTokens.keep(name, keep),
-      url: `http://127.0.0.1:${server.port}${toolsPath}`,
-      remoteUrl: botsServer ? `http://127.0.0.1:${botsServer.port}${toolsPath}` : undefined,
-    },
+    tools: botToolsSettings(),
+  }
+}
+
+function botToolsSettings(): NonNullable<ProvisionSettings["tools"]> {
+  return {
+    token: (name, keep) => botToolTokens.keep(name, keep),
+    url: `http://127.0.0.1:${server.port}${toolsPath}`,
+    remoteUrl: botsServer ? `http://127.0.0.1:${botsServer.port}${toolsPath}` : undefined,
   }
 }
 

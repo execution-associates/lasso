@@ -4,7 +4,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { BotSpec } from "@lasso/protocol"
 import { localFolder } from "../src/folder.ts"
-import { connectBot, ProvisionError, type ProvisionSettings } from "../src/provision.ts"
+import { Gateway } from "../src/gateway/catalog.ts"
+import { openStore } from "../src/store.ts"
+import {
+  startBotGateway,
+  connectBot,
+  ProvisionError,
+  type ProvisionSettings,
+} from "../src/provision.ts"
 
 const bot = (folder: string, more: Partial<BotSpec> = {}): BotSpec => ({
   name: "jess",
@@ -207,5 +214,61 @@ test("only what is configured is connected", async () => {
   expect(await connectBot(bot(folder), { tools }, localFolder(folder))).toEqual({
     chat: false,
     tools: true,
+  })
+})
+
+test("remote bot starts reuse the forwarded tools listener, rotate the bearer and reconcile disabled, removed and revoked servers", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "lasso-provision-"))
+  const there = { ...localFolder(folder), machine: "box" }
+  const spec = bot(folder, { machine: "box" })
+  const gateway = new Gateway(openStore(":memory:"), { origins: () => [], stateDir: folder })
+  const { registry } = gateway
+  const s = services()
+  const tools = settings("unused", s, "http://127.0.0.1:8397").tools!
+  const read = async () => JSON.parse((await there.read(".mcp.json"))!).mcpServers
+  const grant = (target: string) => ({
+    principal: `bot:${spec.name}`,
+    kind: "server" as const,
+    target,
+    tools: null,
+  })
+  for (const id of ["docs", "notion", "cal", "keep"]) {
+    registry.save(
+      {
+        id,
+        name: id,
+        url: `https://${id}.example`,
+        description: "",
+        auth: "none",
+        mode: "shared",
+        enabled: true,
+      },
+      "owner",
+    )
+    registry.set(grant(id))
+  }
+  await there.write(".mcp.json", JSON.stringify({ mcpServers: { lasso: { command: "mine" } } }))
+  await connectBot(spec, { tools }, there, gateway)
+  const file = await read()
+  expect(file.notion).toEqual({
+    type: "http",
+    url: "http://127.0.0.1:8397/gw/s/notion/mcp",
+    headers: file["lasso-tools"].headers,
+  })
+  expect(file.notion.headers.Authorization).toBe("Bearer lbt_1")
+  registry.remove("docs")
+  registry.save({ ...registry.get("notion"), enabled: false }, "owner")
+  registry.revoke(grant("cal"))
+  s.tools.valid.clear()
+  expect(await startBotGateway(spec, there, gateway, tools)).toEqual(["keep"])
+  const started = await read()
+  expect(Object.keys(started)).toEqual(["lasso", "lasso-tools", "keep"])
+  expect(started.keep.headers.Authorization).toBe("Bearer lbt_2")
+  expect(started.keep.headers).toEqual(started["lasso-tools"].headers)
+  registry.revoke(grant("keep"))
+  expect(await startBotGateway(spec, there, gateway, tools)).toEqual([])
+  expect(await read()).toEqual({
+    lasso: { command: "mine" },
+    "lasso-tools": started["lasso-tools"],
   })
 })

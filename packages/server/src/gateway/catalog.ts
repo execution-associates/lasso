@@ -1,3 +1,4 @@
+import { Skills } from "./skills.ts"
 import type { Database } from "bun:sqlite"
 import type { GatewayServer, GatewayView } from "@lasso/protocol"
 import { Client } from "./client.ts"
@@ -73,6 +74,7 @@ async function sync(client: Client, signal: AbortSignal): Promise<Catalog> {
 }
 
 export class Gateway {
+  readonly skills: Skills
   readonly registry: Registry
   readonly credentials: Credentials
   private cache = new Map<string, Entry>()
@@ -84,6 +86,7 @@ export class Gateway {
       this.credentials.invalidate(id, key)
       this.clear(id, key)
     })
+    this.skills = new Skills(this.registry)
     this.credentials = new Credentials(this.registry, (id, key) => this.clear(id, key))
   }
   private clear(id: string, credential?: string) {
@@ -105,6 +108,21 @@ export class Gateway {
       this.cache.set(key, entry)
     }
     return entry
+  }
+  detail(id: string, user: string) {
+    const s = this.registry.get(id),
+      data = this.cache.get(keyOf(s, user))?.data
+    const summarize = (items: Fields[] = []) =>
+      items.map(({ name, description }) => ({
+        name: String(name),
+        description: typeof description === "string" ? description : "",
+      }))
+    return {
+      server: this.view(s, user),
+      instructions: String(data?.info.instructions ?? ""),
+      tools: summarize(data?.tools),
+      prompts: summarize(data?.prompts),
+    }
   }
   view(s: GatewayServer, user: string): GatewayView {
     const e = this.cache.get(keyOf(s, user)),
@@ -208,16 +226,24 @@ export class Gateway {
     params: Fields,
     headers?: Headers,
     progress?: Progress,
+    signal?: AbortSignal,
   ) {
-    return this.invoke(caller, id, "tools/call", { ...params, name }, headers, progress)
+    return this.invoke(caller, id, "tools/call", { ...params, name }, headers, progress, signal)
   }
   async invoke(
     caller: Caller,
     id: string,
-    method: "tools/call" | "prompts/get" | "resources/read",
+    method:
+      | "tools/call"
+      | "prompts/get"
+      | "resources/read"
+      | "skills/list"
+      | "skills/get"
+      | "resources/directory/read",
     params: Fields,
     headers?: Headers,
     progress?: Progress,
+    signal?: AbortSignal,
   ) {
     const allowed = this.registry.permissions(caller)
     const tool = method === "tools/call" ? params.name : undefined
@@ -241,9 +267,15 @@ export class Gateway {
           if (headers.get(k) !== v) throw new RpcError(-32020, "Header mismatch")
     }
     try {
-      return await e.client.call(method, params, AbortSignal.timeout(120000), extra, progress)
+      return await e.client.call(
+        method,
+        params,
+        signal ?? AbortSignal.timeout(120000),
+        extra,
+        progress,
+      )
     } catch (error) {
-      if (!(error instanceof RpcError)) this.failed(e, error)
+      if (!signal?.aborted && !(error instanceof RpcError)) this.failed(e, error)
       throw error
     }
   }

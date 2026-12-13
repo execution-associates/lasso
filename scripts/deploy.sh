@@ -32,7 +32,7 @@ isb exec dev -- bash -lc '
   mkdir -p dist
   cp packages/server/src/ui.generated.ts dist/ui.generated.ts.dev
   bun scripts/embed-ui.ts >/dev/null
-  bun build --compile --minify packages/server/src/main.ts --outfile dist/lasso >/dev/null
+  bun build --compile --minify packages/server/src/main.ts packages/server/src/gateway/codemode-worker.ts --outfile dist/lasso >/dev/null
   cp dist/ui.generated.ts.dev packages/server/src/ui.generated.ts
   (cd relay && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../dist/lasso-chat-relay .)
 ' deploy "$verified"

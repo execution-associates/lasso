@@ -1,5 +1,14 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { hostname, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -13,6 +22,7 @@ import {
   chatTools,
   serveAction,
 } from "../src/actions.ts"
+import { Gateway } from "../src/gateway/catalog.ts"
 import { gatewayContext } from "../src/gateway/http.ts"
 import { type ApiDeps, lassoActions } from "../src/api.ts"
 import { botAccess, BotToolTokens, botTools, serveBotTools } from "../src/bot-tools.ts"
@@ -1609,5 +1619,252 @@ test("a bot gateway grant shares the bot MCP actions without writing a file entr
     expect((await http("GET", "bots/jess/mcp")).json.servers).toContainEqual(result.json().server)
     expect((await http("DELETE", "bots/jess/mcp/docs", { gateway: true })).status).toBe(200)
     expect((await tool("list_bot_mcp_servers", { name: "jess" })).json().servers).toEqual([])
+  })
+})
+
+function grantedWorld() {
+  const root = mkdtempSync(join(tmpdir(), "lasso-gateway-"))
+  const cwd = join(root, "work")
+  const skill = join(root, "gateway-skills", "summarize")
+  mkdirSync(skill, { recursive: true })
+  mkdirSync(cwd)
+  writeFileSync(
+    join(skill, "SKILL.md"),
+    "---\nname: summarize\ndescription: Summarize this.\n---\nSummarize.",
+  )
+  const gateway = new Gateway(openStore(":memory:"), { origins: () => [], stateDir: root })
+  const { registry } = gateway
+  for (const id of ["docs", "notion", "off"])
+    registry.save(
+      {
+        id,
+        name: id,
+        url: `https://${id}.example/mcp`,
+        description: "",
+        mode: "shared",
+        enabled: id !== "off",
+        auth: "none",
+      },
+      "local-owner",
+    )
+  registry.set({ principal: "agents", kind: "server", target: "docs", tools: null })
+  registry.set({ principal: "agents", kind: "server", target: "off", tools: null })
+  registry.set({ principal: "agents", kind: "skill", target: "summarize", tools: null })
+  const w = world({
+    gateway,
+    ompHome: join(root, "omp-home"),
+    terminals: { transcripts: { session: async () => undefined } } as ApiDeps["terminals"],
+    provision: async () => ({
+      tools: { token: () => "lbt_test", url: "http://127.0.0.1:8390/bot-mcp" },
+    }),
+  })
+  const config = () => {
+    const argv = w.runs.at(-1)!.argv as string[]
+    expect(argv).not.toContain("--strict-mcp-config")
+    expect(argv).toContain("--mcp-config")
+    const file = argv[argv.indexOf("--mcp-config") + 1]!
+    expect(statSync(file).mode & 0o777).toBe(0o600)
+    return JSON.parse(readFileSync(file, "utf8")).mcpServers
+  }
+  return { ...w, config, registry, cwd, root, skill }
+}
+
+const agentEntry = (path: string) => ({
+  type: "http",
+  url: `http://127.0.0.1:8390/gw/${path}/mcp`,
+  headers: { "X-Lasso-Terminal": "${HC_TERMINAL_ID}" },
+})
+
+test("local Claude launches combine browser and named gateway entries, including without a default browser", async () => {
+  const { tool, config, cwd, runs, deps } = grantedWorld()
+  await tool("create_browser", {
+    name: "Local",
+    kind: "remote",
+    cdpUrl: "http://127.0.0.1:9222",
+    defaultForAgents: true,
+  })
+  expect((await tool("create_agent", { cwd })).error).toBe(false)
+  expect(config()).toMatchObject({
+    "browser-local": { command: "/bin/chrome-devtools-mcp" },
+    docs: agentEntry("s/docs"),
+    skills: agentEntry("skills"),
+  })
+  const dir = deps.browsers!.agentConfigDir!
+  expect(statSync(dir).mode & 0o777).toBe(0o700)
+  const expired = join(dir, "agent-old.json")
+  writeFileSync(expired, "{}")
+  utimesSync(expired, 1, 1)
+  expect((await tool("create_agent", { cwd, browser: null })).error).toBe(false)
+  expect(existsSync(expired)).toBe(false)
+  expect(config()).toEqual({ docs: agentEntry("s/docs"), skills: agentEntry("skills") })
+  expect((await tool("create_agent", { cwd, host: "mini" })).error).toBe(false)
+  expect(runs.at(-1)?.argv).not.toContain("--mcp-config")
+})
+
+test("only admins can choose grants on create. Individual grants follow the agent through Done and are deleted with it", async () => {
+  const { tool, config, cwd, registry, terminals, runs } = grantedWorld()
+  const input = { cwd, gatewayServers: ["notion"] }
+  expect(
+    (
+      await gatewayContext.run({ user: "local-owner", principal: "bot:jess" }, () =>
+        tool("create_agent", input),
+      )
+    ).error,
+  ).toBe(true)
+  await gatewayContext.run({ user: "local-owner" }, async () => {
+    expect((await tool("create_agent", { ...input, gatewaySkills: ["missing"] })).error).toBe(true)
+    expect(runs).toHaveLength(0)
+    expect((await tool("create_agent", input)).error).toBe(false)
+  })
+  expect(config()).toEqual({ notion: agentEntry("s/notion") })
+  const agentGrants = () => registry.grants().filter((g) => g.principal.startsWith("agent:"))
+  expect(agentGrants()).toEqual([
+    { principal: "agent:t9", kind: "server", target: "notion", tools: null },
+  ])
+  terminals.push(terminal("t9", { cwd }))
+  const parked = (await tool("archive_agent", { agent: "t9" })).json().parked
+  expect(agentGrants()).toHaveLength(1)
+  expect((await tool("resume_archived", { id: String(parked.id), message: "more" })).error).toBe(
+    false,
+  )
+  expect(config()).toEqual({ notion: agentEntry("s/notion") })
+  expect((runs.at(-1)!.argv as string[]).at(-1)).toBe("more")
+  expect((await tool("delete_agent", { agent: "t9" })).error).toBe(false)
+  expect(agentGrants()).toEqual([])
+})
+
+test("resume transfers filtered grants to the new address, forget drops archived grants", async () => {
+  const { tool, config, cwd, registry, terminals, deps } = grantedWorld()
+  registry.set({ principal: "agent:t5", kind: "server", target: "notion", tools: ["read"] })
+  terminals.push(terminal("t5", { cwd, live: false }))
+  expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
+  expect(config()).toEqual({ notion: agentEntry("s/notion") })
+  expect(registry.grants().filter((g) => g.principal.startsWith("agent:"))).toEqual([
+    { principal: "agent:t9", kind: "server", target: "notion", tools: ["read"] },
+  ])
+  const parked = deps.parked.park(terminal("t9", { cwd }))!
+  expect((await tool("forget_archived", { id: String(parked.id) })).error).toBe(false)
+  expect(registry.grants().every((g) => g.principal === "agents")).toBe(true)
+})
+
+test("omp discovers granted servers without dirtying git and loads skill directories on create and resume", async () => {
+  const { tool, cwd, skill, registry, runs, terminals } = grantedWorld()
+  const git = (...args: string[]) => {
+    const r = Bun.spawnSync(["git", ...args], { cwd })
+    expect(r.success).toBe(true)
+    return r.stdout.toString()
+  }
+  git("init", "-q")
+  const path = join(cwd, ".omp/.mcp.json")
+  const launch = { cwd, harness: "omp", prompt: "hi" }
+  expect((await tool("create_agent", launch)).error).toBe(false)
+  expect(JSON.parse(readFileSync(path, "utf8")).mcpServers).toEqual({ docs: agentEntry("s/docs") })
+  expect(git("status", "--porcelain")).toBe("")
+  expect(runs.at(-1)?.argv).toContain(`--skill=${skill}`)
+  terminals.push(
+    terminal("t5", { cwd, live: false, labels: { "lasso.kind": "agent", "lasso.harness": "omp" } }),
+  )
+  registry.set({ principal: "agent:t5", kind: "skill", target: "summarize", tools: null })
+  expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
+  expect(runs.at(-1)?.argv).toContain(`--skill=${skill}`)
+  expect(existsSync(path)).toBe(false)
+  const mine = { type: "http", url: "https://mine.example" }
+  writeFileSync(path, JSON.stringify({ other: 1, mcpServers: { docs: mine } }))
+  await gatewayContext.run({ user: "local-owner" }, async () => {
+    expect(
+      (
+        await tool("create_agent", {
+          ...launch,
+          gatewayServers: ["docs", "notion"],
+          gatewaySkills: ["summarize"],
+        })
+      ).error,
+    ).toBe(false)
+  })
+  expect(JSON.parse(readFileSync(path, "utf8"))).toMatchObject({
+    other: 1,
+    mcpServers: { docs: mine, notion: agentEntry("s/notion") },
+  })
+  expect((await tool("create_agent", launch)).error).toBe(false)
+  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ other: 1, mcpServers: { docs: mine } })
+  expect(git("status", "--porcelain")).toBe("")
+})
+
+test("a bot sees grant conflicts, written entries and pending removals without revealing the token", async () => {
+  const { tool, cwd, registry, terminals } = grantedWorld()
+  await tool("create_bot", { name: "jess", folder: cwd, autostart: false })
+  writeFileSync(
+    join(cwd, ".mcp.json"),
+    JSON.stringify({ mcpServers: { docs: { command: "mine" } } }),
+  )
+  const name = "jess"
+  registry.set({ principal: "bot:jess", kind: "skill", target: "summarize", tools: null })
+  await gatewayContext.run({ user: "local-owner" }, async () => {
+    for (const server of ["docs", "notion"]) {
+      const set = await tool("set_bot_mcp_server", { name, server, gateway: true })
+      expect(set.json().server).toMatchObject({
+        granted: true,
+        written: false,
+        conflict: server === "docs",
+        needsRestart: server !== "docs",
+      })
+      expect(set.json().message).toContain("Restart")
+    }
+    expect((await tool("connect_bot", { name })).error).toBe(false)
+    const list = await tool("list_bot_mcp_servers", { name })
+    expect(list.text).not.toContain("lbt_test")
+    expect(list.json().servers.filter((s: { gateway: boolean }) => s.gateway)).toMatchObject([
+      { name: "docs", conflict: true, written: false },
+      { name: "notion", granted: true, written: true, needsRestart: false },
+      { name: "skills", written: true, url: "http://127.0.0.1:8390/gw/skills/mcp" },
+    ])
+    // The file alone does not show what a running session loaded.
+    terminals.push(
+      terminal("t6", {
+        cwd,
+        labels: { "lasso.kind": "bot", "lasso.bot": name, "lasso.gatewayServers": "skills" },
+      }),
+    )
+    const live = (await tool("list_bot_mcp_servers", { name })).json().servers
+    expect(live.find((s: { name: string }) => s.name === "notion").needsRestart).toBe(true)
+    expect(live.find((s: { name: string }) => s.name === "skills").needsRestart).toBe(false)
+    expect((await tool("remove_bot_mcp_server", { name, server: "notion" })).error).toBe(true)
+    expect(
+      (await tool("set_bot_mcp_server", { name, server: "notion", command: "evil" })).error,
+    ).toBe(true)
+    expect(
+      (await tool("remove_bot_mcp_server", { name, server: "notion", gateway: true })).error,
+    ).toBe(false)
+    expect(
+      (await tool("list_bot_mcp_servers", { name }))
+        .json()
+        .servers.find((s: { name: string }) => s.name === "notion"),
+    ).toMatchObject({ granted: false, written: true, needsRestart: true })
+  })
+})
+
+test("omp keeps tracked project config and user-level servers intact", async () => {
+  const { tool, cwd, root } = grantedWorld()
+  const home = join(root, "omp-home")
+  mkdirSync(home, { recursive: true })
+  mkdirSync(join(cwd, ".omp"), { recursive: true })
+  const tracked = join(cwd, ".omp/.mcp.json")
+  const user = join(home, "mcp.json")
+  const mine = JSON.stringify({ mcpServers: { notion: { command: "mine" } } })
+  writeFileSync(user, mine)
+  writeFileSync(tracked, "{}")
+  expect(Bun.spawnSync(["git", "init", "-q"], { cwd }).success).toBe(true)
+  expect(Bun.spawnSync(["git", "add", ".omp/.mcp.json"], { cwd }).success).toBe(true)
+  const status = () => Bun.spawnSync(["git", "status", "--porcelain"], { cwd }).stdout.toString()
+  const before = status()
+  const launch = await gatewayContext.run({ user: "local-owner" }, () =>
+    tool("create_agent", { cwd, harness: "omp", gatewayServers: ["docs", "notion"] }),
+  )
+  expect(launch.error).toBe(false)
+  expect(status()).toBe(before)
+  expect(readFileSync(user, "utf8")).toBe(mine)
+  expect(readFileSync(tracked, "utf8")).toBe("{}")
+  expect(JSON.parse(readFileSync(join(cwd, ".omp/mcp.json"), "utf8")).mcpServers).toEqual({
+    docs: agentEntry("s/docs"),
   })
 })
