@@ -48,7 +48,10 @@ git -C "$dir" pull --ff-only --quiet
 
 # The next version: the mod's own when someone raised it past the marketplace's,
 # else the marketplace's bumped.
-current=$(jq -r '.version // "0.0.0"' "$dir/plugins/lasso/.claude-plugin/plugin.json" 2>/dev/null || echo 0.0.0)
+# The published version is the committed one: a dry run leaves its bump in the
+# working tree, and reading that would skip a number.
+current=$(git -C "$dir" show HEAD:plugins/lasso/.claude-plugin/plugin.json 2>/dev/null |
+  jq -r '.version // "0.0.0"' 2>/dev/null || echo 0.0.0)
 mine=$(jq -r .version "$mod/.claude-plugin/plugin.json")
 if [[ $(printf '%s\n%s\n' "$current" "$mine" | sort -V | tail -1) != "$current" ]]; then
   next=$mine
