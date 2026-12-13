@@ -14,7 +14,7 @@ import EmblaCarousel from "embla-carousel"
 import { WheelGesturesPlugin } from "embla-carousel-wheel-gestures"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { agentAsks } from "../domain/agentAsks.ts"
-import { agentById, waiting } from "../domain/fleet.ts"
+import { agentById, needsCount, waiting } from "../domain/fleet.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, shownWorld } from "../model.ts"
@@ -80,7 +80,7 @@ export const NowCarousel = carousel("NowCarousel", "(min-width: 1200px)")
  * How many asks the agent or bot on screen has open: what the Inbox's door
  * shows, and what the Inbox opens on (OpenedInbox). None on any other page.
  */
-export const focusedAsks = (model: AppModel): number => {
+const focusedAsks = (model: AppModel): number => {
   const place = placeOf(model.route)
   const shown = shownWorld(model)
   if (place.kind === "agent") {
@@ -94,43 +94,29 @@ export const focusedAsks = (model: AppModel): number => {
   return 0
 }
 
-/**
- * The Inbox's door, at the right of the rail's header, and in its folded strip.
- * `waiting` is everything in the Inbox: the rail shows it as a count beside
- * the icon (the strip is one icon wide and leaves it to the label).
- * `asks` says whether the agent or bot on screen has asks open: then its icon
- * is the accent, heavier (app.css, `.inbox-full`), and the Inbox opens on
- * them. Hovering it says ⌘J opens the Inbox too.
- */
-export const InboxButton = (
-  h: Html.H<AppMessage>,
-  asks: number,
-  tip: string | null,
-  place: string,
-  waiting = 0,
-) =>
-  Tip(h, {
-    id: `inbox:${place}`,
-    shown: tip,
-    onOpen: AppMessage.OpenedTip({ id: `inbox:${place}` }),
-    onClose: AppMessage.ClosedTip({ id: `inbox:${place}` }),
+/** Count the whole Inbox, highlighting asks from the agent or bot on screen. */
+export const InboxButton = (h: Html.H<AppMessage>, model: AppModel) => {
+  const asks = focusedAsks(model)
+  const count = needsCount(model.world)
+  return Tip(h, {
+    id: "inbox",
+    shown: model.tip,
+    onOpen: AppMessage.OpenedTip({ id: "inbox" }),
+    onClose: AppMessage.ClosedTip({ id: "inbox" }),
     trigger: (tooltip) =>
       tooltip
         .trigger(
-          // The icon button's shape without its ink colour, which would fight the accent.
           h.button.class(
-            "inbox-button relative inline-flex flex-none cursor-pointer items-center justify-center gap-1 rounded-control p-0",
-            place === "rail" && waiting > 0 ? "h-control px-1" : "size-control",
-            place !== "rail" && "rounded-control border border-faint",
-            asks > 0 ? "inbox-full text-accent hover:text-strong" : "text-muted hover:text-strong",
-            place === "rail" && "hover:bg-hover",
+            "inbox-button relative min-w-rail-action justify-self-start normal-case tracking-normal",
+            buttonClass("quiet"),
+            asks > 0 ? "inbox-full text-accent" : "text-strong",
           ),
         )
         .attr("type", "button")
         .attr(
           "aria-label",
           [
-            waiting > 0 ? `Inbox, ${waiting} need you` : "Inbox",
+            count > 0 ? `Inbox, ${count} need you` : "Inbox",
             asks > 0 && `${asks} ${asks === 1 ? "ask" : "asks"} from this one`,
           ]
             .filter(Boolean)
@@ -140,15 +126,15 @@ export const InboxButton = (
         .on("click", AppMessage.OpenedInbox())
         .children(
           Icon(h, "inbox"),
-          waiting > 0 &&
-            place === "rail" &&
-            Badge(h, String(waiting), "accent", "row-count").attr("aria-hidden", "true"),
+          "Inbox",
+          count > 0 && Badge(h, String(count), "accent", "row-count").attr("aria-hidden", "true"),
         ),
     content: [
       asks > 0 ? `Inbox, ${asks} ${asks === 1 ? "ask" : "asks"} here · ` : "Inbox · ",
       h.kbd.children("⌘J"),
     ],
   })
+}
 
 export const Inbox = (h: Html.H<AppMessage>, model: AppModel) => {
   const all = waiting(model.world)
