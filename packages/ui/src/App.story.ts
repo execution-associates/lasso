@@ -1721,9 +1721,13 @@ describe("the app", () => {
         assert.deepInclude(
           s.pending.find((one) => one.command.name === SaveAgentDefaults.name)?.command
             .args as object,
-          { change: { kind: "terminal", machine: null } },
+          { change: { machine: null } },
         )
         s.resolve(SaveAgentDefaults, Component.noop)
+        s.send(AppMessage.ClosedCreator())
+        s.send(AppMessage.OpenedCreator({ kind: "last", path: "" }))
+        assert.strictEqual(s.model.creator.kind, "git")
+        s.resolve(LoadProjects, Component.noop).resolve(LoadMachines, Component.noop)
       }),
   )
 

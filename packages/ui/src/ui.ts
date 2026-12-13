@@ -4,6 +4,7 @@ import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import type { Attention, BotState } from "./domain/fleet.ts"
 import { AppMessage } from "./messages.ts"
+import { Icon } from "./icons.ts"
 import { Tip } from "./ui/Tip.ts"
 import { buttonClass } from "./ui/Button.ts"
 import { HeaderBar } from "./ui/HeaderBar.ts"
@@ -100,12 +101,25 @@ export const MoreButton = <M>(
 /** A plus drawn in CSS, for "New agent". */
 export const Plus = <M>(h: Html.H<M>) => h.span.class("plus").attr("aria-hidden", "true")
 
-/**
- * The square "+" that opens the new-agent dialog, with its shortcut in a
- * tooltip. It is the same everywhere: the rail's foot, its folded strip,
- * and the app bars of Now and Agents on a phone. 28px, the button family.
- * `place` tells its tooltip apart from the other buttons'.
- */
+export const NewTerminalButton = (h: Html.H<AppMessage>, tip: string | null, place: string) =>
+  Tip(h, {
+    id: `new-terminal:${place}`,
+    shown: tip,
+    onOpen: AppMessage.OpenedTip({ id: `new-terminal:${place}` }),
+    onClose: AppMessage.ClosedTip({ id: `new-terminal:${place}` }),
+    align: "end",
+    trigger: (tooltip) =>
+      tooltip
+        .trigger(h.button.class("new-terminal", buttonClass("icon")))
+        .attr("type", "button")
+        .attr("aria-label", "New terminal")
+        .attr("aria-keyshortcuts", "Meta+I Control+I")
+        .on("click", AppMessage.OpenedCreator({ kind: "terminal", path: "" }))
+        .children(Icon(h, "prompt")),
+    content: ["New terminal · ", h.kbd.children("⌘I")],
+  })
+
+/** Match the Inbox's footprint in the expanded rail. */
 export const NewAgentButton = (h: Html.H<AppMessage>, tip: string | null, place: string) =>
   Tip(h, {
     id: `new-agent:${place}`,
@@ -115,12 +129,18 @@ export const NewAgentButton = (h: Html.H<AppMessage>, tip: string | null, place:
     align: "end",
     trigger: (tooltip) =>
       tooltip
-        .trigger(h.button.class("new-agent", buttonClass("icon"), "border-outline text-strong"))
+        .trigger(
+          h.button.class(
+            "new-agent",
+            buttonClass(place === "rail" ? "secondary" : "icon"),
+            place === "rail" ? "min-w-rail-action" : "border-outline text-strong",
+          ),
+        )
         .attr("type", "button")
         .attr("aria-label", "New agent")
         .attr("aria-keyshortcuts", "Meta+O Control+O")
         .on("click", AppMessage.OpenedCreator({ kind: "last", path: "" }))
-        .children(Plus(h)),
+        .children(Plus(h), place === "rail" && "Agent"),
     content: ["New agent · ", h.kbd.children("⌘O")],
   })
 
