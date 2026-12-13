@@ -1724,7 +1724,10 @@ export const ChatView = (
   const machine = machineOf(terminal.address)
   const uploading = files.some((file) => file.state === "sending")
   const landed = files.some((file) => file.state === "landed")
-  const sendable = (draft.trim() !== "" || landed) && !blocked && !uploading
+  const transfer = model.draftTransfers[id]
+  const sending = model.chatSending[id]
+  const sendable =
+    (draft.trim() !== "" || landed) && !blocked && !uploading && !transfer && !sending
   const missing = () =>
     h.div
       .class("chat-missing flex flex-col items-start gap-3 py-6")
@@ -1896,6 +1899,18 @@ export const ChatView = (
           ),
         )
         .children(
+          sending &&
+            h.p
+              .class("mb-2 truncate text-13 text-muted")
+              .attr("role", "status")
+              .children(`Sending… ${sending.text}`),
+          transfer === "conflict" &&
+            h.p
+              .class("mb-2 text-13 text-strong")
+              .attr("role", "alert")
+              .children(
+                "Review the draft in Terminal. Clear it there, then return to Chat to send.",
+              ),
           // Scrolled up a screen or more: a way back to the newest, saying what is new since.
           terminal.address in model.chatAway &&
             (() => {
@@ -1996,6 +2011,8 @@ export const ChatView = (
                 .disabled(blocked),
               h.textarea
                 .ref(chatInput(id))
+                .attr("data-chat-draft", id)
+                .attr("aria-busy", transfer === "pending" ? "true" : "false")
                 .class(
                   "compose-field min-h-child min-w-0 flex-1 resize-none border-0 bg-transparent py-1 text-14 text-strong placeholder:text-muted focus:outline-none",
                 )

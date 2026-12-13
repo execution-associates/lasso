@@ -15,6 +15,7 @@ import {
   type DialogDeps,
 } from "./dialogs.ts"
 import type { ChatQueue } from "./chat-queue.ts"
+import type { Drafts } from "./drafts.ts"
 import { claudeEfforts } from "./claude-efforts.ts"
 import { ModPaneError, ModPanes } from "./mod-panes.ts"
 import { nameable, trivialCommand } from "./naming.ts"
@@ -46,6 +47,7 @@ export interface TerminalDeps {
   }
   /** What agents' chats hold while they work (chat-queue.ts). */
   readonly queue?: ChatQueue
+  readonly drafts?: Drafts
   /** Claude Code's replies as they stream, from the sessions lasso started on it (tap.ts). */
   readonly tap?: TapReader
   /** The environment of a shell lasso starts on a machine: Claude Code's theme in launch mode (claude-theme.ts). */
@@ -357,8 +359,8 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         "Type a message into a terminal's session and submit it: pasted whole, then Enter. Refused while it is blocked on a dialog, so a message never answers one by accident.",
       method: "POST",
       path: "terminals/:address/send",
-      input: S.Struct({ address: S.String, text: S.String }),
-      run: async ({ address, text }) => {
+      input: S.Struct({ address: S.String, text: S.String, fromChat: optional(S.Boolean) }),
+      run: async ({ address, text, fromChat }) => {
         if (text.trim() === "") throw new ActionError("text is required")
         const found = find(address)
         if (!found?.live) throw new ActionError("no such terminal", 404)
@@ -371,6 +373,27 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         }
         if (found.status?.state === "blocked") {
           throw new ActionError("it is waiting on a dialog; answer that first", 409)
+        }
+        if (fromChat && (found.program === "omp" || found.program === "claude")) {
+          const filled = await deps.drafts?.fillForSend(address, text)
+          if (filled) {
+            if (filled.status !== "ok" || filled.text !== text)
+              throw new ActionError(
+                "couldn't fill the prompt. Check Terminal before sending again.",
+                409,
+              )
+            const current = find(address)
+            if (
+              !current?.live ||
+              current.program !== found.program ||
+              current.status?.state === "blocked"
+            )
+              throw new ActionError("the session changed. Check its terminal.", 409)
+            // The editor already holds the whole message. A key, unlike a
+            // second paste, doesn't wait for the old draft to be submitted.
+            await call("terminal.keys", { terminal: address, keys: ["enter"] })
+            return { ok: true, status: current.status?.state ?? null, started: null }
+          }
         }
         const sent = await call<{ status?: string | null; started?: boolean | null }>(
           "terminal.send",

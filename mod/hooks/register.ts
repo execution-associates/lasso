@@ -47,6 +47,7 @@ import {
   WAITING_JUDGE,
   withAsksNote,
 } from "./asks"
+import { draftBridge } from "./draft"
 
 /** Lasso's own loopback, where it answers on the machine it runs on. */
 const LOOPBACK = "http://127.0.0.1:8390"
@@ -676,6 +677,50 @@ async function tellTurn($: EngineInterface, over: boolean): Promise<void> {
   }
 }
 
+// ---- the person's unsent prompt follows the view
+
+/** The long poll this session runs, while lasso asks for its terminal's draft. */
+let drafts: { stop(): void } | null = null
+/** Bumped at every stop, so a bridge still being set up does not outlive it. */
+let draftRun = 0
+
+/** Ends the session's bridge; its current poll is dropped. */
+function stopDrafts() {
+  draftRun++
+  drafts?.stop()
+  drafts = null
+}
+
+/**
+ * Starts the bridge for a lasso here, an interactive terminal lasso started,
+ * and a Claude Code that has the prompt box's read and write. A version
+ * without them is never polled.
+ */
+async function startDrafts($: EngineInterface, e: { isInteractive?: boolean }): Promise<void> {
+  stopDrafts()
+  const run = draftRun
+  const base = local
+  if (!base || e.isInteractive !== true || !(await ownTerminal($))) return
+  const surfaces = await $.session.surfaces().catch((): readonly string[] => [])
+  if (!surfaces.includes("terminal") || run !== draftRun) return
+  // A read is the probe: a Claude Code without the prompt box's read and
+  // write refuses it, and is never polled. Reading changes nothing.
+  try {
+    await $.prompt.read()
+  } catch {
+    return
+  }
+  const headers = await askHeaders($)
+  if (run !== draftRun) return
+  drafts = draftBridge($, base, headers)
+}
+
+/** Clear and resume change the conversation, not the terminal. No new session.start follows. */
+async function onSessionEnd($: EngineInterface, e: any, next: any) {
+  if (e.reason !== "clear" && e.reason !== "resume") stopDrafts()
+  return next(e)
+}
+
 // ---- a turn that ends leaving something with the person
 
 /**
@@ -1013,6 +1058,7 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
   connectorDownAt = 0
   local = await localLasso($).catch(() => null)
   if (local) {
+    await startDrafts($, e).catch(() => undefined)
     await $.tool.register(OPEN_FILE).catch(() => {})
     await $.tool.register(OPEN_PAGE).catch(() => {})
     await $.command
@@ -1055,4 +1101,6 @@ export const register: Register = (on) => {
   on("tool.check", onToolCheck)
   on("classic.Stop", onStop)
   on("classic.PermissionDenied", onDenied)
+  // A draft bridge runs until the session ends or the mod is unloaded.
+  on("session.end", onSessionEnd)
 }

@@ -1178,7 +1178,9 @@ it.effect("chat sends between foreground turns even while background agents keep
       restore: "Send now",
       after: "s:4",
     })
-    s.resolve(SendToTerminal, Component.noop)
+    s.expect(Locator.text("Sending… Send now")).toExist()
+    s.resolve(SendToTerminal, AppMessage.AcceptedChat({ id: "t1" }))
+    s.expect(Locator.text("Sending… Send now")).toBeAbsent()
     s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
     s.resolve(
       LoadTranscript,
@@ -1191,7 +1193,7 @@ it.effect("chat sends between foreground turns even while background agents keep
     )
     s.type(box, "Hold this")
     s.click(button("Send")).expectHas(QueueToTerminal)
-    s.resolve(QueueToTerminal, Component.noop)
+    s.resolve(QueueToTerminal, AppMessage.AcceptedChat({ id: "t1" }))
   }),
 )
 
@@ -1262,6 +1264,7 @@ describe("a chat whose session is not read", () => {
       s.type(box, "Keep these words")
       s.click(button("Send")).expectExact(SendToTerminal)
       s.expect(box).toHaveValue("")
+      s.expect(Locator.text("Sending… Keep these words")).toExist()
       s.resolve(
         SendToTerminal,
         AppMessage.NotSentChat({

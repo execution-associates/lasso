@@ -330,8 +330,11 @@ loops, which hold their own lock. It shares production's tap too (its
 socket is in the same state folder), so an agent it starts streams when
 `lasso-tap.service` runs; `lasso tap` from the checkout stands in for it. It reads production's settings from that
 `lasso.db` (Settings › Server), never bringing any in, and never takes its Access
-or bots listeners. Bots keep talking to production. A server change that production
-should run still needs a deploy.
+or bots listeners. Bots keep talking to production. Local Claude Code agents
+started here get this checkout's `mod/` for their session, ahead of any
+installed copy. Start a new agent from the dev page to try draft handoff:
+existing agents still connect to the server that started them. A server
+change that production should run still needs a deploy.
 
 ## Deploying
 

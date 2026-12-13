@@ -93,6 +93,7 @@ import {
   SaveUiState,
   SaveAgentDefaults,
   SaveAgentView,
+  ExchangeDraft,
   SavePane,
   openFileAsks,
   themeChanges,
@@ -999,11 +1000,13 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   pins: [],
   pinRev: 0,
   drafts: {},
+  draftTransfers: {},
   draftFiles: {},
   agentView: {},
   newAgentView: "chat",
   chatOpen: {},
   chatFiles: {},
+  chatSending: {},
   agentViewSaving: {},
   chatAway: {},
   promptOutOfView: {},
@@ -1245,14 +1248,46 @@ export const App = Html.component({
     // An agent's Chat or Terminal, shown at once and kept by lasso for every reload and device.
     // A phone keeps no pick: it never shows an agent's terminal, so its Chat would
     // overwrite the desktop's Terminal.
-    const keepView = (id: string, view: "chat" | "terminal") =>
-      model.narrow
-        ? $.set(model)
-        : $.set({
-            ...model,
-            agentView: { ...model.agentView, [id]: view },
-            agentViewSaving: { ...model.agentViewSaving, [id]: true },
-          }).run(SaveAgentView.make({ id, view }))
+    const saveView = (base: AppModel, id: string, view: "chat" | "terminal") => {
+      const saved = $.set({
+        ...base,
+        agentView: { ...base.agentView, [id]: view },
+        agentViewSaving: { ...base.agentViewSaving, [id]: true },
+      }).run(SaveAgentView.make({ id, view }))
+      return view === "chat"
+        ? saved.run(FocusLanding.make({ key: id, pane: null, composer: true }))
+        : saved
+    }
+    const keepView = (id: string, view: "chat" | "terminal") => {
+      if (model.narrow || model.draftTransfers[id] === "pending") return $.set(model)
+      if (model.chatSending[id]) return saveView(model, id, view)
+      const terminal = agentById(world, id)
+      const original = draftOf(model, `chat:${id}`)
+      if (
+        !terminal ||
+        !terminal.live ||
+        terminal.address.includes("/") ||
+        terminal.labels["lasso.sdk"] ||
+        !(terminal.program === "claude" || isOmpAgent(terminal)) ||
+        viewOf(model, terminal) === view ||
+        (view === "terminal" && (!original || model.draftTransfers[id] === "conflict"))
+      )
+        return saveView(model, id, view)
+      const pending = {
+        ...model,
+        draftTransfers: { ...model.draftTransfers, [id]: "pending" as const },
+      }
+      // Keep the textarea mounted until its selection and text have been copied.
+      const step = view === "chat" ? saveView(pending, id, view) : $.set(pending)
+      return step.run(
+        ExchangeDraft.make({
+          id,
+          terminal: terminal.address,
+          original,
+          action: view === "chat" ? "read" : "write",
+        }),
+      )
+    }
     /** `midTurn`: the header's Archive, which interrupts a working agent's turn first. */
     const park = (ids: ReadonlyArray<string>, midTurn = false) => {
       const terminals = ids
@@ -2999,6 +3034,42 @@ export const App = Html.component({
               }),
             ).run(save)
       }
+      case "ExchangedDraft": {
+        const { id, terminal, action, original, text, cursor, status } = message
+        const key = `chat:${id}`
+        const current = draftOf(model, key)
+        const { [id]: _, ...draftTransfers } = model.draftTransfers
+        const done = { ...model, draftTransfers }
+        const conflict = () =>
+          notice(
+            {
+              ...done,
+              draftTransfers: { ...draftTransfers, [id]: "conflict" as const },
+            },
+            "Both views have drafts. Clear the terminal prompt and switch back to Chat to send.",
+            { error: true },
+          )
+        if (action === "write") {
+          const copied = status === "ok" && text === original
+          const next =
+            copied && current === original
+              ? { ...done, drafts: { ...model.drafts, [key]: "" } }
+              : status === "unavailable"
+                ? notice(done, "Draft kept in Chat. This terminal couldn't take it.", {
+                    error: true,
+                  })
+                : conflict()
+          return saveView(next, id, "terminal")
+        }
+        if (action === "clear") return $.set(status === "ok" && !text ? done : conflict())
+        if (status === "unavailable") return $.set(done)
+        if (status !== "ok" || (text && current && text !== current)) return $.set(conflict())
+        if (!text) return $.set(done)
+        // Copy first. Only release the terminal's copy if it still matches exactly.
+        return $.set({ ...model, drafts: { ...model.drafts, [key]: text } }).run(
+          ExchangeDraft.make({ id, terminal, action: "clear", original: text, cursor }),
+        )
+      }
       case "SavedAgentView": {
         const { [message.id]: _, ...rest } = model.agentViewSaving
         return $.set({ ...model, agentViewSaving: rest })
@@ -3031,6 +3102,7 @@ export const App = Html.component({
       // Attached files go with it as their paths on the agent's machine, space-separated
       // after the words as today's lasso sends them: Claude Code reads each, and loads an image.
       case "SentChat": {
+        if (model.draftTransfers[message.id] || model.chatSending[message.id]) return model
         const key = `chat:${message.id}`
         const files = model.chatFiles[message.id] ?? []
         if (files.some((one) => one.state === "sending")) return model
@@ -3057,7 +3129,10 @@ export const App = Html.component({
         }
         const terminal = chatTerminal(world, message.id)
         if (!terminal || text === "") return model
-        return $.set(sent).run(chatCommand(world, terminal, text, message.id, typed))
+        return $.set({
+          ...sent,
+          chatSending: { ...model.chatSending, [message.id]: { text, files } },
+        }).run(chatCommand(world, terminal, text, message.id, typed))
       }
       case "LoadedOmpCatalog":
         // The stream hands the same catalog on every mount: only news redraws.
@@ -3100,7 +3175,12 @@ export const App = Html.component({
         const value = draft.trim() === "" ? message.text : `${message.text}\n\n${draft}`
         return $.set({ ...model, drafts: { ...model.drafts, [key]: value } })
       }
+      case "AcceptedChat": {
+        const { [message.id]: _, ...chatSending } = model.chatSending
+        return $.set({ ...model, chatSending })
+      }
       case "NotSentChat": {
+        const { [message.id]: pending, ...chatSending } = model.chatSending
         // Refused (a dialog open, the agent gone): the words go back in the box,
         // before anything typed since, so they can be sent once it is clear.
         const key = `chat:${message.id}`
@@ -3112,9 +3192,19 @@ export const App = Html.component({
               ? message.text
               : `${message.text}\n\n${draft}`
         return $.set(
-          notice({ ...model, drafts: { ...model.drafts, [key]: value } }, message.reason, {
-            error: true,
-          }),
+          notice(
+            {
+              ...model,
+              chatSending,
+              drafts: { ...model.drafts, [key]: value },
+              chatFiles: {
+                ...model.chatFiles,
+                [message.id]: [...(pending?.files ?? []), ...(model.chatFiles[message.id] ?? [])],
+              },
+            },
+            message.reason,
+            { error: true },
+          ),
         )
       }
       case "InterruptedAgent": {

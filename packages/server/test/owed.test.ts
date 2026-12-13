@@ -7,6 +7,7 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { exampleTheme, type Fleet, type Terminal } from "@lasso/protocol"
 import { serveAction } from "../src/actions.ts"
+import { Drafts } from "../src/drafts.ts"
 import { type ApiDeps, lassoActions } from "../src/api.ts"
 import { Bots, type Core } from "../src/bots.ts"
 import { Access } from "../src/cloudflare.ts"
@@ -49,6 +50,7 @@ const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
 function world(
   options: {
     usage?: Usage
+    drafts?: Drafts
     scan?: (roots: ReadonlyArray<string>) => Promise<Array<{ name: string; path: string }>>
   } = {},
 ) {
@@ -101,7 +103,11 @@ function world(
     projects: () => projectList.list(),
     gatewayUrl: "http://127.0.0.1:8390/llm",
     resolve: async (reference) => `resolved(${reference})`,
-    terminals: { transcripts: new Transcripts(call, () => "/home/u"), sleep: async () => {} },
+    terminals: {
+      ...(options.drafts && { drafts: options.drafts }),
+      transcripts: new Transcripts(call, () => "/home/u"),
+      sleep: async () => {},
+    },
     settings: {
       usage: options.usage ?? new Usage({ credentials: async () => undefined }),
       projectList,
@@ -192,6 +198,41 @@ test("a split runs beside its parent, on its machine, ends with it, and types no
   expect(w.runs[1]).toMatchObject({ parent: "t1", argv: ["bash", "-l"] })
   expect((await w.http("POST", "terminals", { parent: "t1", machine: "box" })).status).toBe(400)
   expect((await w.http("POST", "terminals", { parent: "t404" })).status).toBe(404)
+})
+
+test("Chat submits a transferred draft once without waiting on herdr's stale draft or entering over new text", async () => {
+  const drafts = new Drafts()
+  const w = world({ drafts })
+  const post = (path: string, body = {}) =>
+    drafts.serve(
+      new Request("http://localhost", {
+        method: "POST",
+        headers: { "x-lasso-terminal": "t1" },
+        body: JSON.stringify(body),
+      }),
+      `/api/draft/${path}`,
+      true,
+      () => true,
+    )
+  const answer = async (text: string, status = "ok") => {
+    const job = (await (await post("mine")).json()) as { id: string }
+    await post("mine/result", { id: job.id, text, cursor: text.length, status })
+    return job
+  }
+  const clear = post("t1", { expected: "from terminal", text: "", cursor: 0 })
+  await answer("")
+  await clear
+  const send = () => w.http("POST", "terminals/t1/send", { text: "edited in chat", fromChat: true })
+  const sent = send()
+  expect(await answer("edited in chat")).toMatchObject({ expected: "", text: "edited in chat" })
+  expect((await sent).status).toBe(200)
+  expect(w.calls).toEqual([
+    { method: "terminal.keys", params: { terminal: "t1", keys: ["enter"] } },
+  ])
+  const conflict = send()
+  await answer("other draft", "conflict")
+  expect((await conflict).status).toBe(409)
+  expect(w.calls).toHaveLength(1)
 })
 
 test("send pastes and submits; refused while a dialog is up. Interrupt only while it works", async () => {

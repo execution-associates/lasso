@@ -79,6 +79,7 @@ import { Usage, type UsageProvider } from "./usage.ts"
 import { type HcClient, isFocusReport } from "./hc.ts"
 import type { ServerWebSocket } from "bun"
 import { ChatQueue, QueueDelivery, queuedText } from "./chat-queue.ts"
+import { Drafts } from "./drafts.ts"
 
 if (process.argv[2] === "--version" || process.argv[2] === "version") {
   const { lassoVersion } = await import("./version.ts")
@@ -253,6 +254,7 @@ const runProgram = (params: Record<string, unknown>): Promise<{ address?: string
 const store = openStore()
 // What agents' chats hold while they work (chat-queue.ts): on the fleet, so the UI shows it.
 const chatQueue = new ChatQueue(store, () => fleet.refresh())
+const drafts = new Drafts()
 fleet.queued = () => chatQueue.all()
 // Lasso's own settings live in lasso.db (server-settings.ts): what the environment
 // holds anew comes in first, then the environment is made the database's, so
@@ -704,6 +706,8 @@ const deps: ApiDeps = {
   // omp's agent folder here: its theme follows lasso's too (omp-theme.ts).
   ompHome: process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"),
   agentMod: async () => {
+    // A session-only plugin takes precedence over the installed one for this dev run.
+    if (process.env.LASSO_DEV_MOD_DIR) return process.env.LASSO_DEV_MOD_DIR
     // Installed as a plugin, Claude Code loads it itself: no second copy.
     if (await modPlugin.installed()) return null
     // A release keeps the mod beside the binary; a checkout has it in mod/.
@@ -721,6 +725,7 @@ const deps: ApiDeps = {
     transcripts,
     annotate: (address, msg, questions) => fleet.annotate(address, msg, questions),
     queue: chatQueue,
+    drafts,
     tap,
   },
   settings: {
@@ -1219,6 +1224,18 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         const bot = bots.list().find((one) => one.name === decodeURIComponent(pictured[1]!))
         if (!bot) return new Response("no such bot", { status: 404 })
         return serveAvatar(request, folderOf(bot))
+      }
+      if (url.pathname.startsWith("/api/draft/")) {
+        return drafts.serve(request, url.pathname, role === "local", (address) =>
+          fleet
+            .snapshot()
+            .terminals.some(
+              (terminal) =>
+                terminal.address === address &&
+                terminal.live &&
+                terminal.status?.state !== "blocked",
+            ),
+        )
       }
       // A chat's queue, the agent's side: the lasso mod takes its terminal's at each step (chat-queue.ts).
       if (url.pathname === "/api/chat-queue/mine/take" && request.method === "POST") {

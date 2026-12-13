@@ -39,6 +39,7 @@ import {
   SaveUiState,
   SavePane,
   SaveAgentView,
+  ExchangeDraft,
   LoadSdkStream,
   LoadRemote,
   InterruptTerminal,
@@ -1419,6 +1420,74 @@ describe("the app", () => {
         assert.strictEqual(viewOf(s.model, t1()), "terminal")
         assert.strictEqual(viewOf(s.model, t2()), "chat")
       }),
+  )
+
+  it.effect("a draft moves only after the receiving editor has it; a racing edit keeps both", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const id = "t1"
+      const key = "chat:t1"
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal(id)) }))
+      const original = "one\n  two"
+      s.send(AppMessage.UpdatedDraft({ key, value: original }))
+      s.send(AppMessage.ToggledAgentView({ id, view: "terminal" }))
+      assert.strictEqual(s.model.drafts[key], original)
+      const reply = { id, terminal: id, original, cursor: 2, text: original, status: "ok" as const }
+      s.resolve(ExchangeDraft, AppMessage.ExchangedDraft({ ...reply, action: "write" }))
+      assert.strictEqual(s.model.drafts[key], "")
+      s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id, ok: true }))
+      s.send(AppMessage.ToggledAgentView({ id, view: "chat" }))
+      s.resolve(FocusLanding, Component.noop)
+      s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id, ok: true }))
+      const edited = `${original}!`
+      s.resolve(
+        ExchangeDraft,
+        AppMessage.ExchangedDraft({ ...reply, action: "read", original: "", text: edited }),
+      )
+      assert.strictEqual(s.model.drafts[key], edited)
+      s.keepPending(ExchangeDraft)
+      s.send(AppMessage.SentChat({ id }))
+      assert.strictEqual(s.model.drafts[key], edited)
+      s.resolve(
+        ExchangeDraft,
+        AppMessage.ExchangedDraft({
+          ...reply,
+          action: "clear",
+          original: edited,
+          text: `${edited}?`,
+          status: "conflict",
+        }),
+      )
+      s.send(AppMessage.SentChat({ id }))
+      assert.strictEqual(s.model.drafts[key], edited)
+      assert.strictEqual(s.model.draftTransfers[id], "conflict")
+      s.expectNone()
+    }),
+  )
+
+  it.effect("an unavailable editor leaves the Chat draft intact and the terminal accessible", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const id = "t1"
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal(id, { program: "omp" })) }))
+      s.send(AppMessage.UpdatedDraft({ key: "chat:t1", value: "unsent" }))
+      s.send(AppMessage.ToggledAgentView({ id, view: "terminal" }))
+      s.resolve(
+        ExchangeDraft,
+        AppMessage.ExchangedDraft({
+          id,
+          terminal: id,
+          action: "write",
+          original: "unsent",
+          text: "",
+          cursor: 0,
+          status: "unavailable",
+        }),
+      )
+      s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id, ok: true }))
+      assert.strictEqual(s.model.drafts["chat:t1"], "unsent")
+      assert.strictEqual(s.model.agentView[id], "terminal")
+    }),
   )
 
   it.effect(

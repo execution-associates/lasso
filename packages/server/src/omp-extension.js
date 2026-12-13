@@ -3,6 +3,133 @@
 // midway. No provider traffic, credentials or tool results cross the socket.
 import { chmodSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+
+// The person's unsent prompt follows them between an agent's Chat and its own
+// terminal. Only a main session's interactive composer takes part, and a draft
+// naming a picture or video is left alone: the wire is text, so a write would
+// drop the attachment. Nothing is submitted, and no draft is logged.
+
+/** Whether this session has the interactive composer a draft can move. */
+const canDraft = (ctx) =>
+  ctx?.agent?.kind === "main" &&
+  ctx.mode === "tui" &&
+  ctx.hasUI === true &&
+  ctx.ui?.supportsEditor === true &&
+  typeof ctx.ui.getEditorText === "function" &&
+  typeof ctx.ui.setEditorText === "function"
+
+/** Whether the draft names a picture or video the text wire cannot carry. */
+function attached(ctx, text) {
+  if (/\[(?:Image|Video) #\d+/.test(text)) return true
+  return ["chip.image", "chip.video"].some((key) => {
+    let icon = ""
+    try {
+      icon = ctx.ui.theme.symbols.symbol(key)
+    } catch {}
+    return !!icon && text.includes(`${icon} #`)
+  })
+}
+
+/** The composer's draft and caret, or undefined without a readable box. */
+function draftBox(ctx) {
+  try {
+    const text = ctx.ui.getEditorText()
+    return typeof text === "string" ? { text, cursor: text.length } : undefined
+  } catch {}
+}
+
+/** One request's answer, from the composer as it reads now. */
+function answerDraft(ctx, job) {
+  const id = job.id
+  const before = draftBox(ctx)
+  if (!before) return { id, status: "unavailable", text: "", cursor: 0 }
+  if (attached(ctx, before.text)) return { id, status: "unavailable", text: "", cursor: 0 }
+  // No `expected` asks for a read.
+  if (job.expected === undefined) return { id, status: "ok", ...before }
+  if (before.text !== job.expected) return { id, status: "conflict", ...before }
+  // The same text changes nothing, so the caret and undo history stay.
+  if (typeof job.text !== "string" || job.text === before.text)
+    return { id, status: "ok", ...before }
+  try {
+    ctx.ui.setEditorText(job.text)
+  } catch {}
+  const after = draftBox(ctx)
+  return after?.text === job.text
+    ? { id, status: "ok", ...after }
+    : { id, status: "unavailable", ...(after ?? before) }
+}
+
+/** Long polls lasso for one request at a time and answers it from the main composer. */
+function registerDrafts(pi, url, terminal) {
+  const base = url.replace(/\/+$/, "")
+  const headers = { "x-lasso-terminal": terminal, "content-type": "application/json" }
+  const post = (path, body, signal) =>
+    fetch(`${base}${path}`, { method: "POST", headers, body, signal, redirect: "error" })
+  let ctx
+  let loop
+  let halted = false
+  const start = (one) => {
+    ctx = one
+    if (loop || halted || !canDraft(one)) return
+    const control = new AbortController()
+    loop = control
+    void (async () => {
+      let wait = 0
+      const { signal } = control
+      while (!signal.aborted && canDraft(ctx)) {
+        try {
+          const poll = await post(
+            "/api/draft/mine",
+            "{}",
+            AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
+          )
+          if (poll.status === 404 || poll.status === 405) return
+          if (poll.ok) {
+            const job = await poll.json()
+            if (signal.aborted) return
+            if (!job.id) {
+              wait = 0
+              continue
+            }
+            const sent = await post(
+              "/api/draft/mine/result",
+              JSON.stringify(answerDraft(ctx, job)),
+              AbortSignal.any([signal, AbortSignal.timeout(3_000)]),
+            )
+            if (sent.status === 404 || sent.status === 405) return
+            if (sent.ok) {
+              wait = 0
+              continue
+            }
+          }
+        } catch {
+          if (signal.aborted) return
+        }
+        wait = wait === 0 ? 500 : Math.min(wait * 2, 15_000)
+        await delay(wait, undefined, { signal }).catch(() => {})
+      }
+    })().finally(() => {
+      if (loop === control) {
+        loop = undefined
+        halted = true
+      }
+    })
+  }
+  const stop = () => {
+    ctx = undefined
+    const held = loop
+    loop = undefined
+    held?.abort()
+  }
+  for (const event of ["session_start", "session_switch", "session_branch", "session_clear"])
+    pi.on(event, (_, one) => {
+      if (one?.agent?.kind === "main") start(one)
+    })
+  pi.on("session_shutdown", (_, one) => {
+    if (one?.agent?.kind === "main") stop()
+  })
+}
 
 export default function lasso(pi) {
   const terminal = process.env.HC_TERMINAL_ID
@@ -15,6 +142,7 @@ export default function lasso(pi) {
       .pop()
       .replace(/\.jsonl$/, "")
   registerOmpAsks(pi, url, terminal, sessionId)
+  registerDrafts(pi, url, terminal)
 
   let server
   let file
