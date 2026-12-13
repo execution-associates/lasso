@@ -286,9 +286,13 @@ const appleEndpoint = (endpoint: string): boolean => {
   }
 }
 
-/** The agent's page, as the UI routes it. */
-export const pageOf = (terminal: Terminal): string =>
-  `/agent/${encodeURIComponent(terminal.name ?? terminal.address.replaceAll("/", "~"))}`
+/** Bot terminals have a bot page, not an agent page. */
+export const pageOf = (terminal: Terminal): string => {
+  const bot = terminal.labels["lasso.bot"]
+  return bot
+    ? `/bot/${encodeURIComponent(bot)}`
+    : `/agent/${encodeURIComponent(terminal.name ?? terminal.address.replaceAll("/", "~"))}`
+}
 
 /** Programs that only start another, whose name says nothing about the session: never a title. */
 const wrappers: ReadonlySet<string> = new Set([

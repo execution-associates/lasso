@@ -28,7 +28,8 @@
 // agent reads its ask as open until the window has run out, then dismissed.
 import type { Database } from "bun:sqlite"
 import { randomBytes } from "node:crypto"
-import { askUrlOf } from "@lasso/protocol"
+import { askUrlOf, type Terminal } from "@lasso/protocol"
+import { pageOf } from "./push.ts"
 
 export interface AskOption {
   readonly id: string
@@ -197,6 +198,7 @@ const iso = (ms: number | null | undefined): string | null =>
   ms === null || ms === undefined ? null : new Date(ms).toISOString()
 
 export interface AgentAsksOptions {
+  readonly terminals?: () => ReadonlyArray<Terminal>
   readonly now?: () => number
   /** How long a dismissal can be undone before the agent hears of it. */
   readonly undoMs?: number
@@ -293,6 +295,13 @@ export class AgentAsks {
   /** The ask as the UI shows it. */
   view(row: Row): AgentAskView {
     const answer = row.answer ? (JSON.parse(row.answer) as Answer) : undefined
+    // Older asks stored agent links even for bots. Match both fields in case an address was reused.
+    const bot = row.page?.startsWith("/agent/")
+      ? this.options.terminals?.().find(
+          (one) => one.address === row.terminal && one.labels["lasso.bot"] === row.title,
+        )
+      : undefined
+    const page = bot ? pageOf(bot) : row.page
     return {
       id: row.id,
       bot: "",
@@ -314,7 +323,7 @@ export class AgentAsks {
       agent: {
         address: row.terminal,
         title: row.title,
-        ...(row.page ? { page: row.page } : {}),
+        ...(page ? { page } : {}),
         source: row.source === "hook" ? "hook" : "tool",
         ...(row.terminal_only === 1 ? { terminal_only: true } : {}),
       },
