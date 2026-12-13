@@ -6,7 +6,7 @@
 // A model may take minutes and a tunnel cuts a request that says nothing for
 // long, so a call waits a short while and answers `done: false` with an id; the
 // mod asks again with the id until the answer is there. A request nobody asks
-// after is stopped.
+// after is stopped, and its answer forgotten.
 import type { Tool } from "../mcp.ts"
 
 export interface RelayOptions {
@@ -41,7 +41,9 @@ export function gatewayRelay(
   const flights = new Map<string, Flight>()
 
   const start = (path: string, body: string | undefined, handOff: boolean): string => {
-    if (flights.size >= limit) throw new Error("too many model requests are in flight")
+    let waiting = 0
+    for (const one of flights.values()) if (!one.answer) waiting += 1
+    if (waiting >= limit) throw new Error("too many model requests are in flight")
     const id = `mg_${crypto.randomUUID().replaceAll("-", "")}`
     const stop = new AbortController()
     const flight: Flight = { stop, settled: Promise.resolve() }
@@ -84,7 +86,7 @@ export function gatewayRelay(
 
   const wait = async (id: string, seconds: number) => {
     const flight = flights.get(id)
-    if (!flight) throw new Error(`no model request ${id}: it was answered, or nobody asked in time`)
+    if (!flight) throw new Error(`no model request ${id}: nobody asked after it in time`)
     clearTimeout(flight.idle)
     let timer: ReturnType<typeof setTimeout> | undefined
     await Promise.race([
@@ -94,15 +96,17 @@ export function gatewayRelay(
       }),
     ])
     clearTimeout(timer)
-    if (flight.answer) {
-      flights.delete(id)
-      return { id, done: true, ...flight.answer }
-    }
-    flight.idle = setTimeout(() => {
-      flights.delete(id)
-      flight.stop.abort()
-    }, idleMs)
-    return { id, done: false }
+    // Nobody asking after it for a while ends it. An answer is kept as long, so
+    // a call whose own answer was lost on the way can be made again.
+    clearTimeout(flight.idle)
+    flight.idle = setTimeout(
+      () => {
+        flights.delete(id)
+        flight.stop.abort()
+      },
+      flight.answer ? Math.min(idleMs, 30_000) : idleMs,
+    )
+    return flight.answer ? { id, done: true, ...flight.answer } : { id, done: false }
   }
 
   return {

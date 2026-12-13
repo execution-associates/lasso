@@ -73,7 +73,11 @@ const unavailable = () => ({
 })
 
 /** How a Messages request reaches the gateway: `path` is what follows `/llm`. */
-type Send<R> = (path: string, headers: Record<string, string>, body: string) => Promise<R>
+type Send<R> = (
+  path: string,
+  headers: Record<string, string>,
+  body: string,
+) => Promise<R & { body?: string }>
 
 type Message = { role: string; content: unknown }
 /**
@@ -89,6 +93,17 @@ export function streamedReply(text: string): { id: string; message: Message } | 
   let done = false
   const blocks: Array<Record<string, any>> = []
   const partial: string[] = []
+  if (text.startsWith("{")) {
+    // Not streamed: the message itself.
+    try {
+      const whole = JSON.parse(text)
+      return whole.type === "message" && whole.id && Array.isArray(whole.content)
+        ? { id: String(whole.id), message: { role: "assistant", content: whole.content } }
+        : null
+    } catch {
+      return null
+    }
+  }
   for (const line of text.split("\n")) {
     if (!line.startsWith("data:")) continue
     let event
@@ -175,12 +190,14 @@ export function throughConnector(
       const handOff = headers["x-lasso-can-hand-off"] === "1"
       let whole: { messages: Message[]; system?: unknown; tools?: unknown } | undefined
       let sent = body
+      let superseded: string | undefined
       try {
         const request = JSON.parse(body)
         const thread = request.thread
         if (thread?.type === "continue") {
           const before = threads.get(thread.previous_message_id)
           if (before) {
+            superseded = thread.previous_message_id
             request.messages = [...before.messages, ...(request.messages ?? [])]
             request.tools ??= before.tools
             // A continued request's system prompt is its first block alone.
@@ -198,15 +215,18 @@ export function throughConnector(
       if (whole && value.status === 200 && /^\/v1\/messages(\?|$)/.test(path)) {
         const reply = streamedReply(value.text)
         if (reply) {
+          // A conversation continues from its last reply only: one entry each,
+          // and the longest untouched go first when there are many.
+          if (superseded) threads.delete(superseded)
           threads.set(reply.id, { ...whole, messages: [...whole.messages, reply.message] })
-          // The newest few: a subagent continues from its last reply only.
           for (const old of threads.keys()) {
-            if (threads.size <= 24) break
+            if (threads.size <= 64) break
             threads.delete(old)
           }
         }
       }
-      return { value }
+      // `body` is what left: a handoff to the subscription sends that, whole.
+      return { value, body: sent }
     },
   }
 }
@@ -240,14 +260,18 @@ export async function routeModel<
   const path = `${match[2]}${match[3] ?? ""}`
   let result
   try {
-    result =
-      typeof gateway === "string"
-        ? await next({
-            ...e,
-            url: `${gateway}/llm${path}`,
-            init: { method: "POST", headers, body },
-          })
-        : await gateway(path, headers, body)
+    if (typeof gateway === "string") {
+      result = await next({
+        ...e,
+        url: `${gateway}/llm${path}`,
+        init: { method: "POST", headers, body },
+      })
+    } else {
+      const { body: left, ...answer } = await gateway(path, headers, body)
+      result = answer as unknown as R
+      // A continued conversation left whole: a handoff takes it whole too.
+      if (left !== undefined && left !== body) request = JSON.parse(left)
+    }
   } catch {
     return unavailable()
   }

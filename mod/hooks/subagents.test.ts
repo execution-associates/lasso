@@ -210,6 +210,11 @@ test("a stream's reply is read back as the message the engine keeps; one that di
   expect(streamedReply(REPLY.replace('"type":"message_stop"', '"type":"ping"'))).toBe(null)
   expect(streamedReply(REPLY.replace('"echo hi\\"}', '"echo hi'))).toBe(null)
   expect(streamedReply('{"type":"error"}')).toBe(null)
+  // Not streamed, the message is the body.
+  expect(streamedReply(JSON.stringify({ type: "message", id: "msg_9", ...ASSISTANT }))).toEqual({
+    id: "msg_9",
+    message: ASSISTANT,
+  })
 })
 
 test("through the connector a continued conversation leaves whole: the gateway keeps no threads and its refusal would end the subagent", async () => {
@@ -263,4 +268,52 @@ test("through the connector a continued conversation leaves whole: the gateway k
     thread: { type: "continue", previous_message_id: "msg_unknown" },
     messages: more,
   })
+})
+
+test("a handoff after a continued conversation takes it whole, and a conversation keeps one entry", async () => {
+  const threads = new Map()
+  const answers: any[] = [
+    { id: "mg_5", done: true, status: 200, headers: {}, text: REPLY },
+    { id: "mg_6", done: true, status: 200, headers: {}, text: REPLY.replace("msg_1", "msg_2") },
+    {
+      id: "mg_7",
+      done: true,
+      status: 409,
+      headers: { "x-lasso-fallback-to": "claude-opus-5-5" },
+      text: "",
+    },
+  ]
+  const connector = throughConnector(async () => answers.shift(), threads)
+  const first = [{ role: "user", content: "hi" }]
+  const more = [{ role: "user", content: "again" }]
+  const event = (messages: unknown[], thread: unknown) => ({
+    url: "https://api.anthropic.com/v1/messages",
+    init: { body: JSON.stringify({ model, thread, messages }) },
+  })
+  const direct: any[] = []
+  const next = async (sent: any) => {
+    direct.push(JSON.parse(sent.init.body))
+    return { value: { status: 200, ok: true, headers: {}, text: "" } }
+  }
+  await routeModel(connector.send, models, event(first, { type: "create" }), next)
+  await routeModel(
+    connector.send,
+    models,
+    event(more, { type: "continue", previous_message_id: "msg_1" }),
+    next,
+  )
+  expect([...threads.keys()]).toEqual(["msg_2"])
+  await routeModel(
+    connector.send,
+    models,
+    event(more, { type: "continue", previous_message_id: "msg_2" }),
+    next,
+  )
+  expect(direct).toEqual([
+    {
+      model: "claude-opus-5-5",
+      thread: { type: "create" },
+      messages: [...first, ASSISTANT, ...more, ASSISTANT, ...more],
+    },
+  ])
 })

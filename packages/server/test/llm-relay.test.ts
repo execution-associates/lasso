@@ -49,8 +49,8 @@ test("a request is carried to the gateway with nothing of the caller's but its b
       body,
     },
   ])
-  // Answered once: its id is gone.
-  expect(tool.run({ id: answered.id })).rejects.toThrow("no model request")
+  // An answer lost on the way can be asked for again, until nobody does.
+  expect(await call(tool, { id: answered.id })).toEqual(answered)
   const models = await call(tool, { path: "/v1/models" })
   expect(models.done).toBe(true)
   expect(seen[1]).toEqual({ method: "GET", path: "/v1/models", headers: {}, body: "" })
@@ -92,14 +92,14 @@ test("a request nobody asks after is stopped; only the gateway's paths are carri
     { idleMs: 10, limit: 1 },
   )
   const first = await call(tool, { path: "/v1/messages", body: "{}", wait_seconds: 0.01 })
-  expect(tool.run({ path: "/v1/messages", body: "{}" })).rejects.toThrow("too many")
+  await expect(tool.run({ path: "/v1/messages", body: "{}" })).rejects.toThrow("too many")
   await Bun.sleep(40)
   expect(stopped).toBe(true)
-  expect(tool.run({ id: first.id })).rejects.toThrow("no model request")
+  await expect(tool.run({ id: first.id })).rejects.toThrow("no model request")
   for (const path of ["/v1/fallbacks", "/../api/terminals", "http://elsewhere/v1/messages", ""]) {
-    expect(tool.run({ path })).rejects.toThrow("path is")
+    await expect(tool.run({ path })).rejects.toThrow("path is")
   }
-  expect(tool.run({ path: "/v1/messages", body: { model: "x" } })).rejects.toThrow("as text")
+  await expect(tool.run({ path: "/v1/messages", body: { model: "x" } })).rejects.toThrow("as text")
   const broken = gatewayRelay(async () => {
     throw new Error("boom")
   })
