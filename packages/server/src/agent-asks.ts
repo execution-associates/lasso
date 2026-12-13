@@ -297,9 +297,9 @@ export class AgentAsks {
     const answer = row.answer ? (JSON.parse(row.answer) as Answer) : undefined
     // Older asks stored agent links even for bots. Match both fields in case an address was reused.
     const bot = row.page?.startsWith("/agent/")
-      ? this.options.terminals?.().find(
-          (one) => one.address === row.terminal && one.labels["lasso.bot"] === row.title,
-        )
+      ? this.options
+          .terminals?.()
+          .find((one) => one.address === row.terminal && one.labels["lasso.bot"] === row.title)
       : undefined
     const page = bot ? pageOf(bot) : row.page
     return {
