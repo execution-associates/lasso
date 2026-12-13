@@ -167,7 +167,10 @@ a door on lasso's server so its token never reaches a browser.
     from Codex's own list) are asked of ChatGPT's Codex backend as Codex CLI
     asks them and count against the plan's Codex allowance; lasso reads
     Codex's token fresh each time and refreshes it only once it has expired,
-    under Codex's `auth.lock`.
+    under Codex's `auth.lock`. A session with no lasso on its machine (Claude
+    Code in the cloud) reaches the gateway as the admin through `/mcp`:
+    `model_gateway` (`llm/relay.ts`) carries one request of the mod's, waited
+    for in short calls so a tunnel never cuts a slow model, and answers it whole.
   - `omp-live.ts`: for local Oh My Pi agents, lasso supplies an extension
     with `--extension`, without changing the person's extensions. The agent
     serves its session path and the current reply over a private Unix socket.
