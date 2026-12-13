@@ -720,6 +720,27 @@ describe("the unsent prompt", () => {
     expect(w.drafts?.fills).toEqual([{ text: "from the chat", mode: "replace" }])
   })
 
+  test("clear and resume leave the same terminal's editor connected", async ($, on) => {
+    const pending = gate<void>()
+    const w = world(on, {
+      ...AGENT,
+      drafts: {
+        box: { text: "new draft", cursor: 4 },
+        polls: [{ id: "read" }, "unsupported"],
+        results: [],
+        fills: [],
+        gate: pending.opened,
+      },
+    })
+    await start($)
+    await settle()
+    for (const reason of ["clear", "resume"] as const)
+      await $.session.end({ reason, sessionId: SESSION, resume: { id: SESSION } })
+    pending.release()
+    await settle()
+    expect(w.drafts?.results).toEqual([{ id: "read", status: "ok", text: "new draft", cursor: 4 }])
+  })
+
   test("a session that ends in a long poll makes no next one", async ($, on) => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => {

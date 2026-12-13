@@ -715,9 +715,9 @@ async function startDrafts($: EngineInterface, e: { isInteractive?: boolean }): 
   drafts = draftBridge($, base, headers)
 }
 
-/** The session is over (or its mod unloaded): no more polls. */
+/** Clear and resume change the conversation, not the terminal. No new session.start follows. */
 async function onSessionEnd($: EngineInterface, e: any, next: any) {
-  stopDrafts()
+  if (e.reason !== "clear" && e.reason !== "resume") stopDrafts()
   return next(e)
 }
 
