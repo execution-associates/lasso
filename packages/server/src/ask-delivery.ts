@@ -8,12 +8,9 @@
 // What is still owed lives in lasso's database, so a pass after a restart
 // goes on where the last one stopped. The rules:
 //
-// - The target is the live terminal whose Claude Code session is the one that
-//   asked (transcript.ts reads which session a terminal runs), never just the
-//   address the ask was filed from: a resumed agent has a new terminal, and a
-//   terminal whose claude exited is a shell that would run the line. The
-//   filed address is tried first; otherwise the terminals running claude are
-//   read, on every machine herdr-core reaches.
+// - Target the asking session, never just its address. If it has gone, a
+//   unique omp import carrying that session's ask can take the line instead.
+//   A shell left behind by an agent would run the line as a command.
 // - Only a session lasso can name: Claude Code's or omp's (transcript.ts reads
 //   both). Each takes input typed while it works: Claude Code queues it and
 //   reads it at its next step, omp takes it as a steering message after the
@@ -43,11 +40,19 @@
 import type { Terminal } from "@lasso/protocol"
 import { type AgentAsks, type PushableAsk, pushLine } from "./agent-asks.ts"
 
+export interface AskSession {
+  readonly id: string
+  readonly imported?: { readonly session: string; readonly asks: ReadonlySet<string> } | undefined
+}
+
+export const inherited = (current: AskSession, session: string, id: string): boolean =>
+  current.imported?.session === session && current.imported.asks.has(id)
+
 export interface AskDeliveryDeps {
   readonly asks: AgentAsks
   readonly terminals: () => ReadonlyArray<Terminal>
   /** The session a terminal runs now, Claude Code's or omp's (transcript.ts), or undefined when it runs none. */
-  readonly session: (address: string) => Promise<{ readonly id: string } | undefined>
+  readonly session: (address: string) => Promise<AskSession | undefined>
   /** herdr-core's `terminal.send`, unforced: paste and Enter. Throws with `kind: "blocked"` on a dialog. */
   readonly send: (address: string, text: string) => Promise<unknown>
   /** Whether this process is the one that pushes (the runner lease's holder). */
@@ -92,7 +97,8 @@ const runsAgent = (terminal: Terminal): boolean =>
   terminal.labels["lasso.harness"] === "omp"
 
 /** One terminal's life at an address: a later terminal there is another. */
-const place = (terminal: Terminal): string => `${terminal.address}@${terminal.createdMs}`
+const place = (terminal: Terminal): string =>
+  `${terminal.address}@${terminal.createdMs}:${terminal.program}`
 
 /** The live terminals and which are blocked: when this changes, held asks are tried again. */
 export const fleetMark = (terminals: ReadonlyArray<Terminal>): string =>
@@ -112,7 +118,7 @@ export class AskDelivery {
   private readonly waiting = new Map<string, number>()
   /** How many times in a row each ask's session was found in no terminal. */
   private readonly looks = new Map<string, number>()
-  private readonly sessions = new Map<string, { at: number; id: string | undefined }>()
+  private readonly sessions = new Map<string, { at: number; current: AskSession | undefined }>()
   /** When each owed ask was first seen owed: a waiting pull has `delayMs` from then. */
   private readonly seen = new Map<string, number>()
   /** Sessions whose asks are being pushed now, and those owed another pass when that ends. */
@@ -237,7 +243,9 @@ export class AskDelivery {
   private async push(ask: PushableAsk): Promise<Outcome> {
     const target = await this.find(ask)
     if (!target) return "no-terminal"
-    if (target.status?.state === "blocked") return "blocked"
+    const live = this.deps.terminals().find((one) => one.live && place(one) === place(target))
+    if (!live || this.deps.active?.() === false) return "no-terminal"
+    if (live.status?.state === "blocked") return "blocked"
     // From here the ask is this push's alone: a pull does not hand it out too.
     if (!this.deps.asks.hold(ask.ask_id, this.sendMs)) return "held"
     try {
@@ -255,28 +263,50 @@ export class AskDelivery {
     return "sent"
   }
 
-  /** The live terminal running the session that asked: where it was filed from, else any running an agent. */
+  /** Prefer the original session. Only a unique, verified import may stand in for it. */
   private async find(ask: PushableAsk): Promise<Terminal | undefined> {
     const live = this.deps.terminals().filter((one) => one.live)
     const filed = live.find((one) => one.address === ask.terminal)
-    if (filed && (await this.runs(filed, ask.session, true))) return filed
-    for (const one of live) {
-      if (one === filed || !runsAgent(one)) continue
-      if (await this.runs(one, ask.session, false)) return one
+    const candidates = live.filter((one) => one !== filed && runsAgent(one))
+    if (filed) candidates.unshift(filed)
+    let continuation: Terminal | undefined
+    let ambiguous = false
+    const skipped: Terminal[] = []
+    for (const one of candidates) {
+      const known = this.sessions.get(place(one))
+      const believed = known?.current ? this.sessionMs : startingMs
+      if (
+        one !== filed &&
+        known &&
+        known.current?.id !== ask.session &&
+        known.current?.imported?.session !== ask.session &&
+        this.now() - known.at < believed
+      ) {
+        skipped.push(one)
+        continue
+      }
+      const current = await this.read(one)
+      if (current?.id === ask.session) return one
+      if (current && inherited(current, ask.session, ask.ask_id)) {
+        if (continuation) ambiguous = true
+        continuation = one
+      }
     }
-    return undefined
+    if (!continuation) return undefined
+    // Negative cache entries cannot rule out a competing import or a resumed original.
+    for (const one of skipped) {
+      const current = await this.read(one)
+      if (current?.id === ask.session) return one
+      if (current && inherited(current, ask.session, ask.ask_id)) ambiguous = true
+    }
+    if (ambiguous) return undefined
+    const current = await this.read(continuation)
+    return current && inherited(current, ask.session, ask.ask_id) ? continuation : undefined
   }
 
-  /** Whether a terminal runs that session now. `fresh`: read it, whatever was read lately. */
-  private async runs(terminal: Terminal, session: string, fresh: boolean): Promise<boolean> {
-    const key = place(terminal)
-    const known = this.sessions.get(key)
-    const believed = known?.id === undefined ? startingMs : this.sessionMs
-    // A terminal found running the session is read again before it is typed into.
-    if (!fresh && known && known.id !== session && this.now() - known.at < believed) return false
-    const found = await this.deps.session(terminal.address).catch(() => undefined)
-    const id = found?.id
-    this.sessions.set(key, { at: this.now(), id })
-    return id === session
+  private async read(terminal: Terminal): Promise<AskSession | undefined> {
+    const current = await this.deps.session(terminal.address).catch(() => undefined)
+    this.sessions.set(place(terminal), { at: this.now(), current })
+    return current
   }
 }
