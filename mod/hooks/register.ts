@@ -67,6 +67,8 @@ let local: string | null = null
 let connectorDownAt = 0
 /** The name the lasso connector answered by, once found. */
 let connectorName: string | null = null
+/** Why the connector last was not connected, when it is listed at all. */
+let connectorRefusal = ""
 /** When a server named `lasso` last turned out not to be the connector. */
 let notLassoAt = 0
 /** When the subagent types were last read through the connector; 0 when never. */
@@ -466,7 +468,10 @@ async function findConnector($: EngineInterface): Promise<string | null> {
     : CONNECTORS
   for (const name of names) {
     const found = await $.mcp.connect(name).catch(() => null)
-    if (!found?.isConnected) continue
+    if (!found?.isConnected) {
+      if (found && found.reason !== "unlisted") connectorRefusal = `${name}: ${found.reason}`
+      continue
+    }
     if (name !== CONNECTOR && name !== connectorName) {
       // The mod's own server is asked once a minute at most.
       if (Date.now() - notLassoAt < 60_000) continue
@@ -1139,10 +1144,25 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
   chat = false
   connectorDownAt = 0
   connectorName = null
+  connectorRefusal = ""
   notLassoAt = 0
   local = await localLasso($).catch(() => null)
   relayReadAt = 0
   await refreshWorkers($).catch(() => undefined)
+  // A type registered once a turn has begun waits for the next one, and a cloud
+  // session's connector may join a moment after the session starts: it is
+  // waited for here, briefly, so the first turn has the types.
+  if (!gatewayHere() && !relayReadAt && (await trimmed($.env.get("CLAUDE_CODE_REMOTE")))) {
+    for (let tries = 0; tries < 12 && !relayReadAt; tries += 1) {
+      await $.clock.sleep(500).catch(() => undefined)
+      await refreshWorkers($).catch(() => undefined)
+    }
+    if (!relayReadAt) {
+      $.ui.log(
+        `lasso: its connector had not joined when the session started (${connectorRefusal || "no answer"}), so lasso's subagent types come a turn late`,
+      )
+    }
+  }
   if (local) {
     await startDrafts($, e).catch(() => undefined)
     await $.tool.register(OPEN_FILE).catch(() => {})
