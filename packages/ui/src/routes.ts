@@ -81,6 +81,7 @@ export const askRoute = (
 ): AppRoute => {
   const page = ask.agent?.page
   if (ask.agent) {
+    if (page?.startsWith("/bot/")) return botRoute(decodeURIComponent(page.slice("/bot/".length)))
     const id = page?.startsWith("/agent/") ? decodeURIComponent(page.slice("/agent/".length)) : ""
     return id === "" ? AppRoute.Agents() : agentRoute(id)
   }
