@@ -352,7 +352,9 @@ const adminPush: AdminPush = new AdminPush(chat)
 let askDelivery: AskDelivery | undefined
 /** LASSO_ASK_PUSH=0: answers are never typed into a terminal; agents pull them (lasso-ask-wait, get_ask). */
 const askPush = process.env.LASSO_ASK_PUSH !== "0"
+let askTerminals = fleet.snapshot().terminals
 const agentAsks = new AgentAsks(store, {
+  terminals: () => askTerminals,
   changed: (ask) => {
     askDelivery?.kick()
     try {
@@ -400,6 +402,7 @@ setInterval(() => {
 const parkedAgents = new ParkedAgents(store)
 // A newer terminal at a done agent's address or name is what old links to it mean now.
 fleet.watch((current) => {
+  askTerminals = current.terminals
   if (current.connected) parkedAgents.taken(current.terminals)
 })
 const seen = new Seen(store)

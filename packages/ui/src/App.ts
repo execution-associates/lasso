@@ -1399,12 +1399,15 @@ export const App = Html.component({
       kind: "git" | "scratch" | "terminal" | "last",
       path: string,
     ) => {
-      if (base.creator.open && path === "") {
-        return kind === "last"
-          ? $.set(base)
-          : $.set({ ...base, creator: { ...base.creator, kind } })
-      }
       const chosen = kind === "last" ? (base.lastKind ?? "git") : kind
+      if (base.creator.open && path === "") {
+        if (base.creator.busy || (kind === "last" && base.creator.kind !== "terminal"))
+          return $.set(base)
+        return $.set({
+          ...base,
+          creator: { ...base.creator, kind: chosen, last: kind === "last", problem: null },
+        })
+      }
       return $.set({
         ...base,
         palette: false,
@@ -2796,11 +2799,11 @@ export const App = Html.component({
         // Saved as lasso's defaults once the agent starts: the next dialog, anywhere, starts here.
         const git = message.kind === "git"
         const picks = {
-          kind: message.kind,
           machine,
           ...(message.kind === "terminal"
             ? {}
             : {
+                kind: message.kind,
                 profile: message.pickedProfile === "" ? null : message.pickedProfile,
                 harness: message.harness,
                 extraArgs: message.extraArgs === "" ? null : message.extraArgs,
@@ -2904,10 +2907,7 @@ export const App = Html.component({
           placed && host ? $.set(next).run(savePane(pageOf(host), placed.kept)) : $.set(next)
         const kept = picks === null ? shown : shown.run(SaveAgentDefaults.make({ change: picks }))
         // The dialog's prompt went with this agent: its draft is done.
-        const saved =
-          picks !== null && picks.kind !== "terminal"
-            ? kept.run(SaveDraft.make({ draft: "" }))
-            : kept
+        const saved = picks?.kind !== undefined ? kept.run(SaveDraft.make({ draft: "" })) : kept
         return going ? saved.run(go(agentRoute(message.address!.replaceAll("/", "~")))) : saved
       }
       case "FailedStart":
@@ -4950,7 +4950,7 @@ export const App = Html.component({
                       ),
                 ),
             ),
-            UsageFooter(h, model, place),
+            UsageFooter(h, model),
           ),
         // A phone's usage, on every page, right above its tab bar.
         model.narrow && UsageStrip(h, model),

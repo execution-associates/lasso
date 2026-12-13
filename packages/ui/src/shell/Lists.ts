@@ -6,7 +6,7 @@ import { doneItems } from "../domain/done.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import type { Place } from "../routes.ts"
-import { Bar, NewAgentButton } from "../ui.ts"
+import { Bar, NewAgentButton, NewTerminalButton } from "../ui.ts"
 import { AgentGroups, AgentOrderToggle, BotRows, DoneRows } from "./Rail.ts"
 
 // The Agents and Bots tabs: on the ground under the header, each section
@@ -70,7 +70,7 @@ export const AgentsList = (h: Html.H<AppMessage>, model: AppModel, place: Place)
         `${plain} ${plain === 1 ? "terminal" : "terminals"}`,
         `${doneItems(model.world).length} done`,
       ],
-      controls: [NewAgentButton(h, model.tip, "agents")],
+      controls: [NewTerminalButton(h, model.tip, "agents"), NewAgentButton(h, model.tip, "agents")],
     }),
     h.div
       .class(bodyClass)

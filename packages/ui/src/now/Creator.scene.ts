@@ -21,6 +21,7 @@ import {
   PromptPaste,
 } from "./Creator.ts"
 import { ModelPicker, ModelPickerEvents } from "../ui/ModelPicker.ts"
+import { FocusAndSelect } from "../ui/HeaderBar.ts"
 
 const projects = [
   { name: "lasso", path: "/w/lasso" },
@@ -148,6 +149,41 @@ const settled = <
 }
 
 const field = (name: string) => HtmlLocator.role("textbox", { name })
+
+describe("separate creation forms", () => {
+  it.effect("an old terminal default cannot redirect New agent", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      settled(
+        s.resolve(
+          LoadAgentDefaults,
+          CreatorMessage.LoadedDefaults({ defaults: { ...defaults, kind: "terminal" } }),
+        ),
+      )
+      s.expect(field("Prompt (optional)")).toExist()
+      s.expect(field("Command")).toBeAbsent()
+      s.expect(Locator.text("Terminal")).toBeAbsent()
+    }),
+  )
+
+  it.effect("New terminal has no agent choices and keeps the requested folder", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(Creator, {
+        ...props,
+        kind: "terminal",
+        lastKind: false,
+        preset: "/w/api",
+      })
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      s.expect(field("Command")).toExist()
+      s.expect(field("Prompt (optional)")).toBeAbsent()
+      s.expect(Locator.text("Scratch")).toBeAbsent()
+      s.expect(HtmlLocator.role("button", { name: "Open terminal" })).toExist()
+      s.expect(HtmlLocator.role("combobox", { name: "Folder" })).toHaveValue("api")
+      s.expectMount(FocusAndSelect())
+    }),
+  )
+})
 
 describe("the new-agent dialog", () => {
   it.effect(

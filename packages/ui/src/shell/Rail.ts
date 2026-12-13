@@ -55,8 +55,7 @@ import {
   settingsRoute,
   threadRoute,
 } from "../routes.ts"
-import { Mark, MoreButton, NewAgentButton } from "../ui.ts"
-import { focusedAsks, InboxButton } from "./Inbox.ts"
+import { Mark, MoreButton, NewAgentButton, NewTerminalButton } from "../ui.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
@@ -828,14 +827,20 @@ const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean) =>
     .attr("aria-current", here ? "page" : undefined)
     .children(Icon(h, "now"))
 
-/**
- * The left rail: the wordmark (Now's link) with the Inbox at its right, what is pinned, the bots,
- * the agents by project, what is done, then the jump field, and the rail's
- * fold and Settings at the foot. The rail is a ground;
- * each of its bands is a plate.
- */
+/** On Settings, the gear returns to the page it was opened from. */
+const SettingsLink = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
+  const here = place.kind === "settings"
+  const label = here ? "Close Settings" : "Settings"
+  return h.a
+    .class("rail-settings", buttonClass("icon"), here && "row-here bg-here text-strong")
+    .attr("href", href(here ? (model.beforeSettings ?? nowRoute) : settingsRoute()))
+    .attr("aria-label", label)
+    .attr("title", label)
+    .attr("aria-current", here ? "page" : undefined)
+    .children(Icon(h, "gear"))
+}
+
 export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
-  const needs = needsCount(model.world)
   const pinned = pinnedOf(model.world, model.pins)
   // Each section counts what it lists: what is pinned has left it for Pinned.
   const unpinned = <A>(items: ReadonlyArray<A>, key: (a: A) => string) =>
@@ -880,9 +885,6 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             .attr("aria-keyshortcuts", "Meta+U Control+U")
             .attr("aria-current", place.kind === "now" ? "page" : undefined)
             .children("Lasso"),
-          h.span.class("flex-1").attr("aria-hidden", "true"),
-          // The Inbox at the header's right, its count beside it while anything waits.
-          InboxButton(h, focusedAsks(model), model.tip, "rail", needs),
         ),
       ),
       h.div
@@ -902,7 +904,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
               "agents",
               "Agents",
               model.world.fleetLoaded ? running.length : undefined,
-              // New agent is the rail foot's +; the heading keeps only the order.
+              // Creation stays in the footer; the heading keeps only the order.
               [AgentOrderToggle(h, model)],
             ),
             h.div.class("flex flex-col gap-1").children(AgentGroups(h, model, place)),
@@ -940,7 +942,8 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
           // The rail's fold, first in its foot; folded, it is the strip's last icon.
           RailToggle(h, true),
           h.span.class("flex-1").attr("aria-hidden", "true"),
-          JumpButton(h, model),
+          SettingsLink(h, model, place),
+          NewTerminalButton(h, model.tip, "rail"),
           NewAgentButton(h, model.tip, "rail"),
         ),
     )
@@ -962,25 +965,6 @@ export const KeysButton = (h: Html.H<AppMessage>, model: AppModel) =>
         .on("click", AppMessage.OpenedHelp())
         .children(Icon(h, "keys")),
     content: ["Keyboard shortcuts · ", h.kbd.children("⌘?")],
-  })
-
-/** Search, as ⌘K: an icon in the rail's foot, left of the new agent. */
-const JumpButton = (h: Html.H<AppMessage>, model: AppModel) =>
-  Tip(h, {
-    id: "jump",
-    shown: model.tip,
-    onOpen: AppMessage.OpenedTip({ id: "jump" }),
-    onClose: AppMessage.ClosedTip({ id: "jump" }),
-    align: "end",
-    trigger: (tooltip) =>
-      tooltip
-        .trigger(h.button.class("jump", buttonClass("icon"), "text-ink"))
-        .attr("type", "button")
-        .attr("aria-label", "Jump to · ⌘K")
-        .attr("aria-keyshortcuts", "Meta+K Control+K")
-        .on("click", AppMessage.OpenedPalette())
-        .children(Icon(h, "search")),
-    content: ["Jump to · ", h.kbd.children("⌘K")],
   })
 
 /** What a pinned one's mark says in the strip: only what wants a look, so a calm strip stays calm. */
@@ -1056,7 +1040,7 @@ export const StripPin = (
   })
 }
 
-/** The rail folded to a strip: Now, what is pinned, and at the foot search, the Inbox, a new agent and the toggle that unfolds it. */
+/** The folded rail keeps Now, pins, Settings, creation actions and the toggle. */
 export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
   const pinned = pinnedOf(model.world, model.pins)
@@ -1075,18 +1059,9 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
           .attr("aria-label", "Pinned")
           .children(...pinned.map((one) => StripPin(h, model, one, place))),
       h.span.class("strip-fill flex-1"),
-      // At the foot: search, the Inbox, then a new agent.
-      h.button
-        .class(
-          "strip-jump grid size-control cursor-pointer place-items-center rounded-control border border-faint text-muted hover:border-accent hover:text-accent",
-        )
-        .attr("type", "button")
-        .attr("aria-label", "Jump to · ⌘K")
-        .attr("title", "Jump to (⌘K)")
-        .on("click", AppMessage.OpenedPalette())
-        .children(Icon(h, "search")),
-      InboxButton(h, focusedAsks(model), model.tip, "strip"),
       NewAgentButton(h, model.tip, "strip"),
+      NewTerminalButton(h, model.tip, "strip"),
+      SettingsLink(h, model, place),
       RailToggle(h, false),
     )
 }
