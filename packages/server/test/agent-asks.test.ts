@@ -58,6 +58,17 @@ const setup = (now = { ms: 1_000_000 }) => {
   return { asks, deps, filed, call, agent, now }
 }
 
+test("a bot's terminal ask opens its bot page, including asks saved with an agent link", () => {
+  const address = "t1j4"
+  const ledger = terminal(address, { labels: { "lasso.kind": "bot", "lasso.bot": "ledger" } })
+  const request = new Request("http://lasso.test", { headers: { "x-lasso-terminal": address } })
+  const asker = askerOf(request, [ledger])!
+  expect(asker.page).toBe("/bot/ledger")
+  const asks = new AgentAsks(openStore(":memory:"), { terminals: () => [ledger] })
+  asks.create({ ...asker, page: "/agent/t1j4" }, { question: "Continue?" })
+  expect(asks.listOpen()[0]?.agent.page).toBe("/bot/ledger")
+})
+
 test("an agent's ask is filed as its terminal, with its title and page, and read back by the agent", async () => {
   const { call, agent, filed } = setup()
   const made = await call(
