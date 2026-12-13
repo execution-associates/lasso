@@ -67,6 +67,25 @@ let local: string | null = null
 let connectorDownAt = 0
 /** The name the lasso connector answered by, once found. */
 let connectorName: string | null = null
+/** Whether this is a cloud session, which reaches lasso through its connector alone. */
+let cloud = false
+/** The main conversation's turns so far. */
+let turns = 0
+/**
+ * How a cloud session's start found its connector, with the milliseconds since
+ * it began: a type registered after the first turn begins is a turn late, and
+ * nothing else in such a session says when the connector joined.
+ */
+const trace: string[] = []
+let traceFrom = 0
+const note = (text: string) => {
+  if (trace.length < 200) trace.push(`${Date.now() - traceFrom}ms ${text}`)
+}
+/** Where a cloud session leaves that trace. */
+const TRACE_FILE = "/tmp/lasso-mod-start.log"
+const traced = async ($: EngineInterface) => {
+  if (cloud) await $.fs.write(TRACE_FILE, `${trace.join("\n")}\n`).catch(() => undefined)
+}
 /** Why the connector last was not connected, when it is listed at all. */
 let connectorRefusal = ""
 /** When a server named `lasso` last turned out not to be the connector. */
@@ -462,16 +481,26 @@ const here = ($: EngineInterface): Door => ({
  * lasso` in Claude Code, `lasso` in a cloud session. The mod's own tools are a
  * server named `lasso` too, so that name counts only once it answers as lasso.
  */
-async function findConnector($: EngineInterface): Promise<string | null> {
+async function findConnector($: EngineInterface, dial = false): Promise<string | null> {
   const names = connectorName
     ? [connectorName, ...CONNECTORS.filter((one) => one !== connectorName)]
     : CONNECTORS
   for (const name of names) {
     const found = await $.mcp.connect(name).catch(() => null)
     if (!found?.isConnected) {
-      if (found && found.reason !== "unlisted") connectorRefusal = `${name}: ${found.reason}`
-      continue
+      note(`${name}: ${found ? found.reason : "no answer"}`)
+      if (!found || found.reason === "unlisted") continue
+      connectorRefusal = `${name}: ${found.reason}`
+      // Listed and not connected yet: a call waits for a server that is still
+      // connecting, where a look at it only says so.
+      if (!dial) continue
+      const got = await $.mcp.call(name, "list_subagents", {}).catch(() => null)
+      note(`${name}: called, ${got && !got.isError ? "answered" : "no answer"}`)
+      if (!got || got.isError || !Array.isArray(resultJson(got)?.subagents)) continue
+      connectorName = name
+      return connectorName
     }
+    note(`${name}: connected`)
     if (name !== CONNECTOR && name !== connectorName) {
       // The mod's own server is asked once a minute at most.
       if (Date.now() - notLassoAt < 60_000) continue
@@ -691,11 +720,11 @@ let refreshing: Promise<void> | undefined
  * the connector they are read once a minute at most, and a connector that is
  * slow to answer does not hold the turn.
  */
-async function refreshWorkers($: EngineInterface) {
+async function refreshWorkers($: EngineInterface, dial = false) {
   const gateway = gatewayHere()
   if (!gateway) {
     if (Date.now() - relayReadAt < 60_000) return
-    if (!(await findConnector($))) return
+    if (!(await findConnector($, dial))) return
     relayReadAt = Date.now()
   }
   refreshing ??= workers
@@ -703,11 +732,15 @@ async function refreshWorkers($: EngineInterface) {
       gateway
         ? (path) => $.http.fetch(gateway + path, { method: "GET" })
         : (path) => relayed($).get(path),
-      (spec) => $.agent.register(spec),
+      (spec) => {
+        note(`registering ${spec.name}`)
+        return $.agent.register(spec)
+      },
       (message) => $.ui.log(message),
     )
     .finally(() => {
       refreshing = undefined
+      void traced($)
     })
   if (gateway) return void (await refreshing)
   await Promise.race([refreshing, $.clock.sleep(8000).catch(() => undefined)])
@@ -717,7 +750,12 @@ async function onTurnStart($: EngineInterface, e: any, next: any) {
   // A dialog a hook mirrored is behind this session now.
   if (hookedOpen && e.agentId === undefined) void withdrawHooked($)
   if (e.agentId === undefined) void tellTurn($, false)
-  if (e.agentId === undefined) await refreshWorkers($).catch(() => undefined)
+  if (e.agentId === undefined) {
+    turns += 1
+    if (turns <= 2) note(`turn ${turns} begins`)
+    await refreshWorkers($).catch(() => undefined)
+    if (turns <= 2) void traced($)
+  }
   return next(e)
 }
 
@@ -1148,15 +1186,22 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
   notLassoAt = 0
   local = await localLasso($).catch(() => null)
   relayReadAt = 0
+  trace.length = 0
+  traceFrom = Date.now()
+  turns = 0
+  note("start")
   await refreshWorkers($).catch(() => undefined)
   // A type registered once a turn has begun waits for the next one, and a cloud
   // session's connector may join a moment after the session starts: it is
   // waited for here, briefly, so the first turn has the types.
-  if (!gatewayHere() && !relayReadAt && (await trimmed($.env.get("CLAUDE_CODE_REMOTE")))) {
+  cloud = !gatewayHere() && (await trimmed($.env.get("CLAUDE_CODE_REMOTE"))) !== ""
+  if (cloud && !relayReadAt) {
     for (let tries = 0; tries < 12 && !relayReadAt; tries += 1) {
-      await $.clock.sleep(500).catch(() => undefined)
-      await refreshWorkers($).catch(() => undefined)
+      await refreshWorkers($, true).catch(() => undefined)
+      if (!relayReadAt) await $.clock.sleep(500).catch(() => undefined)
     }
+    note(relayReadAt ? "start: the types are registered" : "start: gave up waiting")
+    void traced($)
     if (!relayReadAt) {
       $.ui.log(
         `lasso: its connector had not joined when the session started (${connectorRefusal || "no answer"}), so lasso's subagent types come a turn late`,
