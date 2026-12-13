@@ -46,6 +46,8 @@ function world(
     connectorAs?: string
     /** How many lookups find no connector before it has joined the session. */
     joinsAfter?: number
+    /** Whether a call reaches a connector that a lookup still says is connecting. */
+    dialable?: boolean
     /** Whether the mod's own tools are a server named `lasso`, which is no connector. */
     ownServer?: boolean
     /** The subagent types lasso has, as its connector lists them. */
@@ -187,6 +189,11 @@ function world(
   })
   on("session.end", async (_$: any, e: any) => ({ sessionId: e.sessionId }))
   on("agent.offer", async () => ({ isOffered: true }))
+  const written: Record<string, string> = {}
+  on("fs.write", async (_$: any, e: any) => {
+    written[e.path] = String(e.text)
+    return { value: undefined }
+  })
   const types: any[] = []
   on("agent.register", async (_$: any, e: any) => {
     types.push(e)
@@ -225,6 +232,9 @@ function world(
   })
   on("mcp.call", async (_$: any, e: any) => {
     called.push({ server: e.server, tool: e.tool, args: e.args })
+    if (o.joinsAfter !== undefined && connects.length <= o.joinsAfter && !o.dialable) {
+      return { value: { content: [{ type: "text", text: "not connected" }], isError: true } }
+    }
     if (o.ownServer && e.server === "lasso") {
       return { value: { content: [{ type: "text", text: "no such tool" }], isError: true } }
     }
@@ -269,6 +279,7 @@ function world(
     judged,
     tools,
     types,
+    written,
     drafts: o.drafts,
   }
 }
@@ -351,6 +362,8 @@ describe("finding lasso", () => {
     await settle()
     expect(w.called.length).toBeGreaterThan(0)
     expect([...new Set(w.read)].toSorted()).toEqual([
+      // Whether this is a cloud session, which waits for its connector as it starts.
+      "CLAUDE_CODE_REMOTE",
       "HC_TERMINAL_ID",
       "LASSO_ASKS_QUIET",
       "LASSO_URL",
@@ -953,6 +966,29 @@ describe("subagent types with no lasso on this machine", () => {
     expect(w.logs[0]).toContain("failed")
     // The session's start and its twelve looks, each by both names.
     expect(w.connects.length).toBe(26)
+    // What it saw is left where whoever debugs it can read it.
+    const trace = w.written["/tmp/lasso-mod-start.log"] ?? ""
+    expect(trace).toContain("claude.ai lasso: failed")
+    expect(trace).toContain("start: gave up waiting")
+  })
+
+  test("a cloud session's connector that is still connecting is called, which waits for it", async ($, on) => {
+    const w = world(on, {
+      lasso: false,
+      connector: true,
+      joinsAfter: 1000,
+      dialable: true,
+      subagents: [ASTRA],
+      env: { CLAUDE_CODE_REMOTE: "true" },
+    })
+    await start($)
+    expect(w.types.map((one) => one.name)).toEqual(["astra"])
+    expect(w.logs).toEqual([])
+    await nextTurn($)
+    await settle()
+    const trace = w.written["/tmp/lasso-mod-start.log"] ?? ""
+    expect(trace.indexOf("registering astra")).toBeGreaterThan(-1)
+    expect(trace.indexOf("registering astra")).toBeLessThan(trace.indexOf("turn 1 begins"))
   })
 
   test("outside the cloud a session with no connector starts at once", async ($, on) => {
