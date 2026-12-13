@@ -632,12 +632,18 @@ async function onToolCheck($: EngineInterface, e: any, next: any) {
   return verdict
 }
 
+let refreshing: Promise<void> | undefined
 async function refreshWorkers($: EngineInterface, gateway: string) {
-  await workers.refresh(
-    (path) => $.http.fetch(gateway + path, { method: "GET" }),
-    (spec) => $.agent.register(spec),
-    (message) => $.ui.log(message),
-  )
+  refreshing ??= workers
+    .refresh(
+      (path) => $.http.fetch(gateway + path, { method: "GET" }),
+      (spec) => $.agent.register(spec),
+      (message) => $.ui.log(message),
+    )
+    .finally(() => {
+      refreshing = undefined
+    })
+  await refreshing
 }
 
 async function onTurnStart($: EngineInterface, e: any, next: any) {

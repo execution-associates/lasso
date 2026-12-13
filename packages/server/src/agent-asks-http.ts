@@ -484,8 +484,12 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
         return text({
           ...result,
           delivery,
-          answer: deliveryNote[delivery],
-          wait_command: waitCommand(made.ask.id),
+          ...(delivery === "push"
+            ? { answer: deliveryNote.push, wait_command: waitCommand(made.ask.id) }
+            : {
+                answer:
+                  "Nothing is typed into this session. Use get_ask with wait_seconds to read the answer.",
+              }),
         })
       },
     },

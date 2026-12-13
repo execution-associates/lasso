@@ -625,7 +625,9 @@ const askOrphans = new AskOrphans({
     const now = fleet.snapshot()
     return now.connected ? now.terminals : undefined
   },
-  session: (address) => transcripts.askSession(address),
+  // An older client's inferred session can keep an ask open, never receive a push.
+  session: async (address) =>
+    (await transcripts.askSession(address)) ?? transcripts.session(address),
   active: () => runner.held(),
   log: (line) => console.log(line),
 })
