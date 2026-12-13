@@ -72,12 +72,59 @@ const unavailable = () => ({
   },
 })
 
+/** How a Messages request reaches the gateway: `path` is what follows `/llm`. */
+type Send<R> = (path: string, headers: Record<string, string>, body: string) => Promise<R>
+
+/**
+ * The gateway through lasso's connector, for a session with no lasso on its
+ * machine: `call` is one call of the connector's tool, answering its JSON.
+ * `get` reads what `refresh` reads over HTTP, and `send` is a Messages request,
+ * asked after in short calls until lasso has the answer, which comes whole.
+ */
+export function throughConnector(
+  call: (tool: string, args: Record<string, unknown>) => Promise<any>,
+) {
+  async function relay(path: string, body?: string, handOff = false) {
+    let got = await call("model_gateway", {
+      path,
+      ...(body === undefined ? {} : { body }),
+      ...(handOff ? { hand_off: true } : {}),
+      wait_seconds: 20,
+    })
+    while (got?.done === false && typeof got.id === "string") {
+      got = await call("model_gateway", { id: got.id, wait_seconds: 20 })
+    }
+    if (got?.done !== true || typeof got.status !== "number") {
+      throw new Error("lasso's connector gave no answer")
+    }
+    return {
+      status: got.status as number,
+      ok: got.status >= 200 && got.status < 300,
+      headers: (got.headers ?? {}) as Record<string, string>,
+      text: String(got.text ?? ""),
+    }
+  }
+  return {
+    async get(path: string) {
+      if (path === "/api/subagents") {
+        return { status: 200, text: JSON.stringify(await call("list_subagents", {})) }
+      }
+      const got = await relay(path.replace(/^\/llm/, ""))
+      return { status: got.status, text: got.text }
+    },
+    async send(path: string, headers: Record<string, string>, body: string) {
+      return { value: await relay(path, body, headers["x-lasso-can-hand-off"] === "1") }
+    },
+  }
+}
+
 /** Only the engine's Messages requests enter here. Never forward the session's
- * login, proxy settings or compression to the gateway, even on a retry. */
+ * login, proxy settings or compression to the gateway, even on a retry. `gateway`
+ * is a lasso's address on this machine, or the way through its connector. */
 export async function routeModel<
   E extends { url: string; init?: { body?: unknown } },
   R extends { value?: { status: number; headers?: Record<string, string> }; deny?: string },
->(local: string, models: ReadonlySet<string>, e: E, next: (event: E) => Promise<R>) {
+>(gateway: string | Send<R>, models: ReadonlySet<string>, e: E, next: (event: E) => Promise<R>) {
   const body = e.init?.body
   if (!models.size || typeof body !== "string") return next(e)
   const match = /^(https?:\/\/[^/]+)(?:\/[^?]*)?(\/v1\/messages(?:\/count_tokens)?)(\?.*)?$/.exec(
@@ -97,10 +144,17 @@ export async function routeModel<
     "content-type": "application/json",
     ...(subscription ? { "x-lasso-can-hand-off": "1" } : {}),
   }
-  const url = `${local}/llm${match[2]}${match[3] ?? ""}`
+  const path = `${match[2]}${match[3] ?? ""}`
   let result
   try {
-    result = await next({ ...e, url, init: { method: "POST", headers, body } })
+    result =
+      typeof gateway === "string"
+        ? await next({
+            ...e,
+            url: `${gateway}/llm${path}`,
+            init: { method: "POST", headers, body },
+          })
+        : await gateway(path, headers, body)
   } catch {
     return unavailable()
   }

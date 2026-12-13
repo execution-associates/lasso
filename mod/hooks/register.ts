@@ -48,7 +48,7 @@ import {
   withAsksNote,
 } from "./asks"
 import { draftBridge } from "./draft"
-import { routeModel, subagents } from "./subagents"
+import { routeModel, subagents, throughConnector } from "./subagents"
 
 const workers = subagents()
 const gatewayHere = () =>
@@ -64,6 +64,8 @@ const LOOPBACK = "http://127.0.0.1:8390"
 let local: string | null = null
 /** When the connector last did not answer; it is not tried again for a while. */
 let connectorDownAt = 0
+/** When the subagent types were last read through the connector; 0 when never. */
+let relayReadAt = 0
 /** The asks this session's hooks filed through the connector that may still be open. */
 const hooked = new Set<string>()
 /** Whether this session may have an ask a hook filed still open. */
@@ -632,26 +634,50 @@ async function onToolCheck($: EngineInterface, e: any, next: any) {
   return verdict
 }
 
+/** The gateway through the connector, as this session: its tools' JSON. */
+const relayed = ($: EngineInterface) =>
+  throughConnector(async (tool, args) => {
+    const got = await $.mcp.call(CONNECTOR, tool, args)
+    const json = resultJson(got)
+    if (got.isError || json === null) throw new Error("lasso refused")
+    return json
+  })
+
 let refreshing: Promise<void> | undefined
-async function refreshWorkers($: EngineInterface, gateway: string) {
+/**
+ * The subagent types, from the lasso on this machine, else through the person's
+ * lasso connector where the session has it (a session in the cloud). Through
+ * the connector they are read once a minute at most, and a connector that is
+ * slow to answer does not hold the turn.
+ */
+async function refreshWorkers($: EngineInterface) {
+  const gateway = gatewayHere()
+  if (!gateway) {
+    if (Date.now() - relayReadAt < 60_000) return
+    const found = await $.mcp.connect(CONNECTOR).catch(() => null)
+    if (!found?.isConnected) return
+    relayReadAt = Date.now()
+  }
   refreshing ??= workers
     .refresh(
-      (path) => $.http.fetch(gateway + path, { method: "GET" }),
+      gateway
+        ? (path) => $.http.fetch(gateway + path, { method: "GET" })
+        : (path) => relayed($).get(path),
       (spec) => $.agent.register(spec),
       (message) => $.ui.log(message),
     )
     .finally(() => {
       refreshing = undefined
     })
-  await refreshing
+  if (gateway) return void (await refreshing)
+  await Promise.race([refreshing, $.clock.sleep(8000).catch(() => undefined)])
 }
 
 async function onTurnStart($: EngineInterface, e: any, next: any) {
   // A dialog a hook mirrored is behind this session now.
   if (hookedOpen && e.agentId === undefined) void withdrawHooked($)
   if (e.agentId === undefined) void tellTurn($, false)
-  const gateway = gatewayHere()
-  if (gateway && e.agentId === undefined) await refreshWorkers($, gateway)
+  if (e.agentId === undefined) await refreshWorkers($).catch(() => undefined)
   return next(e)
 }
 
@@ -1078,8 +1104,8 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
   chat = false
   connectorDownAt = 0
   local = await localLasso($).catch(() => null)
-  const gateway = gatewayHere()
-  if (gateway) await refreshWorkers($, gateway)
+  relayReadAt = 0
+  await refreshWorkers($).catch(() => undefined)
   if (local) {
     await startDrafts($, e).catch(() => undefined)
     await $.tool.register(OPEN_FILE).catch(() => {})
@@ -1105,11 +1131,11 @@ export const register: Register = (on) => {
       ? { isOffered: false }
       : next(e)
   })
-  on("http.fetch", async (_$, e, next) => {
-    const gateway = gatewayHere()
-    return gateway && next.origin?.plugin === "engine"
-      ? routeModel(gateway, workers.models, e, (event) => next(event))
-      : next(e)
+  on("http.fetch", async ($, e, next) => {
+    if (next.origin?.plugin !== "engine") return next(e)
+    // No lasso on this machine: a subagent's model is asked through the connector.
+    const gateway = gatewayHere() ?? (relayReadAt ? relayed($).send : null)
+    return gateway ? routeModel(gateway, workers.models, e, (event) => next(event)) : next(e)
   })
   on("tool.describe", { tool: /^mcp__lasso-chat__/ }, onToolDescribe)
   on("prompt.compose", onPromptCompose)

@@ -40,6 +40,7 @@ import { KittyKeep } from "./kittykeep.ts"
 import { fromLoginShell, programEnv } from "./launch.ts"
 import { ModPlugin } from "./modplugin.ts"
 import { serveLlm } from "./llm/gateway.ts"
+import { gatewayRelay } from "./llm/relay.ts"
 import { TapClient, tapEnv } from "./tap-client.ts"
 import { NetworkSecretsSync } from "./network-secrets.ts"
 import { Lease } from "./lease.ts"
@@ -929,10 +930,14 @@ const askToolsFor = (role: Role, request?: Request) =>
         title: role === "access" ? "claude.ai" : "An MCP client",
       },
   )
+// The model gateway for the mod of a session that reaches lasso only through
+// its connector (llm/relay.ts): `/mcp` is the admin's alone on every listener.
+const modelGateway = gatewayRelay((request, path) => serveLlm(request, path, { db: store }))
 const mcpTools = (role: Role, request?: Request) => async (): Promise<ReadonlyArray<Tool>> => [
   // The Access settings change only from this machine: never a tool behind Access.
   ...toolsFor(role, fixedTools),
   ...askToolsFor(role, request),
+  modelGateway,
 ]
 
 // A question dialog's questions, read from the session's transcript once
@@ -1293,7 +1298,8 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (url.pathname === "/api/files/opened") return openFileStream(request)
       if (url.pathname === "/api/themes/stream") return themeStream(request)
       // The model gateway: a session's requests for a model that is not
-      // Anthropic's. Local only, like every door that spends a provider's key.
+      // Anthropic's. Over HTTP it is local only; a session elsewhere reaches
+      // it as the admin, through `/mcp`'s model_gateway (llm/relay.ts).
       if (url.pathname.startsWith("/llm/")) {
         return role === "local"
           ? serveLlm(request, url.pathname.slice(4), { db: store })

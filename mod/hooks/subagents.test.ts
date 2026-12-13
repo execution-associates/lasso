@@ -1,5 +1,5 @@
 import { expect, test } from "claude-code/testing"
-import { routeModel, subagents } from "./subagents"
+import { routeModel, subagents, throughConnector } from "./subagents"
 
 const local = "http://127.0.0.1:8390"
 const model = "codex/gpt-6.3-astra"
@@ -81,4 +81,91 @@ test("only an explicit gateway handoff reuses the original connection", async ()
     throw new Error("offline")
   })
   expect(failure.value.status).toBe(503)
+})
+
+test("with no lasso on the machine, a request goes through the connector: only its path and body, asked after until answered", async () => {
+  const calls: unknown[] = []
+  const answers = [
+    { id: "mg_1", done: false },
+    { id: "mg_1", done: false },
+    {
+      id: "mg_1",
+      done: true,
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+      text: "event: message_stop\n\n",
+    },
+  ]
+  const connector = throughConnector(async (tool, args) => {
+    calls.push([tool, args])
+    return answers.shift()
+  })
+  const direct: unknown[] = []
+  const answered = await routeModel(connector.send, models, request, async (event) => {
+    direct.push(event)
+    return { value: { status: 200, ok: true, headers: {}, text: "" } }
+  })
+  expect(answered).toEqual({
+    value: {
+      status: 200,
+      ok: true,
+      headers: { "content-type": "text/event-stream" },
+      text: "event: message_stop\n\n",
+    },
+  })
+  // Nothing of the session's own request, its login least of all, went anywhere.
+  expect(direct).toEqual([])
+  expect(calls).toEqual([
+    [
+      "model_gateway",
+      { path: "/v1/messages?beta=true", body: request.init.body, hand_off: true, wait_seconds: 20 },
+    ],
+    ["model_gateway", { id: "mg_1", wait_seconds: 20 }],
+    ["model_gateway", { id: "mg_1", wait_seconds: 20 }],
+  ])
+  expect(JSON.stringify(calls)).not.toContain("private")
+})
+
+test("through the connector, a handoff still reuses the session's own connection, and a connector that fails is a 503", async () => {
+  const sent: unknown[] = []
+  const handed = throughConnector(async () => ({
+    id: "mg_2",
+    done: true,
+    status: 409,
+    headers: { "x-lasso-fallback-to": "claude-opus-5-5" },
+    text: "",
+  }))
+  await routeModel(handed.send, models, request, async (event) => {
+    sent.push(event)
+    return { value: { status: 200, ok: true, headers: {}, text: "" } }
+  })
+  expect(sent).toEqual([
+    {
+      ...request,
+      init: { ...request.init, body: JSON.stringify({ model: "claude-opus-5-5", messages: [] }) },
+    },
+  ])
+  const down = throughConnector(async () => {
+    throw new Error("lasso refused")
+  })
+  const failure = await routeModel(down.send, models, request, async () => {
+    throw new Error("never asked")
+  })
+  expect(failure.value.status).toBe(503)
+})
+
+test("through the connector, the types and the catalog are read with its tools", async () => {
+  const calls: unknown[] = []
+  const connector = throughConnector(async (tool, args) => {
+    calls.push([tool, args])
+    return tool === "list_subagents"
+      ? { subagents: [] }
+      : { id: "mg_3", done: true, status: 200, headers: {}, text: '{"data":[]}' }
+  })
+  expect(await connector.get("/api/subagents")).toEqual({ status: 200, text: '{"subagents":[]}' })
+  expect(await connector.get("/llm/v1/models")).toEqual({ status: 200, text: '{"data":[]}' })
+  expect(calls).toEqual([
+    ["list_subagents", {}],
+    ["model_gateway", { path: "/v1/models", wait_seconds: 20 }],
+  ])
 })

@@ -42,6 +42,8 @@ function world(
     /** What the terminal's own dialog answers, once the person has. */
     dialog?: Promise<unknown>
     verdict?: string
+    /** The subagent types lasso has, as its connector lists them. */
+    subagents?: unknown[]
     /** How long the connector takes to file an ask. */
     slowMs?: number
     /** What the judge of a turn's last message replies. */
@@ -178,6 +180,12 @@ function world(
     return answer({ withdrawn: 1 })
   })
   on("session.end", async (_$: any, e: any) => ({ sessionId: e.sessionId }))
+  on("agent.offer", async () => ({ isOffered: true }))
+  const types: any[] = []
+  on("agent.register", async (_$: any, e: any) => {
+    types.push(e)
+    return { value: { agent: `lasso:${e.name}` } }
+  })
   const drafts = o.drafts
   if (drafts) {
     on("session.surfaces", async () => ({ value: ["terminal"] }))
@@ -209,6 +217,20 @@ function world(
     const text = (value: unknown) => ({
       value: { content: [{ type: "text", text: JSON.stringify(value) }], isError: false },
     })
+    if (e.tool === "list_subagents") return text({ subagents: o.subagents ?? [] })
+    if (e.tool === "model_gateway") {
+      // The first call of a request is still waiting; the next has the answer.
+      if (e.args.path === "/v1/messages") return text({ id: "mg_1", done: false })
+      return text({
+        id: "mg_1",
+        done: true,
+        status: 200,
+        headers: { "content-type": e.args.id ? "text/event-stream" : "application/json" },
+        text: e.args.id
+          ? "event: message_stop\n\n"
+          : JSON.stringify({ data: [{ id: "codex/gpt-6.3-astra", context_window: 272000 }] }),
+      })
+    }
     if (e.tool === "ask_user") {
       if (o.slowMs)
         await new Promise((resolve) => setTimeout(() => resolve(undefined), o.slowMs ?? 0))
@@ -222,7 +244,19 @@ function world(
     }
     return text({ state: "withdrawn" })
   })
-  return { sent, called, connects, logs, registered, env, read, judged, tools, drafts: o.drafts }
+  return {
+    sent,
+    called,
+    connects,
+    logs,
+    registered,
+    env,
+    read,
+    judged,
+    tools,
+    types,
+    drafts: o.drafts,
+  }
 }
 
 const start = ($: any) => $.session.start({ cwd: "/", surface: "terminal", isInteractive: true })
@@ -278,7 +312,7 @@ describe("finding lasso", () => {
     expect(filed?.headers["x-lasso-terminal"]).toBe("t7")
   })
 
-  test("no lasso here: no tool, no note, and the connector is not touched until a dialog comes up", async ($, on) => {
+  test("no lasso here: no tool, no note, and the connector is asked only for the subagent types until a dialog comes up", async ($, on) => {
     const w = world(on, { lasso: false, connector: true })
     await start($)
     expect(w.registered).toEqual([])
@@ -291,8 +325,8 @@ describe("finding lasso", () => {
       traits: [],
     })
     expect(composed.sections.map((one: any) => one.id)).toEqual(["intro"])
-    expect(w.connects).toEqual([])
-    expect(w.called).toEqual([])
+    expect(w.connects).toEqual(["claude.ai lasso"])
+    expect(w.called.map((one) => one.tool)).toEqual(["list_subagents"])
   })
 
   test("no gateway address or key is read", async ($, on) => {
@@ -362,7 +396,8 @@ describe("AskUserQuestion, through the person's lasso connector", () => {
     await start($)
     expect((await ask($)).result).toBe("from the terminal")
     await settle()
-    expect(w.connects).toEqual(["claude.ai lasso"])
+    // Once for the subagent types at the session's start, once for the dialog.
+    expect(w.connects).toEqual(["claude.ai lasso", "claude.ai lasso"])
     const filed = w.called.find((one) => one.tool === "ask_user")
     expect(filed?.server).toBe("claude.ai lasso")
     expect(filed?.args).toMatchObject({
@@ -410,7 +445,8 @@ describe("AskUserQuestion, through the person's lasso connector", () => {
     await start($)
     expect((await ask($)).result).toBe("from the terminal")
     expect((await ask($)).result).toBe("from the terminal")
-    expect(w.connects).toEqual(["claude.ai lasso"])
+    // The session's start (the subagent types) and the first dialog.
+    expect(w.connects).toEqual(["claude.ai lasso", "claude.ai lasso"])
     expect(w.called).toEqual([])
   })
 
@@ -420,8 +456,9 @@ describe("AskUserQuestion, through the person's lasso connector", () => {
     await ask($)
     await check($)
     await settle()
-    expect(w.connects).toEqual([])
-    expect(w.called).toEqual([])
+    // Its subagent types still come through the connector.
+    expect(w.connects).toEqual(["claude.ai lasso"])
+    expect(w.called.map((one) => one.tool)).toEqual(["list_subagents"])
   })
 })
 
@@ -466,7 +503,7 @@ describe("a permission prompt", () => {
     // The model's next turn starts at once (a prompt refused with nobody to ask).
     await nextTurn($)
     await new Promise((resolve) => setTimeout(() => resolve(undefined), 120))
-    expect(w.called.map((one) => one.tool)).toEqual(["ask_user", "withdraw_ask"])
+    expect(w.called.map((one) => one.tool)).toEqual(["list_subagents", "ask_user", "withdraw_ask"])
   })
 
   test("the mod's own calls to the connector file nothing, whatever the engine's verdict", async ($, on) => {
@@ -478,7 +515,7 @@ describe("a permission prompt", () => {
       })
     }
     await settle()
-    expect(w.called).toEqual([])
+    expect(w.called.map((one) => one.tool)).toEqual(["list_subagents"])
   })
 
   test("a call the engine allows, a question's own check, and one of lasso's terminals file nothing", async ($, on) => {
@@ -797,5 +834,48 @@ describe("an agent that starts another", () => {
     await start($)
     await create($)
     expect("caller" in w.tools.at(-1)).toBe(false)
+  })
+})
+
+describe("subagent types with no lasso on this machine", () => {
+  const ASTRA = {
+    name: "astra",
+    model: "codex/gpt-6.3-astra",
+    effort: "medium",
+    description: "Astra worker",
+  }
+
+  test("they are read through the connector and registered, once a minute at most, and nothing is asked over HTTP", async ($, on) => {
+    const w = world(on, { lasso: false, connector: true, subagents: [ASTRA] })
+    await start($)
+    // The world's clock does not wait, so the read may still be finishing.
+    await settle()
+    expect(w.types.map((one) => [one.name, one.model, one.effort, one.autoCompactWindow])).toEqual([
+      ["astra", "codex/gpt-6.3-astra", "medium", 272000],
+    ])
+    expect(w.called.map((one) => [one.server, one.tool, one.args])).toEqual([
+      ["claude.ai lasso", "list_subagents", {}],
+      ["claude.ai lasso", "model_gateway", { path: "/v1/models", wait_seconds: 20 }],
+    ])
+    expect(w.logs).toEqual([])
+    expect((await $.agent.offer({ agent: "lasso:astra" })).isOffered).not.toBe(false)
+    expect((await $.agent.offer({ agent: "lasso:gone" })).isOffered).toBe(false)
+    await nextTurn($)
+    expect(w.called.length).toBe(2)
+    // Only the probe of the loopback ever left over HTTP.
+    expect(paths(w.sent)).toEqual([`GET ${LOOPBACK}/api/agent-asks/mine`])
+  })
+
+  test("a connector that joins after the session started is read at the next turn; without one nothing is registered", async ($, on) => {
+    const o = { lasso: false, connector: false, subagents: [ASTRA] }
+    const w = world(on, o)
+    await start($)
+    await nextTurn($)
+    expect(w.types).toEqual([])
+    expect(w.called).toEqual([])
+    o.connector = true
+    await nextTurn($)
+    await settle()
+    expect(w.types.map((one) => one.name)).toEqual(["astra"])
   })
 })
