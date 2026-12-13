@@ -48,7 +48,10 @@ git -C "$dir" pull --ff-only --quiet
 
 # The next version: the mod's own when someone raised it past the marketplace's,
 # else the marketplace's bumped.
-current=$(jq -r '.version // "0.0.0"' "$dir/plugins/lasso/.claude-plugin/plugin.json" 2>/dev/null || echo 0.0.0)
+# The published version is the committed one: a dry run leaves its bump in the
+# working tree, and reading that would skip a number.
+current=$(git -C "$dir" show HEAD:plugins/lasso/.claude-plugin/plugin.json 2>/dev/null |
+  jq -r '.version // "0.0.0"' 2>/dev/null || echo 0.0.0)
 mine=$(jq -r .version "$mod/.claude-plugin/plugin.json")
 if [[ $(printf '%s\n%s\n' "$current" "$mine" | sort -V | tail -1) != "$current" ]]; then
   next=$mine
@@ -64,8 +67,16 @@ fi
 rsync -a --delete \
   --exclude .claude-plugin/types/ --exclude node_modules/ \
   "$mod/" "$dir/plugins/lasso/"
-jq --arg v "$next" '.version = $v' "$mod/.claude-plugin/plugin.json" \
-  >"$dir/plugins/lasso/.claude-plugin/plugin.json"
+manifest=$dir/plugins/lasso/.claude-plugin/plugin.json
+# Compared at the published version first, so a mod with nothing new is not
+# published again under a new number.
+jq --arg v "$current" '.version = $v' "$mod/.claude-plugin/plugin.json" >"$manifest"
+git -C "$dir" add -A
+if git -C "$dir" diff --cached --quiet; then
+  echo "nothing changed: lasso $current is current"
+  exit 0
+fi
+jq --arg v "$next" '.version = $v' "$mod/.claude-plugin/plugin.json" >"$manifest"
 
 # Nothing private leaves: personal paths, 1Password references, and the
 # install's own machine names and domains (MOD_PRIVATE_WORDS).
@@ -79,10 +90,6 @@ fi
 
 source=$(git -C "$here" rev-parse --short HEAD)
 git -C "$dir" add -A
-if git -C "$dir" diff --cached --quiet; then
-  echo "nothing changed"
-  exit 0
-fi
 if [[ $dry == 1 ]]; then
   git -C "$dir" status --short
   echo "would publish lasso $next (dry run: staged in $dir, not committed)"

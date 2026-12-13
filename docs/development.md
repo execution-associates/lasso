@@ -274,7 +274,8 @@ a door on lasso's server so its token never reaches a browser.
   `scripts/publish-mod.sh [--minor|--major] [--dry-run]`, which syncs it into a
   clone outside this tree (`MARKETPLACE_DIR`, default `~/projects/claude-plugins`),
   bumps the version, validates, and commits to that repo's main, which publishes
-  it. Lasso gives a local Claude Code agent or bot `--plugin-dir <mod>` unless
+  it; when `mod/` matches the published copy it publishes nothing. `/wrap` runs
+  it on every release: sessions with the synced plugin never see `mod/` itself. Lasso gives a local Claude Code agent or bot `--plugin-dir <mod>` unless
   the person has the `lasso` plugin enabled, installed at user scope
   (`~/.claude/plugins/installed_plugins.json`) or synced from their claude.ai
   account (`~/.claude/plugins/synced/*/manifest.json`), read once a minute.
