@@ -456,7 +456,7 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
     {
       name: "ask_user",
       description:
-        "Ask the person something that needs their judgement: it appears in lasso's Inbox (and on Now), with your options, and pushes to their phone unless quiet. Returns ask_id at once, and delivery: `push` when you run in one of lasso's terminals, where lasso types the answer into it as one line (`[lasso inbox] <ask_id> answered <choice> <text>`, or dismissed / expired), else `pull`: get_ask (with wait_seconds) reads the answer. Withdraw it with withdraw_ask when you no longer need it.",
+        "Ask the person through the Inbox (phone notification unless quiet). Returns ask_id and delivery. Only local MCP calls with a terminal header and a known session get `push` into that terminal. whoami does not bind calls. In omp use the local lasso-ask command for push. For `pull`, use get_ask with wait_seconds; do not file again. Withdraw with withdraw_ask when no longer needed.",
       inputSchema: askUserSchema,
       run: async (args) => {
         const dialog = args.dialog
@@ -474,22 +474,22 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
           },
         )
         if (made.created) deps.filed?.(made.ask.id)
+        const result = { ask_id: made.ask.id, state: made.status.state }
+        if (dialog !== undefined) return text(result)
+        const delivery = deliveryOf(
+          { ...made.ask.agent, session: deps.asks.sessionOf(made.ask.id) },
+          false,
+          deps.pushes?.() ?? false,
+        )
         return text({
-          ask_id: made.ask.id,
-          state: made.status.state,
-          ...(dialog === undefined
-            ? {
-                delivery: deliveryOf(
-                  {
-                    address: made.ask.agent.address,
-                    title: "",
-                    session: deps.asks.sessionOf(made.ask.id),
-                  },
-                  false,
-                  deps.pushes?.() ?? false,
-                ),
-              }
-            : {}),
+          ...result,
+          delivery,
+          ...(delivery === "push"
+            ? { answer: deliveryNote.push, wait_command: waitCommand(made.ask.id) }
+            : {
+                answer:
+                  "Nothing is typed into this session. Use get_ask with wait_seconds to read the answer.",
+              }),
         })
       },
     },

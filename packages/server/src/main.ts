@@ -377,7 +377,7 @@ const agentAskDeps: AgentAskDeps = {
       url: ask.agent.page ?? "/",
     })
   },
-  session: async (address) => (await transcripts.session(address))?.id,
+  session: async (address) => (await transcripts.askSession(address))?.id,
   pushes: () => askPush,
   botAsks: (address) => {
     const bot = fleet.snapshot().terminals.find((one) => one.address === address)?.labels[botLabel]
@@ -609,7 +609,7 @@ if (askPush) {
   askDelivery = new AskDelivery({
     asks: agentAsks,
     terminals: () => fleet.snapshot().terminals,
-    session: (address) => transcripts.session(address),
+    session: (address) => transcripts.askSession(address),
     send: (address, text) => call("terminal.send", { terminal: address, text }),
     active: () => runner.held() && fleet.client() !== undefined,
     log: (line) => console.log(line),
@@ -625,7 +625,9 @@ const askOrphans = new AskOrphans({
     const now = fleet.snapshot()
     return now.connected ? now.terminals : undefined
   },
-  session: (address) => transcripts.session(address),
+  // An older client's inferred session can keep an ask open, never receive a push.
+  session: async (address) =>
+    (await transcripts.askSession(address)) ?? transcripts.session(address),
   active: () => runner.held(),
   log: (line) => console.log(line),
 })

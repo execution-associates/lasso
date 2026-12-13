@@ -15,13 +15,14 @@
 // - An ask with no terminal (claude.ai and other MCP callers) is never one.
 import type { Terminal } from "@lasso/protocol"
 import type { AgentAsks } from "./agent-asks.ts"
+import { type AskSession, inherited } from "./ask-delivery.ts"
 
 export interface AskOrphansDeps {
   readonly asks: Pick<AgentAsks, "openFiled" | "withdraw">
   /** The fleet now, or undefined while herdr-core is not connected. */
   readonly terminals: () => ReadonlyArray<Terminal> | undefined
   /** The session a terminal runs now (transcript.ts), or undefined when it runs none. */
-  readonly session: (address: string) => Promise<{ readonly id: string } | undefined>
+  readonly session: (address: string) => Promise<AskSession | undefined>
   /** Whether this process is the one that acts (the runner lease's holder). */
   readonly active?: () => boolean
   readonly now?: () => number
@@ -77,18 +78,21 @@ export class AskOrphans {
     if (due.length === 0) return []
 
     // The sessions running now, read only when there is an ask to judge.
-    const running = new Set<string>()
+    const running: AskSession[] = []
     if (due.some((ask) => ask.session)) {
       const live = terminals.filter((one) => one.live)
       const sessions = await Promise.all(
         live.map((one) => this.deps.session(one.address).catch(() => undefined)),
       )
-      for (const session of sessions) if (session) running.add(session.id)
+      for (const session of sessions) if (session) running.push(session)
     }
 
     const withdrawn: string[] = []
     for (const ask of due) {
-      if (ask.session && running.has(ask.session)) continue
+      const source = ask.session
+      if (source && running.some((one) => one.id === source || inherited(one, source, ask.id))) {
+        continue
+      }
       try {
         this.deps.asks.withdraw({ address: ask.terminal, title: ask.title }, ask.id)
         withdrawn.push(ask.id)

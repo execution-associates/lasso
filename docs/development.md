@@ -84,7 +84,10 @@ a door on lasso's server so its token never reaches a browser.
     The target is found by the Claude Code session, not the address: a resumed
     agent's new terminal and a terminal on another machine are found, and a
     terminal that no longer runs that session (a shell, another agent) is
-    never typed into. It waits while the terminal is blocked on a dialog, and
+    never typed into. An omp import can receive an outstanding answer when
+    its Claude source matches and the imported tool history contains the ask.
+    A live original takes precedence; ambiguous imports wait.
+    It waits while the terminal is blocked on a dialog, and
     herdr-core holds the line while a person is typing there. Claude Code and
     omp sessions are typed into (Claude Code queues a line typed mid-turn and
     reads it at its next step; omp reads it at once and puts the command it was
@@ -96,7 +99,9 @@ a door on lasso's server so its token never reaches a browser.
     `$HC_TERMINAL_ID` alone (a form to `POST /api/agent-asks/mine` with
     `X-Lasso-Terminal`, where `option` is a label and `option_url` is
     `<label>=<link>`; `ask_user` on the local `/mcp` with that header does
-    the same) and lasso reads which session its terminal runs. An omp agent
+    the same) and lasso reads which session its terminal runs. Access MCP
+    calls stay pull-only, even after `whoami`: use `get_ask` for those.
+    An omp agent
     lasso starts on its own machine is told of the command in its system
     prompt (`harness.ts` `askCommandNote`). A bot may use it too: the ask is
     then its terminal's, in the Inbox, not one on a chat thread.

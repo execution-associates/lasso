@@ -48,6 +48,11 @@ import {
   withAsksNote,
 } from "./asks"
 import { draftBridge } from "./draft"
+import { routeModel, subagents } from "./subagents"
+
+const workers = subagents()
+const gatewayHere = () =>
+  local && /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(local) ? local : null
 
 /** Lasso's own loopback, where it answers on the machine it runs on. */
 const LOOPBACK = "http://127.0.0.1:8390"
@@ -627,10 +632,26 @@ async function onToolCheck($: EngineInterface, e: any, next: any) {
   return verdict
 }
 
+let refreshing: Promise<void> | undefined
+async function refreshWorkers($: EngineInterface, gateway: string) {
+  refreshing ??= workers
+    .refresh(
+      (path) => $.http.fetch(gateway + path, { method: "GET" }),
+      (spec) => $.agent.register(spec),
+      (message) => $.ui.log(message),
+    )
+    .finally(() => {
+      refreshing = undefined
+    })
+  await refreshing
+}
+
 async function onTurnStart($: EngineInterface, e: any, next: any) {
   // A dialog a hook mirrored is behind this session now.
   if (hookedOpen && e.agentId === undefined) void withdrawHooked($)
   if (e.agentId === undefined) void tellTurn($, false)
+  const gateway = gatewayHere()
+  if (gateway && e.agentId === undefined) await refreshWorkers($, gateway)
   return next(e)
 }
 
@@ -1057,6 +1078,8 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
   chat = false
   connectorDownAt = 0
   local = await localLasso($).catch(() => null)
+  const gateway = gatewayHere()
+  if (gateway) await refreshWorkers($, gateway)
   if (local) {
     await startDrafts($, e).catch(() => undefined)
     await $.tool.register(OPEN_FILE).catch(() => {})
@@ -1076,6 +1099,18 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
 
 export const register: Register = (on) => {
   on("session.start", onSessionStart)
+  on("agent.offer", async ($, e, next) => {
+    const prefix = `${$.plugin.name}:`
+    return e.agent.startsWith(prefix) && !workers.offered.has(e.agent.slice(prefix.length))
+      ? { isOffered: false }
+      : next(e)
+  })
+  on("http.fetch", async (_$, e, next) => {
+    const gateway = gatewayHere()
+    return gateway && next.origin?.plugin === "engine"
+      ? routeModel(gateway, workers.models, e, (event) => next(event))
+      : next(e)
+  })
   on("tool.describe", { tool: /^mcp__lasso-chat__/ }, onToolDescribe)
   on("prompt.compose", onPromptCompose)
   on("turn.start", onTurnStart)
