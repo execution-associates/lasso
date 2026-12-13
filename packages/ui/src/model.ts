@@ -145,6 +145,8 @@ export const AppModel = Schema.Struct({
   pinRev: Schema.Number,
   /** Unsent text, by field: `answer:<id>:<q>`, `ask:<id>`. */
   drafts: Schema.Record(Schema.String, Schema.String),
+  /** Only one handoff per agent. A conflict keeps both drafts until the person reconciles them. */
+  draftTransfers: Schema.Record(Schema.String, Schema.Literals(["pending", "conflict"])),
   /** Files pasted into a draft, by the same key: what its "[Image 1]" stands for. */
   draftFiles: Schema.Record(Schema.String, Schema.Array(DraftFile)),
   /** Chat or Terminal, per agent: what its page shows. */
@@ -155,6 +157,11 @@ export const AppModel = Schema.Struct({
   chatOpen: Schema.Record(Schema.String, Schema.Boolean),
   /** Files attached to a chat's next message, by agent id, in the order they were added. */
   chatFiles: Schema.Record(Schema.String, Schema.Array(ChatFile)),
+  /** Visible until the terminal or the queue acknowledges this send. */
+  chatSending: Schema.Record(
+    Schema.String,
+    Schema.Struct({ text: Schema.String, files: Schema.Array(ChatFile) }),
+  ),
   /** Agents whose view was just switched here and is still on its way to lasso: a poll leaves them be. */
   agentViewSaving: Schema.Record(Schema.String, Schema.Boolean),
   /**

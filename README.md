@@ -39,8 +39,11 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
   terminal. Switch to Chat to read the same session as a conversation, its
   reply coming in word by word as it is written. Above the composer, expand
   or collapse the task list and running subagents separately. Switch the
-  model and thinking effort below the composer. Files and changes sit beside
-  the conversation.
+  model and thinking effort below the composer. On this machine, switching
+  between Chat and Terminal moves unsent text with you when the Claude Code
+  mod or Oh My Pi extension supports it. Attachments stay in their original
+  view. If both have different drafts, Lasso keeps both instead of overwriting
+  either. Files and changes sit beside the conversation.
 - **Threads keep the context straight.** A long chat buries the thing you were
   asked. So a bot has threads, one topic each, and every ask can open a thread
   of its own: you talk the decision over there, and the main chat stays where

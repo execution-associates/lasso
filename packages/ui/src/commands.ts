@@ -371,6 +371,9 @@ export const LoadOlderTranscript = Command.make(
 // was in it: a send lasso refuses puts them back, so nothing typed is lost.
 const ChatOrigin = { chat: Schema.NullOr(Schema.String), restore: Schema.String }
 
+const accepted = (chat: string | null) =>
+  chat === null ? Component.noop : AppMessage.AcceptedChat({ id: chat })
+
 const refused = (chat: string | null, restore: string, reason: string) =>
   chat === null
     ? message(reason, true)
@@ -378,7 +381,7 @@ const refused = (chat: string | null, restore: string, reason: string) =>
 
 const queueChat = async (terminal: string, text: string, chat: string | null, restore: string) => {
   const done = await client.queueToTerminal(terminal, text)
-  return done.ok ? Component.noop : refused(chat, restore, `Not queued: ${done.reason}`)
+  return done.ok ? accepted(chat) : refused(chat, restore, `Not queued: ${done.reason}`)
 }
 
 export const SendToTerminal = Command.make(
@@ -400,17 +403,14 @@ export const SendToTerminal = Command.make(
         if (!latest.ok || latest.value.cursor !== after)
           return queueChat(terminal, text, chat, restore)
       }
-      const done = await client.sendToTerminal(terminal, text)
+      const done = await client.sendToTerminal(terminal, text, chat !== null)
       if (done.ok) {
         // Typed, but the Enter did not start a turn: the words sit in its prompt
         // unsent, and only its terminal shows them. Say so.
         const started = (done.value as { started?: unknown } | null)?.started
         return started === false
-          ? message(
-              "It is in the session's prompt but did not go: open its terminal and press Enter.",
-              true,
-            )
-          : Component.noop
+          ? refused(chat, restore, "Not submitted. Check the terminal prompt before trying again.")
+          : accepted(chat)
       }
       return refused(
         chat,
@@ -1053,6 +1053,45 @@ export const openFileAsks: Stream.Stream<ReturnType<typeof AppMessage.AskedOpenF
     }),
   )
 
+export const ExchangeDraft = Command.make(
+  "app/ExchangeDraft",
+  {
+    args: {
+      id: Schema.String,
+      terminal: Schema.String,
+      original: Schema.String,
+      action: Schema.Literals(["read", "clear", "write"]),
+      cursor: Schema.optionalKey(Schema.Number),
+    },
+  },
+  ({ id, terminal, original, action, cursor }) =>
+    Effect.promise(async () => {
+      const field = () =>
+        document.querySelector<HTMLTextAreaElement>(`[data-chat-draft="${CSS.escape(id)}"]`)
+      const result = await client.editorDraft(
+        terminal,
+        action === "read"
+          ? undefined
+          : action === "clear"
+            ? { expected: original, text: "", cursor: 0 }
+            : { expected: "", text: original, cursor: field()?.selectionStart ?? original.length },
+      )
+      if (action === "clear" && cursor !== undefined) {
+        requestAnimationFrame(() => {
+          const input = field()
+          if (input?.value === original) input.setSelectionRange(cursor, cursor)
+        })
+      }
+      return AppMessage.ExchangedDraft({
+        id,
+        terminal,
+        original,
+        action,
+        ...(result.ok ? result.value : { status: "unavailable" as const, text: "", cursor: 0 }),
+      })
+    }),
+)
+
 /** One agent's Chat or Terminal, kept by lasso for every reload and device. */
 export const SaveAgentView = Command.make(
   "app/SaveAgentView",
@@ -1203,8 +1242,14 @@ const typable = (node: HTMLTextAreaElement | null): node is HTMLTextAreaElement 
  */
 export const FocusLanding = Command.make(
   "app/FocusLanding",
-  { args: { key: Schema.String, pane: Schema.NullOr(Schema.String) } },
-  ({ key, pane }) =>
+  {
+    args: {
+      key: Schema.String,
+      pane: Schema.NullOr(Schema.String),
+      composer: Schema.optionalKey(Schema.Boolean),
+    },
+  },
+  ({ key, pane, composer }) =>
     Effect.promise(
       () =>
         new Promise<typeof Component.noop>((resolve) => {
@@ -1213,19 +1258,21 @@ export const FocusLanding = Command.make(
           const look = () => {
             const page = document.querySelector<HTMLElement>(`[data-landing="${CSS.escape(key)}"]`)
             const input = page
-              ? pane !== null
-                ? [
-                    page.querySelector<HTMLTextAreaElement>(
-                      `[data-pane="${CSS.escape(pane)}"] .xterm-helper-textarea`,
-                    ),
-                  ].find(typable)
-                : [
-                    ...page.querySelectorAll<HTMLTextAreaElement>("textarea.compose-field"),
-                    ...page.querySelectorAll<HTMLTextAreaElement>(
-                      ".split-main .xterm-helper-textarea",
-                    ),
-                    ...page.querySelectorAll<HTMLTextAreaElement>(".xterm-helper-textarea"),
-                  ].find(typable)
+              ? composer
+                ? page.querySelector<HTMLTextAreaElement>("textarea.compose-field")
+                : pane !== null
+                  ? [
+                      page.querySelector<HTMLTextAreaElement>(
+                        `[data-pane="${CSS.escape(pane)}"] .xterm-helper-textarea`,
+                      ),
+                    ].find(typable)
+                  : [
+                      ...page.querySelectorAll<HTMLTextAreaElement>("textarea.compose-field"),
+                      ...page.querySelectorAll<HTMLTextAreaElement>(
+                        ".split-main .xterm-helper-textarea",
+                      ),
+                      ...page.querySelectorAll<HTMLTextAreaElement>(".xterm-helper-textarea"),
+                    ].find(typable)
               : undefined
             // In another of the page's fields by now (a rename, a search): the
             // keys stay where they are. A field on the page left
@@ -1240,7 +1287,7 @@ export const FocusLanding = Command.make(
             if (typing && !closing) return resolve(Component.noop)
             // The palette hands focus back to where it was as it closes, so the
             // keys go in once it has gone, and again until they stay.
-            if (input && !closing) {
+            if (input && !closing && (!composer || typable(input))) {
               if (document.activeElement === input && held) return resolve(Component.noop)
               input.focus({ preventScroll: true })
               held = document.activeElement === input

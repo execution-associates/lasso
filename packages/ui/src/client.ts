@@ -61,6 +61,20 @@ const path = (name: string) => encodeURIComponent(name)
 
 export const readFleet = read(Schema.decodeUnknownSync(Fleet))
 
+const editorReply = read(
+  Schema.decodeUnknownSync(
+    Schema.Struct({
+      status: Schema.Literals(["ok", "conflict", "unavailable"]),
+      text: Schema.String,
+      cursor: Schema.Number,
+    }),
+  ),
+)
+export const editorDraft = (
+  terminal: string,
+  change?: { expected: string; text: string; cursor: number },
+) => editorReply("POST", `/api/draft/${path(terminal)}`, change ?? {})
+
 const seenOf = Schema.decodeUnknownSync(
   Schema.Struct({ seen: Schema.Record(Schema.String, Schema.Number) }),
 )
@@ -282,8 +296,8 @@ export const loadOlderTranscript = (address: string, before: string) =>
  * session: a bracketed paste of the text, then Enter, as today's lasso's
  * chatSubmit does. Answers `{ok}`.
  */
-export const sendToTerminal = (address: string, text: string) =>
-  done("POST", `/api/terminals/${encodeURIComponent(address)}/send`, { text })
+export const sendToTerminal = (address: string, text: string, fromChat: boolean) =>
+  done("POST", `/api/terminals/${encodeURIComponent(address)}/send`, { text, fromChat })
 
 /** Holds a message for a working agent: it takes it at its next step or once idle (server chat-queue.ts). */
 export const queueToTerminal = (address: string, text: string) =>

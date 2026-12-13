@@ -155,6 +155,15 @@ export const AppMessage = UiSchema.TaggedEnum({
   TickedUiState: {},
   /** An agent's view reached lasso (or did not): a poll may now take it over. */
   SavedAgentView: { id: Schema.String, ok: Schema.Boolean },
+  ExchangedDraft: {
+    id: Schema.String,
+    terminal: Schema.String,
+    action: Schema.Literals(["read", "clear", "write"]),
+    status: Schema.Literals(["ok", "conflict", "unavailable"]),
+    text: Schema.String,
+    cursor: Schema.Number,
+    original: Schema.String,
+  },
   /** A changed file opened in Files, from its diff in Changes. */
   OpenedChangeInFiles: { path: Schema.String },
   /** The person opened a file in a page's Files (or went back to its tree: null). */
@@ -305,6 +314,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedUnqueue: { id: Schema.String, queued: Schema.String, edit: Schema.Boolean },
   /** A queued message taken back for editing: its text goes into the chat's box. */
   UnqueuedChat: { id: Schema.String, text: Schema.String },
+  AcceptedChat: { id: Schema.String },
   /** A chat message lasso refused to send or queue: its words go back into the box. */
   NotSentChat: { id: Schema.String, text: Schema.String, reason: Schema.String },
   InterruptedAgent: { id: Schema.String },

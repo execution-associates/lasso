@@ -90,7 +90,7 @@ if [ -n "$with_server" ]; then
   # from the database it shares. Its parent's death ends it (pdeathsig), so a
   # killed run leaves no server behind.
   env -u LASSO_LISTEN_ACCESS -u LASSO_LISTEN_BOTS \
-    LASSO_PORT="$sport" LASSO_RUNNER=0 \
+    LASSO_PORT="$sport" LASSO_RUNNER=0 LASSO_DEV_MOD_DIR="$PWD/mod" \
     setpriv --pdeathsig TERM -- bun --watch packages/server/src/main.ts \
     > >(sed -u 's/^/server: /') 2>&1 &
   server=$!

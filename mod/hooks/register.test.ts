@@ -50,6 +50,19 @@ function world(
     open?: unknown[]
     /** What its chat has queued, as one text, or null. */
     queued?: string | null
+    /** The draft bridge's lasso: the requests it answers in turn, and the box. */
+    drafts?: {
+      box: { text: string; cursor: number }
+      /** The next long poll's answer; `unsupported` is a 404, `{}` a timeout. */
+      polls: Array<Record<string, unknown> | "unsupported">
+      results: Array<Record<string, unknown>>
+      fills: Array<{ text: string; mode: string; cursor?: number }>
+      /** What a fill is refused with, when it is. */
+      refuse?: string
+      /** Holds the first long poll until it resolves: a session ending in it. */
+      gate?: Promise<unknown>
+      gated?: boolean
+    }
   } = {},
 ) {
   const sent: Sent[] = []
@@ -134,6 +147,21 @@ function world(
       o.queued = null
       return answer({ text, count: text ? 1 : 0 })
     }
+    if (path === "/api/draft/mine" && method === "POST") {
+      // No draft bridge in this test: lasso has no route, so one that starts
+      // halts on its first poll instead of spinning the hook worker.
+      if (!o.drafts) return answer({}, 404)
+      if (o.drafts.gate && !o.drafts.gated) {
+        o.drafts.gated = true
+        await o.drafts.gate
+      }
+      const next = o.drafts.polls.shift() ?? "unsupported"
+      return next === "unsupported" ? answer({}, 404) : answer(next)
+    }
+    if (o.drafts && path === "/api/draft/mine/result" && method === "POST") {
+      o.drafts.results.push(body)
+      return answer({})
+    }
     if (path === "/api/agent-asks/mine?state=open") return answer({ asks: o.open ?? [] })
     if (path === "/api/agent-asks/mine" && method === "POST") {
       return answer({ ask_id: `aask_h${++filed}`, state: "open", wait_command: "w" }, 201)
@@ -148,6 +176,25 @@ function world(
     if (path.startsWith("/api/agent-asks/mine/aask_") && method === "GET") return answer(settled())
     return answer({ withdrawn: 1 })
   })
+  on("session.end", async (_$: any, e: any) => ({ sessionId: e.sessionId }))
+  const drafts = o.drafts
+  if (drafts) {
+    on("session.surfaces", async () => ({ value: ["terminal"] }))
+    on("prompt.read", async () => ({ value: { ...drafts.box } }))
+    on("prompt.fill", async (_$: any, e: any) => {
+      drafts.fills.push({
+        text: String(e.text),
+        mode: String(e.mode),
+        ...(typeof e.cursor === "number" ? { cursor: e.cursor } : {}),
+      })
+      if (drafts.refuse) return { isFilled: false, refusal: drafts.refuse }
+      drafts.box = {
+        text: String(e.text),
+        cursor: typeof e.cursor === "number" ? e.cursor : String(e.text).length,
+      }
+      return { isFilled: true }
+    })
+  }
   on("mcp.connect", async (_$: any, e: any) => {
     connects.push(e.server)
     return {
@@ -174,7 +221,7 @@ function world(
     }
     return text({ state: "withdrawn" })
   })
-  return { sent, called, connects, logs, registered, env, read, judged, tools }
+  return { sent, called, connects, logs, registered, env, read, judged, tools, drafts: o.drafts }
 }
 
 const start = ($: any) => $.session.start({ cwd: "/", surface: "terminal", isInteractive: true })
@@ -615,6 +662,81 @@ describe("a chat's queue", () => {
     await start($)
     await step($)
     expect(w.sent.some((one) => one.url.endsWith("/take"))).toBe(false)
+  })
+})
+
+describe("the unsent prompt", () => {
+  const AGENT = { env: { HC_TERMINAL_ID: "t7" } }
+  const polls = (w: { sent: Sent[] }) => w.sent.filter((one) => one.url.endsWith("/api/draft/mine"))
+
+  test("a view switch reads the terminal's draft and writes the Chat's back, then an old lasso is left alone", async ($, on) => {
+    const w = world(on, {
+      ...AGENT,
+      drafts: {
+        box: { text: "half a thought", cursor: 4 },
+        polls: [
+          { id: "dr1" },
+          { id: "dr2", expected: "half a thought", text: "the whole thought", cursor: 5 },
+          "unsupported",
+        ],
+        results: [],
+        fills: [],
+      },
+    })
+    await start($)
+    await settle()
+    expect(polls(w).map((one) => one.headers["x-lasso-terminal"])).toEqual(["t7", "t7", "t7"])
+    expect(polls(w).map((one) => one.body)).toEqual([{}, {}, {}])
+    expect(w.drafts?.results).toEqual([
+      { id: "dr1", status: "ok", text: "half a thought", cursor: 4 },
+      { id: "dr2", status: "ok", text: "the whole thought", cursor: 5 },
+    ])
+    expect(w.drafts?.fills).toEqual([{ text: "the whole thought", mode: "replace", cursor: 5 }])
+    // The 404 halts it: no fourth poll.
+    await settle()
+    expect(polls(w).length).toBe(3)
+  })
+
+  test("a draft that moved on is a conflict, a dialog is unavailable, and the session's end stops the poll", async ($, on) => {
+    const w = world(on, {
+      ...AGENT,
+      drafts: {
+        box: { text: "typed here", cursor: 9 },
+        refuse: "dialog",
+        polls: [
+          { id: "dr1", expected: "stale", text: "from the chat" },
+          { id: "dr2", expected: "typed here", text: "from the chat" },
+        ],
+        results: [],
+        fills: [],
+      },
+    })
+    await start($)
+    await settle()
+    expect(w.drafts?.results).toEqual([
+      { id: "dr1", status: "conflict", text: "typed here", cursor: 9 },
+      { id: "dr2", status: "unavailable", text: "typed here", cursor: 9 },
+    ])
+    expect(w.drafts?.fills).toEqual([{ text: "from the chat", mode: "replace" }])
+  })
+
+  test("a session that ends in a long poll makes no next one", async ($, on) => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const w = world(on, {
+      ...AGENT,
+      drafts: { box: { text: "", cursor: 0 }, polls: [], results: [], fills: [], gate },
+    })
+    await start($)
+    await settle()
+    expect(polls(w).length).toBe(1)
+    await $.session.end({ reason: "unload", sessionId: SESSION, resume: { id: SESSION } })
+    release()
+    await settle()
+    expect(polls(w).length).toBe(1)
+    expect(w.drafts?.results).toEqual([])
   })
 })
 
