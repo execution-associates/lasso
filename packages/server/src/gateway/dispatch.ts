@@ -1,0 +1,168 @@
+import type { Gateway, Collection } from "./catalog.ts"
+import {
+  type Fields,
+  identity,
+  legacy,
+  object,
+  prefix,
+  RpcError,
+  validateVersion,
+  versions,
+} from "./protocol.ts"
+import { type Caller, NeedsAuth } from "./registry.ts"
+
+export interface Extension {
+  capabilities: Fields
+  methods: ReadonlyMap<
+    string,
+    (gateway: Gateway, caller: Caller, params: Fields) => Promise<Fields>
+  >
+}
+const collections = new Map<string, Collection>([
+  ["tools/list", "tools"],
+  ["prompts/list", "prompts"],
+  ["resources/list", "resources"],
+  ["resources/templates/list", "resourceTemplates"],
+])
+function route(value: unknown, direct?: string) {
+  if (typeof value !== "string") throw new RpcError(-32602, "Expected a name")
+  if (direct) return { id: direct, name: value }
+  const split = value.indexOf("_")
+  if (split < 1) throw new RpcError(-32602, "Expected a namespaced name")
+  return { id: value.slice(0, split), name: value.slice(split + 1) }
+}
+const wrap = (id: string, uri: unknown) => `lasso-gw://${id}/${uri}`
+async function dispatch(
+  gateway: Gateway,
+  caller: Caller,
+  method: string,
+  params: Fields,
+  direct?: string,
+  headers?: Headers,
+  extension?: Extension,
+): Promise<Fields> {
+  if (method === "ping" || method === "logging/setLevel") return {}
+  if (!direct) {
+    const extra = extension?.methods.get(method)
+    if (extra) return extra(gateway, caller, params)
+  }
+  if (method === "tools/call" || method === "prompts/get") {
+    const { id, name } = route(params.name, direct)
+    return method === "tools/call"
+      ? gateway.callTool(caller, id, name, params, headers)
+      : gateway.invoke(caller, id, method, { ...params, name })
+  }
+  if (method === "resources/read") {
+    if (typeof params.uri !== "string") throw new RpcError(-32602, "Expected URI")
+    if (direct) return gateway.invoke(caller, direct, method, params)
+    const match = /^lasso-gw:\/\/([a-z0-9-]+)\/(.+)$/.exec(params.uri)
+    if (!match?.[1]) throw new RpcError(-32602, "Expected gateway URI")
+    const id = match[1],
+      result = await gateway.invoke(caller, id, method, { ...params, uri: match[2] })
+    return Array.isArray(result.contents)
+      ? { ...result, contents: result.contents.map((row) => ({ ...row, uri: wrap(id, row.uri) })) }
+      : result
+  }
+  const key = collections.get(method)
+  if (!key && method !== "initialize" && method !== "server/discover")
+    throw new RpcError(-32601, "Method not found")
+  const rows = await gateway.visible(caller, direct)
+  if (key)
+    return {
+      [key]: rows.flatMap(({ server, data }) =>
+        data[key].map((item) => {
+          if (direct) return item
+          if (key === "resources") return { ...item, uri: wrap(server.id, item.uri) }
+          if (key === "resourceTemplates")
+            return { ...item, uriTemplate: wrap(server.id, item.uriTemplate) }
+          return { ...item, name: `${server.id}_${item.name}` }
+        }),
+      ),
+    }
+  const info = direct ? rows[0]?.data.info : undefined
+  const serverInfo = info?.serverInfo ?? identity
+  const capabilities: Fields = info
+    ? {}
+    : { tools: {}, prompts: {}, resources: {}, ...extension?.capabilities }
+  if (info)
+    for (const feature of ["tools", "prompts", "resources", "logging"])
+      if (object(info.capabilities)[feature]) capabilities[feature] = {}
+  const instructions = info
+    ? info.instructions
+    : rows
+        .map(({ server, data }) => `${server.id} (${server.name})\n${data.info.instructions ?? ""}`)
+        .join("\n\n")
+  const common = { capabilities, instructions }
+  return method === "server/discover"
+    ? { ...common, supportedVersions: versions, _meta: { [prefix + "serverInfo"]: serverInfo } }
+    : {
+        ...common,
+        serverInfo,
+        protocolVersion: legacy.includes(String(params.protocolVersion))
+          ? params.protocolVersion
+          : legacy[0],
+      }
+}
+
+export async function serveGateway(
+  request: Request,
+  gateway: Gateway,
+  caller: Caller,
+  extension?: Extension,
+) {
+  const path = new URL(request.url).pathname
+  const direct = /^\/gw\/s\/([a-z0-9-]+)\/mcp$/.exec(path)?.[1]
+  if (
+    path !== "/gw/mcp" &&
+    (!direct ||
+      !gateway.registry.allowed(caller, direct) ||
+      !gateway.registry.all().some((s) => s.enabled && s.id === direct))
+  )
+    return new Response("not found", { status: 404 })
+  if (request.method !== "POST")
+    return new Response(null, { status: 405, headers: { allow: "POST" } })
+  let id: unknown = null
+  try {
+    const msg = object(
+      await request.json().catch(() => {
+        throw new RpcError(-32700, "Parse error")
+      }),
+    )
+    if (
+      msg.jsonrpc !== "2.0" ||
+      typeof msg.method !== "string" ||
+      (msg.id !== undefined && typeof msg.id !== "number" && typeof msg.id !== "string")
+    )
+      throw new RpcError(-32600, "Invalid request")
+    if (msg.id === undefined) return new Response(null, { status: 202 })
+    id = msg.id
+    const params = object(msg.params),
+      modern = validateVersion(request.headers, msg.method, params)
+    const result = await dispatch(
+      gateway,
+      caller,
+      msg.method,
+      params,
+      direct,
+      modern ? request.headers : undefined,
+      extension,
+    )
+    return Response.json({
+      jsonrpc: "2.0",
+      id,
+      result: modern ? { resultType: "complete", ...result } : result,
+    })
+  } catch (error) {
+    const { code, message, data } =
+      error instanceof RpcError
+        ? error
+        : new RpcError(
+            -32603,
+            error instanceof NeedsAuth ? "Upstream needs authentication" : "Upstream unavailable",
+          )
+    return Response.json(
+      { jsonrpc: "2.0", id, error: { code, message, data } },
+      { status: [-32020, -32021, -32022, -32700, -32600].includes(code) ? 400 : 200 },
+    )
+  }
+}

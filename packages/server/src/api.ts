@@ -90,7 +90,11 @@ import { chatServer, connectBot, type ProvisionSettings } from "./provision.ts"
 import { listSkills } from "./skills.ts"
 import type { AgentAsks } from "./agent-asks.ts"
 
+import { Gateway } from "./gateway/catalog.ts"
+import { admin } from "./gateway/http.ts"
+import { gatewayActions, botTarget, managed } from "./gateway/actions.ts"
 export interface ApiDeps {
+  readonly gateway?: Gateway
   readonly fleet: () => Fleet
   /** herdr-core's socket API; rejects while it is not connected. */
   readonly call: <T>(method: string, params: Record<string, unknown>) => Promise<T>
@@ -224,6 +228,8 @@ async function pickedModel(db: Database, id: string): Promise<PickedModel | unde
 
 export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const { bots, call, fleet } = deps
+  const gateway =
+    deps.gateway ?? new Gateway(deps.store, { origins: () => ["http://127.0.0.1:8290"] })
   const pins = new Pins(deps.store)
   /**
    * Which pins are of things gone: a bot deleted, or a terminal no longer
@@ -702,6 +708,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   }
 
   return [
+    ...gatewayActions(gateway),
     ...terminalActions({
       ...deps.terminals,
       fleet,
@@ -2257,11 +2264,19 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_bot_mcp_servers",
       description:
-        "The MCP servers in a bot's .mcp.json: each one's command and arguments or URL, and its env and header names. A value is shown only when it names the bot's environment (${NAME}) or cannot be a credential.",
+        "The gateway grants (gateway=true) and MCP servers in a bot's .mcp.json: each one's command and arguments or URL, and its env and header names. A value is shown only when it names the bot's environment (${NAME}) or cannot be a credential.",
       method: "GET",
       path: "bots/:name/mcp",
       input: S.Struct({ name: S.String }),
-      run: async ({ name }) => ({ servers: await listServers(folderOf(name)) }),
+      run: async ({ name }) => ({
+        servers: [
+          ...(await listServers(folderOf(name))),
+          ...gateway.registry
+            .grants()
+            .filter((g) => g.principal === `bot:${name}` && g.kind === "server")
+            .map(managed),
+        ],
+      }),
     }),
     action({
       name: "list_bot_connections",
@@ -2292,11 +2307,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "set_bot_mcp_server",
       description:
-        'Add or replace one MCP server in a bot\'s .mcp.json: a stdio server (command, args, env) or an http/sse one (url, headers). A credential never goes in the file: put it in the bot\'s environment with set_bot_env and write ${NAME} in a value, such as "Authorization": "Bearer ${ISB_TOKEN}"; Claude Code fills it in from the session\'s environment. The session loads it at its next start (restart_bot).',
+        'Set gateway=true to grant an upstream by server id with optional tools, or add or replace one MCP server in a bot\'s .mcp.json: a stdio server (command, args, env) or an http/sse one (url, headers). A credential never goes in the file: put it in the bot\'s environment with set_bot_env and write ${NAME} in a value, such as "Authorization": "Bearer ${ISB_TOKEN}"; Claude Code fills it in from the session\'s environment. The session loads it at its next start (restart_bot).',
       method: "PUT",
       path: "bots/:name/mcp/:server",
       input: S.Struct({
         name: S.String,
+        gateway: optional(S.Boolean),
+        tools: optional(S.NullOr(S.Array(S.String))),
         server: S.String,
         type: optional(S.Literals(["stdio", "http", "sse"])),
         command: optional(S.String),
@@ -2307,6 +2324,17 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       }),
       run: async ({ name, ...input }) => {
         const folder = folderOf(name)
+        if (input.gateway) {
+          admin()
+          return {
+            server: managed(
+              gateway.registry.set({
+                ...botTarget(name, input.server),
+                tools: input.tools ?? null,
+              }),
+            ),
+          }
+        }
         const named = [
           ...Object.values(input.env ?? {}),
           ...Object.values(input.headers ?? {}),
@@ -2328,11 +2356,17 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "remove_bot_mcp_server",
       description:
-        "Remove one MCP server from a bot's .mcp.json. Lasso's own entries (chat, its tools) are not removed this way.",
+        "Set gateway=true to revoke a gateway grant, or remove one MCP server from a bot's .mcp.json. Lasso's own entries (chat, its tools) are not removed this way.",
       method: "DELETE",
       path: "bots/:name/mcp/:server",
-      input: S.Struct({ name: S.String, server: S.String }),
-      run: async ({ name, server }) => {
+      input: S.Struct({ name: S.String, server: S.String, gateway: optional(S.Boolean) }),
+      run: async ({ name, server, gateway: grant }) => {
+        if (grant) {
+          admin()
+          folderOf(name)
+          gateway.registry.revoke(botTarget(name, server))
+          return { ok: true }
+        }
         await removeServer(folderOf(name), server)
         return { ok: true }
       },

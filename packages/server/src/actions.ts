@@ -157,6 +157,8 @@ export function decodeArgs(one: LassoAction, raw: Record<string, unknown>): unkn
     // oxlint-disable-next-line typescript/no-explicit-any -- every action schema is context-free
     return Schema.decodeUnknownSync(one.input as any)(raw)
   } catch (error) {
+    if (one.name === "set_gateway_server")
+      throw new ActionError("invalid gateway server arguments", 400)
     const why = error instanceof Error ? error.message.split("\n").slice(0, 4).join(" ") : ""
     throw new ActionError(`invalid arguments for ${one.name}: ${why}`, 400)
   }

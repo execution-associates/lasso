@@ -54,6 +54,8 @@ import { serverSettings, setSettings, settingsView, startSettings } from "./serv
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { Namer } from "./naming.ts"
 import { ThreadNamer, threadNamingActions } from "./thread-naming.ts"
+import { Gateway } from "./gateway/catalog.ts"
+import { gatewayCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { Chat } from "./chat.ts"
@@ -697,7 +699,25 @@ const replies = new ReplyInbox(store, async (machine, argv) => {
   })
   return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
 })
+const gateway = new Gateway(store, {
+  origins: () => {
+    const hostname = publicHostname(process.env)
+    const extra = process.env.LASSO_LISTEN_BOTS
+    const ports = [
+      port,
+      accessListenerWant(process.env, true, runsLoops).at?.port,
+      extra ? loopback(extra).port : undefined,
+    ]
+    return [
+      ...(hostname ? [`https://${hostname}`] : []),
+      ...ports.flatMap((p) =>
+        p ? [`http://127.0.0.1:${p}`, `http://localhost:${p}`, `http://[::1]:${p}`] : [],
+      ),
+    ]
+  },
+})
 const deps: ApiDeps = {
+  gateway,
   replies,
   asks: agentAsks,
   fleet: () => fleet.snapshot(),
@@ -1165,6 +1185,13 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         const healthy = serveHealth(request, url, health)
         if (healthy) return healthy
       }
+      const resolveGatewayCaller = () =>
+        gatewayCaller(request, role, caller, frontDoor.admins(), (token) => {
+          const name = botToolTokens.botOf(token)
+          return name && bots.names().includes(name) ? name : undefined
+        })
+      if (url.pathname.startsWith("/gw/"))
+        return gatewayRoute(request, gateway, resolveGatewayCaller())
       // A browser's DevTools, for whoever holds its address (cdp.ts): on this
       // machine's listeners, the bots one included, never behind Access.
       if (role !== "access" && url.pathname.startsWith("/cdp/b/")) {
@@ -1303,10 +1330,13 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       // behind Access to the people LASSO_ACCESS_EMAILS names, verified. A
       // bot reaches its own tools at /bot-mcp, never with its token here.
       if (url.pathname === "/mcp") {
-        if (role === "local") return serveMcp(request, mcpTools(role, request))
+        if (role === "local")
+          return gatewayContext.run(resolveGatewayCaller(), () =>
+            serveMcp(request, mcpTools(role, request)),
+          )
         // The admins: the people `/mcp` is served to on the Access listener.
         return mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
-          ? serveMcp(request, mcpTools(role))
+          ? gatewayContext.run(resolveGatewayCaller(), () => serveMcp(request, mcpTools(role)))
           : new Response("forbidden", { status: 403 })
       }
       // The Access settings decide who reaches lasso, and the network secrets which
@@ -1326,7 +1356,9 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (url.pathname.startsWith("/api/")) {
         const decoded = apiSegments(url.pathname)
         if (!decoded) return json({ error: "not found" }, 404)
-        const served = await serveAction(request, url, decoded, actions)
+        const served = await gatewayContext.run(resolveGatewayCaller(), () =>
+          serveAction(request, url, decoded, actions),
+        )
         return served ?? json({ error: "not found" }, 404)
       }
       return staticFile(url.pathname)
