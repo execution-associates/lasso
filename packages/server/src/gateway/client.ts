@@ -3,6 +3,7 @@ import type { Credentials } from "./credentials.ts"
 import { NeedsAuth } from "./registry.ts"
 import {
   type Fields,
+  type Progress,
   identity,
   legacy,
   mirrors,
@@ -57,6 +58,11 @@ export class Client {
   close() {
     this.lifetime.abort()
   }
+  // Refresh instructions and capabilities as well as list pages. Existing calls
+  // retain their session until their own response stream ends.
+  rediscover() {
+    this.session = undefined
+  }
   private async post(body: Fields, session: Session, signal: AbortSignal, extra?: Headers) {
     const method = String(body.method)
     const send = async (rejected?: string) => {
@@ -93,15 +99,12 @@ export class Client {
     }
     if (method === "server/discover" && res.status === 400) {
       const error = object(object(await res.json().catch(() => null)).error)
+      const supported = object(error.data).supported
       if (
         error.code === -32020 ||
         error.code === -32021 ||
         (error.code === -32022 &&
-          !legacy.some(
-            (v) =>
-              Array.isArray(object(error.data).supported) &&
-              (object(error.data).supported as unknown[]).includes(v),
-          ))
+          (!Array.isArray(supported) || !legacy.some((v) => supported.includes(v))))
       )
         throw new Error()
       throw new LegacyOnly()
@@ -118,8 +121,15 @@ export class Client {
     session: Session,
     signal: AbortSignal,
     extra?: Headers,
+    progress?: Progress,
   ) {
     const id = crypto.randomUUID()
+    if (session.version !== modern && params._meta) {
+      const meta = { ...object(params._meta) }
+      for (const key of ["protocolVersion", "clientInfo", "clientCapabilities"])
+        delete meta[prefix + key]
+      params = { ...params, _meta: meta }
+    }
     const res = await this.post({ jsonrpc: "2.0", id, method, params }, session, signal, extra)
     if (method === "initialize") session.id = res.headers.get("Mcp-Session-Id")
     for await (const msg of events(res)) {
@@ -132,6 +142,11 @@ export class Client {
           )
           await declined.body?.cancel()
         } else if (msg.method.endsWith("/list_changed")) this.changed()
+        else if (
+          msg.method === "notifications/progress" &&
+          object(msg.params).progressToken === object(params._meta).progressToken
+        )
+          progress?.(msg)
         continue
       }
       if (msg.id !== id) continue
@@ -186,14 +201,20 @@ export class Client {
     }
     return this.session
   }
-  async call(method: string, params: Fields, signal: AbortSignal, extra?: Headers) {
+  async call(
+    method: string,
+    params: Fields,
+    signal: AbortSignal,
+    extra?: Headers,
+    progress?: Progress,
+  ) {
     const connecting = this.connect(signal)
     try {
-      return await this.rpc(method, params, await connecting, signal, extra)
+      return await this.rpc(method, params, await connecting, signal, extra, progress)
     } catch (e) {
       if (!(e instanceof SessionLost)) throw e
       if (this.session === connecting) this.session = undefined
-      return this.rpc(method, params, await this.connect(signal), signal, extra)
+      return this.rpc(method, params, await this.connect(signal), signal, extra, progress)
     }
   }
 }

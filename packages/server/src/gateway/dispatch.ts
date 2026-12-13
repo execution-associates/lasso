@@ -1,6 +1,7 @@
 import type { Gateway, Collection } from "./catalog.ts"
 import {
   type Fields,
+  type Progress,
   identity,
   legacy,
   object,
@@ -40,6 +41,7 @@ async function dispatch(
   direct?: string,
   headers?: Headers,
   extension?: Extension,
+  progress?: Progress,
 ): Promise<Fields> {
   if (method === "ping" || method === "logging/setLevel") return {}
   if (!direct) {
@@ -49,7 +51,7 @@ async function dispatch(
   if (method === "tools/call" || method === "prompts/get") {
     const { id, name } = route(params.name, direct)
     return method === "tools/call"
-      ? gateway.callTool(caller, id, name, params, headers)
+      ? gateway.callTool(caller, id, name, params, headers, progress)
       : gateway.invoke(caller, id, method, { ...params, name })
   }
   if (method === "resources/read") {
@@ -138,31 +140,67 @@ export async function serveGateway(
     id = msg.id
     const params = object(msg.params),
       modern = validateVersion(request.headers, msg.method, params)
-    const result = await dispatch(
-      gateway,
-      caller,
-      msg.method,
-      params,
-      direct,
-      modern ? request.headers : undefined,
-      extension,
-    )
-    return Response.json({
-      jsonrpc: "2.0",
-      id,
-      result: modern ? { resultType: "complete", ...result } : result,
-    })
+    const method = msg.method
+    const run = async (progress?: Progress) => {
+      const result = await dispatch(
+        gateway,
+        caller,
+        method,
+        params,
+        direct,
+        modern ? request.headers : undefined,
+        extension,
+        progress,
+      )
+      return { jsonrpc: "2.0", id, result: modern ? { resultType: "complete", ...result } : result }
+    }
+    // Progress is scoped to a single POST. No general notification channel is advertised.
+    if (
+      !modern &&
+      method === "tools/call" &&
+      object(params._meta).progressToken !== undefined &&
+      request.headers.get("accept")?.includes("text/event-stream")
+    ) {
+      let closed = false
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const encoder = new TextEncoder()
+          const send = (message: Fields) => {
+            if (!closed) controller.enqueue(encoder.encode(`data: ${JSON.stringify(message)}\n\n`))
+          }
+          try {
+            send(await run(send))
+          } catch (error) {
+            send(failure(id, error))
+          } finally {
+            if (!closed) controller.close()
+          }
+        },
+        cancel() {
+          closed = true
+        },
+      })
+      return new Response(stream, {
+        headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+      })
+    }
+    return Response.json(await run())
   } catch (error) {
-    const { code, message, data } =
-      error instanceof RpcError
-        ? error
-        : new RpcError(
-            -32603,
-            error instanceof NeedsAuth ? "Upstream needs authentication" : "Upstream unavailable",
-          )
-    return Response.json(
-      { jsonrpc: "2.0", id, error: { code, message, data } },
-      { status: [-32020, -32021, -32022, -32700, -32600].includes(code) ? 400 : 200 },
-    )
+    const body = failure(id, error)
+    return Response.json(body, {
+      status: [-32020, -32021, -32022, -32700, -32600, -32602].includes(body.error.code)
+        ? 400
+        : 200,
+    })
   }
+}
+function failure(id: unknown, error: unknown) {
+  const { code, message, data } =
+    error instanceof RpcError
+      ? error
+      : new RpcError(
+          -32603,
+          error instanceof NeedsAuth ? "Upstream needs authentication" : "Upstream unavailable",
+        )
+  return { jsonrpc: "2.0", id, error: { code, message, data } }
 }

@@ -112,7 +112,7 @@ export function upstream() {
         const msg = { jsonrpc: "2.0", id, result }
         if (path === "/sse" && method !== "initialize")
           return new Response(
-            `: keepalive\r\n\r\ndata: {"jsonrpc":"2.0","method":"notifications/progress"}\r\n\r\ndata: ${JSON.stringify(msg)}\r\n\r\n`,
+            `: keepalive\r\n\r\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":7,"progress":1}}\r\n\r\ndata: ${JSON.stringify(msg)}\r\n\r\n`,
             { headers: { "Content-Type": "text/event-stream" } },
           )
         return Response.json(msg, headers ? { headers } : undefined)

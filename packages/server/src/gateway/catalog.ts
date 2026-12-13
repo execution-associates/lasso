@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite"
 import type { GatewayServer, GatewayView } from "@lasso/protocol"
 import { Client } from "./client.ts"
 import { Credentials } from "./credentials.ts"
-import { type Fields, object, RpcError, toolHeaders } from "./protocol.ts"
+import { type Fields, type Progress, object, RpcError, toolHeaders } from "./protocol.ts"
 import { type Caller, type GatewayOptions, keyOf, NeedsAuth, Registry } from "./registry.ts"
 
 const lists = {
@@ -142,12 +142,7 @@ export class Gateway {
       if (e.data) return e.data
       throw e.error
     }
-    if (force) {
-      e.client.close()
-      e.client = new Client(s, user, this.credentials, () => {
-        e.expires = 0
-      })
-    }
+    if (force || e.lastSync !== null) e.client.rediscover()
     const signal = AbortSignal.timeout(this.options.syncMs ?? 2500)
     const timeout = new Promise<never>((_, reject) =>
       signal.addEventListener("abort", () => reject(new Error()), { once: true }),
@@ -206,8 +201,15 @@ export class Gateway {
     )
     return rows.flat()
   }
-  async callTool(caller: Caller, id: string, name: string, params: Fields, headers?: Headers) {
-    return this.invoke(caller, id, "tools/call", { ...params, name }, headers)
+  async callTool(
+    caller: Caller,
+    id: string,
+    name: string,
+    params: Fields,
+    headers?: Headers,
+    progress?: Progress,
+  ) {
+    return this.invoke(caller, id, "tools/call", { ...params, name }, headers, progress)
   }
   async invoke(
     caller: Caller,
@@ -215,6 +217,7 @@ export class Gateway {
     method: "tools/call" | "prompts/get" | "resources/read",
     params: Fields,
     headers?: Headers,
+    progress?: Progress,
   ) {
     const allowed = this.registry.permissions(caller)
     const tool = method === "tools/call" ? params.name : undefined
@@ -238,7 +241,7 @@ export class Gateway {
           if (headers.get(k) !== v) throw new RpcError(-32020, "Header mismatch")
     }
     try {
-      return await e.client.call(method, params, AbortSignal.timeout(120000), extra)
+      return await e.client.call(method, params, AbortSignal.timeout(120000), extra, progress)
     } catch (error) {
       if (!(error instanceof RpcError)) this.failed(e, error)
       throw error

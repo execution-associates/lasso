@@ -13,6 +13,7 @@ import type {
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js"
 import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js"
+import { modernParams, mirrors } from "./protocol.ts"
 import { ActionError } from "../actions.ts"
 import { readSecret, resolveRef, writeSecret } from "../secrets.ts"
 import { clientKey, keyOf, NeedsAuth, secureURL, type Registry } from "./registry.ts"
@@ -77,13 +78,18 @@ export class Credentials {
     const redirectUri = options.redirect?.() ?? `${options.origins()[0]}/gw/oauth/callback`
     const fetchFn = this.fetchFn
     try {
+      const headers = mirrors("server/discover", {})
+      headers.set("Content-Type", "application/json")
+      headers.set("Accept", "application/json, text/event-stream")
       const probe = await fetchFn(s.url, {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-        },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+        headers,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "server/discover",
+          params: modernParams({}),
+        }),
       })
       const challenge = extractWWWAuthenticateParams(probe)
       await probe.body?.cancel()

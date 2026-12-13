@@ -1,5 +1,6 @@
 import { lassoVersion } from "../version.ts"
 export type Fields = Record<string, unknown>
+export type Progress = (message: Fields) => void
 export const object = (v: unknown): Fields =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Fields) : {}
 export const modern = "2026-07-28"
@@ -50,7 +51,13 @@ export function validateVersion(headers: Headers, method: string, params: Fields
   if (requested && !versions.includes(String(requested)))
     throw new RpcError(-32022, "Unsupported protocol version", { supported: versions, requested })
   if (version !== modern && header !== modern && method !== "server/discover") return false
-  if (version !== modern || !meta[prefix + "clientCapabilities"])
+  const capabilities = meta[prefix + "clientCapabilities"]
+  if (
+    version !== modern ||
+    !capabilities ||
+    typeof capabilities !== "object" ||
+    Array.isArray(capabilities)
+  )
     throw new RpcError(-32602, "Missing protocol metadata")
   for (const [key, value] of mirrors(method, params))
     if (headers.get(key) !== value) throw new RpcError(-32020, "Header mismatch")

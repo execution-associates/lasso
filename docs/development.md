@@ -4,16 +4,16 @@ How the repository is laid out, how to work on it, how it deploys and every sett
 
 **Chat**, the bot inbox (people, threads, asks, jobs and watches, the Claude
 Code channel), is part of lasso: it runs in lasso's process, on lasso's
-database (`packages/chat/README.md`). **Gate**, the MCP gateway (which bot
-sees which servers, tools and skills), is its own repository, reached through
-a door on lasso's server so its token never reaches a browser.
+database (`packages/chat/README.md`). The **MCP gateway** runs in the
+same process and uses lasso's listeners and database. It serves the upstreams
+granted to each caller.
 
 ## Layout
 
 - `packages/protocol`: the wire types the server and the UI share, as Effect Schemas.
-- `packages/server`: a Bun server whose one runtime dependency is the Claude
-  Agent SDK (pinned exactly), for agents on the API credits. It runs on the
-  host, where herdr-core's socket is.
+- `packages/server`: a Bun server on the host, where herdr-core's socket is. It
+  uses the Claude Agent SDK for agents on API credits and the MCP SDK for
+  upstream OAuth.
   - `hc.ts`, `fleet.ts`: herdr-core's framed protocol and the live list of terminals.
   - `main.ts`: the listeners and routes. `guard.ts` refuses unknown hosts and
     cross-site requests first; `access.ts` verifies Cloudflare Access on the
@@ -243,6 +243,7 @@ a door on lasso's server so its token never reaches a browser.
   - `chat.ts`, `provision.ts`: chat in lasso (its tables in `lasso.db`,
     `/api/chat` as the administrator, the bot routes, the one-time import),
     and connecting a bot (its inbox, its tools token, its `.mcp.json`).
+  - `gateway/` serves upstream MCP servers at `/gw/`. See [MCP gateway](#mcp-gateway).
   - `bot-tools.ts`: a bot's own MCP server at `/bot-mcp`, on its token: the
     agent tools, itself read only, and its granted browsers (`botAccess`
     classifies every action).
@@ -283,6 +284,98 @@ a door on lasso's server so its token never reaches a browser.
   sandbox (`alchemy.run.ts`; `src/Release.ts` is the release resource).
 - `deploy/host`: the host's half of a deploy, a systemd path unit and the installer it runs.
 - `docs/spikes`: measurements behind decisions.
+
+## MCP gateway
+
+`packages/server/src/gateway/http.ts` resolves callers after the host and
+Origin checks and, on Access, assertion verification. On loopback, a bearer
+`lbt_` token identifies a live bot by name. Otherwise `X-Lasso-Terminal`
+identifies the agent by terminal address (`t7` or `host/t7`). A request with
+neither is the local owner. Invalid credentials fail closed. Loopback is
+trusted. The terminal header expresses policy and provides no sandboxing.
+The bots listener requires a bot token. Access admits an admin's verified
+email and refuses bot tokens. Only the local owner and Access admins can
+manage gateway settings. Lasso's own `/mcp` and `/bot-mcp` serve their own
+tool tables independently.
+
+`registry.ts` keeps public configuration in `gateway_servers` and grants in
+`gateway_grants`, keyed by principal, kind and target. A `bot:<name>` starts
+with no grants. An `agent:<address>` inherits `agents` only if it has no
+individual grants. A `server` grant allows prompts and resources. Its
+`tools` is null for all tools or an array of original names, including an
+empty array for none. The gateway checks access at listing and invocation.
+An ungranted or disabled server's individual endpoint returns 404.
+
+- `POST /gw/s/<id>/mcp` exposes one server's own tool and prompt names,
+  schemas, descriptions, annotations, instructions, resource URIs and
+  results. Use one client configuration entry per grant, named by id.
+- `POST /gw/mcp` combines the available servers and their instructions. It
+  prefixes tool and prompt names with `<id>_`. Splitting on the first
+  underscore recovers the id. A resource or template uses
+  `lasso-gw://<id>/<original>` with the complete original URI or template
+  appended verbatim. Treat the suffix as opaque, including escapes, query
+  and fragment. `resources/read` removes the prefix and wraps returned
+  content URIs. Tool results pass through unchanged.
+
+`protocol.ts` and `client.ts` handle Streamable HTTP JSON and SSE. A
+`2026-07-28` request uses per-request metadata and mirrored HTTP headers,
+with `server/discover` for discovery. Legacy connections use `initialize`,
+`notifications/initialized`, negotiated version and session headers, and
+one reconnect on session loss. `catalog.ts` follows list cursors, caches
+per credential for 60 seconds and fetches upstreams concurrently with a
+2.5-second catalog deadline. Failed catalogs stay out of aggregate lists
+and retry after five seconds. Calls have a 120-second HTTP timeout. Inline
+list-change notifications expire the cache. A legacy tool POST with a
+progress token accepting SSE gets matching progress and the final response.
+There is no GET subscription stream. The client declines server requests.
+`dispatch.ts` accepts extra aggregate methods and capabilities. `Gateway.callTool`
+enforces the same grants for callers inside the process.
+
+`credentials.ts` resolves `env:NAME` and `op://…` at use. Credential values,
+OAuth client secrets and registrations, and token sets live under `gateway:`
+keys in `secrets`. `shared` uses one credential. `per_user` selects the
+lowercased Access email or `local-owner` for local use including bots and
+agents. The SDK discovers the protected resource and authorization server,
+registers a client if needed, and uses S256 PKCE and the resource parameter.
+The callback is `GET /gw/oauth/callback` under `https://<publicHostname>`
+(`LASSO_PUBLIC_HOSTNAME` or the first `LASSO_HOSTNAMES` entry), falling back
+to `http://127.0.0.1:<LASSO_PORT>`. A pending state is valid once for five
+minutes in this process. Refreshes run once per credential on use within
+30 seconds of expiry or after a 401. A failed refresh requires reconnecting.
+
+`gateway/actions.ts` serves these admin actions through `/mcp` and `/api`.
+The wire schemas live in `packages/protocol/src/gateway.ts`. Send JSON for
+writes, with path parameters included as arguments on MCP.
+
+| Tool                        | HTTP under `/api/gateway/`    | Input besides path                           | Result                       |
+| --------------------------- | ----------------------------- | -------------------------------------------- | ---------------------------- |
+| `list_gateway_servers`      | `GET servers`                 | none                                         | `{servers: GatewayView[]}`   |
+| `set_gateway_server`        | `PUT servers/:id`             | `GatewayInput` fields                        | `{server: GatewayView}`      |
+| `remove_gateway_server`     | `DELETE servers/:id`          | none                                         | `{ok: true}`                 |
+| `connect_gateway_server`    | `POST servers/:id/connect`    | none                                         | `{authorizationUrl: string}` |
+| `disconnect_gateway_server` | `POST servers/:id/disconnect` | none                                         | `{ok: true}`                 |
+| `refresh_gateway_server`    | `POST servers/:id/refresh`    | none                                         | `{server: GatewayView}`      |
+| `list_gateway_grants`       | `GET grants`                  | none                                         | `{grants: GatewayGrant[]}`   |
+| `set_gateway_grant`         | `PUT grants`                  | `{principal, kind: "server", target, tools}` | `{grant: GatewayGrant}`      |
+| `remove_gateway_grant`      | `DELETE grants`               | `{principal, kind: "server", target}`        | `{ok: true}`                 |
+
+`GatewayInput` requires `id` (`^[a-z0-9][a-z0-9-]{0,62}$`), `name`,
+`description`, `enabled`, an HTTPS `url` without query, fragment or
+userinfo, `auth` (`none`, `bearer`, `headers`, `oauth`) and `mode`.
+`clientId` and `scopes` (string array) are optional. Supply `bearer`,
+`headers` (string map), or `clientSecret` as write-only credentials. Omit
+`clientId` for dynamic registration. Replacing URL, auth, mode, client id,
+client secret or scopes clears stored credentials across users. Disconnect
+forgets the selected credential. `GatewayView` shows public configuration,
+`createdAt`, `updatedAt`, `secretSet`, `clientSecretSet`, `status`
+(`connected`, `needs_auth`, `error`, `disabled`), `message`, `toolCount`,
+`promptCount` and nullable `lastSync`. Times are Unix milliseconds. Listing
+reads cached status. Use refresh to sync a new server.
+
+`list_bot_mcp_servers` includes grants marked `gateway: true, managed: true`.
+On `set_bot_mcp_server` and `remove_bot_mcp_server` pass `gateway: true`,
+`name` (bot) and `server` (upstream id), with optional `tools` when setting.
+These operations only change grants and leave the bot's `.mcp.json` intact.
 
 ## Working on it
 

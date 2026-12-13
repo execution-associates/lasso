@@ -312,3 +312,69 @@ for (const manual of [false, true])
     registry.disconnect(s, user)
     expect((await callback(cancelled)).status).toBe(400)
   })
+
+test("a legacy SSE tool call forwards matching progress before the final result", async () => {
+  const { request, gateway, save } = world()
+  save("sse")
+  const response = await gatewayRoute(
+    request("tools/call", { name: tool.name, _meta: { progressToken: 7 } }, "/gw/s/sse/mcp", {
+      accept: "application/json, text/event-stream",
+    }),
+    gateway,
+    owner,
+  )
+  expect(response.headers.get("content-type")).toBe("text/event-stream")
+  const events = (await response.text())
+    .trim()
+    .split("\n\n")
+    .map((line) => JSON.parse(line.slice(6)))
+  expect(events[0].method).toBe("notifications/progress")
+  expect(events[1].result).toEqual(output)
+})
+
+test("header references resolve at use and server deletion clears grants and credentials", async () => {
+  const { save, gateway, registry, db } = world()
+  const s = save("headers", {
+    auth: "headers",
+    headers: { "X-Key": "env:LASSO_TEST_GATEWAY_ROTATION" },
+  })
+  registry.set({ principal: "agents", kind: "server", target: s.id, tools: null })
+  try {
+    process.env.LASSO_TEST_GATEWAY_ROTATION = "private-old"
+    expect((await gateway.refresh(s, owner.user)).status).toBe("needs_auth")
+    process.env.LASSO_TEST_GATEWAY_ROTATION = "private-typed"
+    expect((await gateway.refresh(s, owner.user)).status).toBe("connected")
+    expect(JSON.stringify(gateway.view(s, owner.user))).not.toContain("LASSO_TEST_GATEWAY_ROTATION")
+    registry.remove(s.id)
+    expect(registry.grants()).toEqual([])
+    expect(db.query("SELECT name FROM secrets WHERE name GLOB 'gateway:*'").all()).toEqual([])
+  } finally {
+    delete process.env.LASSO_TEST_GATEWAY_ROTATION
+  }
+})
+
+test("one person's OAuth callback and disconnect leave another pending connection intact", async () => {
+  const { fake, save, gateway, registry } = world()
+  const s = save("oauth", { auth: "oauth", mode: "per_user" })
+  const alice = "first@example.org",
+    bob = "second@example.org"
+  const connections = await Promise.all(
+    [alice, bob].map(
+      async (user) =>
+        new URL((await gateway.credentials.start(s, user)).authorizationUrl).searchParams,
+    ),
+  )
+  async function complete(index: number, user: string) {
+    const query = connections[index]!
+    fake.state.challenge = query.get("code_challenge") ?? ""
+    return gateway.credentials.callback(
+      new URLSearchParams({ code: "good", state: query.get("state") ?? "" }),
+      user,
+    )
+  }
+  expect(await complete(0, alice)).toBe(true)
+  registry.disconnect(s, alice)
+  expect(await complete(1, bob)).toBe(true)
+  expect(gateway.view(s, alice).secretSet).toBe(false)
+  expect(gateway.view(s, bob).secretSet).toBe(true)
+})
