@@ -44,6 +44,8 @@ function world(
     verdict?: string
     /** The one name the connector answers by (a cloud session calls it `lasso`); any when absent. */
     connectorAs?: string
+    /** How many lookups find no connector before it has joined the session. */
+    joinsAfter?: number
     /** Whether the mod's own tools are a server named `lasso`, which is no connector. */
     ownServer?: boolean
     /** The subagent types lasso has, as its connector lists them. */
@@ -210,6 +212,9 @@ function world(
   }
   on("mcp.connect", async (_$: any, e: any) => {
     connects.push(e.server)
+    if (o.joinsAfter !== undefined && connects.length <= o.joinsAfter) {
+      return { value: { isConnected: false, reason: "failed", message: "not yet" } }
+    }
     return {
       value:
         (o.connector && (!o.connectorAs || e.server === o.connectorAs)) ||
@@ -917,5 +922,43 @@ describe("subagent types with no lasso on this machine", () => {
     expect(w.types).toEqual([])
     // Asked once, not again at the dialog.
     expect(w.called.map((one) => one.tool)).toEqual(["list_subagents"])
+  })
+
+  test("a cloud session whose connector joins a moment late waits for it as it starts, so the first turn has the types", async ($, on) => {
+    const cloud = { CLAUDE_CODE_REMOTE: "true" }
+    const w = world(on, {
+      lasso: false,
+      connector: true,
+      connectorAs: "lasso",
+      joinsAfter: 5,
+      subagents: [ASTRA],
+      env: cloud,
+    })
+    await start($)
+    expect(w.types.map((one) => one.name)).toEqual(["astra"])
+    expect(w.logs).toEqual([])
+  })
+
+  test("a cloud session whose connector never joins says so once and starts; elsewhere nothing waits", async ($, on) => {
+    const w = world(on, {
+      lasso: false,
+      connector: true,
+      joinsAfter: 1000,
+      env: { CLAUDE_CODE_REMOTE: "true" },
+    })
+    await start($)
+    expect(w.types).toEqual([])
+    expect(w.logs.length).toBe(1)
+    expect(w.logs[0]).toContain("had not joined")
+    expect(w.logs[0]).toContain("failed")
+    // The session's start and its twelve looks, each by both names.
+    expect(w.connects.length).toBe(26)
+  })
+
+  test("outside the cloud a session with no connector starts at once", async ($, on) => {
+    const w = world(on, { lasso: false, connector: false })
+    await start($)
+    expect(w.connects.length).toBe(2)
+    expect(w.logs).toEqual([])
   })
 })
