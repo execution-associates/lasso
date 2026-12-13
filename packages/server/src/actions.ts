@@ -81,6 +81,10 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
     why: "agents' asks: the asker is the calling session (the mod's headers), and the waits hold a request open (agent-asks-http.ts)",
   },
   {
+    path: "draft",
+    why: "unsent editor text stays between the person's view and the local session's long poll (x-lasso-terminal), never an MCP tool (drafts.ts)",
+  },
+  {
     path: "chat-queue/mine/take",
     why: "the agent's side of its chat's queue: the taker is the calling session (the mod's x-lasso-terminal header), never an argument (chat-queue.ts)",
   },
