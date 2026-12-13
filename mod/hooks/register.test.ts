@@ -141,6 +141,7 @@ function world(
       value: { status, ok: status < 300, headers: {}, text: JSON.stringify(value) },
     })
     const path = e.url.replace(/^https?:\/\/[^/]+/, "")
+    if (path === "/api/subagents") return answer({ subagents: [] })
     if (path === "/api/agent-asks/mine" && method === "GET") return answer({ asks: [] })
     if (path === "/api/chat-queue/mine/take") {
       const text = o.queued ?? null
@@ -244,9 +245,10 @@ describe("finding lasso", () => {
     const w = world(on)
     await start($)
     await settle()
-    // The probe, then the open asks the band shows.
+    // The probe, local subagent types and the open asks the band shows.
     expect(paths(w.sent)).toEqual([
       `GET ${LOOPBACK}/api/agent-asks/mine`,
+      `GET ${LOOPBACK}/api/subagents`,
       `GET ${LOOPBACK}/api/agent-asks/mine/open`,
     ])
     expect(w.connects).toEqual([])
@@ -266,11 +268,14 @@ describe("finding lasso", () => {
     const w = world(on, { env: { LASSO_URL: "http://127.0.0.1:9999/", HC_TERMINAL_ID: "t7" } })
     await start($)
     await settle()
-    // No probe: only the open asks the band shows.
-    expect(paths(w.sent)).toEqual(["GET http://127.0.0.1:9999/api/agent-asks/mine/open"])
+    expect(paths(w.sent)).toEqual([
+      "GET http://127.0.0.1:9999/api/subagents",
+      "GET http://127.0.0.1:9999/api/agent-asks/mine/open",
+    ])
     await ask($)
-    expect(w.sent[1]?.url).toBe("http://127.0.0.1:9999/api/agent-asks/mine")
-    expect(w.sent[1]?.headers["x-lasso-terminal"]).toBe("t7")
+    const filed = w.sent.find((one) => one.method === "POST")
+    expect(filed?.url).toBe("http://127.0.0.1:9999/api/agent-asks/mine")
+    expect(filed?.headers["x-lasso-terminal"]).toBe("t7")
   })
 
   test("no lasso here: no tool, no note, and the connector is not touched until a dialog comes up", async ($, on) => {
