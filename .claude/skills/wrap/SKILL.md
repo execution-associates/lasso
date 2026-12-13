@@ -79,6 +79,18 @@ sudo -n systemctl restart lasso
 
 Then confirm as above.
 
+## 6b. Publish the mod
+
+Sessions run the mod Claude Code syncs from the plugin marketplace, never `mod/` in this repo, so a mod change reaches no session until it is published. Compare `mod/` with the published copy:
+
+```bash
+D=${MARKETPLACE_DIR:-$HOME/projects/claude-plugins}
+git -C "$D" pull --ff-only --quiet
+diff -rq -x plugin.json mod "$D/plugins/lasso"
+```
+
+When anything differs, `scripts/publish-mod.sh` (`--minor` for a new feature, a patch otherwise). Report the mod version it printed along with the release.
+
 ## 7. Release the lock and close
 
 Release the lock and tell anyone queued on it. Report the version, the release URL and the deploy time. Then delete yourself (`delete_self`), always: a wrap ends the agent. Stay open only when the person said to, in this conversation or a standing instruction.
