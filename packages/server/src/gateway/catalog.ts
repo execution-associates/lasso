@@ -80,15 +80,15 @@ export class Gateway {
     db: Database,
     private options: GatewayOptions,
   ) {
-    this.registry = new Registry(db, options, (id) => {
-      this.credentials.invalidate(id)
-      this.clear(id)
+    this.registry = new Registry(db, options, (id, key) => {
+      this.credentials.invalidate(id, key)
+      this.clear(id, key)
     })
-    this.credentials = new Credentials(this.registry, (id) => this.clear(id))
+    this.credentials = new Credentials(this.registry, (id, key) => this.clear(id, key))
   }
-  private clear(id: string) {
+  private clear(id: string, credential?: string) {
     for (const [key, e] of this.cache)
-      if (key.startsWith(`gateway:${id}:`)) {
+      if (credential ? key === credential : key.startsWith(`gateway:${id}:`)) {
         e.client.close()
         this.cache.delete(key)
       }
@@ -179,24 +179,22 @@ export class Gateway {
     return this.view(s, user)
   }
   async visible(caller: Caller, id?: string) {
+    const allowed = this.registry.permissions(caller)
     const servers = this.registry
       .all()
-      .filter(
-        (s) =>
-          s.enabled && (id === undefined || id === s.id) && this.registry.allowed(caller, s.id),
-      )
+      .filter((s) => s.enabled && (id === undefined || id === s.id) && allowed(s.id))
     const rows = await Promise.all(
       servers.map(async (server) => {
         try {
           const data = await this.catalog(server, caller.user)
+          const current = this.registry.permissions(caller)
+          if (!current(server.id)) return []
           return [
             {
               server,
               data: {
                 ...data,
-                tools: data.tools.filter((t) =>
-                  this.registry.allowed(caller, server.id, String(t.name)),
-                ),
+                tools: data.tools.filter((t) => current(server.id, String(t.name))),
               },
             },
           ]
@@ -218,19 +216,21 @@ export class Gateway {
     params: Fields,
     headers?: Headers,
   ) {
-    const s = this.registry.get(id)
+    const allowed = this.registry.permissions(caller)
     const tool = method === "tools/call" ? params.name : undefined
     if (
-      !s.enabled ||
-      !this.registry.allowed(caller, id) ||
-      (method === "tools/call" &&
-        (typeof tool !== "string" || !this.registry.allowed(caller, id, tool)))
+      !allowed(id) ||
+      (method === "tools/call" && (typeof tool !== "string" || !allowed(id, tool)))
     )
       throw new RpcError(-32602, "Unknown server or tool")
+    const s = this.registry.get(id)
+    if (!s.enabled) throw new RpcError(-32602, "Unknown server or tool")
     const e = this.entry(s, caller.user)
     let extra: Headers | undefined
     if (typeof tool === "string") {
-      const data = e.data ?? (await this.catalog(s, caller.user))
+      const data = await this.catalog(s, caller.user)
+      if (!this.registry.allowed(caller, id, tool))
+        throw new RpcError(-32602, "Unknown server or tool")
       const schema = data.tools.find((t) => t.name === tool)?.inputSchema
       extra = toolHeaders(schema, params.arguments)
       if (headers)

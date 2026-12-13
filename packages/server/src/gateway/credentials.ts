@@ -43,14 +43,18 @@ export class Credentials {
   private generations = new Map<string, AbortController>()
   constructor(
     private registry: Registry,
-    private changed: (id: string) => void,
+    private changed: (id: string, key: string) => void,
   ) {}
-  invalidate(id: string) {
-    this.generations.get(id)?.abort()
-    this.generations.delete(id)
-    for (const [state, p] of this.pending) if (p.id === id) this.pending.delete(state)
-    for (const key of this.refreshing.keys())
-      if (key.startsWith(`gateway:${id}:`)) this.refreshing.delete(key)
+  invalidate(id: string, credential?: string) {
+    const matches = (key: string) =>
+      credential ? key === credential : key.startsWith(`gateway:${id}:`)
+    for (const [key, controller] of this.generations)
+      if (matches(key)) {
+        controller.abort()
+        this.generations.delete(key)
+      }
+    for (const [state, p] of this.pending) if (matches(p.key)) this.pending.delete(state)
+    for (const key of this.refreshing.keys()) if (matches(key)) this.refreshing.delete(key)
   }
   private generation(id: string) {
     let controller = this.generations.get(id)
@@ -68,7 +72,7 @@ export class Credentials {
     })
   async start(s: GatewayServer, user: string) {
     if (s.auth !== "oauth" || !s.enabled) throw new ActionError("enable OAuth on this server first")
-    const signal = this.generation(s.id)
+    const signal = this.generation(keyOf(s, user))
     const { options, db } = this.registry
     const redirectUri = options.redirect?.() ?? `${options.origins()[0]}/gw/oauth/callback`
     const fetchFn = this.fetchFn
@@ -184,8 +188,8 @@ export class Credentials {
       })
       p.signal.throwIfAborted()
       this.store(p.key, p, tokens)
-      this.invalidate(p.id)
-      this.changed(p.id)
+      this.invalidate(p.id, p.key)
+      this.changed(p.id, p.key)
       return true
     } catch {
       return false
@@ -202,7 +206,7 @@ export class Credentials {
       return token
     const running = this.refreshing.get(key)
     if (running) return running
-    const signal = this.generation(s.id)
+    const signal = this.generation(key)
     const refresh = async () => {
       try {
         const refreshToken = data.tokens.refresh_token

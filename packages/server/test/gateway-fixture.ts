@@ -1,0 +1,179 @@
+import { createHash } from "node:crypto"
+import { modern, prefix, type Fields } from "../src/gateway/protocol.ts"
+
+export const tool = {
+  name: "look_up",
+  description: "Look up a record",
+  inputSchema: { type: "object", properties: { query: { type: "string" } } },
+  annotations: { readOnlyHint: true },
+  _meta: { example: true },
+}
+export const output = {
+  content: [{ type: "text", text: "done" }],
+  structuredContent: { n: 4 },
+  isError: false,
+  _meta: { tag: 42 },
+}
+export const uri = "file:///docs/a%20b?rev=5#start"
+export function upstream() {
+  const state = {
+    calls: 0,
+    sessions: 0,
+    lost: false,
+    refreshes: 0,
+    challenge: "",
+    reject: false,
+    fail: false,
+    expire: false,
+    dcr: 0,
+    metadata: 0,
+    resource: "",
+    auth: "",
+  }
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const { origin, pathname: path } = new URL(req.url)
+      const bad = (status = 400) => new Response("private-diagnostic", { status })
+      if (path === "/protected") {
+        state.metadata++
+        return Response.json({ resource: origin + "/oauth", authorization_servers: [origin] })
+      }
+      if (path === "/.well-known/oauth-authorization-server")
+        return Response.json({
+          issuer: origin,
+          authorization_endpoint: origin + "/authorize",
+          token_endpoint: origin + "/token",
+          registration_endpoint: origin + "/register",
+          response_types_supported: ["code"],
+          code_challenge_methods_supported: ["S256"],
+          token_endpoint_auth_methods_supported: ["client_secret_post", "none"],
+        })
+      if (path === "/register") {
+        state.dcr++
+        return Response.json(
+          {
+            ...(await req.json()),
+            client_id: "registered",
+            client_secret: "private-dcr",
+            token_endpoint_auth_method: "client_secret_post",
+          },
+          { status: 201 },
+        )
+      }
+      if (path === "/token") {
+        const body = new URLSearchParams(await req.text())
+        state.resource = body.get("resource") ?? ""
+        if (!["private-dcr", "private-manual"].includes(body.get("client_secret") ?? ""))
+          return bad()
+        if (body.get("grant_type") === "refresh_token") {
+          state.refreshes++
+          await Bun.sleep(25)
+          if (state.fail || body.get("refresh_token") !== "private-refresh") return bad()
+          state.reject = false
+        } else if (
+          body.get("code") !== "good" ||
+          createHash("sha256")
+            .update(body.get("code_verifier") ?? "")
+            .digest("base64url") !== state.challenge
+        )
+          return bad()
+        return Response.json({
+          access_token: `private-token-${state.refreshes}`,
+          refresh_token: "private-refresh",
+          expires_in: state.expire && !state.refreshes ? 1 : 3600,
+          token_type: "Bearer",
+        })
+      }
+      if (path === "/hang")
+        return new Promise<Response>((resolve) =>
+          req.signal.addEventListener("abort", () => resolve(bad())),
+        )
+      if (path === "/down") return bad(500)
+      state.auth = req.headers.get("authorization") ?? ""
+      if (
+        path === "/oauth" &&
+        (state.reject || state.auth !== `Bearer private-token-${state.refreshes}`)
+      )
+        return new Response(null, {
+          status: 401,
+          headers: { "www-authenticate": `Bearer resource_metadata="${origin}/protected"` },
+        })
+      if (path === "/bearer" && state.auth !== "Bearer private-typed") return bad(401)
+      if (path === "/headers" && req.headers.get("x-key") !== "private-typed") return bad(401)
+      const { id, method, params } = await req.json()
+      const info = {
+        capabilities: { tools: {}, prompts: {}, resources: {} },
+        instructions: "Keep the original names",
+        serverInfo: { name: "original", version: "1" },
+      }
+      const reply = (result: Fields, headers?: HeadersInit) => {
+        const msg = { jsonrpc: "2.0", id, result }
+        if (path === "/sse" && method !== "initialize")
+          return new Response(
+            `: keepalive\r\n\r\ndata: {"jsonrpc":"2.0","method":"notifications/progress"}\r\n\r\ndata: ${JSON.stringify(msg)}\r\n\r\n`,
+            { headers: { "Content-Type": "text/event-stream" } },
+          )
+        return Response.json(msg, headers ? { headers } : undefined)
+      }
+      if (path === "/modern") {
+        if (
+          req.headers.get("Mcp-Method") !== method ||
+          req.headers.get("Mcp-Protocol-Version") !== modern ||
+          !params._meta[prefix + "clientCapabilities"]
+        )
+          return bad()
+        if (method === "server/discover")
+          return reply({
+            ...info,
+            resultType: "complete",
+            supportedVersions: [modern],
+            _meta: { [prefix + "serverInfo"]: info.serverInfo },
+          })
+        if (method === "tools/call" && req.headers.get("Mcp-Name") !== params.name) return bad()
+      } else {
+        if (method === "server/discover") return bad()
+        if (method === "initialize") {
+          state.sessions++
+          return reply(
+            { ...info, protocolVersion: "2025-06-18" },
+            { "Mcp-Session-Id": "session" + state.sessions },
+          )
+        }
+        if (state.lost || req.headers.get("Mcp-Session-Id") !== "session" + state.sessions) {
+          state.lost = false
+          return bad(404)
+        }
+        if (req.headers.get("Mcp-Protocol-Version") !== "2025-06-18") return bad()
+        if (method === "notifications/initialized") return new Response(null, { status: 202 })
+      }
+      switch (method) {
+        case "tools/list":
+          return reply(
+            params.cursor
+              ? { tools: [{ ...tool, name: "write" }] }
+              : { tools: [tool], nextCursor: "more" },
+          )
+        case "tools/call":
+          state.calls++
+          return params.name === "look_up" ? reply(output) : bad()
+        case "prompts/list":
+          return reply({ prompts: [{ name: "draft_it" }] })
+        case "prompts/get":
+          return reply({ messages: [], description: params.name })
+        case "resources/list":
+          return reply({ resources: [{ uri, name: "doc" }] })
+        case "resources/templates/list":
+          return reply({
+            resourceTemplates: [{ uriTemplate: "file:///docs/{path}", name: "docs" }],
+          })
+        case "resources/read":
+          return params.uri === uri ? reply({ contents: [{ uri, text: "test" }] }) : bad()
+        default:
+          return bad()
+      }
+    },
+  })
+  return { url: server.url.origin, state, stop: () => server.stop(true) }
+}

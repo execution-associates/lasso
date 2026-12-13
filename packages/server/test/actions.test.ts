@@ -13,6 +13,7 @@ import {
   chatTools,
   serveAction,
 } from "../src/actions.ts"
+import { gatewayContext } from "../src/gateway/http.ts"
 import { type ApiDeps, lassoActions } from "../src/api.ts"
 import { botAccess, BotToolTokens, botTools, serveBotTools } from "../src/bot-tools.ts"
 import { Bots, type Core, type Environment } from "../src/bots.ts"
@@ -1585,4 +1586,28 @@ test("a tool's other argument names are in its schema, typed as the ones they st
   }
   expect(send.properties.to).toMatchObject({ type: "string", description: "The same as agent." })
   expect(send.properties.text?.description).toBe("The same as message.")
+})
+
+test("a bot gateway grant shares the bot MCP actions without writing a file entry", async () => {
+  const { http, tool } = world()
+  const folder = await mkdtemp(join(tmpdir(), "lasso-actions-"))
+  await tool("create_bot", { name: "jess", folder, autostart: false })
+  await gatewayContext.run({ user: "local-owner" }, async () => {
+    const saved = await http("PUT", "gateway/servers/docs", {
+      name: "Docs",
+      description: "",
+      url: "https://docs.example/mcp",
+      enabled: true,
+      mode: "shared",
+      auth: "none",
+    })
+    expect(saved.status).toBe(200)
+    const input = { name: "jess", server: "docs", gateway: true, tools: ["lookup"] }
+    const result = await tool("set_bot_mcp_server", input)
+    expect(result.error).toBe(false)
+    expect(result.json().server).toMatchObject({ managed: true, gateway: true, tools: ["lookup"] })
+    expect((await http("GET", "bots/jess/mcp")).json.servers).toContainEqual(result.json().server)
+    expect((await http("DELETE", "bots/jess/mcp/docs", { gateway: true })).status).toBe(200)
+    expect((await tool("list_bot_mcp_servers", { name: "jess" })).json().servers).toEqual([])
+  })
 })

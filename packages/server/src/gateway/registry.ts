@@ -32,7 +32,7 @@ export class Registry {
   constructor(
     readonly db: Database,
     readonly options: GatewayOptions,
-    readonly invalidate: (id: string) => void,
+    readonly invalidate: (id: string, key?: string) => void,
   ) {
     db.run(`CREATE TABLE IF NOT EXISTS gateway_servers(id TEXT PRIMARY KEY, config TEXT NOT NULL)`)
     db.run(
@@ -46,9 +46,11 @@ export class Registry {
       .map((r) => JSON.parse(r.config))
   }
   get(id: string) {
-    const server = this.all().find((s) => s.id === id)
+    const server = this.db
+      .query<{ config: string }, [string]>("SELECT config FROM gateway_servers WHERE id=?")
+      .get(id)
     if (!server) throw new ActionError("unknown gateway server", 404)
-    return server
+    return JSON.parse(server.config) as GatewayServer
   }
   private forget(id: string) {
     this.db.query("DELETE FROM secrets WHERE name GLOB ?").run(`gateway:${id}:*`)
@@ -71,7 +73,12 @@ export class Registry {
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) || !name.trim())
       throw new ActionError("invalid server id or name")
     const dest = secureURL(url, this.options.allowLocalHttp)
-    if (dest.search || this.options.origins().some((o) => new URL(o).origin === dest.origin))
+    if (
+      dest.search ||
+      this.options
+        .origins()
+        .some((o) => new URL(o).host.replace(/\.$/, "") === dest.host.replace(/\.$/, ""))
+    )
       throw new ActionError(
         "use an upstream URL without credentials or query parameters, outside lasso",
       )
@@ -129,7 +136,7 @@ export class Registry {
   }
   disconnect(s: GatewayServer, user: string) {
     writeSecret(this.db, keyOf(s, user), "")
-    this.invalidate(s.id)
+    this.invalidate(s.id, keyOf(s, user))
   }
   remove(id: string) {
     this.get(id)
@@ -162,20 +169,25 @@ export class Registry {
       .query("DELETE FROM gateway_grants WHERE principal=? AND kind=? AND target=?")
       .run(g.principal, g.kind, g.target)
   }
-  allowed({ principal }: Caller, id: string, tool?: string) {
-    if (!principal) return true
+  permissions({ principal }: Caller) {
+    if (!principal) return (_id: string, _tool?: string) => true
     const grants = this.grants()
     const effective =
       principal.startsWith("agent:") && !grants.some((g) => g.principal === principal)
         ? "agents"
         : principal
-    return grants.some(
-      (g) =>
-        g.principal === effective &&
-        g.kind === "server" &&
-        g.target === id &&
-        (tool === undefined || g.tools === null || g.tools.includes(tool)),
+    const allowed = new Map(
+      grants
+        .filter((g) => g.principal === effective && g.kind === "server")
+        .map((g) => [g.target, g.tools === null ? null : new Set(g.tools)]),
     )
+    return (id: string, tool?: string) => {
+      const tools = allowed.get(id)
+      return tools !== undefined && (tool === undefined || tools === null || tools.has(tool))
+    }
+  }
+  allowed(caller: Caller, id: string, tool?: string) {
+    return this.permissions(caller)(id, tool)
   }
   flags(s: GatewayServer, user: string) {
     return {
