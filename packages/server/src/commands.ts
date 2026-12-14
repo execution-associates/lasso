@@ -22,7 +22,7 @@ const schedule = S.Struct({
   notify_agent: S.optionalKey(
     S.String.annotate({
       description:
-        "Optional live agent address (your $HC_TERMINAL_ID to wake yourself). Gets a cue to read output, on completion for schedules or on output and exit for monitors.",
+        "Optional live agent address (use list_agents for the full address, e.g. remote/t7). Gets a cue to read output, on completion for schedules or on output and exit for monitors.",
     }),
   ),
 })
@@ -45,6 +45,8 @@ type Row = {
   output: string
   truncated: number
   owner: string | null
+  pgid: number | null
+  pending: number
 }
 
 function instant(value: string, now: number) {
@@ -76,17 +78,41 @@ const summary = (row: Row) => ({
 })
 
 const limit = 16384
+// Release the command only after recording its group. The pipe closes if
+// Lasso dies, so the watcher can reap even a detached, silent pipeline.
+const supervise = `
+read -r start || exit 1
+exec 3<&0
+(read -r stop <&3 || kill -9 0) >/dev/null 2>&1 &
+exec /bin/sh -c "$1" </dev/null 3<&-
+`
+function groupAlive(pid: number) {
+  // Never signal a persisted pid. It might have been reused after reboot.
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH"
+  }
+}
 class Run {
   output = ""
   truncated = false
   dirty = false
-  constructor(readonly proc: Bun.Subprocess<"ignore", "pipe", "pipe">) {}
+  proc?: Bun.Subprocess<"pipe", "pipe", "pipe">
+  done?: Promise<void>
+  result?: { code: number | null; at: number; interrupted: boolean }
+  interrupted = false
+  constructor(readonly row: Row) {
+    this.output = row.output
+    this.truncated = !!row.truncated
+  }
   async drain(stream: ReadableStream<Uint8Array>) {
     const decoder = new TextDecoder()
     for await (const bytes of stream) this.append(decoder.decode(bytes, { stream: true }))
     this.append(decoder.decode())
   }
-  private append(text: string) {
+  append(text: string) {
     if (!text) return
     this.dirty = true
     this.output += text.replaceAll("\0", "�")
@@ -96,6 +122,7 @@ class Run {
     }
   }
   stop() {
+    if (!this.proc || this.result) return
     // Pipelines and children may keep the output pipes open after the shell exits.
     try {
       process.kill(-this.proc.pid, "SIGKILL")
@@ -107,12 +134,13 @@ class Run {
 
 export class Commands {
   private readonly active = new Map<string, Run>()
+  private readonly sending = new Set<string>()
   private readonly owner = crypto.randomUUID()
   constructor(
     private readonly db: Database,
     private readonly agents: {
       created: (address: string) => number | undefined
-      notify: (address: string, id: string) => void
+      notify: (address: string, id: string) => Promise<boolean>
     },
     private readonly now: () => number = Date.now,
   ) {
@@ -121,8 +149,9 @@ export class Commands {
       every_seconds INTEGER, notify_agent TEXT, agent_created INTEGER, next_ms INTEGER,
       started_ms INTEGER, finished_ms INTEGER, runs INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'waiting', exit_code INTEGER, output TEXT NOT NULL DEFAULT '',
-      truncated INTEGER NOT NULL DEFAULT 0, owner TEXT
+      truncated INTEGER NOT NULL DEFAULT 0, owner TEXT, pgid INTEGER, pending INTEGER NOT NULL DEFAULT 0
     ); CREATE INDEX IF NOT EXISTS commands_due ON scheduled_commands(next_ms);
+    CREATE INDEX IF NOT EXISTS commands_pending ON scheduled_commands(pending) WHERE pending=1;
     CREATE INDEX IF NOT EXISTS commands_running ON scheduled_commands(owner) WHERE owner IS NOT NULL`)
   }
   private get(id: string) {
@@ -208,9 +237,14 @@ export class Commands {
       },
     ]
   }
-  stop() {
-    for (const run of this.active.values()) run.stop()
-    this.active.clear()
+  async stop() {
+    const runs = [...this.active.values()]
+    for (const run of runs) {
+      run.interrupted = true
+      run.stop()
+    }
+    await Promise.all(runs.map((run) => run.done))
+    for (const run of runs) if (this.active.get(run.row.id) === run) this.save(run)
   }
   // Only the runner lease holder calls tick. Claim before spawning so a crash
   // can never replay a one-off whose side effects may already have happened.
@@ -224,11 +258,11 @@ export class Commands {
       const run = this.active.get(row.id)
       if (run && row.owner === this.owner) {
         missing.delete(row.id)
-        if (run.dirty) this.flush(row, run)
-      } else {
+        this.save(run)
+      } else if (!row.pgid || !groupAlive(row.pgid)) {
         this.db
-          .query(`UPDATE scheduled_commands SET status='interrupted',owner=NULL,finished_ms=?,exit_code=NULL,
-          next_ms=CASE WHEN mode='once' THEN NULL ELSE ? END WHERE id=? AND owner=?`)
+          .query(`UPDATE scheduled_commands SET status='interrupted',owner=NULL,pgid=NULL,finished_ms=?,exit_code=NULL,
+          pending=notify_agent IS NOT NULL,next_ms=CASE WHEN mode='once' THEN NULL ELSE ? END WHERE id=? AND owner=?`)
           .run(now, now, row.id, row.owner)
       }
     }
@@ -248,70 +282,106 @@ export class Commands {
           .run(this.owner, now, row.id, now).changes
       )
         continue
-      void this.start(row).catch(() => {
-        console.error(`Failed to record command ${row.id}`)
-      })
+      const run = new Run(row)
+      this.active.set(row.id, run)
+      run.done = this.start(run)
+    }
+    for (const row of this.db
+      .query<Row, []>("SELECT * FROM scheduled_commands WHERE pending=1")
+      .all()) {
+      if (
+        !row.notify_agent ||
+        this.sending.has(row.id) ||
+        this.agents.created(row.notify_agent) !== row.agent_created
+      )
+        continue
+      this.sending.add(row.id)
+      void this.agents
+        .notify(row.notify_agent, row.id)
+        .then((sent) => {
+          if (sent)
+            this.db
+              .query(
+                "UPDATE scheduled_commands SET pending=0 WHERE id=? AND runs=? AND output=? AND status=?",
+              )
+              .run(row.id, row.runs, row.output, row.status)
+        })
+        .catch(() => {})
+        .finally(() => this.sending.delete(row.id))
     }
   }
-  private notify(row: Row) {
-    if (row.notify_agent && this.agents.created(row.notify_agent) === row.agent_created)
-      this.agents.notify(row.notify_agent, row.id)
-  }
-  private flush(row: Row, run: Run) {
-    run.dirty = false
-    if (
+  // Leave a completed run in memory until its result commits. A busy database
+  // should cost a tick, never another execution.
+  private save(run: Run) {
+    const { row, result } = run
+    if (!result) {
+      if (!run.dirty) return
       this.db
-        .query("UPDATE scheduled_commands SET output=?,truncated=? WHERE id=? AND owner=?")
-        .run(run.output, Number(run.truncated), row.id, this.owner).changes &&
-      row.mode === "monitor"
-    )
-      this.notify(row)
+        .query(`UPDATE scheduled_commands SET output=?,truncated=?,
+        pending=pending OR (mode='monitor' AND notify_agent IS NOT NULL) WHERE id=? AND owner=?`)
+        .run(run.output, Number(run.truncated), row.id, this.owner)
+      run.dirty = false
+      return
+    }
+    const { at, code, interrupted } = result
+    const next =
+      row.mode === "once" ? null : interrupted ? at : at + (row.every_seconds ?? 5) * 1000
+    this.db
+      .query(
+        `UPDATE scheduled_commands SET owner=NULL,pgid=NULL,finished_ms=?,status=?,exit_code=?,next_ms=?,output=?,truncated=?,pending=notify_agent IS NOT NULL WHERE id=? AND owner=?`,
+      )
+      .run(
+        at,
+        interrupted ? "interrupted" : code === 0 ? "finished" : "failed",
+        code,
+        next,
+        run.output,
+        Number(run.truncated),
+        row.id,
+        this.owner,
+      )
+    this.active.delete(row.id)
   }
-  private async start(row: Row) {
+  private async start(run: Run) {
+    const { row } = run
     let code: number | null = null
-    let run: Run | undefined
     try {
-      const proc = Bun.spawn(["/bin/sh", "-c", row.command], {
+      const proc = Bun.spawn(["/bin/sh", "-c", supervise, "lasso", row.command], {
         cwd: row.cwd,
-        stdin: "ignore",
+        stdin: "pipe",
         stdout: "pipe",
         stderr: "pipe",
         detached: true,
         env: { HOME: homedir(), PATH: process.env.PATH, LANG: process.env.LANG },
       })
-      run = new Run(proc)
-      run.output = row.output
-      run.truncated = !!row.truncated
-      this.active.set(row.id, run)
+      run.proc = proc
+      if (
+        !this.db
+          .query("UPDATE scheduled_commands SET pgid=? WHERE id=? AND owner=?")
+          .run(proc.pid, row.id, this.owner).changes
+      )
+        throw new Error("cancelled")
+      proc.stdin.write("start\n")
+      await proc.stdin.flush()
       const [exit] = await Promise.all([
-        proc.exited,
+        proc.exited.then((value) => {
+          run.stop()
+          return value
+        }),
         run.drain(proc.stdout),
         run.drain(proc.stderr),
       ])
       code = exit
     } catch {
-      run?.stop()
+      run.stop()
+      run.append("\nCould not run command. Check cwd and shell.\n")
+    } finally {
+      run.proc?.stdin.end()
     }
-    if (run && this.active.get(row.id) !== run) return
-    this.active.delete(row.id)
-    const now = this.now()
-    const next = row.mode === "once" ? null : now + (row.every_seconds ?? 5) * 1000
-    if (
-      this.db
-        .query(
-          `UPDATE scheduled_commands SET owner=NULL,finished_ms=?,status=?,exit_code=?,next_ms=?,output=?,truncated=? WHERE id=? AND owner=?`,
-        )
-        .run(
-          now,
-          code === 0 ? "finished" : "failed",
-          code,
-          next,
-          run?.output ?? "Could not start command. Check cwd and shell.",
-          Number(run?.truncated ?? false),
-          row.id,
-          this.owner,
-        ).changes
-    )
-      this.notify(row)
+    run.result = {
+      code: run.interrupted ? null : code,
+      at: this.now(),
+      interrupted: run.interrupted,
+    }
   }
 }

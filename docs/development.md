@@ -321,9 +321,9 @@ output. Lasso stores both in `lasso.db` and exposes them to admins.
 `commands.ts` checks for work about once a second under the runner lease.
 `list_commands` returns IDs and status. Call `get_command` with `{ "id": "…" }`
 for the latest 16,384 characters of stdout and stderr across runs. Optional
-`notify_agent` queues a cue to check that ID for a live agent on completion
-and for monitor output while running. Use your own `$HC_TERMINAL_ID` to wake
-yourself. The command keeps running if the agent leaves. `cancel_command`
+`notify_agent` wakes the specified agent when idle to check that ID on completion
+and for monitor output while running. Use the full address from `list_agents`,
+including the machine prefix for remote agents (`remote/t7`). The command keeps running if the agent leaves. `cancel_command`
 takes the same ID, stops the process group and removes the stored record.
 
 ## MCP gateway
