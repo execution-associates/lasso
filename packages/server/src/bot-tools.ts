@@ -86,6 +86,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   add_machine: "admin",
   add_push_device: "admin",
   answer_permission: "admin",
+  press_dialog_key: "admin",
   answer_question: "admin",
   answer_questions: "admin",
   connect_bot: "admin",

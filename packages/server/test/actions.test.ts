@@ -76,6 +76,8 @@ function world(extra: Partial<ApiDeps> = {}) {
   }
   const deps: ApiDeps = {
     fleet,
+    // Before Claude Code's built-in auto mode check ends (gateway-mode.ts), unless a test says.
+    now: () => Date.UTC(2026, 11, 1),
     call: async <T>(method: string, params: Record<string, unknown>) => {
       calls.push(`${method} ${JSON.stringify(params)}`)
       // Another machine's programs, run here: what herdr-core does there.
@@ -592,6 +594,82 @@ test("a resume keeps a picked model on lasso's gateway after the pool changes, a
     ANTHROPIC_AUTH_TOKEN: "lasso-gateway",
     ANTHROPIC_MODEL: "refuseless/glm-5",
   })
+})
+
+test("a gateway session on a translated model is never held by auto mode's notice", async () => {
+  const before = Date.UTC(2027, 1, 15)
+  const after = Date.UTC(2027, 1, 16)
+  let now = before
+  const { tool, runs, terminals, deps } = world({
+    gatewayUrl: "http://127.0.0.1:8290/llm",
+    now: () => now,
+  })
+  saveProviders(deps.store, [
+    {
+      name: "refuseless",
+      baseUrl: "http://127.0.0.1:9",
+      api: "openai-chat",
+      key: "env:REFUSELESS_KEY",
+      models: [{ id: "glm-5" }],
+    },
+    {
+      name: "relay",
+      baseUrl: "http://127.0.0.1:10",
+      api: "anthropic",
+      key: "env:RELAY_KEY",
+      models: [{ id: "claude-sonnet-5" }],
+    },
+  ])
+  const launch = { project: "lasso", prompt: "go", checkout: "none" }
+  type Run = { argv: Array<string>; env: Record<string, string>; labels: Record<string, string> }
+  // Until the built-in check ends: auto mode stays, without asking the server.
+  await tool("create_agent", { ...launch, model: "refuseless/glm-5" })
+  const early = runs.at(-1) as Run
+  expect(early.argv).toEqual(["claude", "--model", "refuseless/glm-5", "go"])
+  expect(early.env.CLAUDE_CODE_AUTO_MODE_SERVER).toBe("0")
+  // From then on: accept edits mode, whose prompts lasso answers.
+  now = after
+  await tool("create_agent", { ...launch, model: "refuseless/glm-5" })
+  const late = runs.at(-1) as Run
+  expect(late.argv).toEqual([
+    "claude",
+    "--permission-mode",
+    "acceptEdits",
+    "--model",
+    "refuseless/glm-5",
+    "go",
+  ])
+  expect(late.env.CLAUDE_CODE_AUTO_MODE_SERVER).toBeUndefined()
+  // Plan mode keeps its own mode.
+  await tool("create_agent", { ...launch, model: "refuseless/glm-5", planMode: true })
+  const planned = runs.at(-1) as Run
+  expect(planned.argv.filter((one) => one === "--permission-mode")).toHaveLength(1)
+  expect(planned.argv).toContain("plan")
+  // A model passed through to an Anthropic-format provider carries the check itself.
+  await tool("create_agent", { ...launch, model: "relay/claude-sonnet-5" })
+  const passed = runs.at(-1) as Run
+  expect(passed.argv).toEqual(["claude", "--model", "relay/claude-sonnet-5", "go"])
+  expect(passed.env.CLAUDE_CODE_AUTO_MODE_SERVER).toBeUndefined()
+  // A resume and an archived resume read the clock again.
+  const ended = terminal("t6", { live: false, labels: early.labels })
+  terminals.push(ended)
+  expect((await tool("resume_agent", { agent: "t6" })).error).toBeFalsy()
+  expect((runs.at(-1) as Run).argv).toEqual([
+    "claude",
+    "--permission-mode",
+    "acceptEdits",
+    "--model",
+    "refuseless/glm-5",
+    "--continue",
+  ])
+  now = before
+  const parked = deps.parked.park(ended, { id: "abc", path: "/tmp/abc.jsonl", machine: null })!
+  expect((await tool("resume_archived", { id: String(parked.id), message: "again" })).error).toBe(
+    false,
+  )
+  const archived = runs.at(-1) as Run
+  expect(archived.argv).toEqual(["claude", "--resume", "abc", "again"])
+  expect(archived.env.CLAUDE_CODE_AUTO_MODE_SERVER).toBe("0")
 })
 
 test("a Codex model picked from the pool runs on lasso's gateway too", async () => {

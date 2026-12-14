@@ -792,6 +792,49 @@ test("an Anthropic-format provider: key swapped, model renamed, the answer passe
   })
 })
 
+test("an Anthropic-format provider gets auto mode's server-side check and its results back untouched", async () => {
+  // What Claude Code sends to have the server check its actions, and what
+  // comes back: the beta name and the safeguards field go out as they came,
+  // safeguard_results and tool-use ids return as they came, streamed or whole.
+  const beta = "dangerous-tool-use-2026-09-03,some-beta-2025"
+  const safeguards = { auto_mode: { rules: ["a", "b"], context: [{ role: "user" }] } }
+  const frames =
+    'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":3,"output_tokens":0}}}\n\n' +
+    'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_01Upstream","name":"Bash","input":{}}}\n\n' +
+    'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n' +
+    'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"safeguard_results":[{"tool_use_id":"toolu_01Upstream","verdict":"allow"}],"usage":{"output_tokens":4}}\n\n' +
+    'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+  for (const logged of ["1", "0"]) {
+    process.env.LASSO_LLM_LOG = logged
+    seen.length = 0
+    answer = () => new Response(frames, { headers: { "content-type": "text/event-stream" } })
+    const streamed = await post(
+      ask({ stream: true, safeguards }, "claudish/claude-like"),
+      base,
+      "/v1/messages",
+      { "anthropic-beta": beta },
+    )
+    expect(await streamed.text()).toBe(frames)
+    const sent = seen[0] as Seen
+    expect(sent.headers["anthropic-beta"]).toBe(beta)
+    expect(sent.body.safeguards).toEqual(safeguards)
+  }
+  const whole = {
+    id: "msg_2",
+    type: "message",
+    role: "assistant",
+    content: [{ type: "tool_use", id: "toolu_01Whole", name: "Bash", input: { command: "ls" } }],
+    stop_reason: "tool_use",
+    safeguard_results: [{ tool_use_id: "toolu_01Whole", verdict: "allow" }],
+    usage: { input_tokens: 1, output_tokens: 1 },
+  }
+  answer = () => Response.json(whole)
+  const plain = await post(ask({ safeguards }, "claudish/claude-like"), base, "/v1/messages", {
+    "anthropic-beta": beta,
+  })
+  expect(await plain.json()).toEqual(whole)
+})
+
 test("who may call, counting tokens, and the model list", async () => {
   const browser = await post(ask(), base, "/v1/messages", { origin: "http://127.0.0.1:8390" })
   expect(browser.status).toBe(403)

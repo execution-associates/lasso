@@ -358,7 +358,31 @@ export const AgentCard = (
               ),
             ]
           : !permission
-            ? Body(h, CardTitle(h, "Answer in the agent’s terminal."))
+            ? [
+                // A dialog lasso cannot read, such as a notice that holds the
+                // session until Enter: its keys, so a phone can answer it too.
+                Body(
+                  h,
+                  CardTitle(h, "A dialog is open in the agent’s terminal."),
+                  h.p.class("text-sm text-muted").children("Enter continues it, Esc cancels it."),
+                ),
+                CardActions(
+                  h,
+                  Chip(h, {
+                    label: "Enter",
+                    message: AppMessage.PressedDialogKey({ id, key: "enter" }),
+                    primary: true,
+                    key: "y",
+                    live: focused,
+                  }),
+                  Chip(h, {
+                    label: "Esc",
+                    message: AppMessage.PressedDialogKey({ id, key: "esc" }),
+                    key: "d",
+                    live: focused,
+                  }),
+                ),
+              ]
             : [
                 Body(
                   h,

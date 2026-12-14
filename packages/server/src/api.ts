@@ -23,6 +23,7 @@ import {
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { AgentDefaultsStore } from "./agent-defaults.ts"
+import { gatewayModeFor, withGatewayArgs } from "./gateway-mode.ts"
 import { agentEntry, findAgent, machineArg, machineOfAddress, plainScreen } from "./agents-find.ts"
 import { replyFooter, type ReplyInbox } from "./replies.ts"
 import {
@@ -124,6 +125,8 @@ export interface ApiDeps {
   readonly browsers?: BrowserDeps
   /** Lasso's model gateway as a session on this machine reaches it, `http://127.0.0.1:<port>/llm`. */
   readonly gatewayUrl?: string
+  /** The clock gateway sessions read their permission mode by (gateway-mode.ts); tests set it. */
+  readonly now?: () => number
   /** The tap Claude Code agents here go out through, so their Chats stream (tap-client.ts). */
   readonly tap?: TapReader
   /** Reads a profile's auth token reference; `resolveRef` when not given. */
@@ -1107,6 +1110,15 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...themed,
         ]
         if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
+        if (!omp && !sdk) {
+          // No auto mode dialog may hold a session on a model the gateway translates.
+          const mode = gatewayModeFor(deps.store, env, deps.gatewayUrl, {
+            nowMs: (deps.now ?? Date.now)(),
+            modeChosen: args.planMode === true,
+          })
+          Object.assign(env, mode.env)
+          claude.splice(0, claude.length, ...withGatewayArgs(claude, mode))
+        }
         if (!omp && !sdk) await tapInto(machine, env, labels)
         // Show the launch settings until the session reports its own selection.
         if (claudeModel || ompModel) labels["lasso.model"] = claudeModel || ompModel
@@ -1985,7 +1997,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ...handed.claude,
           ]
           if (labels[archiveLabel] === "1") withArchiveNote(claude)
-          argv = claude
+          const mode = gatewayModeFor(deps.store, env, deps.gatewayUrl, {
+            nowMs: (deps.now ?? Date.now)(),
+          })
+          Object.assign(env, mode.env)
+          argv = withGatewayArgs(claude, mode)
         }
         const ran = await deps.runProgram({
           argv,
@@ -2037,6 +2053,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               ...lassoUrlFor(taken.parked.machine),
               ...(await gatewaySessionEnv(labels["lasso.model"], taken.parked.machine)),
             }
+          }
+          if (labels["lasso.harness"] !== "omp" && taken.params.env) {
+            const env = taken.params.env as Record<string, string>
+            const mode = gatewayModeFor(deps.store, env, deps.gatewayUrl, {
+              nowMs: (deps.now ?? Date.now)(),
+            })
+            Object.assign(env, mode.env)
+            taken.params.argv = withGatewayArgs(taken.params.argv as string[], mode)
           }
           const ran = await deps.runProgram({ ...taken.params, labels })
           // A resume with no conversation to continue exits at once. The agent

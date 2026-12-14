@@ -29,6 +29,7 @@ import {
   DropAskNow,
   ReopenAskNow,
   AnswerPermission,
+  PressDialogKey,
   AnswerQuestion,
   AnswerQuestions,
   AnswerQuestionText,
@@ -1340,6 +1341,7 @@ export const App = Html.component({
       ) =>
         | ReturnType<typeof AnswerQuestion.make>
         | ReturnType<typeof AnswerPermission.make>
+        | ReturnType<typeof PressDialogKey.make>
         | ReturnType<typeof TrustFolder.make>,
       said: (title: string) => string,
     ) => {
@@ -2702,6 +2704,13 @@ export const App = Html.component({
         return permit(message.id, true)
       case "DeniedPermission":
         return permit(message.id, false)
+      case "PressedDialogKey":
+        return answer(
+          message.id,
+          (t, expect) => PressDialogKey.make({ terminal: t.address, key: message.key, expect }),
+          (title) =>
+            message.key === "enter" ? `Pressed Enter in ${title}.` : `Pressed Esc in ${title}.`,
+        )
       case "TrustedFolder":
         return trust(message.id)
       // Not trusting the folder ends the agent: Claude Code exits on No.
