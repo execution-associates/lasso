@@ -23,6 +23,7 @@ import {
 import { Schema } from "effect"
 import { action, ActionError, type LassoAction } from "./actions.ts"
 import { AgentDefaultsStore } from "./agent-defaults.ts"
+import { gatewayModeFor, withGatewayArgs } from "./gateway-mode.ts"
 import { agentEntry, findAgent, machineArg, machineOfAddress, plainScreen } from "./agents-find.ts"
 import { replyFooter, type ReplyInbox } from "./replies.ts"
 import {
@@ -50,7 +51,12 @@ import { ClaudeTheme, lassoThemeName } from "./claude-theme.ts"
 import { OmpTheme, ompThemeName, ompThemePin } from "./omp-theme.ts"
 import { prepareOmpExtension } from "./omp-live.ts"
 import { ThemeStore } from "./themes.ts"
-import { type TerminalDeps, terminalActions } from "./api-terminals.ts"
+import {
+  currentTerminal,
+  requirePlainTerminal,
+  type TerminalDeps,
+  terminalActions,
+} from "./api-terminals.ts"
 import { classify, probe, sourcesOf } from "./botchannels.ts"
 import { listServers, referencesIn, removeServer, setServer } from "./botmcp.ts"
 import { type BotFolder, localFolder, remoteFolder } from "./folder.ts"
@@ -686,9 +692,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return found[0]?.path ?? project
   }
 
-  const close = async (address: string, force = false) => {
-    const found = terminal(address)
-    if (!found) throw new ActionError("no such terminal", 404)
+  const close = async (found: Terminal, force = false) => {
     // The fleet can lag a shell that just exited: herdr-core has already
     // removed it, and a kill finds no terminal. That is the close done.
     if (found.live) {
@@ -696,7 +700,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if ((error as { kind?: string }).kind !== "not_found") throw error
       })
     }
-    await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
+    await call("terminal.rm", { terminal: found.address }).catch((error: unknown) => {
+      if (!found.live && (error as { kind?: string }).kind !== "not_found") throw error
+    })
     deps.asks?.withdrawTerminal(found.address)
     // Its worktree goes with it only when nothing would be lost (or, forced, at
     // all); otherwise it stays and the answer says what it still holds.
@@ -1261,6 +1267,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...themed,
         ]
         if (!omp && !sdk && args.scheme) labels["lasso.scheme"] = args.scheme
+        if (!omp && !sdk) {
+          // No auto mode dialog may hold a session on a model the gateway translates.
+          const mode = gatewayModeFor(deps.store, env, deps.gatewayUrl, {
+            modeChosen: args.planMode === true,
+          })
+          claude.splice(0, claude.length, ...withGatewayArgs(claude, mode))
+        }
         if (!omp && !sdk) await tapInto(machine, env, labels)
         // Show the launch settings until the session reports its own selection.
         if (claudeModel || ompModel) labels["lasso.model"] = claudeModel || ompModel
@@ -1841,6 +1854,19 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       },
     }),
     action({
+      name: "close_terminal",
+      description:
+        "End a plain shell or split and its children by exact address. Running processes and unsaved terminal input may be lost. Use archive_agent for agents.",
+      method: "POST",
+      path: "terminals/:address/close",
+      input: S.Struct({ address: S.String }),
+      run: async ({ address }) => {
+        const found = await currentTerminal(call, address)
+        requirePlainTerminal(found)
+        return close(found)
+      },
+    }),
+    action({
       name: "delete_agent",
       description:
         "Delete an agent for good: its terminal ends, it does not go to Done and lasso cannot resume it. Its worktree is removed only when it holds no uncommitted change and no commit the main line lacks; otherwise it stays and the answer says what it still holds, unless folder is delete. To keep it resumable, use archive_agent instead.",
@@ -1859,7 +1885,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       aliases: { terminal: "agent", pane_id: "agent", ...agentAliases },
       run: async ({ agent, machine, folder }) => {
         const found = find(agent, machine)
-        const closed = await close(found.address, folder === "delete")
+        const closed = await close(found, folder === "delete")
         projects.release(found.address)
         forgetGrants(gateway, found.address)
         return { ...closed, closed: found.address, title: agentEntry(found).title }
@@ -2152,7 +2178,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ...handed.claude,
           ]
           if (labels[archiveLabel] === "1") withArchiveNote(claude)
-          argv = claude
+          argv = withGatewayArgs(claude, gatewayModeFor(deps.store, env, deps.gatewayUrl))
         }
         const ran = await handed.run({
           argv,
@@ -2235,6 +2261,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           }
           if (handed.fallback)
             taken.params.env = { ...(taken.params.env as Record<string, string>), ...handed.env }
+          if (labels["lasso.harness"] !== "omp" && taken.params.env) {
+            const env = taken.params.env as Record<string, string>
+            const mode = gatewayModeFor(deps.store, env, deps.gatewayUrl)
+            taken.params.argv = withGatewayArgs(taken.params.argv as string[], mode)
+          }
           const ran = await handed.run({ ...taken.params, labels })
           // A resume with no conversation to continue exits at once. The agent
           // must not vanish with it: if its terminal is gone within a few

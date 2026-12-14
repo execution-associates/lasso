@@ -273,6 +273,30 @@ test("the transcript route pages the session's records", async () => {
   expect((await w.http("GET", "terminals/t404/transcript")).status).toBe(404)
 })
 
+test("Enter or Esc goes to a dialog lasso cannot read, only while it is still up", async () => {
+  const w = world()
+  const body = { terminal: "t1", key: "enter", expect: "dialog open" }
+  // Not blocked: nothing is pressed.
+  expect((await w.http("POST", "dialog-key", body)).status).toBe(409)
+  // Claude Code's auto mode notice, as herdr-core reports it: no kind, "dialog open".
+  w.terminals[0] = terminal("t1", { status: { state: "blocked", kind: null, msg: "dialog open" } })
+  expect((await w.http("POST", "dialog-key", { ...body, expect: "other" })).status).toBe(409)
+  expect((await w.http("POST", "dialog-key", body)).status).toBe(200)
+  expect(w.calls.at(-1)).toEqual({
+    method: "terminal.keys",
+    params: { terminal: "t1", keys: ["enter"] },
+  })
+  expect((await w.http("POST", "dialog-key", { ...body, key: "esc" })).status).toBe(200)
+  expect(w.calls.at(-1)?.params).toEqual({ terminal: "t1", keys: ["esc"] })
+  // Only those two keys.
+  expect((await w.http("POST", "dialog-key", { ...body, key: "y" })).status).toBe(400)
+  // A permission or a question goes through its own tools: Enter there would answer it unseen.
+  for (const kind of ["permission", "question"] as const) {
+    w.terminals[0] = terminal("t1", { status: { state: "blocked", kind, msg: null } })
+    expect((await w.http("POST", "dialog-key", { ...body, expect: "" })).status).toBe(409)
+  }
+})
+
 test("a permission is allowed or denied only while that very dialog is on screen", async () => {
   const w = world()
   const msg = "approve Bash: echo hi > out.txt"
@@ -377,7 +401,8 @@ test("an agent starts with its title, machine, profile, branch, base, in a scrat
   })
   expect(started).toMatchObject({ status: 200, json: { address: "t9" } })
   expect(w.runs[0]).toMatchObject({
-    argv: ["claude"],
+    // A profile on lasso's gateway, with a model it translates (gateway-mode.ts).
+    argv: ["claude", "--permission-mode", "bypassPermissions"],
     cwd: "/p/lasso",
     labels: {
       "lasso.kind": "agent",

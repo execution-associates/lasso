@@ -395,6 +395,10 @@ export const answerQuestions = (
 export const answerPermission = (terminal: string, allow: boolean, expect: string) =>
   done("POST", "/api/permission", { terminal, allow, expect })
 
+/** `POST /api/dialog-key {terminal, key, expect}`: Enter or Esc on a dialog lasso has no answer of its own for. */
+export const pressDialogKey = (terminal: string, key: "enter" | "esc", expect: string) =>
+  done("POST", "/api/dialog-key", { terminal, key, expect })
+
 export const trustFolder = (terminal: string) => done("POST", "/api/trust", { terminal })
 
 export interface Closed {

@@ -357,31 +357,57 @@ export const AgentCard = (
                 }),
               ),
             ]
-          : !permission
+          : !permission && terminal.status?.kind != null
             ? Body(h, CardTitle(h, "Answer in the agent’s terminal."))
-            : [
-                Body(
-                  h,
-                  CardTitle(h, "Allow this command?"),
-                  Code(h, model, `card:${id}`, permission.replace(/^Bash\((.*)\)$/s, "$1")),
-                ),
-                CardActions(
-                  h,
-                  Chip(h, {
-                    label: "Allow once",
-                    message: AppMessage.AllowedPermission({ id }),
-                    primary: true,
-                    key: "y",
-                    live: focused,
-                  }),
-                  Chip(h, {
-                    label: "Deny",
-                    message: AppMessage.DeniedPermission({ id }),
-                    key: "d",
-                    live: focused,
-                  }),
-                ),
-              ],
+            : !permission
+              ? [
+                  // A dialog lasso cannot read, such as a notice that holds the
+                  // session until Enter: its keys, so a phone can answer it too.
+                  Body(
+                    h,
+                    CardTitle(h, "A dialog is open in the agent’s terminal."),
+                    h.p.class("text-sm text-muted").children("Enter continues it, Esc cancels it."),
+                  ),
+                  CardActions(
+                    h,
+                    Chip(h, {
+                      label: "Enter",
+                      message: AppMessage.PressedDialogKey({ id, key: "enter" }),
+                      primary: true,
+                      key: "y",
+                      live: focused,
+                    }),
+                    Chip(h, {
+                      label: "Esc",
+                      message: AppMessage.PressedDialogKey({ id, key: "esc" }),
+                      key: "d",
+                      live: focused,
+                    }),
+                  ),
+                ]
+              : [
+                  Body(
+                    h,
+                    CardTitle(h, "Allow this command?"),
+                    Code(h, model, `card:${id}`, permission.replace(/^Bash\((.*)\)$/s, "$1")),
+                  ),
+                  CardActions(
+                    h,
+                    Chip(h, {
+                      label: "Allow once",
+                      message: AppMessage.AllowedPermission({ id }),
+                      primary: true,
+                      key: "y",
+                      live: focused,
+                    }),
+                    Chip(h, {
+                      label: "Deny",
+                      message: AppMessage.DeniedPermission({ id }),
+                      key: "d",
+                      live: focused,
+                    }),
+                  ),
+                ],
     )
 }
 

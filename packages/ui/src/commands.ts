@@ -515,6 +515,22 @@ export const AnswerPermission = Command.make(
     }),
 )
 
+export const PressDialogKey = Command.make(
+  "app/PressDialogKey",
+  {
+    args: {
+      terminal: Schema.String,
+      key: Schema.Literals(["enter", "esc"]),
+      expect: Schema.String,
+    },
+  },
+  ({ terminal, key, expect }) =>
+    Effect.promise(async () => {
+      const done = await client.pressDialogKey(terminal, key, expect)
+      return done.ok ? Component.noop : AppMessage.FailedAnswer({ terminal, reason: done.reason })
+    }),
+)
+
 export const TrustFolder = Command.make(
   "app/TrustFolder",
   { args: { terminal: Schema.String } },
