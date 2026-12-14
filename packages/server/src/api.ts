@@ -1598,7 +1598,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "get_agent_defaults",
       description:
-        "What the new-agent dialog starts on: the kind (git, scratch or terminal), the project and machine picked last (never a model profile: it always opens with none), whether Settings names new agents from their prompt (autoTitle), and each project's own defaults (the base its worktrees start from, the prefix of its branches), keyed by repository path. create_agent uses a project's base and prefix when it is not given them.",
+        "What the new-agent dialog starts on: the kind (git, scratch or terminal), the last project, the default machine from Settings › Agents (a machine override applies to one launch), no model profile, whether Settings names new agents from their prompt (autoTitle), and each project's own defaults (the base its worktrees start from, the prefix of its branches), keyed by repository path. create_agent uses a project's base and prefix when it is not given them.",
       method: "GET",
       path: "agents/defaults",
       // With Settings' auto-titling, which the dialog's switch starts at.

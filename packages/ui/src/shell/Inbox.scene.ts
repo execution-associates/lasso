@@ -1,6 +1,7 @@
 import { Component } from "@effect/ui"
 import { AnswerPastes } from "../now/answerFiles.ts"
 import { PaintChrome } from "./chrome.ts"
+import { pageMotion } from "./navigation.ts"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { describe, it } from "@effect/vitest"
@@ -76,6 +77,7 @@ const scene = (asks = examples, route = nowRoute) =>
     // The page root painted in the theme (the iOS status bar strip).
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
+    s.expectMount(pageMotion(route))
     // Now's cards stand on their own carousel (one column).
     if (asks.length > 0 && route === nowRoute) s.expectMount(NowCarousel({ index: 0 }))
     return s

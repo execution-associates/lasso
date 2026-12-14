@@ -63,8 +63,8 @@ export const generalTab = (h: Html.H<AppMessage>, model: AppModel, card: ThemeDe
         Hint(
           h,
           card.scheme === "light"
-            ? "Paper grain and two dithered pools of the theme's inks, lighter on paper."
-            : "A still film grain and two dithered pools of light in the theme's own colours.",
+            ? "Fine paper grain with soft shading in the theme's inks."
+            : "Still film grain with soft light in the theme's colours.",
         ),
       ),
       FormRow(

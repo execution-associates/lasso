@@ -1,6 +1,6 @@
 import type { IncomingMessage } from "node:http"
 import tailwindcss from "@tailwindcss/vite"
-import type { Plugin } from "vite"
+import type { Plugin, ProxyOptions } from "vite"
 import { defineConfig } from "vitest/config"
 import { isXtermModule, splitGlyphRuns } from "./src/terminal/xtermRuns.ts"
 
@@ -28,19 +28,27 @@ const sameOrigin = (request: IncomingMessage) => {
   }
 }
 
-const route = (ws: boolean) => ({
+const route = (ws: boolean): ProxyOptions => ({
   target: backend,
   changeOrigin: true,
   ws,
-  configure: (proxy: { on: (event: string, handler: (...args: Array<never>) => void) => void }) => {
+  configure: (proxy) => {
     const speakFor = (
       proxied: { setHeader: (k: string, v: string) => void },
       request: IncomingMessage,
     ) => {
       if (sameOrigin(request)) proxied.setHeader("origin", new URL(backend).origin)
     }
-    proxy.on("proxyReq", speakFor as (...args: Array<never>) => void)
-    proxy.on("proxyReqWs", speakFor as (...args: Array<never>) => void)
+    proxy.on("proxyReq", speakFor)
+    proxy.on("proxyReqWs", speakFor)
+    // An interrupted stream closes without 'end', so pipe() leaves the browser
+    // waiting forever. Finish the SSE response to trigger EventSource's retry.
+    proxy.on("proxyRes", (upstream, _request, response) => {
+      if (!upstream.headers["content-type"]?.startsWith("text/event-stream")) return
+      upstream.once("close", () => {
+        if (!upstream.complete && !response.destroyed) response.end()
+      })
+    })
   },
 })
 

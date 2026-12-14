@@ -2,6 +2,7 @@ import { Command, Component, Mount, Router, Subscription } from "@effect/ui"
 import { addFiles, AnswerPastes, dropFile, resolveFiles } from "./now/answerFiles.ts"
 import { ChatFont, chatSpec, chatVars, TerminalFont, terminalSpec } from "./domain/text.ts"
 import { PaintChrome } from "./shell/chrome.ts"
+import { pageMotion } from "./shell/navigation.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
 import type { View } from "@effect/ui"
 import {
@@ -309,6 +310,7 @@ const textureKey = (model: AppModel): string => {
   const theme = activeTheme(model)
   return JSON.stringify([
     theme.id,
+    theme.scheme,
     theme.ansi.blue,
     theme.ansi.magenta,
     theme.ansi.yellow,
@@ -1113,18 +1115,16 @@ export const App = Html.component({
       .run(LoadUsage.make())
       .run(LoadMeeting.make())
       .run(LoadAppearance.make())
-    const draw = retexture(initial)
-    const drawn = draw ? start.run(draw) : start
     const tag = $.props.route._tag
     if (fromChanges && onChanges) {
-      return drawn.run(savePane(first.id, onChanges.kept)).run(replace(agentRoute(first.id)))
+      return start.run(savePane(first.id, onChanges.kept)).run(replace(agentRoute(first.id)))
     }
     // A page opened on a done agent reads its kept session at once.
     if (first.kind === "parked") {
-      return drawn.run(LoadTranscript.make({ address: parkedAddress(first.id), after: "" }))
+      return start.run(LoadTranscript.make({ address: parkedAddress(first.id), after: "" }))
     }
-    if (isOldAlerts($.props.route)) return drawn.run(replace(settingsRoute("notifications")))
-    return tag === "Home" || tag === "NotFound" ? drawn.run(replace(nowRoute)) : drawn
+    if (isOldAlerts($.props.route)) return start.run(replace(settingsRoute("notifications")))
+    return tag === "Home" || tag === "NotFound" ? start.run(replace(nowRoute)) : start
   },
   update: ($, message) => {
     // A menu's choice acts on the model with the menu already gone.
@@ -1503,6 +1503,14 @@ export const App = Html.component({
         savePane(page, { orientation }),
       )
 
+    // The system scheme and theme folder can both report before LoadAppearance.
+    // Don't compile a shader for a temporary theme while preferences are in flight.
+    const refreshTheme = (next: AppModel) => {
+      if (next.appearanceStored === "unknown" && !next.fx.key) return $.set(next)
+      const draw = retexture(next)
+      return draw ? $.set(next).run(draw) : $.set(next)
+    }
+
     /** The appearance changed: redraw the texture, and keep it where the server can. */
     const restyle = (next: AppModel) => {
       const draw = retexture(next)
@@ -1713,8 +1721,12 @@ export const App = Html.component({
           .run(LoadParked.make())
         return world.chat === "absent" ? back : back.run(LoadAsks.make())
       }
-      case "ToggledRail":
-        return $.set({ ...model, railOpen: !model.railOpen })
+      case "ToggledRail": {
+        const step = $.set({ ...model, railOpen: !model.railOpen })
+        return model.narrow
+          ? step
+          : step.viewTransition([model.railOpen ? "rail-close" : "rail-open"])
+      }
       case "OpenedPalette":
         return $.set({ ...model, palette: true, menu: null })
       case "DismissedPalette":
@@ -2293,11 +2305,13 @@ export const App = Html.component({
           themeProblems: message.themeProblems,
           appearanceStored: "present",
         }
+        return refreshTheme(next)
+      }
+      case "LostAppearance": {
+        const next = message.absent ? { ...model, appearanceStored: "absent" as const } : model
         const draw = retexture(next)
         return draw ? $.set(next).run(draw) : $.set(next)
       }
-      case "LostAppearance":
-        return message.absent ? $.set({ ...model, appearanceStored: "absent" }) : model
 
       // Keys on Now.
       case "MovedCardFocus": {
@@ -2809,7 +2823,6 @@ export const App = Html.component({
         // Saved as lasso's defaults once the agent starts: the next dialog, anywhere, starts here.
         const git = message.kind === "git"
         const picks = {
-          machine,
           ...(message.kind === "terminal"
             ? {}
             : {
@@ -2915,7 +2928,7 @@ export const App = Html.component({
           : notice(settled, `Started ${message.title}`, { open: message.address })
         const shown =
           placed && host ? $.set(next).run(savePane(pageOf(host), placed.kept)) : $.set(next)
-        const kept = picks === null ? shown : shown.run(SaveAgentDefaults.make({ change: picks }))
+        const kept = picks?.kind ? shown.run(SaveAgentDefaults.make({ change: picks })) : shown
         // The dialog's prompt went with this agent: its draft is done.
         const saved = picks?.kind !== undefined ? kept.run(SaveDraft.make({ draft: "" })) : kept
         return going ? saved.run(go(agentRoute(message.address!.replaceAll("/", "~")))) : saved
@@ -3794,11 +3807,8 @@ export const App = Html.component({
               ? { ...model.appearance, light: message.id }
               : { ...model.appearance, dark: message.id },
         })
-      case "ChangedSystemDark": {
-        const next = { ...model, systemDark: message.dark }
-        const draw = retexture(next)
-        return draw ? $.set(next).run(draw) : $.set(next)
-      }
+      case "ChangedSystemDark":
+        return refreshTheme({ ...model, systemDark: message.dark })
       case "ChangedText": {
         // Kept only within the server's ranges (domain/text.ts specs), and fonts from the list.
         const spec: Record<string, { min: number; max: number }> =
@@ -4063,8 +4073,7 @@ export const App = Html.component({
           themeProblems: message.themeProblems,
           themeHistory: history,
         }
-        const draw = retexture(next)
-        return draw ? $.set(next).run(draw) : $.set(next)
+        return refreshTheme(next)
       }
       case "OpenedThemeEditor": {
         // Lasso's own themes open too, on their General tab: their backdrop and texture are the person's.
@@ -4231,17 +4240,15 @@ export const App = Html.component({
       }
       case "TexturesDrawn": {
         // Older images are let go; a draw that was overtaken is dropped.
-        if (message.key !== textureKey(model) && model.fx.key !== "") {
+        if (message.key !== textureKey(model)) {
           for (const url of [message.glow, message.grain]) if (url) URL.revokeObjectURL(url)
           return model
         }
         for (const url of [model.fx.glow, model.fx.grain]) if (url) URL.revokeObjectURL(url)
-        const next = {
+        return $.set({
           ...model,
           fx: { key: message.key, glow: message.glow, grain: message.grain },
-        }
-        const draw = retexture(next)
-        return draw ? $.set(next).run(draw) : $.set(next)
+        })
       }
       // A card's click puts that theme in use for its scheme. A mode fixed to the
       // other scheme follows it, so the click changes the screen; System stays
@@ -4914,7 +4921,10 @@ export const App = Html.component({
           .attr("id", "main")
           .children(
             h.div.class("main-stage relative min-h-0 flex-1").children(
-              h.div.class("main-body @container/main h-full overflow-auto").children(screen),
+              h.div
+                .class("main-body @container/main h-full overflow-auto")
+                .onMount(pageMotion(model.route))
+                .children(screen),
               Toasts(h, model),
               // Notices sit 12px above the footer (or the tab bar); inside an agent on a phone, above its composer.
               h.div

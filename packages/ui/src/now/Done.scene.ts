@@ -29,6 +29,7 @@ import type { Ask } from "../domain/chat.ts"
 import { AppMessage } from "../messages.ts"
 import { nowRoute } from "../routes.ts"
 import { PaintChrome } from "../shell/chrome.ts"
+import { pageMotion } from "../shell/navigation.ts"
 import { NowCarousel } from "../shell/Inbox.ts"
 
 const now = epoch + 3600_000
@@ -94,6 +95,7 @@ const scene = () =>
         s.resolve(command, Component.noop)
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
+    s.expectMount(pageMotion(nowRoute))
     return s
   })
 

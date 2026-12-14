@@ -17,7 +17,9 @@ export type ButtonKind = "primary" | "secondary" | "danger" | "quiet" | "icon" |
  */
 export const buttonClass = (kind: ButtonKind = "secondary", pressed = false, wrap = false) =>
   cx(
-    "inline-flex items-center justify-center gap-2 font-sans font-medium cursor-pointer",
+    "control inline-flex items-center justify-center gap-2 font-sans font-medium cursor-pointer",
+    kind === "primary" && "control-primary",
+    (kind === "secondary" || kind === "icon") && "control-raised",
     wrap
       ? "min-w-0 max-w-full whitespace-normal wrap-anywhere text-left"
       : "flex-none whitespace-nowrap",

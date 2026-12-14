@@ -1,8 +1,15 @@
 import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
+import { Machine } from "@lasso/protocol"
 import { Effect, Schema } from "effect"
-import { loadNewAgentView, setNewAgentView } from "../client.ts"
-import { Form, FormRow } from "../ui/FormRow.ts"
+import {
+  loadAgentDefaults,
+  loadNewAgentView,
+  saveAgentDefaults,
+  setNewAgentView,
+} from "../client.ts"
+import { fieldClass } from "../ui/Field.ts"
+import { Form, FormRow, Hint } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
@@ -16,6 +23,9 @@ export const NewAgentViewPanelMessage = UiSchema.TaggedEnum({
   Picked: { view: View },
   SucceededSave: { view: View },
   Failed: { reason: Schema.String },
+  ReceivedMachine: { machine: Schema.String },
+  PickedMachine: { machine: Schema.String },
+  MachineFailed: { reason: Schema.String },
 })
 const M = NewAgentViewPanelMessage
 
@@ -38,25 +48,51 @@ export const SaveNewAgentView = Command.make(
     }),
 )
 
-/**
- * Settings › Agents › Opens on: whether an agent's page shows its Chat or its
- * Terminal until it is switched there, the Chat until it is set. Kept in lasso, so every browser and
- * device opens agents the same way. A phone always shows the Chat.
- */
+// The local machine is stored by omission, so it follows the server's name.
+const machineResult = (answer: Awaited<ReturnType<typeof loadAgentDefaults>>) =>
+  answer.ok
+    ? M.ReceivedMachine({ machine: answer.value.machine ?? "" })
+    : M.MachineFailed({ reason: answer.reason })
+
+export const LoadDefaultMachine = Command.make("settings/LoadDefaultMachine", {}, () =>
+  Effect.promise(async () => machineResult(await loadAgentDefaults())),
+)
+
+export const SaveDefaultMachine = Command.make(
+  "settings/SaveDefaultMachine",
+  {
+    args: { machine: Schema.NullOr(Schema.String) },
+  },
+  ({ machine }) => Effect.promise(async () => machineResult(await saveAgentDefaults({ machine }))),
+)
+
 export const NewAgentViewPanel = Html.component({
   name: "NewAgentViewPanel",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ core: Schema.String, machines: Schema.Array(Machine) }),
   model: Schema.Struct({
-    /** Null until read. */
     view: Schema.NullOr(View),
     error: Schema.NullOr(Schema.String),
+    machine: Schema.NullOr(Schema.String),
+    saving: Schema.NullOr(Schema.String),
+    machineError: Schema.NullOr(Schema.String),
   }),
   message: NewAgentViewPanelMessage,
   events: SettingsSectionEvents,
   restore: false,
 }).make({
-  init: ($) => $.set({ view: null, error: null }).run(LoadNewAgentView.make()),
+  init: ($) =>
+    $.set({ view: null, error: null, machine: null, saving: null, machineError: null })
+      .run(LoadNewAgentView.make())
+      .run(LoadDefaultMachine.make()),
   update: {
+    ReceivedMachine: ($, { machine }) => $.evolve({ machine, saving: null, machineError: null }),
+    PickedMachine: ($, { machine }) =>
+      $.model.saving !== null
+        ? $.model
+        : $.evolve({ saving: machine, machineError: null }).run(
+            SaveDefaultMachine.make({ machine: machine || null }),
+          ),
+    MachineFailed: ($, { reason }) => $.evolve({ saving: null, machineError: reason }),
     SucceededLoad: ($, { view }) => $.evolve({ view, error: null }),
     Picked: ($, { view }) =>
       view === $.model.view
@@ -70,31 +106,64 @@ export const NewAgentViewPanel = Html.component({
       ),
     Failed: ($, { reason }) => $.evolve({ error: reason }),
   },
-  view: (h, model) =>
-    Panel(
+  view: (h, model) => {
+    const { core, machines } = h.props
+    const picked = model.saving ?? model.machine
+    const selected = picked === core ? "" : picked
+    const missing = selected && !machines.some((one) => one.name === selected)
+    return Panel(
       h,
-      {
-        title: "Opens on",
-        hook: "new-agent-view",
-        description:
-          "What an agent's page shows until you switch it: its Chat or its Terminal, the Chat until you set it. An agent you have switched keeps your choice; a phone always shows the Chat.",
-      },
-      model.error !== null && ErrorLine(h, model.error),
-      model.view === null && model.error === null
-        ? Loading(h, "Loading…")
-        : Form(
+      { title: "New agent defaults", hook: "new-agent-view" },
+      Form(
+        h,
+        FormRow(
+          h,
+          { label: "Default machine", for: h.id("machine") },
+          model.machine === null
+            ? model.machineError === null && Loading(h, "Loading…")
+            : h.select
+                .id(h.id("machine"))
+                .class(fieldClass("max-w-field"))
+                .disabled(model.saving !== null)
+                .value(selected ?? "")
+                .on("change", ({ value }) => M.PickedMachine({ machine: value }))
+                .children(
+                  h.option
+                    .key("")
+                    .attr("value", "")
+                    .selected(selected === "")
+                    .children(core ? `${core} (this machine)` : "This machine"),
+                  missing &&
+                    h.option
+                      .key(selected)
+                      .attr("value", selected)
+                      .selected(true)
+                      .disabled(true)
+                      .children(`${selected} (unavailable)`),
+                  machines.map((one) =>
+                    h.option
+                      .key(one.name)
+                      .attr("value", one.name)
+                      .selected(selected === one.name)
+                      .children(one.state === "connected" ? one.name : `${one.name} (offline)`),
+                  ),
+                ),
+          model.machineError !== null && ErrorLine(h, model.machineError),
+          Hint(
             h,
-            FormRow(
-              h,
-              { label: "Agents open on" },
-              Segmented(h, {
+            "New agents start here. Choose another machine under Advanced for a single launch.",
+          ),
+        ),
+        FormRow(
+          h,
+          { label: "Default view" },
+          model.error !== null && ErrorLine(h, model.error),
+          model.view === null
+            ? model.error === null && Loading(h, "Loading…")
+            : Segmented(h, {
                 label: "What an agent opens on",
                 items: [
-                  {
-                    label: "Chat",
-                    on: model.view === "chat",
-                    message: M.Picked({ view: "chat" }),
-                  },
+                  { label: "Chat", on: model.view === "chat", message: M.Picked({ view: "chat" }) },
                   {
                     label: "Terminal",
                     on: model.view === "terminal",
@@ -102,7 +171,9 @@ export const NewAgentViewPanel = Html.component({
                   },
                 ],
               }),
-            ),
-          ),
-    ),
+          Hint(h, "Existing agents keep their view. Phones always open Chat."),
+        ),
+      ),
+    )
+  },
 })

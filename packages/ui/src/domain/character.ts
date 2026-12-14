@@ -1,8 +1,6 @@
-// The texture: a still film grain and two pools of light in the theme's own
-// colours, quantized through an 8x8 Bayer matrix into 2px cells. Ported from
-// today's lasso (src/web/src/lib/character.ts), which isb's EA texture
-// (web/src/ea-texture.css, lib/texture-gl.ts) draws the same way: rendered
-// once per change into images handed to CSS, never animated.
+// Film grain and light in the theme's colours, drawn once per change. The
+// 2D fallback uses ordered dithering when WebGL2 is unavailable.
+import { renderGlow } from "./texture.ts"
 import type { Texture } from "./themes.ts"
 
 /** How strong each texture setting draws: Subtle is quiet, Full is lasso's own. */
@@ -57,18 +55,23 @@ export const drawGlow = async (
   light: boolean,
   k: number,
 ): Promise<string> => {
-  const w = Math.max(1, Math.ceil(window.innerWidth / 2))
-  const h = Math.max(1, Math.ceil(window.innerHeight / 2))
+  const A = rgb(a)
+  const B = rgb(b)
+  const C = rgb(c)
+  if (!A || !B || !C || k === 0) return ""
+  // Half resolution, bounded even on an external display. The grain tile stays sharp.
+  const scale = Math.min(0.5, 1024 / Math.max(window.innerWidth, window.innerHeight))
+  const w = Math.max(1, Math.ceil(window.innerWidth * scale))
+  const h = Math.max(1, Math.ceil(window.innerHeight * scale))
+  const glow = (light ? 0.22 : 0.3) * k
+  const field = await renderGlow(w, h, [A, B, C], glow)
+  if (field) return URL.createObjectURL(field)
   const canvas = document.createElement("canvas")
   canvas.width = w
   canvas.height = h
   const ctx = canvas.getContext("2d")
-  const A = rgb(a)
-  const B = rgb(b)
-  const C = rgb(c)
-  if (!ctx || !A || !B || !C || k === 0) return ""
+  if (!ctx) return ""
   const img = ctx.createImageData(w, h)
-  const glow = (light ? 0.22 : 0.3) * k
   const step = glow / 5
   const asp = w / h
   for (let y = 0; y < h; y++) {
