@@ -10,6 +10,7 @@ import {
   listServers,
   listGrants,
   listSkills,
+  checkMetadata,
   getPolicy,
   getCatalog,
   changeGrant,
@@ -58,6 +59,8 @@ const policy = {
   agentsDefault: "custom",
   privateBotsDefault: "all",
   codeMode: "opt_in",
+  cimd: true,
+  clientMetadataUrl: "https://client.example/document",
   redirectBase: "",
   callbackUrl: "",
 } as const
@@ -109,6 +112,13 @@ describe("MCP gateway requests", () => {
     assert.deepStrictEqual(await getPolicy(), { ok: true, value: oldPolicy })
     assert.deepStrictEqual(await listSkills(), { ok: true, value: skills })
     assert.deepStrictEqual(await listGrants(), { ok: true, value: grants })
+  })
+  it("decodes client metadata settings and check results", async () => {
+    const result = { ok: false, status: 302, problem: "Sign-in required" }
+    const answers = [policy, result]
+    vi.stubGlobal("fetch", async () => Response.json(answers.shift()))
+    assert.deepStrictEqual(await getPolicy(), { ok: true, value: policy })
+    assert.deepStrictEqual(await checkMetadata(), { ok: true, value: result })
   })
   it("encodes the principal and treats incomplete access as unavailable", async () => {
     const fetch = vi.fn(async () => Response.json({ mode: "custom" }))
@@ -252,6 +262,31 @@ describe("Settings › MCP gateway", () => {
       s.expect(button("Sign in to all")).toExist()
     }),
   )
+  it.effect("skips sign-in failures and lists their reasons at the end", () =>
+    Effect.gen(function* () {
+      const a = {
+        ...server,
+        auth: "oauth",
+        status: "needs_auth",
+        secretSet: false,
+        message: "Credentials required",
+      } as const
+      const b = { ...a, id: "mail" }
+      const s = yield* HtmlScene.make(Servers, {})
+      s.resolve(Callback, M.LoadedCallback({ callback }))
+        .resolve(LoadServers, M.Loaded({ servers: [a, b] }))
+        .click(button("Sign in to all"))
+        .resolve(RunAction, M.StartFailed({ id: a.id, reason: "Add client ID" }))
+        .expectExact(RunAction)
+      assert.deepStrictEqual(s.pending[0]?.command.args, { action: "Connect", server: b })
+      s.resolve(RunAction, M.StartFailed({ id: b.id, reason: "No metadata" })).resolve(
+        LoadServers,
+        M.Loaded({ servers: [a, b] }),
+      )
+      s.expect(Locator.text("docs · Add client ID")).toExist()
+      s.expect(Locator.text("mail · No metadata")).toExist()
+    }),
+  )
   it.effect("switches defaults and confirms clearing a private bot’s custom grants", () =>
     Effect.gen(function* () {
       const id = "bot:demo"
@@ -347,7 +382,10 @@ describe("Settings › MCP gateway", () => {
         .type(HtmlLocator.label("Bearer token"), "env:EXAMPLE")
         .change(combo("Authentication"), "oauth")
       s.expect(Locator.text(callback)).toExist()
-      s.type(field("Scopes"), "read, write").submit(field("Name")).expectExact(SaveServer)
+      s.type(field("Extra authorization parameters"), "access_type=offline&prompt=consent")
+        .type(field("Scopes"), "read, write")
+        .submit(field("Name"))
+        .expectExact(SaveServer)
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         input: {
           id: "docs",
@@ -357,6 +395,7 @@ describe("Settings › MCP gateway", () => {
           mode: "shared",
           auth: "oauth",
           enabled: true,
+          authParams: { access_type: "offline", prompt: "consent" },
           scopes: ["read", "write"],
         },
       })

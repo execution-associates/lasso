@@ -54,6 +54,7 @@ import { serverSettings, setSettings, settingsView, startSettings } from "./serv
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { Namer } from "./naming.ts"
 import { ThreadNamer, threadNamingActions } from "./thread-naming.ts"
+import { serveClientMetadata } from "./gateway/metadata.ts"
 import { Gateway } from "./gateway/catalog.ts"
 import { gatewayCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
@@ -1189,17 +1190,19 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       const url = new URL(request.url)
       let caller: AccessIdentity | undefined
       if (role === "access") {
-        // Only GET/HEAD /healthz is answered without a verified assertion.
         const gated = await gateAccess(
           request,
           url,
           (token) => access?.verify(token) ?? Promise.resolve(undefined),
           health,
           accessHeader,
+          gateway.registry,
         )
         if (gated instanceof Response) return gated
         caller = gated
       } else {
+        const document = role === "local" && serveClientMetadata(request, url, gateway.registry)
+        if (document) return document
         const healthy = serveHealth(request, url, health)
         if (healthy) return healthy
       }

@@ -20,6 +20,7 @@ export class ActionError extends Error {
   constructor(
     message: string,
     readonly status = 400,
+    readonly reason?: string,
   ) {
     super(message)
   }
@@ -210,7 +211,10 @@ export async function serveAction(
     return Response.json(out ?? { ok: true }, { status: found.action.status ?? 200 })
   } catch (error) {
     return Response.json(
-      { error: error instanceof Error ? error.message : "failed" },
+      {
+        error: error instanceof Error ? error.message : "failed",
+        reason: error instanceof ActionError ? error.reason : undefined,
+      },
       { status: statusOf(error) },
     )
   }

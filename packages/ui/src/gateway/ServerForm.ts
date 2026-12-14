@@ -15,6 +15,7 @@ const Field = S.Literals([
   "url",
   "clientId",
   "clientSecret",
+  "authParams",
   "scopes",
   "bearer",
 ])
@@ -26,6 +27,7 @@ const Draft = S.Struct({
   clientId: S.String,
   clientSecret: S.String,
   bearer: S.String,
+  authParams: S.String,
   scopes: S.String,
 })
 export function inputOf(d: typeof Draft.Type): GatewayInput {
@@ -41,6 +43,9 @@ export function inputOf(d: typeof Draft.Type): GatewayInput {
     auth,
     ...(auth === "oauth" && d.clientId.trim()
       ? { clientId: d.clientId.trim(), ...(d.clientSecret ? { clientSecret: d.clientSecret } : {}) }
+      : {}),
+    ...(auth === "oauth" && d.authParams.trim()
+      ? { authParams: Object.fromEntries(new URLSearchParams(d.authParams.trim())) }
       : {}),
     ...(auth === "oauth" && d.scopes.trim()
       ? {
@@ -102,6 +107,7 @@ export const ServerForm = Html.component({
         auth: s?.auth ?? "none",
         enabled: s?.enabled ?? true,
         clientId: s?.clientId ?? "",
+        authParams: new URLSearchParams(s?.authParams ?? {}).toString(),
         scopes: s?.scopes?.join(" ") ?? "",
         clientSecret: "",
         bearer: "",
@@ -277,7 +283,7 @@ export const ServerForm = Html.component({
                   inlineError,
                 ),
               d.auth === "oauth" &&
-                field("clientId", "Client ID", "Leave blank for dynamic client registration."),
+                field("clientId", "Client ID", "Leave blank for automatic client registration."),
               d.auth === "oauth" &&
                 !!d.clientId.trim() &&
                 field(
@@ -289,6 +295,12 @@ export const ServerForm = Html.component({
                     " " +
                     reference,
                   true,
+                ),
+              d.auth === "oauth" &&
+                field(
+                  "authParams",
+                  "Extra authorization parameters",
+                  "Public query parameters, e.g. access_type=offline&prompt=consent. Never enter secrets.",
                 ),
               d.auth === "oauth" && field("scopes", "Scopes", "Optional, separated by spaces."),
               d.auth === "oauth" &&

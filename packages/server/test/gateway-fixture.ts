@@ -24,6 +24,12 @@ export function upstream() {
     listFailure: false,
     transient: false,
     noResource: false,
+    advertised: "/oauth",
+    cloudflare: false,
+    cimd: false,
+    registration: true,
+    refusal: "",
+    documentId: "",
     cancelled: false,
     failCall: 0,
     operationError: false,
@@ -51,10 +57,18 @@ export function upstream() {
         return new Response(null, { status: 204 })
       }
       const bad = (status = 400) => new Response("private-diagnostic", { status })
-      if (path === "/protected") {
+      if (
+        path ===
+        (state.cloudflare
+          ? "/.well-known/cloudflare-access-protected-resource/oauth"
+          : "/protected")
+      ) {
         state.metadata++
         if (state.noResource) return bad(404)
-        return Response.json({ resource: origin + "/oauth", authorization_servers: [origin] })
+        return Response.json({
+          resource: origin + state.advertised,
+          authorization_servers: [origin],
+        })
       }
       if (path.startsWith("/.well-known/oauth-protected-resource")) return bad(404)
       if (path === "/.well-known/oauth-authorization-server")
@@ -62,13 +76,19 @@ export function upstream() {
           issuer: origin,
           authorization_endpoint: origin + "/authorize",
           token_endpoint: origin + "/token",
-          registration_endpoint: origin + "/register",
+          registration_endpoint: state.registration ? origin + "/register" : undefined,
+          client_id_metadata_document_supported: state.cimd,
           response_types_supported: ["code"],
           code_challenge_methods_supported: ["S256"],
           token_endpoint_auth_methods_supported: ["client_secret_post", "none"],
         })
       if (path === "/register") {
         state.dcr++
+        if (state.refusal)
+          return Response.json(
+            { error: "invalid_client_metadata", error_description: state.refusal },
+            { status: 400 },
+          )
         return Response.json(
           {
             ...(await req.json()),
@@ -82,7 +102,22 @@ export function upstream() {
       if (path === "/token") {
         const body = new URLSearchParams(await req.text())
         state.resource = body.get("resource") ?? ""
-        if (!["private-dcr", "private-manual"].includes(body.get("client_secret") ?? ""))
+        if (state.documentId) {
+          if (
+            body.get("client_id") !== state.documentId ||
+            body.has("client_secret") ||
+            req.headers.has("authorization")
+          )
+            return bad()
+          const response = await fetch(state.documentId)
+          const metadata = await response.json()
+          if (
+            metadata.client_id !== state.documentId ||
+            metadata.token_endpoint_auth_method !== "none" ||
+            !metadata.redirect_uris.includes(body.get("redirect_uri"))
+          )
+            return bad()
+        } else if (!["private-dcr", "private-manual"].includes(body.get("client_secret") ?? ""))
           return bad()
         if (body.get("grant_type") === "refresh_token") {
           state.refreshes++
@@ -117,7 +152,11 @@ export function upstream() {
       )
         return new Response(null, {
           status: 401,
-          headers: { "www-authenticate": `Bearer resource_metadata="${origin}/protected"` },
+          headers: {
+            "www-authenticate": state.cloudflare
+              ? `Bearer realm="OAuth", error="invalid_token", resource_metadata="${origin}/.well-known/cloudflare-access-protected-resource/oauth"`
+              : `Bearer resource_metadata="${origin}/protected"`,
+          },
         })
       if (path === "/bearer" && state.auth !== "Bearer private-typed") return bad(401)
       if (path === "/headers" && req.headers.get("x-key") !== "private-typed") return bad(401)

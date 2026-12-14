@@ -212,7 +212,7 @@ export class Gateway {
       ...s,
       ...flags,
       status,
-      message,
+      message: this.credentials.problem(s, user) ?? message,
       lastSync: e?.lastSync ?? null,
       toolCount: e?.data?.tools.length ?? 0,
       promptCount: e?.data?.prompts.length ?? 0,

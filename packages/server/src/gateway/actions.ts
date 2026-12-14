@@ -9,6 +9,7 @@ import {
 } from "@lasso/protocol"
 import { Schema as S } from "effect"
 import { action, ActionError } from "../actions.ts"
+import { checkClientMetadata } from "./metadata.ts"
 import type { Gateway } from "./catalog.ts"
 import { admin, gatewayContext } from "./http.ts"
 
@@ -79,12 +80,23 @@ export function gatewayActions(gateway: Gateway) {
       },
     }),
     action({
+      name: "check_gateway_client_metadata",
+      method: "POST",
+      path: "gateway/settings/check-client-metadata",
+      description:
+        "Fetch and verify the saved public OAuth client metadata document without credentials.",
+      run: () => {
+        admin()
+        return checkClientMetadata(db)
+      },
+    }),
+    action({
       name: "set_gateway_settings",
       method: "PUT",
       path: "gateway/settings",
       input: GatewaySettingsInput,
       description:
-        "Set default access for agents and private bots, aggregate code mode or OAuth redirect origin. An empty origin selects automatic discovery.",
+        "Set default access for agents and private bots, aggregate code mode or OAuth redirect origin, clientMetadataUrl and cimd. Empty URLs use automatic defaults.",
       run: (args) => {
         admin()
         return db.settings(args)
@@ -106,7 +118,7 @@ export function gatewayActions(gateway: Gateway) {
       path,
       input: GatewayInput,
       description:
-        "Register or replace an upstream MCP server. Only the local listener accepts credential references. Omit clientId for dynamic OAuth registration. Omitted credentials stay on an unchanged auth configuration.",
+        "Register or replace an upstream MCP server. Only the local listener accepts credential references. Omit clientId for automatic OAuth registration. authParams are public authorization query parameters. Omitted credentials stay on an unchanged auth configuration.",
       run: (args) => {
         const user = admin()
         if (

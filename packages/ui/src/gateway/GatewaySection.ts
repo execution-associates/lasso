@@ -11,7 +11,7 @@ import { Empty, ErrorLine } from "../settings/parts.ts"
 import { GrantEditor, Principals } from "./Grants.ts"
 import { Servers } from "./Servers.ts"
 import { GatewaySkills } from "./Skills.ts"
-import { Policy, getPolicy, savePolicy } from "./client.ts"
+import { Policy, checkMetadata, getPolicy, savePolicy } from "./client.ts"
 
 const modes = [
   ["off", "Off", "List upstream tools individually."],
@@ -23,18 +23,40 @@ const M = UiSchema.TaggedEnum({
   Loaded: { policy: Policy, saved: S.Boolean },
   Failed: { reason: S.String },
   PickedMode: { codeMode: Policy.fields.codeMode },
+  EditedMetadata: { value: S.String },
+  ToggledCimd: {},
+  ClickedCheck: {},
+  Checked: { message: S.String },
   EditedBase: { value: S.String },
   ClickedSave: {},
   ClickedCopy: { value: S.String },
   Copied: { message: S.String },
 })
+const Check = Command.make("gateway/CheckMetadata", {}, () =>
+  Effect.promise(async () => {
+    const r = await checkMetadata()
+    if (!r.ok) return M.Failed({ reason: r.reason })
+    return r.value.ok
+      ? M.Checked({
+          message: "The saved client metadata is publicly reachable and matches this gateway.",
+        })
+      : M.Failed({
+          reason: `${r.value.status ? `HTTP ${r.value.status} · ` : ""}${r.value.problem}`,
+        })
+  }),
+)
 const Settings = Command.make(
   "gateway/Settings",
   { args: { draft: S.NullOr(Policy) } },
   ({ draft }) =>
     Effect.promise(async () => {
       const r = draft
-        ? await savePolicy({ codeMode: draft.codeMode, redirectBase: draft.redirectBase })
+        ? await savePolicy({
+            codeMode: draft.codeMode,
+            redirectBase: draft.redirectBase,
+            cimd: draft.cimd ?? false,
+            clientMetadataUrl: draft.clientMetadataUrl ?? "",
+          })
         : await getPolicy()
       return r.ok ? M.Loaded({ policy: r.value, saved: !!draft }) : M.Failed({ reason: r.reason })
     }),
@@ -76,6 +98,11 @@ const GatewaySettings = Html.component({
     Failed: ($, { reason }) => $.evolve({ saving: false, error: reason }),
     PickedMode: ($, { codeMode }) =>
       $.evolve({ draft: (d) => d && { ...d, codeMode }, message: "" }),
+    EditedMetadata: ($, { value }) =>
+      $.evolve({ draft: (d) => d && { ...d, clientMetadataUrl: value }, message: "" }),
+    ToggledCimd: ($) => $.evolve({ draft: (d) => d && { ...d, cimd: !d.cimd }, message: "" }),
+    ClickedCheck: ($) => $.evolve({ saving: true, message: "", error: "" }).run(Check.make()),
+    Checked: ($, { message }) => $.evolve({ saving: false, message }),
     EditedBase: ($, { value }) =>
       $.evolve({ draft: (d) => d && { ...d, redirectBase: value }, message: "" }),
     ClickedSave: ($) =>
@@ -149,6 +176,32 @@ const GatewaySettings = Html.component({
                   ),
                 ),
                 address("Registered redirect URI", d.callbackUrl),
+                FormRow(
+                  h,
+                  { label: "Client metadata URL", for: h.id("metadata") },
+                  h.input
+                    .id(h.id("metadata"))
+                    .class(fieldClass("max-w-field"))
+                    .disabled(m.saving)
+                    .value(d.clientMetadataUrl ?? "")
+                    .attr("placeholder", d.callbackUrl.replace(/callback$/, "client-metadata.json"))
+                    .on("input", ({ value }) => M.EditedMetadata({ value })),
+                  Hint(
+                    h,
+                    "Leave blank to host the document here. Check the saved URL for public access before enabling it.",
+                  ),
+                  Button(h, { label: "Check" }).disabled(m.saving).on("click", M.ClickedCheck()),
+                ),
+                FormRow(
+                  h,
+                  { label: "Use client metadata (CIMD)", for: h.id("cimd") },
+                  h.input
+                    .id(h.id("cimd"))
+                    .attr("type", "checkbox")
+                    .disabled(m.saving)
+                    .checked(d.cimd ?? false)
+                    .on("change", M.ToggledCimd()),
+                ),
               ),
               h.div.children(
                 Button(h, { label: "Save settings", kind: "primary", pending: m.saving }).on(

@@ -17,6 +17,8 @@ import { send } from "../settings/client.ts"
 const { agentsDefault, privateBotsDefault } = GatewaySettings.fields
 export const Policy = S.Struct({
   ...GatewaySettings.fields,
+  cimd: S.optionalKey(S.Boolean),
+  clientMetadataUrl: S.optionalKey(S.String),
   agentsDefault: S.optionalKey(agentsDefault),
   privateBotsDefault: S.optionalKey(privateBotsDefault),
 })
@@ -52,6 +54,11 @@ const skills = send(S.decodeUnknownSync(Skills))
 export const listSkills = () => skills("GET", `${base}/skills`)
 export const saveRoots = (roots: readonly string[]) =>
   skills("PUT", `${base}/skill-roots`, { roots })
+export const checkMetadata = () =>
+  send(S.decodeUnknownSync(S.Struct({ ok: S.Boolean, status: S.Number, problem: S.String })))(
+    "POST",
+    `${base}/settings/check-client-metadata`,
+  )
 const settings = send(S.decodeUnknownSync(Policy))
 export const getPolicy = () => settings("GET", `${base}/settings`)
 export const savePolicy = (input: GatewaySettingsInput) =>

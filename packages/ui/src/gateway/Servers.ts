@@ -99,6 +99,7 @@ export const ServerMessage = UiSchema.TaggedEnum({
   ClickedRemove: { id: S.String },
   Requested: Operation,
   ClickedRefreshAll: {},
+  StartFailed: { id: S.String, reason: S.String },
   AuthorizationStarted: { id: S.String },
   Completed: { error: S.String },
 })
@@ -122,7 +123,7 @@ async function authorize(id: string) {
   const r = await connectServer(id)
   if (!r.ok) {
     tab.close()
-    return r
+    return { ...r, startFailed: true }
   }
   const url = URL.parse(r.value.authorizationUrl)
   if (
@@ -154,6 +155,7 @@ export const RunAction = Command.make(
                   enabled: action === "Enable",
                 }))
       if (action === "Connect" && r.ok) return M.AuthorizationStarted({ id })
+      if (!r.ok && "startFailed" in r) return M.StartFailed({ id, reason: r.reason })
       return M.Completed({ error: r.ok ? "" : `${id} · ${r.reason}` })
     }),
 )
@@ -193,6 +195,7 @@ export const Servers = Html.component({
     expanded: S.String,
     confirming: S.String,
     busy: S.String,
+    skipped: S.Array(S.String),
     queue: S.Array(S.String),
     total: S.Number,
     returned: S.Boolean,
@@ -212,6 +215,7 @@ export const Servers = Html.component({
       confirming: "",
       busy: "",
       ...finished,
+      skipped: [],
       authorizing: [],
       editing: false,
       server: null,
@@ -271,6 +275,7 @@ export const Servers = Html.component({
       const server = targets[0]
       if (!server || $.model.busy) return $.model
       return $.evolve({
+        skipped: [],
         queue: targets.map((s) => s.id),
         total: targets.length,
         returned: false,
@@ -280,6 +285,20 @@ export const Servers = Html.component({
       }).run(RunAction.make({ action: "Connect", server }))
     },
     ClickedStop: ($) => $.evolve({ ...finished, error: "" }),
+    StartFailed: ($, { id, reason }) => {
+      const error = `${id} · ${reason}`
+      if ($.model.queue[0] !== id) return $.evolve({ busy: "", error }).run(LoadServers.make())
+      const skipped = [...$.model.skipped, error]
+      const queue = $.model.queue
+        .slice(1)
+        .filter((id) => $.model.servers?.some((s) => s.id === id && needsSignIn(s)))
+      const server = $.model.servers?.find((s) => s.id === queue[0])
+      return server
+        ? $.evolve({ queue, skipped, returned: false, busy: server.id, error: "" }).run(
+            RunAction.make({ action: "Connect", server }),
+          )
+        : $.evolve({ ...finished, busy: "", skipped, error: "" }).run(LoadServers.make())
+    },
     ClickedSkip: ($) => {
       const queue = $.model.queue
         .slice(1)
@@ -391,7 +410,9 @@ export const Servers = Html.component({
             .children(
               `${URL.parse(server.url)?.host ?? ""} · ${auth === "oauth" ? "OAuth" : auth} · ${server.toolCount} tools · ${lastSync === null ? "Never synced" : `Synced ${new Date(lastSync).toLocaleString()}`}`,
             ),
-          status === "error" && ErrorLine(h, server.message),
+          (status === "error" ||
+            (server.message !== status && server.message !== "Credentials required")) &&
+            ErrorLine(h, server.message),
           h.div.class("row-actions flex flex-wrap items-center gap-x-3 gap-y-2").children(
             Button(h, { label: open ? "Hide details" : "Details", ariaLabel: `Details for ${id}` })
               .attr("aria-expanded", String(open))
@@ -457,6 +478,12 @@ export const Servers = Html.component({
                 .disabled(locked)
                 .on("click", M.ClickedSignInAll()),
             ),
+      !active &&
+        !!m.skipped.length &&
+        h.div.children(
+          h.strong.children("Could not start sign-in"),
+          m.skipped.map((error) => ErrorLine(h, error)),
+        ),
       m.loadError && ErrorLine(h, m.loadError),
       m.error && ErrorLine(h, m.error),
       !!servers.length &&

@@ -9,6 +9,7 @@ const config = {
   auth: S.Literals(["none", "bearer", "headers", "oauth"]),
   mode: S.Literals(["shared", "per_user"]),
   clientId: S.optionalKey(S.String),
+  authParams: S.optionalKey(S.Record(S.String, S.String)),
   scopes: S.optionalKey(S.Array(S.String)),
 }
 export const GatewayServer = S.Struct({ ...config, createdAt: S.Number, updatedAt: S.Number })
@@ -81,6 +82,8 @@ export const GatewaySettings = S.Struct({
   privateBotsDefault: defaultMode,
   codeMode: GatewayCodeMode,
   redirectBase: S.String,
+  cimd: S.Boolean,
+  clientMetadataUrl: S.String,
   callbackUrl: S.String,
 })
 export type GatewaySettings = typeof GatewaySettings.Type
@@ -88,6 +91,8 @@ export const GatewaySettingsInput = S.Struct({
   agentsDefault: S.optionalKey(defaultMode),
   privateBotsDefault: S.optionalKey(defaultMode),
   codeMode: S.optionalKey(GatewayCodeMode),
+  cimd: S.optionalKey(S.Boolean),
+  clientMetadataUrl: S.optionalKey(S.String),
   redirectBase: S.optionalKey(S.String),
 })
 export type GatewaySettingsInput = typeof GatewaySettingsInput.Type

@@ -35,6 +35,7 @@ export function secureURL(value: string, allowLocalHttp = false) {
     throw new ActionError("HTTPS required")
   return url
 }
+export const metadataPath = "/gw/oauth/client-metadata.json"
 export const keyOf = (s: GatewayServer, user: string) =>
   `gateway:${s.id}:credential:${s.mode === "shared" ? "shared" : user}`
 export const clientKey = (id: string) => `gateway:${id}:client`
@@ -86,12 +87,31 @@ export class Registry {
         throw new ActionError("expected an HTTPS or loopback origin")
       redirectBase = url.origin
     }
-    if (input)
-      this.storeSetting("portal", { agentsDefault, privateBotsDefault, codeMode, redirectBase })
+    const cimd = input?.cimd ?? current.cimd ?? false
+    const clientMetadataUrl = input?.clientMetadataUrl?.trim() ?? current.clientMetadataUrl ?? ""
+    const settings = {
+      agentsDefault,
+      privateBotsDefault,
+      codeMode,
+      redirectBase,
+      cimd,
+      clientMetadataUrl,
+    }
     const callbackUrl = redirectBase
       ? `${redirectBase}/gw/oauth/callback`
       : (this.options.redirect?.() ?? `${this.options.origins()[0]}/gw/oauth/callback`)
-    return { agentsDefault, privateBotsDefault, codeMode, redirectBase, callbackUrl }
+    if (input) {
+      if (clientMetadataUrl || cimd) {
+        const value = clientMetadataUrl || new URL(metadataPath, callbackUrl).href
+        const url = secureURL(value, this.options.allowLocalHttp)
+        if (url.pathname === "/" || value.includes("#") || url.href !== value || url.search)
+          throw new ActionError(
+            "Use a canonical HTTPS client metadata URL with a path and no query or fragment.",
+          )
+      }
+      this.storeSetting("portal", settings)
+    }
+    return { ...settings, callbackUrl }
   }
   all(): GatewayServer[] {
     return this.db
@@ -139,6 +159,7 @@ export class Registry {
       auth,
       mode,
       clientId,
+      authParams,
       scopes,
       bearer,
       headers,
@@ -162,6 +183,18 @@ export class Registry {
       )
     )
       throw new ActionError("invalid credential header")
+    if (
+      authParams &&
+      (auth !== "oauth" ||
+        Object.keys(authParams).some(
+          (k) =>
+            !/^[a-zA-Z][a-zA-Z0-9_.-]*$/.test(k) ||
+            /^(client_id|client_secret|redirect_uri|response_type|state|resource|scope|code|code_challenge|code_challenge_method|code_verifier|request|request_uri|access_token|refresh_token|client_assertion|password)$/i.test(
+              k,
+            ),
+        ))
+    )
+      throw new ActionError("Invalid or reserved OAuth authorization parameter")
     const old = this.all().find((s) => s.id === id)
     const now = Date.now()
     const s: GatewayServer = {
@@ -173,6 +206,7 @@ export class Registry {
       auth,
       mode,
       ...(clientId ? { clientId } : {}),
+      ...(authParams ? { authParams } : {}),
       ...(scopes ? { scopes } : {}),
       createdAt: old?.createdAt ?? now,
       updatedAt: now,

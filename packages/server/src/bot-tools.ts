@@ -27,6 +27,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   set_gateway_skill_roots: "admin",
   get_gateway_server: "admin",
   get_gateway_settings: "admin",
+  check_gateway_client_metadata: "admin",
   set_gateway_settings: "admin",
   list_gateway_servers: "admin",
   set_gateway_server: "admin",

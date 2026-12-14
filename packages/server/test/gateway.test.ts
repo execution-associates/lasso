@@ -2,6 +2,8 @@ import { createHash } from "node:crypto"
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { gateAccess, Health } from "../src/healthz.ts"
+import { checkClientMetadata } from "../src/gateway/metadata.ts"
 import { boundedBody } from "../src/gateway/protocol.ts"
 import { sandbox } from "../src/gateway/codemode.ts"
 import { afterEach, expect, test } from "bun:test"
@@ -286,7 +288,7 @@ test("gateway actions over /api and lasso's own MCP redact credentials, refuse n
       ).json(),
     )
   expect((await call("tools/call", { name: "own" })).result.content[0].text).toBe("original")
-  expect((await call("tools/list")).result.tools).toHaveLength(17)
+  expect((await call("tools/list")).result.tools).toHaveLength(18)
   expect(JSON.stringify(await call("tools/call", { name: "list_gateway_servers" }))).not.toContain(
     "private-",
   )
@@ -645,6 +647,8 @@ test("code mode activation and cached details, persisted OAuth origin", async ()
     privateBotsDefault: "all",
     codeMode: "opt_in",
     redirectBase: "",
+    clientMetadataUrl: "",
+    cimd: false,
     callbackUrl: local + "/gw/oauth/callback",
   })
   for (const [codeMode, expected] of [
@@ -682,6 +686,8 @@ test("code mode activation and cached details, persisted OAuth origin", async ()
     privateBotsDefault: "all",
     codeMode: "enforced",
     redirectBase: "https://example.org",
+    clientMetadataUrl: "",
+    cimd: false,
     callbackUrl: "https://example.org/gw/oauth/callback",
   })
   const oauth = save("oauth", { auth: "oauth" })
@@ -833,6 +839,14 @@ test("admin actions expose settings, roots and cached server details only to adm
       .result,
   ).toEqual((await invoke("GET", "settings")).result)
   expect((await invoke("GET", "settings", undefined, bot)).code).toBe(403)
+  expect((await invoke("POST", "settings/check-client-metadata", undefined, bot)).code).toBe(403)
+  for (const clientMetadataUrl of [
+    "https://example.org",
+    "https://example.org/client#x",
+    "https://example.org/../client",
+    "http://example.org/client",
+  ])
+    expect((await invoke("PUT", "settings", { clientMetadataUrl })).code).toBe(400)
   expect((await invoke("PUT", "skill-roots", { roots: [] }, agent)).code).toBe(403)
   expect((await invoke("PUT", "settings", { redirectBase: "http://example.org" })).code).toBe(400)
   expect(
@@ -1053,10 +1067,14 @@ test("OAuth skips resource without metadata and keeps client references out of t
       auth: "oauth",
       clientId: "manual",
       clientSecret: "env:GATEWAY_FIXTURE_CLIENT",
+      authParams: { access_type: "offline", prompt: "consent" },
     })
     const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
       .searchParams
     expect(query.has("resource")).toBe(false)
+    expect(query.get("access_type")).toBe("offline")
+    expect(query.get("prompt")).toBe("consent")
+    expect(fake.state.dcr).toBe(0)
     fake.state.challenge = query.get("code_challenge")!
     expect(
       await gateway.credentials.callback(
@@ -1147,4 +1165,126 @@ test("updated listener origins also block existing upstreams", async () => {
   expect(() => save("blocked", { url: "https://secondary.example/mcp" })).toThrow()
   await expect(gateway.callTool(owner, s.id, "look_up", {})).rejects.toThrow("outside lasso")
   expect(fake.state.calls).toBe(0)
+})
+
+test("OAuth honors Cloudflare challenges, slash and segment boundaries, and registration policy", async () => {
+  const { save, gateway, fake } = world()
+  const s = save("oauth", { auth: "oauth" })
+  const start = () => gateway.credentials.start(s, owner.user)
+  fake.state.cloudflare = true
+  fake.state.advertised = "/oauth/"
+  fake.state.refusal = "redirect_uri is not allowed by the account configuration"
+  await expect(start()).rejects.toMatchObject({ reason: "registration_refused", status: 409 })
+  expect(gateway.view(s, owner.user).message).toContain(fake.state.refusal)
+  fake.state.refusal = "Bearer private-secret"
+  await expect(start()).rejects.toMatchObject({ reason: "registration_refused" })
+  expect(gateway.view(s, owner.user).message).not.toContain("private-secret")
+  fake.state.refusal = ""
+  const query = new URL((await start()).authorizationUrl).searchParams
+  expect(query.get("resource")).toBe(fake.url + "/oauth/")
+  expect(fake.state.metadata).toBe(3)
+  fake.state.challenge = query.get("code_challenge")!
+  expect(
+    await gateway.credentials.callback(
+      new URLSearchParams({ state: query.get("state")!, code: "good" }),
+    ),
+  ).toBe(true)
+  expect(fake.state.resource).toBe(fake.url + "/oauth/")
+  fake.state.advertised = "/oau"
+  await expect(start()).rejects.toMatchObject({ reason: "resource_mismatch" })
+  fake.state.advertised = "/"
+  expect(new URL((await start()).authorizationUrl).searchParams.get("resource")).toBe(
+    fake.url + "/",
+  )
+  expect(() => save("oauth", { auth: "oauth", authParams: { state: "override" } })).toThrow(
+    "reserved",
+  )
+})
+test("OAuth explains unavailable registration over HTTP and on the server row", async () => {
+  const { save, gateway, fake } = world()
+  const s = save("oauth", { auth: "oauth" })
+  fake.state.registration = false
+  const url = new URL(local + "/api/gateway/servers/oauth/connect")
+  const response = await gatewayContext.run(owner, () =>
+    serveAction(
+      new Request(url, { method: "POST" }),
+      url,
+      ["gateway", "servers", "oauth", "connect"],
+      gatewayActions(gateway),
+    ),
+  )
+  expect(response?.status).toBe(409)
+  expect(await response?.json()).toEqual({
+    reason: "no_registration",
+    error: gateway.view(s, owner.user).message,
+  })
+  fake.state.cimd = true
+  await expect(gateway.credentials.start(s, owner.user)).rejects.toMatchObject({
+    reason: "needs_client_metadata",
+  })
+})
+test("CIMD is public only at its exact GET/HEAD path and takes priority over registration", async () => {
+  const { save, registry, gateway, fake } = world()
+  const health = new Health(async () => true)
+  const listener = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const answer = await gateAccess(
+        req,
+        new URL(req.url),
+        async () => undefined,
+        health,
+        "assertion",
+        registry,
+      )
+      return answer instanceof Response ? answer : new Response(null, { status: 500 })
+    },
+  })
+  clean.push(() => {
+    void listener.stop(true)
+  })
+  const base = listener.url.origin
+  const id = base + "/gw/oauth/client-metadata.json"
+  registry.settings({ redirectBase: base, cimd: true })
+  const response = await fetch(id)
+  expect(response.headers.get("cache-control")).toContain("public")
+  expect(await response.json()).toEqual({
+    client_id: id,
+    client_name: "Lasso MCP gateway",
+    redirect_uris: [base + "/gw/oauth/callback"],
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  })
+  expect((await fetch(id, { method: "HEAD" })).status).toBe(200)
+  expect((await fetch(id, { method: "POST" })).status).toBe(403)
+  expect((await fetch(id + "/")).status).toBe(403)
+  expect((await fetch(base + "/gw/oauth/callback")).status).toBe(403)
+  expect(await checkClientMetadata(registry)).toEqual({ ok: true, status: 200, problem: "" })
+  const s = save("oauth", { auth: "oauth" })
+  fake.state.registration = false
+  fake.state.cimd = true
+  fake.state.documentId = id
+  const start = async () =>
+    new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl).searchParams
+  const query = await start()
+  expect(query.get("client_id")).toBe(id)
+  fake.state.challenge = query.get("code_challenge")!
+  expect(
+    await gateway.credentials.callback(
+      new URLSearchParams({ state: query.get("state")!, code: "good" }),
+    ),
+  ).toBe(true)
+  fake.state.registration = true
+  registry.settings({ clientMetadataUrl: base + "/external" })
+  expect(await checkClientMetadata(registry)).toMatchObject({ ok: false, status: 403 })
+  expect((await start()).get("client_id")).toBe(base + "/external")
+  const manual = save("oauth", { auth: "oauth", clientId: "manual" })
+  expect(
+    new URL(
+      (await gateway.credentials.start(manual, owner.user)).authorizationUrl,
+    ).searchParams.get("client_id"),
+  ).toBe("manual")
+  expect(fake.state.dcr).toBe(0)
 })

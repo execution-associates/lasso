@@ -365,8 +365,34 @@ and clears them on edits and authentication failures. Credentials, client
 registrations and tokens live under `gateway:` keys in `secrets`. The
 `per_user` mode maps Access admins, the local owner, bots and agents to
 `local-owner`. The SDK discovers the authorization server and uses S256
-PKCE. Lasso sends `resource` only with protected-resource metadata and reuses
-a dynamic registration for matching metadata, redirect URI and scope.
+PKCE. Lasso uses the advertised `resource` for authorization and token
+requests when it matches the upstream origin and covers its path on a
+segment boundary. A final slash is optional for comparison. Legacy servers
+without protected-resource metadata omit the resource parameter.
+
+Lasso prefers a manual `clientId`, then a Client ID Metadata Document
+(CIMD) when enabled and advertised, then dynamic client registration.
+Dynamic registrations are reused for matching issuer, metadata, redirect
+URI, scope and resource. A failed start returns HTTP 409 with `{error, reason}`.
+The server row shows the message and Sign in to all lists skipped servers.
+For `registration_refused`, check the provider’s redirect URI allowlist.
+For `no_registration`, register a client with the provider and supply its
+ID and optional secret. The SDK negotiates `client_secret_basic` or
+`client_secret_post`. For Google offline access, set the required scopes and
+`authParams` to `{"access_type":"offline","prompt":"consent"}`. Enter these
+as `access_type=offline&prompt=consent` in the form.
+
+`cimd` defaults to false. The local and Access listeners serve public JSON
+at exactly `GET` or `HEAD /gw/oauth/client-metadata.json` even when disabled.
+Configure a Cloudflare Access bypass for just that document. Keep the callback
+protected. An empty `clientMetadataUrl` uses this path on the effective callback
+origin. For external hosting, serve the same document with `client_id` set to
+its own canonical HTTPS URL and save that URL in Settings. Use Check before
+enabling CIMD. It fetches the saved URL without credentials or redirects and
+checks the public client ID, name, redirect URI, grants, response type and
+`none` authentication method. `needs_client_metadata` indicates that automatic
+registration requires this setup.
+
 The callback is `GET /gw/oauth/callback` under the configured `redirectBase`
 (HTTPS or loopback origin). An empty value selects `https://<publicHostname>`
 (`LASSO_PUBLIC_HOSTNAME` or the first `LASSO_HOSTNAMES` entry), falling back
@@ -450,31 +476,32 @@ plus name collision warnings.
 The wire schemas live in `packages/protocol/src/gateway.ts`. Send JSON for
 writes, with path parameters included as arguments on MCP.
 
-| Tool                        | HTTP under `/api/gateway/`    | Input besides path                                                | Result                                       |
-| --------------------------- | ----------------------------- | ----------------------------------------------------------------- | -------------------------------------------- |
-| `list_gateway_servers`      | `GET servers`                 | none                                                              | `{servers: GatewayView[]}`                   |
-| `get_gateway_server`        | `GET servers/:id`             | none                                                              | `GatewayServerDetail`                        |
-| `list_gateway_skills`       | `GET skills`                  | none                                                              | `GatewaySkills`                              |
-| `set_gateway_skill_roots`   | `PUT skill-roots`             | `{roots: string[]}`                                               | `GatewaySkills`                              |
-| `get_gateway_settings`      | `GET settings`                | none                                                              | `GatewaySettings`                            |
-| `set_gateway_settings`      | `PUT settings`                | `{codeMode?, redirectBase?, agentsDefault?, privateBotsDefault?}` | `GatewaySettings`                            |
-| `set_gateway_server`        | `PUT servers/:id`             | `GatewayInput` fields                                             | `{server: GatewayView}`                      |
-| `remove_gateway_server`     | `DELETE servers/:id`          | none                                                              | `{ok: true}`                                 |
-| `connect_gateway_server`    | `POST servers/:id/connect`    | none                                                              | `{authorizationUrl: string}`                 |
-| `disconnect_gateway_server` | `POST servers/:id/disconnect` | none                                                              | `{ok: true}`                                 |
-| `refresh_gateway_server`    | `POST servers/:id/refresh`    | none                                                              | `{server: GatewayView}`                      |
-| `list_gateway_grants`       | `GET grants`                  | none                                                              | `{grants: GatewayGrant[], custom: string[]}` |
-| `set_gateway_principal`     | `PUT principals`              | `{principal, mode}`                                               | `{principal, mode}`                          |
-| `get_gateway_access`        | `GET access?principal=…`      | none                                                              | `GatewayAccess`                              |
-| `set_gateway_grant`         | `PUT grants`                  | `{principal, kind, target, tools}`                                | `{grant: GatewayGrant}`                      |
-| `remove_gateway_grant`      | `DELETE grants`               | `{principal, kind, target}`                                       | `{ok: true}`                                 |
+| Tool                            | HTTP under `/api/gateway/`            | Input besides path                                                                           | Result                                       |
+| ------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `list_gateway_servers`          | `GET servers`                         | none                                                                                         | `{servers: GatewayView[]}`                   |
+| `get_gateway_server`            | `GET servers/:id`                     | none                                                                                         | `GatewayServerDetail`                        |
+| `list_gateway_skills`           | `GET skills`                          | none                                                                                         | `GatewaySkills`                              |
+| `set_gateway_skill_roots`       | `PUT skill-roots`                     | `{roots: string[]}`                                                                          | `GatewaySkills`                              |
+| `get_gateway_settings`          | `GET settings`                        | none                                                                                         | `GatewaySettings`                            |
+| `set_gateway_settings`          | `PUT settings`                        | `{codeMode?, redirectBase?, clientMetadataUrl?, cimd?, agentsDefault?, privateBotsDefault?}` | `GatewaySettings`                            |
+| `check_gateway_client_metadata` | `POST settings/check-client-metadata` | none                                                                                         | `{ok, status, problem}`                      |
+| `set_gateway_server`            | `PUT servers/:id`                     | `GatewayInput` fields                                                                        | `{server: GatewayView}`                      |
+| `remove_gateway_server`         | `DELETE servers/:id`                  | none                                                                                         | `{ok: true}`                                 |
+| `connect_gateway_server`        | `POST servers/:id/connect`            | none                                                                                         | `{authorizationUrl: string}`                 |
+| `disconnect_gateway_server`     | `POST servers/:id/disconnect`         | none                                                                                         | `{ok: true}`                                 |
+| `refresh_gateway_server`        | `POST servers/:id/refresh`            | none                                                                                         | `{server: GatewayView}`                      |
+| `list_gateway_grants`           | `GET grants`                          | none                                                                                         | `{grants: GatewayGrant[], custom: string[]}` |
+| `set_gateway_principal`         | `PUT principals`                      | `{principal, mode}`                                                                          | `{principal, mode}`                          |
+| `get_gateway_access`            | `GET access?principal=…`              | none                                                                                         | `GatewayAccess`                              |
+| `set_gateway_grant`             | `PUT grants`                          | `{principal, kind, target, tools}`                                                           | `{grant: GatewayGrant}`                      |
+| `remove_gateway_grant`          | `DELETE grants`                       | `{principal, kind, target}`                                                                  | `{ok: true}`                                 |
 
 `GatewayInput` requires `id` (`^[a-z0-9][a-z0-9-]{0,62}$`, with `skills` and `_local` reserved), `name`,
 `description`, `enabled`, an HTTPS `url` without query, fragment or
 userinfo, `auth` (`none`, `bearer`, `headers`, `oauth`) and `mode`.
-`clientId` and `scopes` (string array) are optional. Supply `bearer`,
+`clientId`, `authParams` (public string map) and `scopes` (string array) are optional. Supply `bearer`,
 `headers` (string map), or `clientSecret` as write-only credentials. Omit
-`clientId` for dynamic registration. Replacing URL, auth, mode, client id,
+`clientId` for automatic registration. Replacing URL, auth, mode, client id,
 client secret or scopes clears stored credentials across users. Disconnect
 forgets the selected credential. `GatewayView` shows public configuration,
 `createdAt`, `updatedAt`, `secretSet`, `clientSecretSet`, `status`
@@ -800,22 +827,22 @@ What it covers and what it does not:
 
 ### In the environment
 
-| variable              |                                                                                                                                                                                                                 |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LASSO_PORT`          | the local listener's port (default 8290). It trusts loopback.                                                                                                                                                   |
-| `LASSO_LISTEN_ACCESS` | the Access listener's address, which wins over `LASSO_ACCESS_PORT`: every request there must carry a verified Cloudflare Access assertion, except `GET /healthz` (`ok`, or 503 when herdr-core does not answer) |
-| `LASSO_LISTEN_BOTS`   | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                               |
-| `LASSO_STATE_DIR`     | lasso's own state (default `~/.lasso/state`)                                                                                                                                                                    |
-| `LASSO_SDK_DIR`       | where agents on the API credits keep their spec, events, socket and spend (default `~/.lasso/sdk`)                                                                                                              |
-| `LASSO_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                                                                                       |
-| `LASSO_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                       |
-| `LASSO_MODELS_FILE`   | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                                                                                |
-| `LASSO_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                                                                                |
-| `LASSO_RELAY`         | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                                                                                      |
-| `LASSO_TAP`           | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                               |
-| `LASSO_TAP_PORT`      | `lasso tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                           |
-| `LASSO_RUNNER`        | `0` for a lasso beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                   |
-| `LASSO_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                                  |
+| variable              |                                                                                                                                                                                                                |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LASSO_PORT`          | the local listener's port (default 8290). It trusts loopback.                                                                                                                                                  |
+| `LASSO_LISTEN_ACCESS` | the Access listener's address, which wins over `LASSO_ACCESS_PORT`: every request there must carry a verified Cloudflare Access assertion, except GET/HEAD for `/healthz` and `/gw/oauth/client-metadata.json` |
+| `LASSO_LISTEN_BOTS`   | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                              |
+| `LASSO_STATE_DIR`     | lasso's own state (default `~/.lasso/state`)                                                                                                                                                                   |
+| `LASSO_SDK_DIR`       | where agents on the API credits keep their spec, events, socket and spend (default `~/.lasso/sdk`)                                                                                                             |
+| `LASSO_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                                                                                      |
+| `LASSO_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                      |
+| `LASSO_MODELS_FILE`   | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                                                                               |
+| `LASSO_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                                                                               |
+| `LASSO_RELAY`         | the `lasso-chat-relay` bots run (default: beside the binary, else `dist/lasso-chat-relay`)                                                                                                                     |
+| `LASSO_TAP`           | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                              |
+| `LASSO_TAP_PORT`      | `lasso tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                          |
+| `LASSO_RUNNER`        | `0` for a lasso beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                  |
+| `LASSO_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                                 |
 
 ### Bot alerts
 
