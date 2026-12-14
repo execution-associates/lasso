@@ -151,6 +151,31 @@ const settled = <
 const field = (name: string) => HtmlLocator.role("textbox", { name })
 
 describe("separate creation forms", () => {
+  it.effect("switching between Terminal and Scratch keeps their machine selections separate", () =>
+    Effect.gen(function* () {
+      const terminal = { ...props, kind: "terminal" as const, lastKind: false }
+      const scratch = { ...props, kind: "scratch" as const, lastKind: false }
+      const s = yield* HtmlScene.make(Creator, terminal)
+      settled(
+        s.resolve(
+          LoadAgentDefaults,
+          CreatorMessage.LoadedDefaults({ defaults: { ...defaults, machine: "laptop" } }),
+        ),
+      )
+      s.expectMount(FocusAndSelect())
+      const machine = HtmlLocator.role("combobox", { name: "Machine" })
+      s.expect(machine).toHaveValue("devbox")
+      settled(s.props(scratch))
+      s.click(HtmlLocator.role("button", { name: "Advanced" })).expectMount(
+        AttachPicker({ machine: "laptop" }),
+      )
+      s.expect(machine).toHaveValue("laptop")
+      settled(s.props(terminal))
+      s.expectMount(FocusAndSelect())
+      s.expect(machine).toHaveValue("devbox")
+    }),
+  )
+
   it.effect("an old terminal default cannot redirect New agent", () =>
     Effect.gen(function* () {
       const s = yield* open()

@@ -245,6 +245,7 @@ const CreatorModel = Schema.Struct({
   worktree: Schema.Boolean,
   machine: Schema.String,
   defaultMachine: Schema.String,
+  terminalMachine: Schema.String,
   defaultsState: Schema.Literals(["loading", "loaded", "failed"]),
   profile: Schema.String,
   /** What it runs, and omp's model and thinking level (empty: omp's own). */
@@ -597,15 +598,20 @@ const suffixOf = (opened: number) => (opened % 1679616).toString(36).padStart(4,
 const isLocal = (model: CreatorModel, machines: typeof CreatorProps.Type.machines) =>
   !model.machine || model.machine === machines[0]?.name
 
+// Keyboard shortcuts can swap forms without unmounting the creator.
+const selectedMachine = (model: CreatorModel, kind: AgentKind) =>
+  kind === "terminal" ? model.terminalMachine : model.machine
+
 const machineProblem = (model: CreatorModel, props: typeof CreatorProps.Type) => {
   if (props.kind !== "terminal" && !model.touched.includes("machine")) {
     if (model.defaultsState === "loading") return "Loading machine…"
     if (model.defaultsState === "failed")
       return "Couldn't load the default machine. Choose one in Advanced."
   }
-  if (isLocal(model, props.machines)) return null
-  if (!props.machines.some((one) => one.name === model.machine && one.ready))
-    return `${model.machine} is unavailable. Choose another machine${props.kind === "terminal" ? "" : " in Advanced"}.`
+  const selected = selectedMachine(model, props.kind)
+  if (!selected || selected === props.machines[0]?.name) return null
+  if (!props.machines.some((one) => one.name === selected && one.ready))
+    return `${selected} is unavailable. Choose another machine${props.kind === "terminal" ? "" : " in Advanced"}.`
   return null
 }
 
@@ -789,6 +795,7 @@ export const Creator = Html.component({
       worktree: true,
       machine,
       defaultMachine: machine,
+      terminalMachine: machine,
       defaultsState: "loading",
       profile,
       harness: "claude",
@@ -895,7 +902,7 @@ export const Creator = Html.component({
           ? defaults.project!
           : model.project
       const core = props.machines[0]?.name ?? ""
-      const defaultMachine = props.kind === "terminal" ? core : defaults.machine || core
+      const defaultMachine = defaults.machine || core
       const machine = model.touched.includes("machine") ? model.machine : defaultMachine
       // A model profile is never a default: the dialog opens with None every time.
       const profile = model.profile
@@ -1089,14 +1096,16 @@ export const Creator = Html.component({
         loadStatus({ ...$.model, worktree: on }, $.model.project),
       ),
     PickedMachine: ($, { value }) =>
-      $.evolve({
-        machine: value,
-        touched: touch($.model, "machine"),
-        ompModels: [],
-        ompAliases: {},
-        ompPresets: [],
-        ompEfforts: [],
-      }).run(LoadHarnesses.make({ machine: value === $.props.machines[0]?.name ? "" : value })),
+      $.props.kind === "terminal"
+        ? $.evolve({ terminalMachine: value })
+        : $.evolve({
+            machine: value,
+            touched: touch($.model, "machine"),
+            ompModels: [],
+            ompAliases: {},
+            ompPresets: [],
+            ompEfforts: [],
+          }).run(LoadHarnesses.make({ machine: value === $.props.machines[0]?.name ? "" : value })),
     // The new profile supplies its own main model until explicitly overridden.
     PickedProfile: ($, { value }) =>
       $.evolve({ profile: value, ompModel: "", touched: touch($.model, "profile", "ompModel") }),
@@ -1238,7 +1247,7 @@ export const Creator = Html.component({
             branch: null,
             base: "",
             worktree: false,
-            machine: model.machine,
+            machine: model.terminalMachine,
             profile: "",
             command,
             prefix: "",
@@ -1322,31 +1331,38 @@ export const Creator = Html.component({
         )
     const needsChoice =
       !terminal && model.defaultsState === "failed" && !model.touched.includes("machine")
+    const selected = selectedMachine(model, kind)
     const machineRow = row(
       "machine",
       "Machine",
       h.select
         .id(h.id("machine"))
         .class(fieldClass("creator-machine"))
+        .value(needsChoice ? "" : selected || machines[0]?.name || "")
         .disabled(model.uploading > 0)
         .on("change", ({ value }) => CreatorMessage.PickedMachine({ value }))
         .children(
           needsChoice &&
-            h.option.key("choose").selected(true).disabled(true).children("Choose a machine…"),
-          model.machine !== "" &&
-            !machines.some((one) => one.name === model.machine) &&
             h.option
-              .key(model.machine)
-              .attr("value", model.machine)
+              .key("choose")
+              .attr("value", "")
               .selected(true)
               .disabled(true)
-              .children(`${model.machine} (unavailable)`),
+              .children("Choose a machine…"),
+          selected !== "" &&
+            !machines.some((one) => one.name === selected) &&
+            h.option
+              .key(selected)
+              .attr("value", selected)
+              .selected(true)
+              .disabled(true)
+              .children(`${selected} (unavailable)`),
           machines.map((machine) =>
             h.option
               .key(machine.name)
               .attr("value", machine.name)
               .disabled(!machine.ready)
-              .selected(!needsChoice && (model.machine || machines[0]?.name) === machine.name)
+              .selected(!needsChoice && (selected || machines[0]?.name) === machine.name)
               .children(machine.label),
           ),
         ),
