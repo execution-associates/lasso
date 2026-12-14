@@ -93,6 +93,7 @@ export class Gateway {
       this.clear(id, key)
     })
     this.skills = new Skills(this.registry)
+    this.registry.skillNames = () => this.skills.granted(undefined).map((s) => s.name)
     this.credentials = new Credentials(this.registry, (id, key) => this.clear(id, key))
   }
   access(principal: string): GatewayAccess {

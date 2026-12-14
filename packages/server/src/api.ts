@@ -745,9 +745,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     const principal = `bot:${name}`
     const granted = handoff(gateway, principal)
     const wanted = new Set(granted.servers)
-    const grants = gateway.registry
-      .grants()
-      .filter((g) => g.principal === principal && g.kind === "server")
+    // A bot without access of its own is listed with what all bots get.
+    const policy = gateway.registry.policy(principal)
+    const grants = policy.all
+      ? []
+      : gateway.registry
+          .grants()
+          .filter((g) => g.principal === policy.source && g.kind === "server")
+          .map((g) => ({ ...g, principal }))
     if (granted.hasSkills) {
       grants.push({ ...botTarget(name, "skills"), kind: "skill", tools: null })
       wanted.add("skills")
@@ -773,7 +778,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...(grant?.kind === "skill" ? { url: skillsPath } : {}),
           ...(written ? entry : {}),
           granted: !!grant || enabled,
-          ...(enabled && granted.all ? { inherited: true } : {}),
+          ...(enabled && policy.mode === "default" ? { inherited: true } : {}),
           enabled,
           written,
           conflict,
@@ -2549,6 +2554,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const folder = folderOf(name)
         if (input.gateway) {
           admin()
+          gateway.registry.own(`bot:${name}`)
           gateway.registry.set({ ...botTarget(name, input.server), tools: input.tools ?? null })
           return {
             server: (await botServers(name)).servers.find(
@@ -2586,6 +2592,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (grant) {
           admin()
           folderOf(name)
+          gateway.registry.own(`bot:${name}`)
           gateway.registry.revoke(botTarget(name, server))
           return { ok: true }
         }

@@ -349,6 +349,8 @@ Lasso has one person, so who else can reach a bot plays no part in this.
 
 Setting or removing any grant for `agent:<address>` or `bot:<name>` switches
 that principal to custom mode. Only its own grants apply, even if none remain.
+`set_bot_mcp_server` and `remove_bot_mcp_server` with `gateway: true` first
+copy what the bot had by default (`Registry.own`), so it keeps the rest.
 Use `set_gateway_principal` with `mode: "custom"` to start empty or
 `mode: "default"` to delete all its grants and resume inheritance.
 `get_gateway_access` returns `{mode, all, servers: [{id, tools}], skills}`.

@@ -76,7 +76,10 @@ export class Registry {
   settings(input?: GatewaySettingsInput): GatewaySettings {
     const current = this.setting<GatewaySettingsInput>("portal", {})
     const agentsDefault = input?.agentsDefault ?? current.agentsDefault ?? "all"
-    const botsDefault = input?.botsDefault ?? current.botsDefault ?? "all"
+    // A row saved before bots had one default holds the setting under its earlier name.
+    const earlier = (current as { privateBotsDefault?: GatewaySettings["botsDefault"] })
+      .privateBotsDefault
+    const botsDefault = input?.botsDefault ?? current.botsDefault ?? earlier ?? "all"
     const codeMode = input?.codeMode ?? current.codeMode ?? "opt_in"
     let redirectBase = input?.redirectBase?.trim() ?? current.redirectBase ?? ""
     if (redirectBase) {
@@ -275,6 +278,36 @@ export class Registry {
         .query("DELETE FROM gateway_grants WHERE principal=? AND kind=? AND target=?")
         .run(g.principal, g.kind, g.target)
     })()
+  }
+  /** Local skill names on offer, set by the gateway that scans them. */
+  skillNames: () => string[] = () => []
+  /**
+   * Gives a bot or agent access of its own, starting from what it had, so one
+   * grant given or taken away after it does not cost it the rest.
+   */
+  own(principal: string) {
+    const was = this.policy(principal)
+    this.setPrincipal(principal, "custom")
+    if (was.mode === "custom") return
+    const seed: GatewayGrant[] = was.all
+      ? [
+          ...this.all()
+            .filter((s) => s.enabled)
+            .map((s) => ({ principal, kind: "server" as const, target: s.id, tools: null })),
+          ...this.skillNames().map((target) => ({
+            principal,
+            kind: "skill" as const,
+            target,
+            tools: null,
+          })),
+        ]
+      : this.grants()
+          .filter((g) => g.principal === was.source)
+          .map((g) => ({ ...g, principal }))
+    for (const g of seed)
+      this.db
+        .query("INSERT OR REPLACE INTO gateway_grants VALUES (?,?,?,?)")
+        .run(g.principal, g.kind, g.target, JSON.stringify(g.tools))
   }
   custom() {
     return this.db

@@ -956,6 +956,19 @@ test("defaults for bots and agents, persisted empty overrides and reset", async 
   expect(gateway.effective(bot.principal).servers).toEqual([])
   registry.setPrincipal(bot.principal, "default")
   expect(gateway.effective(bot.principal)).toEqual(all)
+  // Access of its own starts from what it had: taking one thing away keeps the rest.
+  registry.own(bot.principal)
+  registry.revoke({ principal: bot.principal, kind: "skill", target: "demo" })
+  expect(gateway.effective(bot.principal)).toEqual({
+    all: false,
+    servers: [{ id: "modern", tools: null }],
+    skills: [],
+  })
+  registry.setPrincipal(bot.principal, "default")
+  // A row saved under the setting's earlier name keeps its value.
+  registry.storeSetting("portal", { privateBotsDefault: "custom" })
+  expect(registry.settings().botsDefault).toBe("custom")
+  registry.settings({ botsDefault: "all" })
   registry.settings({ agentsDefault: "custom", botsDefault: "custom" })
   registry.set({ ...grant, principal: "agents" })
   expect(gateway.effective(bot.principal).servers).toEqual([])

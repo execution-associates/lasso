@@ -201,6 +201,9 @@ export const GrantEditor = Html.component({
     confirming: S.Boolean,
     error: S.String,
     saving: S.Boolean,
+    /** Ticks sent and not yet answered, and whether one was refused. */
+    pending: S.Number,
+    stale: S.Boolean,
     open: S.String,
     tools: S.NullOr(Catalog.fields.tools),
     filter: S.String,
@@ -218,17 +221,24 @@ export const GrantEditor = Html.component({
       confirming: false,
       error: "",
       saving: false,
+      pending: 0,
+      stale: false,
     }).run(LoadAccess.make()),
   update: {
     Loaded: ($, { access }) => $.evolve({ access, saving: false, confirming: false }),
     Failed: ($, { reason }) => $.evolve({ error: reason, saving: false }),
-    // What is on screen may be ahead of what was saved: read it again.
-    Rejected: ($, { reason }) => $.evolve({ error: reason }).run(LoadAccess.make()),
+    // What is on screen may be ahead of what was saved: read it again, once
+    // every tick still on its way has been answered.
+    Rejected: ($, { reason }) => {
+      const pending = Math.max(0, $.model.pending - 1)
+      const next = $.evolve({ error: reason, pending, stale: pending > 0, saving: pending > 0 })
+      return pending > 0 ? next : next.run(LoadAccess.make())
+    },
     Reload: ($) => $.run(LoadAccess.make()),
     Picked: ($, { principal }) =>
       $.evolve({ ...closed, principal, query: "", confirming: false, error: "" }),
     PickedDefault: ($, change) =>
-      $.model.saving
+      $.model.saving || $.model.pending
         ? $.model
         : $.evolve({ ...closed, saving: true, error: "" }).run(
             SaveDefault.make({
@@ -238,7 +248,7 @@ export const GrantEditor = Html.component({
             }),
           ),
     PickedMode: ($, change) =>
-      $.model.saving
+      $.model.saving || $.model.pending
         ? $.model
         : $.evolve({ ...closed, saving: true, error: "", confirming: false }).run(
             SaveMode.make({
@@ -255,12 +265,13 @@ export const GrantEditor = Html.component({
       const rest = access.grants.filter((g) => !same(g, grant))
       return $.evolve({
         error: "",
+        pending: $.model.pending + 1,
         access: { ...access, grants: revoke ? rest : [...rest, grant] },
         ...(revoke && $.model.open === grant.target ? closed : {}),
       }).run(ApplyGrant.make({ grant, revoke }))
     },
     ToggledMany: ($, change) =>
-      $.model.saving || !change.grants.length
+      $.model.saving || $.model.pending || !change.grants.length
         ? $.model
         : $.evolve({ ...closed, saving: true, error: "" }).run(
             ApplyMany.make({ grants: change.grants, revoke: change.revoke }),
@@ -273,7 +284,12 @@ export const GrantEditor = Html.component({
     FailedTools: ($, { id, reason }) =>
       id !== $.model.open ? $.model : $.evolve({ toolError: reason }),
     FilteredTools: ($, { value }) => $.evolve({ filter: value }),
-    Saved: ($) => $.model,
+    Saved: ($) => {
+      const pending = Math.max(0, $.model.pending - 1)
+      return pending > 0 || !$.model.stale
+        ? $.evolve({ pending })
+        : $.evolve({ pending, stale: false }).run(LoadAccess.make())
+    },
   },
   view: (h, m) => {
     const { access, principal, saving } = m
@@ -388,7 +404,9 @@ export const GrantEditor = Html.component({
       const rows = offered.filter((o) => matches(`${o.id} ${o.name} ${o.text}`, m.query))
       const has = (id: string) => all || granted.has(id)
       const title = kind === "server" ? "Servers" : "Skills"
-      const missing = offered.filter((o) => !granted.has(o.id) && o.note !== "gone")
+      // All and None act on the rows in view, so a search narrows them too.
+      const missing = rows.filter((o) => !granted.has(o.id) && o.note !== "gone")
+      const held = rows.flatMap((o) => granted.get(o.id) ?? [])
       return h.section.class("flex min-w-0 flex-col gap-1").children(
         h.div.class("flex flex-wrap items-center gap-2").children(
           h.h4
@@ -414,8 +432,8 @@ export const GrantEditor = Html.component({
                   }),
                 ),
               Button(h, { kind: "link", label: "None", ariaLabel: `Take every ${kind} away` })
-                .disabled(saving || !granted.size)
-                .on("click", M.ToggledMany({ grants: [...granted.values()], revoke: true })),
+                .disabled(saving || !held.length)
+                .on("click", M.ToggledMany({ grants: held, revoke: true })),
             ],
         ),
         kind === "skill" && access.skillError
@@ -508,6 +526,17 @@ export const GrantEditor = Html.component({
       const at = resolve(access, id)
       const name = labelOf(id)
       const group = everyone[at.shared]
+      // A list starts from everything there is, which takes knowing the skills.
+      const unread = access.skillError
+        ? M.Failed({
+            reason: `Lasso could not read the skills (${access.skillError}), so a list would start without them. Try again once they load.`,
+          })
+        : null
+      const live = at.grants.some((g) =>
+        g.kind === "server"
+          ? access.servers.some((s) => s.id === g.target && s.enabled)
+          : usable(access).some((s) => s.name === g.target),
+      )
       if (id === at.shared) {
         const followers = (at.shared === "bots" ? bots : agents).filter(
           (p) => !access.custom.includes(p.id),
@@ -524,11 +553,13 @@ export const GrantEditor = Html.component({
               {
                 label: "Only these",
                 on: !at.everything,
-                message: M.PickedDefault({
-                  shared: at.shared,
-                  everything: false,
-                  grants: at.grants.length ? [] : everything(access, at.shared),
-                }),
+                message:
+                  (!live && unread) ||
+                  M.PickedDefault({
+                    shared: at.shared,
+                    everything: false,
+                    grants: live ? [] : everything(access, at.shared),
+                  }),
               },
             ],
           }),
@@ -559,7 +590,8 @@ export const GrantEditor = Html.component({
               on: at.own,
               message: at.own
                 ? M.Picked({ principal: id })
-                : M.PickedMode({
+                : (at.everything && unread) ||
+                  M.PickedMode({
                     principal: id,
                     mode: "custom",
                     grants: (at.everything ? everything(access, id) : at.grants).map((g) => ({

@@ -219,7 +219,7 @@ export function gatewayActions(gateway: Gateway) {
       path: "gateway/grants",
       input: GatewayGrant,
       description:
-        "Grant a server or skill (tools must be null for skills) to bot:<name>, agent:<address>, or to agents or bots: what every agent or bot without its own access gets when that default is custom. Individual grants switch to custom mode. Set tools to null for every tool or give original tool names.",
+        "Grant a server or skill (tools must be null for skills) to bot:<name>, agent:<address>, or to agents or bots: what every agent or bot without its own access gets when that default is custom. A first grant to one bot or agent gives it access of its own holding only that grant. Set tools to null for every tool or give original tool names.",
       run: (g) => {
         admin()
         return { grant: db.set(g) }
